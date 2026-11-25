@@ -222,7 +222,7 @@ impl PresenceBroker {
         let (live_tx, _) = broadcast::channel(256);
 
         if let Some(path) = spool.as_ref() {
-            let now = (clock.now_us() / 1_000_000) as u64;
+            let now = clock.now_timestamp().as_secs();
             for row in read_spool(path, None, now, ttl) {
                 if let Some(p) = presence_from_spool(&row) {
                     state.write().insert(row.npub.clone(), p);
@@ -266,7 +266,7 @@ impl PresenceBroker {
                         }
                     }
                     _ = gc.tick() => {
-                        let now = (clock.now_us() / 1_000_000) as u64;
+                        let now = clock.now_timestamp().as_secs();
                         state_for_task
                             .write()
                             .retain(|_, p| !p.is_stale(now, ttl));

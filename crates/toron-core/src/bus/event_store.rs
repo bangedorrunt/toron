@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use crate::index::writer::{Clock, SystemClock};
-use crate::nostr::{Event, MatchEventOptions, SingleLetterTag, Timestamp};
+use crate::nostr::{Event, MatchEventOptions, SingleLetterTag};
 
 /// Max rows kept in the bus store. Beyond this, the oldest envelopes are
 /// pruned (bounded bus, permanent Git content — ADR-0003 superiority row).
@@ -267,10 +267,6 @@ impl BusEventStore {
         self
     }
 
-    fn now_timestamp(&self) -> Timestamp {
-        Timestamp::from_secs((self.clock.now_us() / 1_000_000) as u64)
-    }
-
     /// Give an arrival seq to every stored event that lacks one, in rowid
     /// order. Rows written by this binary already have one (same
     /// transaction as the insert); this covers rows from an older binary on
@@ -337,7 +333,7 @@ impl BusEventStore {
         let sql = Self::arrivals_after_sql(kinds.len());
         let mut q = sqlx::query_as::<_, (i64, String)>(&sql)
             .bind(i64::try_from(after).unwrap_or(i64::MAX))
-            .bind(self.now_timestamp().as_secs() as i64)
+            .bind(self.clock.now_timestamp().as_secs() as i64)
             .bind(i64::try_from(limit).unwrap_or(i64::MAX));
         for k in kinds {
             q = q.bind(i64::from(*k));
@@ -712,7 +708,7 @@ impl BusEventStore {
         }
 
         let mut out: Vec<Event> = Vec::with_capacity(ids.len());
-        let now_secs = self.now_timestamp().as_secs();
+        let now_secs = self.clock.now_timestamp().as_secs();
         for id in ids.iter() {
             if let Some(ev) = resolved.get(id)
                 && !event_is_expired(ev, now_secs)
@@ -890,7 +886,7 @@ impl BusEventStore {
             tracing::warn!("bus planner stats refresh failed: {e}");
         }
         sqlx::query("DELETE FROM bus_events WHERE expires_at IS NOT NULL AND expires_at <= ?1")
-            .bind(self.now_timestamp().as_secs() as i64)
+            .bind(self.clock.now_timestamp().as_secs() as i64)
             .execute(&self.pool)
             .await?;
         self.heal_arrivals().await?;
@@ -1036,7 +1032,7 @@ impl BusEventStore {
                 String::new()
             }
         };
-        let now = self.now_timestamp().as_secs() as i64;
+        let now = self.clock.now_timestamp().as_secs() as i64;
 
         let mut rows: Vec<(String, i64)> = Vec::new();
         match kind_in_pred {
@@ -1108,7 +1104,7 @@ mod tests {
     use crate::index::writer::FakeClock;
     use crate::nostr::event::build_event;
     use crate::nostr::kinds::PROJECT_MANIFEST;
-    use crate::nostr::{Keys, Tag};
+    use crate::nostr::{Keys, Tag, Timestamp};
 
     async fn temp_store() -> (BusEventStore, sqlx::SqlitePool, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("toron-bus-{}.sqlite", uuid::Uuid::new_v4()));
