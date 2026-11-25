@@ -32,18 +32,12 @@ pub fn flywheel_bin() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("flywheel"))
 }
 
-fn now_micros() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0)
-}
-
 /// Insert-or-keep one judgment row (effect_key PK: races keep the first row).
 pub async fn journal_insert(
     pool: &sqlx::SqlitePool,
     project: &str,
     record: &JudgmentEffectRecord,
+    now_us: i64,
 ) -> anyhow::Result<()> {
     let answers_json = serde_json::to_string(&record.answers)?;
     let effect_json = serde_json::to_string(record)?;
@@ -63,7 +57,7 @@ pub async fn journal_insert(
     .bind(i64::from(record.fallback_flag))
     .bind(answers_json)
     .bind(effect_json)
-    .bind(now_micros())
+    .bind(now_us)
     .execute(pool)
     .await?;
     Ok(())
@@ -123,7 +117,16 @@ impl super::Mailbox {
                 replayed: true,
             });
         }
-        if !claim_judgment(pool, project_slug, effect_key, pack_id, expected_version).await? {
+        if !claim_judgment(
+            pool,
+            project_slug,
+            effect_key,
+            pack_id,
+            expected_version,
+            self.now_us(),
+        )
+        .await?
+        {
             if let Some(record) =
                 journal_get_final_for(pool, effect_key, expected_version, &expected_hash).await?
             {
@@ -140,7 +143,7 @@ impl super::Mailbox {
             && let Some(pack) = find_pack(pack_id)
         {
             let record = offline_answer(effect_key, &pack, state);
-            if !journal_settle(pool, project_slug, &record).await? {
+            if !journal_settle(pool, project_slug, &record, self.now_us()).await? {
                 let record =
                     journal_get_final_for(pool, effect_key, expected_version, &expected_hash)
                         .await?
@@ -194,7 +197,7 @@ impl super::Mailbox {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let mut record = parse_judgment_stdout(effect_key, pack_id, &stdout)?;
         record.state_hash = state_hash(state);
-        if !journal_settle(pool, project_slug, &record).await? {
+        if !journal_settle(pool, project_slug, &record, self.now_us()).await? {
             let record = journal_get_final_for(pool, effect_key, expected_version, &expected_hash)
                 .await?
                 .unwrap_or(record);
@@ -326,6 +329,7 @@ pub async fn claim_judgment(
     effect_key: &str,
     pack_id: &str,
     pack_version: Option<u32>,
+    now_us: i64,
 ) -> anyhow::Result<bool> {
     // A caller that crashed mid-ask leaves `__claim__` behind forever; reap
     // only claims past the longest legal invocation, then let INSERT OR
@@ -333,7 +337,7 @@ pub async fn claim_judgment(
     let stale_micros = i64::try_from(JUDGMENT_CLAIM_STALE_SECS)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000_000);
-    reconcile_judgment_claims(pool, stale_micros).await?;
+    reconcile_judgment_claims(pool, stale_micros, now_us).await?;
     let claim = JudgmentEffectRecord {
         effect_key: effect_key.to_string(),
         pack_id: pack_id.to_string(),
@@ -365,7 +369,7 @@ pub async fn claim_judgment(
     .bind(0_i64)
     .bind(answers_json)
     .bind(effect_json)
-    .bind(now_micros())
+    .bind(now_us)
     .execute(pool)
     .await?;
     Ok(res.rows_affected() == 1)
@@ -396,6 +400,7 @@ pub async fn journal_settle(
     pool: &sqlx::SqlitePool,
     project: &str,
     record: &JudgmentEffectRecord,
+    now_us: i64,
 ) -> anyhow::Result<bool> {
     let answers_json = serde_json::to_string(&record.answers)?;
     let effect_json = serde_json::to_string(record)?;
@@ -415,7 +420,7 @@ pub async fn journal_settle(
     .bind(i64::from(record.fallback_flag))
     .bind(answers_json)
     .bind(effect_json)
-    .bind(now_micros())
+    .bind(now_us)
     .execute(pool)
     .await?;
     Ok(res.rows_affected() == 1)
@@ -427,8 +432,9 @@ pub async fn journal_settle(
 pub async fn reconcile_judgment_claims(
     pool: &sqlx::SqlitePool,
     older_than_micros: i64,
+    now_us: i64,
 ) -> anyhow::Result<u64> {
-    let cutoff = now_micros().saturating_sub(older_than_micros.max(0));
+    let cutoff = now_us.saturating_sub(older_than_micros.max(0));
     let res = sqlx::query(
         "DELETE FROM judgment_effects WHERE model_id = '__claim__' AND created_at <= ?1",
     )
@@ -441,6 +447,10 @@ pub async fn reconcile_judgment_claims(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_now_us() -> i64 {
+        crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
+    }
 
     fn judge_effect(key: &str) -> JudgeEffect {
         JudgeEffect::request(
@@ -509,7 +519,7 @@ mod tests {
         let pack = find_pack("wake-priority").unwrap();
         let state = serde_json::json!({"urgency": 0.9});
         let record = offline_answer("k", &pack, &state);
-        journal_insert(&pool, "toron", &record)
+        journal_insert(&pool, "toron", &record, test_now_us())
             .await
             .expect("insert");
         let hit = journal_get_for(&pool, "k", Some(pack.version), &state_hash(&state))
@@ -549,8 +559,10 @@ mod tests {
             "empty first"
         );
         let r = parse_judgment_stdout("k", "p", &test_sample_out("k", "p")).expect("parse");
-        journal_insert(&pool, "toron", &r).await.expect("insert");
-        journal_insert(&pool, "toron", &r)
+        journal_insert(&pool, "toron", &r, test_now_us())
+            .await
+            .expect("insert");
+        journal_insert(&pool, "toron", &r, test_now_us())
             .await
             .expect("re-insert keeps first");
         let back = journal_get(&pool, "k").await.expect("get").expect("row");
@@ -605,9 +617,16 @@ mod tests {
         let pack = find_pack("wake-priority").unwrap();
         let state = serde_json::json!({"urgency": 0.9});
         assert!(
-            claim_judgment(&pool, "toron", "k-dup", "wake-priority", Some(pack.version))
-                .await
-                .expect("claim"),
+            claim_judgment(
+                &pool,
+                "toron",
+                "k-dup",
+                "wake-priority",
+                Some(pack.version),
+                test_now_us()
+            )
+            .await
+            .expect("claim"),
             "first claim owns"
         );
         let mailbox = uhkr_mailbox(pool).await;
@@ -640,7 +659,8 @@ mod tests {
                 "toron",
                 "k-crash",
                 "wake-priority",
-                Some(pack.version)
+                Some(pack.version),
+                test_now_us()
             )
             .await
             .expect("claim")
@@ -653,7 +673,7 @@ mod tests {
             "crash leaves claim, never a final row"
         );
         assert_eq!(
-            reconcile_judgment_claims(&pool, 0)
+            reconcile_judgment_claims(&pool, 0, test_now_us())
                 .await
                 .expect("reconcile"),
             1
@@ -664,7 +684,8 @@ mod tests {
                 "toron",
                 "k-crash",
                 "wake-priority",
-                Some(pack.version)
+                Some(pack.version),
+                test_now_us()
             )
             .await
             .expect("reclaim"),
@@ -682,7 +703,8 @@ mod tests {
                 "toron",
                 "k-stale",
                 "wake-priority",
-                Some(pack.version)
+                Some(pack.version),
+                test_now_us()
             )
             .await
             .expect("claim")
@@ -700,7 +722,8 @@ mod tests {
                 "toron",
                 "k-stale",
                 "wake-priority",
-                Some(pack.version)
+                Some(pack.version),
+                test_now_us()
             )
             .await
             .expect("reclaim"),
@@ -782,5 +805,46 @@ mod tests {
             .expect("replay");
         assert!(replay.replayed);
         assert_eq!(replay.record, out.record);
+    }
+
+    #[tokio::test]
+    async fn journal_stamps_injected_host_clock_bd_gdg2_5() {
+        const AT_US: i64 = 1_700_000_000_500_000;
+        let pool = uhkr_pool().await;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(AT_US));
+        let tag = format!("judge-clock-{}", uuid::Uuid::new_v4());
+        let bus = crate::bus::in_process::InProcessBus::open(
+            pool.clone(),
+            crate::bus::in_process::InProcessBusConfig::default(),
+        )
+        .await
+        .expect("bus");
+        let data_dir = std::env::temp_dir().join(tag);
+        let mailbox = super::super::Mailbox::new(
+            Arc::new(bus),
+            data_dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_clock(clock)
+        .with_index_pool(pool.clone());
+        mailbox
+            .ask_judgment(
+                "toron",
+                "k-clock",
+                "wake-priority",
+                &serde_json::json!({}),
+                "offline",
+                Some(10),
+            )
+            .await
+            .expect("ask");
+        let (stamp,): (i64,) =
+            sqlx::query_as("SELECT created_at FROM judgment_effects WHERE effect_key = ?1")
+                .bind("k-clock")
+                .fetch_one(&pool)
+                .await
+                .expect("row");
+        assert_eq!(stamp, AT_US);
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
