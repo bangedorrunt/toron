@@ -5390,9 +5390,13 @@ mod tests {
             .await
             .expect("connect");
         schema::migrate(&pool).await.expect("migrate");
-        let bus = InProcessBus::open(pool.clone(), InProcessBusConfig::default())
-            .await
-            .expect("bus");
+        let bus = InProcessBus::open_with_clock(
+            pool.clone(),
+            InProcessBusConfig::default(),
+            clock.clone(),
+        )
+        .await
+        .expect("bus");
         let data_dir = std::env::temp_dir().join(format!(
             "toron-res-data-fake-clock-{}",
             uuid::Uuid::new_v4()
@@ -5442,14 +5446,14 @@ mod tests {
             "lease is live at the fake instant"
         );
 
-        clock.set(t0 + 61 * 1_000_000);
+        clock.set(t0 + 300 * 1_000_000);
         assert!(
             mailbox
                 .active_reservations("demo")
                 .await
                 .expect("active")
                 .is_empty(),
-            "lease expires when the fake clock passes its TTL"
+            "lease expires when the fake clock passes its TTL and liveness window"
         );
 
         let _ = std::fs::remove_file(&db_path);
