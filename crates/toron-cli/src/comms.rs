@@ -167,7 +167,7 @@ pub async fn run_comms(
             };
             let batch = store.next(&reader, a.stream.as_deref(), a.peek).await;
             if batch.is_ok() {
-                let now_us = toron_core::mailbox::lease_liveness::host_now_us();
+                let now_us = mailbox.now_us();
                 mailbox.record_inbox_poll(&a.project, &a.who, now_us).await;
             }
             if batch.is_ok() && !a.peek {

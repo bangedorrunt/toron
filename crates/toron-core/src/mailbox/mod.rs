@@ -609,7 +609,7 @@ impl Mailbox {
     /// A build fans out into per-agent bus replays (`load_many` →
     /// `contact_policy_for` → `collect_replay` per roster npub); retrying it
     /// per inbound event starved the runtime and hung every tool call.
-    const UNWRAP_REBUILD_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+    const UNWRAP_REBUILD_MIN_INTERVAL: i64 = 2_000_000;
 
     /// Drive the unwrap loop to completion (runs until the subscription
     /// closes). See [`Self::spawn_unwrap_loop`].
@@ -631,13 +631,11 @@ impl Mailbox {
                 continue;
             }
             let sig = self.local_agent_signature();
-            let rebuild = policy.should_rebuild(
-                current.as_ref().map(|(s, _)| s.as_str()),
-                &sig,
-                std::time::Instant::now(),
-            );
+            let now_us = self.now_us();
+            let rebuild =
+                policy.should_rebuild(current.as_ref().map(|(s, _)| s.as_str()), &sig, now_us);
             if rebuild {
-                policy.record_attempt(sig.clone(), std::time::Instant::now());
+                policy.record_attempt(sig.clone(), now_us);
                 current = self.build_unwrap_pipeline().await.map(|p| (sig, p));
             }
             if let Some((_, pipeline)) = &current {
@@ -845,12 +843,12 @@ pub async fn collect_replay_to_eose(bus: &dyn Bus, filter: Filter) -> Result<Vec
 /// live pipeline's signature no longer matches, but never more often than
 /// `min_interval` regardless of how events arrive.
 struct UnwrapRebuildPolicy {
-    last_attempt_at: Option<std::time::Instant>,
-    min_interval: std::time::Duration,
+    last_attempt_at: Option<i64>,
+    min_interval: i64,
 }
 
 impl UnwrapRebuildPolicy {
-    const fn new(min_interval: std::time::Duration) -> Self {
+    const fn new(min_interval: i64) -> Self {
         Self {
             last_attempt_at: None,
             min_interval,
@@ -861,23 +859,18 @@ impl UnwrapRebuildPolicy {
     ///
     /// `current_sig` is the signature of the successfully-built pipeline
     /// (`None` until one succeeds); `sig` is the current key-set signature.
-    fn should_rebuild(
-        &self,
-        current_sig: Option<&str>,
-        sig: &str,
-        now: std::time::Instant,
-    ) -> bool {
+    fn should_rebuild(&self, current_sig: Option<&str>, sig: &str, now_us: i64) -> bool {
         if current_sig == Some(sig) {
             return false;
         }
         self.last_attempt_at
-            .is_none_or(|t| now.duration_since(t) >= self.min_interval)
+            .is_none_or(|t| now_us.saturating_sub(t) >= self.min_interval)
     }
 
     /// Record an attempt BEFORE awaiting the build so failures consume this
     /// event's rebuild budget too.
-    fn record_attempt(&mut self, _sig: String, now: std::time::Instant) {
-        self.last_attempt_at = Some(now);
+    fn record_attempt(&mut self, _sig: String, now_us: i64) {
+        self.last_attempt_at = Some(now_us);
     }
 }
 
@@ -974,8 +967,6 @@ mod tests {
     use crate::index::schema;
     use crate::nostr::identity::AgentProfile;
 
-    use std::time::Duration;
-
     #[tokio::test]
     async fn mailbox_clock_seam_reads_injected_clock() {
         let db =
@@ -1002,49 +993,49 @@ mod tests {
 
     #[test]
     fn rebuild_policy_first_event_builds() {
-        let policy = UnwrapRebuildPolicy::new(Duration::from_secs(2));
-        let now = std::time::Instant::now();
+        let policy = UnwrapRebuildPolicy::new(2_000_000);
+        let now = 1_700_000_000_000_000i64;
         assert!(policy.should_rebuild(None, "sig-a", now));
     }
 
     #[test]
     fn rebuild_policy_failed_build_not_retried_per_event() {
-        let mut policy = UnwrapRebuildPolicy::new(Duration::from_secs(2));
-        let now = std::time::Instant::now();
+        let mut policy = UnwrapRebuildPolicy::new(2_000_000);
+        let now = 1_700_000_000_000_000i64;
         assert!(policy.should_rebuild(None, "sig-a", now));
         policy.record_attempt("sig-a".into(), now);
         assert!(
-            !policy.should_rebuild(None, "sig-a", now + Duration::from_millis(100)),
+            !policy.should_rebuild(None, "sig-a", now + 100_000),
             "identical failed sig must be rate-limited, not retried per event"
         );
     }
 
     #[test]
     fn rebuild_policy_rate_limits_changed_sig_within_interval() {
-        let mut policy = UnwrapRebuildPolicy::new(Duration::from_secs(2));
-        let now = std::time::Instant::now();
+        let mut policy = UnwrapRebuildPolicy::new(2_000_000);
+        let now = 1_700_000_000_000_000i64;
         policy.record_attempt("sig-a".into(), now);
         assert!(
-            !policy.should_rebuild(None, "sig-b", now + Duration::from_millis(1999)),
+            !policy.should_rebuild(None, "sig-b", now + 1_999_000),
             "inside the interval even a changed sig waits (flap guard)"
         );
         assert!(
-            policy.should_rebuild(None, "sig-b", now + Duration::from_secs(2)),
+            policy.should_rebuild(None, "sig-b", now + 2_000_000),
             "after the interval a new sig builds"
         );
     }
 
     #[test]
     fn rebuild_policy_live_pipeline_matching_sig_skips() {
-        let mut policy = UnwrapRebuildPolicy::new(Duration::from_secs(2));
-        let now = std::time::Instant::now();
+        let mut policy = UnwrapRebuildPolicy::new(2_000_000);
+        let now = 1_700_000_000_000_000i64;
         policy.record_attempt("sig-a".into(), now);
         assert!(
-            !policy.should_rebuild(Some("sig-a"), "sig-a", now + Duration::from_secs(60)),
+            !policy.should_rebuild(Some("sig-a"), "sig-a", now + 60_000_000),
             "live pipeline already matches — no rebuild"
         );
         assert!(
-            policy.should_rebuild(Some("sig-old"), "sig-new", now + Duration::from_secs(60)),
+            policy.should_rebuild(Some("sig-old"), "sig-new", now + 60_000_000),
             "changed key set after interval — rebuild"
         );
     }

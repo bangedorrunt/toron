@@ -42,7 +42,9 @@
 //! [`REQUEST_RELEASE_TIER_WINDOW_SECS`] escalates to a kind-14 DM to the
 //! captain (the operator key). Force-release stays the operator last resort.
 
-use crate::nostr::{Event, EventId, Keys, Kind, PublicKey, Tag, Timestamp};
+#[cfg(test)]
+use crate::nostr::Timestamp;
+use crate::nostr::{Event, EventId, Keys, Kind, PublicKey, Tag};
 
 use crate::bus::EnvelopeTtl;
 use crate::bus::addressable::is_revocation;
@@ -657,9 +659,10 @@ impl Mailbox {
         }
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut result = AcquireResult::default();
+        let now_us = self.now_us();
+        let created = self.now_timestamp();
 
         for path in paths {
-            let now_us = Self::kernel_now_us();
             let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
             let closed_beads = if closed_bead_reconcile_enabled() {
                 closed_bead_ids_from_cwd_ancestors()
@@ -735,7 +738,6 @@ impl Mailbox {
             let ttl = EnvelopeTtl {
                 secs: Some(ttl_secs),
             };
-            let created = Timestamp::now();
             if let Some(exp) = ttl.expiration_tag(created) {
                 tags.push(exp);
             }
@@ -821,7 +823,7 @@ impl Mailbox {
                 epoch,
             });
         }
-        let now_us = super::lease_liveness::host_now_us();
+        let now_us = self.now_us();
         self.record_inbox_poll(project_slug, agent_name, now_us)
             .await;
         Ok(result)
@@ -852,11 +854,13 @@ impl Mailbox {
         // own poll and the lock is never released (measured, bd-0uzrq.7).
         // 30s absorbs a slow decision (an in-process store read has been
         // measured at 10s) while still failing loud on a leaked holder.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                Err(std::fs::TryLockError::WouldBlock)
+                    if tokio::time::Instant::now() < deadline =>
+                {
                     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
@@ -884,6 +888,7 @@ impl Mailbox {
         let project_slug = &self.canonical_project(project_slug).await;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut result = IntentResult::default();
+        let created = self.now_timestamp();
         for path in paths {
             let d = format!("{project_slug}:{path}");
             let ttl = ttl_secs.unwrap_or(INTENT_TTL_SECS);
@@ -896,7 +901,6 @@ impl Mailbox {
                 ],
                 Some(project_slug),
             );
-            let created = Timestamp::now();
             if let Some(exp) = (EnvelopeTtl { secs: Some(ttl) }).expiration_tag(created) {
                 tags.push(exp);
             }
@@ -947,7 +951,7 @@ impl Mailbox {
             ..Default::default()
         };
         for path in paths {
-            let now_us = Self::kernel_now_us();
+            let now_us = self.now_us();
             let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
             let closed_beads = if closed_bead_reconcile_enabled() {
                 closed_bead_ids_from_cwd_ancestors()
@@ -1030,7 +1034,7 @@ impl Mailbox {
         report.total_conflicting_reservations =
             report.conflicts.iter().map(|c| c.holders.len()).sum();
         report.slot_holders = match self.index_pool() {
-            Some(pool) => crate::index::slots::active_slots(pool, project_slug)
+            Some(pool) => crate::index::slots::active_slots(pool, project_slug, self.now_us())
                 .await
                 .unwrap_or_default()
                 .into_iter()
@@ -1078,7 +1082,7 @@ impl Mailbox {
     ) -> anyhow::Result<RenewResult> {
         let project_slug = &self.canonical_project(project_slug).await;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
-        let now_secs = Timestamp::now().as_secs() as i64;
+        let now_secs = self.now_timestamp().as_secs() as i64;
         // bd-kyute: renew must not undo the acquire cap. Clamp both the
         // extension and the resulting absolute expiry to the same ceiling.
         let cap_secs = MAX_RESERVATION_TTL_SECS;
@@ -1116,7 +1120,7 @@ impl Mailbox {
             ];
             let mut tags =
                 with_project_scoping(toron_kind(FILE_RESERVATION), base, Some(project_slug));
-            let created = Timestamp::now();
+            let created = self.now_timestamp();
             // and produced a 2x expiry (parity bug bd-XXX).
             let new_expiry_secs = old_expiry_secs
                 .map(|abs| (abs as u64).saturating_add(extend_secs))
@@ -1179,7 +1183,7 @@ impl Mailbox {
             });
             result.renewed += 1;
         }
-        let now_us = super::lease_liveness::host_now_us();
+        let now_us = self.now_us();
         self.record_inbox_poll(project_slug, agent_name, now_us)
             .await;
         Ok(result)
@@ -1228,7 +1232,7 @@ impl Mailbox {
                 toron_kind(FILE_RESERVATION),
                 marker_content("released", None, res.epoch),
                 tags,
-                Timestamp::now(),
+                self.now_timestamp(),
             )?;
             self.bus.publish(event.clone()).await?;
             self.project_lease_status(
@@ -1319,7 +1323,7 @@ impl Mailbox {
             toron_kind(FILE_RESERVATION),
             marker_content("revoked", Some("stale-holder"), lease.epoch),
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         )?;
         assert!(is_revocation(&revoke), "revocation must be detectable");
         if !self.kernel_release_lease(project_slug, &lease).await {
@@ -1341,7 +1345,7 @@ impl Mailbox {
                 .map_err(|_| anyhow::anyhow!("bad holder npub"))?;
             let rumor = crate::nostr::gift_wrap::build_rumor(
                 holder_keys.public_key(),
-                Timestamp::now(),
+                self.now_timestamp(),
                 crate::nostr::Kind::PrivateDirectMessage,
                 vec![
                     Tag::parse(["toron-kind", "reservation-revoked"]).expect("kind"),
@@ -1416,7 +1420,7 @@ impl Mailbox {
                 .kernel_tick(
                     &project_slug,
                     &KernelMsg::ExpireTick {
-                        now_us: Self::kernel_now_us(),
+                        now_us: self.now_us(),
                     },
                 )
                 .await;
@@ -1451,7 +1455,7 @@ impl Mailbox {
                     toron_kind(FILE_RESERVATION),
                     marker_content("revoked", Some("ghost-pane"), lease.epoch),
                     tags,
-                    Timestamp::now(),
+                    self.now_timestamp(),
                 )?;
                 self.bus.publish(revoke.clone()).await?;
                 self.project_lease_status(&project_slug, &agent_pubkey, &path_pattern, "revoked")
@@ -1575,7 +1579,7 @@ impl Mailbox {
                 toron_kind(FILE_RESERVATION),
                 marker_content("revoked", Some(note), lease.epoch),
                 tags,
-                Timestamp::now(),
+                self.now_timestamp(),
             )?;
             assert!(is_revocation(&revoke), "revocation must be detectable");
             if !self.kernel_release_lease(project_slug, &lease).await {
@@ -1664,7 +1668,7 @@ impl Mailbox {
             };
             let rumor = gift_wrap::build_rumor(
                 operator.public_key(),
-                Timestamp::now(),
+                self.now_timestamp(),
                 Kind::PrivateDirectMessage,
                 vec![
                     Tag::parse(["toron-kind", "reservation-revoked"]).expect("kind"),
@@ -1735,7 +1739,7 @@ impl Mailbox {
                 toron_kind(FILE_RESERVATION),
                 marker_content("revoked", Some("bead-fenced"), lease.epoch),
                 tags,
-                Timestamp::now(),
+                self.now_timestamp(),
             )?;
             assert!(is_revocation(&revoke), "revocation must be detectable");
             if !self.kernel_release_lease(project_slug, &lease).await {
@@ -1826,7 +1830,7 @@ impl Mailbox {
         let filter = kind_project_filter(toron_kind(FILE_RESERVATION), project_slug);
         let events = super::collect_replay_to_eose(self.bus.as_ref(), filter).await?;
         let operator = self.operator.as_ref().map(nostr::key::Keys::public_key);
-        let now_secs = Timestamp::now().as_secs() as i64;
+        let now_secs = self.now_timestamp().as_secs() as i64;
         let mut out = Self::resolve_leases_from_events(&events, operator, now_secs);
 
         let now_us = now_secs * 1_000_000;
@@ -2279,7 +2283,7 @@ impl Mailbox {
     ) -> anyhow::Result<Vec<IntentReservation>> {
         let project_slug = &self.canonical_project(project_slug).await;
         let leases = self.resolved_leases(project_slug).await?;
-        let now_secs = Timestamp::now().as_secs() as i64;
+        let now_secs = self.now_timestamp().as_secs() as i64;
         let mut intents: Vec<IntentReservation> = leases
             .into_iter()
             .filter(|l| l.status == ReservationStatus::Intent)
@@ -2377,15 +2381,6 @@ impl Mailbox {
         (model, meta)
     }
 
-    /// Host clock for kernel Msgs (µs, ADR G7): read once per decision at
-    /// the host edge, never inside the tick.
-    fn kernel_now_us() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_micros() as i64)
-            .unwrap_or(0)
-    }
-
     /// Split kernel blockers into hard (Held) and soft (Intent) tiers.
     /// One splitter for both the acquire and check paths.
     fn split_blockers(
@@ -2474,7 +2469,7 @@ impl Mailbox {
         collect_replay(self.bus.as_ref(), filter)
             .await
             .is_ok_and(|events| {
-                let now = Timestamp::now().as_secs() as i64;
+                let now = self.now_timestamp().as_secs() as i64;
                 let last_active = events
                     .iter()
                     .filter(|e| e.pubkey.to_hex() == holder_pubkey)
@@ -2583,7 +2578,7 @@ impl Mailbox {
         }
         self.agent_keys_for(project_slug, to_agent)?;
 
-        let release_ts = Timestamp::now();
+        let release_ts = self.now_timestamp();
         // Same-second release-then-acquire is resolved by the epoch fence, so
         // the acquire must not be future-dated (a same-second release by the
         // transferee would then be ignored by resolve_lease_state).
@@ -2639,7 +2634,7 @@ impl Mailbox {
                     created_at_secs: acquire_ts.as_secs() as i64,
                     epoch: acquire_epoch,
                     state: EntryState::Held,
-                    now_us: Self::kernel_now_us(),
+                    now_us: self.now_us(),
                 },
             )
             .await;
@@ -2884,7 +2879,7 @@ impl Mailbox {
             return RequestReleaseStatus::Unknown;
         };
         let mut rumors = self.project_rumors(project_slug).await;
-        let now_secs = Timestamp::now().as_secs() as i64;
+        let now_secs = self.now_timestamp().as_secs() as i64;
         let Some(request) = rumors.iter_mut().find(|r| {
             r.kind == Kind::PrivateDirectMessage
                 && r.pubkey == keys.public_key()
@@ -2980,7 +2975,7 @@ impl Mailbox {
         };
         let rumor = gift_wrap::build_rumor(
             keys.public_key(),
-            Timestamp::now(),
+            self.now_timestamp(),
             Kind::PrivateDirectMessage,
             vec![
                 Tag::parse(["toron-kind", "request-release-escalation"]).expect("kind"),
@@ -3088,7 +3083,7 @@ impl Mailbox {
             let rel = std::path::Path::new(".audit").join(format!("{event_id}.{status}.json"));
             let content = format!(
                 r#"{{"d":"{d}","status":"{status}","event_id":"{event_id}","ts_us":{}}}"#,
-                crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
+                self.now_us()
             );
             if let Err(e) = archive.stage_file(&rel, content.as_bytes()) {
                 tracing::warn!("reservation audit stage_file failed ({status} {d}): {e}");
@@ -3161,7 +3156,7 @@ impl Mailbox {
         )
         .bind(project_slug)
         .bind(json)
-        .bind(Self::kernel_now_us())
+        .bind(self.now_us())
         .execute(pool)
         .await;
         if let Err(e) = result {
@@ -3204,9 +3199,7 @@ impl Mailbox {
         .bind(u.reason)
         .bind(u.event_id)
         .bind(u.expires_ts_us)
-        .bind(crate::index::writer::Clock::now_us(
-            &crate::index::writer::SystemClock,
-        ))
+        .bind(self.now_us())
         .bind(u.epoch as i64)
         .bind(u.repo_root)
         .execute(pool)
@@ -4526,7 +4519,7 @@ mod tests {
             "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
              VALUES ('demo', 'BlueLake', 'P', ?1)",
         )
-        .bind(crate::mailbox::lease_liveness::host_now_us())
+        .bind(mailbox.now_us())
         .execute(&pool)
         .await
         .expect("fresh cursor");
@@ -5380,6 +5373,84 @@ mod tests {
         );
 
         assert!(events.iter().all(|e| e.kind.as_u16() != 5));
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn reservations_fake_clock_drives_expiry() {
+        let t0 = 1_700_000_000_000_000i64;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(t0));
+        let db_path = std::env::temp_dir().join(format!(
+            "toron-res-fake-clock-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+            .await
+            .expect("bus");
+        let data_dir = std::env::temp_dir().join(format!(
+            "toron-res-data-fake-clock-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mailbox = Mailbox::new(
+            Arc::new(bus),
+            data_dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_agent_passphrase(PASSPHRASE)
+        .with_index_pool(pool)
+        .with_clock(clock.clone());
+        register(&mailbox, "demo", "BlueLake").await;
+
+        let acq = mailbox
+            .file_reservation_paths(
+                "demo",
+                "BlueLake",
+                &["src/**".into()],
+                Some(60),
+                true,
+                Some("bd-fake-clock"),
+            )
+            .await
+            .expect("acquire");
+        let granted = acq.granted.first().expect("granted");
+        assert_eq!(granted.expires_ts_us, Some(t0 + 60 * 1_000_000));
+
+        let events = collect_replay(
+            mailbox.bus.as_ref(),
+            kind_project_filter(toron_kind(FILE_RESERVATION), "demo"),
+        )
+        .await
+        .expect("collect");
+        let lease = events
+            .iter()
+            .find(|e| e.id.to_hex() == granted.id)
+            .expect("lease event");
+        assert_eq!(lease.created_at.as_secs(), 1_700_000_000);
+        assert_eq!(
+            mailbox
+                .active_reservations("demo")
+                .await
+                .expect("active")
+                .len(),
+            1,
+            "lease is live at the fake instant"
+        );
+
+        clock.set(t0 + 61 * 1_000_000);
+        assert!(
+            mailbox
+                .active_reservations("demo")
+                .await
+                .expect("active")
+                .is_empty(),
+            "lease expires when the fake clock passes its TTL"
+        );
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);

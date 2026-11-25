@@ -1079,7 +1079,7 @@ async fn v1_next_handler(
             );
         }
     };
-    let now_us = toron_core::mailbox::lease_liveness::host_now_us();
+    let now_us = mailbox.now_us();
     mailbox
         .record_inbox_poll(&req.project, &req.who, now_us)
         .await;

@@ -85,8 +85,8 @@ pub struct SlotLease {
 pub async fn try_acquire(
     pool: &SqlitePool,
     lease: &SlotLease,
+    now_us: i64,
 ) -> anyhow::Result<AcquireSlotResult> {
-    let now = now_us();
     let touched = sqlx::query(
         "INSERT INTO build_slots \
          (project_slug, slot, agent_name, agent_pubkey, exclusive, status, \
@@ -114,8 +114,8 @@ pub async fn try_acquire(
     .bind(lease.exclusive)
     .bind(&lease.event_id)
     .bind(lease.expires_ts_us)
-    .bind(now)
-    .bind(now)
+    .bind(now_us)
+    .bind(now_us)
     .execute(pool)
     .await?;
     if touched.rows_affected() > 0 {
@@ -128,7 +128,7 @@ pub async fn try_acquire(
             conflicts: Vec::new(),
         });
     }
-    let active = active_slots(pool, &lease.project_slug).await?;
+    let active = active_slots(pool, &lease.project_slug, now_us).await?;
     let holders = conflict_for(&active, &lease.slot, &lease.agent_pubkey, lease.exclusive);
     Ok(AcquireSlotResult {
         granted: Vec::new(),
@@ -140,7 +140,7 @@ pub async fn try_acquire(
 }
 
 /// Insert a slot lease (idempotent on (project_slug, slot, agent_pubkey)).
-pub async fn insert_slot(pool: &SqlitePool, lease: &SlotLease) -> anyhow::Result<()> {
+pub async fn insert_slot(pool: &SqlitePool, lease: &SlotLease, now_us: i64) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO build_slots \
          (project_slug, slot, agent_name, agent_pubkey, exclusive, status, \
@@ -161,7 +161,7 @@ pub async fn insert_slot(pool: &SqlitePool, lease: &SlotLease) -> anyhow::Result
     .bind(lease.exclusive)
     .bind(&lease.event_id)
     .bind(lease.expires_ts_us)
-    .bind(now_us())
+    .bind(now_us)
     .execute(pool)
     .await?;
     Ok(())
@@ -169,8 +169,11 @@ pub async fn insert_slot(pool: &SqlitePool, lease: &SlotLease) -> anyhow::Result
 
 /// Active (non-revoked, non-expired) leases for a project. TTL expiry is
 /// applied here (an expired lease is not active).
-pub async fn active_slots(pool: &SqlitePool, project_slug: &str) -> anyhow::Result<Vec<BuildSlot>> {
-    let now = now_us();
+pub async fn active_slots(
+    pool: &SqlitePool,
+    project_slug: &str,
+    now_us: i64,
+) -> anyhow::Result<Vec<BuildSlot>> {
     let rows = sqlx::query(
         "SELECT slot, agent_name, agent_pubkey, exclusive, status, expires_ts_us \
          FROM build_slots WHERE project_slug = ?1 AND status = 'active'",
@@ -183,7 +186,7 @@ pub async fn active_slots(pool: &SqlitePool, project_slug: &str) -> anyhow::Resu
         .filter_map(|r| {
             let expires: Option<i64> = r.get("expires_ts_us");
             if let Some(exp) = expires
-                && exp <= now
+                && exp <= now_us
             {
                 return None;
             }
@@ -277,6 +280,7 @@ pub async fn renew_slot(
 }
 
 /// Microsecond clock (i64-µs, ADR G7).
+#[cfg(test)]
 fn now_us() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -319,7 +323,7 @@ mod tests {
             let pool = p.clone();
             handles.push(tokio::spawn(async move {
                 let npub = format!("racer-{i:02}");
-                try_acquire(&pool, &lease("ci", &format!("R{i}"), &npub, true)).await
+                try_acquire(&pool, &lease("ci", &format!("R{i}"), &npub, true), now_us()).await
             }));
         }
         let mut winners = 0u32;
@@ -342,26 +346,26 @@ mod tests {
     #[tokio::test]
     async fn try_acquire_own_reacquire_and_shared_coexist() {
         let (p, dir) = pool("reacq").await;
-        let r1 = try_acquire(&p, &lease("ci", "A", "aaa", true))
+        let r1 = try_acquire(&p, &lease("ci", "A", "aaa", true), now_us())
             .await
             .unwrap();
         assert_eq!(r1.granted.len(), 1);
-        let r2 = try_acquire(&p, &lease("ci", "A", "aaa", true))
+        let r2 = try_acquire(&p, &lease("ci", "A", "aaa", true), now_us())
             .await
             .unwrap();
         assert_eq!(r2.granted.len(), 1, "own re-acquire wins");
         assert!(r2.conflicts.is_empty());
 
-        let s1 = try_acquire(&p, &lease("sh", "A", "aaa", false))
+        let s1 = try_acquire(&p, &lease("sh", "A", "aaa", false), now_us())
             .await
             .unwrap();
         assert_eq!(s1.granted.len(), 1);
-        let s2 = try_acquire(&p, &lease("sh", "B", "bbb", false))
+        let s2 = try_acquire(&p, &lease("sh", "B", "bbb", false), now_us())
             .await
             .unwrap();
         assert_eq!(s2.granted.len(), 1, "shared coexists");
         assert!(s2.conflicts.is_empty());
-        let shared = active_slots(&p, "demo").await.unwrap();
+        let shared = active_slots(&p, "demo", now_us()).await.unwrap();
         let holders: Vec<&str> = shared
             .iter()
             .filter(|s| s.slot == "sh")
@@ -377,10 +381,10 @@ mod tests {
     #[tokio::test]
     async fn exclusive_acquire_conflicts_with_others() {
         let (p, dir) = pool("excl").await;
-        insert_slot(&p, &lease("ci", "A", "aaa", true))
+        insert_slot(&p, &lease("ci", "A", "aaa", true), now_us())
             .await
             .unwrap();
-        let active = active_slots(&p, "demo").await.unwrap();
+        let active = active_slots(&p, "demo", now_us()).await.unwrap();
 
         let c1 = conflict_for(&active, "ci", "bbb", true);
         assert_eq!(c1, vec!["aaa".to_string()], "exclusive vs exclusive");
@@ -395,10 +399,10 @@ mod tests {
     #[tokio::test]
     async fn shared_does_not_conflict_with_shared() {
         let (p, dir) = pool("shared").await;
-        insert_slot(&p, &lease("ci", "A", "aaa", false))
+        insert_slot(&p, &lease("ci", "A", "aaa", false), now_us())
             .await
             .unwrap();
-        let active = active_slots(&p, "demo").await.unwrap();
+        let active = active_slots(&p, "demo", now_us()).await.unwrap();
         let c = conflict_for(&active, "ci", "bbb", false);
         assert!(c.is_empty(), "shared holders coexist");
         let _ = std::fs::remove_dir_all(dir);
@@ -413,10 +417,11 @@ mod tests {
                 expires_ts_us: Some(now_us() - 1000),
                 ..lease("ci", "A", "aaa", true)
             },
+            now_us(),
         )
         .await
         .unwrap();
-        let active = active_slots(&p, "demo").await.unwrap();
+        let active = active_slots(&p, "demo", now_us()).await.unwrap();
         assert!(active.is_empty(), "expired lease is not active");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -424,19 +429,19 @@ mod tests {
     #[tokio::test]
     async fn release_and_revoke_flows() {
         let (p, dir) = pool("lifecycle").await;
-        insert_slot(&p, &lease("ci", "A", "aaa", true))
+        insert_slot(&p, &lease("ci", "A", "aaa", true), now_us())
             .await
             .unwrap();
 
         assert!(release_slot(&p, "demo", "ci", "aaa").await.unwrap());
         assert!(!release_slot(&p, "demo", "ci", "aaa").await.unwrap());
 
-        insert_slot(&p, &lease("ci", "B", "bbb", true))
+        insert_slot(&p, &lease("ci", "B", "bbb", true), now_us())
             .await
             .unwrap();
         assert!(revoke_slot(&p, "demo", "ci").await.unwrap());
         assert!(
-            active_slots(&p, "demo").await.unwrap().is_empty(),
+            active_slots(&p, "demo", now_us()).await.unwrap().is_empty(),
             "revoked not active"
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -452,6 +457,7 @@ mod tests {
                 expires_ts_us: Some(t0 + 60_000_000),
                 ..lease("ci", "A", "aaa", true)
             },
+            now_us(),
         )
         .await
         .unwrap();
@@ -460,7 +466,7 @@ mod tests {
                 .await
                 .unwrap()
         );
-        let active = active_slots(&p, "demo").await.unwrap();
+        let active = active_slots(&p, "demo", now_us()).await.unwrap();
         assert_eq!(active[0].expires_ts_us, Some(t0 + 600_000_000), "renewed");
         let _ = std::fs::remove_dir_all(dir);
     }

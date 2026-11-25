@@ -116,10 +116,10 @@ async fn sc6_build_slot_serialization_and_ttl() {
         event_id: "expired-evt".into(),
         expires_ts_us: Some(past),
     };
-    toron_core::index::slots::insert_slot(&pool, &lease)
+    toron_core::index::slots::insert_slot(&pool, &lease, now_us())
         .await
         .expect("insert expired lease");
-    let active2 = active_slots(&pool, "demo")
+    let active2 = active_slots(&pool, "demo", now_us())
         .await
         .expect("active after expired");
     assert!(

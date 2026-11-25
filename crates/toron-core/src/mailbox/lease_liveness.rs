@@ -97,9 +97,6 @@ pub fn apply_snapshot(prev: ActivityMap, next: Option<ActivityMap>) -> ActivityM
     next.unwrap_or(prev)
 }
 
-/// Host clock micros. Called ONLY at an effect edge by the command that
-/// records activity; the value travels as an argument from there (the
-/// predicate and the fold never read the clock — substitution in tests).
 pub fn host_now_us() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

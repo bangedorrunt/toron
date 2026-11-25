@@ -48,7 +48,8 @@ impl Mailbox {
         let pool = self.index_pool_required()?;
 
         let d = format!("{project_slug}:{slot}");
-        let created = Timestamp::now();
+        let now_us = self.now_us();
+        let created = self.now_timestamp();
         let ttl_secs = ttl_secs.unwrap_or(crate::bus::DEFAULT_ENVELOPE_TTL_SECS);
         let expires = created.as_secs() + ttl_secs;
         let base = vec![
@@ -75,6 +76,7 @@ impl Mailbox {
                 event_id: event.id.to_hex(),
                 expires_ts_us: Some(expires as i64 * 1_000_000),
             },
+            now_us,
         )
         .await?;
         if !decision.conflicts.is_empty() {
@@ -126,8 +128,8 @@ impl Mailbox {
         let pool = self.index_pool_required()?;
 
         // (parity bug bd-XXX: reported under-extension to ~10s).
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
-        let existing = active_slot(pool, project_slug, slot, &npub).await;
+        let now_us = self.now_us();
+        let existing = active_slot(pool, project_slug, slot, &npub, now_us).await;
         let base_abs_us = existing
             .as_ref()
             .and_then(|s| s.expires_ts_us)
@@ -140,7 +142,7 @@ impl Mailbox {
         }
 
         let d = format!("{project_slug}:{slot}");
-        let created = Timestamp::now();
+        let created = self.now_timestamp();
         let expires_secs = (new_expiry / 1_000_000) as u64;
         let base = vec![
             Tag::parse(["d", &d]).expect("d"),
@@ -156,7 +158,7 @@ impl Mailbox {
         )?;
         self.bus.publish(event.clone()).await?;
 
-        Ok(active_slot(pool, project_slug, slot, &npub).await)
+        Ok(active_slot(pool, project_slug, slot, &npub, now_us).await)
     }
 
     /// `release_build_slot`: mark an active lease released (non-destructive).
@@ -183,7 +185,7 @@ impl Mailbox {
                 toron_kind(BUILD_SLOT),
                 r#"{"status":"released"}"#,
                 tags,
-                Timestamp::now(),
+                self.now_timestamp(),
             )?;
             self.bus.publish(event.clone()).await?;
         }
@@ -198,8 +200,9 @@ async fn active_slot(
     project_slug: &str,
     slot: &str,
     agent_pubkey: &str,
+    now_us: i64,
 ) -> Option<slots::BuildSlot> {
-    slots::active_slots(pool, project_slug)
+    slots::active_slots(pool, project_slug, now_us)
         .await
         .ok()?
         .into_iter()
