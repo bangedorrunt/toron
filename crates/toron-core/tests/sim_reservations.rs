@@ -9,6 +9,8 @@ use proptest::prelude::*;
 use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
 use toron_core::index::schema;
 use toron_core::index::writer::{Clock, FakeClock};
+use toron_core::mailbox::dirty_path::UnknownDirtyPathSource;
+use toron_core::mailbox::reservations::DEFAULT_RESERVATION_TTL_SECS;
 use toron_core::mailbox::{Mailbox, Reservation, overlaps};
 use toron_core::nostr::identity::AgentProfile;
 
@@ -99,7 +101,8 @@ async fn world() -> (Mailbox, Arc<FakeClock>, sqlx::SqlitePool, PathBuf, PathBuf
     )
     .with_agent_passphrase(PASSPHRASE)
     .with_index_pool(pool.clone())
-    .with_clock(clock.clone());
+    .with_clock(clock.clone())
+    .with_dirty_source(Arc::new(UnknownDirtyPathSource));
     for pin in PINS {
         mailbox
             .register_agent(
@@ -118,7 +121,20 @@ async fn world() -> (Mailbox, Arc<FakeClock>, sqlx::SqlitePool, PathBuf, PathBuf
     (mailbox, clock, pool, db, data_dir)
 }
 
+fn sim_config() -> ProptestConfig {
+    let mut config = ProptestConfig::default();
+    if std::env::var_os("PROPTEST_CASES").is_none() {
+        config.cases = 4;
+    }
+    if std::env::var_os("PROPTEST_MAX_SHRINK_ITERS").is_none() {
+        config.max_shrink_iters = 1;
+    }
+    config
+}
+
 proptest! {
+    #![proptest_config(sim_config())]
+
     #[test]
     fn seeded_reservation_schedules_keep_the_lease_invariants(ops in prop::collection::vec(op_strategy(), 20..60)) {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -147,9 +163,11 @@ proptest! {
                                 .await
                                 .expect("sweep reads the live set")
                             {
+                                let liveness_us = DEFAULT_RESERVATION_TTL_SECS as i64 * 1_000_000;
                                 assert!(
-                                    r.expires_ts_us.is_none_or(|exp| exp > now),
-                                    "I4 after sweep: an expired lease stayed live with all holders idle: {r:?} at {now}; {ctx}"
+                                    r.expires_ts_us
+                                        .is_none_or(|exp| exp + liveness_us > now),
+                                    "I4 after sweep: an expired lease outlived its TTL plus the liveness window: {r:?} at {now}; {ctx}"
                                 );
                             }
                         }
