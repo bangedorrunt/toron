@@ -16,6 +16,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::nostr::{Event, Keys};
 use nostr_sdk::authenticator::SignerAuthenticator;
@@ -60,6 +61,8 @@ pub struct RelayBusConfig {
     pub federation_policy_enabled: bool,
     /// Federation hardening policy (A4): mode, AUTH, POW, allowlist.
     pub federation: crate::bus::FederationPolicy,
+    /// Reconnect retry interval. `None` keeps the nostr-sdk default.
+    pub reconnect_interval: Option<Duration>,
 }
 
 impl Default for RelayBusConfig {
@@ -69,6 +72,7 @@ impl Default for RelayBusConfig {
             keys: Keys::generate(),
             federation_policy_enabled: true,
             federation: crate::bus::FederationPolicy::default(),
+            reconnect_interval: None,
         }
     }
 }
@@ -101,10 +105,12 @@ impl RelayBus {
             .authenticator(SignerAuthenticator::new(config.keys.clone()))
             .build();
         for relay in &config.relays {
-            client
-                .add_relay(&relay.url)
-                .await
-                .map_err(|e| BusError::Transport(format!("add_relay {}: {e}", relay.url)))?;
+            let add = client.add_relay(&relay.url);
+            let added = match config.reconnect_interval {
+                Some(interval) => add.retry_interval(interval).await,
+                None => add.await,
+            };
+            added.map_err(|e| BusError::Transport(format!("add_relay {}: {e}", relay.url)))?;
         }
         client.connect().await;
 
@@ -346,6 +352,7 @@ mod tests {
                 auth_required: false,
                 ..Default::default()
             },
+            reconnect_interval: None,
         };
         let err = match RelayBus::open(config).await {
             Ok(_) => panic!("doctor must reject misconfigured public federation"),

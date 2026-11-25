@@ -1,8 +1,8 @@
-// governed-by: ADR-0003
+// governed-by: ADR-0035
 #![cfg(test)]
 
-//! Seeded relay fault simulation (bd-gdg2.8). The relay is the only faulted
-//! component; `RelayBus` is exercised unchanged.
+//! Seeded relay fault simulation (bd-gdg2.8, bd-34fc). The relay is the only
+//! faulted component; `RelayBus` is exercised unchanged.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use crate::nostr::{Event, Keys, Kind, Tag, Timestamp, gift_wrap};
 
 const N: usize = 20;
 
-async fn bus_for(url: &str) -> RelayBus {
+async fn bus_for(url: &str, reconnect_interval: Option<Duration>) -> RelayBus {
     RelayBus::open(RelayBusConfig {
         relays: vec![RelayConfig {
             url: url.to_string(),
@@ -25,6 +25,7 @@ async fn bus_for(url: &str) -> RelayBus {
         }],
         keys: Keys::generate(),
         federation_policy_enabled: true,
+        reconnect_interval,
         ..Default::default()
     })
     .await
@@ -44,26 +45,47 @@ fn wrapped(i: usize) -> Event {
     gift_wrap::gift_wrap(&sender, &recipient.public_key(), rumor).expect("wrap")
 }
 
-async fn run_case(seed: u64, close_after: Option<usize>) {
+async fn run_case(
+    seed: u64,
+    close_after: Option<usize>,
+    reconnect_interval: Option<Duration>,
+    reorder_window: usize,
+) {
     let plan = FaultPlan {
         seed,
         drop_pct: 0,
         dup_pct: 40,
-        reorder_window: 3,
+        reorder_window,
         eose_delay_ms: 0,
         close_after,
     };
     let relay = MockRelay::start_with_fault(plan).await;
     let url = relay.url().to_string();
 
-    let subscriber = bus_for(&url).await;
-    let publishers = [bus_for(&url).await, bus_for(&url).await];
+    let subscriber = bus_for(&url, reconnect_interval).await;
+    let publishers = [
+        bus_for(&url, reconnect_interval).await,
+        bus_for(&url, reconnect_interval).await,
+    ];
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     let mut sub = subscriber
         .subscribe(Filter::new().kinds([Kind::GiftWrap]))
         .await
         .expect("subscribe");
+
+    let ready = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(ev) = sub.next().await {
+            if matches!(ev, SubscriptionEvent::Eose) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        ready.is_ok(),
+        "subscription must reach EOSE before publishing"
+    );
 
     for i in 0..N {
         publishers[i % 2]
@@ -74,7 +96,8 @@ async fn run_case(seed: u64, close_after: Option<usize>) {
 
     let mut ids = HashSet::new();
     let mut eose_count = 0usize;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut closed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(4_500);
     while tokio::time::Instant::now() < deadline {
         let next = tokio::time::timeout(Duration::from_millis(200), sub.next()).await;
         let ev = match next {
@@ -88,20 +111,29 @@ async fn run_case(seed: u64, close_after: Option<usize>) {
                 assert!(ids.insert(event.id.to_hex()), "R1: no duplicate delivery");
             }
             SubscriptionEvent::Eose => eose_count += 1,
-            SubscriptionEvent::Closed(_) => break,
+            SubscriptionEvent::Closed(_) => {
+                closed = true;
+                break;
+            }
         }
         if ids.len() == N {
             break;
         }
     }
 
-    assert!(eose_count <= 1, "R2: at most one EOSE per subscription");
     if close_after.is_none() {
+        assert!(eose_count <= 1, "R2: at most one EOSE per subscription");
         assert_eq!(
             ids.len(),
             N,
             "R5: every published event surfaces exactly once"
         );
+    } else {
+        assert!(
+            !closed,
+            "R4: a reconnecting subscription must not be Closed"
+        );
+        assert_eq!(ids.len(), N, "R4: replay heals with exactly-once delivery");
     }
     relay.shutdown();
 }
@@ -115,13 +147,16 @@ proptest! {
             .enable_all()
             .build()
             .expect("runtime");
-        rt.block_on(run_case(seed, None));
+        rt.block_on(run_case(seed, None, None, 3));
     }
 }
 
 #[tokio::test]
-async fn relay_close_never_hangs_the_subscription() {
-    tokio::time::timeout(Duration::from_secs(5), run_case(7, Some(4)))
-        .await
-        .expect("R4: a closed relay must not hang the subscription");
+async fn relay_close_heals_by_reconnect_and_req_replay() {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        run_case(7, Some(4), Some(Duration::from_millis(200)), 0),
+    )
+    .await
+    .expect("R4: a closed relay must heal inside the bound");
 }

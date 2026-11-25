@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use tokio::net::{TcpListener, TcpStream};
@@ -29,6 +30,7 @@ use ::nostr::message::relay::RelayMessage;
 #[derive(Default)]
 struct RelayState {
     events: Vec<Event>,
+    close_fired: AtomicBool,
 }
 
 /// Deterministic frame faults for simulation tests. `none()` keeps the
@@ -202,7 +204,7 @@ async fn handle_conn(
     let mut local_subs: Vec<(SubscriptionId, Filter)> = Vec::new();
     let mut live_rx = live_tx.subscribe();
 
-    loop {
+    'conn: loop {
         tokio::select! {
             msg = stream.next() => {
                 let Some(msg) = msg else { break };
@@ -235,6 +237,13 @@ async fn handle_conn(
                         }
                     }
                     ClientMessage::Req { subscription_id, filters } => {
+                        if fault.plan.close_after.is_some()
+                            && !state.lock().close_fired.swap(true, Ordering::SeqCst)
+                        {
+                            // This subscription owns the one socket close.
+                        } else {
+                            fault.plan.close_after = None;
+                        }
                         let sub_id = subscription_id.into_owned();
                         let filter = filters
                             .into_iter()
@@ -247,16 +256,16 @@ async fn handle_conn(
                                 let msg = RelayMessage::event(sub_id.clone(), ev);
                                 fault.frame(&mut sink, WsMessage::Text(msg.as_json())).await?;
                                 if fault.closed() {
-                                    break;
+                                    break 'conn;
                                 }
                             }
                         }
                         if fault.closed() {
-                            break;
+                            break 'conn;
                         }
                         fault.eose(&mut sink, sub_id.clone()).await?;
                         if fault.closed() {
-                            break;
+                            break 'conn;
                         }
                         local_subs.push((sub_id, filter));
                     }
@@ -273,11 +282,16 @@ async fn handle_conn(
                         let subs = local_subs.clone();
                         for (sub_id, filter) in subs {
                             if filter.match_event(&event, MatchEventOptions::default()) {
-                                let msg = RelayMessage::event(sub_id, event.clone());
+                                let msg = RelayMessage::event(sub_id.clone(), event.clone());
                                 fault.frame(&mut sink, WsMessage::Text(msg.as_json())).await?;
                                 fault.flush(&mut sink).await?;
                                 if fault.closed() {
-                                    break;
+                                    let close = RelayMessage::closed(
+                                        sub_id.clone(),
+                                        "rate-limited: relay close simulation",
+                                    );
+                                    let _ = sink.send(WsMessage::Text(close.as_json())).await;
+                                    break 'conn;
                                 }
                             }
                         }
