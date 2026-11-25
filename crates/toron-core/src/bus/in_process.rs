@@ -29,6 +29,7 @@ use crate::bus::event_store::BusEventStore;
 use crate::bus::{
     Bus, BusError, Filter, Health, PublishOk, Subscription, SubscriptionEvent, SubscriptionId,
 };
+use crate::index::writer::{Clock, SystemClock};
 
 /// Pipeline stage names (for stage logging on rejection).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,7 +170,16 @@ impl InProcessBus {
 
     /// Open the bus on a SQLite pool (event-store table created idempotently).
     pub async fn open(pool: SqlitePool, config: InProcessBusConfig) -> anyhow::Result<Self> {
-        let store = BusEventStore::new(pool).await?;
+        Self::open_with_clock(pool, config, Arc::new(SystemClock)).await
+    }
+
+    /// Open the bus with a supplied clock for the event store.
+    pub async fn open_with_clock(
+        pool: SqlitePool,
+        config: InProcessBusConfig,
+        clock: Arc<dyn Clock>,
+    ) -> anyhow::Result<Self> {
+        let store = BusEventStore::new(pool).await?.with_clock(clock);
         let prune_store = store.clone();
         tokio::spawn(async move {
             loop {

@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::{Event, MatchEventOptions, SingleLetterTag, Timestamp};
 
 /// Max rows kept in the bus store. Beyond this, the oldest envelopes are
@@ -131,11 +132,11 @@ const SNAPSHOT_MEMO_CAP: usize = 64;
 /// NIP-40: an event whose `expiration` tag is at or before now must never
 /// surface from replay, even when a snapshot memo still lists its id
 /// (the row sits until prune, ≤ PRUNE_INTERVAL).
-fn event_is_expired(event: &Event) -> bool {
+fn event_is_expired(event: &Event, now_secs: u64) -> bool {
     event
         .tags
         .expiration()
-        .is_some_and(|exp| exp.as_secs() <= Timestamp::now().as_secs())
+        .is_some_and(|exp| exp.as_secs() <= now_secs)
 }
 
 /// Exact-compare key for the snapshot memo: everything that decides the
@@ -192,6 +193,7 @@ impl SnapMemos {
 #[derive(Clone)]
 pub struct BusEventStore {
     pub(crate) pool: SqlitePool,
+    clock: Arc<dyn Clock>,
     /// bd-py9o: hot memo of parsed events (`event_id -> Event`), shared
     /// across clones. `replay()` hydrates from it instead of re-running
     /// serde_json over every matching row on every subscribe — fleet polling
@@ -235,6 +237,7 @@ impl BusEventStore {
         sqlx::raw_sql(EVENT_ARRIVAL_DDL).execute(&pool).await?;
         let store = Self {
             pool,
+            clock: Arc::new(SystemClock),
             hot: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             snaps: Arc::new(parking_lot::Mutex::new(SnapMemos::default())),
             parsed_rows: Arc::new(AtomicU64::new(0)),
@@ -256,6 +259,16 @@ impl BusEventStore {
             }
         }
         Ok(store)
+    }
+
+    /// Use a supplied clock instead of the wall clock.
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn now_timestamp(&self) -> Timestamp {
+        Timestamp::from_secs((self.clock.now_us() / 1_000_000) as u64)
     }
 
     /// Give an arrival seq to every stored event that lacks one, in rowid
@@ -324,7 +337,7 @@ impl BusEventStore {
         let sql = Self::arrivals_after_sql(kinds.len());
         let mut q = sqlx::query_as::<_, (i64, String)>(&sql)
             .bind(i64::try_from(after).unwrap_or(i64::MAX))
-            .bind(Timestamp::now().as_secs() as i64)
+            .bind(self.now_timestamp().as_secs() as i64)
             .bind(i64::try_from(limit).unwrap_or(i64::MAX));
         for k in kinds {
             q = q.bind(i64::from(*k));
@@ -699,9 +712,10 @@ impl BusEventStore {
         }
 
         let mut out: Vec<Event> = Vec::with_capacity(ids.len());
+        let now_secs = self.now_timestamp().as_secs();
         for id in ids.iter() {
             if let Some(ev) = resolved.get(id)
-                && !event_is_expired(ev)
+                && !event_is_expired(ev, now_secs)
                 && filter.match_event(ev, MatchEventOptions::default())
             {
                 out.push(ev.clone());
@@ -876,7 +890,7 @@ impl BusEventStore {
             tracing::warn!("bus planner stats refresh failed: {e}");
         }
         sqlx::query("DELETE FROM bus_events WHERE expires_at IS NOT NULL AND expires_at <= ?1")
-            .bind(Timestamp::now().as_secs() as i64)
+            .bind(self.now_timestamp().as_secs() as i64)
             .execute(&self.pool)
             .await?;
         self.heal_arrivals().await?;
@@ -1022,7 +1036,7 @@ impl BusEventStore {
                 String::new()
             }
         };
-        let now = Timestamp::now().as_secs() as i64;
+        let now = self.now_timestamp().as_secs() as i64;
 
         let mut rows: Vec<(String, i64)> = Vec::new();
         match kind_in_pred {
@@ -1091,6 +1105,7 @@ impl BusEventStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::writer::FakeClock;
     use crate::nostr::event::build_event;
     use crate::nostr::kinds::PROJECT_MANIFEST;
     use crate::nostr::{Keys, Tag};
@@ -1113,6 +1128,41 @@ mod tests {
             Timestamp::now(),
         )
         .expect("build")
+    }
+
+    #[tokio::test]
+    async fn nip40_expiration_follows_the_injected_clock() {
+        const NOW: u64 = 1_700_000_000;
+        let fake = FakeClock::new((NOW as i64) * 1_000_000);
+        let (store, _pool, path) = temp_store().await;
+        let store = store.with_clock(Arc::new(fake.clone()));
+        let expiring = build_event(
+            &Keys::generate(),
+            crate::nostr::kinds::toron_kind(PROJECT_MANIFEST),
+            "fake-clock-expiry",
+            vec![
+                Tag::parse(["t", "demo"]).expect("t"),
+                Tag::expiration(Timestamp::from(NOW + 60)),
+            ],
+            Timestamp::from(NOW),
+        )
+        .expect("build");
+        store.insert(&expiring).await.expect("insert");
+        let filter = crate::bus::project_filter("demo");
+
+        let before = store.replay(&filter).await.expect("replay before");
+        assert!(
+            before.iter().any(|e| e.content == "fake-clock-expiry"),
+            "before the fake clock reaches the expiration the event must surface"
+        );
+
+        fake.advance(61 * 1_000_000);
+        let after = store.replay(&filter).await.expect("replay after");
+        assert!(
+            after.iter().all(|e| e.content != "fake-clock-expiry"),
+            "once the fake clock passes the expiration the event must not surface"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

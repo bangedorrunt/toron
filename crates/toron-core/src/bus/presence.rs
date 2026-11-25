@@ -21,6 +21,7 @@ use parking_lot::RwLock;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::PublicKey;
 
 use crate::bus::Bus;
@@ -196,21 +197,32 @@ impl PresenceBroker {
     /// Start the broker on a bus. Spawns a background task that subscribes to
     /// kind-20001 and updates state.
     pub fn start(bus: Arc<dyn Bus>, ttl: Duration) -> Self {
-        Self::start_with_spool(bus, ttl, None)
+        Self::start_with_clock(bus, ttl, Arc::new(SystemClock))
+    }
+
+    /// Start the broker with a supplied clock.
+    pub fn start_with_clock(bus: Arc<dyn Bus>, ttl: Duration, clock: Arc<dyn Clock>) -> Self {
+        Self::start_with_spool_and_clock(bus, ttl, None, clock)
     }
 
     /// Start the broker with an optional cross-process spool path. Rows in
     /// the spool are folded in at start and on every expiry tick, so a CLI
     /// heartbeat in another process is visible to an embedding host.
     pub fn start_with_spool(bus: Arc<dyn Bus>, ttl: Duration, spool: Option<PathBuf>) -> Self {
+        Self::start_with_spool_and_clock(bus, ttl, spool, Arc::new(SystemClock))
+    }
+
+    fn start_with_spool_and_clock(
+        bus: Arc<dyn Bus>,
+        ttl: Duration,
+        spool: Option<PathBuf>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let state: Arc<RwLock<HashMap<String, Presence>>> = Arc::new(RwLock::new(HashMap::new()));
         let (live_tx, _) = broadcast::channel(256);
 
         if let Some(path) = spool.as_ref() {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            let now = (clock.now_us() / 1_000_000) as u64;
             for row in read_spool(path, None, now, ttl) {
                 if let Some(p) = presence_from_spool(&row) {
                     state.write().insert(row.npub.clone(), p);
@@ -254,10 +266,7 @@ impl PresenceBroker {
                         }
                     }
                     _ = gc.tick() => {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_secs())
-                            .unwrap_or(0);
+                        let now = (clock.now_us() / 1_000_000) as u64;
                         state_for_task
                             .write()
                             .retain(|_, p| !p.is_stale(now, ttl));
@@ -337,6 +346,7 @@ mod tests {
     use crate::bus::InProcessBus;
     use crate::bus::in_process::InProcessBusConfig;
     use crate::index::schema;
+    use crate::index::writer::FakeClock;
     use crate::nostr::presence::{PresencePayload, build_presence_event};
     use crate::nostr::{Event, Keys, Timestamp};
 
@@ -426,6 +436,41 @@ mod tests {
                 .iter()
                 .any(|p| p.pubkey == keys.public_key())
         );
+        broker.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn spool_fold_uses_the_injected_clock() {
+        const TS: u64 = 1_700_000_000;
+        let (bus, db_path) = temp_bus().await;
+        let keys = Keys::generate();
+        let dir =
+            std::env::temp_dir().join(format!("toron-presence-clock-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        append_spool(
+            &spool_path(&dir),
+            &PresenceSpoolRow {
+                name: "OtherProcess".into(),
+                npub: keys.public_key().to_hex(),
+                state: "working".into(),
+                status: None,
+                ts: TS,
+                project: "demo".into(),
+            },
+        )
+        .expect("append spool");
+
+        let broker = PresenceBroker::start_with_spool_and_clock(
+            Arc::new(bus),
+            Duration::from_secs(60),
+            Some(spool_path(&dir)),
+            Arc::new(FakeClock::new((TS as i64) * 1_000_000)),
+        );
+        broker
+            .current(&keys.public_key(), TS)
+            .expect("spool heartbeat is live at the injected now");
         broker.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&db_path);
