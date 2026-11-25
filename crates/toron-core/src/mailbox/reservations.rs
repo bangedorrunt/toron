@@ -660,7 +660,7 @@ impl Mailbox {
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut result = AcquireResult::default();
         let now_us = self.now_us();
-        let created = self.now_timestamp();
+        let created = crate::index::writer::timestamp_from_us(now_us);
 
         for path in paths {
             let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
@@ -888,7 +888,8 @@ impl Mailbox {
         let project_slug = &self.canonical_project(project_slug).await;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut result = IntentResult::default();
-        let created = self.now_timestamp();
+        let now_us = self.now_us();
+        let created = crate::index::writer::timestamp_from_us(now_us);
         for path in paths {
             let d = format!("{project_slug}:{path}");
             let ttl = ttl_secs.unwrap_or(INTENT_TTL_SECS);
@@ -5456,6 +5457,94 @@ mod tests {
             "lease expires when the fake clock passes its TTL and liveness window"
         );
 
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    struct AdvancingClock(std::sync::atomic::AtomicI64);
+
+    impl crate::index::writer::Clock for AdvancingClock {
+        fn now_us(&self) -> i64 {
+            self.0
+                .fetch_add(1_000_000, std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[tokio::test]
+    async fn acquire_uses_one_instant_for_journal_and_event() {
+        const T0: i64 = 1_700_000_000_000_000;
+        let clock = Arc::new(AdvancingClock(std::sync::atomic::AtomicI64::new(T0)));
+        let db_path = std::env::temp_dir().join(format!(
+            "toron-res-one-instant-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open_with_clock(
+            pool.clone(),
+            InProcessBusConfig::default(),
+            clock.clone(),
+        )
+        .await
+        .expect("bus");
+        let data_dir = std::env::temp_dir().join(format!(
+            "toron-res-one-instant-data-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mailbox = Mailbox::new(
+            Arc::new(bus),
+            data_dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_agent_passphrase(PASSPHRASE)
+        .with_index_pool(pool)
+        .with_clock(clock);
+        register(&mailbox, "demo", "OneInstant").await;
+
+        let acq = mailbox
+            .file_reservation_paths(
+                "demo",
+                "OneInstant",
+                &["src/once/**".into()],
+                Some(60),
+                true,
+                Some("bd-read-once"),
+            )
+            .await
+            .expect("acquire");
+        let granted = acq.granted.first().expect("grant");
+        let events = collect_replay(
+            mailbox.bus.as_ref(),
+            kind_project_filter(toron_kind(FILE_RESERVATION), "demo"),
+        )
+        .await
+        .expect("replay");
+        let lease = events
+            .iter()
+            .find(|e| e.id.to_hex() == granted.id)
+            .expect("lease event");
+
+        let model_json: String = sqlx::query_scalar(
+            "SELECT model_json FROM reservation_kernel_models WHERE project_slug = 'demo'",
+        )
+        .fetch_one(mailbox.index_pool().expect("pool"))
+        .await
+        .expect("kernel model persisted");
+        let model: reservations_core::KernelModel =
+            serde_json::from_str(&model_json).expect("kernel model parses");
+        let kernel_lease = model.leases.get(&granted.id).expect("kernel lease");
+        assert_eq!(
+            kernel_lease.expires_us,
+            Some(kernel_lease.created_at_secs * 1_000_000 + 60 * 1_000_000),
+            "kernel expiry and journal instant come from one clock read"
+        );
+        assert_eq!(
+            kernel_lease.created_at_secs as u64,
+            lease.created_at.as_secs(),
+            "published event and kernel row share one instant"
+        );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

@@ -331,7 +331,8 @@ impl Mailbox {
                 .map_err(|e| anyhow::anyhow!(e.message))?;
         }
 
-        let now_ms = self.now_us() / 1000;
+        let now_us = self.now_us();
+        let now_ms = now_us / 1000;
         {
             let exempt = if args.overseer {
                 super::surface::Exempt::Operator
@@ -393,10 +394,10 @@ impl Mailbox {
                 .await?
         };
 
-        let rumor_ts = self.now_timestamp().as_secs();
+        let rumor_ts = crate::index::writer::timestamp_from_us(now_us).as_secs();
 
         let (mut pending, mut visible_id) =
-            build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts, self.now_us());
+            build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts, now_us);
 
         let mut replay: Option<Vec<Delivery>> = None;
         let mut claim: Option<(String, String)> = None;
@@ -442,7 +443,7 @@ impl Mailbox {
                                 &args,
                                 &resolved,
                                 ts as u64,
-                                self.now_us(),
+                                now_us,
                             );
                             pending = rebuilt;
                             visible_id = rebuilt_visible;
@@ -612,7 +613,7 @@ impl Mailbox {
                 toron_kind(9),
                 wake_content,
                 tags,
-                self.now_timestamp(),
+                crate::index::writer::timestamp_from_us(now_us),
             ) {
                 Ok(ev) => {
                     if let Err(e) = self.bus.publish(ev).await {
@@ -629,7 +630,6 @@ impl Mailbox {
             }
         }
 
-        let now_us = self.now_us();
         self.record_inbox_poll(&args.project_slug, &args.sender_name, now_us)
             .await;
 

@@ -15,8 +15,12 @@ pub trait Clock: Send + Sync {
     fn now_us(&self) -> i64;
 
     fn now_timestamp(&self) -> crate::nostr::Timestamp {
-        crate::nostr::Timestamp::from_secs((self.now_us() / 1_000_000) as u64)
+        timestamp_from_us(self.now_us())
     }
+}
+
+pub fn timestamp_from_us(now_us: i64) -> crate::nostr::Timestamp {
+    crate::nostr::Timestamp::from_secs((now_us / 1_000_000) as u64)
 }
 
 /// Real wall clock.

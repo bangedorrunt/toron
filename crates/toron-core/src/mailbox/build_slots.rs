@@ -49,7 +49,7 @@ impl Mailbox {
 
         let d = format!("{project_slug}:{slot}");
         let now_us = self.now_us();
-        let created = self.now_timestamp();
+        let created = crate::index::writer::timestamp_from_us(now_us);
         let ttl_secs = ttl_secs.unwrap_or(crate::bus::DEFAULT_ENVELOPE_TTL_SECS);
         let expires = created.as_secs() + ttl_secs;
         let base = vec![
@@ -142,7 +142,7 @@ impl Mailbox {
         }
 
         let d = format!("{project_slug}:{slot}");
-        let created = self.now_timestamp();
+        let created = crate::index::writer::timestamp_from_us(now_us);
         let expires_secs = (new_expiry / 1_000_000) as u64;
         let base = vec![
             Tag::parse(["d", &d]).expect("d"),
