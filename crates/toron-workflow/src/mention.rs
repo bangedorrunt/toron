@@ -84,7 +84,7 @@ pub fn wire_mention_dispatch_with_cursor(
                 &batch,
                 requester,
                 project_slug,
-                Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+                Timestamp::from_secs(now_ms / 1_000),
             )
         {
             jobs.push(ev);

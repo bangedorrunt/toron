@@ -14,7 +14,7 @@ use super::{
 };
 use crate::schema::Workflow;
 use toron_core::index::workflow_effects::{
-    ClaimAttempt, EffectState, NewAttempt, NewEffect, WorkflowEffect, WorkflowEffectStore, now_us,
+    ClaimAttempt, EffectState, NewAttempt, NewEffect, WorkflowEffect, WorkflowEffectStore,
 };
 
 /// Route one workflow to the durable host or the old engine (bd-host-cut-pqkg).
@@ -105,9 +105,18 @@ pub fn classify_outcome(
 pub const DISPATCH_LEASE_US: i64 = 300_000_000;
 
 /// Executes fenced effect dispatches against the workflow-effect journal.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EffectDispatcher {
     store: WorkflowEffectStore,
+    clock: std::sync::Arc<dyn toron_core::index::writer::Clock>,
+}
+
+impl std::fmt::Debug for EffectDispatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EffectDispatcher")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A claimed attempt, ready to invoke (bd-ckkf): the claim-phase output
@@ -130,8 +139,20 @@ enum ClaimOutcome {
 }
 
 impl EffectDispatcher {
-    pub const fn new(store: WorkflowEffectStore) -> Self {
-        Self { store }
+    pub fn new(store: WorkflowEffectStore) -> Self {
+        Self {
+            store,
+            clock: std::sync::Arc::new(toron_core::index::writer::SystemClock),
+        }
+    }
+
+    #[must_use]
+    pub fn with_clock(
+        mut self,
+        clock: std::sync::Arc<dyn toron_core::index::writer::Clock>,
+    ) -> Self {
+        self.clock = clock;
+        self
     }
 
     pub const fn store(&self) -> &WorkflowEffectStore {
@@ -207,7 +228,7 @@ impl EffectDispatcher {
         if row.state.is_terminal() {
             return Ok(ClaimOutcome::Done(Ok(self.result_from_row(&row))));
         }
-        let now = now_us();
+        let now = self.clock.now_us();
         let lease_live = matches!(row.lease_expires_at, Some(expires) if expires > now);
         let view = effect_view(row.state, row.attempt, lease_live);
         let attempt_no = match plan_attempt(Some(&view), &req.capability) {
@@ -367,7 +388,7 @@ impl EffectDispatcher {
             let row = self.store.get_effect(&key).await?;
             let needs_override = match row {
                 Some(r) if !r.state.is_terminal() => {
-                    let now = now_us();
+                    let now = self.clock.now_us();
                     let lease_live = matches!(r.lease_expires_at, Some(e) if e > now);
                     let view = effect_view(r.state, r.attempt, lease_live);
                     matches!(

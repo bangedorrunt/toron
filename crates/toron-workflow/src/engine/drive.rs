@@ -33,6 +33,7 @@ use super::durable::{
 use super::durable_host::{DurableGraphRun, DurableRun, HostError};
 use super::leaf::LeafSeams;
 use super::linear_step::{GraphNodeStep, LinearStep, run_graph_node_step, run_linear_step};
+use super::park::ParkClock;
 use super::spawn::SpawnLauncher;
 use super::{ApprovalSink, SpawnSink, WorkflowResolver};
 use crate::schema::Workflow;
@@ -112,17 +113,14 @@ pub struct DriveSeams {
     pub children: ChildDriver,
     /// Set by `stop()`; a run checks it at every effect boundary.
     pub stop: Arc<AtomicBool>,
+    /// Host clock for durable step deadlines.
+    pub clock: ParkClock,
 }
 
 impl std::fmt::Debug for DriveSeams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DriveSeams").finish_non_exhaustive()
     }
-}
-
-/// Host time, unix millis.
-pub(crate) fn now_ms() -> u64 {
-    super::park::system_clock_ms()
 }
 
 /// Run one sync driver verb off the async worker.
@@ -190,7 +188,7 @@ where
                         &seams.leaf,
                     )
                     .await;
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = verb(move || {
                         let mut run = run;
                         let effects = run.step_done(value, at)?;
@@ -205,11 +203,11 @@ where
                     if !matches!(run.model().phase, ModelPhase::Parked { .. }) {
                         continue;
                     }
-                    let now = now_ms();
+                    let now = (seams.clock)();
                     if until_ms > now {
                         tokio::time::sleep(Duration::from_millis(until_ms - now)).await;
                     }
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = verb(move || {
                         let mut run = run;
                         let effects = run.woke(at)?;
@@ -232,7 +230,7 @@ where
                     let _ = message;
                     let decided = match deadline_ms {
                         Some(deadline) => {
-                            let wait = deadline.saturating_sub(now_ms());
+                            let wait = deadline.saturating_sub((seams.clock)());
                             match tokio::time::timeout(std::time::Duration::from_millis(wait), rx)
                                 .await
                             {
@@ -249,7 +247,7 @@ where
                             anyhow::anyhow!("run {run_id}: approval {step} cancelled")
                         })?),
                     };
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = match decided {
                         Some(decided) => verb(move || {
                             let mut run = run;
@@ -279,8 +277,9 @@ where
                         ModelPhase::AwaitingSpawn { deadline_ms, .. } => deadline_ms,
                         _ => None,
                     };
-                    let outcome = await_spawn_launch(&seams.spawn, &spec, deadline).await;
-                    let at = now_ms();
+                    let outcome =
+                        await_spawn_launch(&seams.spawn, &spec, deadline, &seams.clock).await;
+                    let at = (seams.clock)();
                     let (back, mut more) = match outcome {
                         SpawnLaunch::Settled(value) => {
                             let node = node.clone();
@@ -305,7 +304,9 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: spawn fail failed: {e}"))?
                         }
                         SpawnLaunch::TimedOut => {
-                            let at = deadline.unwrap_or_else(now_ms).max(now_ms());
+                            let at = deadline
+                                .unwrap_or_else(|| (seams.clock)())
+                                .max((seams.clock)());
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -347,10 +348,10 @@ where
                             claimed,
                         },
                         deadline,
-                        now_ms(),
+                        (seams.clock)(),
                     )
                     .await;
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = match outcome {
                         JobWatchOutcome::Claimed => {
                             let node = node.clone();
@@ -383,7 +384,9 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: job fail failed: {e}"))?
                         }
                         JobWatchOutcome::TimedOut => {
-                            let at = deadline.unwrap_or_else(now_ms).max(now_ms());
+                            let at = deadline
+                                .unwrap_or_else(|| (seams.clock)())
+                                .max((seams.clock)());
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -430,6 +433,7 @@ async fn await_spawn_launch(
     launcher: &SpawnLauncher,
     spec: &super::spawn::SpawnSpec,
     deadline_ms: Option<u64>,
+    clock: &ParkClock,
 ) -> SpawnLaunch {
     let Some(deadline) = deadline_ms else {
         return match launcher(spec.clone()).await {
@@ -437,7 +441,7 @@ async fn await_spawn_launch(
             Err(error) => SpawnLaunch::Failed(format!("{error:#}")),
         };
     };
-    let now = now_ms();
+    let now = (clock)();
     if deadline <= now {
         return SpawnLaunch::TimedOut;
     }
@@ -526,7 +530,7 @@ where
                         &seams.leaf,
                     )
                     .await;
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let feed = node.clone();
                     let (back, mut more) = verb(move || {
                         let mut run = run;
@@ -567,10 +571,10 @@ where
                             claimed,
                         },
                         deadline,
-                        now_ms(),
+                        (seams.clock)(),
                     )
                     .await;
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = match outcome {
                         JobWatchOutcome::Claimed => {
                             let node = node.clone();
@@ -603,7 +607,9 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: job fail failed: {e}"))?
                         }
                         JobWatchOutcome::TimedOut => {
-                            let at = deadline.unwrap_or_else(now_ms).max(now_ms());
+                            let at = deadline
+                                .unwrap_or_else(|| (seams.clock)())
+                                .max((seams.clock)());
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -617,11 +623,11 @@ where
                     follow.append(&mut more);
                 }
                 GraphEffect::ParkUntil { until_ms, .. } => {
-                    let now = now_ms();
+                    let now = (seams.clock)();
                     if until_ms > now {
                         tokio::time::sleep(Duration::from_millis(until_ms - now)).await;
                     }
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let (back, mut more) = verb(move || {
                         let mut run = run;
                         let effects = run.woke(at)?;
@@ -638,7 +644,7 @@ where
                     let decided = rx
                         .await
                         .map_err(|_| anyhow::anyhow!("run {run_id}: approval {node} cancelled"))?;
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let feed = node.clone();
                     let (back, mut more) = verb(move || {
                         let mut run = run;
@@ -659,7 +665,7 @@ where
                         Some(child) => (seams.children)(child_run_id.clone(), child, trigger).await,
                         None => Err(anyhow::anyhow!("unknown workflow: {workflow}")),
                     };
-                    let at = now_ms();
+                    let at = (seams.clock)();
                     let feed = node.clone();
                     let (back, mut more) = match outcome {
                         Ok(value) => {
@@ -878,6 +884,7 @@ mod dispatch_await_drive_tests {
             spawn_specs: Default::default(),
             children,
             stop: Arc::new(AtomicBool::new(false)),
+            clock: Arc::new(crate::engine::park::system_clock_ms),
         }
     }
 
@@ -935,6 +942,28 @@ mod dispatch_await_drive_tests {
             out.get("j").and_then(|s| s.get("body")),
             Some(&json!("done"))
         );
+    }
+
+    /// A fake ParkClock drives the step deadline without a real sleep.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drive_linear_deadline_uses_injected_clock() {
+        let (_pool, engine, state) = open_db("clock").await;
+        let (watcher, _queue) = queue_watcher(vec![JobWatchOutcome::Claimed]);
+        let mut seams = drive_seams(watcher);
+        seams.clock = Arc::new(|| 1_800_000_000_000u64);
+        let wf = test_workflow(true);
+        let (run, effects) =
+            DurableRun::open(engine, state, "run-clock", wf, json!({}), 1_700_000_000_000)
+                .expect("open");
+        let out = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            drive_linear(run, effects, &seams),
+        )
+        .await
+        .expect("fake deadline settles without a real sleep")
+        .expect("drive reaches terminal");
+        let text = serde_json::to_string(&out).expect("renders");
+        assert!(text.contains("600s"), "names the bound: {text}");
     }
 
     /// No 43004/43006 past the result timeout is a typed failure naming

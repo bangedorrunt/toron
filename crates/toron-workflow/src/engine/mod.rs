@@ -36,6 +36,8 @@ pub mod spawn;
 mod template;
 use std::sync::Arc;
 
+use park::system_clock_ms;
+
 use leaf::LeafSeams;
 
 use serde::{Deserialize, Serialize};
@@ -689,6 +691,7 @@ impl WorkflowEngine {
             approvals: self.approvals.clone(),
             children,
             stop: self.stop.clone(),
+            clock: Arc::new(system_clock_ms),
         }
     }
 
@@ -699,7 +702,7 @@ impl WorkflowEngine {
         workflow: crate::schema::Workflow,
         trigger: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let at = drive::now_ms();
+        let at = (self.drive_seams().clock)();
         let mut trigger = trigger;
         if let Some(inputs) = trigger
             .get("inputs")

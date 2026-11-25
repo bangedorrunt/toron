@@ -39,11 +39,6 @@ fn bound_evidence(value: &serde_json::Value) -> String {
     s
 }
 
-/// Microsecond clock for callers without a store handle (ADR G7).
-pub fn now_us() -> i64 {
-    crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
-}
-
 /// A replay that re-rendered a logical node differently (ADR-0032 I8a).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayMismatch {
@@ -2160,7 +2155,7 @@ mod workflow_effect_schema_tests {
     async fn delivery_cursor_prune_keeps_fresh() {
         let (p, _dir) = pool("cursor-prune").await;
         let store = WorkflowEffectStore::new(p);
-        let bound = now_us();
+        let bound = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
         store.save_delivery_cursor("fresh", "[]", 0).await.unwrap();
         sqlx::query("UPDATE delivery_cursors SET updated_us = 1 WHERE session = 'fresh'")
             .execute(store.pool())
@@ -2394,7 +2389,7 @@ mod workflow_effect_schema_tests {
         let (p, _dir) = pool("fence").await;
         let store = WorkflowEffectStore::new(p);
         store.prepare_effect(effect("ek-1", "run-1")).await.unwrap();
-        let now = now_us();
+        let now = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
         assert!(
             store
                 .claim_attempt(
@@ -2751,7 +2746,7 @@ mod workflow_effect_schema_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("wfx.sqlite");
         let path = db.to_str().unwrap().to_string();
-        let now = now_us();
+        let now = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
         {
             let p = crate::index::schema::connect(&path).await.unwrap();
             crate::index::schema::migrate(&p).await.unwrap();
@@ -2784,7 +2779,9 @@ mod workflow_effect_schema_tests {
                         attempt: 2,
                         attempt_id: "att-2".into(),
                         claim_token: "token-new".into(),
-                        lease_expires_at: now_us() + 60_000_000,
+                        lease_expires_at: crate::index::writer::Clock::now_us(
+                            &crate::index::writer::SystemClock
+                        ) + 60_000_000,
                         expected_claim_token: Some("token-wrong".into()),
                     },
                 )
@@ -2802,7 +2799,7 @@ mod workflow_effect_schema_tests {
         let (p, _dir) = pool("attempts").await;
         let store = WorkflowEffectStore::new(p);
         store.prepare_effect(effect("ek-1", "run-1")).await.unwrap();
-        let now = now_us();
+        let now = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
         store
             .claim_attempt(
                 "ek-1",
@@ -2855,7 +2852,7 @@ mod workflow_effect_schema_tests {
                 wake: None,
                 due_at: None,
                 result_path: None,
-                updated_at: now_us(),
+                updated_at: crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock),
             })
             .await
             .unwrap();

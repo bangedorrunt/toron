@@ -104,6 +104,7 @@ fn mail_outcome(send: Result<usize, String>, key: String) -> ProviderOutcome {
 /// the wire. FlushNow publish success / AlreadyDelivered → Delivered/Settled.
 /// Exhausted → ProvenFailed + DLQ (T2); NoSigner → ProvenFailed (T3 align).
 /// Async: the flush publish is awaited inline (bd-ckkf).
+#[allow(clippy::too_many_arguments)]
 pub async fn mention_outcome(
     bus: &dyn Bus,
     signer: Option<&Keys>,
@@ -112,6 +113,7 @@ pub async fn mention_outcome(
     delivery: Option<&crate::DeliveryCursorStore>,
     pool: Option<&DispatchPool>,
     coalescer: Option<&std::sync::Mutex<MentionCoalescer>>,
+    clock: &ParkClock,
 ) -> ProviderOutcome {
     match decision {
         CoalesceDecision::Buffered { .. } => ProviderOutcome::Deferred(serde_json::json!({
@@ -123,14 +125,13 @@ pub async fn mention_outcome(
         })),
         CoalesceDecision::FlushNow(coalesced) => {
             let permit = if let Some(pool) = pool {
-                let clock: ParkClock = Arc::new(system_clock_ms);
-                match host_acquire_for_assignee(pool, &coalesced.assignee, &clock).await {
+                match host_acquire_for_assignee(pool, &coalesced.assignee, clock).await {
                     Ok(p) => Some(p),
                     Err(e) => {
                         if let Some(c) = coalescer {
                             let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
                             let assignee = coalesced.assignee.clone();
-                            match g.requeue(coalesced, now_ms(), RequeueSchedule::Transient) {
+                            match g.requeue(coalesced, (clock)(), RequeueSchedule::Transient) {
                                 RequeueOutcome::Queued { .. } => {
                                     return ProviderOutcome::Deferred(serde_json::json!({
                                         "ok": true,
@@ -156,82 +157,86 @@ pub async fn mention_outcome(
             } else {
                 None
             };
-            let out =
-                match publish_coalesced_job_with_cursor(bus, signer, &coalesced, delivery).await {
-                    Ok(id) => {
-                        if let Some(c) = coalescer {
-                            let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
-                            g.clear_retry(&coalesced.assignee);
-                        }
-                        ProviderOutcome::Delivered(serde_json::json!({
-                            "ok": true,
-                            "coalesced": false,
-                            "published": true,
-                            "job_id": id.to_hex(),
-                            "effect_key": key,
-                        }))
+            let timestamp = Timestamp::from_secs((clock)() / 1_000);
+            let out = match publish_coalesced_job_with_cursor(
+                bus, signer, &coalesced, delivery, timestamp,
+            )
+            .await
+            {
+                Ok(id) => {
+                    if let Some(c) = coalescer {
+                        let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
+                        g.clear_retry(&coalesced.assignee);
                     }
-                    Err(CoalescePublishError::NoSigner) => {
-                        if let Some(c) = coalescer {
-                            let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
-                            g.park_dlq(coalesced, DlqReason::NoSigner);
-                        } else {
-                            let _ = coalesced;
-                        }
-                        ProviderOutcome::ProvenFailed("no job signer configured".to_string())
+                    ProviderOutcome::Delivered(serde_json::json!({
+                        "ok": true,
+                        "coalesced": false,
+                        "published": true,
+                        "job_id": id.to_hex(),
+                        "effect_key": key,
+                    }))
+                }
+                Err(CoalescePublishError::NoSigner) => {
+                    if let Some(c) = coalescer {
+                        let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
+                        g.park_dlq(coalesced, DlqReason::NoSigner);
+                    } else {
+                        let _ = coalesced;
                     }
-                    Err(CoalescePublishError::AlreadyDelivered) => {
-                        if let Some(c) = coalescer {
-                            let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
-                            g.clear_retry(&coalesced.assignee);
-                        }
-                        ProviderOutcome::Delivered(serde_json::json!({
-                            "ok": true,
-                            "coalesced": false,
-                            "published": false,
-                            "skipped": true,
-                            "reason": "already delivered to session",
-                            "effect_key": key,
-                        }))
+                    ProviderOutcome::ProvenFailed("no job signer configured".to_string())
+                }
+                Err(CoalescePublishError::AlreadyDelivered) => {
+                    if let Some(c) = coalescer {
+                        let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
+                        g.clear_retry(&coalesced.assignee);
                     }
-                    Err(CoalescePublishError::InFlight) => {
-                        if let Some(c) = coalescer {
-                            let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
-                            let _ = g.requeue(coalesced, now_ms(), RequeueSchedule::FreshWindow);
-                        } else {
-                            let _ = coalesced;
-                        }
-                        ProviderOutcome::Ambiguous(
-                            "delivery in-flight for session (concurrent reserve)".into(),
-                        )
+                    ProviderOutcome::Delivered(serde_json::json!({
+                        "ok": true,
+                        "coalesced": false,
+                        "published": false,
+                        "skipped": true,
+                        "reason": "already delivered to session",
+                        "effect_key": key,
+                    }))
+                }
+                Err(CoalescePublishError::InFlight) => {
+                    if let Some(c) = coalescer {
+                        let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
+                        let _ = g.requeue(coalesced, (clock)(), RequeueSchedule::FreshWindow);
+                    } else {
+                        let _ = coalesced;
                     }
-                    Err(CoalescePublishError::Transport(e)) => {
-                        if let Some(c) = coalescer {
-                            let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
-                            let assignee = coalesced.assignee.clone();
-                            match g.requeue(coalesced, now_ms(), RequeueSchedule::Transient) {
-                                RequeueOutcome::Queued { .. } => {
-                                    ProviderOutcome::Deferred(serde_json::json!({
-                                        "ok": true,
-                                        "coalesced": true,
-                                        "deferred": true,
-                                        "reason": format!("transport deferred: {e}"),
-                                        "effect_key": key,
-                                    }))
-                                }
-                                RequeueOutcome::Exhausted => {
-                                    g.clear_retry(&assignee);
-                                    drop(g);
-                                    ProviderOutcome::ProvenFailed(format!(
-                                        "transport retry budget exhausted: {e}"
-                                    ))
-                                }
+                    ProviderOutcome::Ambiguous(
+                        "delivery in-flight for session (concurrent reserve)".into(),
+                    )
+                }
+                Err(CoalescePublishError::Transport(e)) => {
+                    if let Some(c) = coalescer {
+                        let mut g = c.lock().unwrap_or_else(PoisonError::into_inner);
+                        let assignee = coalesced.assignee.clone();
+                        match g.requeue(coalesced, (clock)(), RequeueSchedule::Transient) {
+                            RequeueOutcome::Queued { .. } => {
+                                ProviderOutcome::Deferred(serde_json::json!({
+                                    "ok": true,
+                                    "coalesced": true,
+                                    "deferred": true,
+                                    "reason": format!("transport deferred: {e}"),
+                                    "effect_key": key,
+                                }))
                             }
-                        } else {
-                            ProviderOutcome::Ambiguous(e)
+                            RequeueOutcome::Exhausted => {
+                                g.clear_retry(&assignee);
+                                drop(g);
+                                ProviderOutcome::ProvenFailed(format!(
+                                    "transport retry budget exhausted: {e}"
+                                ))
+                            }
                         }
+                    } else {
+                        ProviderOutcome::Ambiguous(e)
                     }
-                };
+                }
+            };
             drop(permit);
             out
         }
@@ -403,7 +408,14 @@ pub fn mailbox_async_effect_runner(
     armor: Arc<SendArmor>,
 ) -> AsyncEffectRunner {
     mailbox_async_effect_runner_with_delivery(
-        mailbox, coalescer, job_signer, dispatcher, armor, None, None,
+        mailbox,
+        coalescer,
+        job_signer,
+        dispatcher,
+        armor,
+        None,
+        None,
+        Arc::new(system_clock_ms),
     )
 }
 
@@ -412,6 +424,7 @@ pub fn mailbox_async_effect_runner(
 /// shares peek→publish→mark with the trigger-loop timer flush (GS-062).
 /// Optional [`DispatchPool`] wires captain-C acquire on the FlushNow arm
 /// (same as timer flush) — production hosts pass `Some`.
+#[allow(clippy::too_many_arguments)]
 pub fn mailbox_async_effect_runner_with_delivery(
     mailbox: Arc<Mailbox>,
     coalescer: Arc<std::sync::Mutex<MentionCoalescer>>,
@@ -420,6 +433,7 @@ pub fn mailbox_async_effect_runner_with_delivery(
     armor: Arc<SendArmor>,
     delivery: Option<Arc<crate::DeliveryCursorStore>>,
     dispatch_pool: Option<Arc<DispatchPool>>,
+    clock: ParkClock,
 ) -> AsyncEffectRunner {
     Arc::new(move |inv: &ActionInvocation| {
         let mailbox = mailbox.clone();
@@ -429,6 +443,7 @@ pub fn mailbox_async_effect_runner_with_delivery(
         let armor = armor.clone();
         let delivery = delivery.clone();
         let dispatch_pool = dispatch_pool.clone();
+        let runner_clock = clock.clone();
         let inv = inv.clone();
         Box::pin(async move {
             let outcome = match super::partition(&inv.action) {
@@ -449,6 +464,7 @@ pub fn mailbox_async_effect_runner_with_delivery(
                         delivery,
                         dispatch_pool,
                         inv.clone(),
+                        &runner_clock,
                     )
                     .await,
                 ),
@@ -476,6 +492,7 @@ async fn dispatch_host_sink(
     delivery: Option<Arc<crate::DeliveryCursorStore>>,
     dispatch_pool: Option<Arc<DispatchPool>>,
     inv: ActionInvocation,
+    runner_clock: &ParkClock,
 ) -> anyhow::Result<serde_json::Value> {
     match inv.action.clone() {
         Action::SendMessage {
@@ -540,7 +557,7 @@ async fn dispatch_host_sink(
                 run_id: Some(inv.run.run_id.clone()),
                 node_path: Some(inv.run.node_path.clone()),
             };
-            let now = now_ms();
+            let now = (runner_clock)();
             let decision = {
                 let mut c = coalescer.lock().unwrap_or_else(PoisonError::into_inner);
                 c.submit(mention, now)
@@ -561,6 +578,7 @@ async fn dispatch_host_sink(
                     delivery.as_deref(),
                     dispatch_pool.as_deref(),
                     Some(coalescer.as_ref()),
+                    runner_clock,
                 )
                 .await
                 {
@@ -589,6 +607,7 @@ async fn dispatch_host_sink(
                             delivery.as_deref(),
                             pool.as_deref(),
                             Some(coalescer.as_ref()),
+                            runner_clock,
                         )
                         .await
                     }
@@ -695,7 +714,11 @@ async fn send_via_dispatch(
 /// N mentions → exactly one job. The request carries the
 /// `toron:workflow-emitted` stamp (F6) so the trigger filter never
 /// re-evaluates it. Returns `None` when no signer is available.
-fn build_coalesced_job_event(signer: Option<&Keys>, coalesced: &Coalesced) -> Option<Event> {
+fn build_coalesced_job_event(
+    signer: Option<&Keys>,
+    coalesced: &Coalesced,
+    timestamp: Timestamp,
+) -> Option<Event> {
     let keys = signer?;
     let parent = EventId::from_hex(coalesced.parent()).ok();
     let payload = JobRequest {
@@ -715,14 +738,7 @@ fn build_coalesced_job_event(signer: Option<&Keys>, coalesced: &Coalesced) -> Op
             tags.push(Tag::parse([name, value]).expect("run/node tag parses"));
         }
     }
-    let event = build_job_request_with_tags(
-        keys,
-        parent,
-        &payload,
-        Timestamp::from_secs(now_ms() / 1_000),
-        tags,
-    )
-    .ok()?;
+    let event = build_job_request_with_tags(keys, parent, &payload, timestamp, tags).ok()?;
     Some(event)
 }
 
@@ -810,8 +826,9 @@ pub async fn publish_coalesced_job(
     bus: &dyn Bus,
     signer: Option<&Keys>,
     coalesced: &Coalesced,
+    timestamp: Timestamp,
 ) -> Result<EventId, CoalescePublishError> {
-    publish_coalesced_job_with_cursor(bus, signer, coalesced, None).await
+    publish_coalesced_job_with_cursor(bus, signer, coalesced, None, timestamp).await
 }
 
 /// GS-062: session delivery-cursor filter before kind-43001 publish.
@@ -827,6 +844,7 @@ pub async fn publish_coalesced_job_with_cursor(
     signer: Option<&Keys>,
     coalesced: &Coalesced,
     delivery: Option<&crate::DeliveryCursorStore>,
+    timestamp: Timestamp,
 ) -> Result<EventId, CoalescePublishError> {
     let parent_ids = coalesced.parent_ids();
     let session = coalesced.assignee.as_str();
@@ -853,7 +871,7 @@ pub async fn publish_coalesced_job_with_cursor(
         reservation = Some(crate::ReservationGuard::new(store, session, keep));
     }
     let to_publish = filtered.as_ref().unwrap_or(coalesced);
-    let event = match build_coalesced_job_event(signer, to_publish) {
+    let event = match build_coalesced_job_event(signer, to_publish, timestamp) {
         Some(ev) => ev,
         None => {
             return Err(CoalescePublishError::NoSigner);
@@ -892,10 +910,6 @@ fn sender_for(project: &str) -> String {
 pub const COALESCE_FLUSH_TICK_MS: u64 = 250;
 
 /// Monotonic-millis clock for process-edge callers (matches its injected-time API).
-pub fn now_ms() -> u64 {
-    system_clock_ms()
-}
-
 /// The production workflow engine host: owns the engine + the workflow set
 /// and runs the trigger-ingress loop over a bus.
 #[derive(Clone)]
@@ -1045,6 +1059,7 @@ async fn await_spawn_launch(
     launcher: &SpawnLauncher,
     spec: &SpawnSpec,
     deadline_ms: Option<u64>,
+    clock: &ParkClock,
 ) -> SpawnLaunch {
     let Some(deadline) = deadline_ms else {
         return match launcher(spec.clone()).await {
@@ -1052,7 +1067,7 @@ async fn await_spawn_launch(
             Err(e) => SpawnLaunch::Failed(format!("{e:#}")),
         };
     };
-    let now = durable_now_ms();
+    let now = (clock)();
     if deadline <= now {
         return SpawnLaunch::TimedOut;
     }
@@ -1069,10 +1084,6 @@ async fn await_spawn_launch(
 }
 
 /// Host time, unix millis, for the process-edge launcher await.
-fn durable_now_ms() -> u64 {
-    system_clock_ms()
-}
-
 impl std::fmt::Debug for WorkflowHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkflowHost")
@@ -1142,6 +1153,7 @@ impl WorkflowHost {
             )),
             Some(delivery.clone()),
             Some(dispatch_pool.clone()),
+            Arc::new(system_clock_ms),
         );
         let async_run_journal = pending
             .store()
@@ -1448,7 +1460,7 @@ impl WorkflowHost {
             signer,
             None,
             &payload,
-            Timestamp::from_secs(self.now_ms() / 1_000),
+            Timestamp::from_secs((self.clock)() / 1_000),
             tags,
         )
         .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
@@ -1516,8 +1528,13 @@ impl WorkflowHost {
                     .or_insert_with(|| serde_json::json!(node));
             }
         }
-        let event = crate::engine::build_workflow_run_terminal(signer, run_id, &outcome)
-            .map_err(|e| anyhow::anyhow!("build 46012: {e}"))?;
+        let event = crate::engine::build_workflow_run_terminal(
+            signer,
+            run_id,
+            &outcome,
+            Timestamp::from_secs((self.clock)() / 1_000),
+        )
+        .map_err(|e| anyhow::anyhow!("build 46012: {e}"))?;
         self.bus
             .publish(event)
             .await
@@ -2028,6 +2045,7 @@ impl WorkflowHost {
         trigger: serde_json::Value,
         workflow_digest: String,
     ) {
+        let clock = self.clock.clone();
         let mut outputs: serde_json::Map<String, serde_json::Value> =
             run.model().outputs.clone().into_iter().collect();
         loop {
@@ -2057,8 +2075,10 @@ impl WorkflowHost {
                             &self.seams,
                         )
                         .await;
+                        let step_clock = clock.clone();
                         let then = move |mut run: HostDurableRun| {
-                            run.step_done(value, durable_now_ms()).map(|eff| (run, eff))
+                            let clock = step_clock.clone();
+                            run.step_done(value, (clock)()).map(|eff| (run, eff))
                         };
                         let Some((back, mut eff)) = self.drive_verb(&run_id, run, then).await
                         else {
@@ -2072,14 +2092,15 @@ impl WorkflowHost {
                         if !matches!(run.model().phase, ModelPhase::Parked { .. }) {
                             continue;
                         }
-                        let now = durable_now_ms();
+                        let now = (clock)();
                         if until_ms > now {
                             tokio::time::sleep(std::time::Duration::from_millis(until_ms - now))
                                 .await;
                         }
+                        let clock = clock.clone();
                         let Some((back, mut eff)) = self
-                            .drive_verb(&run_id, run, |mut run: HostDurableRun| {
-                                run.woke(durable_now_ms()).map(|eff| (run, eff))
+                            .drive_verb(&run_id, run, move |mut run: HostDurableRun| {
+                                run.woke((clock)()).map(|eff| (run, eff))
                             })
                             .await
                         else {
@@ -2117,23 +2138,25 @@ impl WorkflowHost {
                             _ => None,
                         };
                         let then: SpawnSettleStep =
-                            match await_spawn_launch(&launcher, &spec, deadline).await {
+                            match await_spawn_launch(&launcher, &spec, deadline, &clock).await {
                                 SpawnLaunch::Settled(value) => {
                                     let node = node.clone();
+                                    let clock = clock.clone();
                                     Box::new(move |mut run| {
-                                        run.spawn_settled(&node, value, durable_now_ms())
+                                        run.spawn_settled(&node, value, (clock)())
                                             .map(|eff| (run, eff))
                                     })
                                 }
                                 SpawnLaunch::Failed(error) => {
                                     let node = node.clone();
+                                    let clock = clock.clone();
                                     Box::new(move |mut run| {
-                                        run.spawn_failed(&node, error, durable_now_ms())
+                                        run.spawn_failed(&node, error, (clock)())
                                             .map(|eff| (run, eff))
                                     })
                                 }
                                 SpawnLaunch::TimedOut => {
-                                    let now = durable_now_ms().max(deadline.unwrap_or(0));
+                                    let now = (clock)().max(deadline.unwrap_or(0));
                                     Box::new(move |mut run| run.woke(now).map(|eff| (run, eff)))
                                 }
                             };
@@ -2173,33 +2196,35 @@ impl WorkflowHost {
                                 claimed,
                             },
                             deadline,
-                            durable_now_ms(),
+                            (clock)(),
                         )
                         .await;
                         let then: SpawnSettleStep = match outcome {
                             JobWatchOutcome::Claimed => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run| {
-                                    run.job_claimed(&node, durable_now_ms())
-                                        .map(|eff| (run, eff))
+                                    run.job_claimed(&node, (clock)()).map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::Settled(value) => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run| {
-                                    run.job_settled(&node, value, durable_now_ms())
+                                    run.job_settled(&node, value, (clock)())
                                         .map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::Failed(error) => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run| {
-                                    run.job_failed(&node, error, durable_now_ms())
+                                    run.job_failed(&node, error, (clock)())
                                         .map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::TimedOut => {
-                                let now = durable_now_ms().max(deadline.unwrap_or(0));
+                                let now = (clock)().max(deadline.unwrap_or(0));
                                 Box::new(move |mut run| run.woke(now).map(|eff| (run, eff)))
                             }
                         };
@@ -2277,7 +2302,7 @@ impl WorkflowHost {
             signer,
             None,
             &payload,
-            Timestamp::from_secs(self.now_ms() / 1_000),
+            Timestamp::from_secs((self.clock)() / 1_000),
             tags,
         )
         .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
@@ -2381,6 +2406,7 @@ impl WorkflowHost {
         trigger: serde_json::Value,
         workflow_digest: String,
     ) {
+        let clock = self.clock.clone();
         loop {
             if effects.is_empty() {
                 if run.model().is_terminal() {
@@ -2443,9 +2469,9 @@ impl WorkflowHost {
                             &self.seams,
                         )
                         .await;
+                        let clock = clock.clone();
                         let then = move |mut run: HostDurableGraphRun| {
-                            run.node_done(&node, value, durable_now_ms())
-                                .map(|eff| (run, eff))
+                            run.node_done(&node, value, (clock)()).map(|eff| (run, eff))
                         };
                         let Some((back, mut eff)) = self.drive_graph_verb(&run_id, run, then).await
                         else {
@@ -2483,33 +2509,35 @@ impl WorkflowHost {
                                 claimed,
                             },
                             deadline,
-                            durable_now_ms(),
+                            (clock)(),
                         )
                         .await;
                         let then: GraphSettleStep = match outcome {
                             JobWatchOutcome::Claimed => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run: HostDurableGraphRun| {
-                                    run.job_claimed(&node, durable_now_ms())
-                                        .map(|eff| (run, eff))
+                                    run.job_claimed(&node, (clock)()).map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::Settled(value) => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run: HostDurableGraphRun| {
-                                    run.job_settled(&node, value, durable_now_ms())
+                                    run.job_settled(&node, value, (clock)())
                                         .map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::Failed(error) => {
                                 let node = node.clone();
+                                let clock = clock.clone();
                                 Box::new(move |mut run: HostDurableGraphRun| {
-                                    run.job_failed(&node, error, durable_now_ms())
+                                    run.job_failed(&node, error, (clock)())
                                         .map(|eff| (run, eff))
                                 })
                             }
                             JobWatchOutcome::TimedOut => {
-                                let now = durable_now_ms().max(deadline.unwrap_or(0));
+                                let now = (clock)().max(deadline.unwrap_or(0));
                                 Box::new(move |mut run: HostDurableGraphRun| {
                                     run.woke(now).map(|eff| (run, eff))
                                 })
@@ -2593,14 +2621,15 @@ impl WorkflowHost {
                         until_ms,
                         reason: _,
                     } => {
-                        let now = durable_now_ms();
+                        let now = (clock)();
                         if until_ms > now {
                             tokio::time::sleep(std::time::Duration::from_millis(until_ms - now))
                                 .await;
                         }
+                        let clock = clock.clone();
                         let Some((back, mut eff)) = self
-                            .drive_graph_verb(&run_id, run, |mut run: HostDurableGraphRun| {
-                                run.woke(durable_now_ms()).map(|eff| (run, eff))
+                            .drive_graph_verb(&run_id, run, move |mut run: HostDurableGraphRun| {
+                                run.woke((clock)()).map(|eff| (run, eff))
                             })
                             .await
                         else {
@@ -3118,7 +3147,7 @@ impl WorkflowHost {
                 return;
             }
         }
-        let cutoff = toron_core::index::workflow_effects::now_us() - Self::CURSOR_IDLE_PRUNE_US;
+        let cutoff = ((self.clock)() as i64) * 1_000 - Self::CURSOR_IDLE_PRUNE_US;
         if let Err(e) = store.prune_delivery_cursors(cutoff).await {
             warn!("delivery cursor prune failed: {e:#}");
         }
@@ -3175,6 +3204,7 @@ impl WorkflowHost {
                 self.job_signer.as_ref(),
                 &coalesced,
                 Some(self.delivery.as_ref()),
+                Timestamp::from_secs((self.clock)() / 1_000),
             )
             .await
             {
@@ -5156,7 +5186,9 @@ mod tests {
             run_id: Some("run-1".into()),
             node_path: Some("plan".into()),
         };
-        let event = build_coalesced_job_event(Some(&keys), &batch).expect("event builds");
+        let event =
+            build_coalesced_job_event(Some(&keys), &batch, Timestamp::from_secs(1_700_000_000))
+                .expect("event builds");
         let tags: Vec<Vec<String>> = event.tags.iter().map(|t| t.as_slice().to_vec()).collect();
         assert!(
             tags.iter()
@@ -5190,7 +5222,9 @@ mod tests {
             run_id: None,
             node_path: None,
         };
-        let event = build_coalesced_job_event(Some(&keys), &batch).expect("event builds");
+        let event =
+            build_coalesced_job_event(Some(&keys), &batch, Timestamp::from_secs(1_700_000_000))
+                .expect("event builds");
         let tags: Vec<Vec<String>> = event.tags.iter().map(|t| t.as_slice().to_vec()).collect();
         for name in ["run", "node"] {
             assert!(

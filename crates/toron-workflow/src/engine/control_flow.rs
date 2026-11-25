@@ -840,8 +840,9 @@ pub fn build_workflow_run_terminal(
     keys: &nostr_sdk::prelude::Keys,
     run_id: &str,
     outcome: &serde_json::Value,
+    timestamp: nostr_sdk::prelude::Timestamp,
 ) -> anyhow::Result<nostr_sdk::prelude::Event> {
-    use nostr_sdk::prelude::{Tag, Timestamp};
+    use nostr_sdk::prelude::Tag;
     use toron_core::nostr::event::build_event;
     use toron_core::nostr::kinds::{WORKFLOW_RUN_LAST, toron_kind};
 
@@ -865,7 +866,7 @@ pub fn build_workflow_run_terminal(
         toron_kind(WORKFLOW_RUN_LAST),
         serde_json::Value::Object(terminal).to_string(),
         vec![Tag::identifier(run_id)],
-        Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+        timestamp,
     )
     .map_err(|e| anyhow::anyhow!("build kind-46012 terminal: {e}"))
 }

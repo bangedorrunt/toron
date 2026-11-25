@@ -103,11 +103,31 @@ pub struct ChannelEvent {
 }
 
 /// The channel store: in-memory membership + the signed events.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub struct ChannelStore {
     inner: Arc<Mutex<ChannelStoreInner>>,
     /// ADR-0019 D8 loop guard, per-store (never process-global).
     loop_tracker: toron_core::mailbox::surface::LoopTracker,
+    clock: crate::engine::park::ParkClock,
+}
+
+impl std::fmt::Debug for ChannelStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelStore")
+            .field("inner", &self.inner)
+            .field("loop_tracker", &self.loop_tracker)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for ChannelStore {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(ChannelStoreInner::default())),
+            loop_tracker: toron_core::mailbox::surface::LoopTracker::default(),
+            clock: Arc::new(crate::engine::park::system_clock_ms),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -167,6 +187,12 @@ impl ChannelStore {
     /// New empty store.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: crate::engine::park::ParkClock) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Create a channel (idempotent: re-creating with the same id is a no-op).
@@ -552,7 +578,7 @@ impl ChannelStore {
             anyhow::bail!(toron_core::mailbox::surface::group_refused_msg(channel_id));
         }
         {
-            let now_ms = crate::engine::park::system_clock_ms() as i64;
+            let now_ms = (self.clock)() as i64;
             let key =
                 toron_core::mailbox::surface::loop_key_channel(&author_pk.to_hex(), channel_id);
             let history = self.loop_tracker.history(&key);
@@ -601,7 +627,7 @@ impl ChannelStore {
             toron_kind(CHANNEL_MESSAGE),
             content,
             tags,
-            Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+            Timestamp::from_secs((self.clock)() / 1_000),
         )?;
         self.inner.lock().events.push(ChannelEvent {
             channel_id: channel_id.to_string(),
@@ -732,7 +758,7 @@ impl ChannelStore {
             toron_kind(REACTION),
             emoji,
             tags,
-            Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+            Timestamp::from_secs((self.clock)() / 1_000),
         )?;
         self.inner.lock().events.push(ChannelEvent {
             channel_id: channel_id.to_string(),

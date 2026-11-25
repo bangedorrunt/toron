@@ -29,7 +29,7 @@ pub use toron_workflow::engine::dispatch::{
 };
 pub use toron_workflow::engine::host::{
     COALESCE_FLUSH_TICK_MS, CoalescePublishError, DurablePark, ParkCtx, PendingDrain, RunState,
-    WorkflowHost, host_acquire_for_assignee, mailbox_async_effect_runner, mention_outcome, now_ms,
+    WorkflowHost, host_acquire_for_assignee, mailbox_async_effect_runner, mention_outcome,
     park_candidates, publish_coalesced_job, publish_coalesced_job_with_cursor,
 };
 
@@ -41,6 +41,11 @@ pub use toron_workflow::engine::host::{
 #[cfg(test)]
 pub(crate) fn test_spec(v: serde_json::Value) -> toron_workflow::schema::DispatchSpec {
     serde_json::from_value(v).expect("test spec parses as DispatchSpec")
+}
+
+#[cfg(test)]
+fn test_clock() -> toron_workflow::engine::park::ParkClock {
+    std::sync::Arc::new(toron_workflow::engine::park::system_clock_ms)
 }
 #[cfg(test)]
 mod tests {
@@ -628,9 +633,14 @@ mod tests {
         };
         let bus_for_publish = bus.clone();
         let signer_for_publish = signer.clone();
-        let id = publish_coalesced_job(bus_for_publish.as_ref(), Some(&signer_for_publish), &batch)
-            .await
-            .expect("host publish");
+        let id = publish_coalesced_job(
+            bus_for_publish.as_ref(),
+            Some(&signer_for_publish),
+            &batch,
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect("host publish");
         assert!(!id.to_hex().is_empty());
 
         let mut jobs43001 = Vec::new();
@@ -3281,10 +3291,15 @@ steps:
             ],
             first_arrival_ms: 0,
         };
-        let id1 =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch1, Some(&store))
-                .await
-                .expect("first batch publishes");
+        let id1 = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch1,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect("first batch publishes");
         assert!(!id1.to_hex().is_empty());
         assert!(store.cursor(session).delivered.contains("parent-a"));
         assert!(store.cursor(session).delivered.contains("parent-b"));
@@ -3311,17 +3326,27 @@ steps:
             ],
             first_arrival_ms: 1,
         };
-        let id2 =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch2, Some(&store))
-                .await
-                .expect("sibling batch must publish when any parent undelivered");
+        let id2 = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch2,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect("sibling batch must publish when any parent undelivered");
         assert_ne!(id1, id2);
         assert!(store.cursor(session).delivered.contains("parent-c"));
 
-        let err =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch2, Some(&store))
-                .await
-                .expect_err("fully delivered batch skips");
+        let err = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch2,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect_err("fully delivered batch skips");
         assert!(
             matches!(err, CoalescePublishError::AlreadyDelivered),
             "idempotent skip must be AlreadyDelivered, not Transport, got {err:?}"
@@ -3374,6 +3399,7 @@ steps:
             Some(&delivery),
             None,
             None,
+            &test_clock(),
         )
         .await;
         match out {
@@ -3394,6 +3420,7 @@ steps:
             Some(&delivery),
             None,
             None,
+            &test_clock(),
         )
         .await;
         match &out2 {
@@ -3459,12 +3486,14 @@ steps:
                 Some(&signer_a),
                 &batch_a,
                 Some(store_a.as_ref()),
+                toron_core::nostr::Timestamp::from_secs(1_700_000_000),
             ),
             publish_coalesced_job_with_cursor(
                 bus_b.as_ref(),
                 Some(&signer_b),
                 &batch_b,
                 Some(store_b.as_ref()),
+                toron_core::nostr::Timestamp::from_secs(1_700_000_000),
             ),
         );
         let wins = [r1.is_ok(), r2.is_ok()].into_iter().filter(|x| *x).count();
@@ -3523,10 +3552,15 @@ steps:
             }],
             first_arrival_ms: 0,
         };
-        let err =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch, Some(&store))
-                .await
-                .expect_err("in-flight empty-keep must error");
+        let err = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect_err("in-flight empty-keep must error");
         assert!(
             matches!(err, CoalescePublishError::InFlight),
             "must be InFlight not AlreadyDelivered, got {err:?}"
@@ -3541,6 +3575,7 @@ steps:
             Some(&store),
             None,
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         match &out {
@@ -3564,10 +3599,15 @@ steps:
         );
 
         store.mark_delivered(session, [parent]);
-        let err2 =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch, Some(&store))
-                .await
-                .expect_err("now truly delivered");
+        let err2 = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect_err("now truly delivered");
         assert!(
             matches!(err2, CoalescePublishError::AlreadyDelivered),
             "cursor-proven skip is AlreadyDelivered, got {err2:?}"
@@ -3681,6 +3721,7 @@ steps:
             Some(&delivery),
             Some(&pool),
             None,
+            &test_clock(),
         )
         .await;
         match out {
@@ -3951,6 +3992,7 @@ steps:
             Some(&store),
             None,
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         match &out {
@@ -4055,10 +4097,15 @@ steps:
             ],
             first_arrival_ms: 0,
         };
-        let id =
-            publish_coalesced_job_with_cursor(bus.as_ref(), Some(&signer), &batch, Some(&store))
-                .await
-                .expect("partial keep must publish");
+        let id = publish_coalesced_job_with_cursor(
+            bus.as_ref(),
+            Some(&signer),
+            &batch,
+            Some(&store),
+            toron_core::nostr::Timestamp::from_secs(1_700_000_000),
+        )
+        .await
+        .expect("partial keep must publish");
         let published = recorder
             .published
             .lock()
@@ -4123,7 +4170,7 @@ steps:
             hold_bound_ms: 30,
         });
         let hold = pool
-            .try_acquire_fenced("oc-acq-q", now_ms(), 0)
+            .try_acquire_fenced("oc-acq-q", (test_clock())(), 0)
             .expect("hold busy");
         let signer = Keys::generate();
         let session = "oc-acq-q";
@@ -4149,6 +4196,7 @@ steps:
             Some(&delivery),
             Some(&pool),
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         drop(hold);
@@ -4211,6 +4259,7 @@ steps:
             Some(&store),
             None,
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         assert!(
@@ -4281,6 +4330,7 @@ steps:
             Some(&store),
             None,
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         let deferred = match &out {
@@ -4351,6 +4401,7 @@ steps:
             Some(&store),
             None,
             None,
+            &test_clock(),
         )
         .await;
         match &out {
@@ -4407,6 +4458,7 @@ steps:
             Some(&store),
             None,
             None,
+            &test_clock(),
         )
         .await;
         match &out {
@@ -4479,6 +4531,7 @@ steps:
                 Some(&store),
                 None,
                 Some(&coalescer),
+                &test_clock(),
             )
             .await;
             assert!(
@@ -4507,6 +4560,7 @@ steps:
             Some(&store),
             None,
             Some(&coalescer),
+            &test_clock(),
         )
         .await;
         assert!(
