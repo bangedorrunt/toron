@@ -409,8 +409,6 @@ impl Mailbox {
                     .collect();
                 let intended_json =
                     serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into());
-                let now_ms =
-                    crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock) / 1000;
                 let key = send_key(
                     &args.project_slug,
                     &args.sender_name,
