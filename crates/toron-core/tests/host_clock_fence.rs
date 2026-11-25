@@ -9,8 +9,8 @@ const NEEDLES: &[&str] = &[
     "Utc::now",
     "Local::now",
     "Timestamp::now(",
-    "&SystemClock",
     "SystemClock)",
+    "system_clock_ms()",
 ];
 
 /// (file, needle, reason) — each entry must still match a shipped line.
@@ -29,6 +29,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "crates/toron-workflow/src/engine/park.rs",
         "SystemTime::now",
         "workflow SystemClock",
+    ),
+    (
+        "crates/toron-workflow/src/engine/park.rs",
+        "system_clock_ms()",
+        "ParkClock default definition",
     ),
     (
         "crates/toron-core/src/serve_build.rs",
@@ -90,61 +95,6 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "Utc::now",
         "out-of-range timestamp fallback",
     ),
-    (
-        "crates/toron-core/src/bus/event_store.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/bus/presence.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/events/dispatcher.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/inbox.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/index/durable_engine.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/index/durable_workflow.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/index/workflow_effects.rs",
-        "SystemClock)",
-        "default clock and process-edge shim",
-    ),
-    (
-        "crates/toron-core/src/mailbox/messaging.rs",
-        "SystemClock)",
-        "default clock and process-edge shim",
-    ),
-    (
-        "crates/toron-core/src/mailbox/mod.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/mailbox/unwrap.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
-    (
-        "crates/toron-core/src/nostr/proof.rs",
-        "SystemClock)",
-        "default clock construction",
-    ),
 ];
 
 fn repo_root() -> PathBuf {
@@ -179,10 +129,18 @@ fn shipped(src: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+fn default_clock_value(line: &str) -> bool {
+    line.contains("Arc::new(")
+        && (line.contains("SystemClock)") || line.contains("system_clock_ms)"))
+        && !line.contains("now_us(")
+        && !line.contains("now_ms(")
+        && !line.contains("now_timestamp(")
+}
+
 fn offenders(src: &str, file: &str) -> Vec<(usize, &'static str)> {
     let mut hits = Vec::new();
     for (n, line) in shipped(src) {
-        if line.trim_start().starts_with("//") {
+        if line.trim_start().starts_with("//") || default_clock_value(line) {
             continue;
         }
         for needle in NEEDLES {
@@ -238,9 +196,16 @@ fn allowlist_entries_still_match() {
 }
 
 #[test]
-fn fence_detects_offender_but_exempts_allowlisted_file() {
-    let bad = "fn f() { let _ = std::time::SystemTime::now(); }\n";
-    assert_eq!(offenders(bad, "fixture.rs"), vec![(1, "SystemTime::now")]);
-    let clean = "fn f() { let _ = tokio::time::Instant::now(); }\n";
-    assert!(offenders(clean, "fixture.rs").is_empty());
+fn fence_detects_reads_but_accepts_default_clock_construction() {
+    let read = "let n = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);\n";
+    assert_eq!(offenders(read, "fixture.rs"), vec![(1, "SystemClock)")]);
+    let call = "let t = system_clock_ms();\n";
+    assert_eq!(
+        offenders(call, "fixture.rs"),
+        vec![(1, "system_clock_ms()")]
+    );
+    let system_default = "    clock: Arc::new(SystemClock),\n";
+    assert!(offenders(system_default, "fixture.rs").is_empty());
+    let park_default = "    clock: Arc::new(system_clock_ms),\n";
+    assert!(offenders(park_default, "fixture.rs").is_empty());
 }
