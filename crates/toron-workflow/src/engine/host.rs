@@ -909,7 +909,6 @@ fn sender_for(project: &str) -> String {
 /// flush without waiting for the next bus event.
 pub const COALESCE_FLUSH_TICK_MS: u64 = 250;
 
-/// Monotonic-millis clock for process-edge callers (matches its injected-time API).
 /// The production workflow engine host: owns the engine + the workflow set
 /// and runs the trigger-ingress loop over a bus.
 #[derive(Clone)]
@@ -1110,12 +1109,6 @@ impl std::fmt::Debug for WorkflowHost {
 }
 
 impl WorkflowHost {
-    /// Replace the host clock (tests and simulation).
-    pub fn with_clock(mut self, clock: ParkClock) -> Self {
-        self.clock = clock;
-        self
-    }
-
     fn now_ms(&self) -> u64 {
         (self.clock)()
     }
@@ -1124,6 +1117,14 @@ impl WorkflowHost {
     /// runner, the bus from the mailbox, plus the workflow set. The operator
     /// key (when present) signs coalesced job requests (F7).
     pub fn new(mailbox: Arc<Mailbox>, workflows: Vec<Workflow>) -> Result<Self> {
+        Self::new_with_clock(mailbox, workflows, Arc::new(system_clock_ms))
+    }
+
+    pub fn new_with_clock(
+        mailbox: Arc<Mailbox>,
+        workflows: Vec<Workflow>,
+        clock: ParkClock,
+    ) -> Result<Self> {
         let coalescer = Arc::new(std::sync::Mutex::new(MentionCoalescer::from_env()));
         let lifecycle = Arc::new(WorkflowLifecycle::new());
         let delivery = Arc::new(crate::DeliveryCursorStore::new());
@@ -1153,7 +1154,7 @@ impl WorkflowHost {
             )),
             Some(delivery.clone()),
             Some(dispatch_pool.clone()),
-            Arc::new(system_clock_ms),
+            clock.clone(),
         );
         let async_run_journal = pending
             .store()
@@ -1166,7 +1167,8 @@ impl WorkflowHost {
             EffectJournalMode::Enforced,
             async_run_journal,
         )
-        .context("workflow engine")?;
+        .context("workflow engine")?
+        .with_clock(clock.clone());
         let engine = match pending.store() {
             Some(store) => engine.with_effect_store(store.clone()),
             None => engine,
@@ -1195,7 +1197,7 @@ impl WorkflowHost {
             durable_parks,
             spawn_seams: SpawnSeams::default(),
             durable_active,
-            clock: Arc::new(system_clock_ms),
+            clock,
         })
     }
 
@@ -1208,8 +1210,18 @@ impl WorkflowHost {
         workflows: Vec<Workflow>,
         effect: Option<AsyncEffectRunner>,
     ) -> Result<Self> {
+        Self::over_bus_with_clock(bus, workflows, effect, Arc::new(system_clock_ms))
+    }
+
+    pub fn over_bus_with_clock(
+        bus: Arc<dyn Bus>,
+        workflows: Vec<Workflow>,
+        effect: Option<AsyncEffectRunner>,
+        clock: ParkClock,
+    ) -> Result<Self> {
         let engine = WorkflowEngine::local_with_async_effect_runner(effect.clone())
-            .context("workflow engine")?;
+            .context("workflow engine")?
+            .with_clock(clock.clone());
         let seams = LeafSeams {
             journal_mode: if effect.is_some() {
                 EffectJournalMode::Enforced
@@ -1240,7 +1252,7 @@ impl WorkflowHost {
             durable_parks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             spawn_seams: SpawnSeams::default(),
             durable_active: Arc::new(std::sync::Mutex::new(HashSet::new())),
-            clock: Arc::new(system_clock_ms),
+            clock,
         })
     }
 
@@ -1251,6 +1263,7 @@ impl WorkflowHost {
         engine: WorkflowEngine,
         workflows: Vec<Workflow>,
     ) -> Self {
+        let clock = engine.clock();
         let lifecycle = Arc::new(WorkflowLifecycle::new());
         let delivery = Arc::new(crate::DeliveryCursorStore::new());
         for w in &workflows {
@@ -1271,7 +1284,7 @@ impl WorkflowHost {
             durable_parks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             spawn_seams: SpawnSeams::default(),
             durable_active: Arc::new(std::sync::Mutex::new(HashSet::new())),
-            clock: Arc::new(system_clock_ms),
+            clock,
         }
     }
 
@@ -3816,6 +3829,36 @@ impl PendingDrain {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn one_clock_reaches_host_and_engine() {
+        const AT_MS: u64 = 1_700_000_000_123;
+        let clock: ParkClock = Arc::new(|| AT_MS);
+        let db = std::env::temp_dir().join(format!("wf-one-clock-{}.sqlite", uuid::Uuid::new_v4()));
+        let pool = toron_core::index::schema::connect(db.to_str().unwrap())
+            .await
+            .expect("connect");
+        toron_core::index::schema::migrate(&pool)
+            .await
+            .expect("migrate");
+        let bus: Arc<dyn toron_core::bus::Bus> = Arc::new(
+            toron_core::bus::in_process::InProcessBus::open(
+                pool,
+                toron_core::bus::in_process::InProcessBusConfig::default(),
+            )
+            .await
+            .expect("bus"),
+        );
+        let host =
+            WorkflowHost::over_bus_with_clock(bus, vec![], None, clock.clone()).expect("host");
+        assert_eq!((host.clock)(), AT_MS, "host keeps the injected clock");
+        assert_eq!(
+            (host.engine().clock())(),
+            AT_MS,
+            "engine-driven runs see the same clock"
+        );
+        let _ = std::fs::remove_file(&db);
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]

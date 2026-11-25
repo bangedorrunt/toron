@@ -36,8 +36,6 @@ pub mod spawn;
 mod template;
 use std::sync::Arc;
 
-use park::system_clock_ms;
-
 use leaf::LeafSeams;
 
 use serde::{Deserialize, Serialize};
@@ -262,6 +260,7 @@ pub struct WorkflowEngine {
         std::sync::Mutex<std::collections::BTreeMap<String, crate::engine::spawn::SpawnSpec>>,
     >,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    clock: park::ParkClock,
 }
 
 impl std::fmt::Debug for WorkflowEngine {
@@ -579,7 +578,17 @@ impl WorkflowEngine {
                 std::collections::BTreeMap::new(),
             )),
             stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            clock: std::sync::Arc::new(park::system_clock_ms),
         }
+    }
+
+    pub fn with_clock(mut self, clock: park::ParkClock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn clock(&self) -> park::ParkClock {
+        self.clock.clone()
     }
 
     /// Attach the embedding's durable store. Without one the engine runs on
@@ -691,7 +700,7 @@ impl WorkflowEngine {
             approvals: self.approvals.clone(),
             children,
             stop: self.stop.clone(),
-            clock: Arc::new(system_clock_ms),
+            clock: self.clock.clone(),
         }
     }
 
@@ -702,7 +711,7 @@ impl WorkflowEngine {
         workflow: crate::schema::Workflow,
         trigger: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
-        let at = (self.drive_seams().clock)();
+        let at = (self.clock)();
         let mut trigger = trigger;
         if let Some(inputs) = trigger
             .get("inputs")
