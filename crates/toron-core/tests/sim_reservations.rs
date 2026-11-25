@@ -343,9 +343,12 @@ proptest! {
                     let expired = prior
                         .and_then(|r| r.expires_ts_us)
                         .is_some_and(|exp| exp <= now);
-                    let acquired_same = batch.iter().any(|op| {
-                        matches!(op, Op::Acquire { paths, .. }
-                            if paths.iter().any(|&i| overlaps(PATHS[i], &gone.1)))
+                    let acquired_same = batch.iter().any(|op| match op {
+                        Op::Acquire { agent, paths, .. } => {
+                            prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
+                                && paths.iter().any(|&i| overlaps(PATHS[i], &gone.1))
+                        }
+                        _ => false,
                     });
                     assert!(
                         released_by_holder || expired || acquired_same,

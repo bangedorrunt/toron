@@ -632,10 +632,6 @@ impl Mailbox {
         repo_root: Option<&str>,
     ) -> anyhow::Result<AcquireResult> {
         let project_slug = &self.canonical_project(project_slug).await;
-        // One lock per project, not per path: overlapping patterns hash to
-        // different lock files, so per-path locks let two acquires read the
-        // same empty board and both grant. Held across snapshot -> decision ->
-        // publish (bd-0uzrq.7), never across the caller's work.
         let _acquire_lock = match self.lock_project_acquire(project_slug).await {
             Ok(guard) => guard,
             Err(e) => {
