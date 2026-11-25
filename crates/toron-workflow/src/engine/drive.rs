@@ -304,9 +304,8 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: spawn fail failed: {e}"))?
                         }
                         SpawnLaunch::TimedOut => {
-                            let at = deadline
-                                .unwrap_or_else(|| (seams.clock)())
-                                .max((seams.clock)());
+                            let now = (seams.clock)();
+                            let at = deadline.unwrap_or(now).max(now);
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -384,9 +383,8 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: job fail failed: {e}"))?
                         }
                         JobWatchOutcome::TimedOut => {
-                            let at = deadline
-                                .unwrap_or_else(|| (seams.clock)())
-                                .max((seams.clock)());
+                            let now = (seams.clock)();
+                            let at = deadline.unwrap_or(now).max(now);
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -607,9 +605,8 @@ where
                             .map_err(|e| anyhow::anyhow!("run {run_id}: job fail failed: {e}"))?
                         }
                         JobWatchOutcome::TimedOut => {
-                            let at = deadline
-                                .unwrap_or_else(|| (seams.clock)())
-                                .max((seams.clock)());
+                            let now = (seams.clock)();
+                            let at = deadline.unwrap_or(now).max(now);
                             verb(move || {
                                 let mut run = run;
                                 let effects = run.woke(at)?;
@@ -950,11 +947,11 @@ mod dispatch_await_drive_tests {
         let (_pool, engine, state) = open_db("clock").await;
         let (watcher, _queue) = queue_watcher(vec![JobWatchOutcome::Claimed]);
         let mut seams = drive_seams(watcher);
-        seams.clock = Arc::new(|| 1_800_000_000_000u64);
+        const T: u64 = 4_000_000_000_000;
+        seams.clock = Arc::new(|| T + 601_000);
         let wf = test_workflow(true);
         let (run, effects) =
-            DurableRun::open(engine, state, "run-clock", wf, json!({}), 1_700_000_000_000)
-                .expect("open");
+            DurableRun::open(engine, state, "run-clock", wf, json!({}), T).expect("open");
         let out = tokio::time::timeout(
             std::time::Duration::from_millis(500),
             drive_linear(run, effects, &seams),

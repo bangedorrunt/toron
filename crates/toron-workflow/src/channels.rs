@@ -577,14 +577,14 @@ impl ChannelStore {
         if toron_core::mailbox::surface::is_group_target(channel_id) {
             anyhow::bail!(toron_core::mailbox::surface::group_refused_msg(channel_id));
         }
+        let now_ms = (self.clock)();
         {
-            let now_ms = (self.clock)() as i64;
             let key =
                 toron_core::mailbox::surface::loop_key_channel(&author_pk.to_hex(), channel_id);
             let history = self.loop_tracker.history(&key);
             if !toron_core::mailbox::surface::loop_ok(
                 &history,
-                now_ms,
+                now_ms as i64,
                 toron_core::mailbox::surface::Exempt::None,
             ) {
                 anyhow::bail!(toron_core::mailbox::surface::loop_refused_msg(
@@ -593,7 +593,7 @@ impl ChannelStore {
             }
             let _ = self.loop_tracker.check_and_record(
                 &key,
-                now_ms,
+                now_ms as i64,
                 toron_core::mailbox::surface::Exempt::None,
             );
         }
@@ -627,7 +627,7 @@ impl ChannelStore {
             toron_kind(CHANNEL_MESSAGE),
             content,
             tags,
-            Timestamp::from_secs((self.clock)() / 1_000),
+            Timestamp::from_secs(now_ms / 1_000),
         )?;
         self.inner.lock().events.push(ChannelEvent {
             channel_id: channel_id.to_string(),

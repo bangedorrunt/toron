@@ -17,90 +17,109 @@ const NEEDLES: &[&str] = &[
 ];
 
 /// (file, needle, reason) — each entry must still match a shipped line.
-const ALLOW: &[(&str, &str, &str)] = &[
+/// (file, needle, expected production occurrences, reason). A new read in an
+/// allowlisted file breaks the expected count instead of hiding behind it.
+const ALLOW: &[(&str, &str, usize, &str)] = &[
     (
         "crates/toron-core/src/index/writer.rs",
         "SystemTime::now",
+        1,
         "SystemClock impl",
     ),
     (
         "crates/toron-core/src/bus/wake.rs",
         "SystemTime::now",
+        1,
         "SystemClock impl",
     ),
     (
         "crates/toron-workflow/src/engine/park.rs",
         "SystemTime::now",
+        1,
         "workflow SystemClock",
     ),
     (
         "crates/toron-workflow/src/engine/park.rs",
         "system_clock_ms()",
+        1,
         "ParkClock default definition",
     ),
     (
         "crates/toron-core/src/serve_build.rs",
         "SystemTime::now",
+        1,
         "daemon boot record",
     ),
     (
         "crates/toron-core/src/outbox.rs",
         "SystemTime::now",
+        1,
         "unique send-and-recover holder label",
     ),
     (
         "crates/toron-workflow/src/dispatch.rs",
         "SystemTime::now",
+        1,
         "documented e2e-only try_acquire shim",
     ),
     (
         "crates/toron-core/src/archive/git.rs",
         "std::time::Instant::now",
+        1,
         "git timing observation",
     ),
     (
         "crates/toron-core/src/index/schema.rs",
         "std::time::Instant::now",
+        1,
         "schema timing observation",
     ),
     (
         "crates/toron-core/src/bus/in_process.rs",
         "std::time::Instant::now",
+        3,
         "WARN throttle",
     ),
     (
         "crates/toron-core/src/bus/presence.rs",
         "std::time::Instant::now",
+        2,
         "spool lock deadline",
     ),
     (
         "crates/toron-core/src/mailbox/guard.rs",
         "std::time::Instant::now",
+        2,
         "sync child wait",
     ),
     (
         "crates/toron-core/src/testkit.rs",
         "std::time::Instant::now",
+        2,
         "sync child wait",
     ),
     (
         "crates/toron-core/src/proc.rs",
         "Instant::now",
+        5,
         "sync child wait",
     ),
     (
         "crates/toron-core/src/mailbox/metrics.rs",
         "Instant::now",
+        2,
         "metrics timers",
     ),
     (
         "crates/toron-core/src/time_spec.rs",
         "Utc::now",
+        1,
         "out-of-range timestamp fallback",
     ),
     (
         "crates/toron-core/src/kernel.rs",
         "SystemClock,",
+        1,
         "elm-effect clock re-export",
     ),
 ];
@@ -130,11 +149,101 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn shipped(src: &str) -> impl Iterator<Item = (usize, &str)> {
-    src.lines().enumerate().take_while(|(_, line)| {
-        let t = line.trim_start();
-        !(t.starts_with("#[cfg(test)]") || t.starts_with("#![cfg(test)]"))
-    })
+/// Braces on one source line, excluding strings, chars and line comments.
+fn brace_delta(line: &str) -> i32 {
+    let chars: Vec<char> = line.chars().collect();
+    let mut delta = 0i32;
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if in_str && c == '\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = !in_str;
+            i += 1;
+            continue;
+        }
+        if !in_str && c == '/' && chars.get(i + 1) == Some(&'/') {
+            break;
+        }
+        if !in_str {
+            if c == '{' {
+                delta += 1;
+            } else if c == '}' {
+                delta -= 1;
+            }
+        }
+        i += 1;
+    }
+    delta
+}
+
+/// Lines still compiled in production. A `cfg(test)` attribute hides only its
+/// annotated item — a one-line `use`/`mod`, or a braced block found by brace
+/// counting — so a later production section stays in scope.
+fn shipped(src: &str) -> Vec<(usize, &str)> {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut hidden = vec![false; lines.len()];
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim_start();
+        let is_test_item = t.starts_with("#[cfg(test)]")
+            || t.starts_with("#[test]")
+            || t.starts_with("#[tokio::test]");
+        if !is_test_item && !t.starts_with("#![cfg(test)]") {
+            i += 1;
+            continue;
+        }
+        hidden[i] = true;
+        if t.starts_with("#![cfg(test)]") {
+            hidden[i + 1..].fill(true);
+            break;
+        }
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim_start().starts_with('#') {
+            hidden[j] = true;
+            j += 1;
+        }
+        if j >= lines.len() {
+            break;
+        }
+        if lines[j].trim_end().ends_with(';') {
+            hidden[j] = true;
+            i = j + 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut opened = false;
+        let mut k = j;
+        while k < lines.len() {
+            hidden[k] = true;
+            let d = brace_delta(lines[k]);
+            depth += d;
+            if d > 0 {
+                opened = true;
+            }
+            if opened && depth <= 0 {
+                break;
+            }
+            k += 1;
+        }
+        i = k + 1;
+    }
+    lines
+        .into_iter()
+        .enumerate()
+        .filter(|(n, _)| !hidden[*n])
+        .collect()
 }
 
 fn default_clock_value(line: &str) -> bool {
@@ -165,7 +274,10 @@ fn offenders(src: &str, file: &str) -> Vec<(usize, &'static str)> {
             {
                 continue;
             }
-            if ALLOW.iter().any(|(f, nd, _)| *f == file && *nd == *needle) {
+            if ALLOW
+                .iter()
+                .any(|(f, nd, _, _)| *f == file && *nd == *needle)
+            {
                 continue;
             }
             hits.push((n + 1, *needle));
@@ -196,13 +308,21 @@ fn production_code_uses_injected_clocks() {
     assert!(all.is_empty(), "{}", all.join("\n"));
 }
 
+fn count_in(src: &str, needle: &str) -> usize {
+    shipped(src)
+        .iter()
+        .filter(|(_, line)| line.contains(needle))
+        .count()
+}
+
 #[test]
 fn allowlist_entries_still_match() {
-    for (file, needle, _) in ALLOW {
+    for (file, needle, expected, _) in ALLOW {
         let src = std::fs::read_to_string(repo_root().join(file)).expect("allowlisted file exists");
+        let actual = count_in(&src, needle);
         assert!(
-            shipped(&src).any(|(_, line)| line.contains(needle)),
-            "stale allowlist entry: {file} {needle}"
+            actual == *expected && actual > 0,
+            "allowlist count mismatch: {file} {needle}: expected {expected}, found {actual}"
         );
     }
 }
@@ -230,4 +350,16 @@ fn fence_detects_reads_but_accepts_default_clock_construction() {
     assert!(offenders(system_default, "fixture.rs").is_empty());
     let park_default = "    clock: Arc::new(system_clock_ms),\n";
     assert!(offenders(park_default, "fixture.rs").is_empty());
+
+    // A cfg(test) use hides only that line, not the production code after it.
+    let after_test_use =
+        "#[cfg(test)]\nuse crate::nostr::Timestamp;\nlet n = SystemClock.now_us();\n";
+    assert_eq!(
+        offenders(after_test_use, "fixture.rs"),
+        vec![(3, "SystemClock.")]
+    );
+
+    // A second read in an allowlisted file changes its expected count.
+    let two_reads = "let a = SystemTime::now();\nlet b = SystemTime::now();\n";
+    assert_eq!(count_in(two_reads, "SystemTime::now"), 2);
 }
