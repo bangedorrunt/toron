@@ -241,7 +241,7 @@ async fn connect_with_budget(db_path: &str, busy: Duration) -> anyhow::Result<Sq
         .statement_cache_capacity(32);
     // bd-2y36: sqlx runs `PRAGMA journal_mode=WAL` while establishing each
     // converts the file the pragma is a no-op and the pool lands. A non-BUSY
-    let deadline = std::time::Instant::now() + busy;
+    let deadline = tokio::time::Instant::now() + busy;
     let pool = loop {
         match SqlitePoolOptions::new()
             .max_connections(5)
@@ -250,7 +250,7 @@ async fn connect_with_budget(db_path: &str, busy: Duration) -> anyhow::Result<Sq
             .await
         {
             Ok(pool) => break pool,
-            Err(e) if is_locked(&e) && std::time::Instant::now() < deadline => {
+            Err(e) if is_locked(&e) && tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(e) => {

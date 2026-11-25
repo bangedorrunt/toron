@@ -865,7 +865,7 @@ pub fn build_workflow_run_terminal(
         toron_kind(WORKFLOW_RUN_LAST),
         serde_json::Value::Object(terminal).to_string(),
         vec![Tag::identifier(run_id)],
-        Timestamp::now(),
+        Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
     )
     .map_err(|e| anyhow::anyhow!("build kind-46012 terminal: {e}"))
 }

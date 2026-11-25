@@ -16,6 +16,7 @@
 //!   [`InboxStore::done`]. Only the recipient's identity can move its
 //!   cursor or its deliveries.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -29,6 +30,7 @@ use crate::contracts::{
 };
 use crate::delivery::{DeliveryEvent, DeliveryFsm, DeliveryState, Phase, Reject};
 use crate::envelope::{Class, ContractId, Envelope, MsgId};
+use crate::index::writer::{Clock, SystemClock};
 use crate::kernel::{self, AppendError, DurableLog, Offset, Status};
 use crate::topology::{self, Topology};
 use crate::wake::Urgency;
@@ -373,13 +375,6 @@ pub fn urgent_pending(items: &[InboxItem]) -> bool {
         .any(|it| urgency_of(&it.envelope) == Urgency::Urgent)
 }
 
-fn now_us() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or_default()
-}
-
 /// Mint the kernel's opaque offset (zero-padded, lexicographic = numeric).
 pub fn mint(offset: u64) -> Offset {
     Offset::At(format!("{offset:020}"))
@@ -487,13 +482,24 @@ pub struct LeadRow {
 }
 
 /// Async SQLite-backed inbox store (the index pool).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct InboxStore {
     pool: SqlitePool,
     /// The operator key's npub (64 lowercase hex), when this store knows it.
     /// The operator acts with captain authority and alone starts a context.
     operator: Option<String>,
     authority: Authority,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for InboxStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InboxStore")
+            .field("pool", &self.pool)
+            .field("operator", &self.operator)
+            .field("authority", &self.authority)
+            .finish_non_exhaustive()
+    }
 }
 
 impl InboxStore {
@@ -506,7 +512,14 @@ impl InboxStore {
             pool,
             operator: None,
             authority: Authority::standard(),
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The operator key's npub (64 lowercase hex). Without it nobody can
@@ -590,7 +603,7 @@ impl InboxStore {
     /// written stay readable; only new appends are refused.
     pub async fn close_stream(&self, stream: &str) -> Result<(), AppendError> {
         let mut conn = self.pool.acquire().await.map_err(unavailable)?;
-        mark_closed(&mut conn, stream, now_us(), None)
+        mark_closed(&mut conn, stream, self.clock.now_us(), None)
             .await
             .map_err(unavailable)
     }
@@ -725,7 +738,7 @@ impl InboxStore {
                 return Err(AppendError::Closed.into());
             }
             if close {
-                mark_closed(&mut tx, stream, now_us(), Some(&msg_key))
+                mark_closed(&mut tx, stream, self.clock.now_us(), Some(&msg_key))
                     .await
                     .map_err(unavailable)?;
             }
@@ -750,7 +763,7 @@ impl InboxStore {
         if seq != expected {
             return Err(AppendError::SeqGap { got: seq, last }.into());
         }
-        let now = now_us();
+        let now = self.clock.now_us();
         let offset: i64 = sqlx::query_scalar(
             "INSERT INTO inbox_log (stream, recipient, producer, epoch, seq, msg_key, payload, appended_ts_us) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING log_offset",
@@ -959,7 +972,7 @@ impl InboxStore {
         .bind(&seqk)
         .bind(next)
         .bind(recipient)
-        .bind(now_us())
+        .bind(self.clock.now_us())
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -1333,7 +1346,7 @@ impl InboxStore {
             .map(|r| r.get::<i64, _>(0))
             .map(|o| o.max(before))
             .unwrap_or(before);
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut items = Vec::with_capacity(rows.len());
         for r in rows {
             let offset = r.get::<i64, _>(0) as u64;
@@ -1451,7 +1464,7 @@ impl InboxStore {
             .execute(&mut *tx)
             .await?;
         }
-        write_delivery(&mut tx, msg_key, &next, None, evidence, now_us()).await?;
+        write_delivery(&mut tx, msg_key, &next, None, evidence, self.clock.now_us()).await?;
         tx.commit().await?;
         Ok(next)
     }
@@ -1704,7 +1717,7 @@ impl InboxStore {
         .bind(producer)
         .bind(epoch)
         .bind(holder)
-        .bind(now_us())
+        .bind(self.clock.now_us())
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -2515,6 +2528,22 @@ mod tests {
             .expect("connect");
         crate::index::schema::migrate(&pool).await.expect("migrate");
         InboxStore::new(pool)
+    }
+
+    #[tokio::test]
+    async fn inbox_store_stamps_injected_clock() {
+        const AT_US: i64 = 1_700_000_000_500_000;
+        let store = open_store("clock")
+            .await
+            .with_clock(Arc::new(crate::index::writer::FakeClock::new(AT_US)));
+        store.close_stream("clock-stream").await.expect("close");
+        let (stamp,): (i64,) =
+            sqlx::query_as("SELECT closed_ts_us FROM inbox_stream_close WHERE stream = ?1")
+                .bind("clock-stream")
+                .fetch_one(store.pool())
+                .await
+                .expect("row");
+        assert_eq!(stamp, AT_US);
     }
 
     fn task_to(epoch: u64, seq: u64, task: &str) -> Envelope {

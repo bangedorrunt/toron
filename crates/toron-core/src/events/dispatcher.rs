@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::{Event, Filter};
 use serde_json::json;
 
@@ -19,13 +20,6 @@ use super::store::SubscriptionStore;
 use crate::bus::{Bus, SubscriptionEvent};
 
 static GAP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn now_us() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0)
-}
 
 /// One gap hint per active subscription when facts were shed or a store error
 /// dropped a dispatch. Never silently lose facts (ADR-0039 D5, bd-sptj4).
@@ -135,11 +129,22 @@ pub async fn dispatch_fact(
 pub struct EventDispatcher {
     bus: Arc<dyn Bus>,
     store: Arc<dyn SubscriptionStore>,
+    clock: Arc<dyn Clock>,
 }
 
 impl EventDispatcher {
     pub fn new(bus: Arc<dyn Bus>, store: Arc<dyn SubscriptionStore>) -> Self {
-        Self { bus, store }
+        Self {
+            bus,
+            store,
+            clock: Arc::new(SystemClock),
+        }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Hold one trusted subscription for the whole daemon. Its JoinHandle is
@@ -147,7 +152,7 @@ impl EventDispatcher {
     pub async fn start(self: Arc<Self>) -> anyhow::Result<DispatcherHandle> {
         // Since = process start: a restart replays only facts from now on,
         // never re-dispatching stored history as fresh hints.
-        let started = crate::nostr::Timestamp::now();
+        let started = self.clock.now_timestamp();
         let mut sub = self
             .bus
             .subscribe_trusted(Filter::new().since(started))
@@ -162,13 +167,13 @@ impl EventDispatcher {
                 loop {
                     let lag = sub.lag_count();
                     if lag > seen_lag {
-                        append_gap(self.store.as_ref(), now_us()).await;
+                        append_gap(self.store.as_ref(), self.clock.now_us()).await;
                         seen_lag = lag;
                     }
                     tokio::select! {
                         item = sub.next() => match item {
                             Some(SubscriptionEvent::Event(event)) => {
-                                let now = now_us();
+                                let now = self.clock.now_us();
                                 since = since.max(event.created_at);
                                 let fact = fact_from_event(&event);
                                 if let Err(e) = dispatch_fact(&fact, self.store.as_ref(), now).await {
@@ -180,7 +185,7 @@ impl EventDispatcher {
                             Some(SubscriptionEvent::Closed(_)) | None => break,
                         },
                         _ = sweep.tick() => {
-                            let now = now_us();
+                            let now = self.clock.now_us();
                             if let Err(e) = sweep_expired(self.store.as_ref(), now).await {
                                 tracing::warn!("events sweep: {e}");
                             }
@@ -188,7 +193,7 @@ impl EventDispatcher {
                     }
                 }
                 // The replay may not cover the hole: record one gap.
-                append_gap(self.store.as_ref(), now_us()).await;
+                append_gap(self.store.as_ref(), self.clock.now_us()).await;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(30));
                 match self.bus.subscribe_trusted(Filter::new().since(since)).await {

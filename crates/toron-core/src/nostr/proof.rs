@@ -13,8 +13,10 @@
 //! proofs are all rejected. Nonces persist across restarts (SQLite
 //! `proof_nonces`), so a replayed nonce is rejected after a process restart.
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::{Event, EventId, Keys, PublicKey, Tag, Timestamp};
 use ::nostr::error::Error as BuilderError;
+use std::sync::Arc;
 
 use crate::bus::scoping::with_project_scoping;
 use crate::nostr::event::build_event;
@@ -260,27 +262,45 @@ impl ProofGate {
 }
 
 /// Nonce store backed by the `proof_nonces` table (persists across restarts).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NonceStore {
     pool: sqlx::SqlitePool,
     /// When false, replay protection is disabled (gate tests / nonce-less).
     pub enabled: bool,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for NonceStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NonceStore")
+            .field("pool", &self.pool)
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl NonceStore {
     /// Open the store on a pool.
-    pub const fn new(pool: sqlx::SqlitePool) -> Self {
+    pub fn new(pool: sqlx::SqlitePool) -> Self {
         Self {
             pool,
             enabled: true,
+            clock: Arc::new(SystemClock),
         }
     }
 
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
     /// Disable replay protection (used by pure/gate-off tests).
-    pub const fn disabled(pool: sqlx::SqlitePool) -> Self {
+    pub fn disabled(pool: sqlx::SqlitePool) -> Self {
         Self {
             pool,
             enabled: false,
+            clock: Arc::new(SystemClock),
         }
     }
 
@@ -288,10 +308,7 @@ impl NonceStore {
     /// `Ok(false)` (replayed) on any repeat — even across restarts, because
     /// the row persists.
     pub async fn consume(&self, nonce: &str, pubkey: &str, scope: &str) -> anyhow::Result<bool> {
-        let now_us = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_micros() as i64)
-            .unwrap_or(0);
+        let now_us = self.clock.now_us();
         let result = sqlx::query(
             "INSERT INTO proof_nonces (nonce, pubkey, scope, used, created_ts_us, used_ts_us)
              VALUES (?1, ?2, ?3, 1, ?4, ?5)

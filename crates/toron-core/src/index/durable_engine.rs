@@ -30,6 +30,7 @@ type Job = Box<dyn FnOnce(SqlitePool) -> Pin<Box<dyn Future<Output = ()> + Send>
 #[derive(Clone)]
 pub struct ToronEngineStore {
     tx: tokio::sync::mpsc::UnboundedSender<Job>,
+    clock: std::sync::Arc<dyn crate::index::writer::Clock>,
 }
 
 impl ToronEngineStore {
@@ -41,7 +42,16 @@ impl ToronEngineStore {
                 job(pool.clone()).await;
             }
         });
-        Self { tx }
+        Self {
+            tx,
+            clock: std::sync::Arc::new(crate::index::writer::SystemClock),
+        }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: std::sync::Arc<dyn crate::index::writer::Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Run one store closure and wait for its typed result. Never call this
@@ -84,6 +94,7 @@ impl EngineStorage for ToronEngineStore {
     }
 
     fn put_run(&mut self, row: RunRow) -> Result<(), StorageError> {
+        let clock = self.clock.clone();
         self.call(move |pool| async move {
             let generation = i64::try_from(row.generation)
                 .map_err(|_| StorageError::Corrupt("generation exceeds i64".into()))?;
@@ -92,7 +103,7 @@ impl EngineStorage for ToronEngineStore {
                 .map(i64::try_from)
                 .transpose()
                 .map_err(|_| StorageError::Corrupt("until_ms exceeds i64".into()))?;
-            let now = crate::index::workflow_effects::now_us();
+            let now = clock.now_us();
             let mut tx = pool.begin().await.map_err(storage_error)?;
             upsert_run(
                 &mut tx,
@@ -154,12 +165,13 @@ impl EngineStorage for ToronEngineStore {
     }
 
     fn upsert_park(&mut self, row: ParkedRow) -> Result<bool, StorageError> {
+        let clock = self.clock.clone();
         self.call(move |pool| async move {
             let until = i64::try_from(row.until_ms)
                 .map_err(|_| StorageError::Corrupt("until_ms exceeds i64".into()))?;
             let generation = i64::try_from(row.park_generation)
                 .map_err(|_| StorageError::Corrupt("park_generation exceeds i64".into()))?;
-            let now = crate::index::workflow_effects::now_us();
+            let now = clock.now_us();
             let mut tx = pool.begin().await.map_err(storage_error)?;
             let existed: Option<(i64,)> = sqlx::query_as(
                 "SELECT 1 FROM durable_engine_parks WHERE run_key = ?1 AND until_ms = ?2",
@@ -203,6 +215,7 @@ impl EngineStorage for ToronEngineStore {
     }
 
     fn commit_run(&mut self, run: RunRow) -> Result<(), StorageError> {
+        let clock = self.clock.clone();
         self.call(move |pool| async move {
             let generation = i64::try_from(run.generation)
                 .map_err(|_| StorageError::Corrupt("generation exceeds i64".into()))?;
@@ -212,7 +225,7 @@ impl EngineStorage for ToronEngineStore {
                 .transpose()
                 .map_err(|_| StorageError::Corrupt("until_ms exceeds i64".into()))?;
             let phase = run.phase.as_str();
-            let now = crate::index::workflow_effects::now_us();
+            let now = clock.now_us();
             let mut tx = pool.begin().await.map_err(storage_error)?;
             upsert_run(
                 &mut tx,
@@ -235,6 +248,7 @@ impl EngineStorage for ToronEngineStore {
     }
 
     fn commit_park(&mut self, run: RunRow, park: ParkedRow) -> Result<(), StorageError> {
+        let clock = self.clock.clone();
         self.call(move |pool| async move {
             let generation = i64::try_from(run.generation)
                 .map_err(|_| StorageError::Corrupt("generation exceeds i64".into()))?;
@@ -248,7 +262,7 @@ impl EngineStorage for ToronEngineStore {
             let park_generation = i64::try_from(park.park_generation)
                 .map_err(|_| StorageError::Corrupt("park_generation exceeds i64".into()))?;
             let phase = run.phase.as_str();
-            let now = crate::index::workflow_effects::now_us();
+            let now = clock.now_us();
             let mut tx = pool.begin().await.map_err(storage_error)?;
             sqlx::query("DELETE FROM durable_engine_parks WHERE run_key = ?1")
                 .bind(&park.key)

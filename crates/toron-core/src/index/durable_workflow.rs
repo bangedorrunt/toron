@@ -25,12 +25,22 @@ type Job = Box<dyn FnOnce(SqlitePool) -> Pin<Box<dyn Future<Output = ()> + Send>
 #[derive(Clone)]
 pub struct WorkflowStateStore {
     pool: SqlitePool,
+    clock: std::sync::Arc<dyn crate::index::writer::Clock>,
 }
 
 impl WorkflowStateStore {
     /// Store over the shared SQLite pool.
-    pub const fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            clock: std::sync::Arc::new(crate::index::writer::SystemClock),
+        }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: std::sync::Arc<dyn crate::index::writer::Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Load one run's state JSON, if present.
@@ -53,7 +63,7 @@ impl WorkflowStateStore {
     ///
     /// Returns the SQL error when the store cannot be written.
     pub async fn save(&self, run_id: &str, state_json: &str) -> anyhow::Result<()> {
-        let now = crate::index::workflow_effects::now_us();
+        let now = self.clock.now_us();
         sqlx::query(
             "INSERT INTO durable_workflow_runs (run_id, state_json, updated_at) \
              VALUES (?1, ?2, ?3) \

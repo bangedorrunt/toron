@@ -80,8 +80,12 @@ pub fn wire_mention_dispatch_with_cursor(
             now_ms,
         );
         if let CoalesceDecision::FlushNow(batch) = decision
-            && let Ok(ev) =
-                build_job_from_coalesced(&batch, requester, project_slug, Timestamp::now())
+            && let Ok(ev) = build_job_from_coalesced(
+                &batch,
+                requester,
+                project_slug,
+                Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+            )
         {
             jobs.push(ev);
         }

@@ -552,10 +552,7 @@ impl ChannelStore {
             anyhow::bail!(toron_core::mailbox::surface::group_refused_msg(channel_id));
         }
         {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
+            let now_ms = crate::engine::park::system_clock_ms() as i64;
             let key =
                 toron_core::mailbox::surface::loop_key_channel(&author_pk.to_hex(), channel_id);
             let history = self.loop_tracker.history(&key);
@@ -604,7 +601,7 @@ impl ChannelStore {
             toron_kind(CHANNEL_MESSAGE),
             content,
             tags,
-            Timestamp::now(),
+            Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
         )?;
         self.inner.lock().events.push(ChannelEvent {
             channel_id: channel_id.to_string(),
@@ -730,7 +727,13 @@ impl ChannelStore {
             Tag::public_key(target_pk),
             Tag::parse(["k", &target.kind.to_string()]).expect("k"),
         ];
-        let ev = build_event(author, toron_kind(REACTION), emoji, tags, Timestamp::now())?;
+        let ev = build_event(
+            author,
+            toron_kind(REACTION),
+            emoji,
+            tags,
+            Timestamp::from_secs(crate::engine::park::system_clock_ms() / 1_000),
+        )?;
         self.inner.lock().events.push(ChannelEvent {
             channel_id: channel_id.to_string(),
             event_id: ev.id.to_hex(),

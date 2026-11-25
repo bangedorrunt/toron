@@ -19,6 +19,7 @@ use super::durable::{
 use super::durable_host::{DurableGraphRun, DurableRun, HostError};
 use super::leaf::LeafSeams;
 use super::linear_step::{GraphNodeStep, LinearStep, run_graph_node_step, run_linear_step};
+use super::park::{ParkClock, system_clock_ms};
 use super::spawn::{SpawnLauncher, SpawnSeams, SpawnSpec};
 use super::{
     ActionInvocation, ActionPartition, AsyncEffectRunner, AsyncRunJournal, Decision,
@@ -122,7 +123,8 @@ pub async fn mention_outcome(
         })),
         CoalesceDecision::FlushNow(coalesced) => {
             let permit = if let Some(pool) = pool {
-                match host_acquire_for_assignee(pool, &coalesced.assignee, now_ms()).await {
+                let clock: ParkClock = Arc::new(system_clock_ms);
+                match host_acquire_for_assignee(pool, &coalesced.assignee, &clock).await {
                     Ok(p) => Some(p),
                     Err(e) => {
                         if let Some(c) = coalescer {
@@ -713,7 +715,14 @@ fn build_coalesced_job_event(signer: Option<&Keys>, coalesced: &Coalesced) -> Op
             tags.push(Tag::parse([name, value]).expect("run/node tag parses"));
         }
     }
-    let event = build_job_request_with_tags(keys, parent, &payload, Timestamp::now(), tags).ok()?;
+    let event = build_job_request_with_tags(
+        keys,
+        parent,
+        &payload,
+        Timestamp::from_secs(now_ms() / 1_000),
+        tags,
+    )
+    .ok()?;
     Some(event)
 }
 
@@ -741,8 +750,9 @@ pub enum CoalescePublishError {
 pub async fn host_acquire_for_assignee<'a>(
     pool: &'a DispatchPool,
     assignee: &str,
-    now_ms: u64,
+    clock: &ParkClock,
 ) -> Result<DispatchPermit<'a>, String> {
+    let now_ms = (clock)();
     let hold_bound = pool.hold_bound_ms().max(1);
     let deadline = now_ms.saturating_add(hold_bound);
     let mut attempt_now = now_ms;
@@ -762,10 +772,7 @@ pub async fn host_acquire_for_assignee<'a>(
                 );
                 let wait_ms = until_ms.saturating_sub(attempt_now).max(1);
                 tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
-                attempt_now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(until_ms);
+                attempt_now = (clock)();
                 let _ = pool.deadline_wake(assignee, attempt_now);
                 claimed_generation = pool.generation_of(assignee);
                 if attempt_now >= deadline {
@@ -787,10 +794,7 @@ pub async fn host_acquire_for_assignee<'a>(
                     return Err("dispatch cap contention".into());
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                attempt_now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(attempt_now.saturating_add(50));
+                attempt_now = (clock)();
                 claimed_generation = pool.generation_of(assignee);
             }
         }
@@ -887,12 +891,9 @@ fn sender_for(project: &str) -> String {
 /// flush without waiting for the next bus event.
 pub const COALESCE_FLUSH_TICK_MS: u64 = 250;
 
-/// Monotonic-millis clock for the coalescer (matches its injected-time API).
+/// Monotonic-millis clock for process-edge callers (matches its injected-time API).
 pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    system_clock_ms()
 }
 
 /// The production workflow engine host: owns the engine + the workflow set
@@ -944,6 +945,7 @@ pub struct WorkflowHost {
     /// second driver feeding `step_ok` for the same step would hit
     /// `WrongPhase` and fail the run).
     durable_active: Arc<std::sync::Mutex<HashSet<String>>>,
+    clock: ParkClock,
 }
 
 /// Find the durable park a resolution names.
@@ -1066,12 +1068,9 @@ async fn await_spawn_launch(
     }
 }
 
-/// Host time, unix millis, for the durable driver verbs.
+/// Host time, unix millis, for the process-edge launcher await.
 fn durable_now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
+    system_clock_ms()
 }
 
 impl std::fmt::Debug for WorkflowHost {
@@ -1100,6 +1099,16 @@ impl std::fmt::Debug for WorkflowHost {
 }
 
 impl WorkflowHost {
+    /// Replace the host clock (tests and simulation).
+    pub fn with_clock(mut self, clock: ParkClock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn now_ms(&self) -> u64 {
+        (self.clock)()
+    }
+
     /// Construct the host over a mailbox: engine with the production mailbox
     /// runner, the bus from the mailbox, plus the workflow set. The operator
     /// key (when present) signs coalesced job requests (F7).
@@ -1174,6 +1183,7 @@ impl WorkflowHost {
             durable_parks,
             spawn_seams: SpawnSeams::default(),
             durable_active,
+            clock: Arc::new(system_clock_ms),
         })
     }
 
@@ -1218,6 +1228,7 @@ impl WorkflowHost {
             durable_parks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             spawn_seams: SpawnSeams::default(),
             durable_active: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            clock: Arc::new(system_clock_ms),
         })
     }
 
@@ -1248,6 +1259,7 @@ impl WorkflowHost {
             durable_parks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             spawn_seams: SpawnSeams::default(),
             durable_active: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            clock: Arc::new(system_clock_ms),
         }
     }
 
@@ -1432,8 +1444,14 @@ impl WorkflowHost {
         if let Some(project) = &entry.project {
             tags.push(Tag::parse(["t", project]).map_err(|e| anyhow::anyhow!("t tag: {e}"))?);
         }
-        let event = build_job_request_with_tags(signer, None, &payload, Timestamp::now(), tags)
-            .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
+        let event = build_job_request_with_tags(
+            signer,
+            None,
+            &payload,
+            Timestamp::from_secs(self.now_ms() / 1_000),
+            tags,
+        )
+        .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
         let id = event.id;
         self.bus
             .publish(event)
@@ -1761,17 +1779,10 @@ impl WorkflowHost {
         let rid = run_id.clone();
         let trig = input.trigger.clone();
         let spawn_seams = self.spawn_seams.clone();
+        let clock = self.clock.clone();
         let opened = tokio::task::spawn_blocking(move || {
             let engine = OurEngine::with_journal(engine_store, journal);
-            DurableRun::open_with_seams(
-                engine,
-                state,
-                rid,
-                wf,
-                trig,
-                durable_now_ms(),
-                &spawn_seams,
-            )
+            DurableRun::open_with_seams(engine, state, rid, wf, trig, (clock)(), &spawn_seams)
         })
         .await;
         let (run, effects) = match opened {
@@ -1950,9 +1961,10 @@ impl WorkflowHost {
         let rid = run_id.clone();
         let graph = workflow.graph.is_some();
         if graph {
+            let clock = self.clock.clone();
             let opened = tokio::task::spawn_blocking(move || {
                 let engine = OurEngine::with_journal(engine_store, journal);
-                DurableGraphRun::open(engine, state, rid, workflow, trigger, durable_now_ms())
+                DurableGraphRun::open(engine, state, rid, workflow, trigger, (clock)())
             })
             .await;
             match opened {
@@ -1975,9 +1987,10 @@ impl WorkflowHost {
             }
             return;
         }
+        let clock = self.clock.clone();
         let opened = tokio::task::spawn_blocking(move || {
             let engine = OurEngine::with_journal(engine_store, journal);
-            DurableRun::open(engine, state, rid, workflow, trigger, durable_now_ms())
+            DurableRun::open(engine, state, rid, workflow, trigger, (clock)())
         })
         .await;
         match opened {
@@ -2260,8 +2273,14 @@ impl WorkflowHost {
         if let Some(project) = &spec.project {
             tags.push(Tag::parse(["t", project]).map_err(|e| anyhow::anyhow!("t tag: {e}"))?);
         }
-        let event = build_job_request_with_tags(signer, None, &payload, Timestamp::now(), tags)
-            .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
+        let event = build_job_request_with_tags(
+            signer,
+            None,
+            &payload,
+            Timestamp::from_secs(self.now_ms() / 1_000),
+            tags,
+        )
+        .map_err(|e| anyhow::anyhow!("build 43001: {e}"))?;
         let id = event.id;
         self.bus
             .publish(event)
@@ -2286,9 +2305,10 @@ impl WorkflowHost {
         let wf = workflow.clone();
         let rid = run_id.clone();
         let trig = input.trigger.clone();
+        let clock = self.clock.clone();
         let opened = tokio::task::spawn_blocking(move || {
             let engine = OurEngine::with_journal(engine_store, journal);
-            DurableGraphRun::open(engine, state, rid, wf, trig, durable_now_ms())
+            DurableGraphRun::open(engine, state, rid, wf, trig, (clock)())
         })
         .await;
         let (run, effects) = match opened {
@@ -2799,6 +2819,7 @@ impl WorkflowHost {
         let trigger = park.trigger.clone();
         if workflow.graph.is_some() {
             let node = park.node.clone();
+            let clock = self.clock.clone();
             let approved = tokio::task::spawn_blocking(move || {
                 let engine = OurEngine::with_journal(engine_store, journal);
                 let (mut run, _) = DurableGraphRun::open(
@@ -2807,9 +2828,9 @@ impl WorkflowHost {
                     rid.clone(),
                     workflow.clone(),
                     trigger,
-                    durable_now_ms(),
+                    (clock)(),
                 )?;
-                run.approve(&node, decision, durable_now_ms())
+                run.approve(&node, decision, (clock)())
                     .map(|effects| (run, effects))
             })
             .await
@@ -2837,6 +2858,7 @@ impl WorkflowHost {
             .await;
             return Ok(entry);
         }
+        let clock = self.clock.clone();
         let approved = tokio::task::spawn_blocking(move || {
             let engine = OurEngine::with_journal(engine_store, journal);
             let (mut run, _) = DurableRun::open(
@@ -2845,9 +2867,9 @@ impl WorkflowHost {
                 rid.clone(),
                 workflow.clone(),
                 trigger,
-                durable_now_ms(),
+                (clock)(),
             )?;
-            run.approve(decision, durable_now_ms())
+            run.approve(decision, (clock)())
                 .map(|effects| (run, effects))
         })
         .await
@@ -3109,17 +3131,16 @@ impl WorkflowHost {
                 .coalescer
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            c.tick(now_ms())
+            c.tick(self.now_ms())
         };
         if !flushed.is_empty() {
             debug!("coalescer flushed {} assignee(s)", flushed.len());
         }
         for coalesced in flushed {
-            let tick_now = now_ms();
             let permit = match host_acquire_for_assignee(
                 self.dispatch_pool.as_ref(),
                 &coalesced.assignee,
-                tick_now,
+                &self.clock,
             )
             .await
             {
@@ -3130,7 +3151,7 @@ impl WorkflowHost {
                         .coalescer
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    match c.requeue(coalesced, now_ms(), RequeueSchedule::Transient) {
+                    match c.requeue(coalesced, self.now_ms(), RequeueSchedule::Transient) {
                         RequeueOutcome::Queued { attempt, delay_ms } => warn!(
                             assignee = %assignee,
                             attempt,
@@ -3190,7 +3211,7 @@ impl WorkflowHost {
                         .coalescer
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    let _ = c.requeue(coalesced, now_ms(), RequeueSchedule::FreshWindow);
+                    let _ = c.requeue(coalesced, self.now_ms(), RequeueSchedule::FreshWindow);
                     drop(c);
                 }
                 Err(CoalescePublishError::NoSigner) => {
@@ -3212,7 +3233,7 @@ impl WorkflowHost {
                         .coalescer
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    match c.requeue(coalesced, now_ms(), RequeueSchedule::Transient) {
+                    match c.requeue(coalesced, self.now_ms(), RequeueSchedule::Transient) {
                         RequeueOutcome::Queued { attempt, delay_ms } => warn!(
                             assignee = %assignee,
                             attempt,
@@ -3766,6 +3787,24 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn host_acquire_uses_injected_clock() {
+        let real = system_clock_ms();
+        let fake = real.saturating_sub(10_000);
+        let clock: ParkClock = Arc::new(move || fake);
+        let pool = DispatchPool::new(DispatchConfig {
+            max_concurrency: 1,
+            hold_bound_ms: 20,
+        });
+        let _held = pool.try_acquire_fenced("a", real, 0).expect("first grant");
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            super::host_acquire_for_assignee(&pool, "a", &clock),
+        )
+        .await;
+        assert!(outcome.is_err(), "a fake past clock keeps the hold parked");
+    }
 
     /// Throwaway journal store for host tests (mirrors the mcp-side helper;
     /// each crate owns its copy so the suites stay independent).

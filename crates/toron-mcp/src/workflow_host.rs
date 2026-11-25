@@ -3628,7 +3628,8 @@ steps:
         }
         drop(hold);
         let _ = pool.deadline_wake("oc", 10_000);
-        let permit = host_acquire_for_assignee(&pool, "oc", 10_000)
+        let clock: toron_workflow::engine::park::ParkClock = std::sync::Arc::new(|| 10_000u64);
+        let permit = host_acquire_for_assignee(&pool, "oc", &clock)
             .await
             .expect("host acquire after wake");
         drop(permit);
@@ -3714,7 +3715,8 @@ steps:
         );
         drop(hold);
         let _ = pool.deadline_wake("oc", 10_000);
-        let permit = host_acquire_for_assignee(&pool, "oc", 10_000)
+        let clock: toron_workflow::engine::park::ParkClock = std::sync::Arc::new(|| 10_000u64);
+        let permit = host_acquire_for_assignee(&pool, "oc", &clock)
             .await
             .expect("host acquire after wake");
         drop(permit);

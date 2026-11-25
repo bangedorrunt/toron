@@ -39,11 +39,7 @@ fn bound_evidence(value: &serde_json::Value) -> String {
     s
 }
 
-/// Microsecond clock (i64-µs, ADR G7).
-///
-/// Host-side stamp (ADR-0035 wave 1): the single `SystemTime` read lives in
-/// `index::writer::SystemClock`; this delegates so no clock is read in this
-/// file. Per-method host-clock threading lands with wave-4 storage truth.
+/// Microsecond clock for callers without a store handle (ADR G7).
 pub fn now_us() -> i64 {
     crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
 }
@@ -658,9 +654,18 @@ pub struct PruneCounts {
 }
 
 /// Durable workflow-effect journal over the `workflow_*` SQLite tables.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct WorkflowEffectStore {
     pool: SqlitePool,
+    clock: std::sync::Arc<dyn crate::index::writer::Clock>,
+}
+
+impl std::fmt::Debug for WorkflowEffectStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkflowEffectStore")
+            .field("pool", &self.pool)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Folded workflow projection: one map per table plus skip count.
@@ -746,8 +751,17 @@ impl WfxFold {
     }
 }
 impl WorkflowEffectStore {
-    pub const fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            clock: std::sync::Arc::new(crate::index::writer::SystemClock),
+        }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: std::sync::Arc<dyn crate::index::writer::Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Save one session delivery-cursor snapshot (bd-aqvg): upsert by
@@ -759,7 +773,7 @@ impl WorkflowEffectStore {
         delivered_json: &str,
         cursor: i64,
     ) -> anyhow::Result<()> {
-        let now = now_us();
+        let now = self.clock.now_us();
         sqlx::query(
             "INSERT INTO delivery_cursors (session, delivered_json, cursor, updated_us) \
              VALUES (?, ?, ?, ?) \
@@ -920,7 +934,7 @@ impl WorkflowEffectStore {
     /// explicitly. The refusal rolls the transaction back, so the journal
     /// keeps exactly one row per logical node.
     pub async fn prepare_effect(&self, effect: NewEffect) -> anyhow::Result<PrepareOutcome> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let redacted = effect.redacted_action.map(|v| bound_evidence(&v));
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
@@ -1017,7 +1031,7 @@ impl WorkflowEffectStore {
     /// key attaches to the existing row (`created: false`). Resume is the
     /// separate `plan_attempt` -> `ResumeParked` path.
     pub async fn park_effect(&self, park: NewPark) -> anyhow::Result<PrepareOutcome> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let reason = park
             .reason
             .clone()
@@ -1462,7 +1476,7 @@ impl WorkflowEffectStore {
         if current.state.is_terminal() || !claimable_from(current.state) {
             return Ok(false);
         }
-        let now = now_us();
+        let now = self.clock.now_us();
         let live = match (&current.claim_token, current.lease_expires_at) {
             (Some(_), Some(expires)) => expires > now,
             (Some(_), None) => true,
@@ -1538,7 +1552,7 @@ impl WorkflowEffectStore {
         }
         let failure_json = failure.as_ref().map(bound_evidence);
         let outcome_json = outcome.as_ref().map(bound_evidence);
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE workflow_effects SET state = ?1, failure_json = COALESCE(?2, failure_json), \
@@ -1572,7 +1586,7 @@ impl WorkflowEffectStore {
         effect_key: &str,
         transport_corr: &str,
     ) -> anyhow::Result<bool> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
             "UPDATE workflow_effects SET transport_corr = ?1, updated_at = ?2 \
@@ -1613,7 +1627,7 @@ impl WorkflowEffectStore {
         }
         let failure_json = failure.as_ref().map(bound_evidence);
         let outcome_json = outcome.as_ref().map(bound_evidence);
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE workflow_effects SET state = ?1, failure_json = COALESCE(?2, failure_json), \
@@ -1641,7 +1655,7 @@ impl WorkflowEffectStore {
     /// Record one append-only attempt-evidence row.
     pub async fn record_attempt(&self, attempt: NewAttempt) -> anyhow::Result<i64> {
         let evidence = attempt.evidence.as_ref().map(bound_evidence);
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let rowid = sqlx::query(
             "INSERT INTO workflow_effect_attempts \
@@ -1704,7 +1718,7 @@ impl WorkflowEffectStore {
 
     /// Create one run. Idempotent on `run_id`: duplicates return `false`.
     pub async fn create_run(&self, run: NewRun) -> anyhow::Result<bool> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
             "INSERT INTO workflow_runs \
@@ -1752,7 +1766,7 @@ impl WorkflowEffectStore {
         if expected.is_terminal() {
             return Ok(false);
         }
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE workflow_runs SET status = ?1, \
@@ -1780,7 +1794,7 @@ impl WorkflowEffectStore {
     /// Upsert one parked pending entry. Idempotent on
     /// `(run_id, promise_id, park_generation)`: duplicates return `false`.
     pub async fn upsert_pending(&self, pending: NewPending) -> anyhow::Result<bool> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let payload = bound_evidence(&pending.pending_payload);
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
@@ -1856,7 +1870,7 @@ impl WorkflowEffectStore {
         promise_id: &str,
         park_generation: i64,
     ) -> anyhow::Result<bool> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
             "DELETE FROM workflow_pending \
@@ -1899,7 +1913,7 @@ impl WorkflowEffectStore {
         .bind(&terminal.terminal_digest)
         .fetch_optional(&self.pool)
         .await?;
-        let now = now_us();
+        let now = self.clock.now_us();
         let evidence = terminal.evidence.as_ref().map(bound_evidence);
         let mut tx = self.pool.begin().await?;
         sqlx::query(
@@ -1931,7 +1945,7 @@ impl WorkflowEffectStore {
 
     /// Mark one terminal digest published. Returns `false` when unknown.
     pub async fn mark_terminal_published(&self, terminal_digest: &str) -> anyhow::Result<bool> {
-        let now = now_us();
+        let now = self.clock.now_us();
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(
             "UPDATE workflow_terminal_events SET publication_state = ?1, updated_at = ?2 \

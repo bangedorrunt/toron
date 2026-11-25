@@ -122,10 +122,7 @@ impl std::fmt::Debug for DriveSeams {
 
 /// Host time, unix millis.
 pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
+    super::park::system_clock_ms()
 }
 
 /// Run one sync driver verb off the async worker.
