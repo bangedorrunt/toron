@@ -22,6 +22,8 @@ mod mock_relay;
 pub mod presence;
 pub mod reconcile;
 pub mod relay_bus;
+#[cfg(test)]
+mod relay_sim;
 pub mod scoping;
 pub mod subscription;
 pub mod ttl;

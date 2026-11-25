@@ -275,6 +275,7 @@ async fn handle_conn(
                             if filter.match_event(&event, MatchEventOptions::default()) {
                                 let msg = RelayMessage::event(sub_id, event.clone());
                                 fault.frame(&mut sink, WsMessage::Text(msg.as_json())).await?;
+                                fault.flush(&mut sink).await?;
                                 if fault.closed() {
                                     break;
                                 }

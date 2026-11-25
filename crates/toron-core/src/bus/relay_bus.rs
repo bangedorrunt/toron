@@ -13,6 +13,7 @@
 //! toron owns an embedded relay (ADR-0003 NEW-D3). This is enforced by
 //! [`RelayBus::federation_policy_allows`].
 
+use std::collections::{HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -161,6 +162,9 @@ impl RelayBus {
 
         let sub_id_clone = sub_id.clone();
         let lag_counter = self.lag_skips.clone();
+        const MAX_SEEN_IDS: usize = 16_384;
+        let mut seen: HashSet<String> = HashSet::with_capacity(128);
+        let mut seen_order: VecDeque<String> = VecDeque::with_capacity(128);
         tokio::spawn(async move {
             loop {
                 let item: Option<SubscriptionEvent> = match notify_rx.recv().await {
@@ -210,10 +214,22 @@ impl RelayBus {
                         return;
                     }
                 };
-                if let Some(item) = item
-                    && tx.send(item).await.is_err()
-                {
-                    return;
+                if let Some(item) = item {
+                    if let SubscriptionEvent::Event(ref event) = item {
+                        let id = event.id.to_hex();
+                        if !seen.insert(id.clone()) {
+                            continue;
+                        }
+                        seen_order.push_back(id);
+                        if seen_order.len() > MAX_SEEN_IDS
+                            && let Some(old) = seen_order.pop_front()
+                        {
+                            seen.remove(&old);
+                        }
+                    }
+                    if tx.send(item).await.is_err() {
+                        return;
+                    }
                 }
             }
         });
