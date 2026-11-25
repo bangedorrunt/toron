@@ -820,7 +820,7 @@ impl ChannelStore {
 
 fn lifecycle_rank(ev: &Event) -> u8 {
     match ev.kind.as_u16() {
-        CHANNEL_CREATE | CHANNEL_CREATE_LEGACY | CHANNEL_METADATA_LEGACY => 0,
+        CHANNEL_CREATE | CHANNEL_CREATE_LEGACY => 0,
         CHANNEL_MEMBERS => 1,
         _ => 2,
     }
@@ -1149,6 +1149,7 @@ mod tests {
     /// not permanently FenceReAdd. Live leave() still holds until settle_authority.
     #[test]
     fn apply_lifecycle_leave_settles_authority() {
+        const AT: u64 = 1_700_000_000;
         let alice = keys();
         let bob = keys();
         let create = build_event(
@@ -1159,7 +1160,7 @@ mod tests {
                 Tag::parse(["d", "c"]).expect("d"),
                 Tag::parse(["name", "C"]).expect("name"),
             ],
-            Timestamp::now(),
+            Timestamp::from_secs(AT),
         )
         .expect("create");
         let members = build_event(
@@ -1171,7 +1172,7 @@ mod tests {
             ])
             .expect("json"),
             vec![Tag::parse(["h", "c"]).expect("h")],
-            Timestamp::now(),
+            Timestamp::from_secs(AT),
         )
         .expect("members");
         let leave = build_event(
@@ -1179,7 +1180,7 @@ mod tests {
             toron_kind(CHANNEL_METADATA_LEGACY),
             "leave",
             vec![Tag::parse(["h", "c"]).expect("h")],
-            Timestamp::now(),
+            Timestamp::from_secs(AT),
         )
         .expect("leave");
         let store = ChannelStore::rebuild([create, members, leave]).expect("rebuild");
