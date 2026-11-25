@@ -421,7 +421,7 @@ impl ChannelStore {
     /// (missing channel id) fail the rebuild — a half-room is worse than none.
     pub fn rebuild(events: impl IntoIterator<Item = Event>) -> anyhow::Result<Self> {
         let store = Self::new();
-        for ev in events {
+        for ev in order_lifecycle_events(events) {
             store.apply_lifecycle(&ev)?;
         }
         Ok(store)
@@ -818,6 +818,30 @@ impl ChannelStore {
     }
 }
 
+fn lifecycle_rank(ev: &Event) -> u8 {
+    match ev.kind.as_u16() {
+        CHANNEL_CREATE | CHANNEL_CREATE_LEGACY | CHANNEL_METADATA_LEGACY => 0,
+        CHANNEL_MEMBERS => 1,
+        _ => 2,
+    }
+}
+
+/// Replay lifecycle events in causal order: creation before membership, then
+/// event id within each second. Same-second replay otherwise delivers events
+/// by id, which can put a 39002 snapshot ahead of its 39000 create and drop
+/// the join.
+pub fn order_lifecycle_events(events: impl IntoIterator<Item = Event>) -> Vec<Event> {
+    let mut events: Vec<Event> = events.into_iter().collect();
+    events.sort_by(|a, b| {
+        a.created_at
+            .as_secs()
+            .cmp(&b.created_at.as_secs())
+            .then_with(|| lifecycle_rank(a).cmp(&lifecycle_rank(b)))
+            .then_with(|| a.id.to_hex().cmp(&b.id.to_hex()))
+    });
+    events
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -942,6 +966,47 @@ mod tests {
                 .post(&member, "rebuild-room", "hello again", &[])
                 .is_ok(),
             "rebuilt room accepts member posts"
+        );
+    }
+
+    #[test]
+    fn rebuild_orders_members_after_create_in_one_second() {
+        const AT: u64 = 1_700_000_000;
+        let creator = keys();
+        let member = keys();
+        let create = build_event(
+            &creator,
+            toron_kind(CHANNEL_CREATE),
+            "",
+            vec![
+                Tag::parse(["d", "tie-room"]).expect("d tag"),
+                Tag::parse(["name", "Tie"]).expect("name tag"),
+            ],
+            Timestamp::from_secs(AT),
+        )
+        .expect("create event");
+        let members = build_event(
+            &creator,
+            toron_kind(CHANNEL_MEMBERS),
+            serde_json::to_string(&vec![
+                creator.public_key().to_hex(),
+                member.public_key().to_hex(),
+            ])
+            .expect("members json"),
+            vec![Tag::parse(["h", "tie-room"]).expect("h tag")],
+            Timestamp::from_secs(AT),
+        )
+        .expect("members event");
+        assert_eq!(create.created_at, members.created_at);
+        let ordered = order_lifecycle_events([members.clone(), create.clone()]);
+        assert_eq!(
+            ordered[0].id, create.id,
+            "create must precede members within one second"
+        );
+        let store = ChannelStore::rebuild([members, create]).expect("rebuild");
+        assert!(
+            store.is_member("tie-room", &member.public_key()),
+            "a same-second member snapshot survives the replay tie"
         );
     }
 

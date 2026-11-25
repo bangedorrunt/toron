@@ -44,7 +44,7 @@ use toron_core::nostr::kinds::toron_kind;
 use toron_core::nostr::presence::{PresencePayload, PresenceState, build_presence_event};
 use toron_workflow::channels::{
     CHANNEL_CREATE_LEGACY, CHANNEL_MESSAGE, CHANNEL_MESSAGE_LEGACY, CHANNEL_METADATA_LEGACY,
-    ChannelStore, REACTION,
+    ChannelStore, REACTION, order_lifecycle_events,
 };
 use toron_workflow::coalesce::MentionCoalescer;
 use toron_workflow::jobs::{
@@ -199,7 +199,7 @@ pub(crate) async fn rebuild_store(
         ])
         .hashtag(project);
     let events = collect_replay(mailbox.bus().as_ref(), filter).await?;
-    for ev in events {
+    for ev in order_lifecycle_events(events) {
         let _ = store.apply_lifecycle(&ev);
     }
     Ok(store)
