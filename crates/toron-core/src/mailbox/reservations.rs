@@ -1987,10 +1987,10 @@ impl Mailbox {
             }
         }
         let mut out = Vec::new();
-        for ((_pubkey, d), mut evs) in by_coord {
+        for ((pubkey, d), mut evs) in by_coord {
             let ids: std::collections::HashSet<String> =
                 evs.iter().map(|e| e.id.to_hex()).collect();
-            let coord = format!("30031:{_pubkey}:{d}");
+            let coord = format!("30031:{pubkey}:{d}");
             evs.extend(markers.iter().copied().filter(|m| {
                 m.tags.iter().any(|t| {
                     (t.kind() == "e" && t.content().is_some_and(|id| ids.contains(id)))
@@ -3178,6 +3178,21 @@ impl Mailbox {
         let Some(pool) = self.index_pool() else {
             return;
         };
+        let now_us = self.now_us();
+        if u.exclusive {
+            let _ = sqlx::query(
+                "UPDATE file_reservations SET status = 'superseded' \
+                 WHERE project_slug = ?1 AND path_pattern = ?2 AND agent_pubkey != ?3 \
+                   AND status = 'active' \
+                   AND (exclusive = 1 OR (expires_ts_us IS NOT NULL AND expires_ts_us <= ?4))",
+            )
+            .bind(u.project_slug)
+            .bind(u.path_pattern)
+            .bind(u.agent_pubkey)
+            .bind(now_us)
+            .execute(pool)
+            .await;
+        }
         let r = sqlx::query(
             "INSERT INTO file_reservations \
              (project_slug, agent_name, agent_pubkey, path_pattern, exclusive, reason, \
@@ -3197,7 +3212,7 @@ impl Mailbox {
         .bind(u.reason)
         .bind(u.event_id)
         .bind(u.expires_ts_us)
-        .bind(self.now_us())
+        .bind(now_us)
         .bind(u.epoch as i64)
         .bind(u.repo_root)
         .execute(pool)
@@ -4945,6 +4960,77 @@ mod tests {
             .await
             .expect("conflicts");
         assert!(report.conflict_free, "own reservation never blocks");
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn expired_exclusive_row_is_superseded_when_replaced() {
+        let t0 = 1_700_000_000_000_000i64;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(t0));
+        let db_path = std::env::temp_dir().join(format!(
+            "toron-res-supersede-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open_with_clock(
+            pool.clone(),
+            InProcessBusConfig::default(),
+            clock.clone(),
+        )
+        .await
+        .expect("bus");
+        let data_dir =
+            std::env::temp_dir().join(format!("toron-res-data-supersede-{}", uuid::Uuid::new_v4()));
+        let mailbox = Mailbox::new(
+            Arc::new(bus),
+            data_dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_agent_passphrase(PASSPHRASE)
+        .with_index_pool(pool.clone())
+        .with_clock(clock.clone())
+        .with_dirty_source(Arc::new(crate::mailbox::dirty_path::UnknownDirtyPathSource));
+        register(&mailbox, "demo", "BlueLake").await;
+        let rose = register(&mailbox, "demo", "RoseDune").await;
+
+        let path = vec!["src/split.rs".to_string()];
+        let a_acq = mailbox
+            .file_reservation_paths("demo", "BlueLake", &path, Some(1), true, None)
+            .await
+            .expect("a acquire");
+        assert_eq!(a_acq.granted.len(), 1);
+        clock.advance(2_000_000);
+        sqlx::query("DELETE FROM inbox_cursors WHERE agent_name = 'BlueLake'")
+            .execute(&pool)
+            .await
+            .expect("idle a");
+        let b_acq = mailbox
+            .file_reservation_paths("demo", "RoseDune", &path, Some(60), true, None)
+            .await
+            .expect("b acquire");
+        assert_eq!(b_acq.granted.len(), 1);
+
+        let status: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM file_reservations \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/split.rs' AND agent_pubkey != ?1",
+        )
+        .bind(rose.to_hex())
+        .fetch_optional(&pool)
+        .await
+        .expect("projection");
+        assert_eq!(
+            status.as_deref(),
+            Some("superseded"),
+            "expired exclusive holder's row must be superseded"
+        );
+        let active = mailbox.active_reservations("demo").await.expect("active");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].agent_pubkey, rose.to_hex());
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
