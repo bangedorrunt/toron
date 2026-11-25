@@ -2279,6 +2279,31 @@ mod tests {
         (mailbox, db_path, data_dir)
     }
 
+    async fn test_mailbox_with_clock(
+        tag: &str,
+        clock: Arc<crate::index::writer::FakeClock>,
+    ) -> (Mailbox, std::path::PathBuf, std::path::PathBuf) {
+        let db_path =
+            std::env::temp_dir().join(format!("toron-ident-{tag}-{}.sqlite", uuid::Uuid::new_v4()));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        let bus = InProcessBus::open_with_clock(
+            pool.clone(),
+            InProcessBusConfig::default(),
+            clock.clone(),
+        )
+        .await
+        .expect("bus");
+        let data_dir =
+            std::env::temp_dir().join(format!("toron-ident-data-{tag}-{}", uuid::Uuid::new_v4()));
+        let operator = crate::keys::generate();
+        let mailbox = Mailbox::new(Arc::new(bus), data_dir.clone(), Some(operator))
+            .with_agent_passphrase(PASSPHRASE)
+            .with_clock(clock);
+        (mailbox, db_path, data_dir)
+    }
+
     fn profile(name: &str) -> AgentProfile {
         AgentProfile {
             name: name.into(),
@@ -3516,13 +3541,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_register_reuses_key_idempotent() {
-        let (mailbox, db_path, data_dir) = test_mailbox("register").await;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(1_700_000_000_000_000));
+        let (mailbox, db_path, data_dir) = test_mailbox_with_clock("register", clock.clone()).await;
 
         let first = mailbox
             .register_agent("demo", &profile("RoseDune"))
             .await
             .expect("register first");
         assert!(first.created, "first register creates");
+
+        clock.advance(1_000_000);
 
         let second = mailbox
             .register_agent("demo", &profile("RoseDune"))
