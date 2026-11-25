@@ -632,31 +632,26 @@ impl Mailbox {
         repo_root: Option<&str>,
     ) -> anyhow::Result<AcquireResult> {
         let project_slug = &self.canonical_project(project_slug).await;
-        // Take every coordinate lock BEFORE any snapshot, transaction, pooled
-        // connection or the key cache (bd-0uzrq.7). Taking them after the
-        // snapshot made a holder block on a resource the waiter already held,
-        // which is a lock-order cycle: with a stagger it never showed, with no
-        // stagger it hung the holder. Sorted so two multi-path acquires cannot
-        // wedge each other.
-        let mut ordered: Vec<&String> = paths.iter().collect();
-        ordered.sort();
-        let mut _coordinate_locks = Vec::with_capacity(ordered.len());
-        for path in &ordered {
-            match self.lock_reserve_coordinate(project_slug, path).await {
-                Ok(guard) => _coordinate_locks.push(guard),
-                Err(e) => {
-                    tracing::warn!("reservation acquire lock failed for {path}: {e}");
-                    let mut result = AcquireResult::default();
-                    result.conflicts.push(PathConflict {
-                        path: (*path).clone(),
+        // One lock per project, not per path: overlapping patterns hash to
+        // different lock files, so per-path locks let two acquires read the
+        // same empty board and both grant. Held across snapshot -> decision ->
+        // publish (bd-0uzrq.7), never across the caller's work.
+        let _acquire_lock = match self.lock_project_acquire(project_slug).await {
+            Ok(guard) => guard,
+            Err(e) => {
+                tracing::warn!("reservation acquire lock failed for {project_slug}: {e}");
+                let mut result = AcquireResult::default();
+                result
+                    .conflicts
+                    .extend(paths.iter().map(|path| PathConflict {
+                        path: path.clone(),
                         holders: Vec::new(),
                         reservation_ids: Vec::new(),
                         epochs: Vec::new(),
-                    });
-                    return Ok(result);
-                }
+                    }));
+                return Ok(result);
             }
-        }
+        };
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut result = AcquireResult::default();
         let now_us = self.now_us();
@@ -829,19 +824,14 @@ impl Mailbox {
         Ok(result)
     }
 
-    /// One exclusive lock per (project, path) coordinate (bd-0uzrq.7). The
-    /// acquire decision (snapshot -> decide -> publish) is serialised across
-    /// processes; without it two peers read an empty path, both publish, and
-    /// the API grants both. Held across the decision only, never across the
-    /// caller's work.
-    async fn lock_reserve_coordinate(
-        &self,
-        project_slug: &str,
-        path: &str,
-    ) -> std::io::Result<std::fs::File> {
+    /// One exclusive acquire lock per project: the conflict domain is every
+    /// path pattern in the project, not each literal string. The decision
+    /// (snapshot -> decide -> publish) is serialised across processes; without
+    /// it two peers read an empty board, both publish, and both grant.
+    async fn lock_project_acquire(&self, project_slug: &str) -> std::io::Result<std::fs::File> {
         let dir = super::aliases::project_root(&self.data_dir, project_slug).join("locks");
         std::fs::create_dir_all(&dir)?;
-        let lock_path = dir.join(format!("reserve-{}.lock", reserve_lock_key(path)));
+        let lock_path = dir.join("reserve-acquire.lock");
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -3367,17 +3357,6 @@ pub struct GhostRelease {
 /// same tie-break NIP-01 uses). The epoch comes first because every transition
 /// on a coordinate increments it; same-second release/reacquire and
 /// transfer/release therefore need no future-dated timestamps.
-/// Stable 64-bit key for a coordinate's lock file name (FNV-1a, never the
-/// path itself: separators and length are not filesystem-safe).
-fn reserve_lock_key(path: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in path.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{hash:016x}")
-}
-
 fn lease_event_order(a: &Event, b: &Event) -> std::cmp::Ordering {
     fn status_rank(event: &Event) -> u8 {
         match lease_status(event) {
@@ -4962,6 +4941,29 @@ mod tests {
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn concurrent_overlapping_exclusive_acquires_grant_only_one() {
+        let (mailbox, _db_path, _data_dir) = test_mailbox("overlap-race").await;
+        register(&mailbox, "demo", "AmberFinch").await;
+        register(&mailbox, "demo", "BlueLake").await;
+
+        let wide_paths = vec!["src/**".to_string()];
+        let narrow_paths = vec!["src/a.rs".to_string()];
+        let (wide, narrow) = tokio::join!(
+            mailbox
+                .file_reservation_paths("demo", "AmberFinch", &wide_paths, Some(60), true, None,),
+            mailbox
+                .file_reservation_paths("demo", "BlueLake", &narrow_paths, Some(60), true, None,),
+        );
+        let wide = wide.expect("wide acquire");
+        let narrow = narrow.expect("narrow acquire");
+        assert_eq!(
+            wide.granted.len() + narrow.granted.len(),
+            1,
+            "two concurrent exclusive acquires on overlapping patterns must not both win"
+        );
     }
 
     /// P0 regression (bd-1pzd): TWO DISTINCT agents on the SAME exclusive
@@ -7593,7 +7595,7 @@ mod tests {
     /// bd-0uzrq.7: two acquires on one exclusive path with NO happens-before
     /// ordering. The per-coordinate lock serialises the decision, so exactly
     /// one is granted and the other is told who won, with the epoch. The wait
-    /// must yield (see `lock_reserve_coordinate`): both futures are one task
+    /// must yield (see `lock_project_acquire`): both futures are one task
     /// here, so a synchronous sleep let the WAITER starve the HOLDER's poll.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn same_tick_double_acquire_grants_exactly_one() {

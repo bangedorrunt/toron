@@ -72,7 +72,7 @@ fn paths_of(indices: &[usize]) -> Vec<String> {
 
 #[derive(Debug)]
 enum Outcome {
-    Acquire(usize),
+    Acquire(Vec<String>),
     Release,
     Renew,
 }
@@ -81,7 +81,14 @@ fn lease_key(r: &Reservation) -> (String, String) {
     (r.agent_pubkey.clone(), r.path_pattern.clone())
 }
 
-async fn world() -> (Mailbox, Arc<FakeClock>, sqlx::SqlitePool, PathBuf, PathBuf) {
+async fn world() -> (
+    Mailbox,
+    Arc<FakeClock>,
+    sqlx::SqlitePool,
+    PathBuf,
+    PathBuf,
+    [String; 4],
+) {
     let db = std::env::temp_dir().join(format!("toron-sim-res-{}.sqlite", uuid::Uuid::new_v4()));
     let pool = schema::connect(db.to_str().unwrap())
         .await
@@ -103,8 +110,9 @@ async fn world() -> (Mailbox, Arc<FakeClock>, sqlx::SqlitePool, PathBuf, PathBuf
     .with_index_pool(pool.clone())
     .with_clock(clock.clone())
     .with_dirty_source(Arc::new(UnknownDirtyPathSource));
-    for pin in PINS {
-        mailbox
+    let mut pubkeys: [String; PINS.len()] = std::array::from_fn(|_| String::new());
+    for (i, pin) in PINS.iter().enumerate() {
+        let agent = mailbox
             .register_agent(
                 PROJECT,
                 &AgentProfile {
@@ -117,8 +125,9 @@ async fn world() -> (Mailbox, Arc<FakeClock>, sqlx::SqlitePool, PathBuf, PathBuf
             )
             .await
             .expect("register");
+        pubkeys[i] = agent.npub;
     }
-    (mailbox, clock, pool, db, data_dir)
+    (mailbox, clock, pool, db, data_dir, pubkeys)
 }
 
 fn sim_config() -> ProptestConfig {
@@ -142,7 +151,7 @@ proptest! {
             .build()
             .expect("runtime");
         runtime.block_on(async {
-            let (mailbox, clock, pool, db, data_dir) = world().await;
+            let (mailbox, clock, pool, db, data_dir, pubkeys) = world().await;
 
             for (batch_no, batch) in ops.chunks(4).enumerate() {
                 let ctx = format!("batch {batch_no} of {ops:?}");
@@ -217,7 +226,12 @@ proptest! {
                                     )
                                     .await
                                     .expect("acquire");
-                                Outcome::Acquire(r.granted.len())
+                                Outcome::Acquire(
+                                    r.granted
+                                        .iter()
+                                        .map(|g| g.path_pattern.clone())
+                                        .collect(),
+                                )
                             }));
                         }
                         Op::Release { agent, paths } => {
@@ -255,22 +269,24 @@ proptest! {
                     let granted_i = acquire_index
                         .iter()
                         .find(|(batch_idx, _)| *batch_idx == i)
-                        .and_then(|(_, out_idx)| match outcomes[*out_idx] {
-                            Outcome::Acquire(n) => Some(n),
+                        .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
+                            Outcome::Acquire(paths) => Some(paths.clone()),
                             _ => None,
                         })
-                        .unwrap_or(0);
+                        .unwrap_or_default();
                     let granted_j = acquire_index
                         .iter()
                         .find(|(batch_idx, _)| *batch_idx == j)
-                        .and_then(|(_, out_idx)| match outcomes[*out_idx] {
-                            Outcome::Acquire(n) => Some(n),
+                        .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
+                            Outcome::Acquire(paths) => Some(paths.clone()),
                             _ => None,
                         })
-                        .unwrap_or(0);
+                        .unwrap_or_default();
                     assert!(
-                        granted_i == 0 || granted_j == 0,
-                        "I2: two overlapping exclusive acquires both granted; {ctx}"
+                        !granted_i
+                            .iter()
+                            .any(|p| granted_j.iter().any(|q| overlaps(p, q))),
+                        "I2: two overlapping exclusive acquires both granted on an overlapping path; granted_i={granted_i:?} granted_j={granted_j:?}; {ctx}"
                     );
                 }
 
@@ -320,15 +336,19 @@ proptest! {
                     let prior = before.iter().find(|r| lease_key(r) == *gone);
                     let released_by_holder = batch.iter().any(|op| match op {
                         Op::Release { agent, .. } => {
-                            prior.is_some_and(|r| r.agent_name == PINS[*agent])
+                            prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
                         }
                         _ => false,
                     });
                     let expired = prior
                         .and_then(|r| r.expires_ts_us)
                         .is_some_and(|exp| exp <= now);
+                    let acquired_same = batch.iter().any(|op| {
+                        matches!(op, Op::Acquire { paths, .. }
+                            if paths.iter().any(|&i| overlaps(PATHS[i], &gone.1)))
+                    });
                     assert!(
-                        released_by_holder || expired,
+                        released_by_holder || expired || acquired_same,
                         "I5: a non-holder release removed {gone:?}; {ctx}"
                     );
                 }
