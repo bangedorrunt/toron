@@ -10,6 +10,9 @@ const NEEDLES: &[&str] = &[
     "Local::now",
     "Timestamp::now(",
     "SystemClock)",
+    "&SystemClock",
+    "SystemClock.",
+    "SystemClock,",
     "system_clock_ms()",
 ];
 
@@ -95,6 +98,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "Utc::now",
         "out-of-range timestamp fallback",
     ),
+    (
+        "crates/toron-core/src/kernel.rs",
+        "SystemClock,",
+        "elm-effect clock re-export",
+    ),
 ];
 
 fn repo_root() -> PathBuf {
@@ -140,11 +148,15 @@ fn default_clock_value(line: &str) -> bool {
 fn offenders(src: &str, file: &str) -> Vec<(usize, &'static str)> {
     let mut hits = Vec::new();
     for (n, line) in shipped(src) {
-        if line.trim_start().starts_with("//") || default_clock_value(line) {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || default_clock_value(line) {
             continue;
         }
         for needle in NEEDLES {
             if !line.contains(needle) {
+                continue;
+            }
+            if *needle == "SystemClock," && trimmed.starts_with("use ") {
                 continue;
             }
             if *needle == "Instant::now"
@@ -203,6 +215,16 @@ fn fence_detects_reads_but_accepts_default_clock_construction() {
     assert_eq!(
         offenders(call, "fixture.rs"),
         vec![(1, "system_clock_ms()")]
+    );
+    let split_read = "let n = crate::index::writer::Clock::now_us(\n    &crate::index::writer::SystemClock,\n);\n";
+    assert_eq!(
+        offenders(split_read, "fixture.rs"),
+        vec![(2, "SystemClock,")]
+    );
+    let method_read = "let n = SystemClock.now_us();\n";
+    assert_eq!(
+        offenders(method_read, "fixture.rs"),
+        vec![(1, "SystemClock.")]
     );
     let system_default = "    clock: Arc::new(SystemClock),\n";
     assert!(offenders(system_default, "fixture.rs").is_empty());
