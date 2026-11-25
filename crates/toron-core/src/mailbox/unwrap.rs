@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::UnsignedEvent;
 use crate::nostr::{Event, EventId, Keys, PublicKey, Timestamp};
 
@@ -951,6 +952,7 @@ pub struct UnwrapPipeline {
     /// tests; this counter is scoped to the instance so verify-once holds
     /// deterministically.
     verify_count: std::sync::atomic::AtomicUsize,
+    clock: Arc<dyn Clock>,
 }
 
 impl UnwrapPipeline {
@@ -970,7 +972,14 @@ impl UnwrapPipeline {
             seen_wraps: Mutex::new(HashSet::new()),
             operator: None,
             verify_count: std::sync::atomic::AtomicUsize::new(0),
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Use the host's clock for projection timestamps.
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Attach the lazy p-tag-directed resolver (bd-unwrap-ptag-lazy). A wrap
@@ -1066,7 +1075,7 @@ impl UnwrapPipeline {
             else {
                 return ProjectOutcome::NotForUs;
             };
-            let ts_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+            let ts_us = self.clock.now_us();
             let author = wrap.pubkey.to_hex();
             match self.sink.tombstone(&target, &author, ts_us).await {
                 Ok(()) => return ProjectOutcome::Projected,

@@ -1033,9 +1033,13 @@ fn guard_check_sees_lease_held_by_another_process() {
         toron_core::index::schema::migrate(&pool)
             .await
             .expect("migrate");
-        toron_core::mailbox::aliases::reconcile_aliases(&pool, &data_dir)
-            .await
-            .expect("reconcile");
+        toron_core::mailbox::aliases::reconcile_aliases(
+            &pool,
+            &data_dir,
+            toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+        )
+        .await
+        .expect("reconcile");
         let bus = toron_core::bus::InProcessBus::open(
             pool.clone(),
             toron_core::bus::in_process::InProcessBusConfig::default(),
@@ -1178,7 +1182,12 @@ async fn plane_mailbox() -> anyhow::Result<toron_core::mailbox::Mailbox> {
     let db = d.join("index.sqlite");
     let pool = toron_core::index::schema::connect(db.to_str().unwrap()).await?;
     toron_core::index::schema::migrate(&pool).await?;
-    toron_core::mailbox::aliases::reconcile_aliases(&pool, &d).await?;
+    toron_core::mailbox::aliases::reconcile_aliases(
+        &pool,
+        &d,
+        toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+    )
+    .await?;
     let bus = toron_core::bus::InProcessBus::open(
         pool.clone(),
         toron_core::bus::in_process::InProcessBusConfig::default(),
@@ -3067,9 +3076,13 @@ fn strict_shared_self_hold_covers_path_embedded() {
         toron_core::index::schema::migrate(&pool)
             .await
             .expect("migrate");
-        toron_core::mailbox::aliases::reconcile_aliases(&pool, &data_dir)
-            .await
-            .expect("reconcile");
+        toron_core::mailbox::aliases::reconcile_aliases(
+            &pool,
+            &data_dir,
+            toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+        )
+        .await
+        .expect("reconcile");
         let bus = toron_core::bus::InProcessBus::open(
             pool.clone(),
             toron_core::bus::in_process::InProcessBusConfig::default(),
@@ -3153,9 +3166,13 @@ fn guard_commit_msg_blocks_foreign_bead_tokens() {
         toron_core::index::schema::migrate(&pool)
             .await
             .expect("migrate");
-        toron_core::mailbox::aliases::reconcile_aliases(&pool, &data_dir)
-            .await
-            .expect("reconcile");
+        toron_core::mailbox::aliases::reconcile_aliases(
+            &pool,
+            &data_dir,
+            toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+        )
+        .await
+        .expect("reconcile");
         let bus = toron_core::bus::InProcessBus::open(
             pool.clone(),
             toron_core::bus::in_process::InProcessBusConfig::default(),

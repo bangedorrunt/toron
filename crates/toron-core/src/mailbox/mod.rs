@@ -205,7 +205,7 @@ pub(crate) struct AltKeyMemo {
     /// (a CLI while the daemon runs) must become visible without a restart.
     /// Hits never expire — they are re-read from disk on every use, so a
     /// deleted key file drops the entry instead of answering stale.
-    pub(crate) miss_until: Option<std::time::Instant>,
+    pub(crate) miss_until: Option<i64>,
 }
 
 /// A decrypted agent key plus the exact ncryptsec content it was derived
@@ -461,7 +461,7 @@ impl Mailbox {
     /// alias table in the archive DB maps path-derived keys to the canonical
     /// root; pure basename derivation when no pool is attached).
     pub async fn canonical_project(&self, slug: &str) -> String {
-        aliases::canonicalize(self.index_pool.as_ref(), slug).await
+        aliases::canonicalize(self.index_pool.as_ref(), slug, self.now_us()).await
     }
 
     /// Set the `captain` alias on the live mailbox (the same upsert the toron
@@ -472,7 +472,7 @@ impl Mailbox {
         let pool = self
             .index_pool()
             .ok_or_else(|| anyhow::anyhow!("no index pool for the captain alias"))?;
-        identity::upsert_captain_alias(pool, &canonical, pin).await
+        identity::upsert_captain_alias(pool, &canonical, pin, self.now_us()).await
     }
 
     /// Clear the `captain` alias on the live mailbox (the same delete the
@@ -536,14 +536,14 @@ impl Mailbox {
     /// Queries over this set see rows written under any spelling (legacy
     /// path-slug rows included, aliased read-only).
     pub async fn project_read_set(&self, slug: &str) -> Vec<String> {
-        aliases::alias_read_set(self.index_pool.as_ref(), slug).await
+        aliases::alias_read_set(self.index_pool.as_ref(), slug, self.now_us()).await
     }
 
     /// ADR-0017: fold pre-existing data-dir path-slug roots into the alias
     /// table (daemon open migration; best-effort no-op without a pool).
     pub async fn reconcile_project_aliases(&self) -> anyhow::Result<usize> {
         match self.index_pool.as_ref() {
-            Some(pool) => aliases::reconcile_aliases(pool, &self.data_dir).await,
+            Some(pool) => aliases::reconcile_aliases(pool, &self.data_dir, self.now_us()).await,
             None => Ok(0),
         }
     }
@@ -752,7 +752,9 @@ impl Mailbox {
             mailbox: self.clone(),
             npub_to_agent,
         });
-        let mut pipeline = UnwrapPipeline::new(Vec::new(), source, sink).with_resolver(resolver);
+        let mut pipeline = UnwrapPipeline::new(Vec::new(), source, sink)
+            .with_resolver(resolver)
+            .with_clock(self.clock.clone());
         if let Some(op) = &self.operator {
             pipeline = pipeline.with_operator(op.public_key());
         }

@@ -2417,6 +2417,9 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
                         &db_path.display().to_string(),
                         &args.project,
                         &canonical,
+                        toron_core::index::writer::Clock::now_us(
+                            &toron_core::index::writer::SystemClock,
+                        ),
                     )
                     .await?;
                     print_json(&json!({

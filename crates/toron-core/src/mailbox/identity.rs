@@ -19,7 +19,7 @@
 use super::NewestEvent;
 use std::path::PathBuf;
 
-use crate::nostr::{Keys, Timestamp};
+use crate::nostr::Keys;
 
 use crate::bus::filter::kind_project_filter;
 use crate::nostr::identity::{self as ident, AgentProfile, IdentityResult};
@@ -33,7 +33,7 @@ use super::{AltKeyMemo, collect_replay};
 /// Bounded so a key registered by another process (a CLI while the daemon
 /// runs) becomes visible without a restart; this process's own registrations
 /// clear the memo outright.
-const ALT_KEY_MISS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const ALT_KEY_MISS_TTL_US: i64 = 60 * 1_000_000;
 
 /// Result of register/create: the agent's identity + where its key lives.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -394,7 +394,7 @@ impl Mailbox {
             );
         }
         self.refuse_second_key(project_slug, &profile.name).await?;
-        let result = ident::create_agent_identity(project_slug, profile, Timestamp::now())?;
+        let result = ident::create_agent_identity(project_slug, profile, self.now_timestamp())?;
         let created = self
             .persist_and_publish(project_slug, profile, result)
             .await?;
@@ -467,8 +467,12 @@ impl Mailbox {
         if created {
             self.refuse_second_key(project_slug, &profile.name).await?;
         }
-        let result =
-            ident::register_agent(project_slug, profile, existing.as_ref(), Timestamp::now())?;
+        let result = ident::register_agent(
+            project_slug,
+            profile,
+            existing.as_ref(),
+            self.now_timestamp(),
+        )?;
         let mut agent = self
             .persist_and_publish(project_slug, profile, result)
             .await?;
@@ -562,7 +566,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             return;
         };
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         let _ = sqlx::query(
             "INSERT INTO agent_name_aliases (project_slug, alias, canonical, created_ts_us) \
              VALUES (?1, ?2, ?3, ?4) ON CONFLICT (project_slug, alias) DO NOTHING",
@@ -815,7 +819,7 @@ impl Mailbox {
             persona: None,
         };
         let result =
-            ident::register_agent(&canonical, &profile, Some(&existing), Timestamp::now())?;
+            ident::register_agent(&canonical, &profile, Some(&existing), self.now_timestamp())?;
         self.persist_and_publish(&canonical, &profile, result)
             .await?;
         sqlx::query("DELETE FROM agents WHERE project_slug = ?1 AND name = ?2")
@@ -880,7 +884,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             anyhow::bail!("no index pool attached — cannot persist the captain alias");
         };
-        upsert_captain_alias(pool, &canonical, &who.name).await?;
+        upsert_captain_alias(pool, &canonical, &who.name, self.now_us()).await?;
         Ok(who.name)
     }
 
@@ -935,7 +939,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             return;
         };
-        let _ = upsert_captain_alias(pool, project_slug, pin).await;
+        let _ = upsert_captain_alias(pool, project_slug, pin, self.now_us()).await;
     }
 
     /// bd-lmcy: set a role → pin alias (signed, replaceable via alias table;
@@ -968,7 +972,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             anyhow::bail!("no index pool attached — cannot persist role alias");
         };
-        upsert_role_alias(pool, &canonical, role, &who.name).await?;
+        upsert_role_alias(pool, &canonical, role, &who.name, self.now_us()).await?;
         if let Ok(keys) = self.agent_keys_for(&canonical, &who.name) {
             let profiles = self.project_profiles(&canonical).await.unwrap_or_default();
             let want_d = crate::nostr::identity::profile_d_tag(&canonical, &who.name);
@@ -994,7 +998,7 @@ impl Mailbox {
                     &canonical,
                     &profile,
                     &roles,
-                    crate::nostr::Timestamp::now(),
+                    self.now_timestamp(),
                 ) && let Err(e) = self.bus.publish(new_event).await
                 {
                     tracing::warn!("role profile publish failed: {e}");
@@ -1113,10 +1117,7 @@ impl Mailbox {
         .await
         .ok()
         .flatten();
-        last_active.is_some_and(|ts| {
-            let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
-            !roster_entry_stale(ts, now_us)
-        })
+        last_active.is_some_and(|ts| !roster_entry_stale(ts, self.now_us()))
     }
 
     /// bd-pin-public-plane-s-easy.1: THE one name resolver — pin, slug, or
@@ -1313,7 +1314,7 @@ impl Mailbox {
                 let live = memo
                     .get(&memo_key)
                     .and_then(|m| m.miss_until)
-                    .is_some_and(|until| std::time::Instant::now() < until);
+                    .is_some_and(|until| self.now_us() < until);
                 drop(memo);
                 if live {
                     return None;
@@ -1333,9 +1334,7 @@ impl Mailbox {
                 memo_key,
                 AltKeyMemo {
                     path: found.clone(),
-                    miss_until: found
-                        .is_none()
-                        .then(|| std::time::Instant::now() + ALT_KEY_MISS_TTL),
+                    miss_until: found.is_none().then(|| self.now_us() + ALT_KEY_MISS_TTL_US),
                 },
             );
         }
@@ -1615,7 +1614,7 @@ impl Mailbox {
             .ok_or_else(|| anyhow::anyhow!("profile event missing for {name}"))?;
         let profile = ident::parse_profile(profile_ev).unwrap_or_else(|| AgentProfile::new(&name));
         let last_active_ts_us = profile_ev.created_at.as_secs() as i64 * 1_000_000;
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         let npub_hex = npub.to_hex();
         let pane_npub = pane.as_ref().and_then(|p| p.npub.clone());
         let identity_divergent = pane_npub
@@ -1714,7 +1713,7 @@ impl Mailbox {
             }
         }
 
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         for entry in by_name.values_mut() {
             entry.stale = roster_entry_stale(entry.last_active_ts_us, now_us);
         }
@@ -2111,8 +2110,8 @@ pub(crate) async fn upsert_captain_alias(
     pool: &sqlx::SqlitePool,
     project_slug: &str,
     canonical_pin: &str,
+    now_us: i64,
 ) -> anyhow::Result<()> {
-    let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
     sqlx::query(
         "INSERT INTO agent_name_aliases (project_slug, alias, canonical, created_ts_us) \
          VALUES (?1, 'captain', ?2, ?3) \
@@ -2153,10 +2152,11 @@ pub async fn set_captain_alias_in_db(
     db_path: &str,
     project_slug: &str,
     canonical_pin: &str,
+    now_us: i64,
 ) -> anyhow::Result<()> {
     let pool = crate::index::schema::connect(db_path).await?;
     crate::index::schema::migrate(&pool).await?;
-    upsert_captain_alias(&pool, project_slug, canonical_pin).await
+    upsert_captain_alias(&pool, project_slug, canonical_pin, now_us).await
 }
 
 /// bd-captain-alias-0g8a: read the current captain pin from an index DB.
@@ -2205,10 +2205,11 @@ pub async fn set_role_alias_in_db(
     project_slug: &str,
     role: &str,
     canonical_pin: &str,
+    now_us: i64,
 ) -> anyhow::Result<()> {
     let pool = crate::index::schema::connect(db_path).await?;
     crate::index::schema::migrate(&pool).await?;
-    upsert_role_alias(&pool, project_slug, role, canonical_pin).await
+    upsert_role_alias(&pool, project_slug, role, canonical_pin, now_us).await
 }
 
 pub async fn role_alias_in_db(
@@ -2233,8 +2234,8 @@ async fn upsert_role_alias(
     project_slug: &str,
     role: &str,
     canonical_pin: &str,
+    now_us: i64,
 ) -> anyhow::Result<()> {
-    let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
     sqlx::query(
         "INSERT INTO agent_name_aliases (project_slug, alias, canonical, created_ts_us) \
          VALUES (?1, ?2, ?3, ?4) \

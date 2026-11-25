@@ -19,7 +19,7 @@ use super::NewestEvent;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::nostr::{Keys, PublicKey, Tag, Timestamp};
+use crate::nostr::{Keys, PublicKey, Tag};
 use sqlx::Row;
 
 use crate::bus::filter::kind_project_filter;
@@ -382,7 +382,7 @@ impl Mailbox {
     ) -> anyhow::Result<()> {
         let rumor = crate::nostr::gift_wrap::build_rumor(
             sender.public_key(),
-            Timestamp::now(),
+            self.now_timestamp(),
             crate::nostr::Kind::PrivateDirectMessage,
             tags,
             "",

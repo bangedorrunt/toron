@@ -746,9 +746,13 @@ pub async fn build_mailbox_with_opts(
     toron_core::index::schema::migrate(&pool)
         .await
         .context("migrate")?;
-    toron_core::mailbox::aliases::reconcile_aliases(&pool, &data_dir)
-        .await
-        .context("reconcile_aliases")?;
+    toron_core::mailbox::aliases::reconcile_aliases(
+        &pool,
+        &data_dir,
+        toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+    )
+    .await
+    .context("reconcile_aliases")?;
     let bus = toron_core::bus::InProcessBus::open(pool.clone(), InProcessBusConfig::default())
         .await
         .context("bus event store ddl/backfill")?;
@@ -800,9 +804,13 @@ async fn build_mailbox(
     toron_core::index::schema::migrate(&pool)
         .await
         .context("migrate")?;
-    toron_core::mailbox::aliases::reconcile_aliases(&pool, &data_dir)
-        .await
-        .context("reconcile_aliases")?;
+    toron_core::mailbox::aliases::reconcile_aliases(
+        &pool,
+        &data_dir,
+        toron_core::index::writer::Clock::now_us(&toron_core::index::writer::SystemClock),
+    )
+    .await
+    .context("reconcile_aliases")?;
     let bus = toron_core::bus::InProcessBus::open(pool.clone(), InProcessBusConfig::default())
         .await
         .context("bus event store ddl/backfill")?;

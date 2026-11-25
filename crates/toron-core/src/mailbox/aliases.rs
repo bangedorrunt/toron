@@ -47,7 +47,7 @@ pub fn short_slug(slug: &str) -> Option<String> {
 /// (first writer wins the canonical mapping), then re-read. With no index
 /// pool the table is unavailable and the pure basename derivation stands in
 /// (identical result in the common case; the pool makes it durable).
-pub async fn canonicalize(pool: Option<&SqlitePool>, slug: &str) -> String {
+pub async fn canonicalize(pool: Option<&SqlitePool>, slug: &str, now_us: i64) -> String {
     if !path_form(slug) {
         return slug.to_string();
     }
@@ -65,7 +65,6 @@ pub async fn canonicalize(pool: Option<&SqlitePool>, slug: &str) -> String {
     {
         return canonical;
     }
-    let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
     if let Err(e) = sqlx::query(
         "INSERT INTO project_aliases (alias, canonical, created_ts_us) \
          VALUES (?1, ?2, ?3) ON CONFLICT (alias) DO NOTHING",
@@ -126,9 +125,9 @@ async fn roster_path_forms(pool: &SqlitePool, canonical: &str) -> Vec<String> {
 /// row written under a path form before the table existed is in the DATA, so
 /// the read set finds it there — the path key IS the same project, whether
 /// or not the alias row was ever written.
-pub async fn alias_read_set(pool: Option<&SqlitePool>, slug: &str) -> Vec<String> {
+pub async fn alias_read_set(pool: Option<&SqlitePool>, slug: &str, now_us: i64) -> Vec<String> {
     let mut out: Vec<String> = vec![slug.to_string()];
-    let canonical = canonicalize(pool, slug).await;
+    let canonical = canonicalize(pool, slug, now_us).await;
     if !out.contains(&canonical) {
         out.push(canonical.clone());
     }
@@ -201,8 +200,11 @@ pub fn project_root(data_dir: &Path, slug: &str) -> PathBuf {
 /// roster) still carries rows written under a path form. Those rows are the
 /// same project, so their spelling gets its alias row here too: the table
 /// then carries path → slug for every spelling the data uses.
-pub async fn reconcile_aliases(pool: &SqlitePool, data_dir: &Path) -> anyhow::Result<usize> {
-    let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+pub async fn reconcile_aliases(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    now_us: i64,
+) -> anyhow::Result<usize> {
     let mut inserted = 0usize;
     let mut stack = vec![data_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -278,6 +280,8 @@ mod tests {
     use super::*;
     use crate::index::schema;
 
+    const NOW_US: i64 = 1_700_000_000_000_000;
+
     async fn test_pool(tag: &str) -> SqlitePool {
         let db_path =
             std::env::temp_dir().join(format!("toron-alias-{tag}-{}.sqlite", uuid::Uuid::new_v4()));
@@ -313,20 +317,23 @@ mod tests {
     #[tokio::test]
     async fn canonicalize_path_form_without_pool_derives_basename() {
         assert_eq!(
-            canonicalize(None, "/Users/bangedorrunt/workspace/toron").await,
+            canonicalize(None, "/Users/bangedorrunt/workspace/toron", NOW_US).await,
             "toron"
         );
-        assert_eq!(canonicalize(None, "toron").await, "toron");
-        assert_eq!(canonicalize(None, "tmp/x/workspace/demo").await, "demo");
+        assert_eq!(canonicalize(None, "toron", NOW_US).await, "toron");
+        assert_eq!(
+            canonicalize(None, "tmp/x/workspace/demo", NOW_US).await,
+            "demo"
+        );
     }
 
     #[tokio::test]
     async fn canonicalize_persists_alias_row_and_is_idempotent() {
         let pool = test_pool("canon").await;
         let path_slug = "/Users/bangedorrunt/workspace/toron";
-        assert_eq!(canonicalize(Some(&pool), path_slug).await, "toron");
-        assert_eq!(canonicalize(Some(&pool), path_slug).await, "toron");
-        assert_eq!(canonicalize(Some(&pool), "toron").await, "toron");
+        assert_eq!(canonicalize(Some(&pool), path_slug, NOW_US).await, "toron");
+        assert_eq!(canonicalize(Some(&pool), path_slug, NOW_US).await, "toron");
+        assert_eq!(canonicalize(Some(&pool), "toron", NOW_US).await, "toron");
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_aliases WHERE alias = ?1")
             .bind(path_slug)
             .fetch_one(&pool)
@@ -338,23 +345,26 @@ mod tests {
     #[tokio::test]
     async fn first_writer_wins_the_canonical_mapping() {
         let pool = test_pool("first-wins").await;
-        canonicalize(Some(&pool), "/a/b/toron").await;
-        assert_eq!(canonicalize(Some(&pool), "/c/d/toron").await, "toron");
+        canonicalize(Some(&pool), "/a/b/toron", NOW_US).await;
+        assert_eq!(
+            canonicalize(Some(&pool), "/c/d/toron", NOW_US).await,
+            "toron"
+        );
     }
 
     #[tokio::test]
     async fn read_set_spans_canonical_plus_all_aliases() {
         let pool = test_pool("readset").await;
-        canonicalize(Some(&pool), "/Users/bangedorrunt/workspace/toron").await;
-        canonicalize(Some(&pool), "/srv/legacy/toron").await;
-        let set = alias_read_set(Some(&pool), "/Users/bangedorrunt/workspace/toron").await;
+        canonicalize(Some(&pool), "/Users/bangedorrunt/workspace/toron", NOW_US).await;
+        canonicalize(Some(&pool), "/srv/legacy/toron", NOW_US).await;
+        let set = alias_read_set(Some(&pool), "/Users/bangedorrunt/workspace/toron", NOW_US).await;
         assert!(set.contains(&"toron".to_string()));
         assert!(set.contains(&"/Users/bangedorrunt/workspace/toron".to_string()));
         assert!(
             set.contains(&"/srv/legacy/toron".to_string()),
             "legacy path-slug rows stay addressable: {set:?}"
         );
-        let via_canonical = alias_read_set(Some(&pool), "toron").await;
+        let via_canonical = alias_read_set(Some(&pool), "toron", NOW_US).await;
         assert!(via_canonical.contains(&"/srv/legacy/toron".to_string()));
     }
 
@@ -367,12 +377,12 @@ mod tests {
         std::fs::create_dir_all(legacy.join("agents")).unwrap();
         std::fs::create_dir_all(data_dir.join("toron").join("agents")).unwrap();
 
-        let inserted = reconcile_aliases(&pool, &data_dir)
+        let inserted = reconcile_aliases(&pool, &data_dir, NOW_US)
             .await
             .expect("reconcile");
         assert_eq!(inserted, 2, "both spellings of the path-form root fold");
 
-        let set = alias_read_set(Some(&pool), "toron").await;
+        let set = alias_read_set(Some(&pool), "toron", NOW_US).await;
         assert!(set.contains(&"Users/bangedorrunt/workspace/toron".to_string()));
         assert!(set.contains(&"/Users/bangedorrunt/workspace/toron".to_string()));
 
@@ -385,8 +395,14 @@ mod tests {
         let data_dir =
             std::env::temp_dir().join(format!("toron-alias-data-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(data_dir.join("Users/a/toron").join("agents")).unwrap();
-        assert_eq!(reconcile_aliases(&pool, &data_dir).await.unwrap(), 2);
-        assert_eq!(reconcile_aliases(&pool, &data_dir).await.unwrap(), 0);
+        assert_eq!(
+            reconcile_aliases(&pool, &data_dir, NOW_US).await.unwrap(),
+            2
+        );
+        assert_eq!(
+            reconcile_aliases(&pool, &data_dir, NOW_US).await.unwrap(),
+            0
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
@@ -416,7 +432,7 @@ mod tests {
                 .unwrap();
         assert_eq!(cached, 0, "precondition: the alias row was never written");
 
-        let set = alias_read_set(Some(&pool), "toron").await;
+        let set = alias_read_set(Some(&pool), "toron", NOW_US).await;
         assert!(
             set.iter().any(|s| s == path_slug),
             "the short key must see the path-form row: {set:?}"
@@ -432,7 +448,7 @@ mod tests {
         .execute(&pool)
         .await
         .expect("other path-form row");
-        let set = alias_read_set(Some(&pool), "toron").await;
+        let set = alias_read_set(Some(&pool), "toron", NOW_US).await;
         assert!(
             !set.iter().any(|s| s.ends_with("/other-toron")),
             "a sibling project is not the same project: {set:?}"
@@ -459,7 +475,7 @@ mod tests {
         .await
         .expect("legacy path-form roster row");
 
-        let inserted = reconcile_aliases(&pool, &data_dir)
+        let inserted = reconcile_aliases(&pool, &data_dir, NOW_US)
             .await
             .expect("reconcile");
         assert_eq!(inserted, 2, "both spellings of the path form fold");
@@ -480,7 +496,10 @@ mod tests {
                 "the alias table carries {alias} -> toron"
             );
         }
-        assert_eq!(reconcile_aliases(&pool, &data_dir).await.unwrap(), 0);
+        assert_eq!(
+            reconcile_aliases(&pool, &data_dir, NOW_US).await.unwrap(),
+            0
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
