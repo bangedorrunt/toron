@@ -116,6 +116,14 @@ Binding skill: `~/.agents/skills/effect-oriented/SKILL.md`. A core is
 `tick(&Model, &Msg) -> (Model, Vec<Effect>)` with no clock, env or network.
 Live effects journal before the provider runs. Prove each test can fail.
 
+Host code in toron-core and toron-workflow reads time only through an injected
+clock (`index::writer::Clock`, µs; `engine::park::ParkClock`, ms) or a value
+its caller passes, once per decision. Only default construction
+(`Arc::new(SystemClock)`, `Arc::new(system_clock_ms)`) names the system
+clock; `tests/host_clock_fence.rs` enforces it. Simulations:
+`tests/sim_reservations.rs` (`PROPTEST_CASES` digs deeper) and
+`bus/relay_sim.rs`.
+
 ## Test sandbox (hard)
 
 1. `launchctl`/`systemctl` deny-shims first on `PATH`; their logs stay empty.
