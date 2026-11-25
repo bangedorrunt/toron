@@ -1954,13 +1954,24 @@ impl Mailbox {
     }
 
     /// Resolve lease state from raw kind-30031 events (any project scope).
-    /// Group by (kind, d) coordinate; resolve latest per priority.
+    /// Group by (author, d) coordinate; resolve latest per priority.
     fn resolve_leases_from_events(
         events: &[Event],
         operator: Option<PublicKey>,
         now_secs: i64,
     ) -> Vec<ResolvedLease> {
-        let mut by_d: std::collections::HashMap<String, Vec<&Event>> =
+        let operator_hex = operator.as_ref().map(PublicKey::to_hex);
+        let markers: Vec<&Event> = events
+            .iter()
+            .filter(|ev| {
+                operator_hex.as_deref() == Some(&ev.pubkey.to_hex())
+                    && matches!(
+                        lease_status(ev),
+                        ReservationStatus::Revoked | ReservationStatus::Released
+                    )
+            })
+            .collect();
+        let mut by_coord: std::collections::HashMap<(String, String), Vec<&Event>> =
             std::collections::HashMap::new();
         for ev in events {
             if let Some(d) = ev
@@ -1969,11 +1980,23 @@ impl Mailbox {
                 .find_map(|t| (t.kind() == "d").then(|| t.content()))
                 .flatten()
             {
-                by_d.entry(d.to_string()).or_default().push(ev);
+                by_coord
+                    .entry((ev.pubkey.to_hex(), d.to_string()))
+                    .or_default()
+                    .push(ev);
             }
         }
         let mut out = Vec::new();
-        for (d, evs) in by_d {
+        for ((_pubkey, d), mut evs) in by_coord {
+            let ids: std::collections::HashSet<String> =
+                evs.iter().map(|e| e.id.to_hex()).collect();
+            let coord = format!("30031:{_pubkey}:{d}");
+            evs.extend(markers.iter().copied().filter(|m| {
+                m.tags.iter().any(|t| {
+                    (t.kind() == "e" && t.content().is_some_and(|id| ids.contains(id)))
+                        || (t.kind() == "a" && t.content() == Some(&coord))
+                })
+            }));
             let Some(winning) = Self::resolve_lease_state(evs, operator.as_ref()) else {
                 continue;
             };
@@ -3155,18 +3178,6 @@ impl Mailbox {
         let Some(pool) = self.index_pool() else {
             return;
         };
-        if u.exclusive {
-            let _ = sqlx::query(
-                "UPDATE file_reservations SET status = 'superseded' \
-                 WHERE project_slug = ?1 AND path_pattern = ?2 AND agent_pubkey != ?3 \
-                   AND status = 'active'",
-            )
-            .bind(u.project_slug)
-            .bind(u.path_pattern)
-            .bind(u.agent_pubkey)
-            .execute(pool)
-            .await;
-        }
         let r = sqlx::query(
             "INSERT INTO file_reservations \
              (project_slug, agent_name, agent_pubkey, path_pattern, exclusive, reason, \
@@ -4937,6 +4948,69 @@ mod tests {
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn exclusive_acquire_keeps_another_holders_shared_lease() {
+        let (mailbox, _db_path, _data_dir) = test_mailbox("shared-survives").await;
+        register(&mailbox, "demo", "AmberFinch").await;
+        let blue = register(&mailbox, "demo", "BlueLake").await;
+
+        let shared = mailbox
+            .file_reservation_paths(
+                "demo",
+                "AmberFinch",
+                &["src/**".into()],
+                Some(180),
+                false,
+                None,
+            )
+            .await
+            .expect("shared acquire");
+        assert_eq!(shared.granted.len(), 1, "precondition: shared lease held");
+
+        let exclusive = mailbox
+            .file_reservation_paths(
+                "demo",
+                "BlueLake",
+                &["src/**".into()],
+                Some(180),
+                true,
+                None,
+            )
+            .await
+            .expect("exclusive acquire");
+        assert_eq!(exclusive.granted.len(), 1, "exclusive may overtake shared");
+
+        let blue_hex = blue.to_hex();
+        let kernel = mailbox
+            .active_reservations("demo")
+            .await
+            .expect("kernel view");
+        assert!(
+            kernel.iter().any(|r| r.agent_pubkey != blue_hex),
+            "the other holder's shared lease must survive in the kernel view: {kernel:?}"
+        );
+        let board = mailbox
+            .list_file_reservations("demo", None, None)
+            .await
+            .expect("board");
+        assert!(
+            board.iter().any(|r| r.agent_pubkey != blue_hex),
+            "the other holder's shared lease must survive on the board: {board:?}"
+        );
+        let statuses: Vec<String> = sqlx::query_scalar(
+            "SELECT status FROM file_reservations \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/**' AND agent_pubkey != ?1",
+        )
+        .bind(&blue_hex)
+        .fetch_all(mailbox.index_pool().expect("index pool"))
+        .await
+        .expect("projection");
+        assert!(
+            statuses.iter().any(|s| s == "active"),
+            "the other holder's projection row must stay active: {statuses:?}"
+        );
     }
 
     #[tokio::test]
