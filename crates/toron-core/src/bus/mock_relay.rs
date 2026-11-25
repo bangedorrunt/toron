@@ -237,11 +237,9 @@ async fn handle_conn(
                         }
                     }
                     ClientMessage::Req { subscription_id, filters } => {
-                        if fault.plan.close_after.is_some()
-                            && !state.lock().close_fired.swap(true, Ordering::SeqCst)
+                        if !(fault.plan.close_after.is_some()
+                            && !state.lock().close_fired.swap(true, Ordering::SeqCst))
                         {
-                            // This subscription owns the one socket close.
-                        } else {
                             fault.plan.close_after = None;
                         }
                         let sub_id = subscription_id.into_owned();
@@ -286,11 +284,6 @@ async fn handle_conn(
                                 fault.frame(&mut sink, WsMessage::Text(msg.as_json())).await?;
                                 fault.flush(&mut sink).await?;
                                 if fault.closed() {
-                                    let close = RelayMessage::closed(
-                                        sub_id.clone(),
-                                        "rate-limited: relay close simulation",
-                                    );
-                                    let _ = sink.send(WsMessage::Text(close.as_json())).await;
                                     break 'conn;
                                 }
                             }

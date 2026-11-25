@@ -1,4 +1,4 @@
-// governed-by: ADR-0035
+// governed-by: ADR-0003
 #![cfg(test)]
 
 //! Seeded relay fault simulation (bd-gdg2.8, bd-34fc). The relay is the only
@@ -86,6 +86,8 @@ async fn run_case(
         ready.is_ok(),
         "subscription must reach EOSE before publishing"
     );
+    // nostr-sdk resubscribes only when connected_at > subscribed_at, both in whole seconds.
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
 
     for i in 0..N {
         publishers[i % 2]
