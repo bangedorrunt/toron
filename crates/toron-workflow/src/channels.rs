@@ -827,9 +827,7 @@ fn lifecycle_rank(ev: &Event) -> u8 {
 }
 
 /// Replay lifecycle events in causal order: creation before membership, then
-/// event id within each second. Same-second replay otherwise delivers events
-/// by id, which can put a 39002 snapshot ahead of its 39000 create and drop
-/// the join.
+/// event id within each second.
 pub fn order_lifecycle_events(events: impl IntoIterator<Item = Event>) -> Vec<Event> {
     let mut events: Vec<Event> = events.into_iter().collect();
     events.sort_by(|a, b| {
