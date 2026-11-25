@@ -97,13 +97,6 @@ pub fn apply_snapshot(prev: ActivityMap, next: Option<ActivityMap>) -> ActivityM
     next.unwrap_or(prev)
 }
 
-pub fn host_now_us() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
