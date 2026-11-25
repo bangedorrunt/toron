@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use crate::index::writer::{Clock, SystemClock};
 use crate::nostr::{Event, Keys};
 
 use crate::bus::{Bus, BusError, Filter, SubscriptionEvent};
@@ -127,6 +128,7 @@ pub use unwrap::{
 #[derive(Clone)]
 pub struct Mailbox {
     bus: Arc<dyn Bus>,
+    clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     operator: Option<Keys>,
     agent_passphrase: Option<String>,
@@ -236,6 +238,7 @@ impl Mailbox {
     pub fn new(bus: Arc<dyn Bus>, data_dir: PathBuf, operator: Option<Keys>) -> Self {
         Self {
             bus,
+            clock: Arc::new(SystemClock),
             data_dir,
             operator,
             agent_passphrase: None,
@@ -261,6 +264,20 @@ impl Mailbox {
             unknown_logged: Arc::new(parking_lot::Mutex::new(std::collections::HashSet::new())),
             dirty_cache: Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn now_us(&self) -> i64 {
+        self.clock.now_us()
+    }
+
+    pub fn now_timestamp(&self) -> crate::nostr::Timestamp {
+        self.clock.now_timestamp()
     }
 
     /// bd-nmilo: inject dirty-path evidence (tests) instead of the git source.
@@ -958,6 +975,30 @@ mod tests {
     use crate::nostr::identity::AgentProfile;
 
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn mailbox_clock_seam_reads_injected_clock() {
+        let db =
+            std::env::temp_dir().join(format!("toron-clock-seam-{}.sqlite", uuid::Uuid::new_v4()));
+        let pool = schema::connect(db.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+            .await
+            .expect("bus");
+
+        let clock = Arc::new(crate::index::writer::FakeClock::new(1_700_000_000_500_000));
+        let mailbox =
+            Mailbox::new(Arc::new(bus), std::env::temp_dir(), None).with_clock(clock.clone());
+
+        assert_eq!(mailbox.now_us(), 1_700_000_000_500_000);
+        assert_eq!(mailbox.now_timestamp().as_secs(), 1_700_000_000);
+
+        clock.set(1_700_000_001_999_999);
+        assert_eq!(mailbox.now_us(), 1_700_000_001_999_999);
+        assert_eq!(mailbox.now_timestamp().as_secs(), 1_700_000_001);
+    }
 
     #[test]
     fn rebuild_policy_first_event_builds() {

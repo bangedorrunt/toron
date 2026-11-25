@@ -13,6 +13,10 @@ use tokio::sync::Mutex as AsyncMutex;
 /// Monotone-ish wall clock in i64 microseconds (ADR G7: i64-µs timestamps).
 pub trait Clock: Send + Sync {
     fn now_us(&self) -> i64;
+
+    fn now_timestamp(&self) -> crate::nostr::Timestamp {
+        crate::nostr::Timestamp::from_secs((self.now_us() / 1_000_000) as u64)
+    }
 }
 
 /// Real wall clock.
