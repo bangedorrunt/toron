@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2914047d59586f9b01cbabb4f21518b7b2b304457b926c4f07af40d3248fb827 # shrinks to ops = [Acquire { agent: 0, paths: [2, 2], exclusive: false, ttl: 30 }, Renew { agent: 3, extend: 42 }, Release { agent: 2, paths: [2] }, Advance { secs: 63 }, Release { agent: 2, paths: [0] }, Release { agent: 3, paths: [0] }, Sweep, Sweep, Release { agent: 1, paths: [3] }, Acquire { agent: 0, paths: [2, 1], exclusive: true, ttl: 30 }, Sweep, Renew { agent: 2, extend: 112 }, Renew { agent: 0, extend: 38 }, Advance { secs: 181 }, Acquire { agent: 1, paths: [3, 1], exclusive: false, ttl: 30 }, Renew { agent: 1, extend: 110 }, Advance { secs: 117 }, Acquire { agent: 3, paths: [1, 2], exclusive: false, ttl: 30 }, Renew { agent: 0, extend: 165 }, Sweep, Release { agent: 0, paths: [0] }, Sweep, Advance { secs: 159 }]
