@@ -20,7 +20,7 @@ use crate::nostr::identity::{self as ident, AgentProfile};
 use crate::nostr::proof::{
     Attestation, NonceStore, ProofClaim, ProofGate, ProofScheme, build_attestation_event,
 };
-use crate::nostr::{Event, PublicKey, Timestamp};
+use crate::nostr::{Event, PublicKey};
 
 use super::Mailbox;
 use super::identity::RegisteredAgent;
@@ -136,7 +136,7 @@ impl Mailbox {
         let from = self.canonical_project(from_project).await;
         let to = self.canonical_project(for_project).await;
         let keys = self.agent_keys_for(&from, pin)?;
-        let now = Timestamp::now();
+        let now = self.now_timestamp();
         let att = Attestation {
             scheme: "schnorr".into(),
             agent_npub: keys.public_key().to_hex(),
@@ -181,9 +181,14 @@ impl Mailbox {
             canonical.clone(),
             scope_for(pin),
         );
-        gate.verify_schnorr(proof, &claim, &mut NonceStore::new(pool), Timestamp::now())
-            .await
-            .map_err(|e| anyhow::anyhow!("proof of possession for pin {pin} refused: {e}"))?;
+        gate.verify_schnorr(
+            proof,
+            &claim,
+            &mut NonceStore::new(pool),
+            self.now_timestamp(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("proof of possession for pin {pin} refused: {e}"))?;
         let keys = self.agent_keys_for(&from, pin)?;
         if keys.public_key().to_hex() != anchor {
             anyhow::bail!("pin {pin}: the key file in {from} does not match its registered key");
@@ -196,7 +201,7 @@ impl Mailbox {
                  ADR-0037 §5): collapsing it is an operator decision, not a registration"
             );
         }
-        let result = ident::register_agent(&canonical, profile, Some(&keys), Timestamp::now())?;
+        let result = ident::register_agent(&canonical, profile, Some(&keys), self.now_timestamp())?;
         let mut agent = self
             .persist_and_publish(&canonical, profile, result)
             .await?;
@@ -212,6 +217,7 @@ mod tests {
     use crate::bus::in_process::{InProcessBus, InProcessBusConfig};
     use crate::index::schema;
     use crate::mailbox::messaging::{FetchInbox, SendMessage};
+    use crate::nostr::Timestamp;
     use std::sync::Arc;
 
     const PASS: &str = "pin-reuse-test-pass";

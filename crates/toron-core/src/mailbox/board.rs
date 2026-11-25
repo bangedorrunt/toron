@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use nostr::prelude::{Event, Tag, Timestamp};
+use nostr::prelude::{Event, Tag};
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{Filter, SubscriptionEvent};
@@ -102,10 +102,7 @@ impl Mailbox {
             .await?
             .head_seq
             + 1;
-        let posted_us = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_micros();
+        let posted_us = self.now_us();
         let mut tags = vec![
             Tag::parse(["t", &canonical]).expect("t tag"),
             Tag::parse(["h", channel]).expect("h tag"),
@@ -125,7 +122,7 @@ impl Mailbox {
             toron_kind(9),
             body.to_string(),
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         )
         .map_err(|e| anyhow::anyhow!("build board_post event: {e}"))?;
         let event_id = ev.id.to_hex();

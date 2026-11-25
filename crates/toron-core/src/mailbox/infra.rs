@@ -16,7 +16,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::nostr::{Tag, Timestamp};
+use crate::nostr::Tag;
 
 use crate::bus::filter::kind_project_filter;
 use crate::bus::scoping::with_project_scoping;
@@ -123,7 +123,7 @@ impl Mailbox {
             toron_kind(PROJECT_MANIFEST),
             "{}",
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         )?;
         let ok = self.bus.publish(event.clone()).await?;
         if !ok.stored {
@@ -194,7 +194,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             return;
         };
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         let _ = sqlx::query(
             "INSERT INTO project_identity_modes (project_slug, identity_mode, updated_ts_us) \
              VALUES (?1, ?2, ?3) \

@@ -140,7 +140,7 @@ impl Mailbox {
             to_pubkey: to_npub.to_hex(),
             to_project: args.to_project.clone(),
             status: LinkStatus::Pending,
-            created_ts_us: now_us(),
+            created_ts_us: self.now_us(),
         };
         self.upsert_link(&link).await?;
 
@@ -168,7 +168,7 @@ impl Mailbox {
         };
 
         let pool = self.index_pool_required()?;
-        let now = now_us();
+        let now = self.now_us();
         let result = sqlx::query(
             "UPDATE contacts SET status = ?1, created_ts_us = ?2 \
              WHERE from_pubkey = ?3 AND to_pubkey = ?4 AND status = 'pending'",
@@ -226,7 +226,7 @@ impl Mailbox {
             toron_kind(CONTACT_POLICY),
             policy.as_str(),
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         )?;
         let ok = self.bus.publish(event.clone()).await?;
         if !ok.stored {
@@ -398,11 +398,6 @@ impl Mailbox {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("no index pool attached (Mailbox::with_index_pool)"))
     }
-}
-
-/// i64-µs wall clock (ADR G7).
-fn now_us() -> i64 {
-    crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
 }
 
 /// A [`PolicySource`] backed by a pre-loaded snapshot of the bus's kind-30014

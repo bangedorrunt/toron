@@ -244,10 +244,10 @@ pub(crate) fn parse_rfc3339_us(ts: &str) -> Result<i64, MailError> {
 fn filter_inbox_messages(
     items: Vec<InboxMessage>,
     q: &FetchInbox,
+    now_us: i64,
 ) -> Result<Vec<InboxMessage>, MailError> {
     let since_us = q.since_ts.as_deref().map(parse_rfc3339_us).transpose()?;
-    let overdue_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
-        - ACK_SLA_DEFAULT_SECS * 1_000_000;
+    let overdue_us = now_us - ACK_SLA_DEFAULT_SECS * 1_000_000;
     Ok(items
         .into_iter()
         .filter(|m| {
@@ -331,7 +331,7 @@ impl Mailbox {
                 .map_err(|e| anyhow::anyhow!(e.message))?;
         }
 
-        let now_ms = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock) / 1000;
+        let now_ms = self.now_us() / 1000;
         {
             let exempt = if args.overseer {
                 super::surface::Exempt::Operator
@@ -371,9 +371,6 @@ impl Mailbox {
                         let pool = store.pool().clone();
                         tokio::spawn(async move {
                             let s = crate::mailbox::receipts::ReceiptStore::new(pool);
-                            let now_ms = crate::index::writer::Clock::now_us(
-                                &crate::index::writer::SystemClock,
-                            ) / 1000;
                             let _ = s.prune_expired(now_ms, 30 * 24 * 60 * 60 * 1000).await;
                             let _ = s.prune_to_cap(1000, now_ms).await;
                         });
@@ -396,10 +393,10 @@ impl Mailbox {
                 .await?
         };
 
-        let rumor_ts = Timestamp::now().as_secs();
+        let rumor_ts = self.now_timestamp().as_secs();
 
         let (mut pending, mut visible_id) =
-            build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts);
+            build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts, self.now_us());
 
         let mut replay: Option<Vec<Delivery>> = None;
         let mut claim: Option<(String, String)> = None;
@@ -442,8 +439,13 @@ impl Mailbox {
                         rumor_created_at,
                     }) => match rumor_created_at {
                         Some(ts) if !published => {
-                            let (rebuilt, rebuilt_visible) =
-                                build_pending_rumors(&sender_keys, &args, &resolved, ts as u64);
+                            let (rebuilt, rebuilt_visible) = build_pending_rumors(
+                                &sender_keys,
+                                &args,
+                                &resolved,
+                                ts as u64,
+                                self.now_us(),
+                            );
                             pending = rebuilt;
                             visible_id = rebuilt_visible;
                             claim = Some((key.clone(), {
@@ -474,9 +476,7 @@ impl Mailbox {
                         let pool = store.pool().clone();
                         tokio::spawn(async move {
                             let s = crate::mailbox::idempotent::IdempotentSendStore::new(pool);
-                            let now = crate::index::writer::Clock::now_us(
-                                &crate::index::writer::SystemClock,
-                            ) / 1000;
+                            let now = now_ms;
                             let _ = s.prune_expired(now).await;
                         });
                     }
@@ -614,7 +614,7 @@ impl Mailbox {
                 toron_kind(9),
                 wake_content,
                 tags,
-                Timestamp::now(),
+                self.now_timestamp(),
             ) {
                 Ok(ev) => {
                     if let Err(e) = self.bus.publish(ev).await {
@@ -631,7 +631,7 @@ impl Mailbox {
             }
         }
 
-        let now_us = super::lease_liveness::host_now_us();
+        let now_us = self.now_us();
         self.record_inbox_poll(&args.project_slug, &args.sender_name, now_us)
             .await;
 
@@ -971,7 +971,7 @@ impl Mailbox {
             if since_last {
                 q.since_ts = None;
             }
-            messages = filter_inbox_messages(messages, &q)?;
+            messages = filter_inbox_messages(messages, &q, self.now_us())?;
             if since_last {
                 messages.retain(|m| m.created_ts_us > cursor_us);
             }
@@ -984,7 +984,7 @@ impl Mailbox {
             )
             .await?;
         }
-        let now_us = super::lease_liveness::host_now_us();
+        let now_us = self.now_us();
         self.record_inbox_poll(&args.project_slug, &args.agent_name, now_us)
             .await;
 
@@ -1243,7 +1243,7 @@ impl Mailbox {
             toron_kind(crate::nostr::kinds::ACK_SLA_WAKE),
             content,
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         ) && let Err(e) = self.bus.publish(ev).await
         {
             self.wake_publish_failures
@@ -1265,7 +1265,8 @@ impl Mailbox {
         self.check_ack_sla_expired_within(
             project_slug,
             sla_secs,
-            std::time::Instant::now() + std::time::Duration::from_millis(ACK_SLA_SCAN_DEADLINE_MS),
+            tokio::time::Instant::now()
+                + std::time::Duration::from_millis(ACK_SLA_SCAN_DEADLINE_MS),
             ACK_SLA_SCAN_MAX_EMIT,
         )
         .await
@@ -1295,13 +1296,12 @@ impl Mailbox {
         &self,
         project_slug: &str,
         sla_secs: Option<u64>,
-        deadline: std::time::Instant,
+        deadline: tokio::time::Instant,
         max_emit: usize,
     ) -> anyhow::Result<Vec<String>> {
         let project_slug = self.canonical_project(project_slug).await;
         let sla = sla_secs.map(|s| s as i64).unwrap_or(ACK_SLA_DEFAULT_SECS);
-        let cutoff_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock)
-            - sla * 1_000_000;
+        let cutoff_us = self.now_us() - sla * 1_000_000;
         let Some(pool) = self.index_pool.as_ref() else {
             return Ok(Vec::new());
         };
@@ -1319,13 +1319,13 @@ impl Mailbox {
         .fetch_all(pool)
         .await
         .unwrap_or_default();
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         let window_us = sla * 1_000_000;
         let mut emitted = Vec::new();
         let mut signer: Option<Keys> = None;
         let mut scope_state: HashMap<(String, String), (i64, i64)> = HashMap::new();
         for (post_id, thread_id, to_list_json) in rows {
-            if std::time::Instant::now() >= deadline {
+            if tokio::time::Instant::now() >= deadline {
                 break;
             }
             if emitted.len() >= max_emit {
@@ -1430,7 +1430,7 @@ impl Mailbox {
         let Some(pool) = self.index_pool.as_ref() else {
             return;
         };
-        let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let now_us = self.now_us();
         let _ = sqlx::query(
             "INSERT INTO ack_sla_wakes (scope_id, audience, emitted_us, wakes) \
              VALUES (?1, ?2, ?3, 1) \
@@ -1502,8 +1502,7 @@ impl Mailbox {
                 && let Ok(corr) = crate::mailbox::ids::Corr::from_str(&corr_s)
                 && let Ok(store) = self.receipt_store()
             {
-                let now_ms =
-                    crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock) / 1000;
+                let now_ms = self.now_us() / 1000;
                 let _ = store.transition_acked(&corr, now_ms).await;
             }
             return Ok(ReceiptResult {
@@ -1521,14 +1520,14 @@ impl Mailbox {
         ];
         let rumor = gift_wrap::build_rumor(
             npub,
-            Timestamp::now(),
+            self.now_timestamp(),
             crate::nostr::Kind::PrivateDirectMessage,
             tags,
             "",
         );
         let wrap = gift_wrap::gift_wrap(&agent_keys, &sender_npub, rumor)
             .map_err(|e| anyhow::anyhow!("gift wrap failed for receipt to {sender_npub}: {e}"))?;
-        let ts_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+        let ts_us = self.now_us();
         self.publish_dm(&wrap).await?;
         self.record_receipt(project_slug, agent_name, &id, kind, ts_us);
         self.record_read_state(project_slug, npub, &id, ts_us, kind == "ack")
@@ -1537,8 +1536,7 @@ impl Mailbox {
             && let Ok(corr) = crate::mailbox::ids::Corr::from_str(&corr_s)
             && let Ok(store) = self.receipt_store()
         {
-            let now_ms =
-                crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock) / 1000;
+            let now_ms = self.now_us() / 1000;
             if let Err(e) = store.transition_acked(&corr, now_ms).await {
                 eprintln!("toron: receipt transition to acked failed for corr {corr}: {e}");
             }
@@ -1988,8 +1986,15 @@ fn build_pending_rumors(
     args: &SendMessage,
     resolved: &[ResolvedRecipient],
     created_at: u64,
+    now_us: i64,
 ) -> (Vec<(ResolvedRecipient, UnsignedEvent, String)>, String) {
-    let mut visible = build_visible_rumor(&sender_keys.public_key(), args, resolved, created_at);
+    let mut visible = build_visible_rumor(
+        &sender_keys.public_key(),
+        args,
+        resolved,
+        created_at,
+        now_us,
+    );
     let visible_id = visible.id().to_hex();
     let mut pending: Vec<(ResolvedRecipient, UnsignedEvent, String)> = Vec::new();
     for r in resolved.iter().filter(|r| r.role != RecipientRole::Bcc) {
@@ -1998,7 +2003,14 @@ fn build_pending_rumors(
         pending.push((r.clone(), rumor, id_hex));
     }
     for r in resolved.iter().filter(|r| r.role == RecipientRole::Bcc) {
-        let mut variant = build_bcc_rumor(&sender_keys.public_key(), args, resolved, r, created_at);
+        let mut variant = build_bcc_rumor(
+            &sender_keys.public_key(),
+            args,
+            resolved,
+            r,
+            created_at,
+            now_us,
+        );
         let id_hex = variant.id().to_hex();
         pending.push((r.clone(), variant, id_hex));
     }
@@ -2010,6 +2022,7 @@ fn build_visible_rumor(
     args: &SendMessage,
     resolved: &[ResolvedRecipient],
     created_at: u64,
+    now_us: i64,
 ) -> UnsignedEvent {
     let mut tags: Vec<Tag> = Vec::new();
     for r in resolved.iter().filter(|r| r.role != RecipientRole::Bcc) {
@@ -2018,7 +2031,7 @@ fn build_visible_rumor(
                 .expect("static p tag shape (npub hex + role literal)"),
         );
     }
-    add_message_tags(&mut tags, args);
+    add_message_tags(&mut tags, args, now_us);
     gift_wrap::build_rumor(
         *author,
         Timestamp::from_secs(created_at),
@@ -2035,6 +2048,7 @@ fn build_bcc_rumor(
     resolved: &[ResolvedRecipient],
     bcc: &ResolvedRecipient,
     created_at: u64,
+    now_us: i64,
 ) -> UnsignedEvent {
     let mut tags: Vec<Tag> = Vec::new();
     for r in resolved.iter().filter(|r| r.role != RecipientRole::Bcc) {
@@ -2047,7 +2061,7 @@ fn build_bcc_rumor(
         Tag::parse(["p", &bcc.npub.to_hex(), "", "bcc"])
             .expect("static bcc p tag shape (npub hex)"),
     );
-    add_message_tags(&mut tags, args);
+    add_message_tags(&mut tags, args, now_us);
     gift_wrap::build_rumor(
         *author,
         Timestamp::from_secs(created_at),
@@ -2064,8 +2078,7 @@ fn build_bcc_rumor(
 /// over-long subject) is silently dropped rather than panicking — the message
 /// still sends, just without that tag. This matches AM-Rust's tolerant
 /// handling of optional metadata.
-fn add_message_tags(tags: &mut Vec<Tag>, args: &SendMessage) {
-    let now_us = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
+fn add_message_tags(tags: &mut Vec<Tag>, args: &SendMessage, now_us: i64) {
     if let Ok(t) = Tag::parse(["ts_ms", &now_us.to_string()]) {
         tags.push(t);
     }
@@ -2360,7 +2373,7 @@ mod tests {
             subject: "reply".into(),
             ..Default::default()
         };
-        add_message_tags(&mut tags, &args);
+        add_message_tags(&mut tags, &args, 1_700_000_000_000_000);
         let e = tags
             .iter()
             .find(|t| t.as_slice().first().map(String::as_str) == Some("e"))
@@ -2423,6 +2436,43 @@ mod tests {
             .with_agent_passphrase(PASSPHRASE)
             .with_index_pool(pool.clone());
         (mailbox, pool, db_path, data_dir)
+    }
+
+    #[tokio::test]
+    async fn send_stamps_the_injected_clock() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("clock").await;
+        let mailbox = mailbox.with_clock(Arc::new(crate::index::writer::FakeClock::new(NOW_US)));
+        let (_s, _) = register(&mailbox, "demo", "SenderCLK").await;
+        let (_r, _) = register(&mailbox, "demo", "ReaderCLK").await;
+
+        mailbox
+            .send_message(&SendMessage {
+                project_slug: "demo".into(),
+                sender_name: "SenderCLK".into(),
+                to: vec!["ReaderCLK".into()],
+                subject: "clock".into(),
+                body_md: "fake time".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("send");
+
+        let rows = mailbox
+            .fetch_inbox(&FetchInbox {
+                project_slug: "demo".into(),
+                agent_name: "ReaderCLK".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("inbox");
+        assert_eq!(rows.len(), 1, "one visible message");
+        assert_eq!(
+            rows[0].created_ts_us, NOW_US,
+            "stored timestamp comes from the injected clock"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     fn profile(name: &str) -> AgentProfile {
@@ -4426,7 +4476,7 @@ mod tests {
             overdue_row("fresh", "urgent", now, false, true),
             overdue_row("low", "low", old, false, true),
         ];
-        let kept = filter_inbox_messages(rows, &overdue_query()).expect("filter");
+        let kept = filter_inbox_messages(rows, &overdue_query(), now).expect("filter");
         let ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["keep"], "only the overdue row survives");
     }
@@ -4444,7 +4494,7 @@ mod tests {
             agent_name: "BlueLake".into(),
             ..Default::default()
         };
-        let kept = filter_inbox_messages(rows, &q).expect("filter");
+        let kept = filter_inbox_messages(rows, &q, now).expect("filter");
         assert_eq!(kept.len(), 2);
     }
 
@@ -5107,7 +5157,7 @@ mod tests {
             .check_ack_sla_expired_within(
                 "demo",
                 Some(30 * 60),
-                std::time::Instant::now() - std::time::Duration::from_secs(1),
+                tokio::time::Instant::now() - std::time::Duration::from_secs(1),
                 ACK_SLA_SCAN_MAX_EMIT,
             )
             .await
@@ -5148,7 +5198,7 @@ mod tests {
             .check_ack_sla_expired_within(
                 "demo",
                 Some(30 * 60),
-                std::time::Instant::now() + std::time::Duration::from_secs(60),
+                tokio::time::Instant::now() + std::time::Duration::from_secs(60),
                 1,
             )
             .await

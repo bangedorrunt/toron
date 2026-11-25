@@ -13,7 +13,7 @@
 //! - The index mirrors membership in `products` + `product_projects` for fast
 //!   fan-out (oc-b schema).
 
-use crate::nostr::{PublicKey, Tag, Timestamp};
+use crate::nostr::{PublicKey, Tag};
 use sqlx::Row;
 
 use crate::bus::filter::ToronFilter;
@@ -66,7 +66,7 @@ impl Mailbox {
                     toron_kind(PRODUCT_MANIFEST),
                     content,
                     tags,
-                    Timestamp::now(),
+                    self.now_timestamp(),
                 )?;
                 let ok = self.bus.publish(ev.clone()).await?;
                 if !ok.stored {
@@ -139,7 +139,7 @@ impl Mailbox {
             toron_kind(PRODUCT_MANIFEST),
             content,
             tags,
-            Timestamp::now(),
+            self.now_timestamp(),
         )?;
         self.bus.publish(ev.clone()).await?;
         self.link_product_row(product_key, &members).await?;
@@ -323,9 +323,7 @@ impl Mailbox {
         )
         .bind(product_key)
         .bind(name)
-        .bind(crate::index::writer::Clock::now_us(
-            &crate::index::writer::SystemClock,
-        ))
+        .bind(self.now_us())
         .execute(pool)
         .await?;
         Ok(())
@@ -342,9 +340,7 @@ impl Mailbox {
              RETURNING id",
         )
         .bind(product_key)
-        .bind(crate::index::writer::Clock::now_us(
-            &crate::index::writer::SystemClock,
-        ))
+        .bind(self.now_us())
         .fetch_one(pool)
         .await?;
         sqlx::query("DELETE FROM product_projects WHERE product_id = ?1")
