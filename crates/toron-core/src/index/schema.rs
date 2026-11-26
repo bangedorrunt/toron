@@ -76,6 +76,11 @@ pub static ADDITIVE_COLUMNS: &[AdditiveColumn] = &[
         column: "repo_root",
         ddl: "ALTER TABLE file_reservations ADD COLUMN repo_root TEXT",
     },
+    AdditiveColumn {
+        table: "event_subscriptions",
+        column: "args",
+        ddl: "ALTER TABLE event_subscriptions ADD COLUMN args TEXT NOT NULL DEFAULT '{}'",
+    },
 ];
 
 /// Every additive table, in apply order.

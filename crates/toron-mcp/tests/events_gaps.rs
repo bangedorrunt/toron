@@ -139,6 +139,7 @@ impl SubscriptionStore for ErrorStore {
             delivery: "poll".into(),
             name: "mail.addressed".into(),
             args_hash: "h".into(),
+            args: json!({"project": "f"}),
             cursor: 0,
             created_us: 0,
             expires_us: None,

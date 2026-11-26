@@ -14,12 +14,149 @@ use serde_json::json;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::catalogue::{Fact, classify};
+use super::catalogue::{EventName, Fact, classify};
 use super::kernel::{KernelMsg, SubscriptionModel, journal_then_run};
-use super::store::SubscriptionStore;
+use super::store::{Subscription, SubscriptionStore};
 use crate::bus::{Bus, SubscriptionEvent};
 
 static GAP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// One pure append command planned by [`plan_dispatch`] or [`plan_gap`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DispatchCmd {
+    pub subscription_id: String,
+    pub hint: serde_json::Value,
+    pub now_us: i64,
+}
+
+/// Pure pubkey-resolution step: apply an optional `(pin, projects)` lookup
+/// from the agent roster onto a [`Fact`]. Gift-wrap kind-1059 carries a hex `p`
+/// pubkey and no `t` project tag, so resolving it here lets [`classify`] and
+/// project filtering stay pure over pin/project names.
+#[must_use]
+pub fn resolve_fact_with(mut fact: Fact, resolved: Option<(String, Vec<String>)>) -> Fact {
+    if let Some((pin, projects)) = resolved {
+        fact.subject_pin = Some(pin);
+        if fact.project.as_deref().is_none_or(str::is_empty) {
+            if projects.len() == 1 {
+                fact.project = Some(projects[0].clone());
+            }
+            fact.candidate_projects = projects;
+        }
+    }
+    fact
+}
+
+fn fact_matches_project(fact: &Fact, sub_project: &str) -> bool {
+    if let Some(proj) = fact.project.as_deref().filter(|s| !s.is_empty()) {
+        return proj == sub_project;
+    }
+    fact.candidate_projects.iter().any(|p| p == sub_project)
+}
+
+/// Pure subscription match: own-pin `classify`, exact event name, optional
+/// `arguments.project`, and optional `arguments.importance` on `mail.addressed`.
+#[must_use]
+pub fn match_subscription(fact: &Fact, sub: &Subscription) -> Option<EventName> {
+    let subscriber = if sub.principal == "operator" {
+        fact.subject_pin.clone().unwrap_or_default()
+    } else {
+        sub.principal.clone()
+    };
+    let name = classify(fact, &subscriber)?;
+    if name.as_str() != sub.name {
+        return None;
+    }
+    if let Some(sub_project) = sub
+        .args
+        .get("project")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        && !fact_matches_project(fact, sub_project)
+    {
+        return None;
+    }
+    if name == EventName::MailAddressed
+        && let Some(wanted_imp) = sub
+            .args
+            .get("importance")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+    {
+        let actual_imp = fact.importance.as_deref().unwrap_or("normal");
+        if actual_imp != wanted_imp {
+            return None;
+        }
+    }
+    Some(name)
+}
+
+/// Pure dispatch plan: map one resolved [`Fact`] across active subscriptions
+/// into hint append commands. No I/O, clock or SQLite reads here.
+#[must_use]
+pub fn plan_dispatch(fact: &Fact, subs: &[Subscription], now_us: i64) -> Vec<DispatchCmd> {
+    let mut cmds = Vec::new();
+    for sub in subs {
+        if let Some(name) = match_subscription(fact, sub) {
+            let sub_project = sub
+                .args
+                .get("project")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty());
+            let project = fact
+                .project
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(sub_project)
+                .unwrap_or("");
+            let mut hint = json!({
+                "event_id": fact.id,
+                "name": name.as_str(),
+                "project": project,
+                "recipient_pin": fact.subject_pin,
+                "sender_pin": fact.subject_pin,
+                "correlation_id": null,
+                "timestamp": now_us,
+            });
+            // bd-cdite: forward the typed urgency so occurrence.rs can carry it
+            // into data.importance for the bridges. Absent = normal.
+            if let Some(importance) = &fact.importance {
+                hint["importance"] = json!(importance);
+            }
+            cmds.push(DispatchCmd {
+                subscription_id: sub.id.clone(),
+                hint,
+                now_us,
+            });
+        }
+    }
+    cmds
+}
+
+/// Pure gap plan: emit one gap hint per active subscription.
+#[must_use]
+pub fn plan_gap(subs: &[Subscription], event_id: &str, now_us: i64) -> Vec<DispatchCmd> {
+    subs.iter()
+        .map(|sub| {
+            let project = sub
+                .args
+                .get("project")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            DispatchCmd {
+                subscription_id: sub.id.clone(),
+                hint: json!({
+                    "event_id": event_id,
+                    "name": "gap",
+                    "project": project,
+                    "sender_pin": sub.principal,
+                    "timestamp": now_us,
+                }),
+                now_us,
+            }
+        })
+        .collect()
+}
 
 /// One gap hint per active subscription when facts were shed or a store error
 /// dropped a dispatch. Never silently lose facts (ADR-0039 D5, bd-sptj4).
@@ -28,15 +165,10 @@ pub async fn append_gap(store: &dyn SubscriptionStore, now_us: i64) {
         return;
     };
     let event_id = format!("gap:{}:{}", now_us, GAP_SEQ.fetch_add(1, Ordering::Relaxed));
-    for sub in subs {
-        let hint = json!({
-            "event_id": event_id,
-            "name": "gap",
-            "project": "",
-            "sender_pin": sub.principal,
-            "timestamp": now_us,
-        });
-        let _ = store.append(&sub.id, &hint, now_us).await;
+    for cmd in plan_gap(&subs, &event_id, now_us) {
+        let _ = store
+            .append(&cmd.subscription_id, &cmd.hint, cmd.now_us)
+            .await;
     }
 }
 
@@ -83,45 +215,43 @@ pub fn fact_from_event(event: &Event) -> Fact {
         toron_kind: tag("toron-kind"),
         subject_pin: tag("p"),
         project: tag("t"),
+        candidate_projects: Vec::new(),
         role_change: tag("role").is_some(),
         policy_change: tag("policy").is_some(),
         importance: tag("importance"),
     }
 }
 
+/// Resolve a Nostr pubkey in `fact.subject_pin` to `(pin, project)` via the
+/// store's agent roster. Non-pubkey strings pass through unchanged.
+pub async fn resolve_fact(fact: Fact, store: &dyn SubscriptionStore) -> Fact {
+    let resolved = match fact
+        .subject_pin
+        .as_deref()
+        .and_then(|raw| crate::nostr::PublicKey::parse(raw).ok())
+    {
+        Some(pk) => store.resolve_pubkey(&pk.to_hex()).await.ok().flatten(),
+        None => None,
+    };
+    resolve_fact_with(fact, resolved)
+}
+
 /// Classify one fact for every active subscription and append hint-only rows.
-/// Pure apart from the injected store; no bus, clock or env reads here.
+/// Thin host around [`resolve_fact`] + [`plan_dispatch`].
 pub async fn dispatch_fact(
     fact: &Fact,
     store: &dyn SubscriptionStore,
     now_us: i64,
 ) -> anyhow::Result<usize> {
+    let resolved = resolve_fact(fact.clone(), store).await;
+    let subs = store.list_active().await?;
+    let cmds = plan_dispatch(&resolved, &subs, now_us);
     let mut delivered = 0;
-    for sub in store.list_active().await? {
-        // The operator's subscription principal is "operator"; it sees every
-        // own-pin fact. Cross-scope is gated at subscribe time.
-        let subscriber = if sub.principal == "operator" {
-            fact.subject_pin.clone().unwrap_or_default()
-        } else {
-            sub.principal.clone()
-        };
-        if let Some(name) = classify(fact, &subscriber) {
-            let mut hint = json!({
-                "event_id": fact.id,
-                "name": name.as_str(),
-                "project": fact.project.clone().unwrap_or_default(),
-                "sender_pin": fact.subject_pin,
-                "correlation_id": null,
-                "timestamp": now_us,
-            });
-            // bd-cdite: forward the typed urgency so occurrence.rs can carry it
-            // into data.importance for the bridges. Absent = normal.
-            if let Some(importance) = &fact.importance {
-                hint["importance"] = json!(importance);
-            }
-            store.append(&sub.id, &hint, now_us).await?;
-            delivered += 1;
-        }
+    for cmd in cmds {
+        store
+            .append(&cmd.subscription_id, &cmd.hint, cmd.now_us)
+            .await?;
+        delivered += 1;
     }
     Ok(delivered)
 }
@@ -150,18 +280,14 @@ impl EventDispatcher {
     /// Hold one trusted subscription for the whole daemon. Its JoinHandle is
     /// aborted when the returned handle drops (serve shutdown).
     pub async fn start(self: Arc<Self>) -> anyhow::Result<DispatcherHandle> {
-        // Since = process start: a restart replays only facts from now on,
-        // never re-dispatching stored history as fresh hints.
-        let started = self.clock.now_timestamp();
-        let mut sub = self
-            .bus
-            .subscribe_trusted(Filter::new().since(started))
-            .await?;
+        // limit(0): replay no stored history on startup (and never use `since`,
+        // because NIP-17 gift wraps randomize `created_at` up to 2 days back).
+        let mut sub = self.bus.subscribe_trusted(Filter::new().limit(0)).await?;
+        append_gap(self.store.as_ref(), self.clock.now_us()).await;
         let mut sweep = tokio::time::interval(Duration::from_secs(60));
         sweep.tick().await;
         let task = tokio::spawn(async move {
             let mut seen_lag = 0u64;
-            let mut since = started;
             let mut backoff = Duration::from_millis(200);
             loop {
                 loop {
@@ -174,7 +300,6 @@ impl EventDispatcher {
                         item = sub.next() => match item {
                             Some(SubscriptionEvent::Event(event)) => {
                                 let now = self.clock.now_us();
-                                since = since.max(event.created_at);
                                 let fact = fact_from_event(&event);
                                 if let Err(e) = dispatch_fact(&fact, self.store.as_ref(), now).await {
                                     tracing::warn!("events dispatcher: {e}");
@@ -196,7 +321,7 @@ impl EventDispatcher {
                 append_gap(self.store.as_ref(), self.clock.now_us()).await;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(30));
-                match self.bus.subscribe_trusted(Filter::new().since(since)).await {
+                match self.bus.subscribe_trusted(Filter::new().limit(0)).await {
                     Ok(next) => {
                         sub = next;
                         seen_lag = sub.lag_count();
@@ -244,6 +369,7 @@ mod tests {
                 delivery: "poll".into(),
                 name: "mail.addressed".into(),
                 args_hash: "h".into(),
+                args: json!({}),
                 cursor: 0,
                 created_us: 0,
                 expires_us: None,
@@ -524,5 +650,114 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
         assert!(ok, "the later fact arrived after resubscribe");
+    }
+
+    #[test]
+    fn resolve_fact_with_sets_pin_and_missing_project_only() {
+        let wrap_fact = Fact {
+            id: "w1".into(),
+            kind: 1059,
+            subject_pin: Some("deadbeef".into()),
+            project: None,
+            ..Fact::default()
+        };
+        let resolved = resolve_fact_with(wrap_fact, Some(("PinA".into(), vec!["flywheel".into()])));
+        assert_eq!(resolved.subject_pin.as_deref(), Some("PinA"));
+        assert_eq!(resolved.project.as_deref(), Some("flywheel"));
+
+        let tagged_fact = Fact {
+            id: "w2".into(),
+            kind: 9,
+            subject_pin: Some("deadbeef".into()),
+            project: Some("toron".into()),
+            ..Fact::default()
+        };
+        let kept = resolve_fact_with(tagged_fact, Some(("PinA".into(), vec!["flywheel".into()])));
+        assert_eq!(kept.subject_pin.as_deref(), Some("PinA"));
+        assert_eq!(kept.project.as_deref(), Some("toron"));
+    }
+
+    #[test]
+    fn plan_dispatch_filters_by_event_name_project_and_importance() {
+        let sub = |id: &str, principal: &str, name: &str, args: serde_json::Value| Subscription {
+            id: id.into(),
+            principal: principal.into(),
+            delivery: "poll".into(),
+            name: name.into(),
+            args_hash: String::new(),
+            args,
+            cursor: 0,
+            created_us: 0,
+            expires_us: None,
+            state: "active".into(),
+        };
+        let subs = vec![
+            sub(
+                "s-mail-fly",
+                "PinA",
+                "mail.addressed",
+                json!({"project": "flywheel"}),
+            ),
+            sub(
+                "s-urgent-fly",
+                "PinA",
+                "mail.addressed",
+                json!({"project": "flywheel", "importance": "urgent"}),
+            ),
+            sub(
+                "s-res-fly",
+                "PinA",
+                "reservation.conflict",
+                json!({"project": "flywheel"}),
+            ),
+            sub(
+                "s-mail-tor",
+                "PinA",
+                "mail.addressed",
+                json!({"project": "toron"}),
+            ),
+            sub("s-op-all", "operator", "mail.addressed", json!({})),
+        ];
+
+        let normal_fly = Fact {
+            id: "m1".into(),
+            kind: 1059,
+            subject_pin: Some("PinA".into()),
+            project: Some("flywheel".into()),
+            ..Fact::default()
+        };
+        let ids: Vec<_> = plan_dispatch(&normal_fly, &subs, 42)
+            .into_iter()
+            .map(|c| c.subscription_id)
+            .collect();
+        assert_eq!(ids, vec!["s-mail-fly", "s-op-all"]);
+
+        let urgent_fly = Fact {
+            id: "m2".into(),
+            kind: 1059,
+            subject_pin: Some("PinA".into()),
+            project: Some("flywheel".into()),
+            importance: Some("urgent".into()),
+            ..Fact::default()
+        };
+        let ids: Vec<_> = plan_dispatch(&urgent_fly, &subs, 43)
+            .into_iter()
+            .map(|c| c.subscription_id)
+            .collect();
+        assert_eq!(ids, vec!["s-mail-fly", "s-urgent-fly", "s-op-all"]);
+
+        let conflict_fly = Fact {
+            id: "c1".into(),
+            kind: 9,
+            toron_kind: Some("request-release".into()),
+            subject_pin: Some("PinA".into()),
+            project: Some("flywheel".into()),
+            ..Fact::default()
+        };
+        let ids: Vec<_> = plan_dispatch(&conflict_fly, &subs, 44)
+            .into_iter()
+            .map(|c| c.subscription_id)
+            .collect();
+        assert_eq!(ids, vec!["s-res-fly"]);
     }
 }

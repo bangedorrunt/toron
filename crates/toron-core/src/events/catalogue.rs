@@ -68,13 +68,18 @@ pub struct CatalogueEvent {
 }
 
 /// The event's OWN arguments (SEP-3415), not the subscribe envelope: each
-/// catalogue fact is addressed by its project.
-fn input_schema() -> Value {
+/// catalogue fact is addressed by its project, and `mail.addressed` accepts an
+/// optional `importance` filter for urgent steer watches.
+fn input_schema(name: EventName) -> Value {
+    let mut properties = json!({
+        "project": {"type": "string"}
+    });
+    if name == EventName::MailAddressed {
+        properties["importance"] = json!({"type": "string"});
+    }
     json!({
         "type": "object",
-        "properties": {
-            "project": {"type": "string"}
-        },
+        "properties": properties,
         "required": ["project"]
     })
 }
@@ -89,7 +94,8 @@ fn hint_payload() -> Value {
         "properties": {
             "project": {"type": "string"},
             "senderPin": {"type": "string"},
-            "correlationId": {"type": "string"}
+            "correlationId": {"type": "string"},
+            "action": {"type": "string"}
         },
         "additionalProperties": true
     })
@@ -102,7 +108,7 @@ pub fn catalogue() -> Vec<CatalogueEvent> {
             name: name.as_str(),
             description: name.description(),
             delivery: DELIVERY,
-            input_schema: input_schema(),
+            input_schema: input_schema(name),
             payload_schema: hint_payload(),
         })
         .collect()
@@ -118,6 +124,9 @@ pub struct Fact {
     /// The pin this fact concerns: recipient, lease holder or bound pin.
     pub subject_pin: Option<String>,
     pub project: Option<String>,
+    /// Candidate projects resolved from a multi-project pubkey when an outer
+    /// envelope (kind-1059) carries no `t` tag (ADR-0037 W2).
+    pub candidate_projects: Vec<String>,
     pub role_change: bool,
     pub policy_change: bool,
     /// bd-cdite: the outer urgency tag on a mail wrap (`importance=urgent`).
@@ -257,5 +266,27 @@ mod tests {
             ..Fact::default()
         };
         assert_eq!(classify(&chatter, "PinA"), None);
+    }
+
+    #[test]
+    fn mail_addressed_advertises_optional_importance_filter() {
+        let rows = catalogue();
+        let mail = rows
+            .iter()
+            .find(|r| r.name == "mail.addressed")
+            .expect("mail.addressed row");
+        assert_eq!(
+            mail.input_schema["properties"]["importance"]["type"],
+            "string"
+        );
+        let required = mail.input_schema["required"].as_array().expect("required");
+        assert_eq!(required, &vec![json!("project")]);
+        for row in rows.iter().filter(|r| r.name != "mail.addressed") {
+            assert!(
+                row.input_schema["properties"].get("importance").is_none(),
+                "{} must not advertise importance",
+                row.name
+            );
+        }
     }
 }

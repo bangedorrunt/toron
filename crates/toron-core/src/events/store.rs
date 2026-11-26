@@ -79,6 +79,7 @@ pub struct Subscription {
     pub delivery: String,
     pub name: String,
     pub args_hash: String,
+    pub args: Value,
     pub cursor: u64,
     pub created_us: i64,
     pub expires_us: Option<i64>,
@@ -135,6 +136,18 @@ pub trait SubscriptionStore: Send + Sync {
     /// extends the expiry (AE2).
     async fn subscribe(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription>;
 
+    /// Upsert by `(principal, name, args)` for stock-client `poll`/`stream`
+    /// requests that omit `subscriptionId`, reusing any active non-webhook row.
+    async fn upsert_by_key(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
+        self.subscribe(spec).await
+    }
+
+    /// Resolve a Nostr pubkey (hex) to `(pin_name, project_slugs)` from the
+    /// agent roster. Fake stores return `None`.
+    async fn resolve_pubkey(&self, _pubkey: &str) -> anyhow::Result<Option<(String, Vec<String>)>> {
+        Ok(None)
+    }
+
     async fn get(&self, id: &str) -> anyhow::Result<Option<Subscription>>;
     async fn list_active(&self) -> anyhow::Result<Vec<Subscription>>;
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()>;
@@ -183,10 +196,55 @@ impl SqliteSubscriptionStore {
 
 fn effective_ttl(requested: Option<i64>, is_pin: bool) -> anyhow::Result<Option<i64>> {
     match (requested, is_pin) {
-        (None, true) => anyhow::bail!("a pin token cannot request a subscription without expiry"),
+        (None, true) => Ok(Some(MAX_PIN_TTL_US)),
         (None, false) => Ok(None),
         (Some(ttl), true) if ttl <= 0 || ttl > MAX_PIN_TTL_US => Ok(Some(MAX_PIN_TTL_US)),
         (Some(ttl), _) => Ok(Some(ttl)),
+    }
+}
+
+type SubRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    Option<i64>,
+    String,
+);
+
+fn parse_args(raw: &str) -> Value {
+    serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn row_to_sub(
+    (
+        id,
+        principal,
+        delivery,
+        name,
+        args_hash,
+        args_raw,
+        cursor,
+        created_us,
+        expires_us,
+        state,
+    ): SubRow,
+) -> Subscription {
+    Subscription {
+        id,
+        principal,
+        delivery,
+        name,
+        args_hash,
+        args: parse_args(&args_raw),
+        cursor: cursor as u64,
+        created_us,
+        expires_us,
+        state,
     }
 }
 
@@ -206,31 +264,36 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         let now_us = *now_us;
         let expires = ttl.map(|t| now_us.saturating_add(t));
         let hash = args_hash(args);
+        let args_json = canonical_json(args);
         let id = subscription_id(principal, delivery, name, &hash);
         if let Some(row) = self.get(&id).await? {
             let expires = ttl.map(|t| now_us.saturating_add(t));
             sqlx::query(
-                "UPDATE event_subscriptions SET expires_us = ?, state = 'active' WHERE id = ?",
+                "UPDATE event_subscriptions SET expires_us = ?, args = ?, state = 'active' WHERE id = ?",
             )
             .bind(expires)
+            .bind(&args_json)
             .bind(&id)
             .execute(&self.pool)
             .await?;
             return Ok(Subscription {
                 expires_us: expires,
+                args: args.clone(),
+                state: "active".into(),
                 ..row
             });
         }
         sqlx::query(
             "INSERT INTO event_subscriptions \
-             (id, principal, delivery, name, args_hash, cursor, created_us, expires_us, state) \
-             VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'active')",
+             (id, principal, delivery, name, args_hash, args, cursor, created_us, expires_us, state) \
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'active')",
         )
         .bind(&id)
         .bind(principal)
         .bind(delivery)
         .bind(name)
         .bind(&hash)
+        .bind(&args_json)
         .bind(now_us)
         .bind(expires)
         .execute(&self.pool)
@@ -241,6 +304,7 @@ impl SubscriptionStore for SqliteSubscriptionStore {
             delivery: delivery.clone(),
             name: name.clone(),
             args_hash: hash,
+            args: args.clone(),
             cursor: 0,
             created_us: now_us,
             expires_us: expires,
@@ -248,70 +312,81 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         })
     }
 
+    async fn upsert_by_key(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
+        let hash = args_hash(&spec.args);
+        let existing = sqlx::query_as::<_, SubRow>(
+            "SELECT id, principal, delivery, name, args_hash, args, cursor, created_us, expires_us, state \
+             FROM event_subscriptions \
+             WHERE principal = ?1 AND name = ?2 AND args_hash = ?3 AND delivery != 'webhook' \
+             ORDER BY (state = 'active') DESC, created_us ASC, id ASC LIMIT 1",
+        )
+        .bind(&spec.principal)
+        .bind(&spec.name)
+        .bind(&hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(row) = existing.map(row_to_sub) {
+            let ttl = effective_ttl(spec.ttl_us, spec.is_pin)?;
+            let expires = ttl.map(|t| spec.now_us.saturating_add(t));
+            let args_json = canonical_json(&spec.args);
+            sqlx::query(
+                "UPDATE event_subscriptions SET expires_us = ?, args = ?, state = 'active' WHERE id = ?",
+            )
+            .bind(expires)
+            .bind(&args_json)
+            .bind(&row.id)
+            .execute(&self.pool)
+            .await?;
+            return Ok(Subscription {
+                expires_us: expires,
+                args: spec.args.clone(),
+                state: "active".into(),
+                ..row
+            });
+        }
+        self.subscribe(spec).await
+    }
+
+    async fn resolve_pubkey(&self, pubkey: &str) -> anyhow::Result<Option<(String, Vec<String>)>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, project_slug FROM agents WHERE pubkey = ?1 \
+             ORDER BY COALESCE(last_active_ts_us, created_ts_us) DESC, id DESC",
+        )
+        .bind(pubkey)
+        .fetch_all(&self.pool)
+        .await?;
+        let Some((pin, _)) = rows.first().cloned() else {
+            return Ok(None);
+        };
+        let mut projects: Vec<String> = rows
+            .into_iter()
+            .filter(|(name, _)| *name == pin)
+            .map(|(_, slug)| slug)
+            .collect();
+        projects.sort();
+        projects.dedup();
+        Ok(Some((pin, projects)))
+    }
+
     async fn get(&self, id: &str) -> anyhow::Result<Option<Subscription>> {
-        let row = sqlx::query_as::<_, (
-            String, String, String, String, String, i64, i64, Option<i64>, String,
-        )>(
-            "SELECT id, principal, delivery, name, args_hash, cursor, created_us, expires_us, state \
+        let row = sqlx::query_as::<_, SubRow>(
+            "SELECT id, principal, delivery, name, args_hash, args, cursor, created_us, expires_us, state \
              FROM event_subscriptions WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(
-            |(id, principal, delivery, name, args_hash, cursor, created_us, expires_us, state)| {
-                Subscription {
-                    id,
-                    principal,
-                    delivery,
-                    name,
-                    args_hash,
-                    cursor: cursor as u64,
-                    created_us,
-                    expires_us,
-                    state,
-                }
-            },
-        ))
+        Ok(row.map(row_to_sub))
     }
 
     async fn list_active(&self) -> anyhow::Result<Vec<Subscription>> {
-        let rows = sqlx::query_as::<_, (
-            String, String, String, String, String, i64, i64, Option<i64>, String,
-        )>(
-            "SELECT id, principal, delivery, name, args_hash, cursor, created_us, expires_us, state \
+        let rows = sqlx::query_as::<_, SubRow>(
+            "SELECT id, principal, delivery, name, args_hash, args, cursor, created_us, expires_us, state \
              FROM event_subscriptions WHERE state = 'active' ORDER BY id",
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(
-                    id,
-                    principal,
-                    delivery,
-                    name,
-                    args_hash,
-                    cursor,
-                    created_us,
-                    expires_us,
-                    state,
-                )| {
-                    Subscription {
-                        id,
-                        principal,
-                        delivery,
-                        name,
-                        args_hash,
-                        cursor: cursor as u64,
-                        created_us,
-                        expires_us,
-                        state,
-                    }
-                },
-            )
-            .collect())
+        Ok(rows.into_iter().map(row_to_sub).collect())
     }
 
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()> {

@@ -166,6 +166,7 @@ mod tests {
                 delivery: spec.delivery.clone(),
                 name: spec.name.clone(),
                 args_hash: String::new(),
+                args: spec.args.clone(),
                 cursor: 0,
                 created_us: spec.now_us,
                 expires_us: None,

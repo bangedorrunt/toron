@@ -22,6 +22,7 @@ impl SubscriptionStore for FakeStore {
             delivery: spec.delivery.clone(),
             name: spec.name.clone(),
             args_hash: String::new(),
+            args: spec.args.clone(),
             cursor: 7,
             created_us: spec.now_us,
             expires_us: Some(spec.now_us + 3_600_000_000),
@@ -47,6 +48,7 @@ impl SubscriptionStore for FakeStore {
             delivery: "poll".into(),
             name: "mail.addressed".into(),
             args_hash: String::new(),
+            args: json!({}),
             cursor: 6,
             created_us: 1_700_000_000_000_000,
             expires_us: None,
@@ -201,7 +203,7 @@ fn fixture_webhook_header_and_occurrence_shape() {
     let occ = toron_core::events::occurrence::occurrence(&hint, 3, 0);
     assert_eq!(occ["eventId"], "evt_789");
     assert_eq!(occ["name"], "mail.addressed");
-    assert_eq!(occ["data"], json!({}));
+    assert_eq!(occ["data"], json!({"action": "toron next"}));
     let hdr = toron_core::events::webhook::Secret::from_client_whsec(
         "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
     );

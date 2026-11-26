@@ -161,10 +161,22 @@ pub async fn route_events(
                 Ok(n) => n,
                 Err(e) => return Some(Err(e)),
             };
-            let args = params
+            let mut args = params
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if args.is_null() {
+                args = json!({});
+            }
+            if let Principal::Pin { project, .. } = principal
+                && args
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                && let Some(obj) = args.as_object_mut()
+            {
+                obj.insert("project".to_string(), json!(project));
+            }
             let ttl_us = args.get("ttl_us").and_then(Value::as_i64).or_else(|| {
                 args.get("ttlMs")
                     .and_then(Value::as_i64)
@@ -539,5 +551,72 @@ mod tests {
         // or unknown token is refused in-band, and a valid one is accepted.
         assert!(authorize(None).is_err());
         assert!(authorize(Some("Bearer unknown")).is_err());
+    }
+
+    #[tokio::test]
+    async fn pin_subscribe_defaults_missing_project_to_token_project() {
+        use std::sync::Mutex;
+        use toron_core::events::store::{Page, SubscribeSpec, Subscription, SubscriptionStore};
+
+        #[derive(Default)]
+        struct CaptureStore(Mutex<Vec<SubscribeSpec>>);
+        #[async_trait::async_trait]
+        impl SubscriptionStore for CaptureStore {
+            async fn subscribe(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
+                self.0.lock().unwrap().push(spec.clone());
+                Ok(Subscription {
+                    id: "sub-1".into(),
+                    principal: spec.principal.clone(),
+                    delivery: spec.delivery.clone(),
+                    name: spec.name.clone(),
+                    args_hash: String::new(),
+                    args: spec.args.clone(),
+                    cursor: 0,
+                    created_us: spec.now_us,
+                    expires_us: spec.ttl_us.map(|t| spec.now_us + t),
+                    state: "active".into(),
+                })
+            }
+            async fn get(&self, _id: &str) -> anyhow::Result<Option<Subscription>> {
+                Ok(None)
+            }
+            async fn list_active(&self) -> anyhow::Result<Vec<Subscription>> {
+                Ok(vec![])
+            }
+            async fn append(&self, _id: &str, _p: &Value, _now: i64) -> anyhow::Result<()> {
+                Ok(())
+            }
+            async fn poll(&self, _id: &str, _after: u64, _limit: u32) -> anyhow::Result<Page> {
+                unreachable!()
+            }
+            async fn unsubscribe(&self, _id: &str, _principal: &str) -> anyhow::Result<bool> {
+                Ok(true)
+            }
+            async fn terminate(&self, _id: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+            async fn prune_deliveries(&self, _now_us: i64) -> anyhow::Result<()> {
+                Ok(())
+            }
+            async fn sweep(&self, _now_us: i64) -> anyhow::Result<usize> {
+                Ok(0)
+            }
+        }
+
+        let store = CaptureStore::default();
+        let pin = Principal::Pin {
+            pin: "VioletPike".into(),
+            project: "flywheel".into(),
+        };
+        let params = json!({
+            "name": "mail.addressed",
+            "arguments": {"ttl_us": 60_000_000},
+        });
+        route_events("events/subscribe", Some(&params), &pin, Some(&store), 1000)
+            .await
+            .expect("routed")
+            .expect("subscribed");
+        let captured = store.0.lock().unwrap();
+        assert_eq!(captured[0].args["project"], "flywheel");
     }
 }

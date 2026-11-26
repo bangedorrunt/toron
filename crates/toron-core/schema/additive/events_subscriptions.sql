@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS event_subscriptions (
   delivery TEXT NOT NULL,
   name TEXT NOT NULL,
   args_hash TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '{}',
   cursor INTEGER NOT NULL DEFAULT 0,
   created_us INTEGER NOT NULL,
   expires_us INTEGER,

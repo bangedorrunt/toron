@@ -43,10 +43,18 @@ pub fn occurrence(payload: &str, seq: u64, now_us: i64) -> Value {
     }
     // bd-gu288: mail importance is a typed field, never parsed from body text.
     // Forward it only when the producer supplied it on a mail occurrence.
-    if name == "mail.addressed"
-        && let Some(v) = string(hint.get("importance"))
-    {
-        data["importance"] = json!(v);
+    if name == "mail.addressed" {
+        if let Some(v) = string(hint.get("importance")) {
+            data["importance"] = json!(v);
+        }
+        let pin = string(hint.get("recipient_pin")).or_else(|| string(hint.get("sender_pin")));
+        let action = match (string(hint.get("project")), pin) {
+            (Some(project), Some(pin)) => format!("toron next --project {project} --as {pin}"),
+            (Some(project), None) => format!("toron next --project {project}"),
+            (None, Some(pin)) => format!("toron next --as {pin}"),
+            (None, None) => "toron next".to_string(),
+        };
+        data["action"] = json!(action);
     }
     json!({
         "eventId": event_id,
@@ -89,19 +97,41 @@ mod tests {
             "sender_pin": "BoldCliff", "timestamp": 0,
         })
         .to_string();
-        assert_eq!(occurrence(&urgent, 1, 0)["data"]["importance"], "urgent");
+        let urgent_occ = occurrence(&urgent, 1, 0);
+        assert_eq!(urgent_occ["data"]["importance"], "urgent");
+        assert_eq!(urgent_occ["data"]["action"], "toron next --as BoldCliff");
 
         let normal = json!({
             "event_id": "evt-n", "name": "mail.addressed", "timestamp": 0,
         })
         .to_string();
-        assert_eq!(occurrence(&normal, 2, 0)["data"], json!({}));
+        assert_eq!(
+            occurrence(&normal, 2, 0)["data"],
+            json!({"action": "toron next"})
+        );
+
+        let full = json!({
+            "event_id": "evt-f", "name": "mail.addressed",
+            "project": "flywheel", "recipient_pin": "VioletPike", "timestamp": 0,
+        })
+        .to_string();
+        assert_eq!(
+            occurrence(&full, 4, 0)["data"]["action"],
+            "toron next --project flywheel --as VioletPike"
+        );
 
         let other = json!({
             "event_id": "evt-o", "name": "gap", "importance": "urgent", "timestamp": 0,
         })
         .to_string();
         assert_eq!(occurrence(&other, 3, 0)["data"], json!({}));
+
+        let conflict = json!({
+            "event_id": "evt-c", "name": "reservation.conflict",
+            "project": "flywheel", "sender_pin": "BoldCliff", "timestamp": 0,
+        })
+        .to_string();
+        assert!(occurrence(&conflict, 5, 0)["data"].get("action").is_none());
     }
 
     #[test]
