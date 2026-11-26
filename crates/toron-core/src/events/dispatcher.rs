@@ -114,10 +114,12 @@ pub fn plan_dispatch(fact: &Fact, subs: &[Subscription], now_us: i64) -> Vec<Dis
                 "name": name.as_str(),
                 "project": project,
                 "recipient_pin": fact.subject_pin,
-                "sender_pin": fact.subject_pin,
                 "correlation_id": null,
                 "timestamp": now_us,
             });
+            if name != EventName::MailAddressed {
+                hint["sender_pin"] = json!(fact.subject_pin);
+            }
             // bd-cdite: forward the typed urgency so occurrence.rs can carry it
             // into data.importance for the bridges. Absent = normal.
             if let Some(importance) = &fact.importance {
@@ -224,16 +226,16 @@ pub fn fact_from_event(event: &Event) -> Fact {
 
 /// Resolve a Nostr pubkey in `fact.subject_pin` to `(pin, project)` via the
 /// store's agent roster. Non-pubkey strings pass through unchanged.
-pub async fn resolve_fact(fact: Fact, store: &dyn SubscriptionStore) -> Fact {
+pub async fn resolve_fact(fact: Fact, store: &dyn SubscriptionStore) -> anyhow::Result<Fact> {
     let resolved = match fact
         .subject_pin
         .as_deref()
         .and_then(|raw| crate::nostr::PublicKey::parse(raw).ok())
     {
-        Some(pk) => store.resolve_pubkey(&pk.to_hex()).await.ok().flatten(),
+        Some(pk) => store.resolve_pubkey(&pk.to_hex()).await?,
         None => None,
     };
-    resolve_fact_with(fact, resolved)
+    Ok(resolve_fact_with(fact, resolved))
 }
 
 /// Classify one fact for every active subscription and append hint-only rows.
@@ -243,7 +245,7 @@ pub async fn dispatch_fact(
     store: &dyn SubscriptionStore,
     now_us: i64,
 ) -> anyhow::Result<usize> {
-    let resolved = resolve_fact(fact.clone(), store).await;
+    let resolved = resolve_fact(fact.clone(), store).await?;
     let subs = store.list_active().await?;
     let cmds = plan_dispatch(&resolved, &subs, now_us);
     let mut delivered = 0;
@@ -759,5 +761,176 @@ mod tests {
             .map(|c| c.subscription_id)
             .collect();
         assert_eq!(ids, vec!["s-res-fly"]);
+    }
+
+    #[test]
+    fn plan_dispatch_omits_sender_pin_on_mail_addressed_and_keeps_recipient_pin() {
+        let sub = Subscription {
+            id: "s-mail".into(),
+            principal: "PinA".into(),
+            delivery: "poll".into(),
+            name: "mail.addressed".into(),
+            args_hash: String::new(),
+            args: json!({"project": "flywheel"}),
+            cursor: 0,
+            created_us: 0,
+            expires_us: None,
+            state: "active".into(),
+        };
+        let fact = Fact {
+            id: "m-sealed".into(),
+            kind: 1059,
+            subject_pin: Some("PinA".into()),
+            project: Some("flywheel".into()),
+            ..Fact::default()
+        };
+        let cmds = plan_dispatch(&fact, &[sub], 99);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].hint["recipient_pin"], "PinA");
+        assert!(
+            cmds[0].hint.get("sender_pin").is_none(),
+            "sealed mail hint must not invent a wrong sender_pin from recipient"
+        );
+    }
+
+    struct FailingPubkeyStore {
+        payloads: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl SubscriptionStore for FailingPubkeyStore {
+        async fn subscribe(&self, _spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
+            unreachable!()
+        }
+        async fn get(&self, _id: &str) -> anyhow::Result<Option<Subscription>> {
+            Ok(None)
+        }
+        async fn list_active(&self) -> anyhow::Result<Vec<Subscription>> {
+            Ok(vec![Subscription {
+                id: "s-err".into(),
+                principal: "AmberProbe".into(),
+                delivery: "poll".into(),
+                name: "mail.addressed".into(),
+                args_hash: "h".into(),
+                args: json!({}),
+                cursor: 0,
+                created_us: 0,
+                expires_us: None,
+                state: "active".into(),
+            }])
+        }
+        async fn append(&self, _id: &str, payload: &Value, _now_us: i64) -> anyhow::Result<()> {
+            self.payloads.lock().unwrap().push(payload.to_string());
+            Ok(())
+        }
+        async fn poll(&self, _id: &str, _after: u64, _limit: u32) -> anyhow::Result<Page> {
+            Ok(Page {
+                events: vec![],
+                cursor: 0,
+                has_more: false,
+                truncated: false,
+            })
+        }
+        async fn unsubscribe(&self, _id: &str, _principal: &str) -> anyhow::Result<bool> {
+            Ok(true)
+        }
+        async fn terminate(&self, _id: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn prune_deliveries(&self, _now_us: i64) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn sweep(&self, _now_us: i64) -> anyhow::Result<usize> {
+            Ok(0)
+        }
+        async fn resolve_pubkey(
+            &self,
+            _pubkey: &str,
+        ) -> anyhow::Result<Option<(String, Vec<String>)>> {
+            anyhow::bail!("simulated pubkey store failure")
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_pubkey_error_appends_gap_instead_of_dropping_mail() {
+        let bus = Arc::new(ClosingBus {
+            calls: AtomicU64::new(0),
+            txs: Mutex::new(Vec::new()),
+        });
+        let store = Arc::new(FailingPubkeyStore {
+            payloads: Mutex::new(Vec::new()),
+        });
+        let dispatcher = Arc::new(EventDispatcher::new(bus.clone(), store.clone()));
+        let _handle = dispatcher.start().await.expect("start");
+        for _ in 0..40 {
+            if bus.calls.load(Ordering::Relaxed) >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let sender = crate::nostr::Keys::generate();
+        let tx = bus.txs.lock().unwrap()[1].clone();
+        // Synchronize on one delivered non-pubkey mail before measuring the
+        // gap delta so startup/resubscribe gaps are already settled.
+        let canary = crate::nostr::event::build_event(
+            &sender,
+            crate::nostr::kinds::toron_kind(crate::nostr::kinds::CHANNEL_MESSAGE),
+            "canary",
+            vec![crate::nostr::Tag::parse(["p", "AmberProbe"]).unwrap()],
+            crate::nostr::Timestamp::now(),
+        )
+        .unwrap();
+        tx.send(SubscriptionEvent::Event(canary)).await.unwrap();
+        for _ in 0..40 {
+            if store
+                .payloads
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("mail.addressed"))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let gap_count = || {
+            store
+                .payloads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.contains("\"name\":\"gap\""))
+                .count()
+        };
+        let gaps_before = gap_count();
+        let recipient = crate::nostr::Keys::generate();
+        let rumor = crate::nostr::gift_wrap::build_rumor(
+            sender.public_key(),
+            crate::nostr::Timestamp::now(),
+            crate::nostr::Kind::PrivateDirectMessage,
+            vec![],
+            "sealed",
+        );
+        let wrap = crate::nostr::gift_wrap::gift_wrap_with_urgency(
+            &sender,
+            &recipient.public_key(),
+            rumor,
+            false,
+        )
+        .unwrap();
+        tx.send(SubscriptionEvent::Event(wrap)).await.unwrap();
+        let mut gaps_after = gaps_before;
+        for _ in 0..40 {
+            let count = gap_count();
+            if count > gaps_before {
+                gaps_after = count;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(
+            gaps_after > gaps_before,
+            "resolve_pubkey store failure must append a gap rather than dropping the mail silently (before={gaps_before}, after={gaps_after})"
+        );
     }
 }

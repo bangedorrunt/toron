@@ -11,6 +11,8 @@ TEST_FILTER=(
     mail_importance_is_carried_when_present_only
     a_pin_cannot_request_no_expiry_and_48h_is_capped
     subscription_args_persist_and_upsert_by_key_reuses_row
+    plan_dispatch_omits_sender_pin_on_mail_addressed_and_keeps_recipient_pin
+    resolve_pubkey_error_appends_gap_instead_of_dropping_mail
 )
 
 DISP=crates/toron-core/src/events/dispatcher.rs
@@ -70,3 +72,15 @@ mutation "M9  upsert_by_key stops reusing non-webhook subscription across delive
     expect=subscription_args_persist_and_upsert_by_key_reuses_row \
     find='        if let Some(row) = existing.map(row_to_sub) {' \
     replace='        if let Some(row) = Option::<Subscription>::None {'
+
+mutation "M10  plan_dispatch emits wrong sender_pin on mail.addressed" \
+    file=$DISP \
+    expect=plan_dispatch_omits_sender_pin_on_mail_addressed_and_keeps_recipient_pin \
+    find='            if name != EventName::MailAddressed {' \
+    replace='            if true {'
+
+mutation "M11  resolve_fact swallows resolve_pubkey store error instead of appending a gap" \
+    file=$DISP \
+    expect=resolve_pubkey_error_appends_gap_instead_of_dropping_mail \
+    find='        Some(pk) => store.resolve_pubkey(&pk.to_hex()).await?,' \
+    replace='        Some(pk) => store.resolve_pubkey(&pk.to_hex()).await.ok().flatten(),'

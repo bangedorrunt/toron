@@ -314,7 +314,8 @@ async fn gift_wrap_kind_1059_resolves_pin_and_project_and_filters_subscriptions(
     );
     let first: serde_json::Value = serde_json::from_str(&page_all.events[0].payload).unwrap();
     assert_eq!(first["project"], "flywheel");
-    assert_eq!(first["sender_pin"], "AmberProbe");
+    assert_eq!(first["recipient_pin"], "AmberProbe");
+    assert!(first.get("sender_pin").is_none());
 
     let page_urgent = store.poll(&sub_urgent.id, 0, 10).await.unwrap();
     assert_eq!(
