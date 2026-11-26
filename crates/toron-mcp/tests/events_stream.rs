@@ -201,3 +201,94 @@ async fn other_methods_fall_through_to_rmcp() {
         "a non-stream method must not be hijacked: {out}"
     );
 }
+
+#[tokio::test]
+async fn pin_b_cannot_stream_pin_a_subscription_by_id() {
+    let dir = std::env::temp_dir().join(format!("toron-sse-owner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("events.sqlite");
+    let pool = toron_core::index::schema::connect(db.to_str().unwrap())
+        .await
+        .unwrap();
+    toron_core::index::schema::migrate(&pool).await.unwrap();
+    let store = Arc::new(SqliteSubscriptionStore::new(pool));
+    let tokens: Arc<dyn TokenStore> = Arc::new(FileTokenStore::at(dir.join("tokens.json")));
+    let token_a = mint(
+        Principal::Pin {
+            pin: "PinA".into(),
+            project: "flywheel".into(),
+        },
+        Scope::for_pin("PinA", "flywheel"),
+        1000,
+        tokens.as_ref(),
+    )
+    .unwrap();
+    let token_b = mint(
+        Principal::Pin {
+            pin: "PinB".into(),
+            project: "flywheel".into(),
+        },
+        Scope::for_pin("PinB", "flywheel"),
+        1000,
+        tokens.as_ref(),
+    )
+    .unwrap();
+    let sub_a = store
+        .subscribe(&SubscribeSpec {
+            principal: "PinA".into(),
+            is_pin: true,
+            delivery: "poll".into(),
+            name: "mail.addressed".into(),
+            args: json!({"project": "flywheel"}),
+            ttl_us: Some(60_000_000),
+            now_us: 1000,
+        })
+        .await
+        .unwrap();
+    store
+        .append(
+            &sub_a.id,
+            &json!({"event_id": "pin-a-secret", "name": "mail.addressed", "project": "flywheel"}),
+            1001,
+        )
+        .await
+        .unwrap();
+
+    let app = axum::Router::new()
+        .route(
+            "/mcp",
+            axum::routing::any(|| async { "fallthrough".into_response() }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            toron_mcp::events_stream::StreamDeps {
+                store: store.clone(),
+                tokens,
+            },
+            toron_mcp::events_stream::stream_intercept,
+        ));
+    let body = json!({
+        "jsonrpc": "2.0", "id": 11, "method": "events/stream",
+        "params": {"subscriptionId": sub_a.id}
+    });
+
+    let out_b = post_stream(app.clone(), &body, Some(&token_b)).await;
+    assert!(
+        out_b.starts_with("HTTP/1.1 403 ") || out_b.starts_with("HTTP/1.1 404 "),
+        "pin B must be rejected with 403/404: {out_b}"
+    );
+    assert!(
+        !out_b.contains("pin-a-secret"),
+        "pin B must never receive pin A events: {out_b}"
+    );
+
+    let out_a = post_stream(app, &body, Some(&token_a)).await;
+    assert!(
+        out_a.contains("text/event-stream"),
+        "pin A succeeds: {out_a}"
+    );
+    assert!(
+        out_a.contains("pin-a-secret"),
+        "pin A receives event: {out_a}"
+    );
+}

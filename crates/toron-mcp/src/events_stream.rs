@@ -247,19 +247,22 @@ pub async fn stream_intercept(
         .headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    if crate::events::authorize_with_store(
+    let Ok(principal) = crate::events::authorize_with_store(
         authorization,
         StreamHost::now_ms() as i64 * 1000,
         state.tokens.as_ref(),
-    )
-    .is_err()
-    {
+    ) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
     let params = &request_value["params"];
     let subscription_id = params["subscriptionId"].as_str().unwrap_or("").to_string();
     if subscription_id.is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let Ok(Some(sub)) = state.store.get(&subscription_id).await
+        && !crate::events::principal_owns(&principal, &sub.principal)
+    {
+        return StatusCode::FORBIDDEN.into_response();
     }
     let last_event_id = parts
         .headers

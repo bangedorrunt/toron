@@ -198,3 +198,102 @@ async fn tools_stay_token_less_r13() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn pin_b_cannot_poll_pin_a_subscription_by_id() {
+    use toron_core::events::store::{SqliteSubscriptionStore, SubscribeSpec, SubscriptionStore};
+    use toron_mcp::events::route_events;
+
+    let path = std::env::temp_dir().join(format!(
+        "toron-events-owner-{}-{}.sqlite",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&path);
+    let pool = toron_core::index::schema::connect(path.to_str().unwrap())
+        .await
+        .unwrap();
+    toron_core::index::schema::migrate(&pool).await.unwrap();
+    let store = SqliteSubscriptionStore::new(pool);
+
+    let pin_a = Principal::Pin {
+        pin: "PinA".into(),
+        project: "flywheel".into(),
+    };
+    let pin_b = Principal::Pin {
+        pin: "PinB".into(),
+        project: "flywheel".into(),
+    };
+    let sub = store
+        .subscribe(&SubscribeSpec {
+            principal: "PinA".into(),
+            is_pin: true,
+            delivery: "poll".into(),
+            name: "mail.addressed".into(),
+            args: serde_json::json!({"project": "flywheel"}),
+            ttl_us: Some(60_000_000),
+            now_us: 1000,
+        })
+        .await
+        .unwrap();
+    store
+        .append(
+            &sub.id,
+            &serde_json::json!({"event_id": "secret-e1", "name": "mail.addressed", "project": "flywheel"}),
+            1001,
+        )
+        .await
+        .unwrap();
+
+    // Pin B cannot poll Pin A's subscription by guessing its id.
+    let err = route_events(
+        "events/poll",
+        Some(&serde_json::json!({"subscriptionId": sub.id, "cursor": "0"})),
+        &pin_b,
+        Some(&store),
+        1002,
+    )
+    .await
+    .expect("routed")
+    .expect_err("pin B must not read pin A's subscription");
+    assert_eq!(err.code, toron_mcp::events::NOT_FOUND);
+
+    // Pin A and Operator can read it.
+    let ok_a = route_events(
+        "events/poll",
+        Some(&serde_json::json!({"subscriptionId": sub.id, "cursor": "0"})),
+        &pin_a,
+        Some(&store),
+        1002,
+    )
+    .await
+    .expect("routed")
+    .expect("pin A owns subscription");
+    assert_eq!(ok_a.0["events"].as_array().unwrap().len(), 1);
+
+    let ok_op = route_events(
+        "events/poll",
+        Some(&serde_json::json!({"subscriptionId": sub.id, "cursor": "0"})),
+        &Principal::Operator,
+        Some(&store),
+        1002,
+    )
+    .await
+    .expect("routed")
+    .expect("operator has cross-scope read");
+    assert_eq!(ok_op.0["events"].as_array().unwrap().len(), 1);
+
+    // Terminated subscription owned by Pin A must still return NOT_FOUND to Pin B.
+    store.terminate(&sub.id).await.unwrap();
+    let err_term = route_events(
+        "events/poll",
+        Some(&serde_json::json!({"subscriptionId": sub.id, "cursor": "0"})),
+        &pin_b,
+        Some(&store),
+        1003,
+    )
+    .await
+    .expect("routed")
+    .expect_err("pin B must not probe terminated state of pin A's subscription");
+    assert_eq!(err_term.code, toron_mcp::events::NOT_FOUND);
+}

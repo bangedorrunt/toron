@@ -44,6 +44,12 @@ pub fn client_declares(params: Option<&Value>, extension: &str) -> bool {
 
 pub mod webhook_delivery;
 
+/// Ownership check for subscription reads (ADR-0039 D6): Operator may inspect
+/// any subscription; a Pin principal may read only its own subscriptions.
+pub fn principal_owns(principal: &Principal, owner: &str) -> bool {
+    matches!(principal, Principal::Operator) || principal.name() == owner
+}
+
 /// Map a request to the D6 verb it asks for. Scope comes from the SEP-3415
 /// `arguments` object, not ad-hoc flags: a pin naming another pin or project
 /// in its arguments asks for cross-scope, which is operator-only.
@@ -327,6 +333,11 @@ pub async fn route_events(
         "events/poll" => {
             let id = id_param("subscriptionId");
             match store.get(id).await {
+                Ok(Some(sub)) if !principal_owns(principal, &sub.principal) => Err(ErrorData::new(
+                    NOT_FOUND,
+                    "unknown subscription",
+                    Some(json!({"kind": "subscription"})),
+                )),
                 Ok(Some(sub)) if sub.state == "terminated" => Ok(CustomResult(json!({
                     "events": [], "cursor": sub.cursor, "nextPollMs": 0,
                     "hasMore": false, "truncated": false, "terminated": true,
