@@ -96,3 +96,4 @@ informed: flywheel x toron x beads x chiebukuro maintainers
   consuming. The bd-f888z `session.prompt` route remains the doorbell fallback,
   deduped by bus event id. No operator-global opencode config is edited.
 - 2026-11-22: status corrected (bd-g5cp6) against code and bead state: mint and bridge code is committed, the live end-to-end turn is not (bd-znczi). Decision text in §Decision was not edited; only Status lines, one Consequences line and this dated note changed.
+- 2026-11-27: bd-delete-events-bridges-3rlxl retires the legacy Claude wake hook and the pi first-party bridge; all four harness rows now use pinned in-seat plugins.
