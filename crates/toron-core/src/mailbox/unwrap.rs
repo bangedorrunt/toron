@@ -129,7 +129,7 @@ impl UnwrappedMail {
     /// rumor `created_at*1e6`, overridden by an optional `["ts_ms", µs]` tag
     /// when the sender provides microsecond precision.
     pub fn ts_us(&self) -> i64 {
-        ts_ms_tag(&self.rumor).unwrap_or(self.created_at.as_secs() as i64 * 1_000_000)
+        rumor_ts_us(&self.rumor)
     }
 }
 
@@ -174,6 +174,12 @@ pub fn is_overseer_bypass(mail: &UnwrappedMail, operator: Option<&PublicKey>) ->
 }
 
 /// Read the optional `["ts_ms", <µs>]` tag (µs precision, G7).
+/// The exact i64-µs timestamp the inbox projection reports for a rumor.
+/// Send answers must carry this same value so a deferred cursor can match it.
+pub(crate) fn rumor_ts_us(rumor: &UnsignedEvent) -> i64 {
+    ts_ms_tag(rumor).unwrap_or(rumor.created_at.as_secs() as i64 * 1_000_000)
+}
+
 fn ts_ms_tag(rumor: &UnsignedEvent) -> Option<i64> {
     rumor.tags.iter().find_map(|t| {
         let parts = t.as_slice();

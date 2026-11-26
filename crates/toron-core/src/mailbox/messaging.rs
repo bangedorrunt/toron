@@ -44,7 +44,7 @@ use crate::bus::scoping::is_metadata_hiding_kind;
 use crate::mailbox::identity::ListAgentsOptions;
 use crate::mailbox::unwrap::{
     DualProjectionSink, OVERSEER_TAG, ProjectGitProjectionSink, ProjectionSink,
-    SqliteProjectionSink, UnwrappedMail, order_by_rumor_time, tag_value,
+    SqliteProjectionSink, UnwrappedMail, order_by_rumor_time, rumor_ts_us, tag_value,
 };
 use crate::nostr::gift_wrap::{self, UnwrappedGift};
 use crate::nostr::identity as nident;
@@ -118,6 +118,9 @@ pub struct Delivery {
 pub struct DeliveryPayload {
     pub recipient: String,
     pub event_id: String,
+    /// The rumor's i64-µs timestamp, identical to `InboxMessage.created_ts_us`
+    /// for this event id (bd-deferred-send-stamp).
+    pub created_ts_us: i64,
 }
 
 /// Result of `send_message`.
@@ -476,6 +479,7 @@ impl Mailbox {
                         _ => {
                             let stored: Vec<(String, String)> =
                                 serde_json::from_str(&deliveries_json).unwrap_or_default();
+                            let stamp_us = rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
                             let deliveries = stored
                                 .into_iter()
                                 .map(|(recipient, event_id)| Delivery {
@@ -483,6 +487,7 @@ impl Mailbox {
                                     payload: DeliveryPayload {
                                         recipient,
                                         event_id,
+                                        created_ts_us: stamp_us,
                                     },
                                 })
                                 .collect::<Vec<_>>();
@@ -518,6 +523,7 @@ impl Mailbox {
 
         let outer_urgent = args.importance.as_deref() == Some("urgent");
         for (r, rumor, rumor_id) in pending {
+            let created_ts_us = rumor_ts_us(&rumor);
             let wrap =
                 gift_wrap::gift_wrap_with_urgency(&sender_keys, &r.npub, rumor, outer_urgent)
                     .map_err(|e| {
@@ -530,6 +536,7 @@ impl Mailbox {
                         payload: DeliveryPayload {
                             recipient: r.name.clone(),
                             event_id: rumor_id,
+                            created_ts_us,
                         },
                     });
                 }
@@ -3463,6 +3470,42 @@ mod tests {
         assert_eq!(rumor_b.content, "please review");
         assert_eq!(rumor_a.kind, crate::nostr::Kind::PrivateDirectMessage);
 
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-deferred-send-stamp: the send answer's created_ts_us is exactly the
+    /// value the inbox answer reports for that rumor id.
+    #[tokio::test]
+    async fn send_answer_stamp_matches_the_inbox_row_for_the_same_id() {
+        let (mailbox, db_path, data_dir) = test_mailbox("send-stamp").await;
+        register(&mailbox, "demo", "GreenCastle").await;
+        register(&mailbox, "demo", "BlueLake").await;
+        let result = mailbox
+            .send_message(&SendMessage {
+                project_slug: "demo".into(),
+                sender_name: "GreenCastle".into(),
+                to: vec!["BlueLake".into()],
+                subject: "stamp".into(),
+                body_md: "matching timestamps".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("send");
+        let delivery = &result.deliveries[0].payload;
+        let rows = mailbox
+            .fetch_inbox(&FetchInbox {
+                project_slug: "demo".into(),
+                agent_name: "BlueLake".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("inbox");
+        let row = rows
+            .iter()
+            .find(|m| m.id == delivery.event_id)
+            .expect("inbox row for the delivered id");
+        assert_eq!(row.created_ts_us, delivery.created_ts_us);
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

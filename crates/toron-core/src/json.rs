@@ -126,7 +126,11 @@ impl ToJson for ContactLink {
 
 impl ToJson for DeliveryPayload {
     fn to_json(&self) -> Value {
-        json!({ "recipient": self.recipient, "event_id": self.event_id })
+        json!({
+            "recipient": self.recipient,
+            "event_id": self.event_id,
+            "created_ts_us": self.created_ts_us,
+        })
     }
 }
 
@@ -575,9 +579,15 @@ mod to_json_tests {
             payload: DeliveryPayload {
                 recipient: "r".to_string(),
                 event_id: "e".to_string(),
+                created_ts_us: 1_700_000_000_000_000,
             },
         };
         assert_eq!(d.to_json()["payload"]["recipient"], json!("r")); // Delivery + DeliveryPayload
+        assert_eq!(
+            d.to_json()["payload"]["created_ts_us"],
+            json!(1_700_000_000_000_000i64),
+            "the send answer publishes the rumor stamp"
+        );
         let s = SendResult {
             deliveries: vec![d],
             count: 1,
