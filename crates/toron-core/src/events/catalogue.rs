@@ -68,14 +68,15 @@ pub struct CatalogueEvent {
 }
 
 /// The event's OWN arguments (SEP-3415), not the subscribe envelope: each
-/// catalogue fact is addressed by its project, and `mail.addressed` accepts an
-/// optional `importance` filter for urgent steer watches.
+/// catalogue fact is addressed by its project, and `mail.addressed` accepts
+/// `importance` and `importance_not` filters for disjoint steer/queue watches.
 fn input_schema(name: EventName) -> Value {
     let mut properties = json!({
         "project": {"type": "string"}
     });
     if name == EventName::MailAddressed {
         properties["importance"] = json!({"type": "string"});
+        properties["importance_not"] = json!({"type": "string"});
     }
     json!({
         "type": "object",
@@ -285,6 +286,32 @@ mod tests {
             assert!(
                 row.input_schema["properties"].get("importance").is_none(),
                 "{} must not advertise importance",
+                row.name
+            );
+        }
+    }
+
+    #[test]
+    fn mail_addressed_advertises_importance_not_filter() {
+        let rows = catalogue();
+        let mail = rows
+            .iter()
+            .find(|r| r.name == "mail.addressed")
+            .expect("mail.addressed row");
+        assert_eq!(
+            mail.input_schema["properties"]["importance_not"]["type"],
+            "string"
+        );
+        assert_eq!(
+            mail.input_schema["required"].as_array().expect("required"),
+            &vec![json!("project")]
+        );
+        for row in rows.iter().filter(|r| r.name != "mail.addressed") {
+            assert!(
+                row.input_schema["properties"]
+                    .get("importance_not")
+                    .is_none(),
+                "{} must not advertise importance_not",
                 row.name
             );
         }

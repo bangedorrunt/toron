@@ -55,7 +55,8 @@ fn fact_matches_project(fact: &Fact, sub_project: &str) -> bool {
 }
 
 /// Pure subscription match: own-pin `classify`, exact event name, optional
-/// `arguments.project`, and optional `arguments.importance` on `mail.addressed`.
+/// `arguments.project`, and optional `arguments.importance` / `importance_not`
+/// on `mail.addressed`. Missing importance counts as `normal` for both.
 #[must_use]
 pub fn match_subscription(fact: &Fact, sub: &Subscription) -> Option<EventName> {
     let subscriber = if sub.principal == "operator" {
@@ -76,15 +77,24 @@ pub fn match_subscription(fact: &Fact, sub: &Subscription) -> Option<EventName> 
     {
         return None;
     }
-    if name == EventName::MailAddressed
-        && let Some(wanted_imp) = sub
+    if name == EventName::MailAddressed {
+        let actual_imp = fact.importance.as_deref().unwrap_or("normal");
+        if let Some(wanted_imp) = sub
             .args
             .get("importance")
             .and_then(serde_json::Value::as_str)
             .filter(|s| !s.is_empty())
-    {
-        let actual_imp = fact.importance.as_deref().unwrap_or("normal");
-        if actual_imp != wanted_imp {
+            && actual_imp != wanted_imp
+        {
+            return None;
+        }
+        if let Some(wanted_not) = sub
+            .args
+            .get("importance_not")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            && actual_imp == wanted_not
+        {
             return None;
         }
     }
@@ -761,6 +771,90 @@ mod tests {
             .map(|c| c.subscription_id)
             .collect();
         assert_eq!(ids, vec!["s-res-fly"]);
+    }
+
+    #[test]
+    fn importance_and_importance_not_partition_every_mail_value() {
+        let sub = |id: &str, args: serde_json::Value| Subscription {
+            id: id.into(),
+            principal: "PinA".into(),
+            delivery: "poll".into(),
+            name: "mail.addressed".into(),
+            args_hash: String::new(),
+            args,
+            cursor: 0,
+            created_us: 0,
+            expires_us: None,
+            state: "active".into(),
+        };
+        for wanted in ["urgent", "normal"] {
+            let equal = sub(
+                &format!("equal-{wanted}"),
+                json!({"project": "flywheel", "importance": wanted}),
+            );
+            let not_equal = sub(
+                &format!("not-equal-{wanted}"),
+                json!({"project": "flywheel", "importance_not": wanted}),
+            );
+            for actual in [
+                None,
+                Some("normal"),
+                Some("urgent"),
+                Some("high"),
+                Some("low"),
+                Some(""),
+                Some("free text"),
+            ] {
+                let fact = Fact {
+                    id: "m".into(),
+                    kind: 1059,
+                    subject_pin: Some("PinA".into()),
+                    project: Some("flywheel".into()),
+                    importance: actual.map(str::to_string),
+                    ..Fact::default()
+                };
+                let yes_equal = match_subscription(&fact, &equal).is_some();
+                let yes_not = match_subscription(&fact, &not_equal).is_some();
+                assert!(
+                    yes_equal ^ yes_not,
+                    "actual {actual:?}, wanted {wanted}: importance={yes_equal} importance_not={yes_not}"
+                );
+                assert_eq!(
+                    yes_equal,
+                    actual.unwrap_or("normal") == wanted,
+                    "actual {actual:?}, wanted {wanted}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn importance_not_on_non_mail_events_is_ignored_like_importance() {
+        let sub = Subscription {
+            id: "res".into(),
+            principal: "PinA".into(),
+            delivery: "poll".into(),
+            name: "reservation.conflict".into(),
+            args_hash: String::new(),
+            args: json!({"project": "flywheel", "importance_not": "urgent"}),
+            cursor: 0,
+            created_us: 0,
+            expires_us: None,
+            state: "active".into(),
+        };
+        let fact = Fact {
+            id: "c".into(),
+            kind: 9,
+            toron_kind: Some("request-release".into()),
+            subject_pin: Some("PinA".into()),
+            project: Some("flywheel".into()),
+            importance: Some("urgent".into()),
+            ..Fact::default()
+        };
+        assert_eq!(
+            match_subscription(&fact, &sub),
+            Some(EventName::ReservationConflict)
+        );
     }
 
     #[test]
