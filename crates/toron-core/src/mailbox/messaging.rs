@@ -2508,6 +2508,39 @@ mod tests {
         (mailbox, pool, db_path, data_dir)
     }
 
+    /// bd-whois-same-second-2lnum: a pinned bus + mailbox clock, so two
+    /// registrations land in the SAME second unless the writer advances them.
+    async fn test_mailbox_with_clock(
+        tag: &str,
+        clock: Arc<crate::index::writer::FakeClock>,
+    ) -> (Mailbox, std::path::PathBuf, std::path::PathBuf) {
+        let db_path = std::env::temp_dir().join(format!(
+            "toron-msg-clock-{tag}-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open_with_clock(
+            pool.clone(),
+            InProcessBusConfig::default(),
+            clock.clone(),
+        )
+        .await
+        .expect("bus");
+        let data_dir = std::env::temp_dir().join(format!(
+            "toron-msg-clock-data-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let operator = crate::keys::generate();
+        let mailbox = Mailbox::new(Arc::new(bus), data_dir.clone(), Some(operator))
+            .with_agent_passphrase(PASSPHRASE)
+            .with_index_pool(pool)
+            .with_clock(clock);
+        (mailbox, db_path, data_dir)
+    }
+
     #[tokio::test]
     async fn send_stamps_the_injected_clock() {
         const NOW_US: i64 = 1_700_000_000_500_000;
@@ -2727,6 +2760,70 @@ mod tests {
             "inbox must fill after key rotation + re-register"
         );
 
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-whois-same-second-2lnum: with both registrations pinned to one
+    /// second, the re-registration must still win and carry a +1 stamp.
+    #[tokio::test]
+    async fn a_same_second_re_register_stamps_after_the_stale_profile() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, db_path, data_dir) = test_mailbox_with_clock(
+            "npub-rot-pinned",
+            Arc::new(crate::index::writer::FakeClock::new(NOW_US)),
+        )
+        .await;
+        let (_old_keys, old_npub) = register(&mailbox, "demo", "BlueLake").await;
+        let key_dir = mailbox
+            .agent_key_path("demo", "BlueLake")
+            .parent()
+            .expect("key dir")
+            .to_path_buf();
+        std::fs::remove_dir_all(&key_dir).expect("wipe agents/<name>");
+
+        let re = mailbox
+            .register_agent("demo", &profile("BlueLake"))
+            .await
+            .expect("re-register");
+        let new_npub = PublicKey::from_hex(&re.npub).expect("new npub");
+        assert_ne!(new_npub, old_npub, "fresh key after wipe");
+
+        let who = mailbox.whois("demo", "BlueLake").await.expect("whois");
+        assert_eq!(
+            PublicKey::from_hex(&who.npub).expect("whois npub"),
+            new_npub,
+            "the re-registration wins the same-second tie"
+        );
+        let expected = ((NOW_US / 1_000_000) + 1) * 1_000_000;
+        assert_eq!(
+            who.last_active_ts_us, expected,
+            "the new profile is stamped one second after the stale one"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-whois-same-second-2lnum: no prior profile means no lower bound.
+    #[tokio::test]
+    async fn a_first_registration_keeps_the_clock_second() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, db_path, data_dir) = test_mailbox_with_clock(
+            "npub-first",
+            Arc::new(crate::index::writer::FakeClock::new(NOW_US)),
+        )
+        .await;
+        let re = mailbox
+            .register_agent("demo", &profile("BlueLake"))
+            .await
+            .expect("register");
+        assert!(re.created, "first registration creates the key");
+        let who = mailbox.whois("demo", "BlueLake").await.expect("whois");
+        assert_eq!(
+            who.last_active_ts_us,
+            (NOW_US / 1_000_000) * 1_000_000,
+            "no prior profile to advance past"
+        );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

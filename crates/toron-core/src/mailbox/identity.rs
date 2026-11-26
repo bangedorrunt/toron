@@ -436,6 +436,41 @@ impl Mailbox {
             .find(|(other, _)| other != name && name_collision_key(other) == key))
     }
 
+    /// bd-whois-same-second-2lnum: a re-registration is stamped strictly after
+    /// the newest stored profile for this pin, so plain NIP-01 ordering picks
+    /// the new key on every reader, not just this machine's local key table.
+    pub(crate) fn registration_stamp(
+        now_s: u64,
+        newest_prior_s: Option<u64>,
+    ) -> crate::nostr::Timestamp {
+        let secs = newest_prior_s.map_or(now_s, |prior| now_s.max(prior.saturating_add(1)));
+        crate::nostr::Timestamp::from_secs(secs)
+    }
+
+    /// The newest profile second for `project:pin`, from the SAME index replay
+    /// `whois` uses. No prior profile means no lower bound.
+    async fn newest_profile_secs(
+        &self,
+        project_slug: &str,
+        name: &str,
+    ) -> anyhow::Result<Option<u64>> {
+        let want = ident::profile_d_tag(project_slug, name);
+        let mut newest = None;
+        for slug in self.project_read_set(project_slug).await {
+            let filter = kind_project_filter(toron_kind(AGENT_PROFILE), &slug);
+            for ev in collect_replay(self.bus.as_ref(), filter).await? {
+                let d_tag = ev
+                    .tags
+                    .iter()
+                    .find_map(|t| (t.kind() == "d").then(|| t.content()).flatten());
+                if d_tag == Some(want.as_str()) {
+                    newest = newest.max(Some(ev.created_at.as_secs()));
+                }
+            }
+        }
+        Ok(newest)
+    }
+
     pub async fn register_agent(
         &self,
         project_slug: &str,
@@ -467,12 +502,13 @@ impl Mailbox {
         if created {
             self.refuse_second_key(project_slug, &profile.name).await?;
         }
-        let result = ident::register_agent(
-            project_slug,
-            profile,
-            existing.as_ref(),
-            self.now_timestamp(),
-        )?;
+        let now_us = self.now_us();
+        let now_s = (now_us / 1_000_000).max(0) as u64;
+        let prior = self
+            .newest_profile_secs(project_slug, &profile.name)
+            .await?;
+        let created_at = Self::registration_stamp(now_s, prior);
+        let result = ident::register_agent(project_slug, profile, existing.as_ref(), created_at)?;
         let mut agent = self
             .persist_and_publish(project_slug, profile, result)
             .await?;
@@ -3549,8 +3585,6 @@ mod tests {
             .await
             .expect("register first");
         assert!(first.created, "first register creates");
-
-        clock.advance(1_000_000);
 
         let second = mailbox
             .register_agent("demo", &profile("RoseDune"))
