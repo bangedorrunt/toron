@@ -81,6 +81,11 @@ pub static ADDITIVE_COLUMNS: &[AdditiveColumn] = &[
         column: "args",
         ddl: "ALTER TABLE event_subscriptions ADD COLUMN args TEXT NOT NULL DEFAULT '{}'",
     },
+    AdditiveColumn {
+        table: "inbox_cursors",
+        column: "last_seen_id",
+        ddl: "ALTER TABLE inbox_cursors ADD COLUMN last_seen_id TEXT NOT NULL DEFAULT ''",
+    },
 ];
 
 /// Every additive table, in apply order.

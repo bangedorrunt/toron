@@ -276,11 +276,12 @@ pub async fn run_comms(
             })
         }
         Command::Inbox(InboxCommand::Cursor(a)) => {
-            match mailbox.cursor_us(&a.project, &a.who).await {
-                Ok(cursor) => Ok(json!({
+            match mailbox.cursor_position(&a.project, &a.who).await {
+                Ok(pos) => Ok(json!({
                     "project": a.project,
                     "agent": a.who,
-                    "cursor_us": cursor,
+                    "cursor_us": pos.cursor_us,
+                    "cursor_id": pos.cursor_id,
                 })),
                 Err(e) => {
                     render_json(

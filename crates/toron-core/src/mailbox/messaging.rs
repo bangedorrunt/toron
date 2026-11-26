@@ -167,6 +167,14 @@ pub struct InboxMessage {
     pub bead: Option<String>,
 }
 
+/// The pull cursor's position in rumor-time order. `cursor_id` is the rumor id
+/// of the message that advanced `cursor_us`; empty when nothing was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxCursor {
+    pub cursor_us: i64,
+    pub cursor_id: String,
+}
+
 /// S5 collapse window: identical (sender, subject, body-hash) messages
 /// within this window collapse to one inbox row (i64-µs, 1h default).
 pub const DUP_COLLAPSE_WINDOW_US: i64 = 3_600_000_000;
@@ -712,19 +720,27 @@ impl Mailbox {
         project: &str,
         agent: &str,
         seen_us: i64,
+        seen_id: &str,
     ) -> anyhow::Result<()> {
         let Some(pool) = self.index_pool.as_ref() else {
             return Ok(());
         };
         sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
-             VALUES (?1, ?2, 'P', ?3) \
+            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_seen_id) \
+             VALUES (?1, ?2, 'P', ?3, ?4) \
              ON CONFLICT(project_slug, agent_name, plane) \
-             DO UPDATE SET last_seen_us = MAX(last_seen_us, excluded.last_seen_us)",
+             DO UPDATE SET \
+               last_seen_us = MAX(last_seen_us, excluded.last_seen_us), \
+               last_seen_id = CASE \
+                 WHEN excluded.last_seen_us > last_seen_us THEN excluded.last_seen_id \
+                 WHEN excluded.last_seen_us = last_seen_us AND excluded.last_seen_id > last_seen_id \
+                   THEN excluded.last_seen_id \
+                 ELSE last_seen_id END",
         )
         .bind(project)
         .bind(agent)
         .bind(seen_us)
+        .bind(seen_id)
         .execute(pool)
         .await?;
         Ok(())
@@ -734,8 +750,32 @@ impl Mailbox {
     /// one notion of consumed the doorbell ring guard reads. Missing row = 0
     /// (everything is new on a cold start). Read-only: never bumps.
     pub async fn cursor_us(&self, project: &str, agent: &str) -> anyhow::Result<i64> {
+        Ok(self.cursor_position(project, agent).await?.cursor_us)
+    }
+
+    /// bd-686h: the same cursor with the id of the message that advanced it,
+    /// so a reader can order two mails sharing one rumor-second by identity.
+    pub async fn cursor_position(&self, project: &str, agent: &str) -> anyhow::Result<InboxCursor> {
         let project_slug = self.canonical_project(project).await;
-        self.read_inbox_cursor(&project_slug, agent).await
+        let Some(pool) = self.index_pool.as_ref() else {
+            anyhow::bail!(
+                "--since \"last\" requires the durable cursor store (index pool); \
+                 pass an explicit RFC3339 timestamp instead"
+            );
+        };
+        let row: Option<(i64, String)> = sqlx::query_as(
+            "SELECT last_seen_us, last_seen_id FROM inbox_cursors \
+             WHERE project_slug = ?1 AND agent_name = ?2 AND plane = 'P'",
+        )
+        .bind(project_slug)
+        .bind(agent)
+        .fetch_optional(pool)
+        .await?;
+        let (cursor_us, cursor_id) = row.unwrap_or((0, String::new()));
+        Ok(InboxCursor {
+            cursor_us,
+            cursor_id,
+        })
     }
 
     /// bd-yc6jf: stamp a committed `toron next` read onto the same
@@ -753,9 +793,19 @@ impl Mailbox {
                 ..Default::default()
             })
             .await?;
-        let high_water_us = messages.iter().map(|m| m.created_ts_us).max().unwrap_or(0);
-        self.bump_inbox_cursor(&project_slug, agent, high_water_us.max(current))
-            .await?;
+        let head = messages
+            .iter()
+            .max_by_key(|m| (m.created_ts_us, m.id.as_str()));
+        let (high_water_us, high_water_id) = head
+            .map(|m| (m.created_ts_us, m.id.clone()))
+            .unwrap_or((0, String::new()));
+        self.bump_inbox_cursor(
+            &project_slug,
+            agent,
+            high_water_us.max(current),
+            &high_water_id,
+        )
+        .await?;
         self.read_inbox_cursor(&project_slug, agent).await
     }
 
@@ -963,7 +1013,12 @@ impl Mailbox {
         } else {
             0
         };
-        let high_water_us = messages.iter().map(|m| m.created_ts_us).max().unwrap_or(0);
+        let head = messages
+            .iter()
+            .max_by_key(|m| (m.created_ts_us, m.id.as_str()));
+        let (high_water_us, high_water_id) = head
+            .map(|m| (m.created_ts_us, m.id.clone()))
+            .unwrap_or((0, String::new()));
         if args.urgent_only || args.since_ts.is_some() || args.thread_id.is_some() {
             let mut q = args.clone();
             if since_last {
@@ -979,6 +1034,7 @@ impl Mailbox {
                 &args.project_slug,
                 &args.agent_name,
                 high_water_us.max(cursor_us),
+                &high_water_id,
             )
             .await?;
         }
@@ -2945,6 +3001,76 @@ mod tests {
             .await
             .expect("re-commit");
         assert_eq!(again, after, "no new mail: monotone, never backward");
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-686h: the cursor's id names the message that advanced the high-water,
+    /// so a later mail stamped in the same second is still unread by `(us, id)`.
+    #[tokio::test]
+    async fn a_same_second_cursor_names_only_the_read_message() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("cursorid").await;
+        let mailbox = mailbox.with_clock(Arc::new(crate::index::writer::FakeClock::new(NOW_US)));
+        let (_s, _) = register(&mailbox, "demo", "SenderCID").await;
+        let (_r, _) = register(&mailbox, "demo", "ReaderCID").await;
+        let fi = FetchInbox {
+            project_slug: "demo".into(),
+            agent_name: "ReaderCID".into(),
+            ..Default::default()
+        };
+        let send = |subject: &str| SendMessage {
+            project_slug: "demo".into(),
+            sender_name: "SenderCID".into(),
+            to: vec!["ReaderCID".into()],
+            subject: subject.into(),
+            body_md: "same second".into(),
+            ..Default::default()
+        };
+
+        mailbox.send_message(&send("first")).await.expect("first");
+        let rows = mailbox.fetch_inbox(&fi).await.expect("inbox");
+        assert_eq!(rows.len(), 1, "one visible message");
+        let first = rows[0].clone();
+        mailbox
+            .note_committed_read("demo", "ReaderCID")
+            .await
+            .expect("commit");
+        let pos = mailbox
+            .cursor_position("demo", "ReaderCID")
+            .await
+            .expect("position");
+        assert_eq!(pos.cursor_us, first.created_ts_us);
+        assert_eq!(pos.cursor_id, first.id, "the answer names the read mail");
+
+        let mut later = None;
+        for i in 0..16 {
+            mailbox
+                .send_message(&send(&format!("later-{i}")))
+                .await
+                .expect("later");
+            let rows = mailbox.fetch_inbox(&fi).await.expect("inbox");
+            later = rows
+                .iter()
+                .find(|m| m.created_ts_us == first.created_ts_us && m.id > pos.cursor_id)
+                .cloned();
+            if later.is_some() {
+                break;
+            }
+        }
+        let later = later.expect("a larger rumor id in the same second");
+        assert_eq!(
+            mailbox
+                .cursor_position("demo", "ReaderCID")
+                .await
+                .expect("position"),
+            pos,
+            "an unread later mail leaves the cursor on the read one"
+        );
+        assert!(
+            (later.created_ts_us, later.id.as_str()) > (pos.cursor_us, pos.cursor_id.as_str()),
+            "tuple ordering says the later mail is unread"
+        );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

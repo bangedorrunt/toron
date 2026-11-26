@@ -100,8 +100,8 @@ pub use macros::{
     ContactHandshakeResult, PrepareThreadResult, ReservationCycleResult, StartSessionResult,
 };
 pub use messaging::{
-    Delivery, DeliveryPayload, FetchInbox, InboxMessage, ReceiptResult, RecipientRole, SendMessage,
-    SendResult,
+    Delivery, DeliveryPayload, FetchInbox, InboxCursor, InboxMessage, ReceiptResult, RecipientRole,
+    SendMessage, SendResult,
 };
 pub use metrics::{BenchCase, BenchReport, BenchTimer, MailboxMetrics, MetricsSnapshot};
 pub use product::ProductInfo;
