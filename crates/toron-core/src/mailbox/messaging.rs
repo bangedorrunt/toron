@@ -1042,12 +1042,17 @@ impl Mailbox {
         self.record_inbox_poll(&args.project_slug, &args.agent_name, now_us)
             .await;
 
-        let mut messages = if let Some(n) = args.limit
-            && n < messages.len()
-        {
-            messages.split_off(messages.len() - n)
-        } else {
-            messages
+        let mut messages = match args.limit {
+            // bd-inbox-since-limit-loss: an unconsumed pull takes the OLDEST n
+            // and returns them in their existing ascending order. Taking the
+            // newest n would advance the cursor past mail never shown.
+            Some(n) if since_last && n < messages.len() => {
+                messages.truncate(n);
+                messages
+            }
+            // Every other read keeps the existing newest-N window.
+            Some(n) if n < messages.len() => messages.split_off(messages.len() - n),
+            _ => messages,
         };
         if since_last {
             let high_water_us = messages.iter().map(|m| m.created_ts_us).max().unwrap_or(0);
@@ -2824,6 +2829,123 @@ mod tests {
             (NOW_US / 1_000_000) * 1_000_000,
             "no prior profile to advance past"
         );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-inbox-since-limit-loss: with since last, the oldest N unread win and
+    /// the cursor never passes a row that was not returned.
+    #[tokio::test]
+    async fn since_last_limit_returns_oldest_unread_and_consumes_only_those() {
+        const T_US: i64 = 1_700_000_000_500_000;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(T_US));
+        let (mailbox, db_path, data_dir) =
+            test_mailbox_with_clock("since-limit", clock.clone()).await;
+        register(&mailbox, "demo", "SenderSL").await;
+        register(&mailbox, "demo", "ReaderSL").await;
+        let send = |subject: &str| SendMessage {
+            project_slug: "demo".into(),
+            sender_name: "SenderSL".into(),
+            to: vec!["ReaderSL".into()],
+            subject: subject.into(),
+            body_md: "cursor window".into(),
+            ..Default::default()
+        };
+        for i in 0..2 {
+            mailbox
+                .send_message(&send(&format!("early-{i}")))
+                .await
+                .expect("early send");
+        }
+        clock.advance(1_000_000);
+        for i in 2..5 {
+            mailbox
+                .send_message(&send(&format!("late-{i}")))
+                .await
+                .expect("late send");
+        }
+
+        let pull = |n| FetchInbox {
+            project_slug: "demo".into(),
+            agent_name: "ReaderSL".into(),
+            since_ts: Some("last".into()),
+            limit: Some(n),
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        for n in [2, 2, 1] {
+            let rows = mailbox.fetch_inbox(&pull(n)).await.expect("pull");
+            assert_eq!(rows.len(), n, "each pull fills its window");
+            seen.extend(rows.iter().map(|m| (m.id.clone(), m.created_ts_us)));
+        }
+        let early: Vec<_> = seen.iter().filter(|(_, ts)| *ts == T_US).collect();
+        let late: Vec<_> = seen
+            .iter()
+            .filter(|(_, ts)| *ts == T_US + 1_000_000)
+            .collect();
+        assert_eq!(early.len(), 2, "the two early mails came first");
+        assert_eq!(late.len(), 3, "the three late mails followed");
+        let first_two: Vec<_> = seen[..2].iter().map(|(id, _)| id.clone()).collect();
+        let mut all_ids: Vec<_> = seen.iter().map(|(id, _)| id.clone()).collect();
+        all_ids.sort();
+        all_ids.dedup();
+        assert_eq!(all_ids.len(), 5, "each mail was returned exactly once");
+        assert_eq!(seen.len(), 5);
+        assert!(
+            mailbox
+                .fetch_inbox(&pull(2))
+                .await
+                .expect("final pull")
+                .is_empty(),
+            "the cursor passed exactly the returned rows"
+        );
+        // The first pull returned early ids, not the newest two late ids.
+        assert!(
+            first_two
+                .iter()
+                .all(|id| early.iter().any(|(e, _)| e == id)),
+            "since last takes the oldest unread: {seen:?}"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-inbox-since-limit-loss: the ordinary (no since) limit is unchanged.
+    #[tokio::test]
+    async fn a_plain_inbox_limit_keeps_the_newest_n() {
+        const T_US: i64 = 1_700_000_000_500_000;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(T_US));
+        let (mailbox, db_path, data_dir) =
+            test_mailbox_with_clock("plain-limit", clock.clone()).await;
+        register(&mailbox, "demo", "SenderPL").await;
+        register(&mailbox, "demo", "ReaderPL").await;
+        for i in 0..3 {
+            if i > 0 {
+                clock.advance(1_000_000);
+            }
+            mailbox
+                .send_message(&SendMessage {
+                    project_slug: "demo".into(),
+                    sender_name: "SenderPL".into(),
+                    to: vec!["ReaderPL".into()],
+                    subject: format!("m{i}"),
+                    body_md: "plain window".into(),
+                    ..Default::default()
+                })
+                .await
+                .expect("send");
+        }
+        let rows = mailbox
+            .fetch_inbox(&FetchInbox {
+                project_slug: "demo".into(),
+                agent_name: "ReaderPL".into(),
+                limit: Some(2),
+                ..Default::default()
+            })
+            .await
+            .expect("inbox");
+        let subjects: Vec<_> = rows.iter().map(|m| m.subject.as_str()).collect();
+        assert_eq!(subjects, vec!["m1", "m2"], "newest two, ascending");
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
