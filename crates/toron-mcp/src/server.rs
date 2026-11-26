@@ -42,6 +42,8 @@ pub struct ToronServer {
     events: Option<Arc<dyn toron_core::events::store::SubscriptionStore>>,
     /// bd-2ghz8: hashed signal links for count-only hooks.
     signal_links: Option<Arc<dyn toron_core::events::signal::SignalStore>>,
+    /// stdio cannot authenticate a pin, so it must not advertise events.
+    stdio: bool,
 }
 
 impl std::fmt::Debug for ToronServer {
@@ -76,6 +78,14 @@ impl ToronServer {
     /// Create a new toron MCP server.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Mark the transport as stdio. ADR-0039 does not make stdio the operator:
+    /// its 2026-11-21 status line calls it a LOCAL proxy per seat, so no pin
+    /// token can be proven and the events extension stays unadvertised.
+    pub fn with_stdio(mut self, stdio: bool) -> Self {
+        self.stdio = stdio;
+        self
     }
 
     /// Attach the in-process bus used to back data resources + subscriptions.
@@ -129,23 +139,30 @@ impl ToronServer {
     /// Logging is deliberately NOT advertised: SEP-2577 deprecates it and
     /// the server never emits log notifications.
     pub fn capabilities() -> ServerCapabilities {
+        Self::capabilities_for_transport(false)
+    }
+
+    /// HTTP advertises events; stdio does not, because it cannot authenticate
+    /// a pin (ADR-0039 status log, 2026-11-21: local per-seat proxy only).
+    pub fn capabilities_for_transport(stdio: bool) -> ServerCapabilities {
         let mut caps = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
             .enable_resources_subscribe()
             .enable_tool_list_changed()
             .build();
-        let events = serde_json::json!({"listChanged": false});
-        caps.extensions = Some(std::collections::BTreeMap::from([
-            (
+        let mut extensions = std::collections::BTreeMap::from([(
+            crate::events::signal_http::SIGNAL_EXTENSION.to_string(),
+            serde_json::Map::new(),
+        )]);
+        if !stdio {
+            let events = serde_json::json!({"listChanged": false});
+            extensions.insert(
                 crate::events::EVENTS_EXTENSION.to_string(),
                 events.as_object().expect("an object").clone(),
-            ),
-            (
-                crate::events::signal_http::SIGNAL_EXTENSION.to_string(),
-                serde_json::Map::new(),
-            ),
-        ]));
+            );
+        }
+        caps.extensions = Some(extensions);
         caps
     }
 }
@@ -199,7 +216,7 @@ impl ServerHandler for ToronServer {
     }
 
     fn get_info(&self) -> ServerConfig {
-        InitializeResult::new(Self::capabilities())
+        InitializeResult::new(Self::capabilities_for_transport(self.stdio))
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
             .with_server_info(Implementation::new("toron", env!("CARGO_PKG_VERSION")))
     }
@@ -581,10 +598,16 @@ where
     // ONE trusted bus subscription for the whole daemon (bd-kz33f pattern) —
     // the live-event half of webhook delivery. Facts are matched with the SAME
     // catalogue classifier the stream path uses; no second matcher here.
-    let started = toron_core::nostr::Timestamp::now();
+    // NIP-17 gift wraps randomize `created_at` up to two days back, so
+    // `since(started)` drops mail sent during startup. Same fix as the stream
+    // path (901d2adf): limit(0) plus one startup gap per active subscription.
+    let gap_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros() as i64)
+        .unwrap_or(0);
     let mut bus_sub = match mailbox
         .bus()
-        .subscribe_trusted(toron_core::bus::Filter::new().since(started))
+        .subscribe_trusted(toron_core::bus::Filter::new().limit(0))
         .await
     {
         Ok(s) => s,
@@ -593,6 +616,7 @@ where
             return None;
         }
     };
+    toron_core::events::dispatcher::append_gap(store.as_ref(), gap_us).await;
 
     let handle = tokio::spawn(async move {
         let tick_ms = std::env::var("TORON_WEBHOOK_TICK_MS")
@@ -643,27 +667,56 @@ where
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_micros() as i64)
                         .unwrap_or(0);
+                    // Same core path the stream/poll dispatch uses: resolve the
+                    // gift-wrap pubkey to (pin, project) before planning, then
+                    // plan per subscription. A sealed mail cannot match a pin
+                    // without the resolution step.
+                    let Ok(resolved) =
+                        toron_core::events::dispatcher::resolve_fact(fact, store.as_ref()).await
+                    else {
+                        let _ = crate::events::webhook_delivery::deliver_gaps(
+                            &mut dispatcher,
+                            &specs_by_id,
+                            1,
+                        )
+                        .await;
+                        continue;
+                    };
                     let Ok(active) = store.list_active().await else { continue };
-                    for sub in active.into_iter().filter(|s| s.delivery == "webhook") {
-                        let subscriber = if sub.principal == "operator" {
-                            fact.subject_pin.clone().unwrap_or_default()
-                        } else { sub.principal.clone() };
-                        let Some(name) = toron_core::events::catalogue::classify(&fact, &subscriber)
-                        else { continue };
-                        let Some(spec) = specs_by_id.get(&format!("webhook:{}", sub.id)) else {
+                    let webhook_subs: Vec<_> = active
+                        .into_iter()
+                        .filter(|s| s.delivery == "webhook")
+                        .collect();
+                    let cmds =
+                        toron_core::events::dispatcher::plan_dispatch(&resolved, &webhook_subs, now_us);
+                    for cmd in cmds {
+                        let Some(spec) =
+                            specs_by_id.get(&format!("webhook:{}", cmd.subscription_id))
+                        else {
                             continue;
                         };
-                        let Ok(secret) = toron_core::events::webhook::Secret::from_whsec(&spec.secret_whsec) else { continue };
-                        let hint = serde_json::json!({
-                            "event_id": fact.id, "name": name.as_str(),
-                            "timestamp": now_us,
-                        }).to_string().into_bytes();
+                        let Ok(secret) =
+                            toron_core::events::webhook::Secret::from_whsec(&spec.secret_whsec)
+                        else {
+                            continue;
+                        };
+                        let hint = serde_json::to_vec(&cmd.hint).expect("hint JSON");
                         let event_id = event.id.to_hex();
-                        if let Err(e) = dispatcher.on_event(
-                            &sub.id, &event_id, &spec.url, hint, &secret,
-                            (now_us / 1_000_000) as u64,
-                        ).await {
-                            tracing::warn!("webhook delivery failed for {}: {e}", sub.id);
+                        if let Err(e) = dispatcher
+                            .on_event(
+                                &cmd.subscription_id,
+                                &event_id,
+                                &spec.url,
+                                hint,
+                                &secret,
+                                (now_us / 1_000_000) as u64,
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                "webhook delivery failed for {}: {e}",
+                                cmd.subscription_id
+                            );
                         }
                     }
                     let _ = std::fs::write(
@@ -909,7 +962,7 @@ pub async fn serve_stdio() -> anyhow::Result<()> {
         }
     };
     let hosts = spawn_mail_trigger_host(mailbox.clone(), trigger_rx);
-    let server = ToronServer::new().with_mailbox(mailbox);
+    let server = ToronServer::new().with_mailbox(mailbox).with_stdio(true);
     let running = server.serve(rmcp::transport::stdio()).await?;
     let res: anyhow::Result<()> = tokio::select! {
         r = running.waiting() => r.map(|_| ()).map_err(anyhow::Error::from),
@@ -1400,6 +1453,24 @@ mod tests {
             "signal/* is advertised under toron's own key (#1446)"
         );
         assert_eq!(ext.len(), 2, "events + signal, no third extension");
+    }
+
+    #[test]
+    fn stdio_capabilities_do_not_advertise_events() {
+        let caps = ToronServer::capabilities_for_transport(true);
+        let ext = caps.extensions.as_ref().expect("extensions map");
+        assert!(
+            ext.get(crate::events::EVENTS_EXTENSION).is_none(),
+            "stdio cannot authenticate a pin, so events stay unadvertised"
+        );
+        assert!(
+            ext.get(crate::events::signal_http::SIGNAL_EXTENSION)
+                .is_some(),
+            "signal/* is toron's own key and stays advertised"
+        );
+        assert_eq!(ext.len(), 1, "only signal on stdio");
+        let server = ToronServer::new().with_stdio(true);
+        assert!(server.stdio, "serve_stdio marks the server transport");
     }
 
     #[test]

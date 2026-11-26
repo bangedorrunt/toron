@@ -292,3 +292,168 @@ async fn a_bus_lag_produces_one_gap_delivery_per_webhook_not_silence() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_gift_wrapped_mail_reaches_the_webhook_subscriber_with_resolved_pin_and_plan() {
+    let _g = state_lock().lock().await;
+    let dir = std::env::temp_dir().join(format!("fw-webhook-wrap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe {
+        std::env::set_var("TORON_DATA_DIR", &dir);
+        std::env::set_var("TORON_WEBHOOK_TICK_MS", "80");
+    }
+    let state = toron_core::config::state_dir();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("webhook-journal.jsonl"), "").unwrap();
+    std::fs::write(state.join("webhook-specs.jsonl"), "").unwrap();
+
+    let stats = FakeStats {
+        posts: Arc::new(tokio::sync::Mutex::new(vec![])),
+        bodies: Arc::new(tokio::sync::Mutex::new(vec![])),
+        outcomes: Arc::new(tokio::sync::Mutex::new(vec![Outcome::Ok])),
+    };
+    let mailbox = toron_mcp::demo_mailbox().await.expect("mailbox");
+    let pool = mailbox.index_pool().expect("pool").clone();
+    let store = toron_core::events::store::SqliteSubscriptionStore::new(pool.clone());
+    use toron_core::events::store::SubscriptionStore as _;
+
+    let sender = toron_core::nostr::Keys::generate();
+    let recipient = toron_core::nostr::Keys::generate();
+    sqlx::query(
+        "INSERT INTO agents (project_slug, name, pubkey, created_ts_us) VALUES ('flywheel', 'WrapPin', ?1, 10)",
+    )
+    .bind(recipient.public_key().to_hex())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let sub = store
+        .subscribe(&toron_core::events::store::SubscribeSpec {
+            principal: "WrapPin".into(),
+            is_pin: true,
+            delivery: "webhook".into(),
+            name: "mail.addressed".into(),
+            args: serde_json::json!({"project": "flywheel"}),
+            ttl_us: None,
+            now_us: 0,
+        })
+        .await
+        .expect("subscribe webhook");
+    std::fs::write(
+        state.join("webhook-specs.jsonl"),
+        format!("{{\"id\":\"{}\",\"url\":\"https://foo.example-tailnet.ts.net/hook\",\"secret\":\"whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\"}}\n", sub.id),
+    )
+    .unwrap();
+
+    let handle = start_webhook_dispatcher(
+        &mailbox,
+        Fake {
+            stats: stats.clone(),
+        },
+        toron_core::bus::egress::EgressPolicy::default(),
+    )
+    .await
+    .expect("dispatcher starts");
+
+    let rumor = toron_core::nostr::gift_wrap::build_rumor(
+        sender.public_key(),
+        toron_core::nostr::Timestamp::now(),
+        toron_core::nostr::Kind::PrivateDirectMessage,
+        vec![],
+        "sealed",
+    );
+    let wrap = toron_core::nostr::gift_wrap::gift_wrap_with_urgency(
+        &sender,
+        &recipient.public_key(),
+        rumor,
+        false,
+    )
+    .unwrap();
+    mailbox
+        .bus()
+        .publish(wrap)
+        .await
+        .expect("publish gift wrap");
+
+    for _ in 0..40 {
+        if !stats.bodies.lock().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let bodies = stats.bodies.lock().await;
+    assert_eq!(bodies.len(), 1, "one signed webhook post: {bodies:?}");
+    let hint: serde_json::Value = serde_json::from_slice(&bodies[0]).expect("hint JSON");
+    assert_eq!(hint["name"], "mail.addressed", "fact was classified");
+    assert_eq!(hint["recipient_pin"], "WrapPin", "pubkey resolved to pin");
+    assert_eq!(hint["project"], "flywheel", "project resolved from roster");
+    assert!(
+        hint.get("sender_pin").is_none(),
+        "mail hints omit sender_pin"
+    );
+    drop(bodies);
+    drop(handle);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_startup_gap_is_recorded_for_a_preexisting_webhook_subscription() {
+    let _g = state_lock().lock().await;
+    let dir = std::env::temp_dir().join(format!("fw-webhook-gap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe {
+        std::env::set_var("TORON_DATA_DIR", &dir);
+        std::env::set_var("TORON_WEBHOOK_TICK_MS", "80");
+    }
+    let state = toron_core::config::state_dir();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("webhook-journal.jsonl"), "").unwrap();
+    std::fs::write(state.join("webhook-specs.jsonl"), "").unwrap();
+
+    let stats = FakeStats {
+        posts: Arc::new(tokio::sync::Mutex::new(vec![])),
+        bodies: Arc::new(tokio::sync::Mutex::new(vec![])),
+        outcomes: Arc::new(tokio::sync::Mutex::new(vec![Outcome::Ok])),
+    };
+    let mailbox = toron_mcp::demo_mailbox().await.expect("mailbox");
+    let pool = mailbox.index_pool().expect("pool").clone();
+    let store = toron_core::events::store::SqliteSubscriptionStore::new(pool.clone());
+    use toron_core::events::store::SubscriptionStore as _;
+    let sub = store
+        .subscribe(&toron_core::events::store::SubscribeSpec {
+            principal: "WrapPin".into(),
+            is_pin: true,
+            delivery: "webhook".into(),
+            name: "mail.addressed".into(),
+            args: serde_json::json!({"project": "flywheel"}),
+            ttl_us: None,
+            now_us: 0,
+        })
+        .await
+        .expect("subscribe webhook");
+    std::fs::write(
+        state.join("webhook-specs.jsonl"),
+        format!("{{\"id\":\"{}\",\"url\":\"https://foo.example-tailnet.ts.net/hook\",\"secret\":\"whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\"}}\n", sub.id),
+    )
+    .unwrap();
+
+    let handle = start_webhook_dispatcher(
+        &mailbox,
+        Fake {
+            stats: stats.clone(),
+        },
+        toron_core::bus::egress::EgressPolicy::default(),
+    )
+    .await
+    .expect("dispatcher starts");
+    let page = store.poll(&sub.id, 0, 10).await.expect("poll startup gap");
+    assert!(
+        page.events.iter().any(|d| d.payload.contains("\"gap\"")),
+        "one startup gap per pre-existing subscription: {:?}",
+        page.events
+    );
+    drop(handle);
+    let _ = std::fs::remove_dir_all(&dir);
+}
