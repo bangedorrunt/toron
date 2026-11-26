@@ -221,9 +221,10 @@ impl ServerHandler for ToronServer {
         let params = request.params.clone();
         let events = self.events.clone();
         let signal_links = self.signal_links.clone();
-        let authorization = request
+        let authorization = context
             .extensions
             .get::<axum::http::request::Parts>()
+            .or_else(|| request.extensions.get::<axum::http::request::Parts>())
             .and_then(|parts| parts.headers.get(axum::http::header::AUTHORIZATION))
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);

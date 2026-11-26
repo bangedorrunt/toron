@@ -92,6 +92,63 @@ fn request_verb(method: &str, params: Option<&Value>, principal: &Principal) -> 
     }
 }
 
+pub(crate) fn authorize_verb(
+    method: &str,
+    params: Option<&Value>,
+    principal: &Principal,
+) -> Result<(), ErrorData> {
+    if !d6_authorize(principal, request_verb(method, params, principal)) {
+        return Err(ErrorData::new(
+            FORBIDDEN,
+            "operator principal required by the D6 matrix",
+            Some(json!({"reason": "access_denied"})),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn build_subscribe_spec(
+    principal: &Principal,
+    delivery: &str,
+    name: &str,
+    params: Option<&Value>,
+    now_us: i64,
+) -> toron_core::events::store::SubscribeSpec {
+    let mut args = params
+        .and_then(|p| p.get("arguments"))
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if let Principal::Pin { project, .. } = principal
+        && args
+            .get("project")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        && let Some(obj) = args.as_object_mut()
+    {
+        obj.insert("project".to_string(), json!(project));
+    }
+    let ttl_us = params
+        .and_then(|p| p.get("ttlMs"))
+        .and_then(Value::as_i64)
+        .map(|ms| ms.saturating_mul(1000))
+        .or_else(|| args.get("ttl_us").and_then(Value::as_i64))
+        .or_else(|| {
+            args.get("ttlMs")
+                .and_then(Value::as_i64)
+                .map(|ms| ms.saturating_mul(1000))
+        });
+    toron_core::events::store::SubscribeSpec {
+        principal: principal.name().to_string(),
+        is_pin: matches!(principal, Principal::Pin { .. }),
+        delivery: delivery.to_string(),
+        name: name.to_string(),
+        args,
+        ttl_us,
+        now_us,
+    }
+}
+
 /// U3 durable path. The U1 router above stays pure; subscription methods get
 /// an injected store and clock so their decisions are testable without a
 /// daemon. A missing store means the method is unavailable in this host.
@@ -105,12 +162,8 @@ pub async fn route_events(
     if !method.starts_with("events/") {
         return None;
     }
-    if !d6_authorize(principal, request_verb(method, params, principal)) {
-        return Some(Err(ErrorData::new(
-            FORBIDDEN,
-            "operator principal required by the D6 matrix",
-            Some(json!({"reason": "access_denied"})),
-        )));
+    if let Err(err) = authorize_verb(method, params, principal) {
+        return Some(Err(err));
     }
     match method {
         "events/list" => {
@@ -161,32 +214,13 @@ pub async fn route_events(
                 Ok(n) => n,
                 Err(e) => return Some(Err(e)),
             };
-            let mut args = params
-                .and_then(|p| p.get("arguments"))
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            if args.is_null() {
-                args = json!({});
-            }
-            if let Principal::Pin { project, .. } = principal
-                && args
-                    .get("project")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty)
-                && let Some(obj) = args.as_object_mut()
-            {
-                obj.insert("project".to_string(), json!(project));
-            }
-            let ttl_us = args.get("ttl_us").and_then(Value::as_i64).or_else(|| {
-                args.get("ttlMs")
-                    .and_then(Value::as_i64)
-                    .map(|ms| ms * 1000)
-            });
             let delivery_obj = params.and_then(|p| p.get("delivery"));
             let mode = delivery_obj
                 .and_then(|d| d.get("mode"))
                 .and_then(Value::as_str)
                 .unwrap_or("poll");
+            let spec = build_subscribe_spec(principal, mode, name, params, now_us);
+            let args = &spec.args;
             // SEP-3415 Final G5: webhook secret is CLIENT-supplied and never
             // minted here; validate whsec_ + 24-64 decoded bytes, then verify
             // the endpoint before the subscription activates.
@@ -249,7 +283,7 @@ pub async fn route_events(
                 // Deterministic sub id: stable across restarts and refreshes,
                 // and the X-MCP-Subscription-Id on the verification POST.
                 let sub_id = {
-                    let canonical = toron_core::events::store::canonical_json(&args);
+                    let canonical = toron_core::events::store::canonical_json(args);
                     let digest = <sha2::Sha256 as sha2::Digest>::digest(
                         format!("{}:{}:{}:{}", principal.name(), url, name, canonical).as_bytes(),
                     );
@@ -285,18 +319,7 @@ pub async fn route_events(
                 }
                 webhook = Some((url.to_string(), secret_str.to_string()));
             }
-            match store
-                .subscribe(&toron_core::events::store::SubscribeSpec {
-                    principal: principal.name().to_string(),
-                    is_pin: matches!(principal, Principal::Pin { .. }),
-                    delivery: mode.to_string(),
-                    name: name.to_string(),
-                    args: args.clone(),
-                    ttl_us,
-                    now_us,
-                })
-                .await
-            {
+            match store.subscribe(&spec).await {
                 Ok(sub) => {
                     if let Some((url, secret)) = webhook {
                         // Persist the spec for the daemon's delivery half; the
@@ -344,77 +367,98 @@ pub async fn route_events(
         }
         "events/poll" => {
             let id = id_param("subscriptionId");
-            match store.get(id).await {
-                Ok(Some(sub)) if !principal_owns(principal, &sub.principal) => Err(ErrorData::new(
-                    NOT_FOUND,
-                    "unknown subscription",
-                    Some(json!({"kind": "subscription"})),
-                )),
-                Ok(Some(sub)) if sub.state == "terminated" => Ok(CustomResult(json!({
-                    "events": [], "cursor": sub.cursor, "nextPollMs": 0,
-                    "hasMore": false, "truncated": false, "terminated": true,
-                }))),
-                Ok(Some(sub)) => {
-                    let cursor_param = params.as_ref().and_then(|p| p.get("cursor"));
-                    let after = cursor_param
-                        .and_then(Value::as_str)
-                        .and_then(|c| c.parse::<u64>().ok())
-                        .unwrap_or(sub.cursor);
-                    // G3: maxAgeMs is a replay floor; ignored on a null cursor.
-                    let max_age_us = if cursor_param.is_some() && !cursor_param.is_none() {
-                        params
-                            .as_ref()
-                            .and_then(|p| p.get("maxAgeMs"))
-                            .and_then(Value::as_u64)
-                            .map(|ms| now_us.saturating_sub((ms as i64).saturating_mul(1000)))
-                    } else {
-                        None
-                    };
-                    let limit = params
-                        .as_ref()
-                        .and_then(|p| p.get("maxEvents"))
-                        .and_then(Value::as_u64)
-                        .map(|n| n.clamp(1, 1000) as u32)
-                        .unwrap_or(32);
-                    match store.poll(id, after, limit).await {
-                        Ok(page) => Ok(CustomResult(json!({
-                            "resultType": "complete",
-                            "events": page.events.iter()
-                                .filter(|d| max_age_us.is_none_or(|floor| d.created_us >= floor))
-                                .map(|d| {
-                                    toron_core::events::occurrence::occurrence(
-                                        &d.payload, d.seq, now_us,
-                                    )
-                                }).collect::<Vec<_>>(),
-                            "cursor": page.cursor.to_string(),
-                            "nextPollMs": 5000,
-                            "hasMore": page.has_more,
-                            "truncated": page.truncated,
-                        }))),
-                        // Same gap contract as the stream: a store failure is a
-                        // gap with a fresh servable cursor, never a silent loss.
-                        Err(e) => {
-                            tracing::warn!("events poll store error (gap): {e}");
-                            Ok(CustomResult(json!({
-                                "resultType": "complete",
-                                "events": [], "cursor": after.to_string(),
-                                "nextPollMs": 5000, "hasMore": false, "truncated": true,
-                            })))
-                        }
+            let gap_response = |cursor: &str| {
+                CustomResult(json!({
+                    "resultType": "complete",
+                    "events": [], "cursor": cursor,
+                    "nextPollMs": 5000, "hasMore": false, "truncated": true,
+                }))
+            };
+            let sub = if !id.is_empty() {
+                match store.get(id).await {
+                    Ok(Some(sub)) if !principal_owns(principal, &sub.principal) => {
+                        return Some(Err(ErrorData::new(
+                            NOT_FOUND,
+                            "unknown subscription",
+                            Some(json!({"kind": "subscription"})),
+                        )));
+                    }
+                    Ok(Some(sub)) => sub,
+                    Ok(None) => {
+                        return Some(Err(ErrorData::new(
+                            NOT_FOUND,
+                            "unknown subscription",
+                            Some(json!({"kind": "subscription"})),
+                        )));
+                    }
+                    Err(e) => {
+                        tracing::warn!("events poll store error (gap): {e}");
+                        return Some(Ok(gap_response("0")));
                     }
                 }
-                Ok(None) => Err(ErrorData::new(
-                    NOT_FOUND,
-                    "unknown subscription",
-                    Some(json!({"kind": "subscription"})),
-                )),
-                Err(e) => {
-                    tracing::warn!("events poll store error (gap): {e}");
-                    Ok(CustomResult(json!({
+            } else {
+                let name = match valid_name(params) {
+                    Ok(n) => n,
+                    Err(e) => return Some(Err(e)),
+                };
+                let spec = build_subscribe_spec(principal, "poll", name, params, now_us);
+                match store.upsert_by_key(&spec).await {
+                    Ok(sub) => sub,
+                    Err(e) => {
+                        tracing::warn!("events poll upsert error (gap): {e}");
+                        return Some(Ok(gap_response("0")));
+                    }
+                }
+            };
+            if sub.state == "terminated" {
+                Ok(CustomResult(json!({
+                    "resultType": "complete",
+                    "events": [], "cursor": sub.cursor.to_string(), "nextPollMs": 0,
+                    "hasMore": false, "truncated": false, "terminated": true,
+                })))
+            } else {
+                let cursor_param = params.as_ref().and_then(|p| p.get("cursor"));
+                let after = cursor_param
+                    .and_then(Value::as_str)
+                    .and_then(|c| c.parse::<u64>().ok())
+                    .unwrap_or(sub.cursor);
+                // G3: maxAgeMs is a replay floor; ignored on a null cursor.
+                let max_age_us = if cursor_param.is_some_and(|v| !v.is_null()) {
+                    params
+                        .as_ref()
+                        .and_then(|p| p.get("maxAgeMs"))
+                        .and_then(Value::as_u64)
+                        .map(|ms| now_us.saturating_sub((ms as i64).saturating_mul(1000)))
+                } else {
+                    None
+                };
+                let limit = params
+                    .as_ref()
+                    .and_then(|p| p.get("maxEvents"))
+                    .and_then(Value::as_u64)
+                    .map(|n| n.clamp(1, 1000) as u32)
+                    .unwrap_or(32);
+                match store.poll(&sub.id, after, limit).await {
+                    Ok(page) => Ok(CustomResult(json!({
                         "resultType": "complete",
-                        "events": [], "cursor": "0",
-                        "nextPollMs": 5000, "hasMore": false, "truncated": true,
-                    })))
+                        "events": page.events.iter()
+                            .filter(|d| max_age_us.is_none_or(|floor| d.created_us >= floor))
+                            .map(|d| {
+                                toron_core::events::occurrence::occurrence(
+                                    &d.payload, d.seq, now_us,
+                                )
+                            }).collect::<Vec<_>>(),
+                        "cursor": page.cursor.to_string(),
+                        "nextPollMs": 5000,
+                        "hasMore": page.has_more,
+                        "truncated": page.truncated,
+                    }))),
+                    // Same gap contract as the stream: a store failure is a
+                    // gap with a fresh servable cursor, never a silent loss.
+                    Err(e) => {
+                        tracing::warn!("events poll store error (gap): {e}");
+                        Ok(gap_response(&after.to_string()))
+                    }
                 }
             }
         }
@@ -443,7 +487,7 @@ pub async fn route_events(
 
 /// SEP-3415 uses `name` (plus `arguments`), not `event`. An unknown name is
 /// AE1's in-band `-32602`.
-fn valid_name(params: Option<&Value>) -> Result<&str, ErrorData> {
+pub(crate) fn valid_name(params: Option<&Value>) -> Result<&str, ErrorData> {
     let name = params
         .and_then(|p| p.get("name"))
         .and_then(Value::as_str)

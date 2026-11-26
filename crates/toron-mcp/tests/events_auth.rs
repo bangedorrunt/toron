@@ -297,3 +297,180 @@ async fn pin_b_cannot_poll_pin_a_subscription_by_id() {
     .expect_err("pin B must not probe terminated state of pin A's subscription");
     assert_eq!(err_term.code, toron_mcp::events::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn name_and_arguments_poll_auto_upserts_and_reads_top_level_ttl() {
+    use toron_core::events::principal::MAX_PIN_TTL_US;
+    use toron_core::events::store::{SqliteSubscriptionStore, SubscriptionStore};
+    use toron_mcp::events::route_events;
+
+    let path = std::env::temp_dir().join(format!(
+        "toron-events-upsert-poll-{}-{}.sqlite",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&path);
+    let pool = toron_core::index::schema::connect(path.to_str().unwrap())
+        .await
+        .unwrap();
+    toron_core::index::schema::migrate(&pool).await.unwrap();
+    let store = SqliteSubscriptionStore::new(pool);
+    let pin = Principal::Pin {
+        pin: "OrangeMaple".into(),
+        project: "flywheel".into(),
+    };
+
+    // Stock clients never call events/subscribe before events/poll.
+    let first = route_events(
+        "events/poll",
+        Some(&serde_json::json!({
+            "name": "mail.addressed",
+            "arguments": {"project": "flywheel"},
+            "cursor": null,
+            "maxEvents": 10
+        })),
+        &pin,
+        Some(&store),
+        1_000_000,
+    )
+    .await
+    .expect("routed")
+    .expect("name+arguments poll auto-upserts");
+    assert_eq!(first.0["events"].as_array().unwrap().len(), 0);
+
+    let subs = store.list_active().await.unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].principal, "OrangeMaple");
+    assert_eq!(subs[0].expires_us, Some(1_000_000 + MAX_PIN_TTL_US));
+
+    store
+        .append(
+            &subs[0].id,
+            &serde_json::json!({"event_id": "auto-e1", "name": "mail.addressed", "project": "flywheel"}),
+            1_000_500,
+        )
+        .await
+        .unwrap();
+
+    let second = route_events(
+        "events/poll",
+        Some(&serde_json::json!({
+            "name": "mail.addressed",
+            "arguments": {"project": "flywheel"},
+            "cursor": first.0["cursor"],
+            "maxEvents": 10
+        })),
+        &pin,
+        Some(&store),
+        1_001_000,
+    )
+    .await
+    .expect("routed")
+    .expect("second poll");
+    let events = second.0["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["eventId"], "auto-e1");
+
+    // Top-level ttlMs on events/subscribe overrides the default pin TTL.
+    let sub_res = route_events(
+        "events/subscribe",
+        Some(&serde_json::json!({
+            "name": "mail.addressed",
+            "arguments": {"project": "flywheel"},
+            "ttlMs": 120_000
+        })),
+        &pin,
+        Some(&store),
+        2_000_000,
+    )
+    .await
+    .expect("routed")
+    .expect("subscribe with top-level ttlMs");
+    let sub_id = sub_res.0["id"].as_str().unwrap();
+    let row = store.get(sub_id).await.unwrap().unwrap();
+    assert_eq!(row.expires_us, Some(2_000_000 + 120_000_000));
+}
+
+#[tokio::test]
+async fn http_events_list_passes_authorization_header_from_context() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let dir = std::env::temp_dir().join(format!(
+        "toron-events-http-auth-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let keys = toron_core::keys::generate();
+    let key_path = dir.join("op.ncryptsec");
+    toron_core::keys::write_encrypted_key(
+        &key_path,
+        &keys,
+        "test-pass",
+        toron_core::keys::TEST_LOG_N,
+    )
+    .unwrap();
+    let router = toron_mcp::router_with_isolated(dir.clone(), key_path, "test-pass")
+        .await
+        .unwrap();
+
+    let token_store = FileTokenStore::at_root(&toron_core::config::ToronPaths::resolve().root);
+    let token = toron_core::events::principal::mint(
+        Principal::Pin {
+            pin: "OrangeMaple".into(),
+            project: "flywheel".into(),
+        },
+        Scope::for_pin("OrangeMaple", "flywheel"),
+        1000,
+        &token_store,
+    )
+    .unwrap();
+
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "events/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "events-test", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/events": {}}}
+            }
+        }
+    });
+    let resp = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header("mcp-protocol-version", "2026-07-28")
+                .header("mcp-method", "events/list")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        parsed.get("result").is_some() && parsed["result"]["events"].is_array(),
+        "authorized events/list over HTTP must succeed: {text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -39,9 +39,35 @@ pub struct StreamDeps {
     pub tokens: Arc<dyn TokenStore>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamCorrelation {
+    StoreId,
+    RequestId,
+}
+
+fn jsonrpc_error_response(id: &Value, err: &rmcp::ErrorData) -> Response {
+    let mut error = json!({
+        "code": err.code.0,
+        "message": err.message,
+    });
+    if let Some(data) = &err.data {
+        error["data"] = data.clone();
+    }
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": error,
+        })),
+    )
+        .into_response()
+}
+
 struct StreamHost {
     store: Arc<dyn SubscriptionStore>,
     id: String,
+    correlation: StreamCorrelation,
     cursor: u64,
     model: StreamModel,
     pending: VecDeque<Event>,
@@ -71,7 +97,11 @@ impl StreamHost {
     }
 
     fn meta(&self) -> Value {
-        json!({"_meta": {SUBSCRIPTION_META_KEY: self.id}})
+        let key = match self.correlation {
+            StreamCorrelation::StoreId => json!(self.id),
+            StreamCorrelation::RequestId => self.result_id.clone(),
+        };
+        json!({"_meta": {SUBSCRIPTION_META_KEY: key}})
     }
 
     async fn step(&mut self) {
@@ -114,7 +144,7 @@ impl StreamHost {
             self.model = next;
             self.last_heartbeat_ms = now_ms;
             let mut params = self.meta();
-            params["now"] = json!(now_us);
+            params["cursor"] = json!(self.cursor.to_string());
             self.pending
                 .push_back(self.notification("notifications/events/heartbeat", params));
         }
@@ -179,8 +209,13 @@ impl StreamHost {
     }
 
     fn terminate(&mut self) {
+        let mut params = self.meta();
+        params["error"] = json!({
+            "code": crate::events::NOT_FOUND.0,
+            "message": "subscription terminated",
+        });
         self.pending
-            .push_back(self.notification("notifications/events/terminated", self.meta()));
+            .push_back(self.notification("notifications/events/terminated", params));
         let result = json!({
             "jsonrpc": "2.0",
             "id": self.result_id,
@@ -243,27 +278,67 @@ pub async fn stream_intercept(
             .run(Request::from_parts(parts, axum::body::Body::from(bytes)))
             .await;
     }
+    let result_id = request_value["id"].clone();
+    let now_us = StreamHost::now_ms() as i64 * 1000;
     let authorization = parts
         .headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
-    let Ok(principal) = crate::events::authorize_with_store(
-        authorization,
-        StreamHost::now_ms() as i64 * 1000,
-        state.tokens.as_ref(),
-    ) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
+    let principal =
+        match crate::events::authorize_with_store(authorization, now_us, state.tokens.as_ref()) {
+            Ok(p) => p,
+            Err(err) => return jsonrpc_error_response(&result_id, &err),
+        };
     let params = &request_value["params"];
-    let subscription_id = params["subscriptionId"].as_str().unwrap_or("").to_string();
-    if subscription_id.is_empty() {
-        return StatusCode::BAD_REQUEST.into_response();
+    let params_opt = (!params.is_null()).then_some(params);
+    if !crate::events::client_declares(params_opt, crate::events::EVENTS_EXTENSION) {
+        let err = rmcp::ErrorData::new(
+            rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+            "events/stream",
+            None,
+        );
+        return jsonrpc_error_response(&result_id, &err);
     }
-    if let Ok(Some(sub)) = state.store.get(&subscription_id).await
-        && !crate::events::principal_owns(&principal, &sub.principal)
-    {
-        return StatusCode::FORBIDDEN.into_response();
+    if let Err(err) = crate::events::authorize_verb("events/stream", params_opt, &principal) {
+        return jsonrpc_error_response(&result_id, &err);
     }
+    let subscription_id = params["subscriptionId"].as_str().unwrap_or("");
+    let (sub, correlation) = if !subscription_id.is_empty() {
+        match state.store.get(subscription_id).await {
+            Ok(Some(sub)) if crate::events::principal_owns(&principal, &sub.principal) => {
+                (sub, StreamCorrelation::StoreId)
+            }
+            Ok(Some(_)) | Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+            Err(e) => {
+                tracing::warn!("events/stream store lookup failed: {e}");
+                let err = rmcp::ErrorData::new(
+                    rmcp::model::ErrorCode::INTERNAL_ERROR,
+                    "subscription store unavailable",
+                    None,
+                );
+                return jsonrpc_error_response(&result_id, &err);
+            }
+        }
+    } else {
+        let name = match crate::events::valid_name(params_opt) {
+            Ok(n) => n,
+            Err(err) => return jsonrpc_error_response(&result_id, &err),
+        };
+        let spec =
+            crate::events::build_subscribe_spec(&principal, "push", name, params_opt, now_us);
+        match state.store.upsert_by_key(&spec).await {
+            Ok(sub) => (sub, StreamCorrelation::RequestId),
+            Err(e) => {
+                tracing::warn!("events/stream upsert failed: {e}");
+                let err = rmcp::ErrorData::new(
+                    rmcp::model::ErrorCode::INTERNAL_ERROR,
+                    format!("subscription upsert failed: {e}"),
+                    None,
+                );
+                return jsonrpc_error_response(&result_id, &err);
+            }
+        }
+    };
     let last_event_id = parts
         .headers
         .get("last-event-id")
@@ -276,13 +351,13 @@ pub async fn stream_intercept(
                 .and_then(|v| v.parse::<u64>().ok())
         })
         .or_else(|| params["cursor"].as_u64())
-        .unwrap_or(0);
-    let result_id = request_value["id"].clone();
+        .unwrap_or(sub.cursor);
     let heartbeat_ms = params["heartbeatMs"]
         .as_u64()
         .map(|v| v.clamp(1000, 60_000))
         .unwrap_or(HEARTBEAT_MS);
-    stream_sse(state, subscription_id, cursor, result_id, heartbeat_ms).into_response()
+    stream_sse_with_correlation(state, sub.id, correlation, cursor, result_id, heartbeat_ms)
+        .into_response()
 }
 
 /// Build the SSE response for an authorized `events/stream` JSON-RPC request.
@@ -293,9 +368,28 @@ pub fn stream_sse(
     result_id: Value,
     heartbeat_ms: u64,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    stream_sse_with_correlation(
+        state,
+        subscription_id,
+        StreamCorrelation::StoreId,
+        cursor,
+        result_id,
+        heartbeat_ms,
+    )
+}
+
+fn stream_sse_with_correlation(
+    state: StreamDeps,
+    subscription_id: String,
+    correlation: StreamCorrelation,
+    cursor: u64,
+    result_id: Value,
+    heartbeat_ms: u64,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let host = StreamHost {
         store: state.store,
         id: subscription_id,
+        correlation,
         cursor,
         model: StreamModel::new(None),
         pending: VecDeque::new(),
