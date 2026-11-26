@@ -281,7 +281,7 @@ pub async fn run_comms(
                     "project": a.project,
                     "agent": a.who,
                     "cursor_us": pos.cursor_us,
-                    "cursor_id": pos.cursor_id,
+                    "cursor_ids": pos.cursor_ids,
                 })),
                 Err(e) => {
                     render_json(

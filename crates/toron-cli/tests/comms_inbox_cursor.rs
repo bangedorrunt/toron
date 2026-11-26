@@ -65,9 +65,9 @@ fn a_fresh_reader_cursor_is_zero() {
     assert_eq!(v["project"], "demo");
     assert_eq!(v["agent"], "BlueLake");
     assert_eq!(v["cursor_us"], 0, "cold start reads zero: {v}");
-    assert_eq!(
-        v["cursor_id"], "",
-        "no last-read message on a cold start: {v}"
+    assert!(
+        v["cursor_ids"].as_array().is_some_and(|ids| ids.is_empty()),
+        "no consumed ids on a cold start: {v}"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -142,26 +142,19 @@ fn seed_same_second(dir: &Path) -> (String, String) {
             .note_committed_read("demo", "ReaderCID")
             .await
             .unwrap();
-        for i in 0..16 {
-            mailbox
-                .send_message(&send(&format!("later-{i}")))
-                .await
-                .unwrap();
-            let rows = mailbox.fetch_inbox(&fi).await.unwrap();
-            if let Some(m) = rows
-                .iter()
-                .find(|m| m.created_ts_us == NOW_US && m.id.as_str() > first_id.as_str())
-            {
-                return (first_id, m.id.clone());
-            }
-        }
-        panic!("no later rumor id in the same second");
+        mailbox.send_message(&send("later")).await.unwrap();
+        let rows = mailbox.fetch_inbox(&fi).await.unwrap();
+        let later = rows
+            .iter()
+            .find(|m| m.id != first_id)
+            .expect("a later mail in the same second");
+        assert_eq!(later.created_ts_us, NOW_US);
+        (first_id, later.id.clone())
     })
 }
 
 /// bd-686h: two mails in one second; after a pull reads the first, the CLI
-/// answer still names it and the `(created_us, id)` pair leaves the later one
-/// unread.
+/// answer names only that id, whatever the later mail's hash sorts as.
 #[test]
 fn inbox_cursor_same_second_read_names_only_the_first_message() {
     let dir = scratch("same-second");
@@ -171,10 +164,15 @@ fn inbox_cursor_same_second_read_names_only_the_first_message() {
         &["inbox", "cursor", "--project", "demo", "--as", "ReaderCID"],
     ));
     assert_eq!(answer["cursor_us"], NOW_US);
-    assert_eq!(answer["cursor_id"], first_id);
+    assert_eq!(answer["cursor_ids"], serde_json::json!([first_id]));
+    assert_ne!(later_id, first_id);
     assert!(
-        (NOW_US, later_id.as_str()) > (NOW_US, answer["cursor_id"].as_str().unwrap()),
-        "(created_us, id) says the later mail is unread"
+        !answer["cursor_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id.as_str() == Some(later_id.as_str())),
+        "the unread same-second mail is not in the consumed set"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

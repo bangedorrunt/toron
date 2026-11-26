@@ -167,12 +167,22 @@ pub struct InboxMessage {
     pub bead: Option<String>,
 }
 
-/// The pull cursor's position in rumor-time order. `cursor_id` is the rumor id
-/// of the message that advanced `cursor_us`; empty when nothing was read.
+/// The pull cursor: a high-water rumor time plus the ids actually consumed at
+/// that exact time. A rumor id is a hash, not an arrival order, so only set
+/// membership can tell two mails in the same second apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxCursor {
     pub cursor_us: i64,
-    pub cursor_id: String,
+    pub cursor_ids: Vec<String>,
+}
+
+impl InboxCursor {
+    /// Whether a message has passed this cursor. Earlier times are fully
+    /// consumed; the cursor's own time is consumed only by id membership.
+    pub fn consumes(&self, created_ts_us: i64, id: &str) -> bool {
+        created_ts_us < self.cursor_us
+            || (created_ts_us == self.cursor_us && self.cursor_ids.iter().any(|x| x == id))
+    }
 }
 
 /// S5 collapse window: identical (sender, subject, body-hash) messages
@@ -720,27 +730,33 @@ impl Mailbox {
         project: &str,
         agent: &str,
         seen_us: i64,
-        seen_id: &str,
+        seen_ids: &[String],
     ) -> anyhow::Result<()> {
         let Some(pool) = self.index_pool.as_ref() else {
             return Ok(());
         };
+        let ids = serde_json::to_string(seen_ids)?;
         sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_seen_id) \
+            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_seen_ids) \
              VALUES (?1, ?2, 'P', ?3, ?4) \
              ON CONFLICT(project_slug, agent_name, plane) \
              DO UPDATE SET \
                last_seen_us = MAX(last_seen_us, excluded.last_seen_us), \
-               last_seen_id = CASE \
-                 WHEN excluded.last_seen_us > last_seen_us THEN excluded.last_seen_id \
-                 WHEN excluded.last_seen_us = last_seen_us AND excluded.last_seen_id > last_seen_id \
-                   THEN excluded.last_seen_id \
-                 ELSE last_seen_id END",
+               last_seen_ids = CASE \
+                 WHEN excluded.last_seen_us > last_seen_us THEN excluded.last_seen_ids \
+                 WHEN excluded.last_seen_us = last_seen_us THEN ( \
+                   SELECT json_group_array(value) FROM ( \
+                     SELECT value FROM json_each(last_seen_ids) \
+                     UNION SELECT value FROM json_each(excluded.last_seen_ids) \
+                     ORDER BY value \
+                   ) \
+                 ) \
+                 ELSE last_seen_ids END",
         )
         .bind(project)
         .bind(agent)
         .bind(seen_us)
-        .bind(seen_id)
+        .bind(ids)
         .execute(pool)
         .await?;
         Ok(())
@@ -753,8 +769,7 @@ impl Mailbox {
         Ok(self.cursor_position(project, agent).await?.cursor_us)
     }
 
-    /// bd-686h: the same cursor with the id of the message that advanced it,
-    /// so a reader can order two mails sharing one rumor-second by identity.
+    /// bd-686h: the same cursor with the set of ids consumed at its high-water.
     pub async fn cursor_position(&self, project: &str, agent: &str) -> anyhow::Result<InboxCursor> {
         let project_slug = self.canonical_project(project).await;
         let Some(pool) = self.index_pool.as_ref() else {
@@ -764,17 +779,18 @@ impl Mailbox {
             );
         };
         let row: Option<(i64, String)> = sqlx::query_as(
-            "SELECT last_seen_us, last_seen_id FROM inbox_cursors \
+            "SELECT last_seen_us, last_seen_ids FROM inbox_cursors \
              WHERE project_slug = ?1 AND agent_name = ?2 AND plane = 'P'",
         )
         .bind(project_slug)
         .bind(agent)
         .fetch_optional(pool)
         .await?;
-        let (cursor_us, cursor_id) = row.unwrap_or((0, String::new()));
+        let (cursor_us, ids) = row.unwrap_or((0, String::new()));
+        let cursor_ids = serde_json::from_str(&ids).unwrap_or_default();
         Ok(InboxCursor {
             cursor_us,
-            cursor_id,
+            cursor_ids,
         })
     }
 
@@ -793,19 +809,15 @@ impl Mailbox {
                 ..Default::default()
             })
             .await?;
-        let head = messages
+        let high_water_us = messages.iter().map(|m| m.created_ts_us).max().unwrap_or(0);
+        let mut seen_ids: Vec<String> = messages
             .iter()
-            .max_by_key(|m| (m.created_ts_us, m.id.as_str()));
-        let (high_water_us, high_water_id) = head
-            .map(|m| (m.created_ts_us, m.id.clone()))
-            .unwrap_or((0, String::new()));
-        self.bump_inbox_cursor(
-            &project_slug,
-            agent,
-            high_water_us.max(current),
-            &high_water_id,
-        )
-        .await?;
+            .filter(|m| m.created_ts_us == high_water_us)
+            .map(|m| m.id.clone())
+            .collect();
+        seen_ids.sort();
+        self.bump_inbox_cursor(&project_slug, agent, high_water_us.max(current), &seen_ids)
+            .await?;
         self.read_inbox_cursor(&project_slug, agent).await
     }
 
@@ -1007,18 +1019,15 @@ impl Mailbox {
             messages.retain(|m| m.read_ts_us.is_none());
         }
         let since_last = args.since_ts.as_deref() == Some("last");
-        let cursor_us: i64 = if since_last {
-            self.read_inbox_cursor(&args.project_slug, &args.agent_name)
+        let cursor = if since_last {
+            self.cursor_position(&args.project_slug, &args.agent_name)
                 .await?
         } else {
-            0
+            InboxCursor {
+                cursor_us: 0,
+                cursor_ids: Vec::new(),
+            }
         };
-        let head = messages
-            .iter()
-            .max_by_key(|m| (m.created_ts_us, m.id.as_str()));
-        let (high_water_us, high_water_id) = head
-            .map(|m| (m.created_ts_us, m.id.clone()))
-            .unwrap_or((0, String::new()));
         if args.urgent_only || args.since_ts.is_some() || args.thread_id.is_some() {
             let mut q = args.clone();
             if since_last {
@@ -1026,17 +1035,8 @@ impl Mailbox {
             }
             messages = filter_inbox_messages(messages, &q, self.now_us())?;
             if since_last {
-                messages.retain(|m| m.created_ts_us > cursor_us);
+                messages.retain(|m| !cursor.consumes(m.created_ts_us, &m.id));
             }
-        }
-        if since_last {
-            self.bump_inbox_cursor(
-                &args.project_slug,
-                &args.agent_name,
-                high_water_us.max(cursor_us),
-                &high_water_id,
-            )
-            .await?;
         }
         let now_us = self.now_us();
         self.record_inbox_poll(&args.project_slug, &args.agent_name, now_us)
@@ -1049,6 +1049,22 @@ impl Mailbox {
         } else {
             messages
         };
+        if since_last {
+            let high_water_us = messages.iter().map(|m| m.created_ts_us).max().unwrap_or(0);
+            let mut seen_ids: Vec<String> = messages
+                .iter()
+                .filter(|m| m.created_ts_us == high_water_us)
+                .map(|m| m.id.clone())
+                .collect();
+            seen_ids.sort();
+            self.bump_inbox_cursor(
+                &args.project_slug,
+                &args.agent_name,
+                high_water_us.max(cursor.cursor_us),
+                &seen_ids,
+            )
+            .await?;
+        }
         self.resolve_sender_names(&mut messages).await;
         Ok(messages)
     }
@@ -3005,32 +3021,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    /// bd-686h: the cursor's id names the message that advanced the high-water,
-    /// so a later mail stamped in the same second is still unread by `(us, id)`.
-    #[tokio::test]
-    async fn a_same_second_cursor_names_only_the_read_message() {
-        const NOW_US: i64 = 1_700_000_000_500_000;
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("cursorid").await;
-        let mailbox = mailbox.with_clock(Arc::new(crate::index::writer::FakeClock::new(NOW_US)));
+    async fn cursor_fixture(
+        tag: &str,
+        now_us: i64,
+    ) -> (Mailbox, std::path::PathBuf, std::path::PathBuf) {
+        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool(tag).await;
+        let mailbox = mailbox.with_clock(Arc::new(crate::index::writer::FakeClock::new(now_us)));
         let (_s, _) = register(&mailbox, "demo", "SenderCID").await;
         let (_r, _) = register(&mailbox, "demo", "ReaderCID").await;
-        let fi = FetchInbox {
-            project_slug: "demo".into(),
-            agent_name: "ReaderCID".into(),
-            ..Default::default()
-        };
-        let send = |subject: &str| SendMessage {
+        (mailbox, db_path, data_dir)
+    }
+
+    fn cursor_send(subject: &str) -> SendMessage {
+        SendMessage {
             project_slug: "demo".into(),
             sender_name: "SenderCID".into(),
             to: vec!["ReaderCID".into()],
             subject: subject.into(),
-            body_md: "same second".into(),
+            body_md: "cursor probe".into(),
             ..Default::default()
-        };
+        }
+    }
 
-        mailbox.send_message(&send("first")).await.expect("first");
-        let rows = mailbox.fetch_inbox(&fi).await.expect("inbox");
-        assert_eq!(rows.len(), 1, "one visible message");
+    fn cursor_inbox(since_last: bool) -> FetchInbox {
+        FetchInbox {
+            project_slug: "demo".into(),
+            agent_name: "ReaderCID".into(),
+            since_ts: since_last.then(|| "last".into()),
+            ..Default::default()
+        }
+    }
+
+    /// bd-686h: a rumor id is a hash. An id sorting below a consumed one in the
+    /// same second is still unread, so id order cannot decide consumption.
+    #[test]
+    fn a_lower_hash_in_the_cursor_second_is_unread() {
+        let cursor = InboxCursor {
+            cursor_us: 42,
+            cursor_ids: vec!["bbbb".into()],
+        };
+        assert!(cursor.consumes(42, "bbbb"));
+        assert!(!cursor.consumes(42, "aaaa"), "a lower hash was not read");
+        assert!(!cursor.consumes(43, "bbbb"), "a later time was not read");
+    }
+
+    /// bd-686h: only the ids actually read are consumed in the cursor's own
+    /// second. A rumor id is a hash, so an id sorting below the read one must
+    /// still count as unread.
+    #[tokio::test]
+    async fn a_same_second_cursor_tracks_the_ids_it_read() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, db_path, data_dir) = cursor_fixture("cursorids", NOW_US).await;
+        mailbox
+            .send_message(&cursor_send("first"))
+            .await
+            .expect("first");
+        let rows = mailbox
+            .fetch_inbox(&cursor_inbox(false))
+            .await
+            .expect("inbox");
         let first = rows[0].clone();
         mailbox
             .note_committed_read("demo", "ReaderCID")
@@ -3040,37 +3089,124 @@ mod tests {
             .cursor_position("demo", "ReaderCID")
             .await
             .expect("position");
-        assert_eq!(pos.cursor_us, first.created_ts_us);
-        assert_eq!(pos.cursor_id, first.id, "the answer names the read mail");
+        assert_eq!(pos.cursor_us, NOW_US);
+        assert_eq!(pos.cursor_ids, vec![first.id.clone()]);
 
-        let mut later = None;
-        for i in 0..16 {
-            mailbox
-                .send_message(&send(&format!("later-{i}")))
-                .await
-                .expect("later");
-            let rows = mailbox.fetch_inbox(&fi).await.expect("inbox");
-            later = rows
-                .iter()
-                .find(|m| m.created_ts_us == first.created_ts_us && m.id > pos.cursor_id)
-                .cloned();
-            if later.is_some() {
-                break;
-            }
-        }
-        let later = later.expect("a larger rumor id in the same second");
+        mailbox
+            .send_message(&cursor_send("later"))
+            .await
+            .expect("later");
+        let rows = mailbox
+            .fetch_inbox(&cursor_inbox(false))
+            .await
+            .expect("inbox");
+        let later = rows.iter().find(|m| m.id != first.id).expect("later mail");
+        assert!(pos.consumes(NOW_US, &first.id));
+        assert!(!pos.consumes(later.created_ts_us, &later.id));
+        assert!(
+            !pos.consumes(NOW_US, &"0".repeat(64)),
+            "a lower id is not consumed either"
+        );
         assert_eq!(
             mailbox
                 .cursor_position("demo", "ReaderCID")
                 .await
                 .expect("position"),
             pos,
-            "an unread later mail leaves the cursor on the read one"
+            "an unread mail leaves the cursor alone"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-686h: mail arriving in the cursor's own second after the pull must
+    /// be returned by the next `--since last` pull, then join the consumed set.
+    #[tokio::test]
+    async fn a_same_second_mail_after_a_pull_is_returned_by_the_next_pull() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, db_path, data_dir) = cursor_fixture("cursorlate", NOW_US).await;
+        mailbox
+            .send_message(&cursor_send("first"))
+            .await
+            .expect("first");
+        let first = mailbox
+            .fetch_inbox(&cursor_inbox(true))
+            .await
+            .expect("first pull");
+        assert_eq!(first.len(), 1, "cold cursor returns the first mail");
+        let first_id = first[0].id.clone();
+
+        mailbox
+            .send_message(&cursor_send("later"))
+            .await
+            .expect("later");
+        let later = mailbox
+            .fetch_inbox(&cursor_inbox(true))
+            .await
+            .expect("second pull");
+        assert_eq!(later.len(), 1, "same-second later mail is not consumed");
+        let later_id = later[0].id.clone();
+        assert_ne!(later_id, first_id);
+
+        let mut expected = vec![first_id, later_id.clone()];
+        expected.sort();
+        assert_eq!(
+            mailbox
+                .cursor_position("demo", "ReaderCID")
+                .await
+                .expect("position")
+                .cursor_ids,
+            expected,
+            "the second pull unions the id it returned"
         );
         assert!(
-            (later.created_ts_us, later.id.as_str()) > (pos.cursor_us, pos.cursor_id.as_str()),
-            "tuple ordering says the later mail is unread"
+            mailbox
+                .fetch_inbox(&cursor_inbox(true))
+                .await
+                .expect("third pull")
+                .is_empty(),
+            "both ids are consumed now"
         );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-686h: a new high-water second replaces the old second's id set.
+    #[tokio::test]
+    async fn a_later_second_replaces_the_consumed_set() {
+        const NOW_US: i64 = 1_700_000_000_500_000;
+        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("cursorsec").await;
+        let clock = Arc::new(crate::index::writer::FakeClock::new(NOW_US));
+        let mailbox = mailbox.with_clock(clock.clone());
+        let (_s, _) = register(&mailbox, "demo", "SenderCID").await;
+        let (_r, _) = register(&mailbox, "demo", "ReaderCID").await;
+        mailbox
+            .send_message(&cursor_send("first"))
+            .await
+            .expect("first");
+        let first = mailbox
+            .fetch_inbox(&cursor_inbox(true))
+            .await
+            .expect("first pull");
+        let first_id = first[0].id.clone();
+
+        clock.advance(1_000_000);
+        mailbox
+            .send_message(&cursor_send("next second"))
+            .await
+            .expect("later second");
+        let later = mailbox
+            .fetch_inbox(&cursor_inbox(true))
+            .await
+            .expect("later pull");
+        assert_eq!(later.len(), 1, "the newer second is unconsumed");
+        let pos = mailbox
+            .cursor_position("demo", "ReaderCID")
+            .await
+            .expect("position");
+        assert_eq!(pos.cursor_us, NOW_US + 1_000_000);
+        assert_eq!(pos.cursor_ids, vec![later[0].id.clone()]);
+        assert!(!pos.cursor_ids.contains(&first_id), "old ids are dropped");
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
