@@ -1226,6 +1226,7 @@ impl Mailbox {
                 project_slug,
                 &res.agent_pubkey,
                 &res.path_pattern,
+                res.epoch as i64,
                 "released",
             )
             .await;
@@ -1321,6 +1322,7 @@ impl Mailbox {
             project_slug,
             &lease.agent_pubkey,
             &lease.path_pattern,
+            lease.epoch as i64,
             "revoked",
         )
         .await;
@@ -1445,8 +1447,14 @@ impl Mailbox {
                     self.now_timestamp(),
                 )?;
                 self.bus.publish(revoke.clone()).await?;
-                self.project_lease_status(&project_slug, &agent_pubkey, &path_pattern, "revoked")
-                    .await;
+                self.project_lease_status(
+                    &project_slug,
+                    &agent_pubkey,
+                    &path_pattern,
+                    lease.epoch as i64,
+                    "revoked",
+                )
+                .await;
                 self.record_transition(&project_slug, &d, "revoked", &revoke.id);
                 out.push(GhostRelease {
                     project_slug: project_slug.clone(),
@@ -1577,6 +1585,7 @@ impl Mailbox {
                 project_slug,
                 &lease.agent_pubkey,
                 &lease.path_pattern,
+                lease.epoch as i64,
                 "revoked",
             )
             .await;
@@ -1737,6 +1746,7 @@ impl Mailbox {
                 project_slug,
                 &lease.agent_pubkey,
                 &lease.path_pattern,
+                lease.epoch as i64,
                 "revoked",
             )
             .await;
@@ -2683,8 +2693,14 @@ impl Mailbox {
             epoch: acquire_epoch,
         })
         .await;
-        self.project_lease_status(project_slug, &holder.agent_pubkey, path, "released")
-            .await;
+        self.project_lease_status(
+            project_slug,
+            &holder.agent_pubkey,
+            path,
+            holder.epoch as i64,
+            "released",
+        )
+        .await;
         self.record_transition(project_slug, &d, "released", &release_event.id);
         self.record_transition(project_slug, &d, "acquired", &acquire_event.id);
 
@@ -3234,6 +3250,7 @@ impl Mailbox {
         project_slug: &str,
         agent_pubkey: &str,
         path_pattern: &str,
+        epoch: i64,
         status: &str,
     ) {
         let Some(pool) = self.index_pool() else {
@@ -3241,12 +3258,13 @@ impl Mailbox {
         };
         let r = sqlx::query(
             "UPDATE file_reservations SET status=? \
-             WHERE project_slug=? AND path_pattern=? AND agent_pubkey=?",
+             WHERE project_slug=? AND path_pattern=? AND agent_pubkey=? AND epoch <= ?",
         )
         .bind(status)
         .bind(project_slug)
         .bind(path_pattern)
         .bind(agent_pubkey)
+        .bind(epoch)
         .execute(pool)
         .await;
         if let Err(e) = r {
@@ -8100,6 +8118,63 @@ mod tests {
             acq2.soft_conflicts.is_empty(),
             "no soft conflicts: {acq2:?}"
         );
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+    #[tokio::test]
+    async fn terminal_projection_cannot_clobber_a_newer_epoch() {
+        let (mailbox, db_path, data_dir) = test_mailbox("epoch-guard").await;
+        let agent = register(&mailbox, "demo", "BlueLake").await;
+        let pubkey = agent.to_hex();
+        let path = "src/b.rs";
+        mailbox
+            .project_lease_upsert(LeaseUpsert {
+                project_slug: "demo",
+                agent_name: "BlueLake",
+                agent_pubkey: &pubkey,
+                path_pattern: path,
+                exclusive: true,
+                reason: "bd-90i7",
+                event_id: "epoch2",
+                expires_ts_us: None,
+                epoch: 2,
+                repo_root: None,
+            })
+            .await;
+
+        mailbox
+            .project_lease_status("demo", &pubkey, path, 1, "released")
+            .await;
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM file_reservations \
+             WHERE project_slug=?1 AND agent_pubkey=?2 AND path_pattern=?3",
+        )
+        .bind("demo")
+        .bind(&pubkey)
+        .bind(path)
+        .fetch_one(mailbox.index_pool().expect("pool"))
+        .await
+        .expect("status row");
+        assert_eq!(
+            status, "active",
+            "a stale terminal write must not touch epoch 2"
+        );
+
+        mailbox
+            .project_lease_status("demo", &pubkey, path, 2, "released")
+            .await;
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM file_reservations \
+             WHERE project_slug=?1 AND agent_pubkey=?2 AND path_pattern=?3",
+        )
+        .bind("demo")
+        .bind(&pubkey)
+        .bind(path)
+        .fetch_one(mailbox.index_pool().expect("pool"))
+        .await
+        .expect("status row");
+        assert_eq!(status, "released", "the owning epoch can still be released");
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);

@@ -141,6 +141,224 @@ fn sim_config() -> ProptestConfig {
     config
 }
 
+async fn run_case(ops: &[Op]) {
+    let (mailbox, clock, pool, db, data_dir, pubkeys) = world().await;
+
+    for (batch_no, batch) in ops.chunks(4).enumerate() {
+        let ctx = format!("batch {batch_no} of {ops:?}");
+
+        for op in batch.iter() {
+            match op {
+                Op::Advance { secs } => clock.advance(*secs as i64 * 1_000_000),
+                Op::Sweep => {
+                    sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = ?1")
+                        .bind(PROJECT)
+                        .execute(&pool)
+                        .await
+                        .expect("idle holders for sweep");
+                    clock.advance(181 * 1_000_000);
+                    let now = clock.now_us();
+                    for r in mailbox
+                        .active_reservations(PROJECT)
+                        .await
+                        .expect("sweep reads the live set")
+                    {
+                        let liveness_us = DEFAULT_RESERVATION_TTL_SECS as i64 * 1_000_000;
+                        assert!(
+                            r.expires_ts_us.is_none_or(|exp| exp + liveness_us > now),
+                            "I4 after sweep: an expired lease outlived its TTL plus the liveness window: {r:?} at {now}; {ctx}"
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let before = mailbox
+            .list_file_reservations(PROJECT, None, None)
+            .await
+            .expect("board before batch");
+        let before_set: BTreeSet<_> = before.iter().map(lease_key).collect();
+
+        let competing: Vec<(usize, usize)> = (0..batch.len())
+            .flat_map(|i| {
+                (i + 1..batch.len()).filter_map(move |j| match (&batch[i], &batch[j]) {
+                    (
+                        Op::Acquire {
+                            agent: a,
+                            paths: pa,
+                            exclusive: ea,
+                            ..
+                        },
+                        Op::Acquire {
+                            agent: b,
+                            paths: pb,
+                            exclusive: eb,
+                            ..
+                        },
+                    ) if a != b
+                        && *ea
+                        && *eb
+                        && pa
+                            .iter()
+                            .any(|x| pb.iter().any(|y| overlaps(PATHS[*x], PATHS[*y]))) =>
+                    {
+                        Some((i, j))
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+
+        let mut futures: Vec<Pin<Box<dyn Future<Output = Outcome>>>> = Vec::new();
+        let mut acquire_index = Vec::new();
+        for (i, op) in batch.iter().enumerate() {
+            match op {
+                Op::Acquire {
+                    agent,
+                    paths,
+                    exclusive,
+                    ttl,
+                } => {
+                    acquire_index.push((i, futures.len()));
+                    let paths = paths_of(paths);
+                    let m = &mailbox;
+                    futures.push(Box::pin(async move {
+                        let r = m
+                            .file_reservation_paths(
+                                PROJECT,
+                                PINS[*agent],
+                                &paths,
+                                Some(*ttl),
+                                *exclusive,
+                                Some("bd-gdg2.7"),
+                            )
+                            .await
+                            .expect("acquire");
+                        Outcome::Acquire(r.granted.iter().map(|g| g.path_pattern.clone()).collect())
+                    }));
+                }
+                Op::Release { agent, paths } => {
+                    let paths = paths_of(paths);
+                    let m = &mailbox;
+                    futures.push(Box::pin(async move {
+                        m.release_file_reservations(PROJECT, PINS[*agent], &paths)
+                            .await
+                            .expect("release");
+                        Outcome::Release
+                    }));
+                }
+                Op::Renew { agent, extend } => {
+                    let m = &mailbox;
+                    futures.push(Box::pin(async move {
+                        m.renew_file_reservations(PROJECT, PINS[*agent], &[], *extend)
+                            .await
+                            .expect("renew");
+                        Outcome::Renew
+                    }));
+                }
+                Op::Advance { .. } | Op::Sweep => {}
+            }
+        }
+        let outcomes = join_all(futures).await;
+
+        for (i, j) in competing {
+            let granted_i = acquire_index
+                .iter()
+                .find(|(batch_idx, _)| *batch_idx == i)
+                .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
+                    Outcome::Acquire(paths) => Some(paths.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let granted_j = acquire_index
+                .iter()
+                .find(|(batch_idx, _)| *batch_idx == j)
+                .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
+                    Outcome::Acquire(paths) => Some(paths.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            assert!(
+                !granted_i
+                    .iter()
+                    .any(|p| granted_j.iter().any(|q| overlaps(p, q))),
+                "I2: two overlapping exclusive acquires both granted on an overlapping path; granted_i={granted_i:?} granted_j={granted_j:?}; {ctx}"
+            );
+        }
+
+        let board = mailbox
+            .list_file_reservations(PROJECT, None, None)
+            .await
+            .expect("board after batch");
+        let kernel = mailbox
+            .active_reservations(PROJECT)
+            .await
+            .expect("kernel view after batch");
+        let board_set: BTreeSet<_> = board.iter().map(lease_key).collect();
+        let kernel_set: BTreeSet<_> = kernel.iter().map(lease_key).collect();
+        assert_eq!(board_set, kernel_set, "I3 board vs kernel; {ctx}");
+
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT agent_pubkey, path_pattern FROM file_reservations \
+             WHERE project_slug = ?1 AND status = 'active'",
+        )
+        .bind(PROJECT)
+        .fetch_all(&pool)
+        .await
+        .expect("projection");
+        for r in &kernel {
+            assert!(
+                rows.iter()
+                    .any(|row| row.0 == r.agent_pubkey && row.1 == r.path_pattern),
+                "I3 kernel lease missing from projection: {r:?}; {ctx}"
+            );
+        }
+
+        for (i, a) in kernel.iter().enumerate() {
+            if !a.exclusive {
+                continue;
+            }
+            for b in kernel.iter().skip(i + 1) {
+                assert!(
+                    !b.exclusive
+                        || a.agent_pubkey == b.agent_pubkey
+                        || !overlaps(&a.path_pattern, &b.path_pattern),
+                    "I1: overlapping exclusive leases by different agents: {a:?} {b:?}; {ctx}"
+                );
+            }
+        }
+
+        let now = clock.now_us();
+        for gone in before_set.difference(&kernel_set) {
+            let prior = before.iter().find(|r| lease_key(r) == *gone);
+            let released_by_holder = batch.iter().any(|op| match op {
+                Op::Release { agent, .. } => {
+                    prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
+                }
+                _ => false,
+            });
+            let expired = prior
+                .and_then(|r| r.expires_ts_us)
+                .is_some_and(|exp| exp <= now);
+            let acquired_same = batch.iter().any(|op| match op {
+                Op::Acquire { agent, paths, .. } => {
+                    prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
+                        && paths.iter().any(|&i| overlaps(PATHS[i], &gone.1))
+                }
+                _ => false,
+            });
+            assert!(
+                released_by_holder || expired || acquired_same,
+                "I5: a non-holder release removed {gone:?}; {ctx}"
+            );
+        }
+    }
+
+    let _ = std::fs::remove_file(&db);
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 proptest! {
     #![proptest_config(sim_config())]
 
@@ -150,215 +368,59 @@ proptest! {
             .enable_all()
             .build()
             .expect("runtime");
-        runtime.block_on(async {
-            let (mailbox, clock, pool, db, data_dir, pubkeys) = world().await;
+        runtime.block_on(run_case(&ops));
+    }
+}
 
-            for (batch_no, batch) in ops.chunks(4).enumerate() {
-                let ctx = format!("batch {batch_no} of {ops:?}");
-
-                for op in batch.iter() {
-                    match op {
-                        Op::Advance { secs } => clock.advance(*secs as i64 * 1_000_000),
-                        Op::Sweep => {
-                            sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = ?1")
-                                .bind(PROJECT)
-                                .execute(&pool)
-                                .await
-                                .expect("idle holders for sweep");
-                            clock.advance(181 * 1_000_000);
-                            let now = clock.now_us();
-                            for r in mailbox
-                                .active_reservations(PROJECT)
-                                .await
-                                .expect("sweep reads the live set")
-                            {
-                                let liveness_us = DEFAULT_RESERVATION_TTL_SECS as i64 * 1_000_000;
-                                assert!(
-                                    r.expires_ts_us
-                                        .is_none_or(|exp| exp + liveness_us > now),
-                                    "I4 after sweep: an expired lease outlived its TTL plus the liveness window: {r:?} at {now}; {ctx}"
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-
-                let before = mailbox
-                    .list_file_reservations(PROJECT, None, None)
-                    .await
-                    .expect("board before batch");
-                let before_set: BTreeSet<_> = before.iter().map(lease_key).collect();
-
-                let competing: Vec<(usize, usize)> = (0..batch.len())
-                    .flat_map(|i| {
-                        (i + 1..batch.len()).filter_map(move |j| match (&batch[i], &batch[j]) {
-                            (
-                                Op::Acquire { agent: a, paths: pa, exclusive: ea, .. },
-                                Op::Acquire { agent: b, paths: pb, exclusive: eb, .. },
-                            ) if a != b && *ea && *eb
-                                && pa.iter().any(|x| pb.iter().any(|y| overlaps(PATHS[*x], PATHS[*y]))) =>
-                            {
-                                Some((i, j))
-                            }
-                            _ => None,
-                        })
-                    })
-                    .collect();
-
-                let mut futures: Vec<Pin<Box<dyn Future<Output = Outcome>>>> = Vec::new();
-                let mut acquire_index = Vec::new();
-                for (i, op) in batch.iter().enumerate() {
-                    match op {
-                        Op::Acquire { agent, paths, exclusive, ttl } => {
-                            acquire_index.push((i, futures.len()));
-                            let paths = paths_of(paths);
-                            let m = &mailbox;
-                            futures.push(Box::pin(async move {
-                                let r = m
-                                    .file_reservation_paths(
-                                        PROJECT,
-                                        PINS[*agent],
-                                        &paths,
-                                        Some(*ttl),
-                                        *exclusive,
-                                        Some("bd-gdg2.7"),
-                                    )
-                                    .await
-                                    .expect("acquire");
-                                Outcome::Acquire(
-                                    r.granted
-                                        .iter()
-                                        .map(|g| g.path_pattern.clone())
-                                        .collect(),
-                                )
-                            }));
-                        }
-                        Op::Release { agent, paths } => {
-                            let paths = paths_of(paths);
-                            let m = &mailbox;
-                            futures.push(Box::pin(async move {
-                                m
-                                    .release_file_reservations(PROJECT, PINS[*agent], &paths)
-                                    .await
-                                    .expect("release");
-                                Outcome::Release
-                            }));
-                        }
-                        Op::Renew { agent, extend } => {
-                            let m = &mailbox;
-                            futures.push(Box::pin(async move {
-                                m
-                                    .renew_file_reservations(
-                                        PROJECT,
-                                        PINS[*agent],
-                                        &[],
-                                        *extend,
-                                    )
-                                    .await
-                                    .expect("renew");
-                                Outcome::Renew
-                            }));
-                        }
-                        Op::Advance { .. } | Op::Sweep => {}
-                    }
-                }
-                let outcomes = join_all(futures).await;
-
-                for (i, j) in competing {
-                    let granted_i = acquire_index
-                        .iter()
-                        .find(|(batch_idx, _)| *batch_idx == i)
-                        .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
-                            Outcome::Acquire(paths) => Some(paths.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    let granted_j = acquire_index
-                        .iter()
-                        .find(|(batch_idx, _)| *batch_idx == j)
-                        .and_then(|(_, out_idx)| match &outcomes[*out_idx] {
-                            Outcome::Acquire(paths) => Some(paths.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    assert!(
-                        !granted_i
-                            .iter()
-                            .any(|p| granted_j.iter().any(|q| overlaps(p, q))),
-                        "I2: two overlapping exclusive acquires both granted on an overlapping path; granted_i={granted_i:?} granted_j={granted_j:?}; {ctx}"
-                    );
-                }
-
-                let board = mailbox
-                    .list_file_reservations(PROJECT, None, None)
-                    .await
-                    .expect("board after batch");
-                let kernel = mailbox
-                    .active_reservations(PROJECT)
-                    .await
-                    .expect("kernel view after batch");
-                let board_set: BTreeSet<_> = board.iter().map(lease_key).collect();
-                let kernel_set: BTreeSet<_> = kernel.iter().map(lease_key).collect();
-                assert_eq!(board_set, kernel_set, "I3 board vs kernel; {ctx}");
-
-                let rows: Vec<(String, String)> = sqlx::query_as(
-                    "SELECT agent_pubkey, path_pattern FROM file_reservations \
-                     WHERE project_slug = ?1 AND status = 'active'",
-                )
-                .bind(PROJECT)
-                .fetch_all(&pool)
-                .await
-                .expect("projection");
-                for r in &kernel {
-                    assert!(
-                        rows.iter().any(|row| row.0 == r.agent_pubkey && row.1 == r.path_pattern),
-                        "I3 kernel lease missing from projection: {r:?}; {ctx}"
-                    );
-                }
-
-                for (i, a) in kernel.iter().enumerate() {
-                    if !a.exclusive {
-                        continue;
-                    }
-                    for b in kernel.iter().skip(i + 1) {
-                        assert!(
-                            !b.exclusive
-                                || a.agent_pubkey == b.agent_pubkey
-                                || !overlaps(&a.path_pattern, &b.path_pattern),
-                            "I1: overlapping exclusive leases by different agents: {a:?} {b:?}; {ctx}"
-                        );
-                    }
-                }
-
-                let now = clock.now_us();
-                for gone in before_set.difference(&kernel_set) {
-                    let prior = before.iter().find(|r| lease_key(r) == *gone);
-                    let released_by_holder = batch.iter().any(|op| match op {
-                        Op::Release { agent, .. } => {
-                            prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
-                        }
-                        _ => false,
-                    });
-                    let expired = prior
-                        .and_then(|r| r.expires_ts_us)
-                        .is_some_and(|exp| exp <= now);
-                    let acquired_same = batch.iter().any(|op| match op {
-                        Op::Acquire { agent, paths, .. } => {
-                            prior.is_some_and(|r| r.agent_pubkey == pubkeys[*agent])
-                                && paths.iter().any(|&i| overlaps(PATHS[i], &gone.1))
-                        }
-                        _ => false,
-                    });
-                    assert!(
-                        released_by_holder || expired || acquired_same,
-                        "I5: a non-holder release removed {gone:?}; {ctx}"
-                    );
-                }
-            }
-
-            let _ = std::fs::remove_file(&db);
-            let _ = std::fs::remove_dir_all(&data_dir);
-        });
+#[test]
+fn a_stale_release_projection_keeps_the_kernel_lease() {
+    let schedule = [
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1],
+            exclusive: false,
+            ttl: 1,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![3, 1],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![1, 3],
+        },
+        Op::Renew {
+            agent: 1,
+            extend: 108,
+        },
+        Op::Release {
+            agent: 2,
+            paths: vec![1],
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![1, 0],
+            exclusive: false,
+            ttl: 1,
+        },
+        Op::Renew {
+            agent: 0,
+            extend: 4,
+        },
+        Op::Acquire {
+            agent: 3,
+            paths: vec![1],
+            exclusive: false,
+            ttl: 30,
+        },
+    ];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    for _ in 0..50 {
+        runtime.block_on(run_case(&schedule));
     }
 }
