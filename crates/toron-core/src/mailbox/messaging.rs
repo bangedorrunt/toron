@@ -647,6 +647,7 @@ impl Mailbox {
                 Tag::parse(["importance", &importance]).expect("importance"),
                 Tag::parse(["from", &args.sender_name]).expect("from"),
                 Tag::parse(["mid", &visible_id]).expect("mid"),
+                Tag::parse(["ts_ms", &now_us.to_string()]).expect("ts_ms"),
             ];
             match build_event(
                 &sender_keys,
