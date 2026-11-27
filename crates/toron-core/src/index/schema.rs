@@ -118,6 +118,10 @@ pub static ADDITIVE_TABLES: &[AdditiveTable] = &[
         name: "events_subscriptions",
         ddl: include_str!("../../schema/additive/events_subscriptions.sql"),
     },
+    AdditiveTable {
+        name: "event_dispatcher_cursor",
+        ddl: include_str!("../../schema/additive/event_dispatcher_cursor.sql"),
+    },
 ];
 
 /// A store's version, in its two parts: what an opening binary must ship,

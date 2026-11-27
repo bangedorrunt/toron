@@ -516,12 +516,12 @@ async fn start_events_dispatcher(
     let pool = mailbox.index_pool()?.clone();
     let store: std::sync::Arc<dyn toron_core::events::store::SubscriptionStore> =
         std::sync::Arc::new(toron_core::events::store::SqliteSubscriptionStore::new(
-            pool,
+            pool.clone(),
         ));
-    let dispatcher = std::sync::Arc::new(toron_core::events::dispatcher::EventDispatcher::new(
-        mailbox.bus().clone(),
-        store,
-    ));
+    let dispatcher = std::sync::Arc::new(
+        toron_core::events::dispatcher::EventDispatcher::new(mailbox.bus().clone(), store)
+            .with_tail(pool),
+    );
     match dispatcher.start().await {
         Ok(handle) => {
             tracing::info!("events dispatcher started (one trusted bus subscription)");

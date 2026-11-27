@@ -341,3 +341,306 @@ async fn gift_wrap_kind_1059_resolves_pin_and_project_and_filters_subscriptions(
         "flywheel mail must not match toron sub"
     );
 }
+
+// bd-dgq1a: the dispatcher must source facts from the durable store (which
+// every writer reaches), not only from its own in-process bus fanout.
+
+fn bus_cfg() -> InProcessBusConfig {
+    InProcessBusConfig {
+        auth: AuthPolicy::AcceptAll,
+        allowlist: Vec::new(),
+        channel_capacity: 128,
+        detailed_stage_logging: false,
+    }
+}
+
+async fn two_handle_store(
+    path: &std::path::Path,
+) -> (
+    Arc<dyn Bus>,
+    Arc<dyn Bus>,
+    Arc<dyn SubscriptionStore>,
+    sqlx::SqlitePool,
+) {
+    let _ = std::fs::remove_file(path);
+    let name = path.to_str().unwrap();
+    let pool_a = toron_core::index::schema::connect(name).await.unwrap();
+    toron_core::index::schema::migrate(&pool_a).await.unwrap();
+    let bus_a: Arc<dyn Bus> =
+        Arc::new(InProcessBus::open(pool_a.clone(), bus_cfg()).await.unwrap());
+    let pool_b = toron_core::index::schema::connect(name).await.unwrap();
+    let bus_b: Arc<dyn Bus> = Arc::new(InProcessBus::open(pool_b, bus_cfg()).await.unwrap());
+    let store: Arc<dyn SubscriptionStore> = Arc::new(SqliteSubscriptionStore::new(pool_a.clone()));
+    (bus_a, bus_b, store, pool_a)
+}
+
+fn addressed_mail(
+    keys: &Keys,
+    pin: &str,
+    project: &str,
+    content: &str,
+) -> toron_core::nostr::Event {
+    build_event(
+        keys,
+        toron_core::nostr::kinds::toron_kind(CHANNEL_MESSAGE),
+        content,
+        vec![
+            Tag::parse(["p", pin]).unwrap(),
+            Tag::parse(["t", project]).unwrap(),
+        ],
+        toron_core::nostr::Timestamp::now(),
+    )
+    .unwrap()
+}
+
+async fn mail_hints(store: &Arc<dyn SubscriptionStore>, id: &str) -> Vec<serde_json::Value> {
+    store
+        .poll(id, 0, 50)
+        .await
+        .unwrap()
+        .events
+        .into_iter()
+        .filter_map(|d| serde_json::from_str::<serde_json::Value>(&d.payload).ok())
+        .filter(|v| v["name"] == "mail.addressed")
+        .collect()
+}
+
+async fn wait_mail_hints(
+    store: &Arc<dyn SubscriptionStore>,
+    id: &str,
+    want: usize,
+) -> Vec<serde_json::Value> {
+    for _ in 0..40 {
+        let rows = mail_hints(store, id).await;
+        if rows.len() >= want {
+            return rows;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    mail_hints(store, id).await
+}
+
+#[tokio::test]
+async fn a_second_bus_handle_on_the_same_store_wakes_the_dispatcher() {
+    let path =
+        std::env::temp_dir().join(format!("toron-events-xtail-{}.sqlite", std::process::id()));
+    let (bus, writer, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+    let dispatcher = Arc::new(EventDispatcher::new(bus.clone(), store.clone()).with_tail(pool));
+    let _handle = dispatcher.start().await.expect("dispatcher starts");
+
+    // Different bus handle, same durable store: the fanout never reaches the
+    // dispatcher's subscription, but the stored arrival must.
+    writer
+        .publish(addressed_mail(
+            &Keys::generate(),
+            "AmberProbe",
+            "flywheel",
+            "from-a-second-handle",
+        ))
+        .await
+        .expect("publish on second handle");
+
+    let rows = wait_mail_hints(&store, &sub.id, 1).await;
+    assert_eq!(
+        rows.len(),
+        1,
+        "a cross-process mail must become one mail.addressed hint"
+    );
+}
+
+#[tokio::test]
+async fn the_same_event_on_both_paths_delivers_once() {
+    use toron_core::events::catalogue::Fact;
+    use toron_core::events::dispatcher::dispatch_fact;
+
+    let path =
+        std::env::temp_dir().join(format!("toron-events-dedupe-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let pool = toron_core::index::schema::connect(path.to_str().unwrap())
+        .await
+        .unwrap();
+    toron_core::index::schema::migrate(&pool).await.unwrap();
+    let store: Arc<dyn SubscriptionStore> = Arc::new(SqliteSubscriptionStore::new(pool));
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+
+    let fact = Fact {
+        id: "evt-both-paths".into(),
+        kind: 9,
+        subject_pin: Some("AmberProbe".into()),
+        project: Some("flywheel".into()),
+        ..Fact::default()
+    };
+    dispatch_fact(&fact, store.as_ref(), now_us())
+        .await
+        .unwrap();
+    dispatch_fact(&fact, store.as_ref(), now_us())
+        .await
+        .unwrap();
+
+    let rows = mail_hints(&store, &sub.id).await;
+    assert_eq!(
+        rows.len(),
+        1,
+        "one hint per (subscription, event) even when both paths fire"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_resumes_from_the_cursor_without_replaying() {
+    let path =
+        std::env::temp_dir().join(format!("toron-events-resume-{}.sqlite", std::process::id()));
+    let (bus, writer, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+    let keys = Keys::generate();
+
+    let dispatcher =
+        Arc::new(EventDispatcher::new(bus.clone(), store.clone()).with_tail(pool.clone()));
+    let handle = dispatcher.start().await.expect("dispatcher starts");
+    writer
+        .publish(addressed_mail(
+            &keys,
+            "AmberProbe",
+            "flywheel",
+            "before-restart",
+        ))
+        .await
+        .unwrap();
+    let first = wait_mail_hints(&store, &sub.id, 1).await;
+    assert_eq!(first.len(), 1, "first mail delivered before restart");
+    drop(handle);
+
+    let restarted = Arc::new(EventDispatcher::new(bus.clone(), store.clone()).with_tail(pool));
+    let _handle = restarted.start().await.expect("dispatcher restarts");
+    writer
+        .publish(addressed_mail(
+            &keys,
+            "AmberProbe",
+            "flywheel",
+            "after-restart",
+        ))
+        .await
+        .unwrap();
+    let both = wait_mail_hints(&store, &sub.id, 2).await;
+    assert_eq!(
+        both.len(),
+        2,
+        "restart delivers only the new mail, never replays the first"
+    );
+    let ids: Vec<_> = both
+        .iter()
+        .map(|v| v["event_id"].as_str().unwrap_or_default())
+        .collect();
+    assert_ne!(ids[0], ids[1], "two distinct events");
+}
+
+#[tokio::test]
+async fn a_first_start_begins_at_the_bus_head_without_replaying_old_mail() {
+    let path =
+        std::env::temp_dir().join(format!("toron-events-head-{}.sqlite", std::process::id()));
+    let (bus, writer, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+
+    let old = addressed_mail(&Keys::generate(), "AmberProbe", "flywheel", "old");
+    let old_id = old.id.to_hex();
+    writer.publish(old).await.expect("old mail before start");
+
+    let dispatcher = Arc::new(EventDispatcher::new(bus.clone(), store.clone()).with_tail(pool));
+    let _handle = dispatcher.start().await.expect("dispatcher starts");
+
+    let new = addressed_mail(&Keys::generate(), "AmberProbe", "flywheel", "new");
+    let new_id = new.id.to_hex();
+    writer.publish(new).await.expect("new mail after start");
+
+    let _ = wait_mail_hints(&store, &sub.id, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let rows = mail_hints(&store, &sub.id).await;
+    assert_eq!(rows.len(), 1, "an upgrade must not replay the old archive");
+    assert_eq!(rows[0]["event_id"], new_id, "only the new mail landed");
+    assert_ne!(
+        rows[0]["event_id"], old_id,
+        "the old mail was not redelivered"
+    );
+}
+
+#[tokio::test]
+async fn embedded_and_rpc_mail_each_produce_one_frame() {
+    let path = std::env::temp_dir().join(format!(
+        "toron-events-two-paths-{}.sqlite",
+        std::process::id()
+    ));
+    let (bus, writer, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+    let dispatcher = Arc::new(EventDispatcher::new(bus.clone(), store.clone()).with_tail(pool));
+    let _handle = dispatcher.start().await.expect("dispatcher starts");
+
+    let keys = Keys::generate();
+    let embedded = addressed_mail(&keys, "AmberProbe", "flywheel", "embedded");
+    let embedded_id = embedded.id.to_hex();
+    writer.publish(embedded).await.expect("embedded writer");
+    let rpc = addressed_mail(&keys, "AmberProbe", "flywheel", "rpc");
+    let rpc_id = rpc.id.to_hex();
+    bus.publish(rpc).await.expect("rpc writer");
+
+    let rows = wait_mail_hints(&store, &sub.id, 2).await;
+    assert_eq!(rows.len(), 2, "one frame per mail from each publish path");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let rows = mail_hints(&store, &sub.id).await;
+    assert_eq!(rows.len(), 2, "neither path doubled a frame");
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|v| v["event_id"].as_str().unwrap_or_default())
+        .collect();
+    assert!(ids.contains(&embedded_id.as_str()));
+    assert!(ids.contains(&rpc_id.as_str()));
+}

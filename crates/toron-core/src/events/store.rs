@@ -150,6 +150,17 @@ pub trait SubscriptionStore: Send + Sync {
 
     async fn get(&self, id: &str) -> anyhow::Result<Option<Subscription>>;
     async fn list_active(&self) -> anyhow::Result<Vec<Subscription>>;
+
+    /// Durable dispatcher position in `bus_events.rowid`. `None` means this
+    /// dispatcher never saved one, so it starts at the current head.
+    async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+        Ok(None)
+    }
+
+    async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()>;
     async fn poll(&self, id: &str, after: u64, limit: u32) -> anyhow::Result<Page>;
     async fn unsubscribe(&self, id: &str, principal: &str) -> anyhow::Result<bool>;
@@ -389,7 +400,45 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         Ok(rows.into_iter().map(row_to_sub).collect())
     }
 
+    async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+        let rowid: Option<i64> =
+            sqlx::query_scalar("SELECT seq FROM event_dispatcher_cursor WHERE id = 'events'")
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(rowid.map(|v| v.max(0) as u64))
+    }
+
+    async fn set_dispatcher_cursor(&self, rowid: u64) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO event_dispatcher_cursor (id, seq) VALUES ('events', ?1) \
+             ON CONFLICT(id) DO UPDATE SET seq = excluded.seq",
+        )
+        .bind(i64::try_from(rowid).unwrap_or(i64::MAX))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()> {
+        // The unique (subscription, event) key makes the fanout hint and the
+        // durable tail idempotent in one atomic write on the writer connection.
+        if let Some(event_id) = payload
+            .get("event_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            let claimed = sqlx::query(
+                "INSERT OR IGNORE INTO event_delivery_keys (subscription_id, event_id) VALUES (?, ?)",
+            )
+            .bind(id)
+            .bind(event_id)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            if claimed == 0 {
+                return Ok(());
+            }
+        }
         sqlx::query(
             "INSERT INTO event_deliveries (subscription_id, payload, created_us) VALUES (?, ?, ?)",
         )

@@ -260,6 +260,8 @@ pub async fn dispatch_fact(
     let cmds = plan_dispatch(&resolved, &subs, now_us);
     let mut delivered = 0;
     for cmd in cmds {
+        // (subscription, event) is the delivery identity: the unique index
+        // makes the fanout and durable tail paths idempotent on the same row.
         store
             .append(&cmd.subscription_id, &cmd.hint, cmd.now_us)
             .await?;
@@ -272,6 +274,19 @@ pub struct EventDispatcher {
     bus: Arc<dyn Bus>,
     store: Arc<dyn SubscriptionStore>,
     clock: Arc<dyn Clock>,
+    /// Read-only handle on the shared index. The in-process subscription is
+    /// only a wake hint: cross-process writers land in `bus_events`, which
+    /// this tail reads. Cursor and delivery writes go through `store`.
+    tail_pool: Option<sqlx::SqlitePool>,
+}
+
+/// Head of the durable bus, used once when no cursor was ever saved so an
+/// upgrade never replays the whole archive into live subscriptions.
+async fn bus_head(pool: &sqlx::SqlitePool) -> anyhow::Result<i64> {
+    let rowid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM bus_events")
+        .fetch_one(pool)
+        .await?;
+    Ok(rowid)
 }
 
 impl EventDispatcher {
@@ -280,6 +295,7 @@ impl EventDispatcher {
             bus,
             store,
             clock: Arc::new(SystemClock),
+            tail_pool: None,
         }
     }
 
@@ -287,6 +303,55 @@ impl EventDispatcher {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    #[must_use]
+    pub fn with_tail(mut self, pool: sqlx::SqlitePool) -> Self {
+        self.tail_pool = Some(pool);
+        self
+    }
+
+    /// Read one page of durable bus rows. The cursor moves only past rows
+    /// that were dispatched, and is saved through the writer-backed store.
+    async fn tail_once(self: &Arc<Self>, pool: &sqlx::SqlitePool, cursor: i64) -> i64 {
+        let rows: Vec<(i64, String)> = match sqlx::query_as(
+            "SELECT rowid, raw_json FROM bus_events WHERE rowid > ?1 ORDER BY rowid ASC LIMIT 256",
+        )
+        .bind(cursor)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!("events dispatcher tail read failed: {e}");
+                return cursor;
+            }
+        };
+        let mut next = cursor;
+        for (rowid, raw) in rows {
+            let event = match serde_json::from_str::<Event>(&raw) {
+                Ok(event) => event,
+                Err(e) => {
+                    tracing::warn!(rowid, "events dispatcher skipped unparseable row: {e}");
+                    next = rowid;
+                    continue;
+                }
+            };
+            let now = self.clock.now_us();
+            let fact = fact_from_event(&event);
+            if let Err(e) = dispatch_fact(&fact, self.store.as_ref(), now).await {
+                tracing::warn!("events dispatcher tail: {e}");
+                append_gap(self.store.as_ref(), now).await;
+                break;
+            }
+            next = rowid;
+        }
+        if next != cursor
+            && let Err(e) = self.store.set_dispatcher_cursor(next as u64).await
+        {
+            tracing::warn!("events dispatcher cursor write failed: {e}");
+        }
+        next
     }
 
     /// Hold one trusted subscription for the whole daemon. Its JoinHandle is
@@ -298,6 +363,24 @@ impl EventDispatcher {
         append_gap(self.store.as_ref(), self.clock.now_us()).await;
         let mut sweep = tokio::time::interval(Duration::from_secs(60));
         sweep.tick().await;
+        let tail_pool = self.tail_pool.clone();
+        let mut cursor = match &tail_pool {
+            Some(pool) => match self.store.dispatcher_cursor().await.ok().flatten() {
+                Some(seq) => seq as i64,
+                None => {
+                    // First start: begin at the current head so an upgrade
+                    // never replays the archive into live subscriptions.
+                    let head = bus_head(pool).await.unwrap_or(0);
+                    if let Err(e) = self.store.set_dispatcher_cursor(head as u64).await {
+                        tracing::warn!("events dispatcher cursor init failed: {e}");
+                    }
+                    head
+                }
+            },
+            None => 0,
+        };
+        let mut tail = tokio::time::interval(Duration::from_millis(250));
+        tail.tick().await;
         let task = tokio::spawn(async move {
             let mut seen_lag = 0u64;
             let mut backoff = Duration::from_millis(200);
@@ -325,6 +408,11 @@ impl EventDispatcher {
                             let now = self.clock.now_us();
                             if let Err(e) = sweep_expired(self.store.as_ref(), now).await {
                                 tracing::warn!("events sweep: {e}");
+                            }
+                        }
+                        _ = tail.tick(), if tail_pool.is_some() => {
+                            if let Some(pool) = &tail_pool {
+                                cursor = self.tail_once(pool, cursor).await;
                             }
                         }
                     }
