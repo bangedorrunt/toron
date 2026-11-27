@@ -425,9 +425,9 @@ impl Mailbox {
         if let Some(corr) = parsed_tags.corr.clone() {
             use crate::mailbox::idempotent::{SendClaim, send_key};
             if let Ok(store) = self.idempotent_store() {
-                let intended: Vec<(String, String)> = pending
+                let intended: Vec<(String, String, i64)> = pending
                     .iter()
-                    .map(|(r, _, id_hex)| (r.name.clone(), id_hex.clone()))
+                    .map(|(r, rumor, id_hex)| (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor)))
                     .collect();
                 let intended_json =
                     serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into());
@@ -469,26 +469,41 @@ impl Mailbox {
                             pending = rebuilt;
                             visible_id = rebuilt_visible;
                             claim = Some((key.clone(), {
-                                let intended: Vec<(String, String)> = pending
+                                let intended: Vec<(String, String, i64)> = pending
                                     .iter()
-                                    .map(|(r, _, id_hex)| (r.name.clone(), id_hex.clone()))
+                                    .map(|(r, rumor, id_hex)| {
+                                        (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor))
+                                    })
                                     .collect();
                                 serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into())
                             }));
                         }
                         _ => {
-                            let stored: Vec<(String, String)> =
+                            // New rows store the exact µs stamp from the first
+                            // answer. Two-element rows predate that field and
+                            // fall back to the second-floored rumor time.
+                            let stored: Vec<serde_json::Value> =
                                 serde_json::from_str(&deliveries_json).unwrap_or_default();
-                            let stamp_us = rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
+                            let legacy_stamp_us =
+                                rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
                             let deliveries = stored
                                 .into_iter()
-                                .map(|(recipient, event_id)| Delivery {
-                                    project: args.project_slug.clone(),
-                                    payload: DeliveryPayload {
-                                        recipient,
-                                        event_id,
-                                        created_ts_us: stamp_us,
-                                    },
+                                .filter_map(|row| {
+                                    let cells = row.as_array()?;
+                                    let recipient = cells.first()?.as_str()?.to_string();
+                                    let event_id = cells.get(1)?.as_str()?.to_string();
+                                    let created_ts_us = cells
+                                        .get(2)
+                                        .and_then(serde_json::Value::as_i64)
+                                        .unwrap_or(legacy_stamp_us);
+                                    Some(Delivery {
+                                        project: args.project_slug.clone(),
+                                        payload: DeliveryPayload {
+                                            recipient,
+                                            event_id,
+                                            created_ts_us,
+                                        },
+                                    })
                                 })
                                 .collect::<Vec<_>>();
                             replay = Some(deliveries);
@@ -5884,6 +5899,27 @@ mod tests {
         assert_eq!(
             second.deliveries, first.deliveries,
             "retry returns the FIRST send's delivery set"
+        );
+        let inbox = mailbox
+            .fetch_inbox(&FetchInbox {
+                project_slug: "demo".into(),
+                agent_name: "BlueLake".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("inbox after retry");
+        let delivered = second
+            .deliveries
+            .iter()
+            .find(|d| d.payload.recipient == "BlueLake")
+            .expect("to delivery");
+        let row = inbox
+            .iter()
+            .find(|m| m.id == delivered.payload.event_id)
+            .expect("inbox row for the retried id");
+        assert_eq!(
+            row.created_ts_us, delivered.payload.created_ts_us,
+            "the replayed stamp is the inbox stamp for that id"
         );
         assert_eq!(
             wraps_to(&mailbox, &rnpub, 10).await.len(),

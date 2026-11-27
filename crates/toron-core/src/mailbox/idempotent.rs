@@ -57,7 +57,9 @@ pub enum SendClaim {
     /// Fresh prior claim: caller must NOT publish; replay these.
     Duplicate {
         event_id: String,
-        /// JSON array of `[recipient, event_id]` pairs.
+        /// JSON array of `[recipient, event_id, created_ts_us?]` rows. The
+        /// optional third cell is the exact µs stamp from the first answer;
+        /// older two-cell rows have no stamp to replay.
         deliveries_json: String,
         /// The prior attempt's publish completed. `false` means the crash
         /// happened between the claim and the publish: the mail never left,
