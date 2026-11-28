@@ -666,6 +666,8 @@ pub enum MailCommand {
     /// bd-captain-alias-0g8a: `mail whois <project> captain` hits the
     /// orchestrator pin once the alias is set.
     Whois(MailWhoisArgs),
+    /// Show queued sends and sends that failed terminally.
+    Queue,
 }
 
 /// bd-captain-alias-0g8a: CLI noun for the shared whois resolver.

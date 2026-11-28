@@ -94,6 +94,13 @@ fn emit_with<T: ToJson>(result: T, extra: Option<serde_json::Value>) -> anyhow::
     print_json(&value)
 }
 
+fn queued_sends_json() -> anyhow::Result<serde_json::Value> {
+    Ok(json!({
+        "pending": queued_send::pending()?,
+        "failed": queued_send::failed()?,
+    }))
+}
+
 fn delivery_fields(corr: Option<&str>) -> Option<serde_json::Value> {
     corr.map(|corr| {
         json!({
@@ -342,6 +349,30 @@ fn send_message_from_queued(q: &QueuedSend) -> anyhow::Result<SendMessage> {
     })
 }
 
+/// A send error that retrying can never fix. The message text is the only
+/// signal today; the core owns the sentinel so it cannot drift from the error.
+fn terminal_send_reason(err: &anyhow::Error) -> Option<String> {
+    let text = format!("{err:#}");
+    text.contains(queued_send::NO_LOCAL_KEY_HINT)
+        .then_some(text)
+}
+
+/// Move a permanently undeliverable send into the failure journal. Returns
+/// the reason when it was terminal, so the caller can report it exactly once.
+fn record_terminal_failure(
+    queue: &Path,
+    failed: &Path,
+    send: &QueuedSend,
+    err: &anyhow::Error,
+) -> anyhow::Result<Option<String>> {
+    let Some(reason) = terminal_send_reason(err) else {
+        return Ok(None);
+    };
+    queued_send::fail_at(failed, send, &reason)?;
+    queued_send::remove_at(queue, &send.corr)?;
+    Ok(Some(reason))
+}
+
 /// Re-send every queued row against the local store, under its ORIGINAL corr.
 /// The idempotent-send claim makes a replay a duplicate, never a second mail.
 pub async fn flush_queued_sends() -> anyhow::Result<usize> {
@@ -364,7 +395,20 @@ pub async fn flush_queued_sends() -> anyhow::Result<usize> {
                 queued_send::remove(&q.corr)?;
                 flushed += 1;
             }
-            Err(e) => eprintln!("toron: queued send {} still pending: {e}", q.corr),
+            Err(e) => {
+                match record_terminal_failure(
+                    &queued_send::queue_path(),
+                    &queued_send::failed_path(),
+                    &q,
+                    &e,
+                )? {
+                    Some(reason) => eprintln!(
+                        "toron: queued send {} failed permanently: {reason} (see `toron mail queue`)",
+                        q.corr
+                    ),
+                    None => eprintln!("toron: queued send {} still pending: {e}", q.corr),
+                }
+            }
         }
     }
     Ok(flushed)
@@ -489,6 +533,7 @@ pub async fn run_mail(
             };
             emit(mailbox.fetch_inbox(&fi).await?)
         }
+        MailCommand::Queue => print_json(&queued_sends_json()?),
         MailCommand::Ack(args) => emit(
             mailbox
                 .acknowledge_message(&args.project, &args.agent, &args.id)
@@ -689,6 +734,7 @@ pub async fn run_mail_daemon(
             )
             .await
         }
+        MailCommand::Queue => print_json(&queued_sends_json()?),
         MailCommand::Whois(args) => {
             daemon_tool(
                 dc,
@@ -3998,5 +4044,109 @@ printf '[{"rule_id":"trap-1","warning":"Check lock order"}]'
         assert!(traps.is_empty());
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod queued_send_terminal_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "toron-queued-send-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn send(corr: &str) -> QueuedSend {
+        QueuedSend {
+            corr: corr.to_string(),
+            project: "demo".into(),
+            sender: "SageDusk".into(),
+            to: vec!["RecvOne".into()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "subject".into(),
+            body: "body".into(),
+            importance: None,
+            thread: None,
+            wake: None,
+            priority: None,
+            audience: None,
+            result_path: None,
+            verdict: None,
+            created_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_send_with_no_local_key_becomes_a_terminal_failure() {
+        let dir = scratch("terminal");
+        let queue = dir.join("q.jsonl");
+        let failed_path = dir.join("failed.jsonl");
+        queued_send::enqueue_at(&queue, &send("q-terminal")).unwrap();
+        let err = anyhow::anyhow!(
+            "agent SageDusk has no local key in project demo (create_agent_identity or register first)"
+        );
+
+        let reason = record_terminal_failure(&queue, &failed_path, &send("q-terminal"), &err)
+            .unwrap()
+            .expect("the missing key is terminal");
+
+        assert!(reason.contains("no local key"), "{reason}");
+        assert!(queued_send::pending_at(&queue).unwrap().is_empty());
+        let rows = queued_send::failed_at(&failed_path).unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].corr, "q-terminal");
+        assert_eq!(rows[0].sender, "SageDusk");
+        assert_eq!(rows[0].reason, reason);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_transient_send_error_stays_pending() {
+        let dir = scratch("transient");
+        let queue = dir.join("q.jsonl");
+        let failed_path = dir.join("failed.jsonl");
+        queued_send::enqueue_at(&queue, &send("q-transient")).unwrap();
+        let err = anyhow::anyhow!("daemon unreachable");
+
+        assert!(
+            record_terminal_failure(&queue, &failed_path, &send("q-transient"), &err)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(queued_send::pending_at(&queue).unwrap().len(), 1);
+        assert!(queued_send::failed_at(&failed_path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod bd_queued_send_no_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_sender_key_is_terminal_but_an_outage_is_retryable() {
+        let no_key = anyhow::anyhow!(
+            "agent NoKey has no local key in project p (create_agent_identity or register first)"
+        );
+        let reason = terminal_send_reason(&no_key).expect("a missing key is permanent");
+        assert!(reason.contains(queued_send::NO_LOCAL_KEY_HINT), "{reason}");
+
+        let outage = anyhow::anyhow!(
+            "daemon unreachable at http://127.0.0.1:18080/mcp (connection refused)"
+        );
+        assert!(
+            terminal_send_reason(&outage).is_none(),
+            "an outage must stay retryable"
+        );
     }
 }

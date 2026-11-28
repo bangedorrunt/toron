@@ -293,6 +293,12 @@ async fn run_serve(
         )
         .init();
 
+    // bd-queued-send-no-key-xk54c: classify the rows left by older builds at
+    // daemon boot, so a permanent failure is journaled once, not rewarned.
+    if let Err(e) = robot::flush_queued_sends().await {
+        tracing::warn!("queued-send sweep failed: {e:#}");
+    }
+
     if args.mcp_stdio {
         tracing::info!("toron MCP server on stdio");
         toron_mcp::serve_stdio().await

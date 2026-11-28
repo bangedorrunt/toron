@@ -352,7 +352,7 @@
       "name": "config"
     },
     {
-      "args": "send, overseer, reply, inbox, ack, read, search, thread-summarize, prepare-thread, whois",
+      "args": "send, overseer, reply, inbox, ack, read, search, thread-summarize, prepare-thread, whois, queue",
       "description": "Mail: send/reply/inbox/ack/read/search/thread-summarize (MCP parity JSON)",
       "name": "mail"
     },
@@ -522,7 +522,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-11-26T22:47:02Z",
+  "generated_at": "2026-11-28T06:33:55Z",
   "resources": [
     {
       "description": "List projects known to toron.",

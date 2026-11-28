@@ -1277,6 +1277,7 @@ pub const fn robot_tool_name(command: &Command) -> &'static str {
         Command::Mail(MailCommand::ThreadSummarize(_)) => "mail.thread_summarize",
         Command::Mail(MailCommand::PrepareThread(_)) => "mail.prepare_thread",
         Command::Mail(MailCommand::Whois(_)) => "mail.whois",
+        Command::Mail(MailCommand::Queue) => "mail.queue",
         Command::AckSla(_) => "mail.ack_sla",
         Command::Reserve(ReserveCommand::Acquire(_)) => "reserve.acquire",
         Command::Reserve(ReserveCommand::Conflicts(_)) => "reserve.conflicts",

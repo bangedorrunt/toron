@@ -1971,7 +1971,8 @@ impl Mailbox {
             return Ok(k);
         }
         Err(anyhow::anyhow!(
-            "agent {name} has no local key in project {project_slug} (create_agent_identity or register first)"
+            "agent {name} {} {project_slug} (create_agent_identity or register first)",
+            crate::queued_send::NO_LOCAL_KEY_HINT
         ))
     }
 
