@@ -26,6 +26,15 @@ use crate::nostr::{Event, MatchEventOptions, SingleLetterTag};
 /// pruned (bounded bus, permanent Git content — ADR-0003 superiority row).
 pub const MAX_STORED_EVENTS: i64 = 100_000;
 
+/// WAL frames (4 KiB pages) past which a bounded TRUNCATE is worth trying.
+pub const WAL_TRUNCATE_FRAME_BOUND: i64 = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckpointMode {
+    Passive,
+    Truncate,
+}
+
 /// Durable coordination state (bd-fxzv): channel room (39000/39002),
 /// project manifest (30010), agent profile (30013) and file reservation
 /// (30031) rows are the OLDEST arrivals on a kind-9-flood-pinned bus, so
@@ -959,10 +968,50 @@ impl BusEventStore {
         .await?;
         self.hot.lock().clear();
         self.bump_mutations().await;
-        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&self.pool)
-            .await;
+        // PASSIVE never waits for the ten or so long-lived readers that
+        // hold the index open; TRUNCATE did, and stalled the single writer.
+        let (_busy, log, _checkpointed) = self.checkpoint(CheckpointMode::Passive).await;
+        if log > WAL_TRUNCATE_FRAME_BOUND {
+            let (busy, _, _) = self.checkpoint(CheckpointMode::Truncate).await;
+            if busy != 0 {
+                tracing::warn!(busy, log, "wal TRUNCATE busy; leaving the WAL for shutdown");
+            }
+        }
         Ok(())
+    }
+
+    /// A bounded checkpoint: no write transaction is held, and the connection
+    /// has busy_timeout=0, so a reader can never stall the caller. Returns
+    /// (busy, log frames, checkpointed frames) from SQLite.
+    async fn checkpoint(&self, mode: CheckpointMode) -> (i64, i64, i64) {
+        let sql = match mode {
+            CheckpointMode::Passive => "PRAGMA wal_checkpoint(PASSIVE)",
+            CheckpointMode::Truncate => "PRAGMA wal_checkpoint(TRUNCATE)",
+        };
+        let Ok(mut conn) = self.pool.acquire().await else {
+            return (1, 0, 0);
+        };
+        let _ = sqlx::query("PRAGMA busy_timeout = 0")
+            .execute(&mut *conn)
+            .await;
+        match sqlx::query_as::<_, (i64, i64, i64)>(sql)
+            .fetch_one(&mut *conn)
+            .await
+        {
+            Ok((busy, log, checkpointed)) => {
+                tracing::info!(busy, log, checkpointed, ?mode, "wal_checkpoint");
+                (busy, log, checkpointed)
+            }
+            Err(e) => {
+                tracing::warn!(?mode, "wal_checkpoint failed: {e}");
+                (1, 0, 0)
+            }
+        }
+    }
+
+    /// TRUNCATE belongs at shutdown, never in the periodic path.
+    pub async fn shutdown_checkpoint(&self) {
+        let _ = self.checkpoint(CheckpointMode::Truncate).await;
     }
 
     /// Bump the authoritative store mutation version in `bus_meta`,
@@ -2700,5 +2749,49 @@ mod tests {
             second_filler
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// bd-c224j: a long-lived reader must not stall the periodic checkpoint
+    /// or the next writer. TRUNCATE in the periodic path blocks here; PASSIVE
+    /// does not.
+    #[tokio::test]
+    async fn a_periodic_checkpoint_does_not_stall_a_writer_behind_a_reader() {
+        let (store, pool, _path) = temp_store().await;
+        let mut reader = pool.acquire().await.expect("reader connection");
+        sqlx::query("BEGIN")
+            .execute(&mut *reader)
+            .await
+            .expect("read txn");
+        let _: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM bus_events")
+            .fetch_one(&mut *reader)
+            .await
+            .expect("hold the read snapshot");
+
+        let prune = tokio::time::timeout(std::time::Duration::from_secs(2), store.prune()).await;
+        assert!(
+            prune.is_ok(),
+            "periodic prune/checkpoint stalled behind a reader"
+        );
+        prune.unwrap().expect("prune ok");
+
+        let write = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            sqlx::query(
+                "INSERT INTO bus_meta (key, value) VALUES ('ckpt-probe', 1) \
+                 ON CONFLICT(key) DO UPDATE SET value = value + 1",
+            )
+            .execute(&pool),
+        )
+        .await;
+        assert!(
+            write.is_ok(),
+            "a write stalled behind the periodic checkpoint"
+        );
+        write.unwrap().expect("write ok");
+
+        sqlx::query("ROLLBACK")
+            .execute(&mut *reader)
+            .await
+            .expect("end read txn");
     }
 }
