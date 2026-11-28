@@ -8,6 +8,7 @@ TEST_FILTER=(
     the_same_event_on_both_paths_delivers_once
     a_first_start_begins_at_the_bus_head_without_replaying_old_mail
     a_cursor_read_error_does_not_jump_the_cursor
+    append_keeps_rows_until_the_sweep_bounds_both_tables
 )
 
 mutation "T1  the dispatcher stops reading the durable bus tail" \
@@ -58,3 +59,32 @@ mutation "T4  a cursor read error jumps to head instead of retrying" \
                 None' \
     replace='                tracing::warn!("events dispatcher cursor read failed: {e}");
                 Some(0)'
+
+mutation "T5  prune moved back into append" \
+    file=crates/toron-core/src/events/store.rs \
+    expect=append_keeps_rows_until_the_sweep_bounds_both_tables \
+    find='        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn poll(' \
+    replace='        tx.commit().await?;
+        sqlx::query("DELETE FROM event_deliveries WHERE subscription_id = ?1 AND created_us < ?2")
+            .bind(id)
+            .bind(now_us)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn poll('
+
+mutation "T6  the sweep stops releasing delivery keys" \
+    file=crates/toron-core/src/events/store.rs \
+    expect=append_keeps_rows_until_the_sweep_bounds_both_tables \
+    find='                    .bind(&id)
+                    .bind(event_id)
+                    .execute(&mut *tx)' \
+    replace='                    .bind(&id)
+                    .bind("__none__")
+                    .execute(&mut *tx)'

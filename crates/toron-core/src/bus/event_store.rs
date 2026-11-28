@@ -235,6 +235,7 @@ impl BusEventStore {
         sqlx::raw_sql(EVENT_TAG_TABLE_DDL).execute(&pool).await?;
         Self::backfill_tag_index(&pool).await?;
         sqlx::raw_sql(EVENT_ARRIVAL_DDL).execute(&pool).await?;
+        crate::index::schema::ensure_additive(&pool).await?;
         let store = Self {
             pool,
             clock: Arc::new(SystemClock),
@@ -880,15 +881,38 @@ impl BusEventStore {
         Ok(total)
     }
 
+    pub const RETENTION_BATCH_SIZE: usize = 500;
+
+    /// Delete expired envelopes in bounded batches so one statement never
+    /// holds the SQLite writer for the whole retention pass.
+    pub async fn prune_expired(&self) -> anyhow::Result<usize> {
+        let now = self.clock.now_timestamp().as_secs() as i64;
+        let mut batches = 0;
+        loop {
+            let deleted = sqlx::query(
+                "DELETE FROM bus_events WHERE rowid IN ( \
+                     SELECT rowid FROM bus_events \
+                     WHERE expires_at IS NOT NULL AND expires_at <= ?1 LIMIT ?2)",
+            )
+            .bind(now)
+            .bind(Self::RETENTION_BATCH_SIZE as i64)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            if deleted == 0 {
+                break;
+            }
+            batches += 1;
+        }
+        Ok(batches)
+    }
+
     /// Prune expired envelopes + the oldest beyond the cap. Best-effort.
     pub async fn prune(&self) -> anyhow::Result<()> {
         if let Err(e) = self.refresh_planner_stats_if_stale().await {
             tracing::warn!("bus planner stats refresh failed: {e}");
         }
-        sqlx::query("DELETE FROM bus_events WHERE expires_at IS NOT NULL AND expires_at <= ?1")
-            .bind(self.clock.now_timestamp().as_secs() as i64)
-            .execute(&self.pool)
-            .await?;
+        self.prune_expired().await?;
         self.heal_arrivals().await?;
         const VICTIMS: &str = "SELECT event_id FROM bus_events
                 WHERE kind NOT IN (?2, ?3, ?4, ?5, ?6)

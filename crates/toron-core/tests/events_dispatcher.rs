@@ -760,3 +760,71 @@ async fn a_cursor_read_error_does_not_jump_the_cursor() {
         "a cursor read error must retry, never flood from zero or jump to head"
     );
 }
+
+#[tokio::test]
+async fn append_keeps_rows_until_the_sweep_bounds_both_tables() {
+    use toron_core::events::catalogue::Fact;
+    use toron_core::events::dispatcher::dispatch_fact;
+
+    let path =
+        std::env::temp_dir().join(format!("toron-events-prune-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let pool = toron_core::index::schema::connect(path.to_str().unwrap())
+        .await
+        .unwrap();
+    toron_core::index::schema::migrate(&pool).await.unwrap();
+    let store: Arc<dyn SubscriptionStore> = Arc::new(SqliteSubscriptionStore::new(pool.clone()));
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+
+    for i in 0..1100 {
+        let fact = Fact {
+            id: format!("evt-prune-{i}"),
+            kind: 9,
+            subject_pin: Some("AmberProbe".into()),
+            project: Some("flywheel".into()),
+            ..Fact::default()
+        };
+        dispatch_fact(&fact, store.as_ref(), now_us())
+            .await
+            .unwrap();
+    }
+    async fn count(pool: &sqlx::SqlitePool, table: &str) -> i64 {
+        sqlx::query_scalar(format!("SELECT COUNT(*) FROM {table}").as_str())
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+    assert_eq!(
+        count(&pool, "event_deliveries").await,
+        1100,
+        "append must not prune"
+    );
+    assert_eq!(
+        count(&pool, "event_delivery_keys").await,
+        1100,
+        "every delivery claimed a key"
+    );
+
+    store.prune_deliveries(now_us()).await.unwrap();
+    let left = count(&pool, "event_deliveries").await;
+    assert!(left <= 1000, "the sweep bounds deliveries: {left}");
+    assert_eq!(
+        count(&pool, "event_delivery_keys").await,
+        left,
+        "deleted deliveries release their keys"
+    );
+    assert!(
+        !mail_hints(&store, &sub.id).await.is_empty(),
+        "poll still serves rows after the sweep"
+    );
+}

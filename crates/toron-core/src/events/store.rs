@@ -444,19 +444,6 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        // Bound by age, then by count: keep only the newest N rows.
-        sqlx::query(
-            "DELETE FROM event_deliveries WHERE subscription_id = ? \
-             AND (created_us < ? OR seq NOT IN ( \
-                 SELECT seq FROM event_deliveries WHERE subscription_id = ? \
-                 ORDER BY seq DESC LIMIT ?))",
-        )
-        .bind(id)
-        .bind(now_us.saturating_sub(DELIVERY_TTL_US))
-        .bind(id)
-        .bind(MAX_DELIVERIES_PER_SUB)
-        .execute(&self.pool)
-        .await?;
         Ok(())
     }
 
@@ -520,10 +507,43 @@ impl SubscriptionStore for SqliteSubscriptionStore {
     }
 
     async fn prune_deliveries(&self, now_us: i64) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM event_deliveries WHERE created_us < ?")
-            .bind(now_us.saturating_sub(DELIVERY_TTL_US))
-            .execute(&self.pool)
+        let cutoff = now_us.saturating_sub(DELIVERY_TTL_US);
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM event_subscriptions")
+            .fetch_all(&self.pool)
             .await?;
+        for id in ids {
+            let victims: Vec<(i64, Option<String>)> = sqlx::query_as(
+                "SELECT seq, json_extract(payload, '$.event_id') FROM event_deliveries \
+                 WHERE subscription_id = ?1 AND (created_us < ?2 OR seq NOT IN ( \
+                     SELECT seq FROM event_deliveries WHERE subscription_id = ?1 \
+                     ORDER BY seq DESC LIMIT ?3))",
+            )
+            .bind(&id)
+            .bind(cutoff)
+            .bind(MAX_DELIVERIES_PER_SUB)
+            .fetch_all(&self.pool)
+            .await?;
+            if victims.is_empty() {
+                continue;
+            }
+            let mut tx = self.pool.begin().await?;
+            for (seq, event_id) in victims {
+                if let Some(event_id) = event_id {
+                    sqlx::query(
+                        "DELETE FROM event_delivery_keys WHERE subscription_id = ?1 AND event_id = ?2",
+                    )
+                    .bind(&id)
+                    .bind(event_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                sqlx::query("DELETE FROM event_deliveries WHERE seq = ?1")
+                    .bind(seq)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+        }
         Ok(())
     }
 
