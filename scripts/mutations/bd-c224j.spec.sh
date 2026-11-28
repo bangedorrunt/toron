@@ -15,3 +15,14 @@ mutation "C1  periodic checkpoint restored to TRUNCATE" \
     replace='        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&self.pool)
             .await;'
+
+mutation "C2  checkpoint borrows from the shared pool" \
+    file=crates/toron-core/src/bus/event_store.rs \
+    expect=a_checkpoint_does_not_wait_on_a_borrowed_pool_connection \
+    find='        checkpoint_with(&self.pool, mode).await' \
+    replace='        {
+            let Ok(mut conn) = self.pool.acquire().await else { return (1, 0, 0); };
+            let _ = sqlx::query("PRAGMA busy_timeout = 0").execute(&mut *conn).await;
+            sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(PASSIVE)")
+                .fetch_one(&mut *conn).await.unwrap_or((1, 0, 0))
+        }'

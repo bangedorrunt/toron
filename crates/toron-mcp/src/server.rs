@@ -949,6 +949,7 @@ pub(crate) fn operator_keys() -> anyhow::Result<Option<toron_core::keys::Keys>> 
 /// Blocks until the stdio connection closes.
 pub async fn serve_stdio() -> anyhow::Result<()> {
     let (mailbox, trigger_rx) = demo_mailbox_with_trigger().await?;
+    let checkpoint_pool = mailbox.index_pool().cloned();
     let _lock = crate::serve_lock::acquire(&toron_core::config::mailbox_root(mailbox.data_dir()))?;
     let _wake = start_wake_sidecar(&mailbox).await;
     let _events = start_events_dispatcher(&mailbox).await;
@@ -969,6 +970,9 @@ pub async fn serve_stdio() -> anyhow::Result<()> {
         _ = shutdown_signal() => Ok(()),
     };
     WorkflowHost::persist_hosts_cursors(&hosts).await;
+    if let Some(pool) = &checkpoint_pool {
+        toron_core::bus::event_store::shutdown_wal_checkpoint(pool).await;
+    }
     res?;
     Ok(())
 }
@@ -1321,6 +1325,7 @@ async fn router_with_mailbox(
 /// values (`mcp_allowed_hosts` from config.toml); loopback is always allowed.
 pub async fn serve_http(bind_addr: &str, extra_hosts: &[String]) -> anyhow::Result<()> {
     let (mailbox, trigger_rx) = demo_mailbox_with_trigger().await?;
+    let checkpoint_pool = mailbox.index_pool().cloned();
     let _lock = crate::serve_lock::acquire(&toron_core::config::mailbox_root(mailbox.data_dir()))?;
     let listener = match tokio::net::TcpListener::bind(bind_addr).await {
         Ok(listener) => listener,
@@ -1355,6 +1360,9 @@ pub async fn serve_http(bind_addr: &str, extra_hosts: &[String]) -> anyhow::Resu
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     WorkflowHost::persist_hosts_cursors(&hosts).await;
+    if let Some(pool) = &checkpoint_pool {
+        toron_core::bus::event_store::shutdown_wal_checkpoint(pool).await;
+    }
     Ok(())
 }
 

@@ -12,8 +12,11 @@
 //! G13): current state + replay cursor. The permanent Git archive and the
 //! FTS5 search index are separate projections.
 
+use sqlx::Connection;
 use sqlx::Row;
+use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
+use sqlx::sqlite::SqliteConnectOptions;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -30,7 +33,7 @@ pub const MAX_STORED_EVENTS: i64 = 100_000;
 pub const WAL_TRUNCATE_FRAME_BOUND: i64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CheckpointMode {
+pub enum CheckpointMode {
     Passive,
     Truncate,
 }
@@ -236,6 +239,48 @@ pub struct BusEventStore {
     /// fleet of subscribers all read the same marker and all run the same
     /// insert before the marker advances.
     heal_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Checkpoint on a dedicated connection so the shared pool keeps its
+/// configured busy timeout. Returns (busy, log frames, checkpointed frames).
+pub async fn checkpoint_with(pool: &SqlitePool, mode: CheckpointMode) -> (i64, i64, i64) {
+    let sql = match mode {
+        CheckpointMode::Passive => "PRAGMA wal_checkpoint(PASSIVE)",
+        CheckpointMode::Truncate => "PRAGMA wal_checkpoint(TRUNCATE)",
+    };
+    let filename = pool
+        .connect_options()
+        .get_filename()
+        .to_string_lossy()
+        .into_owned();
+    let opts = SqliteConnectOptions::new()
+        .filename(&filename)
+        .busy_timeout(Duration::ZERO);
+    let mut conn = match SqliteConnection::connect_with(&opts).await {
+        Ok(conn) => conn,
+        Err(e) => {
+            tracing::warn!(?mode, "wal_checkpoint connect failed: {e}");
+            return (1, 0, 0);
+        }
+    };
+    match sqlx::query_as::<_, (i64, i64, i64)>(sql)
+        .fetch_one(&mut conn)
+        .await
+    {
+        Ok((busy, log, checkpointed)) => {
+            tracing::info!(busy, log, checkpointed, ?mode, "wal_checkpoint");
+            (busy, log, checkpointed)
+        }
+        Err(e) => {
+            tracing::warn!(?mode, "wal_checkpoint failed: {e}");
+            (1, 0, 0)
+        }
+    }
+}
+
+/// Serve shutdown hook: TRUNCATE the WAL after the listeners stop.
+pub async fn shutdown_wal_checkpoint(pool: &SqlitePool) {
+    let _ = checkpoint_with(pool, CheckpointMode::Truncate).await;
 }
 
 impl BusEventStore {
@@ -981,32 +1026,10 @@ impl BusEventStore {
     }
 
     /// A bounded checkpoint: no write transaction is held, and the connection
-    /// has busy_timeout=0, so a reader can never stall the caller. Returns
-    /// (busy, log frames, checkpointed frames) from SQLite.
+    /// is a short-lived dedicated one with busy_timeout=0, so a reader can
+    /// never stall the caller AND the pool never inherits the zero timeout.
     async fn checkpoint(&self, mode: CheckpointMode) -> (i64, i64, i64) {
-        let sql = match mode {
-            CheckpointMode::Passive => "PRAGMA wal_checkpoint(PASSIVE)",
-            CheckpointMode::Truncate => "PRAGMA wal_checkpoint(TRUNCATE)",
-        };
-        let Ok(mut conn) = self.pool.acquire().await else {
-            return (1, 0, 0);
-        };
-        let _ = sqlx::query("PRAGMA busy_timeout = 0")
-            .execute(&mut *conn)
-            .await;
-        match sqlx::query_as::<_, (i64, i64, i64)>(sql)
-            .fetch_one(&mut *conn)
-            .await
-        {
-            Ok((busy, log, checkpointed)) => {
-                tracing::info!(busy, log, checkpointed, ?mode, "wal_checkpoint");
-                (busy, log, checkpointed)
-            }
-            Err(e) => {
-                tracing::warn!(?mode, "wal_checkpoint failed: {e}");
-                (1, 0, 0)
-            }
-        }
+        checkpoint_with(&self.pool, mode).await
     }
 
     /// TRUNCATE belongs at shutdown, never in the periodic path.
@@ -2774,6 +2797,15 @@ mod tests {
         );
         prune.unwrap().expect("prune ok");
 
+        let (timeout_ms,): (i64,) = sqlx::query_as("PRAGMA busy_timeout")
+            .fetch_one(&pool)
+            .await
+            .expect("pool still usable after checkpoint");
+        assert!(
+            timeout_ms > 0,
+            "a checkpoint must not leave busy_timeout=0 in the pool"
+        );
+
         let write = tokio::time::timeout(
             std::time::Duration::from_millis(1500),
             sqlx::query(
@@ -2793,5 +2825,65 @@ mod tests {
             .execute(&mut *reader)
             .await
             .expect("end read txn");
+    }
+
+    /// bd-c224j: with a one-connection pool, a checkpoint that borrows from
+    /// the pool and sets busy_timeout=0 poisons every later statement.
+    #[tokio::test]
+    async fn a_checkpoint_never_borrows_from_the_shared_pool() {
+        let tmp = tempfile::tempdir().expect("temp store dir");
+        let path = tmp.path().join("ckpt-one-conn.sqlite");
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+            )
+            .await
+            .expect("one-connection pool");
+        crate::index::schema::migrate(&pool).await.expect("migrate");
+        let store = BusEventStore::new(pool.clone()).await.expect("store");
+        store.prune().await.expect("prune");
+        let (timeout_ms,): (i64,) = sqlx::query_as("PRAGMA busy_timeout")
+            .fetch_one(&pool)
+            .await
+            .expect("pool still usable");
+        assert!(
+            timeout_ms > 0,
+            "checkpoint poisoned the pool's busy timeout"
+        );
+    }
+
+    /// bd-c224j: a checkpoint must not need a pooled connection. With one
+    /// connection held, borrowing from the pool would wait forever.
+    #[tokio::test]
+    async fn a_checkpoint_does_not_wait_on_a_borrowed_pool_connection() {
+        let tmp = tempfile::tempdir().expect("temp store dir");
+        let path = tmp.path().join("ckpt-borrow.sqlite");
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+            )
+            .await
+            .expect("one-connection pool");
+        crate::index::schema::migrate(&pool).await.expect("migrate");
+        let store = BusEventStore::new(pool.clone()).await.expect("store");
+        let held = pool
+            .acquire()
+            .await
+            .expect("hold the only pooled connection");
+        let ckpt = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            store.checkpoint(CheckpointMode::Passive),
+        )
+        .await;
+        assert!(ckpt.is_ok(), "checkpoint waited for a pooled connection");
+        drop(held);
     }
 }
