@@ -26,6 +26,25 @@ use toron_core::events::store::SubscriptionStore;
 use toron_core::events::stream::{StreamModel, StreamMsg, StreamState, journal_then_run};
 
 pub const SUBSCRIPTION_META_KEY: &str = "io.modelcontextprotocol/subscriptionId";
+/// A blocked writer must fail the subscribe, not hold the stream open.
+pub const SUBSCRIBE_UPSERT_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubscribeUpsertError {
+    Store(String),
+    Timeout,
+}
+
+pub async fn upsert_subscription(
+    store: &dyn SubscriptionStore,
+    spec: &toron_core::events::store::SubscribeSpec,
+) -> Result<toron_core::events::store::Subscription, SubscribeUpsertError> {
+    match tokio::time::timeout(SUBSCRIBE_UPSERT_TIMEOUT, store.upsert_by_key(spec)).await {
+        Ok(Ok(sub)) => Ok(sub),
+        Ok(Err(e)) => Err(SubscribeUpsertError::Store(format!("{e}"))),
+        Err(_) => Err(SubscribeUpsertError::Timeout),
+    }
+}
 /// Shared with the /mcp router's DefaultBodyLimit: one limit for the layer and
 /// for rmcp, so the layer never rejects a request rmcp would have accepted.
 pub const MCP_BODY_LIMIT: usize = 2 * 1024 * 1024;
@@ -326,9 +345,19 @@ pub async fn stream_intercept(
         };
         let spec =
             crate::events::build_subscribe_spec(&principal, "push", name, params_opt, now_us);
-        match state.store.upsert_by_key(&spec).await {
+        match upsert_subscription(state.store.as_ref(), &spec).await {
             Ok(sub) => (sub, StreamCorrelation::RequestId),
-            Err(e) => {
+            Err(SubscribeUpsertError::Timeout) => {
+                let err = rmcp::ErrorData::new(
+                    crate::events::RESOURCE_EXHAUSTED,
+                    "subscription upsert timed out",
+                    Some(
+                        json!({"reason": "writer_busy", "timeoutMs": SUBSCRIBE_UPSERT_TIMEOUT.as_millis()}),
+                    ),
+                );
+                return jsonrpc_error_response(&result_id, &err);
+            }
+            Err(SubscribeUpsertError::Store(e)) => {
                 tracing::warn!("events/stream upsert failed: {e}");
                 let err = rmcp::ErrorData::new(
                     rmcp::model::ErrorCode::INTERNAL_ERROR,

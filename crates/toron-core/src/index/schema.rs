@@ -34,16 +34,10 @@ pub struct AdditiveIndex {
 }
 
 /// Every additive index, in apply order.
-pub static ADDITIVE_INDEXES: &[AdditiveIndex] = &[
-    AdditiveIndex {
-        name: "inbox_log_urgent",
-        ddl: include_str!("../../schema/additive/inbox_log_urgent.sql"),
-    },
-    AdditiveIndex {
-        name: "bus_events_expiry",
-        ddl: include_str!("../../schema/additive/bus_events_expiry.sql"),
-    },
-];
+pub static ADDITIVE_INDEXES: &[AdditiveIndex] = &[AdditiveIndex {
+    name: "inbox_log_urgent",
+    ddl: include_str!("../../schema/additive/inbox_log_urgent.sql"),
+}];
 
 /// An additive TABLE: a new table no older binary reads, so its absence is
 /// correct and its presence changes nothing it sees. Applied like an
@@ -182,15 +176,12 @@ pub async fn store_version(pool: &SqlitePool) -> anyhow::Result<StoreVersion> {
 
 /// Apply every [`ADDITIVE_INDEXES`] and [`ADDITIVE_TABLES`] entry.
 /// Idempotent; records no version.
-pub async fn ensure_additive(pool: &SqlitePool) -> anyhow::Result<()> {
+async fn ensure_additive(pool: &SqlitePool) -> anyhow::Result<()> {
     for ix in ADDITIVE_INDEXES {
-        if let Err(e) = sqlx::query(ix.ddl).execute(pool).await {
-            // Bus tables are created after migrate(); retry when they open.
-            if format!("{e}").contains("no such table") {
-                continue;
-            }
-            return Err(e).with_context(|| format!("additive index {}", ix.name));
-        }
+        sqlx::query(ix.ddl)
+            .execute(pool)
+            .await
+            .with_context(|| format!("additive index {}", ix.name))?;
     }
     for table in ADDITIVE_TABLES {
         sqlx::query(table.ddl)
@@ -205,13 +196,11 @@ pub async fn ensure_additive(pool: &SqlitePool) -> anyhow::Result<()> {
                 .bind(col.column)
                 .fetch_optional(pool)
                 .await?;
-        if present.is_none()
-            && let Err(e) = sqlx::query(col.ddl).execute(pool).await
-        {
-            if format!("{e}").contains("no such table") {
-                continue;
-            }
-            return Err(e).with_context(|| format!("additive column {}.{}", col.table, col.column));
+        if present.is_none() {
+            sqlx::query(col.ddl)
+                .execute(pool)
+                .await
+                .with_context(|| format!("additive column {}.{}", col.table, col.column))?;
         }
     }
     Ok(())

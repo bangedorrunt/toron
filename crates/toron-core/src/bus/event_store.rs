@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS bus_events_addressable ON bus_events (kind, author, d
 CREATE INDEX IF NOT EXISTS bus_events_kind_created ON bus_events (kind, created_at DESC, event_id DESC);
 -- Expiry scan: WHERE expires_at IS NOT NULL / prune + snapshot-memo bypass
 CREATE INDEX IF NOT EXISTS bus_events_expires ON bus_events (expires_at);
+CREATE INDEX IF NOT EXISTS bus_events_expiry ON bus_events (expires_at) WHERE expires_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS bus_meta (
     key   TEXT PRIMARY KEY,
     value INTEGER NOT NULL
@@ -235,7 +236,6 @@ impl BusEventStore {
         sqlx::raw_sql(EVENT_TAG_TABLE_DDL).execute(&pool).await?;
         Self::backfill_tag_index(&pool).await?;
         sqlx::raw_sql(EVENT_ARRIVAL_DDL).execute(&pool).await?;
-        crate::index::schema::ensure_additive(&pool).await?;
         let store = Self {
             pool,
             clock: Arc::new(SystemClock),
