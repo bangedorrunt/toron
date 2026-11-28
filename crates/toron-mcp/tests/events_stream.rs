@@ -380,6 +380,12 @@ async fn store_error_on_stream_get_fails_closed() {
     struct FailingGetStore;
     #[async_trait::async_trait]
     impl SubscriptionStore for FailingGetStore {
+        async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+            Ok(None)
+        }
+        async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+            Ok(())
+        }
         async fn subscribe(
             &self,
             _spec: &SubscribeSpec,

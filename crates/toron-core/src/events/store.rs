@@ -153,13 +153,9 @@ pub trait SubscriptionStore: Send + Sync {
 
     /// Durable dispatcher position in `bus_events.rowid`. `None` means this
     /// dispatcher never saved one, so it starts at the current head.
-    async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
-        Ok(None)
-    }
+    async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>>;
 
-    async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
-        Ok(())
-    }
+    async fn set_dispatcher_cursor(&self, rowid: u64) -> anyhow::Result<()>;
 
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()>;
     async fn poll(&self, id: &str, after: u64, limit: u32) -> anyhow::Result<Page>;
@@ -420,8 +416,7 @@ impl SubscriptionStore for SqliteSubscriptionStore {
     }
 
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()> {
-        // The unique (subscription, event) key makes the fanout hint and the
-        // durable tail idempotent in one atomic write on the writer connection.
+        let mut tx = self.pool.begin().await?;
         if let Some(event_id) = payload
             .get("event_id")
             .and_then(serde_json::Value::as_str)
@@ -432,10 +427,11 @@ impl SubscriptionStore for SqliteSubscriptionStore {
             )
             .bind(id)
             .bind(event_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
             if claimed == 0 {
+                tx.commit().await?;
                 return Ok(());
             }
         }
@@ -445,8 +441,9 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         .bind(id)
         .bind(serde_json::to_string(payload)?)
         .bind(now_us)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         // Bound by age, then by count: keep only the newest N rows.
         sqlx::query(
             "DELETE FROM event_deliveries WHERE subscription_id = ? \

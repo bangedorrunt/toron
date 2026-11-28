@@ -159,6 +159,12 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl SubscriptionStore for FakeEvents {
+        async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+            Ok(None)
+        }
+        async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+            Ok(())
+        }
         async fn subscribe(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
             let sub = Subscription {
                 id: format!("s{}", self.subs.lock().unwrap().len()),

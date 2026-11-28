@@ -260,8 +260,6 @@ pub async fn dispatch_fact(
     let cmds = plan_dispatch(&resolved, &subs, now_us);
     let mut delivered = 0;
     for cmd in cmds {
-        // (subscription, event) is the delivery identity: the unique index
-        // makes the fanout and durable tail paths idempotent on the same row.
         store
             .append(&cmd.subscription_id, &cmd.hint, cmd.now_us)
             .await?;
@@ -274,9 +272,6 @@ pub struct EventDispatcher {
     bus: Arc<dyn Bus>,
     store: Arc<dyn SubscriptionStore>,
     clock: Arc<dyn Clock>,
-    /// Read-only handle on the shared index. The in-process subscription is
-    /// only a wake hint: cross-process writers land in `bus_events`, which
-    /// this tail reads. Cursor and delivery writes go through `store`.
     tail_pool: Option<sqlx::SqlitePool>,
 }
 
@@ -311,9 +306,35 @@ impl EventDispatcher {
         self
     }
 
-    /// Read one page of durable bus rows. The cursor moves only past rows
-    /// that were dispatched, and is saved through the writer-backed store.
-    async fn tail_once(self: &Arc<Self>, pool: &sqlx::SqlitePool, cursor: i64) -> i64 {
+    async fn resume_cursor(self: &Arc<Self>, pool: &sqlx::SqlitePool) -> Option<i64> {
+        match self.store.dispatcher_cursor().await {
+            Ok(Some(seq)) => Some(seq as i64),
+            Ok(None) => match bus_head(pool).await {
+                Ok(head) => {
+                    if let Err(e) = self.store.set_dispatcher_cursor(head as u64).await {
+                        tracing::warn!("events dispatcher cursor init failed: {e}");
+                        return None;
+                    }
+                    Some(head)
+                }
+                Err(e) => {
+                    tracing::warn!("events dispatcher head read failed: {e}");
+                    None
+                }
+            },
+            Err(e) => {
+                tracing::warn!("events dispatcher cursor read failed: {e}");
+                None
+            }
+        }
+    }
+
+    async fn tail_once(
+        self: &Arc<Self>,
+        pool: &sqlx::SqlitePool,
+        cursor: i64,
+        stuck: &mut Option<i64>,
+    ) -> i64 {
         let rows: Vec<(i64, String)> = match sqlx::query_as(
             "SELECT rowid, raw_json FROM bus_events WHERE rowid > ?1 ORDER BY rowid ASC LIMIT 256",
         )
@@ -341,9 +362,13 @@ impl EventDispatcher {
             let fact = fact_from_event(&event);
             if let Err(e) = dispatch_fact(&fact, self.store.as_ref(), now).await {
                 tracing::warn!("events dispatcher tail: {e}");
-                append_gap(self.store.as_ref(), now).await;
+                if *stuck != Some(rowid) {
+                    append_gap(self.store.as_ref(), now).await;
+                    *stuck = Some(rowid);
+                }
                 break;
             }
+            *stuck = None;
             next = rowid;
         }
         if next != cursor
@@ -364,26 +389,16 @@ impl EventDispatcher {
         let mut sweep = tokio::time::interval(Duration::from_secs(60));
         sweep.tick().await;
         let tail_pool = self.tail_pool.clone();
-        let mut cursor = match &tail_pool {
-            Some(pool) => match self.store.dispatcher_cursor().await.ok().flatten() {
-                Some(seq) => seq as i64,
-                None => {
-                    // First start: begin at the current head so an upgrade
-                    // never replays the archive into live subscriptions.
-                    let head = bus_head(pool).await.unwrap_or(0);
-                    if let Err(e) = self.store.set_dispatcher_cursor(head as u64).await {
-                        tracing::warn!("events dispatcher cursor init failed: {e}");
-                    }
-                    head
-                }
-            },
-            None => 0,
+        let mut cursor: Option<i64> = match &tail_pool {
+            Some(pool) => self.resume_cursor(pool).await,
+            None => Some(0),
         };
         let mut tail = tokio::time::interval(Duration::from_millis(250));
         tail.tick().await;
         let task = tokio::spawn(async move {
             let mut seen_lag = 0u64;
             let mut backoff = Duration::from_millis(200);
+            let mut stuck: Option<i64> = None;
             loop {
                 loop {
                     let lag = sub.lag_count();
@@ -412,7 +427,12 @@ impl EventDispatcher {
                         }
                         _ = tail.tick(), if tail_pool.is_some() => {
                             if let Some(pool) = &tail_pool {
-                                cursor = self.tail_once(pool, cursor).await;
+                                if cursor.is_none() {
+                                    cursor = self.resume_cursor(pool).await;
+                                }
+                                if let Some(current) = cursor {
+                                    cursor = Some(self.tail_once(pool, current, &mut stuck).await);
+                                }
                             }
                         }
                     }
@@ -475,6 +495,12 @@ mod tests {
                 expires_us: None,
                 state: "active".into(),
             }])
+        }
+        async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+            Ok(None)
+        }
+        async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+            Ok(())
         }
         async fn append(&self, _id: &str, _payload: &Value, _now_us: i64) -> anyhow::Result<()> {
             *self.appends.lock().unwrap() += 1;
@@ -1000,6 +1026,12 @@ mod tests {
                 expires_us: None,
                 state: "active".into(),
             }])
+        }
+        async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+            Ok(None)
+        }
+        async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+            Ok(())
         }
         async fn append(&self, _id: &str, payload: &Value, _now_us: i64) -> anyhow::Result<()> {
             self.payloads.lock().unwrap().push(payload.to_string());

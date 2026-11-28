@@ -15,6 +15,12 @@ struct FakeStore {
 
 #[async_trait::async_trait]
 impl SubscriptionStore for FakeStore {
+    async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+        Ok(None)
+    }
+    async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
     async fn subscribe(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
         let sub = Subscription {
             id: "sub_a3f1c8e2b0d49f7e".into(),

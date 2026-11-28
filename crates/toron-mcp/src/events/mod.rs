@@ -606,6 +606,12 @@ mod tests {
         struct CaptureStore(Mutex<Vec<SubscribeSpec>>);
         #[async_trait::async_trait]
         impl SubscriptionStore for CaptureStore {
+            async fn dispatcher_cursor(&self) -> anyhow::Result<Option<u64>> {
+                Ok(None)
+            }
+            async fn set_dispatcher_cursor(&self, _rowid: u64) -> anyhow::Result<()> {
+                Ok(())
+            }
             async fn subscribe(&self, spec: &SubscribeSpec) -> anyhow::Result<Subscription> {
                 self.0.lock().unwrap().push(spec.clone());
                 Ok(Subscription {

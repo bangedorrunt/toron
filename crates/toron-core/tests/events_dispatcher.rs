@@ -644,3 +644,119 @@ async fn embedded_and_rpc_mail_each_produce_one_frame() {
     assert!(ids.contains(&embedded_id.as_str()));
     assert!(ids.contains(&rpc_id.as_str()));
 }
+
+#[tokio::test]
+async fn a_failed_delivery_insert_does_not_keep_its_key() {
+    use toron_core::events::catalogue::Fact;
+    use toron_core::events::dispatcher::dispatch_fact;
+
+    let path = std::env::temp_dir().join(format!("toron-events-tx-{}.sqlite", std::process::id()));
+    let (_, _, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "CREATE TRIGGER deny_delivery BEFORE INSERT ON event_deliveries \
+         BEGIN SELECT RAISE(ABORT, 'deny'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fact = Fact {
+        id: "evt-tx".into(),
+        kind: 9,
+        subject_pin: Some("AmberProbe".into()),
+        project: Some("flywheel".into()),
+        ..Fact::default()
+    };
+    assert!(
+        dispatch_fact(&fact, store.as_ref(), now_us())
+            .await
+            .is_err(),
+        "the delivery insert must fail"
+    );
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM event_delivery_keys WHERE subscription_id = ?1 AND event_id = 'evt-tx'",
+    )
+    .bind(&sub.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept, 0,
+        "a rolled-back claim must not survive the failed insert"
+    );
+
+    sqlx::query("DROP TRIGGER deny_delivery")
+        .execute(&pool)
+        .await
+        .unwrap();
+    dispatch_fact(&fact, store.as_ref(), now_us())
+        .await
+        .unwrap();
+    assert_eq!(
+        mail_hints(&store, &sub.id).await.len(),
+        1,
+        "the same event can be claimed after the rollback"
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_read_error_does_not_jump_the_cursor() {
+    let path = std::env::temp_dir().join(format!(
+        "toron-events-cursor-err-{}.sqlite",
+        std::process::id()
+    ));
+    let (bus, writer, store, pool) = two_handle_store(&path).await;
+    let sub = store
+        .subscribe(&sub_spec(
+            "AmberProbe",
+            true,
+            "mail.addressed",
+            &json!({"project": "flywheel"}),
+            Some(3_600_000_000),
+            now_us(),
+        ))
+        .await
+        .unwrap();
+
+    writer
+        .publish(addressed_mail(
+            &Keys::generate(),
+            "AmberProbe",
+            "flywheel",
+            "old",
+        ))
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE event_dispatcher_cursor")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let dispatcher = Arc::new(EventDispatcher::new(bus, store.clone()).with_tail(pool));
+    let _handle = dispatcher.start().await.expect("dispatcher starts");
+    writer
+        .publish(addressed_mail(
+            &Keys::generate(),
+            "AmberProbe",
+            "flywheel",
+            "new",
+        ))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        mail_hints(&store, &sub.id).await.len(),
+        0,
+        "a cursor read error must retry, never flood from zero or jump to head"
+    );
+}
