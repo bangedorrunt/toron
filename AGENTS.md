@@ -105,6 +105,7 @@ bash scripts/e2e-behavior.sh          # daemon-free channel/job/mail/supervisor 
 PATH="$PWD/target/debug:$PATH" toron catalog --json && mbx test catalog_freshness
 mbx test -p toron-e2e --features p1   # also p2, p4
 toron daemon status --json
+toron mail queue --json          # CLI-only: pending + terminal-failed sends with reasons
 ```
 
 "Fence green" means `scripts/fence.sh`, never `verify-gates.sh` alone.
