@@ -59,6 +59,14 @@ fi
 [[ -n "$TORON" && -x "$TORON" ]] || die "toron binary not found (build toron-cli or set TORON_BIN)"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 
+# bd-pfvkh: fail closed when the ambient env points at the live daemon. An
+# inherited TORON_MCP_URL silently reroutes this daemon-free matrix at the
+# live store (measured 2026-12-03: sandbox run wrote project hasnh-proof to
+# the live index). Unset it instead of proceeding.
+if [[ -n "${TORON_MCP_URL:-}" && "$TORON_MCP_URL" == *":18080"* ]]; then
+    die "refusing to start: TORON_MCP_URL points at the live daemon ($TORON_MCP_URL). Unset it and re-run"
+fi
+
 mkdir -p "$DATA"
 export TORON_MCP_DATA_DIR="$DATA"
 export TORON_DATA_DIR="$DATA"
