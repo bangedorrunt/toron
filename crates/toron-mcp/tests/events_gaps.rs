@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use toron_core::events::principal::{FileTokenStore, Principal, Scope, TokenStore, mint};
 use toron_core::events::store::{
-    DELIVERY_TTL_US, SqliteSubscriptionStore, SubscribeSpec, SubscriptionStore, gap_floor,
+    DELIVERY_TTL_US, SqliteSubscriptionStore, SubscribeSpec, SubscriptionStore,
 };
 use toron_mcp::events::route_events;
 
@@ -200,11 +200,24 @@ async fn a_store_error_is_a_gap_on_both_paths() {
     assert_eq!(wire.0["cursor"], "7", "the caller's cursor stays servable");
 }
 
+async fn min_seq(tag: &str, id: &str) -> Option<i64> {
+    let path = std::env::temp_dir().join(format!("toron-gap-{}-{tag}.sqlite", std::process::id()));
+    let pool = toron_core::index::schema::connect(path.to_str().unwrap())
+        .await
+        .unwrap();
+    sqlx::query_scalar("SELECT MIN(seq) FROM event_deliveries WHERE subscription_id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn poll_and_stream_agree_on_every_gap_state() {
     let store = store("table").await;
     let id = new_sub(&store).await;
-    // Two rows, then age the first out so the table's oldest seq advances.
+    // Two rows, then really age the first one out: prune past e0's TTL so
+    // the table's oldest seq advances. e1 stays (created within its window).
     store
         .append(
             &id,
@@ -221,12 +234,27 @@ async fn poll_and_stream_agree_on_every_gap_state() {
         )
         .await
         .unwrap();
+    store
+        .prune_deliveries(DELIVERY_TTL_US + 5000)
+        .await
+        .unwrap();
 
-    // (label, cursor) — in range, and a cursor that fell off the bounded end.
+    // The gap is real now, and the expectation is derived from the measured
+    // oldest seq — not from gap_floor, so breaking gap_floor turns this red.
+    let oldest = min_seq("table", &id)
+        .await
+        .expect("e1 must survive pruning");
+    assert!(
+        oldest > 1,
+        "pruning must advance the oldest seq past the aged-out row, got {oldest}"
+    );
+
+    // (label, cursor) — one behind the pruned end (gap), one at it (no gap).
     let cases: &[(&str, u64)] = &[("in-range", 0), ("fell-off", 1)];
     for (label, cursor) in cases {
+        let expected_truncated = (*cursor as i64) < oldest - 1;
+        let expected_start = (*cursor as i64).max(oldest - 1);
         let wire = poll_wire(&store, &id, *cursor).await;
-        let (expected_truncated, expected_start) = gap_floor(*cursor, Some(2));
         assert_eq!(
             wire["truncated"].as_bool(),
             Some(expected_truncated),
