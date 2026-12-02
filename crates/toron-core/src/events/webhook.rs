@@ -90,6 +90,11 @@ fn b64_encode(bytes: &[u8]) -> String {
 }
 
 fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    b64_decode_inner(s)
+}
+
+/// Base64 decode shared with the SEP-2243 routing-header sentinel.
+pub fn b64_decode_inner(s: &str) -> Option<Vec<u8>> {
     let clean: Vec<u8> = s.bytes().filter(|b| *b != b'=').collect();
     if clean.is_empty() || clean.len() % 4 == 1 {
         return None;

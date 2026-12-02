@@ -1297,6 +1297,11 @@ async fn router_with_mailbox(
         .layer(axum::middleware::from_fn_with_state(
             stream_state,
             crate::events_stream::stream_intercept,
+        ))
+        // SEP-3415 routing headers first (bd-keokq): Mcp-Name must mirror
+        // params.name on named events/* (2026-07-28 wire only).
+        .layer(axum::middleware::from_fn(
+            crate::events::routing::enforce_mcp_routing_headers,
         ));
     let signal_state = crate::events::signal_http::SignalDeps {
         links: Arc::new(toron_core::events::signal::FileSignalStore::at_root(

@@ -345,6 +345,9 @@ pub async fn stream_intercept(
         };
         let spec =
             crate::events::build_subscribe_spec(&principal, "push", name, params_opt, now_us);
+        if let Err(err) = crate::events::valid_arguments(name, &spec.args) {
+            return jsonrpc_error_response(&result_id, &err);
+        }
         match upsert_subscription(state.store.as_ref(), &spec).await {
             Ok(sub) => (sub, StreamCorrelation::RequestId),
             Err(SubscribeUpsertError::Timeout) => {

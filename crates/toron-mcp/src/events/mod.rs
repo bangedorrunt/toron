@@ -23,6 +23,7 @@ pub const RESOURCE_EXHAUSTED: ErrorCode = ErrorCode(-32025);
 pub const UNSUPPORTED: ErrorCode = ErrorCode(-32026);
 pub const CALLBACK_ENDPOINT_ERROR: ErrorCode = ErrorCode(-32027);
 
+pub mod routing;
 pub mod signal_http;
 
 /// SEP-3415 Final G10: a client that declares extensions must include ours.
@@ -189,7 +190,8 @@ pub async fn route_events(
         }
     }
     // A known verb with an unknown event name is an in-band error, before any
-    // store is consulted (bd-w32ho).
+    // store is consulted (bd-w32ho). Arguments are validated here too, so a
+    // schema mismatch never touches the store.
     if method == "events/subscribe"
         && let Err(err) = valid_name(params)
     {
@@ -220,6 +222,9 @@ pub async fn route_events(
                 .and_then(Value::as_str)
                 .unwrap_or("poll");
             let spec = build_subscribe_spec(principal, mode, name, params, now_us);
+            if let Err(e) = valid_arguments(name, &spec.args) {
+                return Some(Err(e));
+            }
             let args = &spec.args;
             // SEP-3415 Final G5: webhook secret is CLIENT-supplied and never
             // minted here; validate whsec_ + 24-64 decoded bytes, then verify
@@ -402,6 +407,9 @@ pub async fn route_events(
                     Err(e) => return Some(Err(e)),
                 };
                 let spec = build_subscribe_spec(principal, "poll", name, params, now_us);
+                if let Err(e) = valid_arguments(name, &spec.args) {
+                    return Some(Err(e));
+                }
                 match store.upsert_by_key(&spec).await {
                     Ok(sub) => sub,
                     Err(e) => {
@@ -485,8 +493,9 @@ pub async fn route_events(
     Some(result)
 }
 
-/// SEP-3415 uses `name` (plus `arguments`), not `event`. An unknown name is
-/// AE1's in-band `-32602`.
+/// SEP-3415 uses `name` (plus `arguments`), not `event`. An unknown or removed
+/// event name is `-32023 NotFound` with `data.kind == "event"` (bd-keokq; the
+/// removal row needs the kind to tell a renamed type from a typo).
 pub(crate) fn valid_name(params: Option<&Value>) -> Result<&str, ErrorData> {
     let name = params
         .and_then(|p| p.get("name"))
@@ -494,12 +503,22 @@ pub(crate) fn valid_name(params: Option<&Value>) -> Result<&str, ErrorData> {
         .unwrap_or("");
     if catalogue::catalogue().iter().all(|row| row.name != name) {
         return Err(ErrorData::new(
-            ErrorCode::INVALID_PARAMS,
+            NOT_FOUND,
             format!("unknown event name {name:?}"),
-            None,
+            Some(json!({"kind": "event"})),
         ));
     }
     Ok(name)
+}
+
+/// Validate subscription `arguments` against the event's `inputSchema`
+/// (bd-keokq). Runs before any store touch, so a mismatch is in-band
+/// `-32602` with no side effects. Callers pass the *effective* arguments
+/// (after the pin-project default is filled in), so a defaulted project
+/// is not a mismatch.
+pub(crate) fn valid_arguments(name: &str, args: &Value) -> Result<(), ErrorData> {
+    toron_core::events::catalogue::validate_arguments(name, args)
+        .map_err(|e| ErrorData::new(ErrorCode::INVALID_PARAMS, e, None))
 }
 
 /// bd-6bgrd U2: the ONE authorization seam for `events/*`. U1 has no tokens;
@@ -542,7 +561,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn unknown_event_name_is_in_band_invalid_params() {
+    async fn unknown_event_name_is_in_band_not_found() {
         let params = json!({"name": "not.an.event"});
         let err = route_events(
             "events/subscribe",
@@ -554,8 +573,8 @@ mod tests {
         .await
         .expect("routed")
         .expect_err("unknown name");
-        assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
-        assert_eq!(err.code.0, -32602);
+        assert_eq!(err.code, NOT_FOUND);
+        assert_eq!(err.code.0, -32023);
         assert!(err.message.contains("unknown event name"), "{err:?}");
     }
 

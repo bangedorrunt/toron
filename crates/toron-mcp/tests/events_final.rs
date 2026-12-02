@@ -156,7 +156,7 @@ async fn fixture_events_subscribe_uses_final_result_keys() {
     let store = FakeStore::default();
     let out = call(
         "events/subscribe",
-        json!({"name": "mail.addressed", "arguments": {}, "ttlMs": 3_600_000}),
+        json!({"name": "mail.addressed", "arguments": {"project": "flywheel"}, "ttlMs": 3_600_000}),
         &store,
     )
     .await;

@@ -1,5 +1,5 @@
 // governed-by: ADR-0039
-//! U1 conformance: SEP-3415 wire shape, AE1's in-band -32602 vs HTTP 400, the
+//! U1 conformance: SEP-3415 wire shape, AE1's in-band -32023 vs HTTP 400, the
 //! frozen 41-tool surface, and the regression that legacy clients keep working.
 //! No live daemon, no operator key material (throwaway keys in temp).
 
@@ -71,7 +71,7 @@ fn capabilities_advertise_the_events_extension_only_under_extensions() {
 }
 
 #[tokio::test]
-async fn ae1_unknown_event_name_is_in_band_invalid_params() {
+async fn ae1_unknown_event_name_is_in_band_not_found() {
     let params = serde_json::json!({"name": "not.an.event"});
     let err = route_events(
         "events/subscribe",
@@ -83,8 +83,7 @@ async fn ae1_unknown_event_name_is_in_band_invalid_params() {
     .await
     .expect("routed")
     .expect_err("unknown name");
-    assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
-    assert_eq!(err.code.0, -32602);
+    assert_eq!(err.code.0, -32023, "SEP-3415 NotFound: {err:?}");
 }
 
 #[tokio::test]
@@ -115,7 +114,37 @@ async fn isolated_router() -> anyhow::Result<axum::Router> {
     toron_mcp::router_with_isolated(dir, key_path, "test-pass").await
 }
 
-/// AE1 at the HTTP boundary: an unknown event name is an in-band -32602 with
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Router plus a minted operator token, mirroring events_sep3415_wire's
+/// authed harness: the suite's HTTP probes authenticate, so unknown-name and
+/// header rows grade the events layer rather than the auth gate.
+async fn authed_router()
+-> anyhow::Result<(axum::Router, String, tokio::sync::MutexGuard<'static, ()>)> {
+    let guard = ENV_LOCK.lock().await;
+    let dir = std::env::temp_dir().join(format!("toron-events-ae1-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir)?;
+    unsafe { std::env::set_var("TORON_DATA_DIR", &dir) };
+    let store = toron_core::events::principal::FileTokenStore::at_root(&dir);
+    let token = toron_core::events::principal::mint(
+        toron_core::events::principal::Principal::Operator,
+        toron_core::events::principal::Scope::operator(),
+        1_000_000,
+        &store,
+    )?;
+    let key_path = dir.join("op.ncryptsec");
+    let keys = toron_core::keys::generate();
+    toron_core::keys::write_encrypted_key(
+        &key_path,
+        &keys,
+        "test-pass",
+        toron_core::keys::TEST_LOG_N,
+    )?;
+    let router = toron_mcp::router_with_isolated(dir, key_path, "test-pass").await?;
+    Ok((router, token, guard))
+}
+
+/// AE1 at the HTTP boundary: an unknown event name is an in-band -32023 with
 /// HTTP 200; a request missing the mandatory `_meta` is HTTP 400. The 400 is
 /// now method-scoped (events/* only), not a global transport option.
 #[tokio::test]
@@ -125,7 +154,7 @@ async fn ae1_http_contract() -> anyhow::Result<()> {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    let router = isolated_router().await?;
+    let (router, token, _env) = authed_router().await?;
     let meta = serde_json::json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "events-test", "version": "1"},
@@ -144,8 +173,10 @@ async fn ae1_http_contract() -> anyhow::Result<()> {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ACCEPT, "application/json, text/event-stream")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .header("mcp-protocol-version", "2026-07-28")
                 .header("mcp-method", "events/subscribe")
+                .header("mcp-name", "not.an.event")
                 .body(Body::from(body.to_string()))?,
         )
         .await?;
@@ -156,7 +187,7 @@ async fn ae1_http_contract() -> anyhow::Result<()> {
         StatusCode::OK,
         "handler error stays in-band: {text}"
     );
-    assert!(text.contains("-32602"), "error code in body: {text}");
+    assert!(text.contains("-32023"), "error code in body: {text}");
 
     let no_meta = serde_json::json!({
         "jsonrpc": "2.0", "id": 2, "method": "events/list",
