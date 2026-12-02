@@ -70,9 +70,11 @@ fn mismatch_response(id: Option<&Value>, message: String) -> Response<Body> {
         .expect("valid response")
 }
 
-/// Axum middleware: enforce `Mcp-Name` on named `events/*` POSTs.
+/// Axum middleware: enforce `Mcp-Name` / `Mcp-Method` on `events/*` POSTs.
 /// Anything else (non-POST, unparsable body, other methods, legacy wire,
-/// `events/list`) passes through untouched.
+/// `events/list` without a name) passes through untouched. `Mcp-Method` must
+/// always match the body method (rmcp enforces it on its own paths, but
+/// `events/stream` bypasses rmcp, so the middleware covers every method).
 pub async fn enforce_mcp_routing_headers(req: Request<Body>, next: Next) -> Response<Body> {
     let (parts, body) = req.into_parts();
     if parts.method != axum::http::Method::POST {
@@ -96,24 +98,35 @@ pub async fn enforce_mcp_routing_headers(req: Request<Body>, next: Next) -> Resp
             .run(Request::from_parts(parts, Body::from(bytes)))
             .await;
     };
-    if method.starts_with("events/")
-        && is_2026_07_28(&parts.headers, params.as_ref())
-        && let Some(expected) = params
+    if method.starts_with("events/") && is_2026_07_28(&parts.headers, params.as_ref()) {
+        let method_ok = parts
+            .headers
+            .get("mcp-method")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|h| h == method);
+        if !method_ok {
+            return mismatch_response(
+                id.as_ref(),
+                format!("Mcp-Method header must match body method {method}"),
+            );
+        }
+        if let Some(expected) = params
             .as_ref()
             .and_then(|p| p.get("name"))
             .and_then(Value::as_str)
             .filter(|_| NAMED_METHODS.contains(&method.as_str()))
-    {
-        let ok = parts
-            .headers
-            .get("mcp-name")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|h| mcp_name_matches(h, expected));
-        if !ok {
-            return mismatch_response(
-                id.as_ref(),
-                format!("Mcp-Name header must match params.name for {method}"),
-            );
+        {
+            let ok = parts
+                .headers
+                .get("mcp-name")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|h| mcp_name_matches(h, expected));
+            if !ok {
+                return mismatch_response(
+                    id.as_ref(),
+                    format!("Mcp-Name header must match params.name for {method}"),
+                );
+            }
         }
     }
     next.run(Request::from_parts(parts, Body::from(bytes)))

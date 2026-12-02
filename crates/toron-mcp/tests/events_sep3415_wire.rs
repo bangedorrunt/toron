@@ -271,6 +271,52 @@ async fn poll_without_mcp_name_is_http_400_header_mismatch() -> anyhow::Result<(
 }
 
 #[tokio::test]
+async fn poll_without_mcp_method_is_http_400() -> anyhow::Result<()> {
+    let (router, token, _env) = authed_router().await?;
+    let mut req = post_2026(
+        1,
+        "events/poll",
+        poll_params("mail.addressed"),
+        Some("mail.addressed"),
+        None,
+        &token,
+    );
+    req.headers_mut().remove("mcp-method");
+    let (status, text) = post_json(router, req).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "body: {text}");
+    assert!(
+        text.contains("-32020"),
+        "HeaderMismatch code in body: {text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_without_mcp_name_is_http_400() -> anyhow::Result<()> {
+    // events/stream bypasses rmcp dispatch, so the middleware is the only
+    // enforcement point on this path: no subscription needed to grade it.
+    let (router, token, _env) = authed_router().await?;
+    let (status, text) = post_json(
+        router,
+        post_2026(
+            1,
+            "events/stream",
+            poll_params("mail.addressed"),
+            None,
+            None,
+            &token,
+        ),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "body: {text}");
+    assert!(
+        text.contains("-32020"),
+        "HeaderMismatch code in body: {text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn poll_with_mismatched_mcp_name_is_http_400() -> anyhow::Result<()> {
     let (router, token, _env) = authed_router().await?;
     let (status, text) = post_json(
