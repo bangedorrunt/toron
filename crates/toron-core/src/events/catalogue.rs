@@ -67,6 +67,58 @@ pub struct CatalogueEvent {
     pub payload_schema: Value,
 }
 
+/// Validate subscription `arguments` against the event's `inputSchema`
+/// (bd-keokq: -32602 on mismatch). Deliberate subset, matching what
+/// `input_schema` emits: `type` (object/string/number/integer/boolean),
+/// `properties`, `required`. Unknown keywords are ignored per JSON Schema
+/// (annotations); `additionalProperties` defaults to allowed.
+pub fn validate_arguments(name: &str, args: &Value) -> Result<(), String> {
+    let event = NAMES
+        .into_iter()
+        .find(|e| e.as_str() == name)
+        .ok_or_else(|| format!("unknown event name {name:?}"))?;
+    check_value(&input_schema(event), args, "$").map_err(|e| format!("invalid arguments: {e}"))
+}
+
+fn check_value(schema: &Value, value: &Value, path: &str) -> Result<(), String> {
+    if let Some(expected) = schema.get("type").and_then(Value::as_str) {
+        let ok = match expected {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "number" => value.is_number(),
+            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "boolean" => value.is_boolean(),
+            "null" => value.is_null(),
+            _ => true,
+        };
+        if !ok {
+            return Err(format!("{path}: expected {expected}"));
+        }
+    }
+    if let Some(required) = schema.get("required").and_then(Value::as_array) {
+        let obj = value
+            .as_object()
+            .ok_or_else(|| format!("{path}: required fields need an object"))?;
+        for key in required.iter().filter_map(Value::as_str) {
+            if !obj.contains_key(key) {
+                return Err(format!("{path}: missing required field {key:?}"));
+            }
+        }
+    }
+    if let (Some(props), Some(obj)) = (
+        schema.get("properties").and_then(Value::as_object),
+        value.as_object(),
+    ) {
+        for (key, subschema) in props {
+            if let Some(v) = obj.get(key) {
+                check_value(subschema, v, &format!("{path}.{key}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The event's OWN arguments (SEP-3415), not the subscribe envelope: each
 /// catalogue fact is addressed by its project, and `mail.addressed` accepts
 /// `importance` and `importance_not` filters for disjoint steer/queue watches.
@@ -315,5 +367,39 @@ mod tests {
                 row.name
             );
         }
+    }
+
+    #[test]
+    fn validate_arguments_accepts_matching_shapes() {
+        assert!(validate_arguments("mail.addressed", &json!({"project": "x"})).is_ok());
+        assert!(
+            validate_arguments(
+                "mail.addressed",
+                &json!({"project": "x", "importance": "urgent", "importance_not": "low"}),
+            )
+            .is_ok()
+        );
+        // Unknown properties are allowed (additionalProperties defaults open).
+        assert!(
+            validate_arguments("mail.addressed", &json!({"project": "x", "future": 1})).is_ok()
+        );
+    }
+
+    #[test]
+    fn validate_arguments_rejects_mismatches() {
+        // Wrong type.
+        assert!(
+            validate_arguments(
+                "mail.addressed",
+                &json!({"project": "x", "importance": 12345}),
+            )
+            .is_err()
+        );
+        // Missing required project.
+        assert!(validate_arguments("mail.addressed", &json!({})).is_err());
+        // Non-object arguments.
+        assert!(validate_arguments("mail.addressed", &json!("x")).is_err());
+        // Unknown event name.
+        assert!(validate_arguments("not.an.event", &json!({})).is_err());
     }
 }
