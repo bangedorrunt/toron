@@ -292,6 +292,9 @@ pub async fn stream_intercept(
         )
             .into_response();
     }
+    if request_value["method"].as_str() == Some("subscriptions/listen") {
+        return listen_response(&request_value).await;
+    }
     if request_value["method"].as_str() != Some("events/stream") {
         return next
             .run(Request::from_parts(parts, axum::body::Body::from(bytes)))
@@ -458,4 +461,149 @@ fn stream_sse_with_correlation(
             .interval(Duration::from_secs(15))
             .text("keepalive"),
     )
+}
+
+/// 2026-07-28 `subscriptions/listen` (bd-owaw5). pi opens this after
+/// `server/discover` and follows tool list changes on it, reopening when
+/// the stream ends — so the ack must be immediate and the stream
+/// long-lived. An ack without the requested flag makes pi close and go
+/// deaf; a fast-ending stream makes pi reopen in a loop.
+///
+/// The ack echoes the filter the way pi's own reader does (the three
+/// boolean flags plus string-only `resourceSubscriptions`; unknown keys
+/// are dropped) with the request id as the subscription id. Heartbeats
+/// ride `notifications/subscriptions/heartbeat`; a real tool-catalog
+/// digest check on every heartbeat emits `notifications/tools/list_changed`
+/// when the frozen catalog changes. No bearer gate: it exposes nothing
+/// beyond `tools/list`, which pi calls unauthenticated.
+async fn listen_response(request: &Value) -> Response {
+    let id = request["id"].clone();
+    let filter = listen_filter(request.get("params"));
+    let ack = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/subscriptions/acknowledged",
+        "params": {
+            "notifications": filter,
+            "_meta": { SUBSCRIPTION_META_KEY: id },
+        },
+    });
+    Sse::new(listen_stream(ack))
+        .keep_alive(
+            axum::response::sse::KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("keepalive"),
+        )
+        .into_response()
+}
+
+/// Echo pi's subscription filter the way pi's own reader does.
+fn listen_filter(params: Option<&Value>) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in [
+        "toolsListChanged",
+        "promptsListChanged",
+        "resourcesListChanged",
+    ] {
+        if let Some(b @ Value::Bool(_)) = params
+            .and_then(|p| p.get("notifications"))
+            .and_then(|n| n.get(key))
+        {
+            out.insert(key.to_string(), b.clone());
+        }
+    }
+    if let Some(uris) = params
+        .and_then(|p| p.get("notifications"))
+        .and_then(|n| n.get("resourceSubscriptions"))
+        .and_then(Value::as_array)
+        && uris.iter().all(|u| u.is_string())
+    {
+        out.insert(
+            "resourceSubscriptions".to_string(),
+            Value::Array(uris.clone()),
+        );
+    }
+    Value::Object(out)
+}
+
+/// Digest of the advertised tool list: names only, so a description edit
+/// that changes no list entry does not ring subscribers.
+fn tool_list_digest() -> Option<String> {
+    let catalog = crate::catalog::tool_catalog().ok()?;
+    let mut names: Vec<&str> = catalog
+        .iter()
+        .filter_map(|t| t.get("name")?.as_str())
+        .collect();
+    names.sort_unstable();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    use std::hash::{Hash, Hasher};
+    names.hash(&mut h);
+    Some(format!("{:016x}", h.finish()))
+}
+
+struct ListenHost {
+    ack: Option<Event>,
+    baseline: Option<String>,
+    last_beat_ms: u64,
+    subscription_id: Value,
+}
+
+fn listen_stream(ack: Value) -> impl Stream<Item = Result<Event, Infallible>> {
+    let host = ListenHost {
+        ack: Some(Event::default().event("message").data(ack.to_string())),
+        baseline: tool_list_digest(),
+        last_beat_ms: StreamHost::now_ms(),
+        subscription_id: ack
+            .get("params")
+            .and_then(|p| p.get("_meta"))
+            .and_then(|m| m.get(SUBSCRIPTION_META_KEY))
+            .cloned()
+            .unwrap_or(Value::Null),
+    };
+    futures_util::stream::unfold(host, |mut host| async move {
+        loop {
+            if let Some(ack) = host.ack.take() {
+                return Some((Ok(ack), host));
+            }
+            tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
+            if StreamHost::now_ms() < host.last_beat_ms + HEARTBEAT_MS {
+                continue;
+            }
+            host.last_beat_ms = StreamHost::now_ms();
+            let mut params = json!({
+                "_meta": { SUBSCRIPTION_META_KEY: host.subscription_id.clone() },
+            });
+            let changed = match (tool_list_digest(), &host.baseline) {
+                (Some(now), Some(before)) if now != *before => {
+                    host.baseline = Some(now);
+                    true
+                }
+                _ => false,
+            };
+            if changed {
+                return Some((
+                    Ok(Event::default().event("message").data(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "method": "notifications/tools/list_changed",
+                            "params": params,
+                        })
+                        .to_string(),
+                    )),
+                    host,
+                ));
+            }
+            params["heartbeatMs"] = json!(HEARTBEAT_MS);
+            return Some((
+                Ok(Event::default().event("message").data(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/subscriptions/heartbeat",
+                        "params": params,
+                    })
+                    .to_string(),
+                )),
+                host,
+            ));
+        }
+    })
 }
