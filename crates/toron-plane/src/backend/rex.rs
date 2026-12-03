@@ -111,9 +111,28 @@ fn apply_record(board: &mut Board, order: &mut Vec<String>, item: &Value) {
 
 /// Fold one terminal's board into a single status. Pure: no I/O, no clock.
 ///
-/// Attention policy (shared with hc via `crate::osc7501::fold`): a
-/// blocked child outranks a working root. RootWins is not used here.
+/// Busy comes from the session record (the empty id) only. A background job
+/// keeps a `working` child record for its whole life (bd-sw4qe: Claude Code
+/// Monitor watch), so letting any working record win reads an idle session
+/// as busy and holds wakes forever. Blocked children still win outright: a
+/// permission dialog genuinely blocks typing. With no session record the old
+/// attention fold still applies.
 pub fn fold_status(board: &Board, _order: &[String]) -> AgentStatus {
+    use crate::osc7501::ProgramState;
+    for (_id, report) in board.iter() {
+        if report.state == ProgramState::Blocked {
+            return AgentStatus::Blocked;
+        }
+    }
+    if let Some(root) = board.get("") {
+        return match root.state {
+            ProgramState::Idle => AgentStatus::Idle,
+            ProgramState::Working => AgentStatus::Working,
+            ProgramState::Done => AgentStatus::Done,
+            ProgramState::Blocked => AgentStatus::Blocked,
+            ProgramState::Error | ProgramState::Clear => AgentStatus::Unknown,
+        };
+    }
     crate::osc7501::fold(board, crate::osc7501::FoldPolicy::Attention)
 }
 
@@ -178,6 +197,49 @@ mod tests {
         ])
         .to_string();
         assert_eq!(status_from_records(&cleared), AgentStatus::Unknown);
+    }
+
+    /// bd-sw4qe: a Claude Code pane reports one program_status record per
+    /// job. A background Monitor job (toron-mail-watch) stays `working` for
+    /// its whole life while the session record reads `idle`. Busy must come
+    /// from the session record (the one with no id); background job records
+    /// never block a wake.
+    #[test]
+    fn claude_code_idle_pane_reads_idle() {
+        // Recorded shape: the session record carries no id; each job (here
+        // the Monitor watch) carries its own.
+        let idle_session_monitor_working = r#"[
+            {"state":"idle","app":"claude-code"},
+            {"state":"working","id":"monitor","app":"toron-mail-watch"}
+        ]"#;
+        assert_eq!(
+            status_from_records(idle_session_monitor_working),
+            AgentStatus::Idle
+        );
+
+        // The session record still speaks when it is busy.
+        let working_session = r#"[
+            {"state":"working","app":"claude-code"},
+            {"state":"working","id":"monitor","app":"toron-mail-watch"}
+        ]"#;
+        assert_eq!(status_from_records(working_session), AgentStatus::Working);
+
+        // A blocked child (permission dialog) still blocks.
+        let idle_session_blocked_child = r#"[
+            {"state":"idle","app":"claude-code"},
+            {"state":"blocked","id":"permit-1","kind":"permission"}
+        ]"#;
+        assert_eq!(
+            status_from_records(idle_session_blocked_child),
+            AgentStatus::Blocked
+        );
+
+        // No session record: the old attention fold still applies.
+        let orphan_working_child = r#"[{"state":"working","id":"monitor"}]"#;
+        assert_eq!(
+            status_from_records(orphan_working_child),
+            AgentStatus::Working
+        );
     }
 
     #[test]
