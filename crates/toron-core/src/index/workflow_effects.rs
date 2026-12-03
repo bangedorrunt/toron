@@ -955,8 +955,15 @@ impl WorkflowEffectStore {
         .execute(&mut *tx)
         .await?;
         let created = res.rows_affected() > 0;
-        let prepared_digests: Vec<String> = sqlx::query_scalar(
-            "SELECT action_digest FROM workflow_effects \
+        // bd-yikgh: the replay scope is one workflow version. A recompose
+        // (new workflow digest) that re-prepares an already-prepared
+        // (run, node, iteration) is a different logical run reusing the
+        // run id — refuse it as a workflow change, explicitly. Comparing
+        // digests across versions misreports it as a re-render, and
+        // identical renders would fork a silent second row that fires the
+        // external effect twice.
+        let prepared: Vec<(String, String)> = sqlx::query_as(
+            "SELECT workflow_digest, action_digest FROM workflow_effects \
              WHERE run_id = ?1 AND node_path = ?2 AND COALESCE(iteration_key, '') = ?3 \
              AND effect_key <> ?4 \
              AND action_type <> 'park' AND action_type NOT LIKE 'cleanup:%'",
@@ -967,8 +974,22 @@ impl WorkflowEffectStore {
         .bind(&effect.effect_key)
         .fetch_all(&mut *tx)
         .await?;
-        for prepared in &prepared_digests {
-            check_replay(prepared, &effect.action_digest).map_err(|m| {
+        for (prepared_workflow, prepared_digest) in &prepared {
+            if !prepared_workflow.is_empty()
+                && !effect.workflow_digest.is_empty()
+                && prepared_workflow != &effect.workflow_digest
+            {
+                anyhow::bail!(
+                    "workflow changed for run {} node {}: prepared under workflow {} \
+                     but re-prepared under workflow {}; use a fresh run id for a \
+                     recomposed workflow — reconcile explicitly, do not interleave versions",
+                    effect.run_id,
+                    effect.node_path,
+                    prepared_workflow,
+                    effect.workflow_digest
+                );
+            }
+            check_replay(prepared_digest, &effect.action_digest).map_err(|m| {
                 anyhow::anyhow!(
                     "replay mismatch for run {} node {}: prepared action digest {} != \
                      re-rendered {}; reconcile explicitly, do not mint a new effect key",
@@ -991,6 +1012,20 @@ impl WorkflowEffectStore {
         .await?
         .ok_or_else(|| anyhow::anyhow!("effect vanished after prepare"))?;
         let row = self.map_effect(&row)?;
+        if !row.workflow_digest.is_empty()
+            && !effect.workflow_digest.is_empty()
+            && row.workflow_digest != effect.workflow_digest
+        {
+            anyhow::bail!(
+                "workflow changed for run {} node {}: prepared under workflow {} \
+                 but re-prepared under workflow {}; use a fresh run id for a \
+                 recomposed workflow — reconcile explicitly, do not interleave versions",
+                effect.run_id,
+                effect.node_path,
+                row.workflow_digest,
+                effect.workflow_digest
+            );
+        }
         if !effect.action_digest.is_empty() {
             check_replay(&row.action_digest, &effect.action_digest).map_err(|m| {
                 anyhow::anyhow!(

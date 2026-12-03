@@ -288,6 +288,95 @@ mod effect_reconciliation_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// bd-yikgh: two workflow definitions under one run id must not
+    /// interleave rows. OrangeGlacier parity P5 prepared `implement`
+    /// under workflow e148da64, then a recompose (workflow 1889717a)
+    /// re-prepared the same run+node: the identical render forked a
+    /// silent second row (double external effect), and the evolved
+    /// `review` render died with a digest diff that never named the
+    /// recompose. A different workflow digest under a prepared
+    /// (run, node, iteration) refuses with a workflow-changed error —
+    /// same digest or not.
+    ///
+    /// This drives the PRODUCTION prepare path, like the vt9y test above.
+    #[tokio::test]
+    async fn replay_refuses_a_recompose_under_the_same_run() {
+        use toron_core::index::schema;
+        use toron_core::index::workflow_effects::{NewEffect, WorkflowEffectStore};
+
+        let dir = std::env::temp_dir().join(format!("toron-replay-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let db = dir.join("wfx.sqlite");
+        let pool = schema::connect(db.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let store = WorkflowEffectStore::new(pool);
+
+        let node = |key: &str, workflow: &str, digest: &str| NewEffect {
+            effect_key: key.into(),
+            run_id: "run-1".into(),
+            project: Some("demo".into()),
+            workflow_digest: workflow.into(),
+            node_path: "gate".into(),
+            iteration_key: None,
+            action_type: "send_message".into(),
+            action_digest: digest.into(),
+            redacted_action: None,
+            retention_until: None,
+        };
+
+        let first = store
+            .prepare_effect(node("ek-1", "wf-1", "digest-a"))
+            .await
+            .expect("the first prepare creates the row");
+        assert!(first.created, "the first prepare creates the row");
+
+        // Same workflow, same render: idempotent attach (unchanged).
+        let again = store
+            .prepare_effect(node("ek-1", "wf-1", "digest-a"))
+            .await
+            .expect("the same render attaches");
+        assert!(!again.created, "the same render is idempotent");
+
+        // Recomposed workflow, IDENTICAL render: must refuse, not fork a
+        // silent second row that fires the external effect twice.
+        let err = store
+            .prepare_effect(node("ek-2", "wf-2", "digest-a"))
+            .await
+            .expect_err("a recompose with the same render must refuse");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("wf-1") && msg.contains("wf-2"),
+            "the refusal names both workflow digests: {msg}"
+        );
+        assert!(
+            store.get_effect("ek-2").await.expect("read").is_none(),
+            "the refused prepare left no second row"
+        );
+
+        // Recomposed workflow, EVOLVED render: workflow-changed error, not
+        // a bare digest diff that hides the recompose.
+        let err = store
+            .prepare_effect(node("ek-3", "wf-2", "digest-b"))
+            .await
+            .expect_err("a recompose with an evolved render must refuse");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("wf-1") && msg.contains("wf-2"),
+            "the refusal names both workflow digests: {msg}"
+        );
+        assert!(
+            store.get_effect("ek-3").await.expect("read").is_none(),
+            "the refused prepare left no third row"
+        );
+        assert!(
+            store.get_effect("ek-1").await.expect("read").is_some(),
+            "the prepared row survives the refusals"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn cap(idempotent: bool, query: bool) -> ProviderCapability {
         ProviderCapability {
             supports_idempotency_key: idempotent,
