@@ -210,6 +210,9 @@ mod tests {
         ) -> anyhow::Result<()> {
             Ok(())
         }
+        async fn head(&self, _id: &str) -> anyhow::Result<u64> {
+            Ok(0)
+        }
         async fn poll(&self, _id: &str, _after: u64, _limit: u32) -> anyhow::Result<Page> {
             Ok(Page {
                 events: vec![Delivery {

@@ -67,6 +67,9 @@ impl SubscriptionStore for FakeStore {
     async fn append(&self, _id: &str, _payload: &Value, _now_us: i64) -> anyhow::Result<()> {
         Ok(())
     }
+    async fn head(&self, _id: &str) -> anyhow::Result<u64> {
+        Ok(0)
+    }
     async fn poll(&self, _id: &str, after: u64, _limit: u32) -> anyhow::Result<Page> {
         Ok(Page {
             events: vec![Delivery {

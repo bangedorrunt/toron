@@ -159,6 +159,9 @@ pub trait SubscriptionStore: Send + Sync {
 
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()>;
     async fn poll(&self, id: &str, after: u64, limit: u32) -> anyhow::Result<Page>;
+    /// Current head position for one subscription (max delivery seq, 0 when
+    /// empty). A null poll cursor starts from here (SEP-3415: no replay).
+    async fn head(&self, id: &str) -> anyhow::Result<u64>;
     async fn unsubscribe(&self, id: &str, principal: &str) -> anyhow::Result<bool>;
     /// Execute a kernel Terminate effect against one subscription.
     async fn terminate(&self, id: &str) -> anyhow::Result<()>;
@@ -482,6 +485,15 @@ impl SubscriptionStore for SqliteSubscriptionStore {
             has_more,
             truncated,
         })
+    }
+
+    async fn head(&self, id: &str) -> anyhow::Result<u64> {
+        let max: Option<i64> =
+            sqlx::query_scalar("SELECT MAX(seq) FROM event_deliveries WHERE subscription_id = ?")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(max.unwrap_or(0).max(0) as u64)
     }
 
     async fn unsubscribe(&self, id: &str, principal: &str) -> anyhow::Result<bool> {

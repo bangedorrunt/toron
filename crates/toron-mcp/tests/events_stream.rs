@@ -406,6 +406,9 @@ async fn store_error_on_stream_get_fails_closed() {
         async fn append(&self, _id: &str, _p: &Value, _now: i64) -> anyhow::Result<()> {
             anyhow::bail!("store down")
         }
+        async fn head(&self, _id: &str) -> anyhow::Result<u64> {
+            anyhow::bail!("store down")
+        }
         async fn poll(
             &self,
             _id: &str,

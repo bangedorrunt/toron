@@ -158,6 +158,9 @@ impl SubscriptionStore for ErrorStore {
     async fn append(&self, _id: &str, _payload: &Value, _now_us: i64) -> anyhow::Result<()> {
         Ok(())
     }
+    async fn head(&self, _id: &str) -> anyhow::Result<u64> {
+        Ok(0)
+    }
     async fn poll(
         &self,
         _id: &str,
@@ -274,4 +277,48 @@ async fn poll_and_stream_agree_on_every_gap_state() {
             "{label}: fresh cursor is servable"
         );
     }
+}
+
+/// bd-wr4iu: a null poll cursor means "start from now" (SEP-3415). No
+/// historical events are replayed, the cursor is the current head, and
+/// maxAgeMs is ignored on a null cursor.
+#[tokio::test]
+async fn poll_null_cursor_starts_from_now() {
+    let store = store("null-cursor").await;
+    let id = new_sub(&store).await;
+    store
+        .append(
+            &id,
+            &json!({"eventId": "evt-old", "name": "mail.addressed", "timestamp": 1_700_000_000_000_000_i64, "data": {}}),
+            1_700_000_000_000_000,
+        )
+        .await
+        .unwrap();
+    let params = json!({
+        "subscriptionId": id,
+        "cursor": Value::Null,
+        "maxAgeMs": 300_000u64,
+        "arguments": {"project": "f"},
+    });
+    let out = route_events(
+        "events/poll",
+        Some(&params),
+        &Principal::Operator,
+        Some(store.as_ref()),
+        1_700_000_001_000_000,
+    )
+    .await
+    .expect("routed")
+    .expect("poll ok")
+    .0;
+    assert_eq!(
+        out["events"].as_array().map(Vec::len),
+        Some(0),
+        "null cursor must not replay history: {out}"
+    );
+    assert_eq!(
+        out["cursor"].as_str(),
+        Some("1"),
+        "null cursor returns the current head cursor: {out}"
+    );
 }

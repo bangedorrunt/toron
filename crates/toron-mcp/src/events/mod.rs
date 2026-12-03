@@ -426,10 +426,18 @@ pub async fn route_events(
                 })))
             } else {
                 let cursor_param = params.as_ref().and_then(|p| p.get("cursor"));
-                let after = cursor_param
-                    .and_then(Value::as_str)
-                    .and_then(|c| c.parse::<u64>().ok())
-                    .unwrap_or(sub.cursor);
+                // bd-wr4iu: an explicit null cursor means "start from now"
+                // (SEP-3415): poll from the current head so no historical
+                // events replay. A fresh cursor rides the result below.
+                // Absent or unparseable cursors keep the legacy fallback.
+                let after = match cursor_param {
+                    Some(Value::Null) => store.head(&sub.id).await.unwrap_or(sub.cursor),
+                    Some(v) => v
+                        .as_str()
+                        .and_then(|c| c.parse::<u64>().ok())
+                        .unwrap_or(sub.cursor),
+                    None => sub.cursor,
+                };
                 // G3: maxAgeMs is a replay floor; ignored on a null cursor.
                 let max_age_us = if cursor_param.is_some_and(|v| !v.is_null()) {
                     params
@@ -654,6 +662,9 @@ mod tests {
             }
             async fn append(&self, _id: &str, _p: &Value, _now: i64) -> anyhow::Result<()> {
                 Ok(())
+            }
+            async fn head(&self, _id: &str) -> anyhow::Result<u64> {
+                Ok(0)
             }
             async fn poll(&self, _id: &str, _after: u64, _limit: u32) -> anyhow::Result<Page> {
                 unreachable!()
