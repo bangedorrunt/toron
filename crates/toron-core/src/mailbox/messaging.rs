@@ -44,7 +44,7 @@ use crate::bus::scoping::is_metadata_hiding_kind;
 use crate::mailbox::identity::ListAgentsOptions;
 use crate::mailbox::unwrap::{
     DualProjectionSink, OVERSEER_TAG, ProjectGitProjectionSink, ProjectionSink,
-    SqliteProjectionSink, UnwrappedMail, order_by_rumor_time, rumor_ts_us, tag_value,
+    SqliteProjectionSink, UnwrappedMail, is_ack_rumor, order_by_rumor_time, rumor_ts_us, tag_value,
 };
 use crate::nostr::gift_wrap::{self, UnwrappedGift};
 use crate::nostr::identity as nident;
@@ -871,6 +871,12 @@ impl Mailbox {
                 if let Some(kind) = tag_value(&rumor.tags, "toron-kind")
                     && (kind == "contact-request" || kind == "contact-response")
                 {
+                    continue;
+                }
+                // bd-t64me: ack/read receipts are empty protocol rumors, not
+                // mail. Projecting them yields "(no content)" inbox rows that
+                // ring wakes for nothing.
+                if is_ack_rumor(&rumor) {
                     continue;
                 }
                 mails.push(UnwrappedMail {
@@ -3898,6 +3904,51 @@ mod tests {
             "sender received a private ack wrap"
         );
 
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-t64me: an ack/read receipt is an empty rumor addressed back at the
+    /// original sender. It must never land in the sender's inbox (or ring a
+    /// wake) as a "(no content)" row.
+    #[tokio::test]
+    async fn test_ack_receipt_never_lands_in_sender_inbox() {
+        let (mailbox, db_path, data_dir) = test_mailbox("ack-no-inbox").await;
+        let (_, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (recv, npub_recv) = register(&mailbox, "demo", "BlueLake").await;
+
+        let args = SendMessage {
+            project_slug: "demo".into(),
+            sender_name: "GreenCastle".into(),
+            to: vec!["BlueLake".into()],
+            subject: "hello".into(),
+            body_md: "world".into(),
+            ack_required: true,
+            ..Default::default()
+        };
+        mailbox.send_message(&args).await.expect("send");
+        let wrap = &wraps_to(&mailbox, &npub_recv, 2).await[0];
+        let gift = unwrap_for_recipient(&recv, wrap).expect("unwrap");
+        let message_id = gift.rumor.clone().id().to_hex();
+        mailbox
+            .acknowledge_message("demo", "BlueLake", &message_id)
+            .await
+            .expect("ack");
+
+        let inbox = mailbox
+            .fetch_inbox(&FetchInbox {
+                project_slug: "demo".into(),
+                agent_name: "GreenCastle".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("sender inbox");
+        assert!(
+            inbox
+                .iter()
+                .all(|m| !(m.subject.is_empty() && m.body_md.is_empty())),
+            "receipts must not land in the inbox: {inbox:?}"
+        );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
