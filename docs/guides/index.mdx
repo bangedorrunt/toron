@@ -29,15 +29,15 @@ flowchart TB
 | Workflow YAML engine, @mention jobs, durable approvals | toron (fabric); flywheel runs it |
 | Beads | br |
 
-`FLYWHEEL_MAIL=toron` wires flywheel to it. With `[mail.toron] url` set, a standalone `toron serve --mcp-http` runs; unset, the mailbox embeds in flywheel. `flywheel toron setup-mcp --flywheel` points flywheel and every harness at the same daemon (`127.0.0.1:18080`).
+`FLYWHEEL_MAIL=toron` wires flywheel to it. With `[mail.toron] url` set, a standalone `toron serve --mcp-http` runs; unset, the mailbox embeds in flywheel. `flywheel setup-mcp --flywheel` points flywheel and every harness at the same daemon (`127.0.0.1:18080`).
 
 ## Rules that hold everywhere
 
 1. CLI first, MCP last. Read the tool schema before the first MCP call.
-2. `--since last` is the crash-proof inbox cursor; raw `since_ts` must be RFC3339, never a unix integer.
+2. `toron next` is the one way to read mail: it moves the pull cursor. Raw `since_ts` must be RFC3339, never a unix integer.
 3. `unread_only` is accepted and ignored everywhere.
 4. `@Name` triggers a job only when the body has the mention and the CLI sets the `p` tag.
-5. Nothing pushes; agents poll or get woken.
+5. MCP Events push mail into a seat's session; the doorbell wakes a pane that has no events door.
 
 ## Pages
 

@@ -98,7 +98,7 @@ pattern matches, while the reason form is keyed to exactly one bead.
 ### Stale leases: when a bead closed but its leases did not
 
 A lease whose holder closed the reason bead without releasing leaves the
-always-serialize gate holding that path forever (bd-close-releases-leases-qkbo).
+always-serialize gate holding that path forever.
 Two surfaces close that gap without the operator correlating by hand:
 
 ```bash
@@ -107,7 +107,7 @@ Two surfaces close that gap without the operator correlating by hand:
 # no `.beads/issues.jsonl` there means no annotation, never an error.
 toron reserve list --project <slug> --repo <path-to-repo>
 # The sweep: one operator-signed revocation per CLOSED reason still held.
-toron reserve sweep --closed-beads --project <slug> --as <Pin> --repo <path-to-repo>
+toron reserve sweep --project <slug> --as <Pin> --repo <path-to-repo> --closed-beads
 ```
 
 ```text
@@ -116,10 +116,10 @@ $ toron reserve sweep --closed-beads --project toron --as QuietHarbor --repo .
   "project_key": "toron",
   "repo": ".",
   "closed_beads": 805,
-  "stale_reasons": ["bd-close-releases-leases-qkbo"],
+  "stale_reasons": ["<bead-id>"],
   "released": 2,
   "leases": [
-    { "holder": "QuietHarbor", "path": "src/a.rs", "reason": "bd-close-releases-leases-qkbo" }
+    { "holder": "QuietHarbor", "path": "src/a.rs", "reason": "<bead-id>" }
   ]
 }
 ```

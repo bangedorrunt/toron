@@ -9,7 +9,7 @@ The `Backend` trait abstracts process supervision. Two planes implement it:
 TUI client and the tmux stub are gone. Both clients live in
 `toron-core::backend` and are shared with flywheel.
 
-## Conformance (bd-egvr6)
+## Conformance
 
 `toron_plane::backend::conformance` is one generic contract run over every
 `Backend` impl. Every trait method answers a typed result: `Ok`,

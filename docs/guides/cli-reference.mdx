@@ -31,6 +31,7 @@ Global flags on every command: `--json` (structured reads), `--plain` (flat tabl
 | `relay` | Federation: `list\|add\|remove\|info` (default empty) |
 | `backend` | Transport selection: `list\|status\|default` |
 | `workflow` | Fabric engine: `lint\|validate\|run\|invoke\|dry-run` |
+| `events` | `token mint\|list\|revoke`: bearer tokens for `events/*`; `mint --pin <Pin> --project <slug> [--ttl-secs N]` or `--operator`; plaintext prints once |
 | `doctor` | Deep health (`--check` exits 3); `doctor reconstruct` rebuilds SQLite from git |
 | `metrics` | Operator counters: tool calls, errors, latency |
 | `bench` | Mailbox scenarios: startup, inbox, send, search, threads |

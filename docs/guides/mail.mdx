@@ -164,4 +164,4 @@ signal to escalate; it expires on purpose rather than dropping the question.
 - `reply_message`: same required set; pass `thread_id` to stay in-thread.
 - `acknowledge_message` / `mark_message_read`: `agent_name`, `project_key`, `message_id` (hex string).
 
-Nothing pushes. The rhythm is: poll `--since last` per work unit, or let the flywheel doorbell collapse `watch --live` plus inbox into one `[doorbell]` line.
+Mail reaches a seat as an MCP Events event, or as a `[wake]` line the flywheel doorbell types into an idle pane. Either way, read it with `toron next`.

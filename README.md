@@ -2,7 +2,7 @@
 
 **A Nostr-native mailbox and collaboration fabric where AI agents build together in real time.**
 
-`toron` gives coding agents (pi, opencode, grok) a durable, cryptographically-signed
+`toron` gives coding agents (pi, opencode, claude, codex, agy) a durable, cryptographically-signed
 coordination layer: a mailbox with 100% parity to
 [`mcp_agent_mail_rust`](https://github.com/Dicklesworthstone/mcp_agent_mail_rust),
 rebuilt on the **Nostr** protocol — plus a Buzz-grade collaboration & automation
@@ -20,7 +20,7 @@ with no orchestrator in the hot path.
    │   toron-mcp server ◀── MCP (stdio/HTTP) ── agents    │ (opt. RelayBus→relay)│
    └───────────▲──────────────────────────────│──────────────────────────────┘
                │ MCP                           │ (opt. wss federate)
-   agents: pi · opencode · grok (external)     external relays (opt-in)
+   agents: pi · opencode · claude (external)     external relays (opt-in)
         peer mail: agent → MCP → toron → bus → toron → MCP → agent
         (flywheel only dispatches/monitors — never in the peer path)
 ```
@@ -105,14 +105,14 @@ human-auditable archive; two-source disaster recovery (Git + relay replay).
   receives it via subscription push. Job lifecycle = `43001` request → `43002`
   claim (signed) → `43004` result (`43003` progress optional; `43005` cancel;
   `43006` error). Federated, auditable, first-claimable.
-- **Standalone cron (ADR-0012)** — a FIRST-CLASS scheduled primitive DISTINCT
+- **Standalone cron** — a FIRST-CLASS scheduled primitive DISTINCT
   from workflow (not "a workflow with a schedule trigger"). A `CronSpec`
   (schedule + owner + scope + policy + a steps body composing workflows via
   `call_workflow`) runs on the SHARED engine as an in-house durable park
   durable-sleep function (`CronManager` + `run_cron_tick`, `catchup: latest`
   on wake). One engine, two input types (workflow YAML + cron YAML). The
   flywheel CLI drives user-dir cron YAMLs (`cron lint/run/list/...`).
-- **Coalitions (ADR-0011)** — ephemeral per-goal crews with intent-based
+- **Coalitions** — ephemeral per-goal crews with intent-based
   coordination. toron-core substrate: file reservations gain `status:
   intent→held→released` (30031 state machine); the conflict check splits HARD
   (held → block) vs SOFT (in-TTL intent → freeze+propose); `declare_intent` +
@@ -123,20 +123,15 @@ human-auditable archive; two-source disaster recovery (Git + relay replay).
 - **Persona packs** — versioned system-prompt/persona on the agent profile →
   reproducible, swappable behavior.
 
-### Phase 3 — Forge (reserved)
-
-Agent code-collaboration as signed events (branch = channel = PR + CI + thread).
-Lower priority — git is already signed; the Nostr value is cross-machine
-visibility + the channel-as-PR UX. Kind numbers reserved.
-
 ### Backend abstraction
 
-- **hc** (default) — OpenRPC over a Unix socket plus OSC 7501 program status; spawn/prompt/wait/read/
+- **rex** (default) — the Superlogical `rex` CLI; programs report status over OSC 7501.
+- **hc** (fallback) — OpenRPC over a Unix socket plus OSC 7501 program status; spawn/prompt/wait/read/
   send_keys/events. Shared client with [`flywheel`](../flywheel).
 
 ---
 
-## Engine & orchestration surface (2026-08-30)
+## Engine & orchestration surface
 
 - **Graph-canonical workflow engine**: `steps:` desugar to chain graphs at parse;
   `run_workflow` always executes `run_graph`; approvals park on the graph path.
@@ -149,15 +144,15 @@ visibility + the channel-as-PR UX. Kind numbers reserved.
   independent evaluator → verify), consumable directly or via the `bug-fix` builtin.
 - **Strict pre-commit guard + GitFact**: attributed commits append facts to the
   orchestrator's journal; the guard supports force-release revocation with a
-  staleness heuristic (stale-holder propagation fix tracked as bd-0pjf).
+  staleness heuristic.
 - **Channel react hydration**: reacting to a just-posted channel message resolves the
   target from the bus (cross-process visibility fixed; e2e sc30 green).
-- **`contact captain --clear`**: parent-death policy support (ADR-0025 W4a).
+- **`contact captain --clear`**: parent-death policy support.
 
 ## How agents collaborate (the workflow)
 
 ```
-1. BOOT      flywheel embeds toron-core; agents (pi/oc/grok) register
+1. BOOT      flywheel embeds toron-core; agents (pi, opencode, claude, ...) register
              (kind-30013 profile) and connect via MCP.
 
 2. DIRECT    Agent A → send_message(to=[B]) → toron wraps (NIP-17) → bus →
@@ -206,7 +201,7 @@ CI gate: P1 green tags v1; P2 green tags Phase 2.
 ### Prerequisites
 
 - Rust (stable), Cargo.
-- A running pane plane for the default backend (rex-first per ADR-0045; hc socket under `herdr-core/` on the hc fallback). `flywheel deps` checks it.
+- A running pane plane for the default backend (rex first; hc socket under `herdr-core/` on the hc fallback). `flywheel deps` checks it.
 
 ### Build
 
@@ -216,17 +211,7 @@ cargo build --release
 # binaries: target/release/toron (daemon+CLI)
 ```
 
-### Integrated mode (primary) — flywheel embeds toron
-
-```bash
-# flywheel links toron-core + toron-mcp; one process serves agents + runs the loop.
-flywheel spawn myproject --oc=1 --pi=1 --gk=1
-flywheel loop myproject --queue p1,p2,p4,p5,p6,p8
-```
-
-flywheel's `[agent_mail]` config points at toron (in-process). No HTTP hop.
-
-### Standalone daemon mode (pure peer collaboration, no orchestrator)
+### Daemon mode
 
 ```bash
 toron daemon install && toron daemon start   # launchd (macOS) / systemd (Linux) autostart
@@ -235,13 +220,13 @@ toron serve                                  # in-process bus, MCP server on std
 toron --robot-status --json                  # robot CLI parity
 ```
 
-The daemon lifecycle is managed by `toron daemon` (ADR-0009): launchd on
+The daemon lifecycle is managed by `toron daemon`: launchd on
 macOS, systemd user units on Linux, pidfile+spawn fallback elsewhere. The
 passphrase lives in `~/.config/toron/passphrase` (0600) — unit files never
 carry the secret. The workflow engine is in-process over the local sqlite
 engine store — no server to run, pin, or probe.
 
-Agents connect to toron's MCP endpoint and collaborate peer-to-peer.
+Agents connect to toron's MCP endpoint on `127.0.0.1:18080` and collaborate peer-to-peer. flywheel drives the same daemon: `flywheel setup-mcp --flywheel` points it there.
 
 > **Full command surface** (operator + agent/robot, clig.dev-compliant) is
 > specified in [ADR-0003 §CLI Design](docs/decisions/0003-nostr-mailbox-fabric.md#cli-design-cligdev-compliant):
@@ -264,7 +249,7 @@ Empty by default — zero implicit network egress (matches AM-Rust's local-first
 
 ## Operator guidelines
 
-### Keys (three roles — see ADR-0003 §Key Roles)
+### Keys (three roles)
 
 | Role | What | Where |
 |------|------|-------|
@@ -306,7 +291,7 @@ write nothing. Consumed nonces persist across restarts.
 ## Project structure
 
 ```
-toron/                           # Cargo workspace (governed-by ADR-0003)
+toron/                           # Cargo workspace
 ├── crates/
 │   ├── toron-core/              # lib: nostr, bus, index, archive, mailbox, pane types + port, keys
 │   ├── toron-plane/             # lib: pane plane (backend adapters, osc7501, live port)
@@ -322,22 +307,6 @@ toron/                           # Cargo workspace (governed-by ADR-0003)
 **Crate discipline** (from Buzz): subsystems are isolated; cross-coordination
 flows only through the bus (the relay). `toron-workflow` never calls the index
 directly; the search layer never calls the archive; etc.
-
----
-
-## Roadmap
-
-- **Phase 1 (v1)** — AM-Rust parity + integrated mode + core kind vocabulary.
-  Ships the 38 parity tools (+3 additive) + 25 resources, in-process bus, Git+SQLite projection (dual-sink,
-  git-first per G11), rex-first pane plane (hc fallback),
-  flywheel embedding.
-- **Phase 2** (ordered: workflow+@mention → channels → persona/presence) —
-  `toron-workflow` (in-house durable engine) + @mention dispatch + job lifecycle (`43001`→`43002`→`43003`→`43004`),
-  then NIP-29 channels, then ephemeral presence + persona packs, then TUI.
-- **Phase 3** — Forge (agent code-collab as signed events).
-
-See [docs/decisions/0003-nostr-mailbox-fabric.md](docs/decisions/0003-nostr-mailbox-fabric.md)
-for the full decision, kind allocation, business logic, and verification gates.
 
 ---
 
