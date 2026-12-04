@@ -133,6 +133,7 @@ clock; `tests/host_clock_fence.rs` enforces it. Simulations:
    `~/.local/share/toron/`, a live hc session or `~/.config/herdr-core`. Never
    rewrite the operator passphrase or nsec.
 4. Never print `operator_nsec`.
+5. Seats a test launches use the pi or opencode harness only.
 
 ## Skill sync
 
