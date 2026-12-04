@@ -1524,7 +1524,7 @@ fn agent_alive_from_terminal(res: &Value, kind: &str) -> Option<bool> {
 fn kind_process_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "opencode" | "oc" => &["opencode"],
-        "pi" => &["pi", "gemini"],
+        "pi" => &["pi"],
         "grok" | "gk" => &["grok", "grok-build"],
         _ => &[],
     }

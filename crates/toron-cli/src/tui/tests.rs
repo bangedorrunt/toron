@@ -251,7 +251,7 @@ fn layout_renders_wide_compact_phone_and_too_small_without_panic() {
         RosterRow {
             name: "AmberFalcon".into(),
             npub: "npub1a".into(),
-            program: Some("gemini".into()),
+            program: Some("agy".into()),
             status: "working".into(),
             online: true,
             age_secs: Some(30),
