@@ -208,6 +208,13 @@ pub fn classify(fact: &Fact, subscriber_pin: &str) -> Option<EventName> {
     if fact.policy_change {
         return Some(EventName::PolicyChanged);
     }
+    if fact.toron_kind.as_deref() == Some("mail-delivered") {
+        // bd-crt8o: the kind-9 mail-delivered wake is the doorbell's private
+        // ring (wake.sock, deferred highwater), not a second feed event. The
+        // sealed gift wrap is the one mail.addressed source per mail, so one
+        // send emits one event instead of two with distinct ids.
+        return None;
+    }
     if matches!(fact.kind, 9 | 1059) {
         return Some(EventName::MailAddressed);
     }

@@ -4960,6 +4960,85 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
+    /// bd-crt8o: one send to one pin must emit exactly one mail.addressed
+    /// event on the feed. The send path publishes a sealed gift wrap (the
+    /// inbox source) plus a kind-9 mail-delivered wake (the doorbell ring);
+    /// both classified as mail.addressed, so one mail rang twice.
+    #[tokio::test]
+    async fn one_mail_emits_exactly_one_mail_addressed_hint() {
+        use crate::events::dispatcher::EventDispatcher;
+        use crate::events::store::{SqliteSubscriptionStore, SubscribeSpec, SubscriptionStore};
+
+        let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("one-mail-one-event").await;
+        let (_s, _) = register(&mailbox, "demo", "SenderOne").await;
+        let (_r, _) = register(&mailbox, "demo", "RecvOne").await;
+        let now_us = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_micros() as i64)
+            .unwrap_or(0);
+        let store: std::sync::Arc<dyn SubscriptionStore> =
+            std::sync::Arc::new(SqliteSubscriptionStore::new(pool.clone()));
+        // Subscribe after the dispatcher starts so no startup gap lands first.
+        let dispatcher =
+            std::sync::Arc::new(EventDispatcher::new(mailbox.bus().clone(), store.clone()));
+        let _handle = dispatcher.start().await.expect("dispatcher starts");
+        let sub = store
+            .subscribe(&SubscribeSpec {
+                principal: "RecvOne".into(),
+                is_pin: true,
+                delivery: "poll".into(),
+                name: "mail.addressed".into(),
+                args: serde_json::json!({"project": "demo"}),
+                ttl_us: Some(3_600_000_000),
+                now_us,
+            })
+            .await
+            .expect("subscribe");
+
+        mailbox
+            .send_message(&SendMessage {
+                project_slug: "demo".into(),
+                sender_name: "SenderOne".into(),
+                to: vec!["RecvOne".into()],
+                subject: "one".into(),
+                body_md: "single hint".into(),
+                ..Default::default()
+            })
+            .await
+            .expect("send");
+
+        // Settle: the duplicate (if any) lands milliseconds after the first.
+        let mut hints = Vec::new();
+        for _ in 0..40 {
+            let page = store.poll(&sub.id, 0, 10).await.expect("poll");
+            hints = page
+                .events
+                .into_iter()
+                .filter_map(|d| serde_json::from_str::<serde_json::Value>(&d.payload).ok())
+                .filter(|v| v["name"] == "mail.addressed")
+                .collect();
+            if !hints.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                let page = store.poll(&sub.id, 0, 10).await.expect("poll");
+                hints = page
+                    .events
+                    .into_iter()
+                    .filter_map(|d| serde_json::from_str::<serde_json::Value>(&d.payload).ok())
+                    .filter(|v| v["name"] == "mail.addressed")
+                    .collect();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            hints.len(),
+            1,
+            "one mail to one pin emits one mail.addressed hint: {hints:?}"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
     #[tokio::test]
     async fn wake_ack_sla_expired_names_post_thread_audience() {
         let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("wake-ack").await;
