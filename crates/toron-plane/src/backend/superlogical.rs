@@ -38,12 +38,11 @@ use rex_cli::rex_map::{
     status_with_stable_screen,
 };
 use rex_cli::{
-    Rex, RexBlock, RexEventStream, RexFail, RexSession, RexTarget, block_close_args, capture_args,
-    events_args, list_blocks_args, ls_args, new_args, parse_api_revision, parse_blocks,
-    parse_created_block_id, parse_created_session, parse_sessions, parse_target_resolve,
-    process_args, program_status_args, read_tail_format, read_whole_format, rename_args, run_args,
-    send_key_args, server_version_args, session_kill_args, split_args, split_labelled_args,
-    target_resolve_args,
+    Rex, RexBlock, RexFail, RexSession, RexTarget, block_close_args, capture_args, events_args,
+    list_blocks_args, ls_args, new_args, parse_api_revision, parse_blocks, parse_created_block_id,
+    parse_created_session, parse_sessions, parse_target_resolve, process_args, program_status_args,
+    read_tail_format, read_whole_format, rename_args, run_args, send_key_args, server_version_args,
+    session_kill_args, split_args, split_labelled_args, target_resolve_args,
 };
 
 /// A roster read examines at most this many blocks. Past the cap the remaining
@@ -78,10 +77,10 @@ pub fn subscribe_session(
         .into_backend());
     }
     let rex = SuperlogicalBackend::rex()?;
-    let child = rex
-        .spawn(&events_args(Some(session)))
+    let stream = rex
+        .spawn_supervised_events(&events_args(Some(session)), Some(session))
+        .map(|s| s.with_panes(Vec::new()))
         .map_err(RexFail::into_backend)?;
-    let stream = RexEventStream::start(child, Vec::new()).map_err(RexFail::into_backend)?;
     Ok(Box::new(stream))
 }
 
@@ -852,10 +851,10 @@ impl MultiplexerBackend for SuperlogicalBackend {
             panes.push(block.block_id);
         }
         let session = single_session(&sessions).map_err(RexFail::into_backend)?;
-        let child = rex
-            .spawn(&events_args(Some(&session)))
+        let stream = rex
+            .spawn_supervised_events(&events_args(Some(&session)), Some(&session))
+            .map(|s| s.with_panes(panes))
             .map_err(RexFail::into_backend)?;
-        let stream = RexEventStream::start(child, panes).map_err(RexFail::into_backend)?;
         Ok(Box::new(stream))
     }
 }

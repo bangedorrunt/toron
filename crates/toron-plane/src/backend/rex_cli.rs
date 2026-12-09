@@ -11,7 +11,10 @@
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::Output;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use crate::backend::rex_schema;
@@ -213,6 +216,11 @@ impl Rex {
 
     /// A long-lived `rex events` child. Drop kills it. The 12s call bound
     /// does not apply: the stream ends when the caller drops it.
+    ///
+    /// The child leads its own process group (Unix): rex may fork helpers
+    /// that inherit the stdout pipe, and killing the leader alone would
+    /// leave the pipe open and the reader hanging forever. Every kill of
+    /// this child must go through [`kill_tree`], never `Child::kill`.
     pub fn spawn(&self, args: &[String]) -> Result<std::process::Child, RexFail> {
         let mut cmd = std::process::Command::new(&self.bin);
         cmd.arg("--color")
@@ -221,6 +229,11 @@ impl Rex {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .args(args);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 RexFail::NotInstalled {
@@ -258,8 +271,13 @@ impl Rex {
 }
 
 /// Newline-delimited `rex events --json`. Dropping the stream kills rex.
+///
+/// The child handle is shared with the session tribunal (see
+/// [`SupervisedEventStream`]): both Drop and the tribunal kill through the
+/// same slot, so a double kill is impossible and a kill after Drop is a
+/// no-op instead of a use-after.
 pub struct RexEventStream {
-    child: Option<std::process::Child>,
+    child: Arc<parking_lot::Mutex<Option<std::process::Child>>>,
     rx: std::sync::mpsc::Receiver<std::io::Result<String>>,
     timeout: Option<Duration>,
     panes: Vec<String>,
@@ -290,7 +308,7 @@ impl RexEventStream {
             }
         });
         Ok(Self {
-            child: Some(child),
+            child: Arc::new(parking_lot::Mutex::new(Some(child))),
             rx,
             timeout: None,
             panes,
@@ -324,8 +342,9 @@ impl RexEventStream {
 
 impl Drop for RexEventStream {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+        if let Some(child) = self.child.lock().take() {
+            kill_tree(child.id());
+            let mut child = child;
             let _ = child.wait();
         }
     }
@@ -353,6 +372,215 @@ impl crate::backend::EventStream for RexEventStream {
         self.set_timeout(timeout);
         Ok(())
     }
+}
+
+/// How often the session tribunal re-probes a watched session.
+const TRIBUNAL_PROBE_INTERVAL: Duration = Duration::from_secs(2);
+/// Consecutive gone-verdicts before the tribunal ends the stream: one
+/// failed probe is a transient rex error, two is a closed session.
+const TRIBUNAL_GONE_QUORUM: u32 = 2;
+/// Bound on one tribunal probe so a wedged rex cannot stall the verdict.
+const TRIBUNAL_PROBE_WAIT: Duration = Duration::from_secs(5);
+
+/// A long-lived `rex events` child that cannot outlive its owner.
+///
+/// Three ends, all enforced at the one constructor
+/// ([`Rex::spawn_supervised_events`]) so no call site can forget one:
+/// (a) Drop kills the rex child and reaps it (the [`RexEventStream`]
+///     contract, kept).
+/// (b) A reaper process kills the rex child if this process dies by any
+///     means — pipes and reader threads die with us, so only a separate
+///     process can act. macOS has no PDEATHSIG: the reaper polls
+///     `kill -0 <parent>` once a second. A PID reused between the death
+///     and the next poll reads alive (narrow, documented); a parent that
+///     dies unreaped (zombie) reads alive forever.
+/// (c) A tribunal thread ends the stream when the watched session closes:
+///     `session.list_blocks` failing with "not found" twice in a row kills
+///     the child, the reader sees EOF, the stream ends. Any other probe
+///     outcome (transient rex errors) leaves the stream alone.
+pub struct SupervisedEventStream {
+    inner: RexEventStream,
+    reaper: Option<std::process::Child>,
+    tribunal_stop: Arc<AtomicBool>,
+}
+
+impl Rex {
+    /// Spawn a supervised `rex events` child: the one helper that owns
+    /// long-lived rex children. `session` names the watched session for
+    /// the tribunal (`None`: session-less `--all` streams have nothing to
+    /// watch and get the reaper only).
+    pub fn spawn_supervised_events(
+        &self,
+        args: &[String],
+        session: Option<&str>,
+    ) -> Result<SupervisedEventStream, RexFail> {
+        let child = self.spawn(args)?;
+        let rex_pid = child.id();
+        let reaper = spawn_reaper(std::process::id(), rex_pid).map_err(|e| RexFail::Spawn {
+            message: format!("rex events reaper: {e}"),
+        })?;
+        let session = session.map(str::to_string);
+        let inner = RexEventStream::start(child, Vec::new())?;
+        let tribunal_stop = Arc::new(AtomicBool::new(false));
+        if let Some(session) = session.clone() {
+            let child_slot = inner.child.clone();
+            let stop = tribunal_stop.clone();
+            let rex = Rex::new(self.bin.clone(), TRIBUNAL_PROBE_WAIT);
+            std::thread::spawn(move || {
+                tribunal_loop(&rex, &session, &child_slot, &stop);
+            });
+        }
+        // The panes filter stays the caller's: subscribe paths narrow after
+        // construction, exactly like the raw stream.
+        Ok(SupervisedEventStream {
+            inner,
+            reaper: Some(reaper),
+            tribunal_stop,
+        })
+    }
+}
+
+impl SupervisedEventStream {
+    /// Narrow the stream to panes after construction (same contract as the
+    /// raw stream's `panes` argument).
+    pub fn with_panes(mut self, panes: Vec<String>) -> Self {
+        self.inner.panes = panes;
+        self
+    }
+
+    pub fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.inner.set_timeout(timeout);
+    }
+
+    pub fn next_line(&self) -> Result<Option<String>, RexFail> {
+        self.inner.next_line()
+    }
+
+    /// Test-only process identities: the watched rex pid and the reaper
+    /// pid, so tests can prove no survivor without racing ps output.
+    #[cfg(test)]
+    pub(crate) fn test_child_pids(&self) -> (Option<u32>, Option<u32>) {
+        (
+            self.inner.child.lock().as_ref().map(|c| c.id()),
+            self.reaper.as_ref().map(|c| c.id()),
+        )
+    }
+}
+
+impl Drop for SupervisedEventStream {
+    fn drop(&mut self) {
+        // Stop the tribunal first: it must not kill a child we already own.
+        // It is detached, not joined — it wakes within one probe interval,
+        // finds the stop flag (or an empty slot) and exits on its own.
+        self.tribunal_stop.store(true, Ordering::SeqCst);
+        // Reap rex first (its stdout EOF is what ends readers downstream),
+        // then the reaper, which has nothing left to watch. The inner
+        // stream's own Drop is a no-op after the take.
+        if let Some(child) = self.inner.child.lock().take() {
+            kill_tree(child.id());
+            let mut child = child;
+            let _ = child.wait();
+        }
+        if let Some(mut reaper) = self.reaper.take() {
+            let _ = reaper.kill();
+            let _ = reaper.wait();
+        }
+    }
+}
+
+/// The tribunal: end the stream when the watched session is gone.
+///
+/// A gone session is `session.list_blocks` failing with "not found" twice
+/// in a row; anything else (a live session, a transient rex error) is not
+/// a verdict. On verdict, kill the child through the shared slot — the
+/// reader thread sees EOF and the stream ends through the normal path.
+fn tribunal_loop(
+    rex: &Rex,
+    session: &str,
+    child_slot: &Arc<parking_lot::Mutex<Option<std::process::Child>>>,
+    stop: &AtomicBool,
+) {
+    let mut gone = 0u32;
+    loop {
+        std::thread::sleep(TRIBUNAL_PROBE_INTERVAL);
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if child_slot.lock().is_none() {
+            return;
+        }
+        match rex.run(&list_blocks_args(session)) {
+            Ok(_) => gone = 0,
+            Err(RexFail::Exited { stderr, .. }) if stderr.contains("not found") => {
+                gone += 1;
+                if gone >= TRIBUNAL_GONE_QUORUM {
+                    // Group kill through a copy of the pid: the slot stays
+                    // for Drop to reap, and no lock is held across spawns.
+                    let pid = child_slot.lock().as_ref().map(|c| c.id());
+                    if let Some(pid) = pid {
+                        kill_tree(pid);
+                    }
+                    return;
+                }
+            }
+            Err(_) => gone = 0,
+        }
+    }
+}
+
+impl crate::backend::EventStream for SupervisedEventStream {
+    fn read_event(&mut self) -> Result<Option<BackendEvent>, BackendError> {
+        self.inner.read_event()
+    }
+
+    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<(), BackendError> {
+        self.inner.set_read_timeout(timeout)
+    }
+}
+
+/// Kill a supervised child and everything it forked: the leader, then
+/// its process group (the child leads its own group from [`Rex::spawn`],
+/// so the group id is the child pid). Best-effort: every error is ignored,
+/// because every caller already treats a missing child as success.
+/// A bare `Child::kill` is wrong here — a forked helper holding the stdout
+/// pipe open would leave the reader hanging with no EOF forever.
+/// Only call this on pids [`Rex::spawn`] created (group leaders): the
+/// group kill is meaningless elsewhere, and pid reuse could in theory
+/// address a foreign group — the same narrow race as any pid-based kill.
+fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("kill -9 \"$1\" 2>/dev/null; kill -9 -- -\"$1\" 2>/dev/null; exit 0")
+            .arg("kill-tree")
+            .arg(pid.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
+/// The parent-death reaper: `sh` polls `kill -0 <parent>` and SIGKILLs the
+/// rex child when the parent is gone, then exits. Reparented to init on our
+/// death, it keeps polling exactly when nothing else can act. Returns the
+/// reaper child so Drop can kill and reap it on the normal path.
+fn spawn_reaper(parent_pid: u32, child_pid: u32) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; kill -9 \"$2\" 2>/dev/null; kill -9 -- -\"$2\" 2>/dev/null; exit 0")
+        .arg("toron-reaper")
+        .arg(parent_pid.to_string())
+        .arg(child_pid.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.spawn()
 }
 
 fn pane_wanted(event: &BackendEvent, panes: &[String]) -> bool {
@@ -2436,5 +2664,137 @@ mod wire_contract_tests {
         assert_eq!(missing_api_method(current), None);
         let without_close = current.replace("session.destroy\n", "");
         assert_eq!(missing_api_method(&without_close), Some("session.kill"));
+    }
+}
+
+/// Parent-death and session-close coverage for [`SupervisedEventStream`].
+///
+/// Unix-only: the reaper, the probes and the fixtures are `sh`/`sleep`/
+/// `kill`, which is exactly the mechanism under test (it must work on
+/// macOS and Linux, the two planes the brief names).
+#[cfg(all(test, unix))]
+mod supervised_tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    use std::time::Instant;
+
+    /// `kill -0`: true while the pid names a live (non-reaped) process.
+    fn pid_alive(pid: u32) -> bool {
+        Command::new("sh")
+            .arg("-c")
+            .arg("kill -0 \"$1\" 2>/dev/null")
+            .arg("pid-probe")
+            .arg(pid.to_string())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn wait_gone(child: &mut std::process::Child, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "{what} survived its owner by 10s (orphan)"
+                    );
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => panic!("{what} wait: {e}"),
+            }
+        }
+    }
+
+    /// bd-0jaqn orphans: killing the parent must not strand the child.
+    /// The parent is SIGKILLed (no Drop, no cleanup — a crash), then
+    /// reaped the way a supervisor reaps it; the reaper must then kill
+    /// the victim and exit itself. Real pids, real signals, no rex.
+    #[test]
+    fn reaper_kills_the_child_when_the_parent_dies() {
+        let mut victim = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("victim sleep");
+        let mut parent = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("parent sleep");
+        let mut reaper = spawn_reaper(parent.id(), victim.id()).expect("reaper");
+        // While the parent lives the reaper must not fire.
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(
+            victim.try_wait().expect("victim poll").is_none(),
+            "the reaper fired on a live parent"
+        );
+        // Crash, then reap the way a supervisor does (an unreaped zombie
+        // answers kill -0 forever, which is the supervisor's bug, not the
+        // reaper's — zombies are documented at spawn_reaper).
+        parent.kill().expect("crash the parent");
+        parent.wait().expect("reap the parent");
+        wait_gone(&mut victim, "the watched child");
+        wait_gone(&mut reaper, "the reaper");
+    }
+
+    /// Drop kills and reaps both the rex child and its reaper. `sleep`
+    /// stands in for rex: it holds the stdout pipe open with no output,
+    /// so the stream lives exactly until Drop.
+    #[test]
+    fn drop_kills_and_reaps_the_supervised_child() {
+        let rex = Rex::new("sleep".into(), Duration::from_secs(12));
+        let stream = rex
+            .spawn_supervised_events(&["30".to_string()], None)
+            .expect("supervised sleep");
+        let (rex_pid, reaper_pid) = stream.test_child_pids();
+        let (rex_pid, reaper_pid) = (rex_pid.expect("rex pid"), reaper_pid.expect("reaper pid"));
+        assert!(pid_alive(rex_pid), "the rex child runs");
+        assert!(pid_alive(reaper_pid), "the reaper watches");
+        drop(stream);
+        assert!(!pid_alive(rex_pid), "Drop killed the rex child");
+        assert!(!pid_alive(reaper_pid), "Drop killed the reaper");
+    }
+
+    /// A fake rex: `events` hangs with the pipe open, `api` reports the
+    /// session gone (exit 3 + "not found", the shape the live server
+    /// returns for a closed session).
+    fn fake_rex(dir: &tempfile::TempDir) -> PathBuf {
+        let bin = dir.path().join("rex");
+        let mut f = std::fs::File::create(&bin).expect("fake rex");
+        writeln!(
+            f,
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = events ]; then sleep 30; fi\n  if [ \"$a\" = api ]; then echo 'Error: session target \"x\" not found' >&2; exit 3; fi\ndone\nexit 0"
+        )
+        .expect("write fake rex");
+        let mut perms = std::fs::metadata(&bin).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&bin, perms).expect("chmod");
+        bin
+    }
+
+    /// The tribunal ends the stream when the watched session closes: two
+    /// consecutive "not found" probes kill the child, the reader sees EOF,
+    /// `next_line` returns None. No live server needed.
+    #[test]
+    fn tribunal_ends_the_stream_when_the_session_closes() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let rex = Rex::new(fake_rex(&dir), Duration::from_secs(12));
+        let mut stream = rex
+            .spawn_supervised_events(&["events".to_string()], Some("ses-gone"))
+            .expect("supervised fake events");
+        stream.set_timeout(Some(Duration::from_secs(20)));
+        match stream.next_line() {
+            Ok(None) => {}
+            other => panic!("a closed session must end the stream, got {other:?}"),
+        }
+        let (rex_pid, _) = stream.test_child_pids();
+        let rex_pid = rex_pid.expect("the dead child stays in the slot for Drop to reap");
+        drop(stream);
+        assert!(
+            !pid_alive(rex_pid),
+            "Drop reaps the tribunal-killed child: no survivor"
+        );
     }
 }
