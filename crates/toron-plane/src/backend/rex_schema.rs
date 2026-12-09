@@ -20,7 +20,7 @@ use std::fmt;
 use serde_json::{Value, json};
 
 /// The `rex api` revision this contract was last verified against.
-pub const TESTED_API_REVISION: u32 = 11;
+pub const TESTED_API_REVISION: u32 = 39;
 
 /// Whether the adapter currently calls a method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,21 +97,35 @@ pub const METHODS: &[RexApiMethod] = &[
         state: RexApiState::Adopted,
         request: &[],
         response: &["records"],
-        note: "OSC 7501 records; empty records fall back to process",
+        note: "OSC 7501 records; no record yet splits by process (shell ready / harness starting / command running)",
     },
     RexApiMethod {
         name: "process",
         state: RexApiState::Adopted,
         request: &[],
         response: &["foreground"],
-        note: "liveness fallback when no program reported a status",
+        note: "liveness and the no-record split; never screen text",
+    },
+    RexApiMethod {
+        name: "input",
+        state: RexApiState::Adopted,
+        request: &["parts"],
+        response: &["bytes_written"],
+        note: "one atomic write: paste/text and key parts in order; a prompt is paste+enter in ONE call",
+    },
+    RexApiMethod {
+        name: "server.version",
+        state: RexApiState::Adopted,
+        request: &[],
+        response: &["api_revision"],
+        note: "capability probe at backend start; below the input revision fails closed",
     },
     RexApiMethod {
         name: "com.superlogical.terminal.write",
-        state: RexApiState::Adopted,
+        state: RexApiState::Candidate,
         request: &["data"],
         response: &[],
-        note: "prompt and pane_run write; Enter is a separate key event",
+        note: "not called: prompts use the atomic input method",
     },
     RexApiMethod {
         name: "block.close",
@@ -129,10 +143,10 @@ pub const METHODS: &[RexApiMethod] = &[
     },
     RexApiMethod {
         name: "block.event",
-        state: RexApiState::Adopted,
+        state: RexApiState::Candidate,
         request: &["block_id", "event"],
         response: &[],
-        note: "rex events and the current send-key path",
+        note: "not called: the input method carries paste and key parts atomically",
     },
     RexApiMethod {
         name: "session.kill",

@@ -415,7 +415,28 @@ pub fn process_args(session: &str, block: &str) -> Vec<String> {
     ]
 }
 
-pub fn write_args(session: &str, block: &str, text: &str) -> Vec<String> {
+/// One part of a `block.method input` call: exactly one of text, paste, key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputPart<'a> {
+    Text(&'a str),
+    Paste(&'a str),
+    Key(&'a str),
+}
+
+impl InputPart<'_> {
+    fn to_json(self) -> Value {
+        match self {
+            Self::Text(text) => serde_json::json!({ "text": text }),
+            Self::Paste(text) => serde_json::json!({ "paste": text }),
+            Self::Key(key) => serde_json::json!({ "key": key }),
+        }
+    }
+}
+
+/// One `input` call carrying every part in order. The server encodes them in
+/// one write, so no other input can land between a paste and its Enter.
+pub fn input_args(session: &str, block: &str, parts: &[InputPart<'_>]) -> Vec<String> {
+    let parts: Vec<Value> = parts.iter().map(|part| part.to_json()).collect();
     vec![
         "block".into(),
         "call".into(),
@@ -423,27 +444,8 @@ pub fn write_args(session: &str, block: &str, text: &str) -> Vec<String> {
         session.into(),
         "-b".into(),
         block.into(),
-        "write".into(),
-        serde_json::json!({ "data": text }).to_string(),
-    ]
-}
-
-/// bd-sfxu1: send a typed wake as a `block.event` paste, so rex applies the
-/// terminal's bracketed-paste mode; Enter is a SEPARATE key event. The session
-/// id is required by `block.event` (unlike the legacy `block call write`).
-pub fn paste_event_args(session: &str, block: &str, text: &str) -> Vec<String> {
-    vec![
-        "api".into(),
-        "call".into(),
-        "-s".into(),
-        session.into(),
-        "block.event".into(),
-        serde_json::json!({
-            "session_id": session,
-            "block_id": block,
-            "event": {"type": "paste", "payload": {"text": text}},
-        })
-        .to_string(),
+        "input".into(),
+        serde_json::json!({ "parts": parts }).to_string(),
     ]
 }
 
@@ -638,6 +640,27 @@ pub fn api_list_args() -> Vec<String> {
     vec!["api".into(), "list".into(), "-q".into()]
 }
 
+/// `server.version` answers the rex version and its api revision.
+pub fn server_version_args() -> Vec<String> {
+    vec!["api".into(), "call".into(), "server.version".into()]
+}
+
+/// The rex api revision that first has `block.method input`: one atomic write
+/// for text and the key events after it.
+pub const MIN_REX_API_REVISION: u64 = 39;
+
+/// `api_revision` from the `server.version` answer. Absent is not a number,
+/// and never a pass.
+pub fn parse_api_revision(value: &Value) -> Option<u64> {
+    value.get("api_revision").and_then(Value::as_u64)
+}
+
+/// Fail closed on an older server: no silent two-call fallback. A missing
+/// revision is as unsupported as an old one.
+pub fn api_revision_supports_input(revision: Option<u64>) -> bool {
+    revision.is_some_and(|revision| revision >= MIN_REX_API_REVISION)
+}
+
 /// E: every method a rex call in this file may depend on. Each group passes
 /// when ANY member is present (`run` predates `session.new_split`).
 ///
@@ -651,7 +674,6 @@ const REQUIRED_API_GROUPS: &[&[&str]] = &[
     &["run", "session.new_split"],
     &["session.set_block_label"],
     &["block.close"],
-    &["write", "com.superlogical.terminal.write"],
     &["send-key", "client.key"],
     &["events", "block.event"],
     &["session.list"],
@@ -1194,19 +1216,41 @@ pub mod rex_map {
         }
     }
 
-    /// Liveness without cooperation: a known agent binary in front is
-    /// Working, a shell is at a prompt. Explicit records always win over
-    /// this — callers only reach it on an empty board.
-    pub fn process_status(view: &ProcessView) -> AgentStatus {
+    /// A block that has not reported a program status yet: what the process
+    /// in front says. This is its own state - `Unknown` means a record exists
+    /// and could not be read, which is a different fault.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum NoRecordState {
+        /// A shell is in front: the pane is at its prompt.
+        ShellReady,
+        /// The harness is in front: it is starting (or working).
+        Starting,
+        /// Some other program is in front: it is running.
+        Running,
+    }
+
+    /// Split "no record yet" by the foreground process, never by guesswork.
+    pub fn no_record_state(view: &ProcessView) -> NoRecordState {
         match toron_core::harness::Harness::from_kind(&view.foreground) {
             toron_core::harness::Harness::Other => {
                 if SHELLS.contains(&view.foreground.as_str()) {
-                    AgentStatus::Idle
+                    NoRecordState::ShellReady
                 } else {
-                    AgentStatus::Unknown
+                    NoRecordState::Running
                 }
             }
-            _ => AgentStatus::Working,
+            _ => NoRecordState::Starting,
+        }
+    }
+
+    /// Liveness without cooperation: a known agent binary in front is
+    /// Working, a shell is at a prompt, and any other program is running.
+    /// Explicit records always win over this - callers only reach it on an
+    /// empty board.
+    pub fn process_status(view: &ProcessView) -> AgentStatus {
+        match no_record_state(view) {
+            NoRecordState::ShellReady => AgentStatus::Idle,
+            NoRecordState::Starting | NoRecordState::Running => AgentStatus::Working,
         }
     }
 
@@ -2292,20 +2336,70 @@ mod wire_contract_tests {
     }
 
     #[test]
-    fn a_typed_wake_is_a_paste_event_with_a_separate_enter() {
-        let args = paste_event_args("session:abc", "block:def", "hello");
-        assert_eq!(args[0], "api");
-        assert_eq!(args[1], "call");
-        assert_eq!(args[4], "block.event");
-        let payload: serde_json::Value = serde_json::from_str(args.last().unwrap()).unwrap();
-        assert_eq!(payload["session_id"], "session:abc");
-        assert_eq!(payload["block_id"], "block:def");
-        assert_eq!(payload["event"]["type"], "paste");
-        assert_eq!(payload["event"]["payload"]["text"], "hello");
-        // Enter is a separate key event, never part of the paste payload.
-        let enter = send_key_args("session:abc", "block:def", &["enter"]);
-        assert!(enter.iter().any(|a| a == "enter"));
-        assert!(!args.iter().any(|a| a == "enter"));
+    fn a_prompt_is_one_atomic_input_call_with_the_enter_inside() {
+        let args = input_args(
+            "session:abc",
+            "block:def",
+            &[InputPart::Paste("hello"), InputPart::Key("enter")],
+        );
+        assert_eq!(
+            args[..7].join(" "),
+            "block call -s session:abc -b block:def input"
+        );
+        let payload: Value = serde_json::from_str(args.last().unwrap()).unwrap();
+        assert_eq!(payload["parts"][0]["paste"], "hello");
+        assert_eq!(payload["parts"][1]["key"], "enter");
+        // One invocation carries both parts: no second call can be split off.
+        assert_eq!(args.iter().filter(|a| *a == "input").count(), 1);
+    }
+
+    #[test]
+    fn an_api_revision_below_the_input_call_fails_closed() {
+        assert_eq!(parse_api_revision(&json!({"api_revision": 39})), Some(39));
+        assert_eq!(parse_api_revision(&json!({"rex_version": "1.0.2"})), None);
+        assert!(api_revision_supports_input(Some(39)));
+        assert!(api_revision_supports_input(Some(40)));
+        assert!(!api_revision_supports_input(Some(38)));
+        assert!(
+            !api_revision_supports_input(None),
+            "an absent revision never passes"
+        );
+    }
+
+    /// No program_status record yet is its own state, split by the process in
+    /// front: a shell is ready, the harness is starting, anything else runs.
+    /// Never `Unknown` - that means a record exists and could not be read.
+    #[test]
+    fn a_block_with_no_record_reads_its_process_not_unknown() {
+        use super::rex_map::{NoRecordState, ProcessView, no_record_state, process_status};
+        let view = |name: &str| ProcessView {
+            foreground: name.into(),
+            cwd: None,
+        };
+        assert_eq!(no_record_state(&view("zsh")), NoRecordState::ShellReady);
+        assert_eq!(no_record_state(&view("fish")), NoRecordState::ShellReady);
+        assert_eq!(no_record_state(&view("opencode")), NoRecordState::Starting);
+        assert_eq!(no_record_state(&view("sleep")), NoRecordState::Running);
+        assert_eq!(
+            process_status(&view("zsh")),
+            AgentStatus::Idle,
+            "a shell in front is shell-ready"
+        );
+        assert_eq!(
+            process_status(&view("opencode")),
+            AgentStatus::Working,
+            "the harness in front is starting"
+        );
+        assert_eq!(
+            process_status(&view("sleep")),
+            AgentStatus::Working,
+            "a running command is busy, never unknown"
+        );
+        assert_eq!(
+            process_status(&view("")),
+            AgentStatus::Working,
+            "an empty foreground cannot prove a prompt"
+        );
     }
 
     #[test]

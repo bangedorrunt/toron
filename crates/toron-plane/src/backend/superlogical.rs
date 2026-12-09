@@ -28,7 +28,7 @@ use crate::backend::{AgentStatus, BackendError, BackendErrorCode, EventStream, P
 use serde_json::{Value, json};
 use toron_core::pane_types::TOKEN_PIN;
 
-use crate::backend::rex_cli::{self, paste_event_args};
+use crate::backend::rex_cli::{self, InputPart, input_args};
 
 use crate::backend::Backend as MultiplexerBackend;
 use rex_cli::rex_map::{
@@ -39,10 +39,11 @@ use rex_cli::rex_map::{
 };
 use rex_cli::{
     Rex, RexBlock, RexEventStream, RexFail, RexSession, RexTarget, block_close_args, capture_args,
-    events_args, list_blocks_args, ls_args, new_args, parse_blocks, parse_created_block_id,
-    parse_created_session, parse_sessions, parse_target_resolve, process_args, program_status_args,
-    read_tail_format, read_whole_format, rename_args, run_args, send_key_args, session_kill_args,
-    split_args, split_labelled_args, target_resolve_args, write_args,
+    events_args, list_blocks_args, ls_args, new_args, parse_api_revision, parse_blocks,
+    parse_created_block_id, parse_created_session, parse_sessions, parse_target_resolve,
+    process_args, program_status_args, read_tail_format, read_whole_format, rename_args, run_args,
+    send_key_args, server_version_args, session_kill_args, split_args, split_labelled_args,
+    target_resolve_args,
 };
 
 /// A roster read examines at most this many blocks. Past the cap the remaining
@@ -184,7 +185,9 @@ pub fn create_split_block(
 
 impl SuperlogicalBackend {
     fn rex() -> Result<Rex, crate::backend::BackendError> {
-        Rex::resolve().map_err(RexFail::into_backend)
+        let rex = Rex::resolve().map_err(RexFail::into_backend)?;
+        ensure_atomic_input(&rex)?;
+        Ok(rex)
     }
 
     fn locate(rex: &Rex, target: &str) -> Result<(RexSession, RexBlock), RexFail> {
@@ -333,7 +336,9 @@ impl SuperlogicalBackend {
         self.prompt_ready(&session.session_id, &block.block_id, text)
     }
 
-    /// Write + Enter once the gate has proven the pane is at a prompt.
+    /// Write + Enter once the gate has proven the pane is at a prompt. The
+    /// server sends both in ONE `input` call, so nothing can land between the
+    /// paste and its Enter.
     fn prompt_ready(
         &self,
         session: &str,
@@ -341,15 +346,40 @@ impl SuperlogicalBackend {
         text: &str,
     ) -> Result<Value, crate::backend::BackendError> {
         let rex = Self::rex()?;
-        // bd-sfxu1: a paste event respects the terminal's bracketed-paste mode;
-        // rex handles that server-side. Enter is sent separately below.
-        let receipt = rex
-            .json(&paste_event_args(session, block, text))
-            .map_err(RexFail::into_backend)?;
-        rex.text(&send_key_args(session, block, &["enter"]))
-            .map_err(RexFail::into_backend)?;
-        Ok(receipt)
+        rex.json(&input_args(
+            session,
+            block,
+            &[InputPart::Paste(text), InputPart::Key("enter")],
+        ))
+        .map_err(RexFail::into_backend)
     }
+}
+
+/// One `server.version` probe per process: the atomic input call first exists
+/// at api revision [`rex_cli::MIN_REX_API_REVISION`]. Fail closed with a
+/// doctor-shaped message; there is no two-call fallback.
+fn ensure_atomic_input(rex: &Rex) -> Result<(), crate::backend::BackendError> {
+    static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
+    let verdict = CHECK.get_or_init(|| {
+        let value = rex
+            .json(&server_version_args())
+            .map_err(|e| format!("server.version failed: {e:?}"))?;
+        let revision = parse_api_revision(&value);
+        if !rex_cli::api_revision_supports_input(revision) {
+            return Err(format!(
+                "rex api revision {} is below {}, the first with the atomic 'input' call; upgrade rex (`rex version` reports the server's revision)",
+                revision.map_or_else(|| "unknown".to_string(), |r| r.to_string()),
+                rex_cli::MIN_REX_API_REVISION
+            ));
+        }
+        Ok(())
+    });
+    verdict.as_ref().map(|_| ()).map_err(|message| {
+        crate::backend::BackendError::new(
+            crate::backend::BackendErrorCode::Other("rex_api_too_old".into()),
+            format!("rex capability check failed: {message}"),
+        )
+    })
 }
 
 /// bd-1hkt0: compare the rex block's foreground program with the agent kind.
@@ -526,12 +556,12 @@ impl MultiplexerBackend for SuperlogicalBackend {
         }
         let rex = Self::rex()?;
         let (session, block) = Self::locate(&rex, pane_id).map_err(RexFail::into_backend)?;
-        rex.json(&write_args(&session.session_id, &block.block_id, command))
-            .map_err(RexFail::into_backend)?;
-        rex.text(&send_key_args(
+        // One input call: the command paste and its Enter cannot be split by
+        // other input (the launch prime and add lines ride this).
+        rex.json(&input_args(
             &session.session_id,
             &block.block_id,
-            &["enter"],
+            &[InputPart::Paste(command), InputPart::Key("enter")],
         ))
         .map_err(RexFail::into_backend)?;
         Ok(())
