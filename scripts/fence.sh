@@ -24,7 +24,14 @@ REPO="$ROOT"
 REV="HEAD"
 KEEP=0
 INDEX=0
-CARGO="${FENCE_CARGO:-mbx}"
+# The cargo that builds: plain `cargo` everywhere. `mbx` as a default broke
+# both ends — absent in CI (`mbx: command not found`), and under an mbx-driven
+# proof the inherited CARGO names the shim, which re-enters mbx until its
+# recursion guard fires. Callers that want the cache set FENCE_CARGO=mbx.
+CARGO="${FENCE_CARGO:-cargo}"
+# The build below runs with CARGO scrubbed (see the `env -u CARGO` on each
+# invocation): an inherited CARGO naming this same selector would loop, and
+# cargo sets CARGO for its own children, so scrubbing loses nothing.
 # skip_children: checking a staged lib.rs must not recurse into unstaged
 # modules another lane is still editing.
 RUSTFMT="${FENCE_RUSTFMT:-rustfmt --edition 2024 --config skip_children=true}"
@@ -87,10 +94,10 @@ cd "$DEST"
 step() { printf 'fence: %s\n' "$1"; }
 step "build (-D warnings, workspace, all targets)"
 # shellcheck disable=SC2086
-RUSTFLAGS=-Dwarnings $CARGO build --workspace --all-targets
+RUSTFLAGS=-Dwarnings env -u CARGO $CARGO build --workspace --all-targets
 step "clippy (-D warnings, workspace, all targets)"
 # shellcheck disable=SC2086
-$CARGO clippy --workspace --all-targets -- -D warnings
+env -u CARGO $CARGO clippy --workspace --all-targets -- -D warnings
 if [ "$INDEX" = 1 ]; then
     for f in $STAGED_RS; do
         [ -f "$f" ] || continue

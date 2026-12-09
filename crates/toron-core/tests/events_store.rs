@@ -188,6 +188,10 @@ async fn a_cursor_that_fell_off_the_bounded_table_reports_truncated() {
             .await
             .unwrap();
     }
+    // d689b2fa moved the age/count prune from append to sweep: without a
+    // sweep nothing is pruned and there is no gap to report. Sweep at the
+    // last append's clock, the same prune point the old inline prune used.
+    store.sweep(4 * DELIVERY_TTL_US + 1000).await.unwrap();
     // Only the newest row survives the age prune.
     let page = store.poll(&sub.id, 0, 10).await.unwrap();
     assert!(
