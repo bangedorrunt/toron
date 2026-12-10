@@ -414,9 +414,21 @@ impl Rex {
         args: &[String],
         session: Option<&str>,
     ) -> Result<SupervisedEventStream, RexFail> {
+        self.spawn_supervised_events_watching(args, session, std::process::id())
+    }
+
+    /// Same helper watching an explicit parent pid. Production passes its
+    /// own pid; the repro test passes a stand-in parent it can crash, so
+    /// the test proves the reaper — not Drop — ends the child.
+    pub fn spawn_supervised_events_watching(
+        &self,
+        args: &[String],
+        session: Option<&str>,
+        watch_pid: u32,
+    ) -> Result<SupervisedEventStream, RexFail> {
         let child = self.spawn(args)?;
         let rex_pid = child.id();
-        let reaper = spawn_reaper(std::process::id(), rex_pid).map_err(|e| RexFail::Spawn {
+        let reaper = spawn_reaper(watch_pid, rex_pid).map_err(|e| RexFail::Spawn {
             message: format!("rex events reaper: {e}"),
         })?;
         let session = session.map(str::to_string);
@@ -2170,6 +2182,63 @@ mod supervised_tests {
         drop(stream);
         assert!(!pid_alive(rex_pid), "Drop killed the rex child");
         assert!(!pid_alive(reaper_pid), "Drop killed the reaper");
+    }
+
+    /// bd-0jaqn orphans repro: the gate selftest caught `rex events`
+    /// children outliving their crashed parent (reparented to launchd, the
+    /// session closed, never dying). A supervised stream watching a parent
+    /// that is SIGKILLed — a crash, so no Drop runs — must still leave no
+    /// survivor: the reaper kills the rex child and exits itself. Goes
+    /// through the real helper, not spawn_reaper directly.
+    #[test]
+    fn supervised_stream_leaves_no_survivor_when_the_watched_parent_dies() {
+        // `ps` state, not kill -0: a reaped-by-nobody zombie still answers
+        // kill -0, but only a kill turns a sleep into a zombie.
+        fn ps_state(pid: u32) -> String {
+            String::from_utf8(
+                std::process::Command::new("ps")
+                    .args(["-p", &pid.to_string(), "-o", "stat="])
+                    .output()
+                    .map(|o| o.stdout)
+                    .unwrap_or_default(),
+            )
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+        }
+        let mut parent = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("parent sleep");
+        let rex = Rex::new("sleep".into(), Duration::from_secs(12));
+        let stream = rex
+            .spawn_supervised_events_watching(&["30".to_string()], None, parent.id())
+            .expect("supervised sleep");
+        let (rex_pid, reaper_pid) = stream.test_child_pids();
+        let (rex_pid, reaper_pid) = (rex_pid.expect("rex pid"), reaper_pid.expect("reaper pid"));
+        assert!(pid_alive(rex_pid), "the rex child runs");
+        // Crash the parent, reap it the way a supervisor does (an unreaped
+        // zombie reads alive forever, which is the supervisor's bug).
+        parent.kill().expect("crash the parent");
+        parent.wait().expect("reap the parent");
+        // The reaper polls once a second: both must die on their own, with
+        // Drop still holding its handles. Empty (gone) or Z (zombie) both
+        // prove the kill — a live sleep is never either.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for pid in [rex_pid, reaper_pid] {
+            loop {
+                let s = ps_state(pid);
+                if s.is_empty() || s.contains('Z') {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "pid {pid} survived its parent (orphan)"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        drop(stream);
     }
 
     /// A fake rex: `events` hangs with the pipe open, `api` reports the
