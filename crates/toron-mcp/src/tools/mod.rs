@@ -66,8 +66,11 @@ impl ToolError {
     pub fn classify(e: anyhow::Error) -> Self {
         use toron_core::mailbox::error::{MailErrorCode, mail_error_from_anyhow};
         let message = format!("{e:#}");
-        let code = mail_error_from_anyhow(anyhow::anyhow!("{message}")).code;
-        let retryable = matches!(code, MailErrorCode::Timeout | MailErrorCode::Io);
+        let code = mail_error_from_anyhow(e).code;
+        let retryable = matches!(
+            code,
+            MailErrorCode::Timeout | MailErrorCode::Io | MailErrorCode::ClaimUnavailable
+        );
         let hint = match &code {
             MailErrorCode::NotFound => {
                 "check the agent/project/message id and retry with the correct one"
@@ -78,6 +81,7 @@ impl ToolError {
             MailErrorCode::Unsupported => "use a supported backend or operation",
             MailErrorCode::Timeout | MailErrorCode::Io => "safe to retry with backoff",
             MailErrorCode::Malformed | MailErrorCode::Serialize => "fix the input shape and retry",
+            MailErrorCode::ClaimUnavailable => "the send did not happen; safe to retry",
             MailErrorCode::Other(_) => "unclassified failure; do not retry blindly",
         };
         Self {
@@ -226,6 +230,25 @@ mod tests {
     use super::*;
     use crate::tools::system::WhoisArgs;
     use serde_json::json;
+
+    /// bd-send-claim-fail-closed-ez84z: the typed send error reaches the MCP
+    /// envelope intact, so the caller is told the send did not happen.
+    #[test]
+    fn claim_unavailable_envelope_says_safe_to_retry() {
+        use toron_core::mailbox::error::{MailError, MailErrorCode};
+        let env = ToolError::classify(anyhow::Error::new(MailError::new(
+            MailErrorCode::ClaimUnavailable,
+            "idempotent-send claim failed for corr C-DOWN",
+        )));
+        assert_eq!(env.code, "claim_unavailable");
+        assert!(env.retryable, "a claim that took nothing is safe to retry");
+        assert_eq!(env.hint, "the send did not happen; safe to retry");
+        assert!(
+            env.message.contains("C-DOWN"),
+            "the message keeps the corr: {}",
+            env.message
+        );
+    }
 
     /// bd-0uzrq.7: the loser of a same-path claim must get the winner pin AND
     /// the fencing epoch through the MCP tool, which is how crews mostly

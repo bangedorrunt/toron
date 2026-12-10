@@ -306,6 +306,20 @@ pub struct ReceiptResult {
     pub read: bool,
 }
 
+/// Fail-closed idempotent claim (bd-send-claim-fail-closed-ez84z): a send
+/// whose claim cannot be taken publishes nothing, so a retry cannot deliver
+/// twice.
+fn claim_unavailable(corr: &Corr, source: anyhow::Error) -> anyhow::Error {
+    MailError::new(
+        MailErrorCode::ClaimUnavailable,
+        format!(
+            "idempotent-send claim failed for corr {}: {source} (the send did not happen; safe to retry)",
+            corr.as_str()
+        ),
+    )
+    .into()
+}
+
 impl Mailbox {
     /// `send_message`: resolve names → npubs (fail-fast on unknown), build the
     /// visible rumor + per-bcc variants, gift-wrap one copy per recipient,
@@ -421,106 +435,99 @@ impl Mailbox {
             build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts, now_us);
 
         let mut replay: Option<Vec<Delivery>> = None;
-        let mut claim: Option<(String, String)> = None;
+        use crate::mailbox::idempotent::{IdempotentSendStore, SendClaim, send_key};
+        let mut claim: Option<(IdempotentSendStore, String, String)> = None;
         if let Some(corr) = parsed_tags.corr.clone() {
-            use crate::mailbox::idempotent::{SendClaim, send_key};
-            if let Ok(store) = self.idempotent_store() {
-                let intended: Vec<(String, String, i64)> = pending
-                    .iter()
-                    .map(|(r, rumor, id_hex)| (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor)))
-                    .collect();
-                let intended_json =
-                    serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into());
-                let key = send_key(
+            let store = self
+                .idempotent_store()
+                .map_err(|e| claim_unavailable(&corr, e))?;
+            let intended: Vec<(String, String, i64)> = pending
+                .iter()
+                .map(|(r, rumor, id_hex)| (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor)))
+                .collect();
+            let intended_json = serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into());
+            let key = send_key(
+                &args.project_slug,
+                &args.sender_name,
+                corr.as_str(),
+                &args.subject,
+                &args.body_md,
+            );
+            claim = Some((store.clone(), key.clone(), intended_json.clone()));
+            match store
+                .claim_or_duplicate(
+                    &key,
+                    &visible_id,
                     &args.project_slug,
                     &args.sender_name,
                     corr.as_str(),
-                    &args.subject,
-                    &args.body_md,
-                );
-                claim = Some((key.clone(), intended_json.clone()));
-                match store
-                    .claim_or_duplicate(
-                        &key,
-                        &visible_id,
-                        &args.project_slug,
-                        &args.sender_name,
-                        corr.as_str(),
-                        &intended_json,
-                        rumor_ts as i64,
-                        now_ms,
-                    )
-                    .await
-                {
-                    Ok(SendClaim::Duplicate {
-                        event_id: _,
-                        deliveries_json,
-                        published,
-                        rumor_created_at,
-                    }) => match rumor_created_at {
-                        Some(ts) if !published => {
-                            let (rebuilt, rebuilt_visible) = build_pending_rumors(
-                                &sender_keys,
-                                &args,
-                                &resolved,
-                                ts as u64,
-                                now_us,
-                            );
-                            pending = rebuilt;
-                            visible_id = rebuilt_visible;
-                            claim = Some((key.clone(), {
-                                let intended: Vec<(String, String, i64)> = pending
-                                    .iter()
-                                    .map(|(r, rumor, id_hex)| {
-                                        (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor))
-                                    })
-                                    .collect();
-                                serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into())
-                            }));
-                        }
-                        _ => {
-                            // New rows store the exact µs stamp from the first
-                            // answer. Two-element rows predate that field and
-                            // fall back to the second-floored rumor time.
-                            let stored: Vec<serde_json::Value> =
-                                serde_json::from_str(&deliveries_json).unwrap_or_default();
-                            let legacy_stamp_us =
-                                rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
-                            let deliveries = stored
-                                .into_iter()
-                                .filter_map(|row| {
-                                    let cells = row.as_array()?;
-                                    let recipient = cells.first()?.as_str()?.to_string();
-                                    let event_id = cells.get(1)?.as_str()?.to_string();
-                                    let created_ts_us = cells
-                                        .get(2)
-                                        .and_then(serde_json::Value::as_i64)
-                                        .unwrap_or(legacy_stamp_us);
-                                    Some(Delivery {
-                                        project: args.project_slug.clone(),
-                                        payload: DeliveryPayload {
-                                            recipient,
-                                            event_id,
-                                            created_ts_us,
-                                        },
-                                    })
+                    &intended_json,
+                    rumor_ts as i64,
+                    now_ms,
+                )
+                .await
+            {
+                Ok(SendClaim::Duplicate {
+                    event_id: _,
+                    deliveries_json,
+                    published,
+                    rumor_created_at,
+                }) => match rumor_created_at {
+                    Some(ts) if !published => {
+                        let (rebuilt, rebuilt_visible) =
+                            build_pending_rumors(&sender_keys, &args, &resolved, ts as u64, now_us);
+                        pending = rebuilt;
+                        visible_id = rebuilt_visible;
+                        claim = Some((store, key.clone(), {
+                            let intended: Vec<(String, String, i64)> = pending
+                                .iter()
+                                .map(|(r, rumor, id_hex)| {
+                                    (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor))
                                 })
-                                .collect::<Vec<_>>();
-                            replay = Some(deliveries);
-                        }
-                    },
-                    Ok(SendClaim::New) => {
-                        let pool = store.pool().clone();
-                        tokio::spawn(async move {
-                            let s = crate::mailbox::idempotent::IdempotentSendStore::new(pool);
-                            let now = now_ms;
-                            let _ = s.prune_expired(now).await;
-                        });
+                                .collect();
+                            serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into())
+                        }));
                     }
-                    Err(e) => {
-                        eprintln!("toron: idempotent-send claim failed (sending anyway): {e}");
+                    _ => {
+                        // New rows store the exact µs stamp from the first
+                        // answer. Two-element rows predate that field and
+                        // fall back to the second-floored rumor time.
+                        let stored: Vec<serde_json::Value> =
+                            serde_json::from_str(&deliveries_json).unwrap_or_default();
+                        let legacy_stamp_us =
+                            rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
+                        let deliveries = stored
+                            .into_iter()
+                            .filter_map(|row| {
+                                let cells = row.as_array()?;
+                                let recipient = cells.first()?.as_str()?.to_string();
+                                let event_id = cells.get(1)?.as_str()?.to_string();
+                                let created_ts_us = cells
+                                    .get(2)
+                                    .and_then(serde_json::Value::as_i64)
+                                    .unwrap_or(legacy_stamp_us);
+                                Some(Delivery {
+                                    project: args.project_slug.clone(),
+                                    payload: DeliveryPayload {
+                                        recipient,
+                                        event_id,
+                                        created_ts_us,
+                                    },
+                                })
+                            })
+                            .collect::<Vec<_>>();
+                        replay = Some(deliveries);
                     }
+                },
+                Ok(SendClaim::New) => {
+                    let pool = store.pool().clone();
+                    tokio::spawn(async move {
+                        let s = crate::mailbox::idempotent::IdempotentSendStore::new(pool);
+                        let now = now_ms;
+                        let _ = s.prune_expired(now).await;
+                    });
                 }
+                Err(e) => return Err(claim_unavailable(&corr, e)),
             }
         }
 
@@ -576,8 +583,7 @@ impl Mailbox {
         }
 
         if deliveries.len() == pending_len
-            && let Some((key, intended_json)) = claim.as_ref()
-            && let Ok(store) = self.idempotent_store()
+            && let Some((store, key, intended_json)) = claim.as_ref()
             && let Err(e) = store.mark_published(key, &visible_id, intended_json).await
         {
             eprintln!(
@@ -5926,6 +5932,82 @@ mod tests {
         );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-send-claim-fail-closed-ez84z: a claim that cannot be taken must not
+    /// publish, or the caller cannot know a retry is safe.
+    #[tokio::test]
+    async fn idempotent_send_claim_store_failure_sends_nothing() {
+        let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("idem-claim-down").await;
+        let (_s, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_r, rnpub) = register(&mailbox, "demo", "BlueLake").await;
+        sqlx::query("DROP TABLE idempotent_sends")
+            .execute(&pool)
+            .await
+            .expect("break the claim store; the bus stays healthy");
+        let err = mailbox
+            .send_message(&idempotent_send_args("C-DOWN"))
+            .await
+            .expect_err("claim store is broken: the send must fail");
+        assert_eq!(
+            claim_code(&err),
+            MailErrorCode::ClaimUnavailable,
+            "typed code: {err:#}"
+        );
+        assert!(
+            wraps_to(&mailbox, &rnpub, 10).await.is_empty(),
+            "no gift wrap published"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-send-claim-fail-closed-ez84z: no index pool means no claim store, and
+    /// no store means no send.
+    #[tokio::test]
+    async fn idempotent_send_without_index_pool_fails_closed() {
+        let (mailbox, db_path, data_dir) = test_mailbox("idem-no-store").await;
+        let (_s, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_r, rnpub) = register(&mailbox, "demo", "BlueLake").await;
+        let err = mailbox
+            .send_message(&idempotent_send_args("C-NOSTORE"))
+            .await
+            .expect_err("no claim store: the send must fail");
+        assert_eq!(
+            claim_code(&err),
+            MailErrorCode::ClaimUnavailable,
+            "typed code: {err:#}"
+        );
+        assert!(
+            wraps_to(&mailbox, &rnpub, 10).await.is_empty(),
+            "no gift wrap published"
+        );
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// bd-send-claim-fail-closed-ez84z: the code crosses the MCP error
+    /// envelope intact, so `classify` can tell the caller a retry is safe.
+    #[test]
+    fn claim_unavailable_code_round_trips_and_survives_anyhow() {
+        assert_eq!(
+            "claim_unavailable".parse::<MailErrorCode>().expect("parse"),
+            MailErrorCode::ClaimUnavailable
+        );
+        let anyhow_err = anyhow::Error::new(MailError::new(
+            MailErrorCode::ClaimUnavailable,
+            "idempotent-send claim failed",
+        ));
+        assert_eq!(
+            crate::mailbox::error::mail_error_from_anyhow(anyhow_err).code,
+            MailErrorCode::ClaimUnavailable
+        );
+    }
+
+    fn claim_code(err: &anyhow::Error) -> MailErrorCode {
+        err.downcast_ref::<MailError>()
+            .map(|e| e.code().clone())
+            .unwrap_or_else(|| MailErrorCode::Other(format!("{err:#}")))
     }
 
     /// bd-ff23: the send is a durable command keyed by its event id. A crash

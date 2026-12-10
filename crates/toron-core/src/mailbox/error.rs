@@ -24,6 +24,9 @@ pub enum MailErrorCode {
     Serialize,
     /// Backend returned an opaque code not mapped above.
     Other(String),
+    /// The send's idempotent claim could not be taken, so nothing was
+    /// published and a retry is safe.
+    ClaimUnavailable,
 }
 
 impl MailErrorCode {
@@ -36,6 +39,7 @@ impl MailErrorCode {
             MailErrorCode::Io => "io",
             MailErrorCode::Malformed => "malformed",
             MailErrorCode::Serialize => "serialize",
+            MailErrorCode::ClaimUnavailable => "claim_unavailable",
             MailErrorCode::Other(s) => s,
         }
     }
@@ -53,6 +57,7 @@ impl FromStr for MailErrorCode {
             "io" => MailErrorCode::Io,
             "malformed" => MailErrorCode::Malformed,
             "serialize" => MailErrorCode::Serialize,
+            "claim_unavailable" => MailErrorCode::ClaimUnavailable,
             other => MailErrorCode::Other(other.to_string()),
         })
     }
@@ -111,6 +116,9 @@ impl MailError {
 /// Code extraction is heuristic — the message text never becomes the
 /// classifier, only the code does.
 pub fn mail_error_from_anyhow(e: anyhow::Error) -> MailError {
+    if let Some(typed) = e.downcast_ref::<MailError>() {
+        return typed.clone();
+    }
     let msg = e.to_string();
     let lowered = msg.to_ascii_lowercase();
     let code = if lowered.contains("not found") || lowered.starts_with("no ") {
