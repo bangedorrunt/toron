@@ -19,8 +19,7 @@
 //! `Result`. No elm-effect program.
 
 use std::collections::BTreeSet;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::backend::{AgentInfo, PaneInfo, Subscription, WaitOptions, WorkspaceInfo};
@@ -32,14 +31,12 @@ use crate::backend::rex_cli::{self, InputPart, input_args};
 
 use crate::backend::Backend as MultiplexerBackend;
 use rex_cli::rex_map::{
-    PROMPT_STABLE_SECS, PromptSample, STALE_WORKING_SECS, board_of, capture_format,
-    child_exit_from_line, newest_record_age_secs, parse_process_view, split_direction,
+    board_of, capture_format, child_exit_from_line, parse_process_view, split_direction,
     state_labels_from_board, status_for_block, status_from_program_status,
-    status_with_stable_screen,
 };
 use rex_cli::{
-    Rex, RexBlock, RexFail, RexSession, RexTarget, block_close_args, capture_args, events_args,
-    list_blocks_args, ls_args, new_args, parse_api_revision, parse_blocks, parse_created_block_id,
+    Rex, RexBlock, RexFail, RexSession, RexTarget, block_close_args, events_args, list_blocks_args,
+    ls_args, new_args, parse_api_revision, parse_blocks, parse_created_block_id,
     parse_created_session, parse_sessions, parse_target_resolve, process_args, program_status_args,
     read_tail_format, read_whole_format, rename_args, run_args, send_key_args, server_version_args,
     session_kill_args, split_args, split_labelled_args, target_resolve_args,
@@ -87,14 +84,6 @@ pub fn subscribe_session(
 /// Superlogical backend over the `rex` CLI.
 pub struct SuperlogicalBackend;
 
-/// The last at-prompt capture per `session/block`, so the idle verdict can
-/// require a STABLE footer across two observations (bd-0uzrq.14). Both
-/// consumers reach `block_state` as static calls, so the sample has to live
-/// beside them; entries older than an hour are dropped on the next insert.
-fn prompt_samples() -> &'static Mutex<HashMap<String, PromptSample>> {
-    static SAMPLES: OnceLock<Mutex<HashMap<String, PromptSample>>> = OnceLock::new();
-    SAMPLES.get_or_init(|| Mutex::new(HashMap::new()))
-}
 /// bd-rex-reliability-ioyz (A+B): create ONE crew block with the pin label
 /// **at creation** and `--keep-open`.
 ///
@@ -246,46 +235,6 @@ impl SuperlogicalBackend {
         } else {
             status_from_program_status(&records)
         };
-        // bd-0uzrq.10: a `working` record can be a lie (opencode does not emit
-        // `idle` after a turn that ran a background shell). Only when the fold
-        // says working AND the record has been silent past the threshold do we
-        // pay for a screen capture, and only the screen can overrule it. This
-        // is the ONE detector: every consumer reaches it through here.
-        // bd-0uzrq.14: one capture is not enough — opencode re-renders its idle
-        // footer between tool calls, so the footer must be stable across two
-        // captures before the turn counts as over. The sample lives here, keyed
-        // by session/block, because both consumers arrive as static calls.
-        if status == AgentStatus::Working {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let age = newest_record_age_secs(&records, now);
-            if age.is_some_and(|secs| secs >= STALE_WORKING_SECS)
-                && let Ok(out) = rex.run(&capture_args(session, block, "text"))
-            {
-                let screen = String::from_utf8_lossy(&out.stdout);
-                let key = format!("{session}/{block}");
-                let prev = prompt_samples()
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&key).copied());
-                let (verdict, sample) =
-                    status_with_stable_screen(status, age, prev, &screen, now, PROMPT_STABLE_SECS);
-                if let Ok(mut map) = prompt_samples().lock() {
-                    match sample {
-                        Some(s) => {
-                            map.retain(|_, held| now.saturating_sub(held.first_seen_unix) < 3600);
-                            map.insert(key, s);
-                        }
-                        None => {
-                            map.remove(&key);
-                        }
-                    }
-                }
-                return Ok((verdict, labels));
-            }
-        }
         Ok((status, labels))
     }
 

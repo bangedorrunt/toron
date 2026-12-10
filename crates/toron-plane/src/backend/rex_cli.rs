@@ -1482,75 +1482,8 @@ pub mod rex_map {
         }
     }
 
-    /// How long a `working` record must sit unchanged before the screen is
-    /// allowed to overrule it (bd-0uzrq.10). One turn's tail can look idle
-    /// between two tool calls; two minutes of silence cannot be a turn.
-    pub const STALE_WORKING_SECS: u64 = 120;
-
-    /// How long the idle footer must stay IDENTICAL before it counts as a turn
-    /// that ended (bd-0uzrq.14). opencode re-renders its idle footer in the gap
-    /// between two tool calls, so one capture that looks like a prompt is not
-    /// evidence — the live 11:12:37Z ring was typed into a running turn whose
-    /// commits bracket the drain.
-    pub const PROMPT_STABLE_SECS: i64 = 10;
-
-    /// The ONE idle detector, shared by every consumer of a rex status (the
-    /// captain watch and the dispatcher both reach it through `block_state`).
-    ///
-    /// OSC first: `idle` is at a prompt, `blocked` is a blocked child, `error`
-    /// is Unknown. But `working` is not trustworthy on its own — opencode
-    /// emits `state=working` at turn start and does NOT emit `idle` after a
-    /// turn that ran a background shell, so the record sits at `working`
-    /// forever while the pane is at its prompt. The second signal is the
-    /// screen: when a stale `working` record is contradicted by opencode's
-    /// idle footer, believe the screen — but only once that footer has been
-    /// STABLE, because a single capture cannot tell a tool-call gap from a
-    /// finished turn (bd-0uzrq.14).
-    ///
-    /// `prev` is the last sample this detector returned for the pin. The
-    /// sample carries a digest of the capture and the instant it was first
-    /// seen; an identical digest on a later capture keeps that instant, so the
-    /// caller only has to remember the last returned sample.
-    #[must_use]
-    pub fn status_with_stable_screen(
-        status: AgentStatus,
-        record_age_secs: Option<u64>,
-        prev: Option<PromptSample>,
-        screen: &str,
-        now_unix: i64,
-        min_stable_secs: i64,
-    ) -> (AgentStatus, Option<PromptSample>) {
-        let stale = record_age_secs.is_some_and(|age| age >= STALE_WORKING_SECS);
-        if status != AgentStatus::Working || !stale || !screen_shows_a_prompt(screen) {
-            return (status, None);
-        }
-        let digest = screen_prompt_digest(screen);
-        let sample = match prev {
-            Some(p) if p.digest == digest => p,
-            _ => PromptSample {
-                digest,
-                first_seen_unix: now_unix,
-            },
-        };
-        let stable = now_unix.saturating_sub(sample.first_seen_unix) >= min_stable_secs;
-        let verdict = if stable {
-            AgentStatus::Idle
-        } else {
-            AgentStatus::Working
-        };
-        (verdict, Some(sample))
-    }
-
-    /// One retained sample of an at-prompt capture: what the screen said and
-    /// when this detector first saw it say that.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct PromptSample {
-        pub digest: u64,
-        pub first_seen_unix: i64,
-    }
-
-    /// Digest of a capture, for "is this the same screen?". FNV-1a: stable
-    /// across runs and cheap on a pane-sized string.
+    /// FNV-1a digest of a capture, for "did this screen move?" wake checks.
+    /// It decides nothing about status — only whether a screen changed.
     #[must_use]
     pub fn screen_prompt_digest(screen: &str) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1559,141 +1492,6 @@ pub mod rex_map {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
         hash
-    }
-
-    /// Does this screen show a pane AT A PROMPT?
-    ///
-    /// The footer's SHAPE decides, never its first character: opencode elides
-    /// BOTH ends of the context row on a narrow pane, so the live capture reads
-    /// `…/flywheel:adr-0021-stage-…  767.9K (77%)` and any check on the leading
-    /// `/` misses it (bd-0uzrq.10 live leg, 09:28).
-    ///
-    /// At a prompt the footer's lower line is the context row: it ends in the
-    /// window percentage `(NN%)`, or — before the session has counted a token
-    /// and again after a compaction — it is the bare `<path>:<branch>` label
-    /// (bd-0uzrq.15). During a turn that row is replaced by the progress row,
-    /// which carries `N shell` and the truncated interrupt hint
-    /// (`es...upt   1 shell  770.3K (77%)`) or the `↓` jump marker.
-    ///
-    /// The percentage arm and the label-only arm both look at the same last
-    /// three lines, and a progress row ANYWHERE in them means the turn is
-    /// running: the progress row is drawn at the bottom of a live turn, so a
-    /// footer above it is a leftover, not a prompt.
-    #[must_use]
-    pub fn screen_shows_a_prompt(screen: &str) -> bool {
-        let lines: Vec<&str> = screen
-            .lines()
-            .rev()
-            .filter(|line| !line.trim().is_empty())
-            .take(3)
-            .collect();
-        if lines.is_empty() || lines.iter().any(|line| is_progress_row(line)) {
-            return false;
-        }
-        lines.iter().any(|line| ends_in_window_percentage(line))
-            || lines.iter().any(|line| is_label_only_context_row(line))
-    }
-
-    /// The progress row: the interrupt hint. A turn in flight always offers the
-    /// way to stop it, and nothing else in the footer does.
-    ///
-    /// The hint elides in the middle on a narrow pane — `es...upt` for `esc
-    /// interrupt` — so both forms count (bd-0uzrq.19).
-    ///
-    /// The shell counter and the `↓` jump marker are NOT turn markers: the same
-    /// footer carries them at a FINISHED turn while a background shell still
-    /// runs (`…/flywheel:adr…  ↓ 1 shell · 112.9K (43%)`, PurpleGorge live at
-    /// 14:52Z). Vetoing on those made exactly the stale-`working` case .10
-    /// exists for — opencode never emits idle after a turn that ran a
-    /// background shell — impossible to overrule.
-    fn is_progress_row(line: &str) -> bool {
-        let lower = line.to_ascii_lowercase();
-        // `esc` as a WORD: a path, branch or model can carry it
-        // (`…/descent:main`, a `rescue` branch) and that must not veto an idle
-        // footer — the false veto would bite hardest in the stale-`working`
-        // case, which is the one it exists for.
-        has_word(&lower, "esc") || lower.contains("es...upt") || lower.contains("es…upt")
-    }
-
-    /// `needle` bounded by non-alphanumerics on both sides.
-    fn has_word(line: &str, needle: &str) -> bool {
-        line.match_indices(needle).any(|(at, _)| {
-            let before = line[..at].chars().next_back();
-            let after = line[at + needle.len()..].chars().next();
-            !before.is_some_and(|c| c.is_ascii_alphanumeric())
-                && !after.is_some_and(|c| c.is_ascii_alphanumeric())
-        })
-    }
-
-    /// One footer line that ends in `(NN%)` and is not the progress row.
-    fn ends_in_window_percentage(line: &str) -> bool {
-        let row = line.trim_end();
-        let Some(open) = row.rfind('(') else {
-            return false;
-        };
-        let tail = &row[open + 1..];
-        let Some(pct) = tail.strip_suffix(')') else {
-            return false;
-        };
-        let Some(digits) = pct.strip_suffix('%') else {
-            return false;
-        };
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
-        }
-        !is_progress_row(row)
-    }
-
-    /// The bare context row: `<path>:<branch>`, optionally followed by the
-    /// footer hints.
-    ///
-    /// opencode renders this instead of the counter exactly while the session
-    /// has no context accounting. Live repro of 2.2.7 at 80 columns
-    /// (bd-0uzrq.15, scratch session): a fresh session shows
-    /// `/private/tmp/uz15/scratch:main   shift+tab agents  ctrl+p commands`,
-    /// one turn changes it to `…:main  34.2K (13%)  ctrl+p commands`, `/compact`
-    /// drops the counter again, and the next response restores it. At 43
-    /// columns the hints do not fit, so the row collapses to
-    /// `…/work…/flywheel:adr-0021-stage-contracts` (CyanCove's live shape).
-    fn is_label_only_context_row(line: &str) -> bool {
-        let row = line.trim();
-        if row.is_empty() || is_progress_row(row) {
-            return false;
-        }
-        let Some((label, rest)) = row.split_once(':') else {
-            return false;
-        };
-        let label = label.trim_end();
-        if !(label.starts_with('/') || label.starts_with('…') || label.starts_with('~')) {
-            return false;
-        }
-        if label.len() < 2 {
-            return false;
-        }
-        let branch = rest.split_whitespace().next().unwrap_or("");
-        !branch.is_empty()
-            && branch
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
-    }
-
-    /// Age of the newest `program_status` record, in seconds, from its
-    /// `updated_at` (RFC3339 with an offset, as rex emits it). `None` when no
-    /// record carries a parseable stamp — an unreadable age never overrules
-    /// the fold.
-    #[must_use]
-    pub fn newest_record_age_secs(records: &Value, now_epoch_secs: i64) -> Option<u64> {
-        let mut newest: Option<i64> = None;
-        for record in record_slice(records) {
-            let Some(stamp) = record.get("updated_at").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(epoch) = parse_rfc3339_epoch(stamp) else {
-                continue;
-            };
-            newest = Some(newest.map_or(epoch, |cur: i64| cur.max(epoch)));
-        }
-        newest.map(|epoch| now_epoch_secs.saturating_sub(epoch).max(0) as u64)
     }
 
     /// Records first, process fallback: an empty board (no program ever
@@ -1739,42 +1537,6 @@ pub mod rex_map {
             "vt" => "vt",
             _ => "text",
         }
-    }
-
-    /// Epoch seconds from an RFC3339 stamp with a numeric offset, which is the
-    /// shape rex emits (`2026-11-15T18:56:36.144457+11:00`). Fractional seconds
-    /// are dropped: the caller compares whole seconds.
-    fn parse_rfc3339_epoch(stamp: &str) -> Option<i64> {
-        let bytes = stamp.as_bytes();
-        if bytes.len() < 19 {
-            return None;
-        }
-        let num = |range: std::ops::Range<usize>| -> Option<i64> {
-            stamp.get(range)?.parse::<i64>().ok()
-        };
-        let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
-        let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-            return None;
-        }
-        let rest = stamp.get(19..)?;
-        let offset_secs = if rest.starts_with('Z') || rest.starts_with('z') {
-            0
-        } else {
-            let plus = rest.find(['+', '-'])?;
-            let sign: i64 = if rest.as_bytes()[plus] == b'-' { -1 } else { 1 };
-            let (oh, om) = rest.get(plus + 1..)?.split_once(':')?;
-            sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
-        };
-        // Days since the Unix epoch (Howard Hinnant's civil_from_days, reversed).
-        let y = year - i64::from(month <= 2);
-        let era = if y >= 0 { y } else { y - 399 } / 400;
-        let yoe = y - era * 400;
-        let mp = (month + 9) % 12;
-        let doy = (153 * mp + 2) / 5 + day - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        let days = era * 146_097 + doe - 719_468;
-        Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs)
     }
 
     fn record_slice(value: &Value) -> Vec<&Value> {
@@ -1916,6 +1678,46 @@ pub mod rex_map {
                 pane: PaneId::new(pane),
             };
         }
+        // Liveness from the event stream, never a screen read: a child exit
+        // closed the pane's program, a removed record means the process
+        // decides now, and a process change carries the new foreground.
+        let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
+        if kind.ends_with("child_exited") || name.ends_with("child_exited") {
+            return BackendEvent::PaneExited {
+                pane: PaneId::new(pane),
+            };
+        }
+        if kind.ends_with("program_status_removed") {
+            return BackendEvent::ProgramStatusChanged {
+                pane: PaneId::new(pane),
+                agent: payload
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                status: crate::backend::AgentStatus::Unknown,
+                state: None,
+                kind: None,
+                id: None,
+            };
+        }
+        if kind.ends_with("process_changed") {
+            let foreground = payload
+                .get("foreground")
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            return BackendEvent::AgentStatusChanged {
+                pane: PaneId::new(pane),
+                agent: payload
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                status: process_status(&ProcessView {
+                    foreground: foreground.to_string(),
+                    cwd: None,
+                }),
+            };
+        }
         BackendEvent::Raw(line.to_string())
     }
 
@@ -1972,10 +1774,7 @@ pub mod rex_map {
 
 #[cfg(test)]
 mod wire_contract_tests {
-    use super::rex_map::{
-        PROMPT_STABLE_SECS, STALE_WORKING_SECS, event_from_line, newest_record_age_secs,
-        screen_shows_a_prompt, status_from_program_status, status_with_stable_screen,
-    };
+    use super::rex_map::{event_from_line, status_from_program_status};
     use super::*;
     use crate::backend::AgentStatus;
     use serde_json::json;
@@ -2138,429 +1937,45 @@ mod wire_contract_tests {
         assert!(chunk.eof);
     }
 
-    // --- bd-0uzrq.10: the ONE idle detector --------------------------------
+    const STUCK_WORKING_RECORDS: &str = r#"{"records":[{"state":"working","app":"opencode","updated_at":"2026-11-15T18:56:36.144457+11:00","owner":{"pid":88709,"name":"opencode.exe"}}]}"#;
+    const IDLE_RECORDS: &str = r#"{"records":[{"state":"idle","app":"opencode","updated_at":"2026-11-15T18:53:22.738181+11:00","owner":{"pid":67198,"name":"opencode.exe"}}]}"#;
 
-    /// Captured live 2026-11-15T18:56:36+11:00 from block 01a1d6a1 (StormyDesert,
-    /// opencode): the pane was at its prompt with NO turn running, and the
-    /// records still said `working` — opencode does not emit `idle` after a turn
-    /// that ran a background shell. This is the pair that made the dispatcher
-    /// never drain a queued wake.
-    const STUCK_WORKING_RECORDS: &str = r#"{"records":[
-        {"state":"working","app":"opencode","effective_app":"opencode","title":"Toron new work wm 352","updated_at":"2026-11-15T18:56:36.144457+11:00","owner":{"pid":88709,"name":"opencode.exe"}},
-        {"id":"ses_e24d69cd7ffeC1B6BlnKWvUz6z","state":"working","app":"opencode","effective_app":"opencode","title":"Toron new work wm 352","updated_at":"2026-11-15T18:56:36.144927+11:00","owner":{"pid":88709,"name":"opencode.exe"}}
-    ]}"#;
-
-    /// The idle footer at three widths. opencode elides BOTH ends of the
-    /// context row when the pane is narrow, so the live 09:28 capture (narrow)
-    /// starts with `…`, not `/`. The wide one is block 77a480's real capture;
-    /// the default width sits between them (same row, no elision).
-    const IDLE_SCREEN_NARROW: &str = "    Nothing installed all cycle; every\n    proof built its own binary in the\n    export.\n\n    Build  DeepSeek V4.1 Flash 1017\n    59m 45s  40.6 tok/s\n\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n \u{2026}/flywheel:adr-0021-stage-\u{2026}  767.9K (77%)\n";
-    const IDLE_SCREEN_DEFAULT: &str = "    Nothing installed all cycle.\n\n    Build  DeepSeek V4.1 Flash 1017\n    59m 45s  40.6 tok/s\n\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n /flywheel:adr-0021-stage-30412  767.9K (77%)\n";
-    const IDLE_SCREEN_WIDE: &str = "    identity.\n\n    Build  DeepSeek V4.1 Flash 1017\n    43.6s  58.2 tok/s\n\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n /flywheel:adr-0021-stage-  577.5K (58%)\n";
-
-    /// The progress row at three widths: the shell counter and the truncated
-    /// interrupt hint survive every width. Narrow is this pane's live capture
-    /// (block 01a1d6a1, 770.3K); wide is the same pane mid-turn at 721.4K.
-    const WORKING_SCREEN_NARROW: &str = "    $ cd /Users/bangedorrunt/workspace/flywheel && for b in\n\n                          Jump to latest\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n  es...upt   1 shell  770.3K (77%)\n";
-    const WORKING_SCREEN_DEFAULT: &str = "    $ cd /Users/bangedorrunt/workspace/flywheel && for b in 77a48\n\n                          Jump to latest\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n  es...upt   1 shell  750.1K (75%)\n";
-    const WORKING_SCREEN_WIDE: &str = "    $ cd /Users/bangedorrunt/workspace/flywheel && for b in 77a480 34b981; do\n\n                          Jump to latest\n\n\n\n  DeepSeek V4.1 Flash 1017  high\n\n  es...upt   1 shell  721.4K (72%)\n";
-
-    /// bd-0uzrq.19: an IDLE footer that still offers a background shell and the
-    /// jump marker. Live capture, PurpleGorge block 01a1d6a2-6ed7 at 14:52Z:
-    /// the answer had finished (rex record `idle`) while a background e2e run
-    /// kept going. This is the .10 shape — opencode emits no `idle` after such a
-    /// turn — so the footer, not the record, has to be believed here.
-    const IDLE_WITH_BACKGROUND_SHELL: &str = "    I’ll mail SlateHarbor with the receipt.\n\n\n ┃  auto Iceman Contributor Free\n\n …/flywheel:adr…  ↓ 1 shell · 112.9K (43%)\n";
-
-    /// The same pane mid-turn at two widths: the interrupt hint is what marks a
-    /// live turn, elided or not.
-    const WORKING_INTERRUPT_HINT: &str =
-        "  DeepSeek V4.1 Flash 1017  high\n\n  ⬝⬝⬝ esc interrupt  200.7K (20%)\n";
-    const WORKING_TRUNCATED_HINT: &str =
-        "  DeepSeek V4.1 Flash 1017  high\n\n  es...upt  ↓ 1 shell  770.3K (77%)\n";
-
-    /// bd-0uzrq.19: an idle label-only footer whose PATH carries `esc`. A
-    /// substring match vetoes it, and the stale-`working` case is exactly where
-    /// that false veto would strand a crew. The branch carries `rescue` for the
-    /// same reason.
-    const IDLE_LABEL_WITH_ESC_IN_PATH: &str =
-        "  DeepSeek V4.1 Flash 1017  high\n\n  …/descent:main  shift+tab agents  ctrl+p commands\n";
-    const IDLE_LABEL_WITH_RESCUE_BRANCH: &str = "  DeepSeek V4.1 Flash 1017  high\n\n  /work/flywheel:rescue  shift+tab agents  ctrl+p commands\n";
-
-    /// bd-0uzrq.15: the SAME 2.2.7 pane (80 cols, scratch session 01a1df74)
-    /// through one session's life. The counter is a property of the session's
-    /// context accounting, not of width or of the pane's history.
-    ///
-    /// Fresh, before any turn: no counter, the footer hints take its place.
-    const IDLE_NO_STATS_FRESH: &str = "  ┃  Build auto · Iceman Contributor Free OpenCode Go\n   /private/tmp/uz15/scratch:main            shift+tab agents  ctrl+p commands\n  ⊙ 3 MCP /mcps                                                          2.2.7\n";
-    /// After one turn: the counter appears.
-    const IDLE_WITH_STATS_AFTER_TURN: &str = "  ┃  Build auto · Iceman Contributor Free OpenCode Go\n  /private/tmp/uz15/scratch:main                  34.2K (13%)  ctrl+p commands\n";
-    /// After `/compact`: the counter is gone again (the compaction summary is
-    /// on screen above, which is why a stale `working` record is plausible here).
-    const IDLE_NO_STATS_AFTER_COMPACT: &str = "  ┃  Build auto · Iceman Contributor Free OpenCode Go\n  /private/tmp/uz15/scratch:main             shift+tab agents  ctrl+p commands\n";
-    /// The same shape on CyanCove's live 43-column pane: the hints do not fit,
-    /// so the row collapses to the elided label alone.
-    const IDLE_NO_STATS_NARROW: &str =
-        "  DeepSeek V4.1 Flash 1017  high\n\n…/work…/flywheel:adr-0021-stage-contracts\n";
-
-    /// An idle capture, from block 77a480 at the same instant: records say
-    /// `idle` and the screen agrees. Both signals on the same side.
-    const IDLE_RECORDS: &str = r#"{"records":[{"state":"idle","app":"opencode","effective_app":"opencode","updated_at":"2026-11-15T18:53:22.738181+11:00","owner":{"pid":67198,"name":"opencode.exe"}}]}"#;
-
+    /// bd-0jaqn: no screen text decides status. A stale `working` record is
+    /// trusted as-is; liveness comes from the process and the event stream.
     #[test]
-    fn a_stale_working_record_is_overruled_by_the_idle_footer() {
+    fn a_program_status_record_is_trusted_without_a_screen() {
         let records: Value = serde_json::from_str(STUCK_WORKING_RECORDS).unwrap();
-        assert_eq!(
-            status_from_program_status(&records),
-            AgentStatus::Working,
-            "the records alone say working: this is the bug"
-        );
-        assert_eq!(
-            super::rex_map::status_from_program_status(&records),
-            AgentStatus::Working
-        );
-        for (width, screen) in [
-            ("narrow", IDLE_SCREEN_NARROW),
-            ("default", IDLE_SCREEN_DEFAULT),
-            ("wide", IDLE_SCREEN_WIDE),
-        ] {
-            assert!(
-                screen_shows_a_prompt(screen),
-                "the idle footer is recognised at {width} width"
-            );
-        }
-        for (width, screen) in [
-            ("narrow", WORKING_SCREEN_NARROW),
-            ("default", WORKING_SCREEN_DEFAULT),
-            ("wide", WORKING_SCREEN_WIDE),
-        ] {
-            assert!(
-                !screen_shows_a_prompt(screen),
-                "a mid-turn footer is not a prompt at {width} width"
-            );
-        }
-
-        // Stale past the threshold, and the footer has now been stable for
-        // longer than the minimum: the screen wins.
-        let first = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            None,
-            IDLE_SCREEN_NARROW,
-            1_000,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            first.0,
-            AgentStatus::Working,
-            "ONE capture never overrules — it could be a tool-call gap"
-        );
-        let second = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            first.1,
-            IDLE_SCREEN_NARROW,
-            1_000 + PROMPT_STABLE_SECS,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            second.0,
-            AgentStatus::Idle,
-            "a stable idle footer over a silent working record is idle"
-        );
-        // Fresh: the record wins, and no screen evidence is even considered.
-        let fresh = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(5),
-            None,
-            IDLE_SCREEN_NARROW,
-            1_000,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            fresh.0,
-            AgentStatus::Working,
-            "a fresh record is never overruled"
-        );
-        assert!(
-            fresh.1.is_none(),
-            "a fresh record needs no screen evidence at all"
-        );
-        // Stale but the screen shows a turn: the record wins.
-        assert_eq!(
-            status_with_stable_screen(
-                AgentStatus::Working,
-                Some(600),
-                None,
-                WORKING_SCREEN_NARROW,
-                1_000,
-                PROMPT_STABLE_SECS
-            )
-            .0,
-            AgentStatus::Working,
-            "a working screen confirms the record"
-        );
-        // An unknown age never overrules.
-        assert_eq!(
-            status_with_stable_screen(
-                AgentStatus::Working,
-                None,
-                None,
-                IDLE_SCREEN_NARROW,
-                1_000,
-                PROMPT_STABLE_SECS
-            )
-            .0,
-            AgentStatus::Working,
-            "no age, no overrule"
-        );
-        // Other statuses are not touched.
-        assert_eq!(
-            status_with_stable_screen(
-                AgentStatus::Idle,
-                Some(600),
-                None,
-                WORKING_SCREEN_NARROW,
-                1_000,
-                PROMPT_STABLE_SECS
-            )
-            .0,
-            AgentStatus::Idle
-        );
+        assert_eq!(status_from_program_status(&records), AgentStatus::Working);
+        let idle: Value = serde_json::from_str(IDLE_RECORDS).unwrap();
+        assert_eq!(status_from_program_status(&idle), AgentStatus::Idle);
     }
 
-    /// bd-0uzrq.15: a session with no context accounting shows a context row
-    /// with NO counter. The counter is absent exactly while the session has
-    /// counted no token yet — a fresh session, and again after a compaction —
-    /// and comes back with the next response.
+    /// Exit and close events are liveness, without a screen read.
     #[test]
-    fn a_context_row_without_the_counter_is_still_a_prompt() {
-        for (what, screen) in [
-            ("fresh session, no turn yet", IDLE_NO_STATS_FRESH),
-            ("after a compaction", IDLE_NO_STATS_AFTER_COMPACT),
-            ("the same shape at 43 columns", IDLE_NO_STATS_NARROW),
-        ] {
-            assert!(
-                screen_shows_a_prompt(screen),
-                "a label-only context row is a prompt ({what})"
-            );
+    fn exit_events_map_to_pane_exited_and_removed_records_to_unknown() {
+        let child = r#"{"type":"session_event","payload":{"event":{"type":"block_event","payload":{"block_id":"block:seat","name":"child_exited","payload":{"exit_code":7}}}}}"#;
+        assert_eq!(
+            event_from_line(child),
+            BackendEvent::PaneExited {
+                pane: "block:seat".into()
+            }
+        );
+        let removed = r#"{"type":"session_event","payload":{"event":{"type":"program_status_removed","payload":{"block_id":"block:seat","ids":[""],"reason":"prompt"}}}}"#;
+        match event_from_line(removed) {
+            BackendEvent::ProgramStatusChanged { pane, status, .. } => {
+                assert_eq!(pane.as_str(), "block:seat");
+                assert_eq!(status, AgentStatus::Unknown);
+            }
+            other => panic!("expected unknown status, got {other:?}"),
         }
-        assert!(
-            screen_shows_a_prompt(IDLE_WITH_STATS_AFTER_TURN),
-            "the counter's return is still a prompt"
-        );
-
-        // A path with a colon is ordinary tool output too, and mid-turn it must
-        // not read as a prompt: the progress row in the last three lines wins.
-        let working_with_a_path_above =
-            "    edited src/cmd/ship.rs:128\n\n  es...upt   1 shell  721.4K (72%)\n";
-        assert!(
-            !screen_shows_a_prompt(working_with_a_path_above),
-            "a progress row under a file path is still a turn"
-        );
-        let path_as_last_line_mid_turn = "    cargo test\n\n  /Users/bangedorrunt/workspace/flywheel/src/cmd/ship.rs:128\n  es...upt   1 shell  721.4K (72%)\n";
-        assert!(
-            !screen_shows_a_prompt(path_as_last_line_mid_turn),
-            "the progress row is last, so nothing below it can be a footer"
-        );
-        // A URL is not a path:label footer.
-        assert!(
-            !screen_shows_a_prompt("    see https://example.com/a:b for the reason\n"),
-            "a URL must not read as a context row"
-        );
-        // And the stability rule still gates the new shape.
-        let (first, sample) = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            None,
-            IDLE_NO_STATS_FRESH,
-            1_000,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            first,
-            AgentStatus::Working,
-            "one capture of the new shape is still not enough"
-        );
-        let (second, _) = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            sample,
-            IDLE_NO_STATS_FRESH,
-            1_000 + PROMPT_STABLE_SECS,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            second,
-            AgentStatus::Idle,
-            "a stable label-only footer overrules a stale working record"
-        );
-    }
-
-    /// bd-0uzrq.19: the turn marker is the interrupt hint, never the shell
-    /// counter. A FINISHED turn that ran a background shell keeps the counter
-    /// and the jump marker, and opencode emits no `idle` after such a turn, so
-    /// a veto on `shell`/`↓` left exactly the .10 case unoverrulable.
-    #[test]
-    fn a_background_shell_at_idle_is_a_prompt() {
-        assert!(
-            screen_shows_a_prompt(IDLE_WITH_BACKGROUND_SHELL),
-            "an idle footer that still lists a background shell is a prompt"
-        );
-        for (what, screen) in [
-            ("the elided hint", WORKING_TRUNCATED_HINT),
-            ("the full hint", WORKING_INTERRUPT_HINT),
-        ] {
-            assert!(
-                !screen_shows_a_prompt(screen),
-                "a live turn is not a prompt ({what})"
-            );
+        let changed = r#"{"type":"session_event","payload":{"event":{"type":"process_changed","payload":{"block_id":"block:seat","foreground":{"name":"sleep"}}}}}"#;
+        match event_from_line(changed) {
+            BackendEvent::AgentStatusChanged { pane, status, .. } => {
+                assert_eq!(pane.as_str(), "block:seat");
+                assert_eq!(status, AgentStatus::Working);
+            }
+            other => panic!("expected process status, got {other:?}"),
         }
-        for (what, screen) in [
-            ("a repo named descent", IDLE_LABEL_WITH_ESC_IN_PATH),
-            ("a rescue branch", IDLE_LABEL_WITH_RESCUE_BRANCH),
-        ] {
-            assert!(
-                screen_shows_a_prompt(screen),
-                "'esc' inside a path or branch is not the interrupt hint ({what})"
-            );
-        }
-
-        // .14 still gates it: one capture could be a tool-call gap.
-        let (first, sample) = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            None,
-            IDLE_WITH_BACKGROUND_SHELL,
-            1_000,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            first,
-            AgentStatus::Working,
-            "one capture of the idle-with-shell footer is not enough"
-        );
-        let (second, _) = status_with_stable_screen(
-            AgentStatus::Working,
-            Some(STALE_WORKING_SECS),
-            sample,
-            IDLE_WITH_BACKGROUND_SHELL,
-            1_000 + PROMPT_STABLE_SECS,
-            PROMPT_STABLE_SECS,
-        );
-        assert_eq!(
-            second,
-            AgentStatus::Idle,
-            "a stable idle-with-shell footer overrules a stale working record"
-        );
-    }
-
-    /// bd-0uzrq.14: opencode re-renders its idle footer in the gap between two
-    /// tool calls, so ONE capture that looks like a prompt is not a finished
-    /// turn. The live proof is the 11:12:37Z ring: the turn's commits bracket
-    /// the drain (11:01:00Z .. 11:14:04Z), so the pane was at a tool-call gap.
-    #[test]
-    fn a_tool_call_gap_is_not_a_finished_turn() {
-        let fold = |prev, screen: &str, now: i64| {
-            status_with_stable_screen(
-                AgentStatus::Working,
-                Some(STALE_WORKING_SECS),
-                prev,
-                screen,
-                now,
-                PROMPT_STABLE_SECS,
-            )
-        };
-
-        // One capture: still working, however perfect the footer looks.
-        let (verdict, sample) = fold(None, IDLE_SCREEN_NARROW, 1_000);
-        assert_eq!(
-            verdict,
-            AgentStatus::Working,
-            "a single capture cannot tell a gap from a finished turn"
-        );
-        assert!(sample.is_some(), "the first capture is remembered");
-
-        // Two captures CLOSER than the minimum: still working.
-        let (verdict, _) = fold(sample, IDLE_SCREEN_NARROW, 1_000 + PROMPT_STABLE_SECS - 1);
-        assert_eq!(
-            verdict,
-            AgentStatus::Working,
-            "the footer must hold for the whole minimum"
-        );
-
-        // Two captures with different content: the gap changed, so it was not
-        // an idle pane — a prompt does not redraw between tools.
-        let (verdict, moved) = fold(sample, IDLE_SCREEN_DEFAULT, 1_000 + PROMPT_STABLE_SECS);
-        assert_eq!(
-            verdict,
-            AgentStatus::Working,
-            "a footer that changed is not stable"
-        );
-        assert_ne!(
-            moved.map(|s| s.first_seen_unix),
-            Some(1_000),
-            "a different screen restarts the clock"
-        );
-
-        // The second capture shows a turn: working, whatever the digest says.
-        let (verdict, _) = fold(
-            sample,
-            WORKING_SCREEN_NARROW,
-            1_000 + PROMPT_STABLE_SECS * 3,
-        );
-        assert_eq!(
-            verdict,
-            AgentStatus::Working,
-            "a progress row means the turn is running"
-        );
-
-        // Same footer, far enough apart: the turn is over.
-        let (verdict, _) = fold(sample, IDLE_SCREEN_NARROW, 1_000 + PROMPT_STABLE_SECS);
-        assert_eq!(
-            verdict,
-            AgentStatus::Idle,
-            "a footer that has not moved for the minimum IS a finished turn"
-        );
-    }
-
-    #[test]
-    fn the_record_age_comes_from_its_own_stamp() {
-        let age_of = |iso: &str, now: i64| -> Option<u64> {
-            let records: Value =
-                serde_json::from_str(&format!(r#"{{"records":[{{"updated_at":"{iso}"}}]}}"#))
-                    .unwrap();
-            newest_record_age_secs(&records, now)
-        };
-        assert_eq!(age_of("1970-01-01T00:00:10Z", 100), Some(90));
-        assert_eq!(
-            age_of("1970-01-01T01:00:00+01:00", 100),
-            Some(100),
-            "an offset stamp normalises to UTC"
-        );
-        // The live fixture's absolute epoch is not hardcoded: two nows pin the
-        // DELTA, and the 1970 cases above pin the parser's absolute answer.
-        let records: Value = serde_json::from_str(STUCK_WORKING_RECORDS).unwrap();
-        let a = newest_record_age_secs(&records, 2_000_000_000).expect("fixture stamp parses");
-        let b = newest_record_age_secs(&records, 2_000_000_300).expect("fixture stamp parses");
-        assert_eq!(b, a + 300, "300s later is 300s older");
-        assert_eq!(
-            newest_record_age_secs(&serde_json::json!({"records": []}), 100),
-            None,
-            "no record, no age"
-        );
-        assert_eq!(
-            newest_record_age_secs(&serde_json::json!({"records":[{"state":"working"}]}), 100),
-            None,
-            "a record with no stamp never overrules"
-        );
-    }
-
-    #[test]
-    fn an_idle_record_needs_no_screen() {
-        let records: Value = serde_json::from_str(IDLE_RECORDS).unwrap();
-        assert_eq!(status_from_program_status(&records), AgentStatus::Idle);
-        assert!(screen_shows_a_prompt(IDLE_SCREEN_NARROW));
     }
 
     #[test]
