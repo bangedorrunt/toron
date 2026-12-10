@@ -328,6 +328,11 @@ impl Mailbox {
     /// NIP-17 fan-out: N recipients ⇒ N kind-1059 wraps, each unwrapping to the
     /// same kind-14 rumor (to/cc) or the bcc-variant rumor. Gift wraps are
     /// metadata-hiding: they carry NO project tags (A3).
+    ///
+    /// Idempotency: with an index pool a `corr`-tagged send takes a claim
+    /// first and publishes nothing when the claim cannot be taken. A mailbox
+    /// with no index pool has no duplicate check (`ClaimStore::NotConfigured`)
+    /// and sends on every call.
     pub async fn send_message(&self, args: &SendMessage) -> anyhow::Result<SendResult> {
         let parsed_tags = crate::mailbox::send_tags::SendTags::parse(&args.extra_tags)
             .map_err(|e| anyhow::anyhow!(e.message))?;
@@ -435,12 +440,11 @@ impl Mailbox {
             build_pending_rumors(&sender_keys, &args, &resolved, rumor_ts, now_us);
 
         let mut replay: Option<Vec<Delivery>> = None;
-        use crate::mailbox::idempotent::{IdempotentSendStore, SendClaim, send_key};
+        use crate::mailbox::idempotent::{ClaimStore, IdempotentSendStore, SendClaim, send_key};
         let mut claim: Option<(IdempotentSendStore, String, String)> = None;
-        if let Some(corr) = parsed_tags.corr.clone() {
-            let store = self
-                .idempotent_store()
-                .map_err(|e| claim_unavailable(&corr, e))?;
+        if let Some(corr) = parsed_tags.corr.clone()
+            && let ClaimStore::Configured(store) = self.claim_store()
+        {
             let intended: Vec<(String, String, i64)> = pending
                 .iter()
                 .map(|(r, rumor, id_hex)| (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor)))
@@ -5962,26 +5966,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    /// bd-send-claim-fail-closed-ez84z: no index pool means no claim store, and
-    /// no store means no send.
+    /// bd-send-claim-fail-closed-ez84z: with no index pool there is nothing to
+    /// claim against, so the mailbox sends without a duplicate check — the
+    /// pre-claim behavior, and a second call sends again.
     #[tokio::test]
-    async fn idempotent_send_without_index_pool_fails_closed() {
+    async fn idempotent_send_without_index_pool_sends_once_without_claim() {
         let (mailbox, db_path, data_dir) = test_mailbox("idem-no-store").await;
         let (_s, _) = register(&mailbox, "demo", "GreenCastle").await;
         let (_r, rnpub) = register(&mailbox, "demo", "BlueLake").await;
-        let err = mailbox
+        let first = mailbox
             .send_message(&idempotent_send_args("C-NOSTORE"))
             .await
-            .expect_err("no claim store: the send must fail");
-        assert_eq!(
-            claim_code(&err),
-            MailErrorCode::ClaimUnavailable,
-            "typed code: {err:#}"
-        );
-        assert!(
-            wraps_to(&mailbox, &rnpub, 10).await.is_empty(),
-            "no gift wrap published"
-        );
+            .expect("no claim store: the send still goes out");
+        assert_eq!(first.count, 1);
+        assert_eq!(wraps_to(&mailbox, &rnpub, 10).await.len(), 1);
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

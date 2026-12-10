@@ -203,7 +203,27 @@ impl IdempotentSendStore {
     }
 }
 
+/// Whether this mailbox can take an idempotent-send claim at all.
+///
+/// `NotConfigured` is a mailbox with no index pool: there is no duplicate
+/// check, so every call sends (the pre-claim behavior). `Configured` is a
+/// mailbox whose claim must be taken before it publishes; a claim that errors
+/// fails the send closed (bd-send-claim-fail-closed-ez84z).
+#[derive(Debug, Clone)]
+pub enum ClaimStore {
+    Configured(IdempotentSendStore),
+    NotConfigured,
+}
+
 impl crate::mailbox::Mailbox {
+    /// The idempotent-send store this mailbox is configured with.
+    pub fn claim_store(&self) -> ClaimStore {
+        match self.index_pool() {
+            Some(pool) => ClaimStore::Configured(IdempotentSendStore::new(pool.clone())),
+            None => ClaimStore::NotConfigured,
+        }
+    }
+
     /// Idempotent-send store accessor (requires index pool). `Err` when no
     /// pool is attached — `send_message` skips dedupe in that mode.
     pub fn idempotent_store(&self) -> anyhow::Result<IdempotentSendStore> {
