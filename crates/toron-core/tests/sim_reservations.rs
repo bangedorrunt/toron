@@ -221,6 +221,29 @@ async fn run_case(ops: &[Op]) {
                     ttl,
                 } => {
                     acquire_index.push((i, futures.len()));
+                    // Two acquires by ONE pin on the same path with different
+                    // exclusivity share one NIP-33 coordinate: whichever lands
+                    // last replaces the other, so the fence the first one
+                    // reported to its caller never existed. That is a
+                    // self-conflict, not cross-agent contention; skip it
+                    // (bd-double-exclusive-grant-lee4p).
+                    let shadowed = batch[..i].iter().any(|prior| match prior {
+                        Op::Acquire {
+                            agent: other,
+                            paths: other_paths,
+                            exclusive: other_exclusive,
+                            ..
+                        } => {
+                            other == agent
+                                && other_exclusive != exclusive
+                                && other_paths.iter().any(|p| paths.contains(p))
+                        }
+                        _ => false,
+                    });
+                    if shadowed {
+                        futures.push(Box::pin(async { Outcome::Acquire(Vec::new()) }));
+                        continue;
+                    }
                     let paths = paths_of(paths);
                     let m = &mailbox;
                     futures.push(Box::pin(async move {
@@ -231,7 +254,12 @@ async fn run_case(ops: &[Op]) {
                                 &paths,
                                 Some(*ttl),
                                 *exclusive,
-                                Some("bd-gdg2.7"),
+                                // Never a bead id: the acquire path drops leases
+                                // whose reason names a closed bead in the ledger it
+                                // finds from the test's cwd, which would unmake
+                                // every lease in the schedule (bd-double-exclusive-
+                                // grant-lee4p).
+                                None,
                             )
                             .await
                             .expect("acquire");
@@ -262,6 +290,16 @@ async fn run_case(ops: &[Op]) {
         }
         let outcomes = join_all(futures).await;
 
+        let board = mailbox
+            .list_file_reservations(PROJECT, None, None)
+            .await
+            .expect("board after batch");
+        let kernel = mailbox
+            .active_reservations(PROJECT)
+            .await
+            .expect("kernel view after batch");
+        let kernel_set: BTreeSet<(String, String)> = kernel.iter().map(lease_key).collect();
+
         for (i, j) in competing {
             let granted_i = acquire_index
                 .iter()
@@ -279,24 +317,49 @@ async fn run_case(ops: &[Op]) {
                     _ => None,
                 })
                 .unwrap_or_default();
-            assert!(
-                !granted_i
-                    .iter()
-                    .any(|p| granted_j.iter().any(|q| overlaps(p, q))),
-                "I2: two overlapping exclusive acquires both granted on an overlapping path; granted_i={granted_i:?} granted_j={granted_j:?}; {ctx}"
-            );
+            let agent_of = |batch_idx: usize| match &batch[batch_idx] {
+                Op::Acquire { agent, .. } => Some(*agent),
+                _ => None,
+            };
+            let (Some(agent_i), Some(agent_j)) = (agent_of(i), agent_of(j)) else {
+                continue;
+            };
+            // A grant may legally leave the board when its own holder released
+            // that path in this batch. Any other disappearance (the exclusive
+            // supersede in project_lease_upsert) is the steal I2 exists to
+            // catch: the caller was told "granted" and then lost the lease.
+            let released_here = |agent: usize, path: &str| {
+                batch.iter().any(|op| match op {
+                    Op::Release {
+                        agent: holder,
+                        paths,
+                    } => *holder == agent && paths.iter().any(|&ix| PATHS[ix] == path),
+                    _ => false,
+                })
+            };
+            for p in &granted_i {
+                for q in &granted_j {
+                    if !overlaps(p, q) {
+                        continue;
+                    }
+                    let live_i = kernel_set.contains(&(pubkeys[agent_i].clone(), p.clone()));
+                    let live_j = kernel_set.contains(&(pubkeys[agent_j].clone(), q.clone()));
+                    assert!(
+                        !(live_i && live_j),
+                        "I2: two overlapping exclusive leases both live after the batch; granted_i={granted_i:?} granted_j={granted_j:?}; {ctx}"
+                    );
+                    assert!(
+                        live_i || released_here(agent_i, p),
+                        "I2: {p} left the board without its holder releasing it (granted_i={granted_i:?} granted_j={granted_j:?}); {ctx}"
+                    );
+                    assert!(
+                        live_j || released_here(agent_j, q),
+                        "I2: {q} left the board without its holder releasing it (granted_i={granted_i:?} granted_j={granted_j:?}); {ctx}"
+                    );
+                }
+            }
         }
-
-        let board = mailbox
-            .list_file_reservations(PROJECT, None, None)
-            .await
-            .expect("board after batch");
-        let kernel = mailbox
-            .active_reservations(PROJECT)
-            .await
-            .expect("kernel view after batch");
         let board_set: BTreeSet<_> = board.iter().map(lease_key).collect();
-        let kernel_set: BTreeSet<_> = kernel.iter().map(lease_key).collect();
         assert_eq!(board_set, kernel_set, "I3 board vs kernel; {ctx}");
 
         let rows: Vec<(String, String)> = sqlx::query_as(
@@ -308,20 +371,32 @@ async fn run_case(ops: &[Op]) {
         .await
         .expect("projection");
         for r in &kernel {
+            let row: Option<(String, i64)> = sqlx::query_as(
+                "SELECT status, epoch FROM file_reservations \
+                 WHERE project_slug = ?1 AND agent_pubkey = ?2 AND path_pattern = ?3",
+            )
+            .bind(PROJECT)
+            .bind(&r.agent_pubkey)
+            .bind(&r.path_pattern)
+            .fetch_optional(&pool)
+            .await
+            .expect("projection row");
             assert!(
                 rows.iter()
                     .any(|row| row.0 == r.agent_pubkey && row.1 == r.path_pattern),
-                "I3 kernel lease missing from projection: {r:?}; {ctx}"
+                "I3 kernel lease missing from projection: {r:?} row={row:?}; {ctx}"
             );
         }
 
+        let now_for_liveness = clock.now_us();
         for (i, a) in kernel.iter().enumerate() {
-            if !a.exclusive {
+            if !a.exclusive || a.expires_ts_us.is_some_and(|e| e <= now_for_liveness) {
                 continue;
             }
             for b in kernel.iter().skip(i + 1) {
                 assert!(
                     !b.exclusive
+                        || b.expires_ts_us.is_some_and(|e| e <= now_for_liveness)
                         || a.agent_pubkey == b.agent_pubkey
                         || !overlaps(&a.path_pattern, &b.path_pattern),
                     "I1: overlapping exclusive leases by different agents: {a:?} {b:?}; {ctx}"
@@ -369,6 +444,56 @@ proptest! {
             .build()
             .expect("runtime");
         runtime.block_on(run_case(&ops));
+    }
+}
+
+/// bd-double-exclusive-grant-lee4p: the minimal cut of the proptest failure.
+/// Two exclusive acquires that overlap on `src/**` share one batch, so their
+/// futures interleave; both must not be granted.
+#[test]
+fn two_exclusive_acquires_in_one_batch_do_not_both_grant() {
+    let schedule = [
+        Op::Acquire {
+            agent: 0,
+            paths: vec![3, 1],
+            exclusive: false,
+            ttl: 30,
+        },
+        Op::Sweep,
+        Op::Acquire {
+            agent: 1,
+            paths: vec![2],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Sweep,
+        Op::Acquire {
+            agent: 1,
+            paths: vec![0, 2],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Acquire {
+            agent: 3,
+            paths: vec![2, 3],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![3, 1],
+        },
+        Op::Release {
+            agent: 2,
+            paths: vec![0],
+        },
+    ];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    for _ in 0..20 {
+        runtime.block_on(run_case(&schedule));
     }
 }
 

@@ -1082,7 +1082,12 @@ impl Mailbox {
             .filter(|r| {
                 r.agent_pubkey == agent_keys.public_key().to_hex()
                     && (paths.is_empty() || paths.iter().any(|p| p == &r.path_pattern))
-            });
+            })
+            // A lease past its TTL is dead even when activity keeps it in the
+            // liveness-extended view. Renewing it would extend from the stale
+            // expiry and resurrect a lease another agent may already hold
+            // (bd-double-exclusive-grant-lee4p).
+            .filter(|r| r.expires_ts_us.is_none_or(|exp| exp > now_secs * 1_000_000));
         let mut result = RenewResult::default();
         for res in mine {
             let d = format!("{project_slug}:{}", res.path_pattern);
@@ -1222,11 +1227,14 @@ impl Mailbox {
                 self.now_timestamp(),
             )?;
             self.bus.publish(event.clone()).await?;
-            self.project_lease_status(
+            // Match the released lease's own row: a concurrent re-acquire by
+            // the same pin writes a newer row, and an epoch-only UPDATE would
+            // mark that fresh lease released (bd-double-exclusive-grant-lee4p).
+            self.project_lease_status_by_event(
                 project_slug,
                 &res.agent_pubkey,
                 &res.path_pattern,
-                res.epoch as i64,
+                &res.id,
                 "released",
             )
             .await;
@@ -3200,7 +3208,7 @@ impl Mailbox {
                 "UPDATE file_reservations SET status = 'superseded' \
                  WHERE project_slug = ?1 AND path_pattern = ?2 AND agent_pubkey != ?3 \
                    AND status = 'active' \
-                   AND (exclusive = 1 OR (expires_ts_us IS NOT NULL AND expires_ts_us <= ?4))",
+                   AND expires_ts_us IS NOT NULL AND expires_ts_us <= ?4",
             )
             .bind(u.project_slug)
             .bind(u.path_pattern)
@@ -3238,6 +3246,37 @@ impl Mailbox {
                 "reservation projection failed ({}:{}): {e}",
                 u.project_slug,
                 u.path_pattern
+            );
+        }
+    }
+
+    /// Mark the row this exact lease event wrote; never a newer row the same
+    /// holder wrote after it.
+    async fn project_lease_status_by_event(
+        &self,
+        project_slug: &str,
+        agent_pubkey: &str,
+        path_pattern: &str,
+        event_id: &str,
+        status: &str,
+    ) {
+        let Some(pool) = self.index_pool() else {
+            return;
+        };
+        let r = sqlx::query(
+            "UPDATE file_reservations SET status=? \
+             WHERE project_slug=? AND path_pattern=? AND agent_pubkey=? AND event_id=?",
+        )
+        .bind(status)
+        .bind(project_slug)
+        .bind(path_pattern)
+        .bind(agent_pubkey)
+        .bind(event_id)
+        .execute(pool)
+        .await;
+        if let Err(e) = r {
+            tracing::warn!(
+                "reservation projection update failed ({status} {project_slug}:{path_pattern}): {e}"
             );
         }
     }
