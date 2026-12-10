@@ -116,6 +116,8 @@ toron mail queue --json          # CLI-only: pending + terminal-failed sends wit
 Binding skill: `~/.agents/skills/effect-oriented/SKILL.md`. A core is
 `tick(&Model, &Msg) -> (Model, Vec<Effect>)` with no clock, env or network.
 Live effects journal before the provider runs. Prove each test can fail.
+Mutation specs are paused by operator order; the CI-only wording stays, but
+no new mutation runs until told otherwise.
 
 Host code in toron-core and toron-workflow reads time only through an injected
 clock (`index::writer::Clock`, µs; `engine::park::ParkClock`, ms) or a value

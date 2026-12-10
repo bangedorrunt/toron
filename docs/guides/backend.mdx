@@ -79,12 +79,23 @@ can never prove completion, so a truncated scan cannot fake readiness. A
 single in-flight call is bounded separately by `REX_WAIT` (12 s), so the
 sweep ends within the budget plus at most one call.
 
+## Rex floor
+
+Rex 1.0.2 (api revision 39) is the floor; older servers fail closed. The
+atomic `block method input` call first exists at 39, so a prompt submits in
+one call with no two-call fallback. Seat status reads only `program_status`
+records, and exits come only from `child_exited`/`block_closed` events —
+screen text never decides status. Event streams end on drop, parent death,
+and session close, so a dead watcher cannot linger.
+
 ## Session scope on rex
 
 `subscribe` resolves each requested pane's session before it opens the stream
 and passes `-s`, because `rex events` without `-s` follows the **caller's**
 session. A pane set that spans sessions — or an empty set — is refused with a
 pointer to `subscribe_session`, never silently narrowed to one session.
+Address sessions and blocks by id: a label is only a hint, confirmed against
+the stored id, because rex can rename a session by itself.
 `workspace_close` refuses `close_group=false`: rex's one close primitive is
 `session kill`, which closes the whole session, and a narrower request must not
 be widened silently.
