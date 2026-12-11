@@ -19,6 +19,21 @@ fn string(v: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A stored dispatcher gap marker (`plan_gap`), never an occurrence of the
+/// subscribed event. The marker is durable (ADR-0039 D5); the stream/poll
+/// boundaries turn it into `truncated:true` and move the cursor past it.
+pub fn is_gap_hint(payload: &str) -> bool {
+    serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|name| name == "gap")
+        })
+        .unwrap_or(false)
+}
+
 /// Convert one stored hint into a Final occurrence. `seq` is the delivery's
 /// position and supplies both the dedup id fallback and the safe cursor.
 pub fn occurrence(payload: &str, seq: u64, now_us: i64) -> Value {

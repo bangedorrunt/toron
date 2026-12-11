@@ -455,20 +455,27 @@ pub async fn route_events(
                     .map(|n| n.clamp(1, 1000) as u32)
                     .unwrap_or(32);
                 match store.poll(&sub.id, after, limit).await {
-                    Ok(page) => Ok(CustomResult(json!({
-                        "resultType": "complete",
-                        "events": page.events.iter()
-                            .filter(|d| max_age_us.is_none_or(|floor| d.created_us >= floor))
-                            .map(|d| {
-                                toron_core::events::occurrence::occurrence(
-                                    &d.payload, d.seq, now_us,
-                                )
-                            }).collect::<Vec<_>>(),
-                        "cursor": page.cursor.to_string(),
-                        "nextPollMs": 5000,
-                        "hasMore": page.has_more,
-                        "truncated": page.truncated,
-                    }))),
+                    Ok(page) => {
+                        let has_gap = page
+                            .events
+                            .iter()
+                            .any(|d| toron_core::events::occurrence::is_gap_hint(&d.payload));
+                        Ok(CustomResult(json!({
+                            "resultType": "complete",
+                            "events": page.events.iter()
+                                .filter(|d| !toron_core::events::occurrence::is_gap_hint(&d.payload))
+                                .filter(|d| max_age_us.is_none_or(|floor| d.created_us >= floor))
+                                .map(|d| {
+                                    toron_core::events::occurrence::occurrence(
+                                        &d.payload, d.seq, now_us,
+                                    )
+                                }).collect::<Vec<_>>(),
+                            "cursor": page.cursor.to_string(),
+                            "nextPollMs": 5000,
+                            "hasMore": page.has_more,
+                            "truncated": page.truncated || has_gap,
+                        })))
+                    }
                     // Same gap contract as the stream: a store failure is a
                     // gap with a fresh servable cursor, never a silent loss.
                     Err(e) => {

@@ -322,3 +322,28 @@ async fn poll_null_cursor_starts_from_now() {
         "null cursor returns the current head cursor: {out}"
     );
 }
+
+/// bd-events-watch-handler-error-f45fx: a stored gap marker is a control
+/// signal (truncated), never an occurrence named "gap" inside the
+/// mail.addressed subscription.
+#[tokio::test]
+async fn a_stored_gap_row_is_truncated_not_an_occurrence() {
+    let store = store("stored").await;
+    let id = new_sub(&store).await;
+    toron_core::events::dispatcher::append_gap(store.as_ref(), 5000).await;
+    let wire = poll_wire(&store, &id, 0).await;
+    assert_eq!(
+        wire["truncated"], true,
+        "a stored gap row is truncated: {wire}"
+    );
+    let events = wire["events"].as_array().expect("events array");
+    assert!(
+        events.iter().all(|e| e["name"].as_str() != Some("gap")),
+        "a stored gap row must not be sent as an occurrence: {wire}"
+    );
+    let streamed = stream_gap(&store, &id, 0).await;
+    assert!(
+        streamed.is_some(),
+        "the stream must report the stored gap as a fresh active truncated"
+    );
+}

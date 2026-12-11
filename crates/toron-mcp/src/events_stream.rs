@@ -170,7 +170,13 @@ impl StreamHost {
         match self.store.poll(&self.id, self.cursor, 32).await {
             Err(e) => self.gap(e),
             Ok(page) => {
+                let mut truncated = page.truncated;
                 for delivery in page.events {
+                    if toron_core::events::occurrence::is_gap_hint(&delivery.payload) {
+                        self.cursor = delivery.seq;
+                        truncated = true;
+                        continue;
+                    }
                     let event_id = delivery.seq.to_string();
                     let next = journal_then_run(
                         &self.model.clone(),
@@ -198,9 +204,9 @@ impl StreamHost {
                     self.pending
                         .push_back(self.notification("notifications/events/event", params));
                 }
-                if page.truncated {
+                if truncated {
                     // G4: a gap is a fresh active with truncated:true, never a
-                    // a spec-compliant active notification.
+                    // spec-compliant active notification.
                     let mut params = self.meta();
                     params["cursor"] = json!(page.cursor.to_string());
                     params["truncated"] = json!(true);
