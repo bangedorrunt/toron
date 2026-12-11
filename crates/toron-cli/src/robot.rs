@@ -1499,9 +1499,6 @@ pub async fn run_reserve(
             warn_if_unregistered(mailbox, &args.project, &args.agent).await;
             warn_acquire_paths(&paths).await;
             let root = acquire_repo_root();
-            if args.queue {
-                anyhow::bail!("removed: mail the holder");
-            }
             let out = mailbox
                 .file_reservation_paths_with_root(
                     &args.project,
@@ -1544,7 +1541,6 @@ pub async fn run_reserve(
                 project_key: args.project.clone(),
                 count: reservations.len() as i64,
                 reservations,
-                waitlists: Vec::new(),
             }
             .to_json();
             let closed =
@@ -2081,7 +2077,6 @@ pub async fn run_reserve_daemon(
                     "ttl_seconds": args.ttl_secs,
                     "exclusive": args.exclusive,
                     "reason": args.reason,
-                    "queue": args.queue,
                     "repo_root": acquire_repo_root(),
                 }),
             )

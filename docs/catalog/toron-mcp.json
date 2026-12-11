@@ -161,25 +161,6 @@
               "holder_live"
             ],
             "type": "object"
-          },
-          "ReservationWaitlistOut": {
-            "description": "One path's FIFO waiters.",
-            "properties": {
-              "path": {
-                "type": "string"
-              },
-              "waiters": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "path",
-              "waiters"
-            ],
-            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -196,21 +177,12 @@
               "$ref": "#/$defs/LeaseRowOut"
             },
             "type": "array"
-          },
-          "waitlists": {
-            "default": [],
-            "description": "FIFO waiters by path, shown by `reserve list`.",
-            "items": {
-              "$ref": "#/$defs/ReservationWaitlistOut"
-            },
-            "type": "array"
           }
         },
         "required": [
           "project_key",
           "count",
-          "reservations",
-          "waitlists"
+          "reservations"
         ],
         "type": "object"
       },
@@ -522,7 +494,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-11-28T06:33:55Z",
+  "generated_at": "2026-12-11T01:47:02Z",
   "resources": [
     {
       "description": "List projects known to toron.",
@@ -2611,7 +2583,6 @@
           "<string>"
         ],
         "project_key": "<string>",
-        "queue": true,
         "reason": null,
         "repo_root": null,
         "transfer_from": null,
@@ -2638,11 +2609,6 @@
           },
           "project_key": {
             "type": "string"
-          },
-          "queue": {
-            "default": false,
-            "description": "On a hard conflict, join the FIFO waitlist and ask the holder once.",
-            "type": "boolean"
           },
           "reason": {
             "type": [

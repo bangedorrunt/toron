@@ -64,9 +64,7 @@ impl ToolServer {
                     .await,
             );
         }
-        ToolOutput::result(if args.queue {
-            Err(anyhow::anyhow!("removed: mail the holder"))
-        } else {
+        ToolOutput::result(
             self.mailbox
                 .file_reservation_paths_with_root(
                     &args.project_key,
@@ -77,8 +75,8 @@ impl ToolServer {
                     args.reason.as_deref(),
                     args.repo_root.as_deref(),
                 )
-                .await
-        })
+                .await,
+        )
     }
 
     /// `renew_file_reservations`: extend the holder's active lease TTLs.
@@ -228,7 +226,6 @@ impl ToolServer {
             project_key: args.project_key,
             count: reservations.len() as i64,
             reservations,
-            waitlists: Vec::new(),
         }))
     }
 }
@@ -250,9 +247,6 @@ pub struct FileReservationPathsArgs {
     pub reason: Option<String>,
     /// When set, this call is a `transfer_reservation` (`agent_name` = to).
     pub transfer_from: Option<String>,
-    /// On a hard conflict, join the FIFO waitlist and ask the holder once.
-    #[serde(default)]
-    pub queue: bool,
     /// Canonical git toplevel of the repo these paths belong to.
     pub repo_root: Option<String>,
 }
@@ -326,16 +320,6 @@ pub struct LeaseBoardOut {
     pub project_key: String,
     pub count: i64,
     pub reservations: Vec<LeaseRowOut>,
-    /// FIFO waiters by path, shown by `reserve list`.
-    #[serde(default)]
-    pub waitlists: Vec<ReservationWaitlistOut>,
-}
-
-/// One path's FIFO waiters.
-#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
-pub struct ReservationWaitlistOut {
-    pub path: String,
-    pub waiters: Vec<String>,
 }
 
 impl crate::tools::ToJson for LeaseBoardOut {
@@ -351,10 +335,6 @@ impl crate::tools::ToJson for LeaseBoardOut {
                 "reason": r.reason,
                 "expires_ts_us": r.expires_ts_us,
                 "holder_live": r.holder_live,
-            })).collect::<Vec<_>>(),
-            "waitlists": self.waitlists.iter().map(|w| json!({
-                "path": w.path,
-                "waiters": w.waiters,
             })).collect::<Vec<_>>(),
         })
     }

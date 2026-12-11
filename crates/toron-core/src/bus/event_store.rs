@@ -584,8 +584,7 @@ impl BusEventStore {
         .bind(&key.pubkey)
         .bind(&key.d)
         .fetch_all(&mut *tx)
-        .await
-        .unwrap_or_default();
+        .await?;
         for (_id, raw) in &incumbents {
             if let Ok(existing) = Event::from_json(raw)
                 && event.created_at.as_secs() < existing.created_at.as_secs()

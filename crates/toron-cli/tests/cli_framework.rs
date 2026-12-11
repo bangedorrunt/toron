@@ -93,3 +93,32 @@ fn config_show_emits_effective_defaults() {
     assert_eq!(value["federation_auth"], serde_json::json!(false));
     assert_eq!(value["proof_scheme"], serde_json::json!("schnorr"));
 }
+
+/// bd-delete-queue-flag-i61ee: ADR-0047 removed the waitlist, so clap must
+/// reject the stale `--queue` flag as a usage error (exit 2), not accept it and
+/// bail at run time.
+#[test]
+fn reserve_acquire_rejects_the_removed_queue_flag() {
+    let out = run(&[
+        "reserve",
+        "acquire",
+        "--paths",
+        "src/x.rs",
+        "--project",
+        "demo",
+        "--as",
+        "BlueLake",
+        "--queue",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a removed flag is a usage error; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--queue"),
+        "clap must name the rejected flag: {err}"
+    );
+}
