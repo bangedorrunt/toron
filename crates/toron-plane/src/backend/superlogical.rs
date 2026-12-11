@@ -494,10 +494,19 @@ impl MultiplexerBackend for SuperlogicalBackend {
         let process = rex
             .json(&process_args(&session.session_id, &block.block_id))
             .map_err(RexFail::into_backend)?;
-        Ok(agent_alive_from_foreground(
-            &parse_process_view(&process).foreground,
-            kind,
-        ))
+        let foreground = parse_process_view(&process).foreground;
+        if let Some(answer) = agent_alive_from_foreground(&foreground, kind) {
+            return Ok(Some(answer));
+        }
+        let records = rex
+            .json(&program_status_args(&session.session_id, &block.block_id))
+            .map_err(RexFail::into_backend)?;
+        Ok(match status_from_program_status(&records) {
+            AgentStatus::Idle | AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done => {
+                Some(true)
+            }
+            AgentStatus::Unknown => None,
+        })
     }
 
     fn pane_run(&self, pane_id: &str, command: &str) -> Result<(), crate::backend::BackendError> {
