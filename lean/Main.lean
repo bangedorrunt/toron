@@ -122,7 +122,8 @@ def ringInputJson (i : RingInput) : String :=
   ",\"binding_gen\":" ++ toString i.bindingGen ++ ",\"current_gen\":" ++ toString i.currentGen ++
   ",\"pane_state\":" ++ jstr (paneName i.pane) ++ ",\"last_ring_wm\":" ++ joptN i.lastRingWm ++
   ",\"last_ring_at_ms\":" ++ joptN i.lastRingAt ++ ",\"rings_since_advance\":" ++ toString i.rings ++
-  ",\"now_ms\":" ++ toString i.now ++ ",\"urgency\":" ++ jstr (urgencyName i.urgency) ++ "}"
+  ",\"now_ms\":" ++ toString i.now ++ ",\"urgency\":" ++ jstr (urgencyName i.urgency) ++
+  ",\"oldest_unread\":" ++ joptN i.oldestUnread ++ ",\"last_rung\":" ++ joptN i.lastRung ++ "}"
 
 def decisionJson : Decision → String
   | .nothingUnread => "{\"decision\":\"nothing_unread\"}"
@@ -141,7 +142,7 @@ def wakeInputs : List RingInput := Id.run do
           for lastAt in [none, some 999000, some 0] do
             for rings in [0, 1, 2, 3, 4, 5, 6] do
               for u in [Urgency.normal, .urgent] do
-                out := out ++ [RingInput.mk 5 cursor verified bgen 2 pane lastWm lastAt rings 1000000 u]
+                out := out ++ [RingInput.mk 5 cursor verified bgen 2 pane lastWm lastAt rings 1000000 u (if cursor < 5 then some 5 else none) lastWm]
   return out
 
 def allWakeVectors : List String := wakeInputs.map fun i =>

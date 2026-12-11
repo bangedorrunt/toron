@@ -36,6 +36,8 @@ structure RingInput where
   rings : Nat
   now : Nat
   urgency : Urgency
+  oldestUnread : Option Nat
+  lastRung : Option Nat
   deriving DecidableEq, Repr, Inhabited
 
 inductive Decision where
@@ -59,12 +61,14 @@ after an unanswered ring waits for the backoff, so a flood cannot spend the
 ring budget. -/
 def newMail (i : RingInput) : Bool :=
   i.rings == 0 &&
-  (match i.lastRingWm with
-   | none => true
-   | some wm => wm < i.head)
+  (match i.oldestUnread, i.lastRung with
+   | none, _ => false
+   | some _, none => true
+   | some oldest, some last => last < oldest)
 
 /-- The rule; the check order mirrors the Rust function exactly. -/
 def shouldRing (i : RingInput) : Decision :=
+  if i.oldestUnread.isNone then .nothingUnread else
   if i.head ≤ i.cursor then .nothingUnread else
   if !i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone then .unbound else
   if maxRings i.urgency ≤ i.rings then .escalate i.head else
@@ -79,7 +83,7 @@ def shouldRing (i : RingInput) : Decision :=
 recorded, a hold moves the clock to the due time, anything else is left. -/
 def tick (i : RingInput) : RingInput :=
   match shouldRing i with
-  | .ring wm => { i with lastRingWm := some wm, lastRingAt := some i.now, rings := i.rings + 1 }
+  | .ring wm => { i with lastRingWm := some wm, lastRung := some i.head, lastRingAt := some i.now, rings := i.rings + 1 }
   | .hold u => { i with now := u }
   | _ => i
 
@@ -92,38 +96,55 @@ theorem tick_keeps_inputs (i : RingInput) :
     (tick i).head = i.head ∧ (tick i).cursor = i.cursor ∧
     (tick i).bindingVerified = i.bindingVerified ∧ (tick i).bindingGen = i.bindingGen ∧
     (tick i).currentGen = i.currentGen ∧ (tick i).pane = i.pane ∧
-    (tick i).urgency = i.urgency := by
+    (tick i).urgency = i.urgency ∧ (tick i).oldestUnread = i.oldestUnread := by
   unfold tick
   split <;> simp_all
 
 /-- Once the budget is spent the decision is Escalate: never a ring. -/
-theorem escalates_at_budget (i : RingInput) (hu : i.cursor < i.head)
+theorem escalates_at_budget (i : RingInput) (ho : i.oldestUnread.isSome)
+    (hu : i.cursor < i.head)
     (hb : i.bindingVerified = true) (hg : i.bindingGen = i.currentGen) (hp : i.pane ≠ .gone)
     (hr : maxRings i.urgency ≤ i.rings) : shouldRing i = .escalate i.head := by
   unfold shouldRing
+  have h0 : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   have h1 : ¬ i.head ≤ i.cursor := by omega
-  simp [h1, hb, hg, hp, hr]
+  simp [h0, h1, hb, hg, hp, hr]
 
 /-- No ring is ever issued past the budget. -/
 theorem ring_stays_in_budget (i : RingInput) (wm : Nat) (h : shouldRing i = .ring wm) :
     i.rings < maxRings i.urgency := by
   unfold shouldRing at h
+  by_cases h0 : i.oldestUnread = none
+  · simp [h0] at h
+  have h0f : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   by_cases h1 : i.head ≤ i.cursor
-  · simp [h1] at h
+  · simp [h0f, h1] at h
   by_cases h2 : (!i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone) = true
-  · simp [h1, h2] at h
+  · simp [h0f, h1, h2] at h
   by_cases h3 : maxRings i.urgency ≤ i.rings
-  · simp [h1, h2, h3] at h
+  · simp [h0f, h1, h2, h3] at h
   omega
 
 /-- A ring needs a verified, current binding on a live pane. -/
 theorem ring_needs_a_verified_binding (i : RingInput) (wm : Nat) (h : shouldRing i = .ring wm) :
     i.bindingVerified = true ∧ i.bindingGen = i.currentGen ∧ i.pane ≠ .gone := by
   unfold shouldRing at h
+  by_cases h0 : i.oldestUnread = none
+  · simp [h0] at h
+  have h0f : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   by_cases h1 : i.head ≤ i.cursor
-  · simp [h1] at h
+  · simp [h0f, h1] at h
   by_cases h2 : (!i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone) = true
-  · simp [h1, h2] at h
+  · simp [h0f, h1, h2] at h
   simp at h2
   exact ⟨h2.1.1, h2.1.2, h2.2⟩
 
@@ -131,15 +152,27 @@ theorem ring_needs_a_verified_binding (i : RingInput) (wm : Nat) (h : shouldRing
 theorem ring_needs_unread_mail (i : RingInput) (wm : Nat) (h : shouldRing i = .ring wm) :
     i.cursor < i.head := by
   unfold shouldRing at h
+  by_cases h0 : i.oldestUnread = none
+  · simp [h0] at h
+  have h0f : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   by_cases h1 : i.head ≤ i.cursor
-  · simp [h1] at h
+  · simp [h0f, h1] at h
   omega
 
 /-- When caught up (head ≤ cursor), the decision is strictly nothingUnread. -/
 theorem caught_up_is_nothing_unread (i : RingInput) (h : i.head ≤ i.cursor) :
     shouldRing i = .nothingUnread := by
   unfold shouldRing
-  simp [h]
+  by_cases h0 : i.oldestUnread = none
+  · simp [h0, h]
+  · have h0f : i.oldestUnread.isNone = false := by
+      cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
+    simp [h0f, h]
 
 /-- An unverified binding never rings. -/
 theorem unverified_binding_never_rings (i : RingInput) (wm : Nat)
@@ -154,51 +187,67 @@ theorem stale_gen_never_rings (i : RingInput) (wm : Nat)
   exact hg hgen
 
 /-- A working pane for normal mail is always suppressed as Busy. -/
-theorem working_pane_normal_mail_is_busy (i : RingInput) (hu : i.cursor < i.head)
+theorem working_pane_normal_mail_is_busy (i : RingInput) (ho : i.oldestUnread.isSome)
+    (hu : i.cursor < i.head)
     (hb : i.bindingVerified = true) (hg : i.bindingGen = i.currentGen) (hp : i.pane = .working)
     (hurg : i.urgency = .normal) (hr : i.rings < maxRings i.urgency) :
     shouldRing i = .busy := by
   unfold shouldRing
+  have h0 : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   have h1 : ¬ i.head ≤ i.cursor := by omega
   have h2 : ¬ ((!i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone) = true) := by
     simp [hb, hg, hp]
   have h3 : ¬ maxRings i.urgency ≤ i.rings := by omega
   have h4 : (!ringable i.pane i.urgency) = true := by
     simp [hp, hurg, ringable]
-  simp [h1, h2, h3, h4]
+  simp [h0, h1, h2, h3, h4]
 
 /-- After a Hold, the clock sits at the due time and the very next
 decision is a ring. -/
 theorem hold_then_ring (i : RingInput) (u : Nat) (h : shouldRing i = .hold u) :
     shouldRing { i with now := u } = .ring i.head := by
   unfold shouldRing at h ⊢
+  by_cases h0 : i.oldestUnread = none
+  · simp [h0] at h
+  have h0f : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   by_cases h1 : i.head ≤ i.cursor
-  · simp [h1] at h
+  · simp [h0f, h1] at h
   by_cases h2 : (!i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone) = true
-  · simp [h1, h2] at h
+  · simp [h0f, h1, h2] at h
   by_cases h3 : maxRings i.urgency ≤ i.rings
-  · simp [h1, h2, h3] at h
+  · simp [h0f, h1, h2, h3] at h
   by_cases h4 : (!ringable i.pane i.urgency) = true
-  · simp [h1, h2, h3, h4] at h
+  · simp [h0f, h1, h2, h3, h4] at h
   by_cases h5 : newMail i = true
-  · simp [h1, h2, h3, h4, h5] at h
+  · simp [h0f, h1, h2, h3, h4, h5] at h
   by_cases h6 : i.lastRingAt.getD 0 + backoff i.rings i.urgency ≤ i.now
-  · simp [h1, h2, h3, h4, h5, h6] at h
-  simp [h1, h2, h3, h4, h5, h6] at h
-  subst h
-  simp [h1, h2, h3, h4]
+  · simp [h0f, h1, h2, h3, h4, h5, h6] at h
+  · have hu : i.lastRingAt.getD 0 + backoff i.rings i.urgency = u := by
+      simpa [h0f, h1, h2, h3, h4, h5, h6] using h
+    subst u
+    simp [h0f, h1, h2, h3, h4, h5]
 
 /-- The standing conditions of P6: unread mail, a verified current binding,
 a pane that can be typed into. -/
 def Live (i : RingInput) : Prop :=
-  i.cursor < i.head ∧ i.bindingVerified = true ∧ i.bindingGen = i.currentGen ∧
-    (i.pane = .idle ∨ i.pane = .done)
+  i.oldestUnread.isSome ∧ i.cursor < i.head ∧ i.bindingVerified = true ∧
+    i.bindingGen = i.currentGen ∧ (i.pane = .idle ∨ i.pane = .done)
 
 /-- Under the standing conditions and with budget left, the decision is a
 ring or a hold; nothing else. -/
 theorem live_rings_or_holds (i : RingInput) (hl : Live i) (hr : i.rings < maxRings i.urgency) :
     shouldRing i = .ring i.head ∨ ∃ u, shouldRing i = .hold u := by
-  obtain ⟨hu, hb, hg, hp⟩ := hl
+  obtain ⟨ho, hu, hb, hg, hp⟩ := hl
+  have h0 : i.oldestUnread.isNone = false := by
+    cases opt : i.oldestUnread with
+    | none => simp_all
+    | some _ => rfl
   have h1 : ¬ i.head ≤ i.cursor := by omega
   have h2 : ¬ ((!i.bindingVerified || i.bindingGen != i.currentGen || i.pane == .gone) = true) := by
     rcases hp with hp | hp <;> simp [hb, hg, hp]
@@ -206,7 +255,7 @@ theorem live_rings_or_holds (i : RingInput) (hl : Live i) (hr : i.rings < maxRin
   have h4 : ¬ ((!ringable i.pane i.urgency) = true) := by
     rcases hp with hp | hp <;> simp [hp, ringable]
   unfold shouldRing
-  simp only [h1, h2, h3, h4]
+  simp only [h0, h1, h2, h3, h4]
   by_cases h5 : newMail i = true
   · left; simp [h5]
   · by_cases h6 : i.lastRingAt.getD 0 + backoff i.rings i.urgency ≤ i.now
@@ -214,7 +263,8 @@ theorem live_rings_or_holds (i : RingInput) (hl : Live i) (hr : i.rings < maxRin
     · right; exact ⟨i.lastRingAt.getD 0 + backoff i.rings i.urgency, by simp [h5, h6]⟩
 
 theorem tick_of_ring (i : RingInput) (wm : Nat) (h : shouldRing i = .ring wm) :
-    tick i = { i with lastRingWm := some wm, lastRingAt := some i.now, rings := i.rings + 1 } := by
+    tick i = { i with lastRingWm := some wm, lastRung := some i.head,
+                      lastRingAt := some i.now, rings := i.rings + 1 } := by
   simp [tick, h]
 
 theorem tick_of_hold (i : RingInput) (u : Nat) (h : shouldRing i = .hold u) :
@@ -225,8 +275,8 @@ theorem live_after_ring (i : RingInput) (hl : Live i) (wm : Nat) (h : shouldRing
     Live (tick i) ∧ maxRings (tick i).urgency - (tick i).rings < maxRings i.urgency - i.rings := by
   have hr := ring_stays_in_budget i wm h
   rw [tick_of_ring i wm h]
-  obtain ⟨hu, hb, hg, hp⟩ := hl
-  refine ⟨⟨hu, hb, hg, hp⟩, ?_⟩
+  obtain ⟨ho, hu, hb, hg, hp⟩ := hl
+  refine ⟨⟨by simpa using ho, hu, hb, hg, hp⟩, ?_⟩
   simp only []
   omega
 
@@ -241,15 +291,15 @@ theorem reach (d : Nat) : ∀ i : RingInput, Live i → maxRings i.urgency - i.r
   | zero =>
     intro i hl hd
     refine ⟨0, by omega, ?_⟩
-    obtain ⟨hu, hb, hg, hp⟩ := hl
+    obtain ⟨ho, hu, hb, hg, hp⟩ := hl
     have : maxRings i.urgency ≤ i.rings := by omega
-    exact escalates_at_budget i hu hb hg (by rcases hp with hp | hp <;> simp [hp]) this
+    exact escalates_at_budget i ho hu hb hg (by rcases hp with hp | hp <;> simp [hp]) this
   | succ d ih =>
     intro i hl hd
     by_cases hb : maxRings i.urgency ≤ i.rings
     · refine ⟨0, by omega, ?_⟩
-      obtain ⟨hu, hb', hg, hp⟩ := hl
-      exact escalates_at_budget i hu hb' hg (by rcases hp with hp | hp <;> simp [hp]) hb
+      obtain ⟨ho, hu, hb', hg, hp⟩ := hl
+      exact escalates_at_budget i ho hu hb' hg (by rcases hp with hp | hp <;> simp [hp]) hb
     · have hr : i.rings < maxRings i.urgency := by omega
       rcases live_rings_or_holds i hl hr with h | ⟨u, h⟩
       · obtain ⟨hl', hlt⟩ := live_after_ring i hl _ h
@@ -263,8 +313,8 @@ theorem reach (d : Nat) : ∀ i : RingInput, Live i → maxRings i.urgency - i.r
           rw [tick_of_hold i u h]; exact hold_then_ring i u h
         obtain ⟨hl2, hlt⟩ := live_after_ring (tick i) hl1 _ hring
         obtain ⟨k, hk, hs⟩ := ih (tick (tick i)) hl2 (by
-          have h1 := (tick_keeps_inputs i).2.2.2.2.2.2
-          have h2 := (tick_keeps_inputs (tick i)).2.2.2.2.2.2
+          have h1 := (tick_keeps_inputs i).2.2.2.2.2.2.1
+          have h2 := (tick_keeps_inputs (tick i)).2.2.2.2.2.2.1
           have h3 : (tick i).rings = i.rings := by rw [tick_of_hold i u h]
           rw [h2, h1, h3] at hlt
           rw [h2, h1]
