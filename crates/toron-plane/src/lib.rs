@@ -7,6 +7,7 @@
 //! names only `toron_core::pane_types` and the port trait.
 
 pub mod backend;
+pub mod guard;
 pub mod osc7501;
 
 use anyhow::Context;
