@@ -113,34 +113,19 @@ impl Mailbox {
         self.append_board_message(message).await
     }
 
-    /// Append one board row, taking `last stored number + 1`. The store's
-    /// BEGIN IMMEDIATE plus per-producer seq fence serializes concurrent
-    /// posts; a loser retries against the winner's stored number.
+    /// Append one board row. The store assigns the number inside the same
+    /// BEGIN IMMEDIATE transaction as the append, so concurrent posters
+    /// serialize and each takes the next stored number.
     async fn append_board_message(
         &self,
         mut message: BoardMessage,
     ) -> anyhow::Result<BoardMessage> {
         let stream = board_stream(&message.project, &message.channel);
         let store = self.inbox_store()?;
-        for _ in 0..32 {
-            let rows = store.read_stream(&stream, None).await?;
-            let seq = match rows.last() {
-                Some((_, payload)) => serde_json::from_str::<BoardMessage>(payload)?.seq + 1,
-                None => 1,
-            };
-            message.seq = seq;
-            let envelope = serde_json::json!({
-                "v": crate::kernel::SCHEMA_VERSION,
-                "producer": {"producer_id": stream, "epoch": 0, "seq": seq - 1},
-                "payload": serde_json::to_value(&message)?,
-            });
-            match store.append_json(&stream, &envelope.to_string()).await {
-                Ok(_) => return Ok(message),
-                Err(crate::kernel::AppendError::SeqGap { .. }) => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        anyhow::bail!("board stream {stream}: 32 appends lost the seq race")
+        let payload = serde_json::to_value(&message)?;
+        let (_, number) = store.append_numbered(&stream, &payload).await?;
+        message.seq = number;
+        Ok(message)
     }
 
     /// Read `(project, channel)` board messages after `since_seq`.
@@ -444,5 +429,37 @@ mod tests {
             }),
             "a board post is not a kind-9 bus event"
         );
+    }
+
+    /// bd-board-post-race-61qr9: sixteen posters race for the stream number.
+    /// Every post must land with a distinct number 1..=16 and no conflict.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn sixteen_concurrent_posts_take_numbers_one_to_sixteen() {
+        let dir = TempDir::new().unwrap();
+        let mb = test_mailbox(&dir).await;
+        let mut tasks = Vec::new();
+        for i in 0..16 {
+            let m = mb.clone();
+            tasks.push(tokio::spawn(async move {
+                m.board_post(
+                    "proj",
+                    "main",
+                    "AmberFalcon",
+                    &format!("msg-{i}"),
+                    &[],
+                    None,
+                )
+                .await
+            }));
+        }
+        let mut nums = Vec::new();
+        for task in tasks {
+            nums.push(task.await.expect("join").expect("board post").seq);
+        }
+        nums.sort_unstable();
+        assert_eq!(nums, (1..=16).collect::<Vec<_>>());
+        let read = mb.board_read("proj", "main", 0, 100).await.unwrap();
+        assert_eq!(read.head_seq, 16);
+        assert_eq!(read.messages.len(), 16);
     }
 }

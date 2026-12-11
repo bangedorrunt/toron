@@ -614,8 +614,43 @@ impl InboxStore {
         json: &str,
         close: bool,
     ) -> Result<Appended, Refusal> {
-        let (producer, epoch, seq, payload) = parse_l16(json)?;
-        let (recipient, msg_key, delivery, envelope) = if stream == INBOX_STREAM {
+        self.append_checked_inner(stream, json, close, false)
+            .await
+            .map(|(appended, _)| appended)
+    }
+
+    /// Append one payload to `stream` with the next per-stream number assigned
+    /// inside the same BEGIN IMMEDIATE transaction. The payload's `seq` is set
+    /// to the number; concurrent posters serialize on the write lock.
+    pub async fn append_numbered(
+        &self,
+        stream: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(Appended, u64), InboxError> {
+        let json = serde_json::json!({
+            "v": kernel::SCHEMA_VERSION,
+            "producer": {"producer_id": stream, "epoch": 0, "seq": 0},
+            "payload": payload,
+        });
+        let (appended, number) = self
+            .append_checked_inner(stream, &json.to_string(), false, true)
+            .await
+            .map_err(InboxError::from)?;
+        Ok((
+            appended,
+            number.expect("numbered append returns its number"),
+        ))
+    }
+
+    async fn append_checked_inner(
+        &self,
+        stream: &str,
+        json: &str,
+        close: bool,
+        numbered: bool,
+    ) -> Result<(Appended, Option<u64>), Refusal> {
+        let (producer, epoch, mut seq, mut payload) = parse_l16(json)?;
+        let (recipient, mut msg_key, delivery, envelope) = if stream == INBOX_STREAM {
             let env: Envelope = serde_json::from_value(payload.clone())
                 .map_err(|e| AppendError::NotAnEnvelope(format!("inbox payload: {e}")))?;
             env.validate()
@@ -717,6 +752,28 @@ impl InboxStore {
             }
             .into());
         }
+        let mut number = None;
+        if numbered {
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_log WHERE stream = ?1")
+                .bind(stream)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+            seq = count as u64;
+            let Some(object) = payload.as_object_mut() else {
+                return Err(
+                    AppendError::NotAnEnvelope("numbered payload is not an object".into()).into(),
+                );
+            };
+            object.insert("seq".into(), serde_json::json!(seq + 1));
+            msg_key = MsgId {
+                producer: producer.clone(),
+                epoch,
+                seq,
+            }
+            .key();
+            number = Some(seq + 1);
+        }
         let existing: Option<(i64, String)> = sqlx::query_as(
             "SELECT log_offset, payload FROM inbox_log WHERE producer = ?1 AND epoch = ?2 AND seq = ?3",
         )
@@ -743,10 +800,13 @@ impl InboxStore {
                     .map_err(unavailable)?;
             }
             tx.commit().await.map_err(unavailable)?;
-            return Ok(Appended {
-                offset: offset as u64,
-                replay: true,
-            });
+            return Ok((
+                Appended {
+                    offset: offset as u64,
+                    replay: true,
+                },
+                number,
+            ));
         }
         if closed_by.is_some() {
             return Err(AppendError::Closed.into());
@@ -828,10 +888,13 @@ impl InboxStore {
                 .map_err(unavailable)?;
         }
         tx.commit().await.map_err(unavailable)?;
-        Ok(Appended {
-            offset: offset as u64,
-            replay: false,
-        })
+        Ok((
+            Appended {
+                offset: offset as u64,
+                replay: false,
+            },
+            number,
+        ))
     }
 
     /// Validate and append one envelope to the inbox (the `mail.append`
