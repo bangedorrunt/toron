@@ -136,6 +136,9 @@ pub struct Mailbox {
     /// without a plane degrades exactly like an unreachable one (empty maps,
     /// refused resolutions) — production builders inject the live plane.
     plane: Option<std::sync::Arc<dyn crate::plane_port::PanePlane>>,
+    /// Closed-bead reconcile port: `None` until an embedder injects one, so a
+    /// mailbox with no port never drops a lease by tracker state.
+    closed_beads: Option<std::sync::Arc<dyn crate::closed_beads::ClosedBeads>>,
     /// NIP-17 wrap idempotency only (event-id keys). Not SLA truth —
     /// assignment receipts live in `receipts` sqlite (ADR-0027 E2).
     wrap_idempotency: Arc<parking_lot::Mutex<HashMap<String, i64>>>,
@@ -243,6 +246,7 @@ impl Mailbox {
             operator,
             agent_passphrase: None,
             plane: None,
+            closed_beads: None,
             wrap_idempotency: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             loop_tracker: crate::mailbox::surface::LoopTracker::default(),
             index_pool: None,
@@ -339,6 +343,24 @@ impl Mailbox {
     pub fn with_plane(mut self, plane: std::sync::Arc<dyn crate::plane_port::PanePlane>) -> Self {
         self.plane = Some(plane);
         self
+    }
+
+    /// Override the closed-bead port. Production builders inject
+    /// [`crate::closed_beads::CwdBeadsLedger`]; a mailbox without one never
+    /// drops a lease by tracker state.
+    pub fn with_closed_beads(
+        mut self,
+        port: std::sync::Arc<dyn crate::closed_beads::ClosedBeads>,
+    ) -> Self {
+        self.closed_beads = Some(port);
+        self
+    }
+
+    pub(crate) fn closed_bead_ids(&self) -> std::collections::BTreeSet<String> {
+        self.closed_beads
+            .as_ref()
+            .map(|port| port.closed_bead_ids())
+            .unwrap_or_default()
     }
 
     /// bd-py9o: decrypt a gift wrap through the per-(recipient, event) memo.

@@ -679,16 +679,12 @@ impl Mailbox {
         let mut result = AcquireResult::default();
         let now_us = self.now_us();
         let created = crate::index::writer::timestamp_from_us(now_us);
+        let closed_beads = self.closed_bead_ids();
 
         for path in paths {
             let (mut model, meta) = self
                 .try_kernel_model_for_settled(project_slug, now_us)
                 .await?;
-            let closed_beads = if closed_bead_reconcile_enabled() {
-                closed_bead_ids_from_cwd_ancestors()
-            } else {
-                std::collections::BTreeSet::new()
-            };
             if !closed_beads.is_empty() {
                 model.leases.retain(|id, _| {
                     if let Some((_, _, reason)) = meta.get(id) {
@@ -720,6 +716,7 @@ impl Mailbox {
                     epoch: 0,
                     now_us,
                 },
+                &closed_beads,
             );
             let (hard, hard_ids, soft, soft_ids) = Self::split_blockers(&blockers);
             if !hard.is_empty() {
@@ -1137,6 +1134,7 @@ impl Mailbox {
             checked_paths: paths.len(),
             ..Default::default()
         };
+        let closed_beads = self.closed_bead_ids();
         for path in paths {
             let now_us = self.now_us();
             let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
@@ -1156,11 +1154,6 @@ impl Mailbox {
                     presented,
                 )?;
             }
-            let closed_beads = if closed_bead_reconcile_enabled() {
-                closed_bead_ids_from_cwd_ancestors()
-            } else {
-                std::collections::BTreeSet::new()
-            };
             if !closed_beads.is_empty() {
                 model.leases.retain(|id, _| {
                     if let Some((_, _, reason)) = meta.get(id) {
@@ -1181,16 +1174,12 @@ impl Mailbox {
                     epoch: 0,
                     now_us,
                 },
+                &closed_beads,
             );
             let (hard, hard_ids, soft, soft_ids) = Self::split_blockers(&blockers);
 
             let mut soft = soft;
             let mut soft_ids = soft_ids;
-            let closed_beads = if closed_bead_reconcile_enabled() {
-                closed_bead_ids_from_cwd_ancestors()
-            } else {
-                std::collections::BTreeSet::new()
-            };
             for id in reservations_core::advisory_viewers(
                 &model,
                 &agent_keys.public_key().to_hex(),
@@ -2808,13 +2797,9 @@ impl Mailbox {
         model: &KernelModel,
         meta: &LeaseMeta,
         probe: &AcquireProbe,
+        closed_beads: &std::collections::BTreeSet<String>,
     ) -> Vec<(String, String, ReservationStatus)> {
         use super::reservations_core::{KernelEffect, KernelMsg};
-        let closed_beads = if closed_bead_reconcile_enabled() {
-            closed_bead_ids_from_cwd_ancestors()
-        } else {
-            std::collections::BTreeSet::new()
-        };
         let mut scratch = model.clone();
         let mut out = Vec::new();
         for _ in 0..=scratch.leases.len() {
@@ -2839,7 +2824,7 @@ impl Mailbox {
                 }) => {
                     if let Some((name, status, reason)) = meta.get(&blocking_id) {
                         if !closed_beads.is_empty()
-                            && lease_reasoned_by_closed_bead(reason, &closed_beads)
+                            && lease_reasoned_by_closed_bead(reason, closed_beads)
                         {
                             scratch.leases.remove(&blocking_id);
                             continue;
@@ -3704,55 +3689,6 @@ fn bead_id_from_reason(reason: &str) -> &str {
         Some(i) if i > 0 => &reason[..i],
         _ => reason,
     }
-}
-
-/// Collect closed bead IDs from `.beads/issues.jsonl`, searching current dir
-/// and project ancestors. Best-effort: unreadable/missing files are ignored.
-fn closed_bead_ids_from_cwd_ancestors() -> std::collections::BTreeSet<String> {
-    let mut closed = std::collections::BTreeSet::new();
-    let Ok(mut dir) = std::env::current_dir() else {
-        return closed;
-    };
-    loop {
-        let path = dir.join(".beads").join("issues.jsonl");
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            for line in text.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-                    continue;
-                };
-                let status = v.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                if (status == "closed" || status == "tombstone")
-                    && let Some(id) = v.get("id").and_then(|s| s.as_str())
-                    && id.starts_with("bd-")
-                {
-                    closed.insert(id.to_string());
-                }
-            }
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    closed
-}
-
-#[cfg(test)]
-thread_local! {
-    static CLOSED_BEAD_RECONCILE_IN_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-fn closed_bead_reconcile_enabled() -> bool {
-    CLOSED_BEAD_RECONCILE_IN_TESTS.with(|v| v.get())
-}
-
-#[cfg(not(test))]
-fn closed_bead_reconcile_enabled() -> bool {
-    true
 }
 
 /// A located `request-release` rumor (author + metadata).
@@ -8502,18 +8438,20 @@ mod tests {
         assert!(!lease_reasoned_by_closed_bead("", &closed));
     }
 
+    struct FakeClosedBeads(std::collections::BTreeSet<String>);
+
+    impl crate::closed_beads::ClosedBeads for FakeClosedBeads {
+        fn closed_bead_ids(&self) -> std::collections::BTreeSet<String> {
+            self.0.clone()
+        }
+    }
+
     #[tokio::test]
     async fn closed_bead_lease_does_not_block_acquire() {
-        super::CLOSED_BEAD_RECONCILE_IN_TESTS.with(|v| v.set(true));
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                super::CLOSED_BEAD_RECONCILE_IN_TESTS.with(|v| v.set(false));
-            }
-        }
-        let _reset = Reset;
-
         let (mailbox, db_path, data_dir) = test_mailbox("closed-bead-reconcile").await;
+        let mailbox = mailbox.with_closed_beads(Arc::new(FakeClosedBeads(
+            std::collections::BTreeSet::from(["bd-05yr".to_string()]),
+        )));
         register(&mailbox, "demo", "BlueLake").await;
         register(&mailbox, "demo", "RoseDune").await;
 

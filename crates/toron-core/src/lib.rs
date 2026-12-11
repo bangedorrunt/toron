@@ -5,6 +5,7 @@ pub mod archive;
 pub mod authority;
 pub mod bus;
 pub mod busy_owner;
+pub mod closed_beads;
 pub mod config;
 pub mod contracts;
 pub mod delivery;

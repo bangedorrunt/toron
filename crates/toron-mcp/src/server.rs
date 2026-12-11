@@ -868,7 +868,11 @@ async fn build_mailbox(
     let bus = toron_core::bus::InProcessBus::open(pool.clone(), InProcessBusConfig::default())
         .await
         .context("bus event store ddl/backfill")?;
-    let mut mailbox = Mailbox::new(Arc::new(bus), data_dir, operator).with_index_pool(pool);
+    let mut mailbox = Mailbox::new(Arc::new(bus), data_dir, operator)
+        .with_index_pool(pool)
+        .with_closed_beads(std::sync::Arc::new(
+            toron_core::closed_beads::CwdBeadsLedger,
+        ));
     if let Ok(live) = toron_plane::LivePanePlane::connect_default() {
         mailbox = mailbox.with_plane(std::sync::Arc::new(live));
     }
