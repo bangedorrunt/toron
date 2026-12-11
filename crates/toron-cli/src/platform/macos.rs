@@ -227,6 +227,15 @@ pub fn plist_xml(label: &str, binary: &Path, addr: &str, env: &PlistEnv<'_>) -> 
             dir.display()
         )
     });
+    let path_env = match rex_bin_dir {
+        Some(dir) => format!(
+            "\t\t<key>PATH</key>\n\t\t<string>{}:/usr/bin:/bin:/usr/sbin:/sbin</string>\n",
+            dir.display()
+        ),
+        None => {
+            "\t\t<key>PATH</key>\n\t\t<string>/usr/bin:/bin:/usr/sbin:/sbin</string>\n".to_string()
+        }
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -283,7 +292,7 @@ pub fn plist_xml(label: &str, binary: &Path, addr: &str, env: &PlistEnv<'_>) -> 
 		<string>{}</string>
 		<key>RUST_LOG</key>
 		<string>warn</string>
-{rex_env}	</dict>
+{rex_env}{path_env}	</dict>
 </dict>
 </plist>
 "#,
@@ -380,6 +389,13 @@ mod tests {
         assert!(
             xml.contains("<key>REX_BIN_DIR</key>\n\t\t<string>/opt/rex/bin</string>"),
             "bd-launchd-rex-path-vf0n2: the unit must carry the rex CLI directory"
+        );
+        assert!(
+            xml.contains(
+                "<key>PATH</key>\n\t\t<string>/opt/rex/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>"
+            ),
+            "bd-launchd-rex-path-vf0n2: the unit must also put rex on PATH, \
+             because the daemon's rex lookup falls back to a PATH probe"
         );
         assert!(xml.contains("<string>--mcp-http</string>"), "http flag");
         assert!(xml.contains("<string>127.0.0.1:18080</string>"), "addr");
