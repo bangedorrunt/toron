@@ -511,9 +511,23 @@ impl BusEventStore {
     /// Returns `true` if the event was newly stored, `false` if it already
     /// existed (duplicate — do not fan out).
     pub async fn insert(&self, event: &Event) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let stored = Self::write_event(&mut tx, event).await?;
+        tx.commit().await?;
+        if stored {
+            self.hot_put(event);
+            self.bump_mutations().await;
+        }
+        Ok(stored)
+    }
+
+    /// The row/tag writes of one event inside the caller's transaction.
+    async fn write_event(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        event: &Event,
+    ) -> anyhow::Result<bool> {
         let expires = event.tags.expiration().map(|t| t.as_secs() as i64);
         let d_tag = crate::bus::AddressableKey::from_event(event).map(|k| k.d);
-        let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             "INSERT INTO bus_events (event_id, raw_json, created_at, kind, author, d_tag, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -526,26 +540,19 @@ impl BusEventStore {
         .bind(event.pubkey.to_hex())
         .bind(d_tag)
         .bind(expires)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if result.rows_affected() == 1 {
             sqlx::query("DELETE FROM bus_arrivals WHERE event_id = ?1")
                 .bind(event.id.to_hex())
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             sqlx::query("INSERT INTO bus_arrivals (event_id) VALUES (?1)")
                 .bind(event.id.to_hex())
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         }
-
-        Self::index_tag_values(&mut tx, &event.id.to_hex(), event).await?;
-        tx.commit().await?;
-
-        if result.rows_affected() == 1 {
-            self.hot_put(event);
-            self.bump_mutations().await;
-        }
+        Self::index_tag_values(tx, &event.id.to_hex(), event).await?;
         Ok(result.rows_affected() == 1)
     }
 
@@ -555,43 +562,58 @@ impl BusEventStore {
     /// ADR-0003 G13). A different author's event with the same `d` is kept —
     /// NIP-33 never supersedes across authors.
     ///
+    /// The supersede and the insert share one transaction: a reader must see
+    /// the old event or the new one, never a gap. Without that, a lease's
+    /// event disappears mid-replace and a concurrent acquire sees no blocker
+    /// (bd-double-exclusive-grant-lee4p).
+    ///
     /// Returns `true` when the event was stored (new or superseding).
     pub async fn insert_addressable(&self, event: &Event) -> anyhow::Result<bool> {
         use crate::bus::AddressableKey;
-        if let Some(key) = AddressableKey::from_event(event) {
-            let incumbents: Vec<(String, String)> = sqlx::query_as(
-                "SELECT event_id, raw_json FROM bus_events WHERE kind = ?1 AND author = ?2 AND d_tag = ?3",
-            )
+        let Some(key) = AddressableKey::from_event(event) else {
+            return self.insert(event).await;
+        };
+        // BEGIN IMMEDIATE takes the write lock up front; a read-first
+        // transaction fails its lock upgrade with SQLITE_BUSY instead of
+        // waiting out the busy budget under concurrent writers.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let incumbents: Vec<(String, String)> = sqlx::query_as(
+            "SELECT event_id, raw_json FROM bus_events WHERE kind = ?1 AND author = ?2 AND d_tag = ?3",
+        )
+        .bind(key.kind as i64)
+        .bind(&key.pubkey)
+        .bind(&key.d)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap_or_default();
+        for (_id, raw) in &incumbents {
+            if let Ok(existing) = Event::from_json(raw)
+                && event.created_at.as_secs() < existing.created_at.as_secs()
+            {
+                return Ok(false);
+            }
+        }
+        sqlx::query("DELETE FROM bus_events WHERE kind = ?1 AND author = ?2 AND d_tag = ?3")
             .bind(key.kind as i64)
             .bind(&key.pubkey)
             .bind(&key.d)
-            .fetch_all(&self.pool)
-            .await
-            .unwrap_or_default();
-            for (_id, raw) in &incumbents {
-                if let Ok(existing) = Event::from_json(raw)
-                    && event.created_at.as_secs() < existing.created_at.as_secs()
-                {
-                    return Ok(false);
-                }
-            }
-            if !incumbents.is_empty() {
-                let mut hot = self.hot.lock();
-                for (id, _) in &incumbents {
-                    hot.remove(id);
-                }
-            }
-            sqlx::query("DELETE FROM bus_events WHERE kind = ?1 AND author = ?2 AND d_tag = ?3")
-                .bind(key.kind as i64)
-                .bind(&key.pubkey)
-                .bind(&key.d)
-                .execute(&self.pool)
-                .await?;
-            if !incumbents.is_empty() {
-                self.bump_mutations().await;
+            .execute(&mut *tx)
+            .await?;
+        let stored = Self::write_event(&mut tx, event).await?;
+        tx.commit().await?;
+        if !incumbents.is_empty() {
+            let mut hot = self.hot.lock();
+            for (id, _) in &incumbents {
+                hot.remove(id);
             }
         }
-        self.insert(event).await
+        if stored {
+            self.hot_put(event);
+        }
+        if stored || !incumbents.is_empty() {
+            self.bump_mutations().await;
+        }
+        Ok(stored)
     }
 
     /// Replay stored events ordered by `(created_at, event_id)` ascending

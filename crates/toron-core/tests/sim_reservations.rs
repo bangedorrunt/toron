@@ -497,6 +497,349 @@ fn two_exclusive_acquires_in_one_batch_do_not_both_grant() {
     }
 }
 
+/// bd-double-exclusive-grant-lee4p: the proof's 373bca89 seed. Kept whole so
+/// the failing interleaving replays; a shorter cut is derived from it.
+#[test]
+fn proof_seed_double_exclusive_grant_replays() {
+    let schedule = [
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1, 2],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![3, 2],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Advance { secs: 193 },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Sweep,
+        Op::Sweep,
+        Op::Renew {
+            agent: 2,
+            extend: 70,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![0],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Release {
+            agent: 1,
+            paths: vec![0, 0],
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1, 1],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Sweep,
+        Op::Acquire {
+            agent: 3,
+            paths: vec![2],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Renew {
+            agent: 0,
+            extend: 147,
+        },
+        Op::Renew {
+            agent: 3,
+            extend: 47,
+        },
+        Op::Renew {
+            agent: 0,
+            extend: 103,
+        },
+        Op::Release {
+            agent: 1,
+            paths: vec![3],
+        },
+        Op::Renew {
+            agent: 3,
+            extend: 101,
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![2, 0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![1, 0],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![0],
+            exclusive: false,
+            ttl: 30,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![3, 0],
+        },
+        Op::Advance { secs: 10 },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Renew {
+            agent: 1,
+            extend: 160,
+        },
+        Op::Advance { secs: 61 },
+        Op::Release {
+            agent: 3,
+            paths: vec![0],
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![2, 0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Advance { secs: 55 },
+        Op::Release {
+            agent: 2,
+            paths: vec![1, 0],
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![1, 0],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Advance { secs: 53 },
+        Op::Release {
+            agent: 0,
+            paths: vec![3],
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 3,
+            paths: vec![0, 1],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![2],
+        },
+    ];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    for _ in 0..20 {
+        runtime.block_on(run_case(&schedule));
+    }
+}
+
+/// bd-double-exclusive-grant-lee4p, captain red proof (flywheel 373bca89, toron
+/// 0e9170f4): the exact minimal input. AmberFinch's batch-4 exclusive src/b.rs
+/// is granted while DawnGrove holds src/** exclusive and live.
+#[test]
+fn proof_seed_i1_batch_4_does_not_double_grant() {
+    let schedule = [
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1, 2],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![3, 2],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Advance { secs: 193 },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Sweep,
+        Op::Sweep,
+        Op::Renew {
+            agent: 2,
+            extend: 70,
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![0],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Release {
+            agent: 1,
+            paths: vec![0, 0],
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1, 1],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Sweep,
+        Op::Acquire {
+            agent: 3,
+            paths: vec![2],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Renew {
+            agent: 0,
+            extend: 147,
+        },
+        Op::Renew {
+            agent: 3,
+            extend: 47,
+        },
+        Op::Renew {
+            agent: 0,
+            extend: 103,
+        },
+        Op::Release {
+            agent: 1,
+            paths: vec![3],
+        },
+        Op::Renew {
+            agent: 3,
+            extend: 101,
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![2, 0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![1, 0],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![0],
+            exclusive: false,
+            ttl: 30,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![3, 0],
+        },
+        Op::Advance { secs: 10 },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1],
+            exclusive: true,
+            ttl: 30,
+        },
+        Op::Renew {
+            agent: 1,
+            extend: 160,
+        },
+        Op::Advance { secs: 61 },
+        Op::Release {
+            agent: 3,
+            paths: vec![0],
+        },
+        Op::Acquire {
+            agent: 0,
+            paths: vec![2, 0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Advance { secs: 55 },
+        Op::Release {
+            agent: 2,
+            paths: vec![1, 0],
+        },
+        Op::Acquire {
+            agent: 2,
+            paths: vec![1, 0],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Advance { secs: 53 },
+        Op::Release {
+            agent: 0,
+            paths: vec![3],
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![1],
+            exclusive: false,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 1,
+            paths: vec![0],
+            exclusive: true,
+            ttl: 180,
+        },
+        Op::Acquire {
+            agent: 3,
+            paths: vec![0, 1],
+            exclusive: true,
+            ttl: 1,
+        },
+        Op::Release {
+            agent: 0,
+            paths: vec![2],
+        },
+    ];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    for _ in 0..5 {
+        runtime.block_on(run_case(&schedule));
+    }
+}
+
 #[test]
 fn a_stale_release_projection_keeps_the_kernel_lease() {
     let schedule = [

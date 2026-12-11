@@ -1068,6 +1068,14 @@ impl Mailbox {
         extend_secs: u64,
     ) -> anyhow::Result<RenewResult> {
         let project_slug = &self.canonical_project(project_slug).await;
+        // Same serialization as acquire: a renew of a stale snapshot would
+        // republish the coordinate with the old exclusivity and downgrade a
+        // fresh exclusive acquire, which then no longer blocks the next
+        // agent (bd-double-exclusive-grant-lee4p).
+        let _lock = self
+            .lock_project_acquire(project_slug)
+            .await
+            .map_err(|e| anyhow::anyhow!("reservation renew lock failed: {e}"))?;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let now_secs = self.now_timestamp().as_secs() as i64;
         // bd-kyute: renew must not undo the acquire cap. Clamp both the
@@ -1191,6 +1199,13 @@ impl Mailbox {
         paths: &[String],
     ) -> anyhow::Result<ReleaseResult> {
         let project_slug = &self.canonical_project(project_slug).await;
+        // The released marker shares the lease's NIP-33 coordinate; serialized
+        // with acquire/renew so a release cannot shadow a fresher acquire
+        // (bd-double-exclusive-grant-lee4p).
+        let _lock = self
+            .lock_project_acquire(project_slug)
+            .await
+            .map_err(|e| anyhow::anyhow!("reservation release lock failed: {e}"))?;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mine: Vec<Reservation> = self
             .active_reservations(project_slug)
