@@ -192,6 +192,22 @@ impl IdempotentSendStore {
         Ok(())
     }
 
+    /// Persist per-recipient publish progress for an unpublished claim, so a
+    /// retry after a partial failure publishes only the recipients that have
+    /// not landed on the bus.
+    pub async fn set_recipients_json(
+        &self,
+        key: &str,
+        deliveries_json: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query("UPDATE idempotent_sends SET recipients_json = ?2 WHERE send_key = ?1")
+            .bind(key)
+            .bind(deliveries_json)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Delete claims older than the TTL. Best-effort bounded retention —
     /// callers invoke after a successful new claim; never blocks the send.
     pub async fn prune_expired(&self, now_ms: i64) -> anyhow::Result<u64> {

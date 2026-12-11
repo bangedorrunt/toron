@@ -160,9 +160,71 @@ impl std::fmt::Display for SendFailed {
 
 impl std::error::Error for SendFailed {}
 
-#[cfg(test)]
-pub(crate) static FAIL_LOCAL_APPEND_FOR: std::sync::Mutex<Option<String>> =
-    std::sync::Mutex::new(None);
+/// One intended local delivery in the send claim. Field names, not positional
+/// JSON: `published` records the bus side so a retry after a partial failure
+/// skips the recipients that already left.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct IntendedDelivery {
+    pub recipient: String,
+    pub event_id: String,
+    pub created_ts_us: i64,
+    #[serde(default)]
+    pub published: bool,
+}
+
+/// The claim's intended deliveries, in pending order.
+fn intended_from_pending(
+    pending: &[(ResolvedRecipient, UnsignedEvent, String)],
+) -> Vec<IntendedDelivery> {
+    pending
+        .iter()
+        .map(|(r, rumor, id_hex)| IntendedDelivery {
+            recipient: r.name.clone(),
+            event_id: id_hex.clone(),
+            created_ts_us: rumor_ts_us(rumor),
+            published: false,
+        })
+        .collect()
+}
+
+/// Decode a claim's intended deliveries. Legacy rows predate the struct: an
+/// array is `[recipient, event_id, created_ts_us?]`; a missing µs falls back
+/// to the claim's second-floored stamp. A row neither shape can read is an
+/// error, never a silent fresh timestamp.
+fn decode_intended(
+    deliveries_json: &str,
+    key: &str,
+    legacy_ts_secs: i64,
+) -> anyhow::Result<Vec<IntendedDelivery>> {
+    if let Ok(rows) = serde_json::from_str::<Vec<IntendedDelivery>>(deliveries_json) {
+        return Ok(rows);
+    }
+    let legacy: Vec<Vec<serde_json::Value>> = serde_json::from_str(deliveries_json)
+        .map_err(|e| anyhow::anyhow!("send claim {key}: unreadable intended deliveries: {e}"))?;
+    let fallback_us = legacy_ts_secs.saturating_mul(1_000_000);
+    let mut out = Vec::new();
+    for cells in legacy {
+        let recipient = cells
+            .first()
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("send claim {key}: unreadable intended deliveries"))?;
+        let event_id = cells
+            .get(1)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("send claim {key}: unreadable intended deliveries"))?;
+        let created_ts_us = cells
+            .get(2)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(fallback_us);
+        out.push(IntendedDelivery {
+            recipient: recipient.to_string(),
+            event_id: event_id.to_string(),
+            created_ts_us,
+            published: false,
+        });
+    }
+    Ok(out)
+}
 
 /// A projected inbox message (rumor-time order, G7).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,15 +536,12 @@ impl Mailbox {
 
         let mut replay: Option<Vec<Delivery>> = None;
         use crate::mailbox::idempotent::{ClaimStore, IdempotentSendStore, SendClaim, send_key};
-        let mut claim: Option<(IdempotentSendStore, String, String)> = None;
+        let mut claim: Option<(IdempotentSendStore, String)> = None;
+        let mut intended_rows = intended_from_pending(&pending);
         if let Some(corr) = parsed_tags.corr.clone()
             && let ClaimStore::Configured(store) = self.claim_store()
         {
-            let intended: Vec<(String, String, i64)> = pending
-                .iter()
-                .map(|(r, rumor, id_hex)| (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor)))
-                .collect();
-            let intended_json = serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into());
+            let intended_json = serde_json::to_string(&intended_rows)?;
             let key = send_key(
                 &args.project_slug,
                 &args.sender_name,
@@ -490,7 +549,7 @@ impl Mailbox {
                 &args.subject,
                 &args.body_md,
             );
-            claim = Some((store.clone(), key.clone(), intended_json.clone()));
+            claim = Some((store.clone(), key.clone()));
             match store
                 .claim_or_duplicate(
                     &key,
@@ -509,16 +568,20 @@ impl Mailbox {
                     deliveries_json,
                     published,
                     rumor_created_at,
-                }) => match rumor_created_at {
-                    Some(ts) if !published => {
+                }) => {
+                    let stored = decode_intended(
+                        &deliveries_json,
+                        &key,
+                        rumor_created_at.unwrap_or(rumor_ts as i64),
+                    )?;
+                    if !published && let Some(ts) = rumor_created_at {
                         // Rebuild with the FIRST attempt's exact µs, or the
                         // retry mints a new rumor id (ts_ms moved) and appends
-                        // a second log row.
-                        let intended_us =
-                            serde_json::from_str::<Vec<serde_json::Value>>(&deliveries_json)
-                                .ok()
-                                .and_then(|rows| rows.first()?.as_array()?.get(2)?.as_i64())
-                                .unwrap_or_else(|| ts * 1_000_000);
+                        // a second log row. `published` rows are skipped below.
+                        let intended_us = stored
+                            .first()
+                            .map(|d| d.created_ts_us)
+                            .unwrap_or_else(|| ts.saturating_mul(1_000_000));
                         let (rebuilt, rebuilt_visible) = build_pending_rumors(
                             &sender_keys,
                             &args,
@@ -528,47 +591,27 @@ impl Mailbox {
                         );
                         pending = rebuilt;
                         visible_id = rebuilt_visible;
-                        claim = Some((store, key.clone(), {
-                            let intended: Vec<(String, String, i64)> = pending
-                                .iter()
-                                .map(|(r, rumor, id_hex)| {
-                                    (r.name.clone(), id_hex.clone(), rumor_ts_us(rumor))
-                                })
-                                .collect();
-                            serde_json::to_string(&intended).unwrap_or_else(|_| "[]".into())
-                        }));
-                    }
-                    _ => {
-                        // New rows store the exact µs stamp from the first
-                        // answer. Two-element rows predate that field and
-                        // fall back to the second-floored rumor time.
-                        let stored: Vec<serde_json::Value> =
-                            serde_json::from_str(&deliveries_json).unwrap_or_default();
-                        let legacy_stamp_us =
-                            rumor_created_at.unwrap_or(rumor_ts as i64) * 1_000_000;
-                        let deliveries = stored
+                        intended_rows = if stored.is_empty() {
+                            intended_from_pending(&pending)
+                        } else {
+                            stored
+                        };
+                        claim = Some((store, key.clone()));
+                    } else {
+                        let deliveries: Vec<Delivery> = stored
                             .into_iter()
-                            .filter_map(|row| {
-                                let cells = row.as_array()?;
-                                let recipient = cells.first()?.as_str()?.to_string();
-                                let event_id = cells.get(1)?.as_str()?.to_string();
-                                let created_ts_us = cells
-                                    .get(2)
-                                    .and_then(serde_json::Value::as_i64)
-                                    .unwrap_or(legacy_stamp_us);
-                                Some(Delivery {
-                                    project: args.project_slug.clone(),
-                                    payload: DeliveryPayload {
-                                        recipient,
-                                        event_id,
-                                        created_ts_us,
-                                    },
-                                })
+                            .map(|d| Delivery {
+                                project: args.project_slug.clone(),
+                                payload: DeliveryPayload {
+                                    recipient: d.recipient,
+                                    event_id: d.event_id,
+                                    created_ts_us: d.created_ts_us,
+                                },
                             })
-                            .collect::<Vec<_>>();
+                            .collect();
                         replay = Some(deliveries);
                     }
-                },
+                }
                 Ok(SendClaim::New) => {
                     let pool = store.pool().clone();
                     tokio::spawn(async move {
@@ -590,41 +633,45 @@ impl Mailbox {
             });
         }
 
-        let pending_len = pending.len();
         let mut deliveries: Vec<Delivery> = Vec::new();
-
         let outer_urgent = args.importance.as_deref() == Some("urgent");
         let sender_hex = sender_keys.public_key().to_hex();
-        let inbox_store = self.inbox_store().ok();
+        let (inbox_store, store_error) = match self.index_pool() {
+            None => (None, None),
+            Some(_) => match self.inbox_store() {
+                Ok(store) => (Some(store), None),
+                Err(e) => (None, Some(format!("{e:#}"))),
+            },
+        };
         let mut append_failures: Vec<SendFailure> = Vec::new();
         for (r, rumor, rumor_id) in pending {
             let created_ts_us = rumor_ts_us(&rumor);
-            if let Some(store) = inbox_store.as_ref()
-                && self.agent_key_path(&args.project_slug, &r.name).is_file()
+            if intended_rows
+                .iter()
+                .any(|d| d.recipient == r.name && d.published)
             {
-                #[cfg(test)]
-                if FAIL_LOCAL_APPEND_FOR
-                    .lock()
-                    .map(|g| g.as_deref() == Some(r.name.as_str()))
-                    .unwrap_or(false)
-                {
+                continue;
+            }
+            if self.agent_key_path(&args.project_slug, &r.name).is_file() {
+                if let Some(err) = &store_error {
                     append_failures.push(SendFailure {
                         recipient: r.name.clone(),
-                        message: "injected local append failure".into(),
+                        message: err.clone(),
                     });
                     continue;
                 }
-                if let Err(e) = self
-                    .append_delivered_mail(
-                        store,
-                        &args.project_slug,
-                        &sender_hex,
-                        &r.npub.to_hex(),
-                        &args.subject,
-                        &args.body_md,
-                        &rumor_id,
-                    )
-                    .await
+                if let Some(store) = inbox_store.as_ref()
+                    && let Err(e) = self
+                        .append_delivered_mail(
+                            store,
+                            &args.project_slug,
+                            &sender_hex,
+                            &r.npub.to_hex(),
+                            &args.subject,
+                            &args.body_md,
+                            &rumor_id,
+                        )
+                        .await
                 {
                     append_failures.push(SendFailure {
                         recipient: r.name.clone(),
@@ -639,23 +686,36 @@ impl Mailbox {
                         anyhow::anyhow!("gift wrap failed for recipient {}: {e}", r.name)
                     })?;
             match self.publish_dm(&wrap).await {
-                Ok(true) => {
-                    deliveries.push(Delivery {
-                        project: args.project_slug.clone(),
-                        payload: DeliveryPayload {
-                            recipient: r.name.clone(),
-                            event_id: rumor_id,
-                            created_ts_us,
-                        },
-                    });
-                }
-                Ok(false) => {
-                    eprintln!(
-                        "{}",
-                        crate::mailbox::receipts::resend_guidance(
-                            parsed_tags.corr.as_ref().map(Corr::as_str)
-                        )
-                    );
+                Ok(delivered) => {
+                    if let Some(row) = intended_rows.iter_mut().find(|d| d.recipient == r.name) {
+                        row.published = true;
+                    }
+                    if let Some((store, key)) = claim.as_ref()
+                        && let Ok(json) = serde_json::to_string(&intended_rows)
+                        && let Err(e) = store.set_recipients_json(key, &json).await
+                    {
+                        eprintln!(
+                            "toron: send claim publish state not saved for {}: {e}",
+                            r.name
+                        );
+                    }
+                    if delivered {
+                        deliveries.push(Delivery {
+                            project: args.project_slug.clone(),
+                            payload: DeliveryPayload {
+                                recipient: r.name.clone(),
+                                event_id: rumor_id,
+                                created_ts_us,
+                            },
+                        });
+                    } else {
+                        eprintln!(
+                            "{}",
+                            crate::mailbox::receipts::resend_guidance(
+                                parsed_tags.corr.as_ref().map(Corr::as_str)
+                            )
+                        );
+                    }
                 }
                 Err(e) => {
                     eprintln!("toron: DM publish failed for {}: {e}", r.name);
@@ -669,25 +729,27 @@ impl Mailbox {
             }
         }
 
-        if !append_failures.is_empty() {
-            return Err(anyhow::Error::new(SendFailed {
-                failures: append_failures,
-            }));
-        }
-
-        if !append_failures.is_empty() {
-            return Err(anyhow::Error::new(SendFailed {
-                failures: append_failures,
-            }));
-        }
-
-        if deliveries.len() == pending_len
-            && let Some((store, key, intended_json)) = claim.as_ref()
-            && let Err(e) = store.mark_published(key, &visible_id, intended_json).await
+        if intended_rows.iter().all(|d| d.published)
+            && let Some((store, key)) = claim.as_ref()
         {
-            eprintln!(
-                "toron: send claim not marked published (a retry re-publishes the same event): {e}"
-            );
+            match serde_json::to_string(&intended_rows) {
+                Ok(json) => {
+                    if let Err(e) = store.mark_published(key, &visible_id, &json).await {
+                        eprintln!(
+                            "toron: send claim not marked published (a retry re-publishes the same event): {e}"
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("toron: send claim not marked published (serialize intended): {e}");
+                }
+            }
+        }
+
+        if !append_failures.is_empty() {
+            return Err(anyhow::Error::new(SendFailed {
+                failures: append_failures,
+            }));
         }
 
         if receipt_bookkeeping_failed
@@ -6890,16 +6952,25 @@ mod tests {
         let (_sender, _) = register(&mailbox, "demo", "GreenCastle").await;
         let (_failed, failed_npub) = register(&mailbox, "demo", "AmberCove").await;
         let (_kept, kept_npub) = register(&mailbox, "demo", "BlueLake").await;
-        *FAIL_LOCAL_APPEND_FOR.lock().unwrap() = Some("AmberCove".into());
-        let out = mailbox
-            .send_message(&send_args(
-                "demo",
-                "GreenCastle",
-                &["AmberCove", "BlueLake"],
-            ))
-            .await;
-        *FAIL_LOCAL_APPEND_FOR.lock().unwrap() = None;
-        let err = out.expect_err("the send names the failed local recipient");
+        let mut args = send_args("demo", "GreenCastle", &["AmberCove", "BlueLake"]);
+        args.extra_tags = vec![crate::nostr::Tag::parse(["corr", "c-partial"]).expect("corr")];
+        // A real store failure for ONE recipient, not a test-only branch.
+        sqlx::query(&format!(
+            "CREATE TRIGGER fail_local_a BEFORE INSERT ON inbox_log \
+             WHEN NEW.recipient = '{}' BEGIN SELECT RAISE(ABORT, 'injected local append failure'); END;",
+            failed_npub.to_hex()
+        ))
+        .execute(&pool)
+        .await
+        .expect("trigger");
+        let err = mailbox
+            .send_message(&args)
+            .await
+            .expect_err("the send names the failed local recipient");
+        sqlx::query("DROP TRIGGER fail_local_a")
+            .execute(&pool)
+            .await
+            .expect("drop trigger");
         let text = format!("{err:#}");
         assert!(text.contains("AmberCove"), "{text}");
         assert_eq!(log_rows(&pool, &failed_npub.to_hex()).await, 0);
@@ -6908,6 +6979,16 @@ mod tests {
             bus.stored.load(std::sync::atomic::Ordering::SeqCst),
             1,
             "the other recipient still published"
+        );
+
+        // Retry: the published recipient is not republished; the failed one lands.
+        mailbox.send_message(&args).await.expect("retry");
+        assert_eq!(log_rows(&pool, &failed_npub.to_hex()).await, 1);
+        assert_eq!(log_rows(&pool, &kept_npub.to_hex()).await, 1);
+        assert_eq!(
+            bus.stored.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "the kept recipient's first publish plus the retry's only"
         );
         let _ = std::fs::remove_file(db);
         let _ = std::fs::remove_dir_all(dir);
