@@ -391,11 +391,16 @@ impl MultiplexerBackend for SuperlogicalBackend {
         let rex = Self::rex()?;
         let sessions = parse_sessions(&rex.json(&ls_args()).map_err(RexFail::into_backend)?)
             .map_err(RexFail::into_backend)?;
-        Ok(sessions
-            .into_iter()
-            .enumerate()
-            .map(|(index, session)| workspace_from(session, index))
-            .collect())
+        let mut out = Vec::with_capacity(sessions.len());
+        for (index, session) in sessions.into_iter().enumerate() {
+            let mut workspace = workspace_from(session, index);
+            // `rex ls` carries no pane count; its session's blocks are the truth.
+            if let Ok(blocks) = Self::blocks(&rex, &workspace.workspace_id) {
+                workspace.pane_count = u64::try_from(blocks.len()).unwrap_or(u64::MAX);
+            }
+            out.push(workspace);
+        }
+        Ok(out)
     }
 
     fn workspace_create(
