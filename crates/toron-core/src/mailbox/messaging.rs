@@ -2821,6 +2821,23 @@ mod tests {
         (keys, npub)
     }
 
+    /// A sender in its own data dir. The reader's key is not on this machine,
+    /// so `send_message` skips its local append and ingest still does the work.
+    fn remote_sender(reader: &Mailbox, tag: &str) -> (Mailbox, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "toron-msg-pool-sender-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let sender = Mailbox::new(
+            reader.bus().clone(),
+            dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_agent_passphrase(PASSPHRASE)
+        .with_index_pool(reader.index_pool().expect("index pool").clone());
+        (sender, dir)
+    }
+
     /// Drain gift-wrap events addressed to `npub` from the bus.
     async fn wraps_to(mailbox: &Mailbox, npub: &PublicKey, limit: usize) -> Vec<Event> {
         let filter = ToronFilter::new()
@@ -4488,19 +4505,20 @@ mod tests {
     /// cannot recur. The NIP-17 mail inbox remains the read/ack door.
     #[tokio::test]
     async fn next_ingest_two_mails_are_notify_and_drain_once() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("next-ingest").await;
+        let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("next-ingest").await;
         mailbox.ensure_project("demo").await.expect("ensure");
-        mailbox
+        let (sender, sender_dir) = remote_sender(&mailbox, "next-ingest");
+        sender
             .register_agent("demo", &profile("GreenCastle"))
             .await
             .expect("sender");
         let (_recv, npub) = register(&mailbox, "demo", "BlueLake").await;
         let reader = npub.to_hex();
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
             .await
             .expect("send one");
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
             .await
             .expect("send two");
@@ -4515,6 +4533,11 @@ mod tests {
             .await
             .expect("ingest");
         assert_eq!(added, 2, "one row per delivered message");
+        assert_eq!(
+            log_rows(&pool, &reader).await,
+            2,
+            "the reader's log holds one row per mail after ingest"
+        );
         let batch = store.next(&reader, None, false).await.expect("next");
         assert_eq!(batch.items.len(), 2, "both messages visible");
         assert!(
@@ -4534,6 +4557,7 @@ mod tests {
             .await
             .expect("re-ingest");
         assert_eq!(added_again, 0, "re-ingest adds nothing");
+        let _ = std::fs::remove_dir_all(sender_dir);
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
@@ -4548,21 +4572,22 @@ mod tests {
         // bd-gj5vn: a second seat under the same pin advances the producer
         // epoch. The live reader must adopt the new fence and still see the
         // pending mail — never degrade to a manual log read.
-        let (mailbox, _pool, _db, _dir) = test_mailbox_with_pool("stale-epoch-recover").await;
+        let (mailbox, pool, db, dir) = test_mailbox_with_pool("stale-epoch-recover").await;
         mailbox.ensure_project("demo").await.expect("ensure");
-        mailbox
+        let (sender, sender_dir) = remote_sender(&mailbox, "stale-epoch-recover");
+        sender
             .register_agent("demo", &profile("GreenCastle"))
             .await
             .expect("sender");
         let (_recv, npub) = register(&mailbox, "demo", "BlueLake").await;
         let reader = npub.to_hex();
         let store = mailbox.inbox_store().expect("store");
-        let sender_hex = mailbox
+        let sender_hex = sender
             .comms_npub("demo", "GreenCastle")
             .await
             .expect("sender npub");
 
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
             .await
             .expect("first mail");
@@ -4580,7 +4605,7 @@ mod tests {
             .await
             .expect("second seat claims epoch");
 
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
             .await
             .expect("second mail");
@@ -4595,6 +4620,14 @@ mod tests {
             2,
             "both mails are visible to the live pin"
         );
+        assert_eq!(
+            log_rows(&pool, &reader).await,
+            2,
+            "the reader's log holds one row per mail after ingest"
+        );
+        let _ = std::fs::remove_dir_all(sender_dir);
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// bd-bn0ko: after a second seat advances a sender's epoch, resyncing two
@@ -4606,22 +4639,23 @@ mod tests {
     /// SlateHarbor stuck state.
     #[tokio::test]
     async fn mail_ingest_stale_epoch_resync_lands_the_pending_rumor() {
-        let (mailbox, pool, _db, _dir) = test_mailbox_with_pool("nmilo-ingest-resync").await;
+        let (mailbox, pool, db, dir) = test_mailbox_with_pool("nmilo-ingest-resync").await;
         mailbox.ensure_project("demo").await.expect("ensure");
-        mailbox
+        let (sender, sender_dir) = remote_sender(&mailbox, "nmilo-ingest-resync");
+        sender
             .register_agent("demo", &profile("GreenCastle"))
             .await
             .expect("sender");
         register(&mailbox, "demo", "BlueLake").await;
         register(&mailbox, "demo", "RoseDune").await;
         let store = mailbox.inbox_store().expect("store");
-        let sender_hex = mailbox
+        let sender_hex = sender
             .comms_npub("demo", "GreenCastle")
             .await
             .expect("sender npub");
 
         // Both readers ingest once under their OWN distinct scope epochs.
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake", "RoseDune"]))
             .await
             .expect("first broadcast");
@@ -4674,7 +4708,7 @@ mod tests {
 
         // A new broadcast must be ingested by both readers, not stuck on a
         // cross-reader payload collision.
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake", "RoseDune"]))
             .await
             .expect("second broadcast");
@@ -4718,7 +4752,7 @@ mod tests {
             .await
             .expect("pin both scopes to the same epoch");
         }
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &["BlueLake", "RoseDune"]))
             .await
             .expect("third broadcast");
@@ -4736,13 +4770,27 @@ mod tests {
                 .expect("RoseDune recovers from the cross-reader payload collision"),
             1
         );
+        assert_eq!(
+            log_rows(&pool, &blue_reader).await,
+            3,
+            "BlueLake's log holds one row per ingested broadcast"
+        );
+        assert_eq!(
+            log_rows(&pool, &rose_reader).await,
+            3,
+            "RoseDune's log holds one row per ingested broadcast"
+        );
+        let _ = std::fs::remove_dir_all(sender_dir);
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn inbox_concurrent_ingest_one_sender_many_readers_no_bail() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox_with_pool("concurrent-ingest").await;
+        let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("concurrent-ingest").await;
         mailbox.ensure_project("demo").await.expect("ensure");
-        mailbox
+        let (sender, sender_dir) = remote_sender(&mailbox, "concurrent-ingest");
+        sender
             .register_agent("demo", &profile("GreenCastle"))
             .await
             .expect("sender");
@@ -4754,7 +4802,7 @@ mod tests {
             names.push(name);
         }
         let to: Vec<&str> = names.iter().map(String::as_str).collect();
-        mailbox
+        sender
             .send_message(&send_args("demo", "GreenCastle", &to))
             .await
             .expect("broadcast to all readers");
@@ -4780,7 +4828,13 @@ mod tests {
                 .to_hex();
             let batch = store.next(&npub, None, true).await.expect("peek");
             assert_eq!(batch.items.len(), 1, "{name} sees its mail");
+            assert_eq!(
+                log_rows(&pool, &npub).await,
+                1,
+                "{name}'s log holds one row per mail after ingest"
+            );
         }
+        let _ = std::fs::remove_dir_all(sender_dir);
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }

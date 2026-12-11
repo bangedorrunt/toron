@@ -607,6 +607,7 @@ async fn a_store_with_the_urgent_index_opens_on_the_pre_index_path() {
                 "inbox_log_urgent",
                 "inbox_stream_close",
                 "mail_ingest",
+                "inbox_stats",
                 "durable_engine_runs",
                 "durable_workflow_runs",
                 "agent_bindings",
@@ -669,6 +670,7 @@ async fn pending_urgent_is_correct_without_the_index() {
         vec![
             "inbox_stream_close",
             "mail_ingest",
+            "inbox_stats",
             "durable_engine_runs",
             "durable_workflow_runs",
             "agent_bindings",
@@ -726,6 +728,7 @@ async fn pending_urgent_is_correct_without_the_index() {
             "inbox_log_urgent",
             "inbox_stream_close",
             "mail_ingest",
+            "inbox_stats",
             "durable_engine_runs",
             "durable_workflow_runs",
             "agent_bindings",
