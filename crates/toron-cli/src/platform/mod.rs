@@ -29,6 +29,10 @@ pub(crate) struct InstallCtx<'a> {
     pub pass: &'a Path,
     pub out_log: &'a Path,
     pub err_log: &'a Path,
+    /// bd-launchd-rex-path-vf0n2: the rex CLI directory the unit must carry.
+    /// launchd starts a job with no PATH, so the daemon cannot see rex.
+    #[allow(dead_code)]
+    pub rex_bin_dir: Option<&'a Path>,
     #[allow(dead_code)]
     pub state: &'a Path,
 }

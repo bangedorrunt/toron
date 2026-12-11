@@ -157,6 +157,28 @@ fn set_mode_0600(_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// bd-launchd-rex-path-vf0n2: a launchd job starts with no PATH, so the
+/// daemon cannot find the rex CLI and `auto` falls back to hc. Resolve the
+/// directory once at install time: explicit REX_BIN_DIR, the installer's
+/// PATH, then the Rex app bundle. A host without rex installs without it.
+fn resolve_rex_bin_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("REX_BIN_DIR").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(rex) = std::env::split_paths(&path)
+            .map(|dir| dir.join("rex"))
+            .find(|candidate| candidate.is_file())
+    {
+        return rex.parent().map(Path::to_path_buf);
+    }
+    let home = toron_core::config::home_env("HOME")?;
+    let bundled = home.join(
+        "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
+    );
+    bundled.join("rex").is_file().then_some(bundled)
+}
+
 /// `install`: write the unit + passphrase file, then load it (launchd
 /// bootstrap / systemctl daemon-reload + enable + start). Idempotent.
 pub fn install(args: &super::cli::DaemonArgs) -> anyhow::Result<()> {
@@ -170,6 +192,7 @@ pub fn install(args: &super::cli::DaemonArgs) -> anyhow::Result<()> {
     let addr = args.addr.clone();
     let label = args.label.clone();
 
+    let rex_bin_dir = resolve_rex_bin_dir();
     let ctx = crate::platform::InstallCtx {
         label: &label,
         binary: &binary,
@@ -178,6 +201,7 @@ pub fn install(args: &super::cli::DaemonArgs) -> anyhow::Result<()> {
         pass: &pass,
         out_log: &out_log,
         err_log: &err_log,
+        rex_bin_dir: rex_bin_dir.as_deref(),
         state: &state,
     };
     crate::platform::install_supervised(&ctx)

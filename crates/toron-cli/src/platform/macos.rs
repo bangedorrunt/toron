@@ -45,10 +45,13 @@ pub(crate) fn install_supervised(ctx: &InstallCtx<'_>) -> anyhow::Result<()> {
         label,
         ctx.binary,
         ctx.addr,
-        ctx.key_path,
-        ctx.pass,
-        ctx.out_log,
-        ctx.err_log,
+        &PlistEnv {
+            key_path: ctx.key_path,
+            passphrase_file: ctx.pass,
+            out_log: ctx.out_log,
+            err_log: ctx.err_log,
+            rex_bin_dir: ctx.rex_bin_dir,
+        },
     );
     let dir = home_launch_agents()?;
     std::fs::create_dir_all(&dir)?;
@@ -199,16 +202,31 @@ pub fn current_uid() -> String {
         .unwrap_or_else(|| "501".to_string())
 }
 
+/// The environment a launchd job needs. Grouped so the renderer stays one
+/// readable call.
+pub struct PlistEnv<'a> {
+    pub key_path: &'a Path,
+    pub passphrase_file: &'a Path,
+    pub out_log: &'a Path,
+    pub err_log: &'a Path,
+    pub rex_bin_dir: Option<&'a Path>,
+}
+
 /// Render the launchd plist (pure — golden-tested).
-pub fn plist_xml(
-    label: &str,
-    binary: &Path,
-    addr: &str,
-    key_path: &Path,
-    passphrase_file: &Path,
-    out_log: &Path,
-    err_log: &Path,
-) -> String {
+pub fn plist_xml(label: &str, binary: &Path, addr: &str, env: &PlistEnv<'_>) -> String {
+    let key_path = env.key_path;
+    let passphrase_file = env.passphrase_file;
+    let out_log = env.out_log;
+    let err_log = env.err_log;
+    let rex_bin_dir = env.rex_bin_dir;
+    // bd-launchd-rex-path-vf0n2: launchd gives the job no PATH, so `auto`
+    // resolves to hc without this. The installer resolves rex once.
+    let rex_env = rex_bin_dir.map_or_else(String::new, |dir| {
+        format!(
+            "\t\t<key>REX_BIN_DIR</key>\n\t\t<string>{}</string>\n",
+            dir.display()
+        )
+    });
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -265,7 +283,7 @@ pub fn plist_xml(
 		<string>{}</string>
 		<key>RUST_LOG</key>
 		<string>warn</string>
-	</dict>
+{rex_env}	</dict>
 </dict>
 </plist>
 "#,
@@ -350,12 +368,19 @@ mod tests {
             "com.toron.serve",
             Path::new("/usr/local/bin/toron"),
             "127.0.0.1:18080",
-            Path::new("/Users/x/.config/toron/operator_nsec"),
-            Path::new("/Users/x/.config/toron/passphrase"),
-            Path::new("/Users/x/.local/state/toron/serve.out.log"),
-            Path::new("/Users/x/.local/state/toron/serve.err.log"),
+            &PlistEnv {
+                key_path: Path::new("/Users/x/.config/toron/operator_nsec"),
+                passphrase_file: Path::new("/Users/x/.config/toron/passphrase"),
+                out_log: Path::new("/Users/x/.local/state/toron/serve.out.log"),
+                err_log: Path::new("/Users/x/.local/state/toron/serve.err.log"),
+                rex_bin_dir: Some(Path::new("/opt/rex/bin")),
+            },
         );
         assert!(xml.contains("<string>com.toron.serve</string>"), "label");
+        assert!(
+            xml.contains("<key>REX_BIN_DIR</key>\n\t\t<string>/opt/rex/bin</string>"),
+            "bd-launchd-rex-path-vf0n2: the unit must carry the rex CLI directory"
+        );
         assert!(xml.contains("<string>--mcp-http</string>"), "http flag");
         assert!(xml.contains("<string>127.0.0.1:18080</string>"), "addr");
         assert!(xml.contains("<key>KeepAlive</key>"), "autostart semantics");
@@ -468,6 +493,7 @@ mod tests {
             pass,
             out_log,
             err_log,
+            rex_bin_dir: None,
             state: Path::new("/Users/x/.local/state/toron"),
         };
         let result = install_supervised(&ctx);
