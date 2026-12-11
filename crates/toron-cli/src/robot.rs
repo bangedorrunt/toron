@@ -1514,9 +1514,17 @@ pub async fn run_reserve(
         }
         ReserveCommand::Conflicts(args) => {
             let paths = normalize_reserve_paths(&args.paths);
+            let presented = args
+                .epoch
+                .map(toron_core::mailbox::reservations_core::LeaseEpoch);
             emit(
                 mailbox
-                    .check_file_reservation_conflicts(&args.project, &args.agent, &paths)
+                    .check_file_reservation_conflicts_with_epoch(
+                        &args.project,
+                        &args.agent,
+                        &paths,
+                        presented,
+                    )
                     .await?,
             )
         }

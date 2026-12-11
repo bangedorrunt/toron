@@ -61,9 +61,6 @@ pub struct LeaseEntry {
     /// Fencing epoch (monotonic per coordinate; carried, not decided here).
     pub epoch: LeaseEpoch,
     pub state: EntryState,
-    /// Liveness-oracle voucher (bd-lease-liveness-bo0g): an expired TTL
-    /// still blocks while the holder's session is live.
-    pub liveness_extended: bool,
 }
 
 /// Model: the whole reservation table. Clone-and-return keeps `tick` pure.
@@ -181,10 +178,7 @@ const fn is_live(entry: &LeaseEntry, now_us: i64) -> bool {
     if matches!(entry.state, EntryState::HeldDirty) {
         return true;
     }
-    if ttl_live(entry, now_us) {
-        return true;
-    }
-    entry.liveness_extended
+    ttl_live(entry, now_us)
 }
 
 const fn intent_live(entry: &LeaseEntry, now_us: i64) -> bool {
@@ -291,7 +285,6 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
                     created_at_secs: *created_at_secs,
                     epoch: *epoch,
                     state: *state,
-                    liveness_extended: false,
                 },
             );
             (next, vec![KernelEffect::Granted { id: id.clone() }])
@@ -361,7 +354,6 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
                     created_at_secs: *created_at_secs,
                     epoch: *epoch,
                     state: *state,
-                    liveness_extended: false,
                 },
             );
             (
@@ -388,7 +380,6 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
         KernelMsg::MarkHeldDirty { id } => match next.leases.get_mut(id) {
             Some(entry) if entry.state == EntryState::Held => {
                 entry.state = EntryState::HeldDirty;
-                entry.liveness_extended = false;
                 (next, vec![KernelEffect::HeldDirty { id: id.clone() }])
             }
             _ => (next, Vec::new()),
@@ -764,7 +755,7 @@ mod kernel_tests {
     }
 
     #[test]
-    fn expired_vouched_lease_still_blocks() {
+    fn expired_clean_lease_frees_and_held_dirty_blocks() {
         let mut model = KernelModel::new();
         model.leases.insert(
             "v".into(),
@@ -777,24 +768,28 @@ mod kernel_tests {
                 created_at_secs: 1,
                 epoch: LeaseEpoch(0),
                 state: EntryState::Held,
-                liveness_extended: true,
             },
         );
         let (_, fx) = tick(&model, &acquire("b", "bob", "src/x.rs", true, 1_000));
+        assert_eq!(
+            fx,
+            vec![KernelEffect::Granted { id: "b".into() }],
+            "an expired clean lease is free at once"
+        );
+        let entry = model.leases.get_mut("v").unwrap();
+        entry.state = EntryState::HeldDirty;
+        entry.expires_us = None;
+        let (_, fx2) = tick(&model, &acquire("b", "bob", "src/x.rs", true, 1_000));
         assert!(
             matches!(
-                &fx[0],
+                &fx2[0],
                 KernelEffect::Denied {
                     reason: DenyReason::HardConflict { .. },
                     ..
                 }
             ),
-            "vouched expiry blocks: {fx:?}"
+            "held-dirty blocks until cleared: {fx2:?}"
         );
-        let mut model2 = model;
-        model2.leases.get_mut("v").unwrap().liveness_extended = false;
-        let (_, fx2) = tick(&model2, &acquire("b", "bob", "src/x.rs", true, 1_000));
-        assert_eq!(fx2, vec![KernelEffect::Granted { id: "b".into() }]);
     }
 
     #[test]

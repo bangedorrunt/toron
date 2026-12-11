@@ -2072,20 +2072,6 @@ impl Mailbox {
         let mut out = Self::resolve_leases_from_events(&events, operator, now_secs);
 
         let now_us = now_secs * 1_000_000;
-        // One authority for every consumer: the shared inbox-cursor/agent
-        // activity snapshot. A daemon, an in-process Mailbox, and the CLI
-        // therefore resolve the same expired lease the same way.
-        let durable_live = match self.index_pool() {
-            Some(pool) => {
-                crate::mailbox::lease_liveness::read_activity_snapshot(
-                    pool,
-                    DEFAULT_RESERVATION_TTL_SECS,
-                    now_us,
-                )
-                .await
-            }
-            None => None,
-        };
         if let Some(pool) = self.index_pool() {
             // `epoch` rides the projection row: the bus PRUNES an expired
             // lease event (`expires_at <= now`), so re-deriving the epoch from
@@ -2108,8 +2094,13 @@ impl Mailbox {
             for (i, m) in expired_mirrors.iter().enumerate() {
                 groups.entry(m.7.clone()).or_default().push(i);
             }
-            let mut evidences =
-                vec![super::dirty_path::PathEvidence::Unknown; expired_mirrors.len()];
+            // A lease acquired without a worktree has no uncommitted tree to
+            // protect: no root means clean, not unknown. With a root, an
+            // unreadable tree stays unknown and fails safe to held-dirty.
+            let mut evidences = vec![
+                super::dirty_path::PathEvidence::Clean { last_edit_ts_us: 0 };
+                expired_mirrors.len()
+            ];
             for (root, indices) in groups {
                 let Some(root) = root else { continue };
                 let paths = indices
@@ -2122,7 +2113,7 @@ impl Mailbox {
                 }
             }
             for (
-                (pubkey, path, reason, excl, exp_us, event_id, row_epoch, mirror_root),
+                (pubkey, path, reason, excl, _exp_us, event_id, row_epoch, mirror_root),
                 evidence,
             ) in expired_mirrors.into_iter().zip(evidences)
             {
@@ -2132,25 +2123,18 @@ impl Mailbox {
                 let conflict = out
                     .iter()
                     .any(|l| (l.exclusive || excl != 0) && overlaps(&l.path_pattern, &path));
-                let live_presence = durable_live
-                    .as_ref()
-                    .is_some_and(|m| m.contains_key(&pubkey));
                 if evidence == super::dirty_path::PathEvidence::Unknown {
                     let key = format!("{project_slug}:{path}");
                     if self.unknown_logged.lock().insert(key) {
                         eprintln!(
-                            "toron: dirty-path evidence unavailable for {project_slug}:{path}; using liveness fallback"
+                            "toron: dirty-path evidence unavailable for {project_slug}:{path}; held-dirty (fail safe)"
                         );
                     }
                 }
-                let live = live_presence
-                    && super::dirty_path::should_extend(
-                        &evidence,
-                        now_us,
-                        super::dirty_path::DIRTY_GRACE_SECS,
-                        live_presence,
-                    );
-                if dup_self || conflict || !live {
+                if dup_self
+                    || conflict
+                    || matches!(evidence, super::dirty_path::PathEvidence::Clean { .. })
+                {
                     continue;
                 }
                 let matched_event = event_id
@@ -2188,12 +2172,11 @@ impl Mailbox {
                     path_pattern: path,
                     exclusive: excl != 0,
                     reason,
-                    expires_ts_us: Some(exp_us),
-                    status: ReservationStatus::Held,
+                    expires_ts_us: None,
+                    status: ReservationStatus::HeldDirty,
                     created_at_secs,
                     epoch,
                     expired: true,
-                    liveness_extended: true,
                     repo_root: mirror_root,
                 });
             }
@@ -2234,7 +2217,6 @@ impl Mailbox {
                     created_at_secs: prior.as_ref().map(|l| l.created_at_secs).unwrap_or(0),
                     epoch,
                     expired: true,
-                    liveness_extended: false,
                     repo_root,
                 });
             }
@@ -2344,7 +2326,6 @@ impl Mailbox {
                 created_at_secs: winning.created_at.as_secs() as i64,
                 epoch: lease_epoch(&winning.content),
                 expired: false,
-                liveness_extended: false,
             });
         }
         out
@@ -2701,7 +2682,6 @@ impl Mailbox {
             .await;
             lease.status = ReservationStatus::HeldDirty;
             lease.expires_ts_us = None;
-            lease.liveness_extended = false;
             out.push(lease);
         }
         out
@@ -2788,7 +2768,6 @@ impl Mailbox {
                     created_at_secs: l.created_at_secs,
                     epoch: LeaseEpoch(l.epoch),
                     state,
-                    liveness_extended: l.liveness_extended,
                 },
             );
         }
@@ -2806,7 +2785,7 @@ impl Mailbox {
         let mut soft_ids = Vec::new();
         for (name, id, status) in blockers {
             match status {
-                ReservationStatus::Held => {
+                ReservationStatus::Held | ReservationStatus::HeldDirty => {
                     hard.push(name.clone());
                     hard_ids.push(id.clone());
                 }
@@ -3799,12 +3778,9 @@ pub(crate) struct ResolvedLease {
     /// Fencing epoch parsed from the winning event's content
     /// (bd-adr-0028-implementation-zfnx.11; `0` = legacy / genesis).
     pub epoch: u64,
-    /// NIP-40 TTL has passed. Kept (flagged) when a liveness oracle says
-    /// the holder's session is still live — the lease keeps blocking.
+    /// NIP-40 TTL has passed. A held-dirty lease is flagged expired too;
+    /// only its state keeps it blocking.
     pub expired: bool,
-    /// This lease blocks ONLY because of the liveness oracle
-    /// (bd-lease-liveness-bo0g); surfaces may report the reason.
-    pub liveness_extended: bool,
     /// bd-nmilo: canonical git toplevel carried on the lease, not the project.
     pub repo_root: Option<String>,
 }
@@ -4898,13 +4874,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    /// bd-lease-liveness-bo0g: an EXPIRED lease whose holder's session is
-    /// still LIVE keeps blocking — the TTL outlived the work, not the work
-    /// the TTL. A second agent's conflict check (and acquire) against a
-    /// path being actively edited by a live peer MUST name that peer as
-    /// holder. No fresh cursor → pure NIP-40 semantics (expired = clear).
+    /// bd-lease-lifecycle-hxv4m: an expired lease frees at once; the dirty
+    /// path is the only thing that keeps it blocking, and the captain clears
+    /// it explicitly. No liveness cursor enters the decision.
     #[tokio::test]
-    async fn expired_lease_blocks_iff_holder_session_live() {
+    async fn expired_lease_frees_unless_held_dirty() {
         let (mailbox, db_path, data_dir) = test_mailbox("liveness").await;
         let holder = register(&mailbox, "demo", "BlueLake").await;
         let peer = register(&mailbox, "demo", "RoseDune").await;
@@ -4918,7 +4892,7 @@ mod tests {
                 &["src/fleeting.rs".into()],
                 Some(1),
                 true,
-                Some("bd-liveness"),
+                Some("bd-lifecycle"),
             )
             .await
             .expect("acquire fleeting");
@@ -4929,17 +4903,11 @@ mod tests {
                 &["src/stable.rs".into()],
                 Some(3600),
                 true,
-                Some("bd-liveness"),
+                Some("bd-lifecycle"),
             )
             .await
             .expect("acquire stable");
         tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-        // Acquiring stamps an inbox poll, which the durable fallback treats
-        // as liveness. Remove it so this test isolates pure TTL semantics.
-        sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = 'demo'")
-            .execute(&pool)
-            .await
-            .expect("clear activity");
 
         let check = |mailbox: &Mailbox| {
             let mailbox = mailbox.clone();
@@ -4958,29 +4926,26 @@ mod tests {
         let report = check(&mailbox).await;
         assert!(
             report.clear_paths.contains(&"src/fleeting.rs".to_string()),
-            "baseline: expired lease clears without an oracle"
+            "expired clean lease frees at once"
         );
         assert!(
             report.conflicts.iter().any(|c| c.path == "src/stable.rs"),
             "healthy lease unaffected"
         );
 
-        // The shared cursor is the only liveness authority: a fresh poll
-        // keeps the expired lease blocking for every consumer.
         sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
-             VALUES ('demo', 'BlueLake', 'P', ?1)",
+            "UPDATE file_reservations SET status = 'held_dirty' \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/fleeting.rs'",
         )
-        .bind(mailbox.now_us())
         .execute(&pool)
         .await
-        .expect("fresh cursor");
+        .expect("mark held-dirty");
         let report = check(&mailbox).await;
         let hit = report
             .conflicts
             .iter()
             .find(|c| c.path == "src/fleeting.rs")
-            .expect("live holder keeps the expired lease blocking");
+            .expect("held-dirty keeps blocking");
         assert!(
             hit.holders.iter().any(|h| h == "BlueLake"),
             "peer named as holder: {hit:?}"
@@ -4998,17 +4963,20 @@ mod tests {
             .expect("acquire attempt");
         assert!(
             acq.granted.is_empty() && !acq.conflicts.is_empty(),
-            "acquire refused while live peer holds: {acq:?}"
+            "acquire refused while held-dirty: {acq:?}"
         );
 
-        sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = 'demo'")
-            .execute(&pool)
-            .await
-            .expect("quiet holder");
+        sqlx::query(
+            "UPDATE file_reservations SET status = 'released' \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/fleeting.rs'",
+        )
+        .execute(&pool)
+        .await
+        .expect("clear held-dirty");
         let report = check(&mailbox).await;
         assert!(
             report.clear_paths.contains(&"src/fleeting.rs".to_string()),
-            "gone holder's expired lease clears: {:?}",
+            "cleared held-dirty frees: {:?}",
             report.conflicts
         );
 
@@ -5022,16 +4990,12 @@ mod tests {
         let _ = peer;
     }
 
-    /// bd-lease-liveness-oracle-ro8i: the daemon's oracle vouches holders
-    /// from the inbox-cursor join — an expired MIRROR lease (no bus event,
-    /// so no sleeps and no TTL waits) still blocks while its holder polled
-    /// recently, and clears the moment the holder goes quiet. With no oracle,
-    /// the shared cursor snapshot is the authority. All clocks injected, zero
-    /// sleeps.
+    /// bd-lease-lifecycle-hxv4m: the liveness voucher is gone. An expired
+    /// mirror row with no worktree is free; once the settle marks it
+    /// held-dirty, every consumer blocks it until the row is cleared.
     #[tokio::test]
-    async fn expired_mirror_blocks_iff_holder_in_liveness_map() {
-        use crate::mailbox::lease_liveness::read_activity_snapshot;
-        let (mailbox, db_path, data_dir) = test_mailbox("oracle-ro8i").await;
+    async fn expired_mirror_blocks_only_as_held_dirty() {
+        let (mailbox, db_path, data_dir) = test_mailbox("mirror-dirty").await;
         let holder = register(&mailbox, "demo", "BlueLake").await;
         register(&mailbox, "demo", "RoseDune").await;
         let holder_hex = holder.to_hex();
@@ -5040,7 +5004,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO file_reservations (project_slug, agent_name, agent_pubkey, \
              path_pattern, exclusive, reason, status, expires_ts_us, created_ts_us) \
-             VALUES ('demo', 'BlueLake', ?1, 'src/oracle.rs', 1, 'bd-lease-liveness-oracle-ro8i', \
+             VALUES ('demo', 'BlueLake', ?1, 'src/oracle.rs', 1, 'bd-lease-lifecycle-hxv4m', \
              'active', ?2, ?3)",
         )
         .bind(&holder_hex)
@@ -5049,52 +5013,39 @@ mod tests {
         .execute(&pool)
         .await
         .expect("mirror row");
-        sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
-             VALUES ('demo', 'BlueLake', 'P', ?1)",
-        )
-        .bind(now_us)
-        .execute(&pool)
-        .await
-        .expect("cursor");
-        let map = read_activity_snapshot(&pool, DEFAULT_RESERVATION_TTL_SECS, now_us)
-            .await
-            .expect("snapshot");
-        assert!(map.contains_key(&holder_hex), "snapshot vouches: {map:?}");
-        // The shared cursor snapshot is the authority, so an in-process
-        // Mailbox reaches the same answer as the daemon.
-        let durable = mailbox
-            .check_file_reservation_conflicts("demo", "RoseDune", &["src/oracle.rs".into()])
-            .await
-            .expect("durable conflict check");
-        assert!(
-            durable.conflicts.iter().any(|c| c.path == "src/oracle.rs"),
-            "durable cursor keeps the expired lease blocking without a process-local oracle: \
-             {durable:?}"
-        );
-        sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = 'demo'")
-            .execute(&pool)
-            .await
-            .expect("quiet holder");
-        let report = mailbox
+        let free = mailbox
             .check_file_reservation_conflicts("demo", "RoseDune", &["src/oracle.rs".into()])
             .await
             .expect("conflict check");
         assert!(
-            report.conflict_free && report.clear_paths.contains(&"src/oracle.rs".to_string()),
-            "quiet holder stops blocking at expiry: {report:?}"
+            free.conflict_free && free.clear_paths.contains(&"src/oracle.rs".to_string()),
+            "rootless expiry is free: {free:?}"
+        );
+        sqlx::query(
+            "UPDATE file_reservations SET status = 'held_dirty' \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/oracle.rs'",
+        )
+        .execute(&pool)
+        .await
+        .expect("mark held-dirty");
+        let held = mailbox
+            .check_file_reservation_conflicts("demo", "RoseDune", &["src/oracle.rs".into()])
+            .await
+            .expect("conflict check");
+        assert!(
+            held.conflicts.iter().any(|c| c.path == "src/oracle.rs"),
+            "held-dirty blocks until cleared: {held:?}"
         );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
     /// bd-lease-parity: the daemon and an in-process `Mailbox` read one
-    /// lease board. Both see the same expired-but-vouched conflict through
-    /// the shared SQLite cursor, and both clear it the moment the cursor
-    /// goes quiet — no process-local oracle on either side.
+    /// lease board. Both see the same held-dirty conflict through the shared
+    /// store, and both clear it once the row is released — no process-local
+    /// state on either side.
     #[tokio::test]
     async fn lease_board_parity_across_daemon_and_in_process_mailbox() {
-        use crate::mailbox::lease_liveness::read_activity_snapshot;
         let (daemon, inproc, pool, db_path, dir_a, dir_b) =
             two_mailboxes_one_store("lease-parity").await;
         let holder = register(&daemon, "demo", "BlueLake").await;
@@ -5108,27 +5059,14 @@ mod tests {
             "INSERT INTO file_reservations (project_slug, agent_name, agent_pubkey, \
              path_pattern, exclusive, reason, status, expires_ts_us, created_ts_us) \
              VALUES ('demo', 'BlueLake', ?1, 'src/parity.rs', 1, 'bd-lease-parity', \
-             'active', ?2, ?3)",
+             'held_dirty', ?2, ?3)",
         )
         .bind(&holder_hex)
         .bind(now_us - 60_000_000)
         .bind(now_us - 3_600_000_000)
         .execute(&pool)
         .await
-        .expect("expired mirror row");
-        sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
-             VALUES ('demo', 'BlueLake', 'P', ?1)",
-        )
-        .bind(now_us)
-        .execute(&pool)
-        .await
-        .expect("fresh cursor");
-
-        let map = read_activity_snapshot(&pool, DEFAULT_RESERVATION_TTL_SECS, now_us)
-            .await
-            .expect("snapshot");
-        assert!(map.contains_key(&holder_hex), "cursor vouches: {map:?}");
+        .expect("held-dirty mirror row");
 
         let daemon_report = daemon
             .check_file_reservation_conflicts("demo", "CheckerA", &["src/parity.rs".into()])
@@ -5140,7 +5078,7 @@ mod tests {
             .expect("in-process check");
         assert!(
             !daemon_report.conflict_free && !inproc_report.conflict_free,
-            "both processes honor the vouched lease: {daemon_report:?} / {inproc_report:?}"
+            "both processes honor the held-dirty lease: {daemon_report:?} / {inproc_report:?}"
         );
         assert_eq!(
             daemon_report.conflict_free, inproc_report.conflict_free,
@@ -5161,10 +5099,13 @@ mod tests {
             "{inproc_report:?}"
         );
 
-        sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = 'demo'")
-            .execute(&pool)
-            .await
-            .expect("quiet holder");
+        sqlx::query(
+            "UPDATE file_reservations SET status = 'released' \
+             WHERE project_slug = 'demo' AND path_pattern = 'src/parity.rs'",
+        )
+        .execute(&pool)
+        .await
+        .expect("clear held-dirty");
         let daemon_clear = daemon
             .check_file_reservation_conflicts("demo", "CheckerA", &["src/parity.rs".into()])
             .await
@@ -5175,7 +5116,7 @@ mod tests {
             .expect("in-process clear");
         assert!(
             daemon_clear.conflict_free && inproc_clear.conflict_free,
-            "both clear after the holder goes quiet: {daemon_clear:?} / {inproc_clear:?}"
+            "both clear after the row is released: {daemon_clear:?} / {inproc_clear:?}"
         );
 
         let _ = std::fs::remove_file(&db_path);
@@ -8311,7 +8252,67 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn liveness_extended_lease_preserves_fencing_epoch() {
+    async fn a_stale_epoch_fails_the_conflict_check_with_holder_and_epochs() {
+        let (mailbox, db_path, data_dir) = test_mailbox("stale-epoch").await;
+        register(&mailbox, "demo", "BlueLake").await;
+        let first = mailbox
+            .file_reservation_paths(
+                "demo",
+                "BlueLake",
+                &["src/epoch-check.rs".into()],
+                Some(60),
+                true,
+                None,
+            )
+            .await
+            .expect("first acquire");
+        let first_epoch = first.granted[0].epoch;
+        mailbox
+            .release_file_reservations("demo", "BlueLake", &["src/epoch-check.rs".into()])
+            .await
+            .expect("release");
+        let second = mailbox
+            .file_reservation_paths(
+                "demo",
+                "BlueLake",
+                &["src/epoch-check.rs".into()],
+                Some(60),
+                true,
+                None,
+            )
+            .await
+            .expect("second acquire");
+        let current = second.granted[0].epoch;
+        assert_eq!(current, first_epoch + 1, "re-acquire bumps the epoch");
+        let err = mailbox
+            .check_file_reservation_conflicts_with_epoch(
+                "demo",
+                "BlueLake",
+                &["src/epoch-check.rs".into()],
+                Some(crate::mailbox::reservations_core::LeaseEpoch(first_epoch)),
+            )
+            .await
+            .expect_err("a stale epoch must fail");
+        let text = err.to_string();
+        assert!(
+            text.contains("stale epoch") && text.contains("BlueLake"),
+            "holder and epochs named: {text}"
+        );
+        mailbox
+            .check_file_reservation_conflicts_with_epoch(
+                "demo",
+                "BlueLake",
+                &["src/epoch-check.rs".into()],
+                Some(crate::mailbox::reservations_core::LeaseEpoch(current)),
+            )
+            .await
+            .expect("the current epoch passes");
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn expired_dirty_lease_preserves_fencing_epoch() {
         let (mailbox, db_path, data_dir) = test_mailbox("liveness_epoch").await;
         let mailbox = mailbox.with_dirty_source(std::sync::Arc::new(FixedEvidence(
             super::super::dirty_path::PathEvidence::Dirty { last_edit_ts_us: 0 },
@@ -8319,13 +8320,14 @@ mod tests {
         register(&mailbox, "demo", "BlueLake").await;
 
         mailbox
-            .file_reservation_paths(
+            .file_reservation_paths_with_root(
                 "demo",
                 "BlueLake",
                 &["src/epoch.rs".into()],
                 Some(60),
                 true,
                 None,
+                Some("/tmp/toron-dirty-root"),
             )
             .await
             .expect("initial acquire");
@@ -8336,13 +8338,14 @@ mod tests {
             .expect("release to advance coordinate epoch");
 
         let second = mailbox
-            .file_reservation_paths(
+            .file_reservation_paths_with_root(
                 "demo",
                 "BlueLake",
                 &["src/epoch.rs".into()],
                 Some(1),
                 true,
                 None,
+                Some("/tmp/toron-dirty-root"),
             )
             .await
             .expect("reacquire with 1s ttl");
@@ -8360,27 +8363,27 @@ mod tests {
         let lease = resolved
             .iter()
             .find(|r| r.path_pattern == "src/epoch.rs")
-            .expect("liveness extended lease exists");
-        // The assertion that can fail: this lease is past its 1s deadline and
-        // is kept ONLY by the holder's liveness, with the epoch the event
-        // stamped (persisted on the projection row, so a bus prune cannot
-        // lose it).
+            .expect("held-dirty lease exists");
+        // Past its 1s deadline with dirty evidence, the lease is held-dirty:
+        // still fenced, with the epoch the event stamped (persisted on the
+        // projection row, so a bus prune cannot lose it).
         assert!(
             lease.expired,
             "the 1s lease is past its deadline: {lease:?}"
         );
-        assert!(
-            lease.liveness_extended,
-            "kept only by the holder's liveness: {lease:?}"
+        assert_eq!(
+            lease.status,
+            ReservationStatus::HeldDirty,
+            "dirty expiry blocks as held-dirty: {lease:?}"
         );
-        assert_eq!(lease.epoch, 1, "the extension preserves the fencing epoch");
+        assert_eq!(lease.epoch, 1, "held-dirty preserves the fencing epoch");
         let active = mailbox
             .active_reservations("demo")
             .await
             .expect("active reservations");
         assert!(
             active.iter().any(|r| r.path_pattern == "src/epoch.rs"),
-            "the extended lease is on the active board"
+            "the held-dirty lease is on the active board"
         );
 
         let checked = mailbox

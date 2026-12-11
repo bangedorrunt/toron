@@ -1026,6 +1026,10 @@ pub struct ReserveConflictsArgs {
     /// Agent performing the check.
     #[arg(long = "as", required = true)]
     pub agent: String,
+    /// Lease epoch the caller acquired at. A stale epoch fails with the
+    /// holder and both epochs named.
+    #[arg(long)]
+    pub epoch: Option<u64>,
 }
 
 #[derive(Debug, Args)]
