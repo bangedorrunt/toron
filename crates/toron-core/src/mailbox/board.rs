@@ -6,10 +6,9 @@
 
 use std::time::Duration;
 
-use nostr::prelude::{Event, Tag};
+use nostr::prelude::Tag;
 use serde::{Deserialize, Serialize};
 
-use crate::bus::{Filter, SubscriptionEvent};
 use crate::nostr::event::build_event;
 use crate::nostr::kinds::toron_kind;
 
@@ -62,29 +61,13 @@ pub fn classify_board_body(body: &str, sensitivity: Option<&str>) -> Result<(), 
     Ok(())
 }
 
-fn event_tag<'a>(ev: &'a Event, name: &str) -> Option<&'a str> {
-    ev.tags
-        .iter()
-        .find(|t| t.as_slice().first().map(String::as_str) == Some(name))
-        .and_then(|t| t.as_slice().get(1).map(String::as_str))
-}
-
-fn event_mentions(ev: &Event) -> Vec<String> {
-    ev.tags
-        .iter()
-        .filter(|t| t.as_slice().first().map(String::as_str) == Some("mention"))
-        .filter_map(|t| t.as_slice().get(1).cloned())
-        .collect()
-}
-
-fn matches_board_event(ev: &Event, project: &str, channel: &str) -> bool {
-    event_tag(ev, "toron-kind") == Some("board-post")
-        && event_tag(ev, "t") == Some(project)
-        && event_tag(ev, "h") == Some(channel)
+/// The inbox_log stream one `#seq` board channel reads.
+pub fn board_stream(project: &str, channel: &str) -> String {
+    format!("board:{project}/{channel}")
 }
 
 impl Mailbox {
-    /// Post a room-class message to `#seq` board (`kind 9`, no NIP-17 gift-wrap).
+    /// Post a room-class message to the `#seq` board stream, no gift-wrap.
     pub async fn board_post(
         &self,
         project: &str,
@@ -97,19 +80,11 @@ impl Mailbox {
         classify_board_body(body, sensitivity)?;
         let canonical = self.canonical_project(project).await;
         let author_keys = self.agent_keys_for_resolved(&canonical, author).await?;
-        let next_seq = self
-            .board_read(&canonical, channel, 0, usize::MAX)
-            .await?
-            .head_seq
-            + 1;
-        let posted_us = self.now_us();
         let mut tags = vec![
             Tag::parse(["t", &canonical]).expect("t tag"),
             Tag::parse(["h", channel]).expect("h tag"),
             Tag::parse(["toron-kind", "board-post"]).expect("toron-kind"),
             Tag::parse(["from", author]).expect("from tag"),
-            Tag::parse(["seq", &next_seq.to_string()]).expect("seq tag"),
-            Tag::parse(["posted_us", &posted_us.to_string()]).expect("posted_us tag"),
         ];
         for mention in mentions {
             tags.push(Tag::parse(["mention", mention]).expect("mention tag"));
@@ -125,19 +100,50 @@ impl Mailbox {
             self.now_timestamp(),
         )
         .map_err(|e| anyhow::anyhow!("build board_post event: {e}"))?;
-        let event_id = ev.id.to_hex();
-        self.bus
-            .publish(ev)
-            .await
-            .map_err(|e| anyhow::anyhow!("publish board_post: {e}"))?;
-        let read = self.board_read(&canonical, channel, 0, usize::MAX).await?;
-        read.messages
-            .into_iter()
-            .find(|m| m.event_id == event_id)
-            .ok_or_else(|| anyhow::anyhow!("posted board message {event_id} not visible on replay"))
+        let message = BoardMessage {
+            seq: 0,
+            event_id: ev.id.to_hex(),
+            project: canonical,
+            channel: channel.to_string(),
+            author: author.to_string(),
+            body: body.to_string(),
+            mentions: mentions.to_vec(),
+            created_at: ev.created_at.as_secs() as i64,
+        };
+        self.append_board_message(message).await
     }
 
-    /// Read room-class `#seq` board messages for `(project, channel)` after `since_seq`.
+    /// Append one board row, taking `last stored number + 1`. The store's
+    /// BEGIN IMMEDIATE plus per-producer seq fence serializes concurrent
+    /// posts; a loser retries against the winner's stored number.
+    async fn append_board_message(
+        &self,
+        mut message: BoardMessage,
+    ) -> anyhow::Result<BoardMessage> {
+        let stream = board_stream(&message.project, &message.channel);
+        let store = self.inbox_store()?;
+        for _ in 0..32 {
+            let rows = store.read_stream(&stream, None).await?;
+            let seq = match rows.last() {
+                Some((_, payload)) => serde_json::from_str::<BoardMessage>(payload)?.seq + 1,
+                None => 1,
+            };
+            message.seq = seq;
+            let envelope = serde_json::json!({
+                "v": crate::kernel::SCHEMA_VERSION,
+                "producer": {"producer_id": stream, "epoch": 0, "seq": seq - 1},
+                "payload": serde_json::to_value(&message)?,
+            });
+            match store.append_json(&stream, &envelope.to_string()).await {
+                Ok(_) => return Ok(message),
+                Err(crate::kernel::AppendError::SeqGap { .. }) => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("board stream {stream}: 32 appends lost the seq race")
+    }
+
+    /// Read `(project, channel)` board messages after `since_seq`.
     pub async fn board_read(
         &self,
         project: &str,
@@ -146,52 +152,16 @@ impl Mailbox {
         limit: usize,
     ) -> anyhow::Result<BoardReadResult> {
         let canonical = self.canonical_project(project).await;
-        let filter = Filter::new().kinds([toron_kind(9)]);
-        let mut sub = self
-            .bus
-            .subscribe_trusted(filter)
-            .await
-            .map_err(|e| anyhow::anyhow!("board_read subscribe: {e}"))?;
-        let mut events = Vec::new();
-        while let Some(SubscriptionEvent::Event(ev)) = sub.next().await {
-            if matches_board_event(&ev, &canonical, channel) {
-                events.push(ev);
-            }
-        }
-        events.sort_by(|a, b| {
-            let key = |ev: &Event| {
-                (
-                    event_tag(ev, "seq")
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(u64::MAX),
-                    event_tag(ev, "posted_us")
-                        .and_then(|s| s.parse::<u128>().ok())
-                        .unwrap_or(0),
-                    ev.created_at.as_secs(),
-                    ev.id.to_hex(),
-                )
-            };
-            key(a).cmp(&key(b))
-        });
-        let head_seq = events.len() as u64;
-        let messages = events
+        let stream = board_stream(&canonical, channel);
+        let store = self.inbox_store()?;
+        let rows = store.read_stream(&stream, None).await?;
+        let all: Vec<BoardMessage> = rows
+            .iter()
+            .map(|(_, payload)| serde_json::from_str::<BoardMessage>(payload))
+            .collect::<Result<_, _>>()?;
+        let head_seq = all.last().map_or(0, |m| m.seq);
+        let messages = all
             .into_iter()
-            .enumerate()
-            .map(|(idx, ev)| {
-                let author = event_tag(&ev, "from").unwrap_or("unknown").to_string();
-                let mentions = event_mentions(&ev);
-                let created_at = ev.created_at.as_secs() as i64;
-                BoardMessage {
-                    seq: (idx as u64) + 1,
-                    event_id: ev.id.to_hex(),
-                    project: canonical.clone(),
-                    channel: channel.to_string(),
-                    author,
-                    body: ev.content,
-                    mentions,
-                    created_at,
-                }
-            })
             .filter(|m| m.seq > since_seq)
             .take(limit)
             .collect();
@@ -229,40 +199,17 @@ impl Mailbox {
             return Ok(initial);
         }
 
-        let mut sub = self
-            .bus
-            .subscribe_trusted(Filter::new().kinds([toron_kind(9)]))
-            .await
-            .map_err(|e| anyhow::anyhow!("board_wait subscribe: {e}"))?;
-        let deadline = Duration::from_millis(timeout_ms.min(60_000));
-        let _ = tokio::time::timeout(deadline, async {
-            while let Some(item) = sub.next().await {
-                if let SubscriptionEvent::Event(ev) = item
-                    && matches_board_event(&ev, &canonical, channel)
-                {
-                    let candidate = filter_mentions(
-                        self.board_read(&canonical, channel, since_seq, usize::MAX)
-                            .await
-                            .unwrap_or(BoardReadResult {
-                                project: canonical.clone(),
-                                channel: channel.to_string(),
-                                head_seq: since_seq,
-                                messages: Vec::new(),
-                            }),
-                    );
-                    if !candidate.messages.is_empty() {
-                        return Some(candidate);
-                    }
-                }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(60_000));
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let read = filter_mentions(
+                self.board_read(&canonical, channel, since_seq, usize::MAX)
+                    .await?,
+            );
+            if !read.messages.is_empty() || tokio::time::Instant::now() >= deadline {
+                return Ok(read);
             }
-            None
-        })
-        .await;
-
-        Ok(filter_mentions(
-            self.board_read(&canonical, channel, since_seq, usize::MAX)
-                .await?,
-        ))
+        }
     }
 }
 
@@ -270,6 +217,7 @@ impl Mailbox {
 mod tests {
     use super::*;
     use crate::bus::in_process::{InProcessBus, InProcessBusConfig};
+    use crate::bus::{Filter, SubscriptionEvent};
     use crate::index::schema;
     use nostr::prelude::Kind;
     use std::sync::Arc;
@@ -400,5 +348,101 @@ mod tests {
             .await
             .unwrap();
         assert!(empty.messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_concurrent_posts_get_distinct_stored_numbers() {
+        let dir = TempDir::new().unwrap();
+        let mb = test_mailbox(&dir).await;
+        let (a, b) = tokio::join!(
+            mb.board_post("proj", "main", "AmberFalcon", "first", &[], None),
+            mb.board_post("proj", "main", "DustyHollow", "second", &[], None),
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let mut nums = [a.seq, b.seq];
+        nums.sort();
+        assert_eq!(nums, [1, 2], "two concurrent posts take two numbers");
+        let store = mb.inbox_store().expect("store");
+        let rows = store
+            .read_stream(&board_stream("proj", "main"), None)
+            .await
+            .expect("stream");
+        let stored: Vec<u64> = rows
+            .iter()
+            .map(|(_, payload)| {
+                serde_json::from_str::<BoardMessage>(payload)
+                    .expect("board row")
+                    .seq
+            })
+            .collect();
+        assert_eq!(stored, vec![1, 2], "the numbers are stored in the rows");
+    }
+
+    #[tokio::test]
+    async fn evicting_kind9_events_changes_no_board_number() {
+        let dir = TempDir::new().unwrap();
+        let mb = test_mailbox(&dir).await;
+        let first = mb
+            .board_post("proj", "main", "AmberFalcon", "first", &[], None)
+            .await
+            .unwrap();
+        let second = mb
+            .board_post("proj", "main", "DustyHollow", "second", &[], None)
+            .await
+            .unwrap();
+        assert_eq!((first.seq, second.seq), (1, 2));
+        // The bus cap evicts kind-9 first; the board lives in the log.
+        let pool = mb.index_pool().expect("pool").clone();
+        sqlx::query("DELETE FROM bus_events")
+            .execute(&pool)
+            .await
+            .expect("evict the bus");
+        let bus = InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+            .await
+            .expect("fresh bus");
+        let fresh =
+            Mailbox::new(Arc::new(bus), dir.path().to_path_buf(), None).with_index_pool(pool);
+        let read = fresh.board_read("proj", "main", 0, 10).await.unwrap();
+        assert_eq!(read.head_seq, 2);
+        assert_eq!(
+            read.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(read.messages[0].event_id, first.event_id);
+        assert_eq!(read.messages[1].event_id, second.event_id);
+    }
+
+    #[tokio::test]
+    async fn board_wait_returns_on_append_without_a_bus_event() {
+        let dir = TempDir::new().unwrap();
+        let mb = test_mailbox(&dir).await;
+        let waiter = {
+            let m = mb.clone();
+            tokio::spawn(async move { m.board_wait("proj", "main", 0, false, None, 1000).await })
+        };
+        mb.board_post("proj", "main", "AmberFalcon", "append", &[], None)
+            .await
+            .unwrap();
+        let got = waiter.await.expect("join").expect("wait");
+        assert_eq!(got.messages.len(), 1);
+        assert_eq!(got.messages[0].seq, 1);
+        let mut sub = mb
+            .bus()
+            .subscribe_trusted(Filter::new().kinds([toron_kind(9)]))
+            .await
+            .unwrap();
+        let mut events = Vec::new();
+        while let Some(SubscriptionEvent::Event(ev)) = sub.next().await {
+            events.push(ev);
+        }
+        assert!(
+            events.iter().all(|ev| {
+                ev.tags.iter().all(|t| {
+                    t.as_slice().first().map(String::as_str) != Some("toron-kind")
+                        || t.as_slice().get(1).map(String::as_str) != Some("board-post")
+                })
+            }),
+            "a board post is not a kind-9 bus event"
+        );
     }
 }

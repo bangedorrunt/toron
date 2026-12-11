@@ -139,91 +139,27 @@ impl LiveHost {
             })
             .collect();
 
-        let mut seen: std::collections::HashSet<String> =
-            posts.iter().map(|p| p.event_id.clone()).collect();
-
-        let canonical = self.mailbox.canonical_project(&self.project).await;
-        if let Ok(mut sub) = self
-            .mailbox
-            .bus()
-            .subscribe_trusted(
-                toron_core::bus::Filter::new().kinds([toron_core::nostr::kinds::toron_kind(9)]),
-            )
-            .await
-        {
-            while let Some(toron_core::bus::SubscriptionEvent::Event(ev)) = sub.next().await {
-                let tag = |name: &str| -> Option<String> {
-                    ev.tags
-                        .iter()
-                        .find(|t| t.as_slice().first().map(String::as_str) == Some(name))
-                        .and_then(|t| t.as_slice().get(1).cloned())
-                };
-                if tag("toron-kind").as_deref() != Some("board-post")
-                    || tag("t").as_deref() != Some(canonical.as_str())
-                {
-                    continue;
-                }
-                let event_id = ev.id.to_hex();
-                if !seen.insert(event_id.clone()) {
-                    continue;
-                }
-                let ch = tag("h").unwrap_or_else(|| "main".to_string());
-                let body = if ch == "main" {
-                    ev.content.clone()
-                } else {
-                    format!("[#{ch}] {}", ev.content)
-                };
-                let mentions: Vec<String> = ev
-                    .tags
-                    .iter()
-                    .filter(|t| t.as_slice().first().map(String::as_str) == Some("mention"))
-                    .filter_map(|t| t.as_slice().get(1).cloned())
-                    .collect();
-                posts.push(BoardPost {
-                    seq: tag("seq").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
-                    event_id,
-                    author: tag("from").unwrap_or_else(|| "unknown".to_string()),
-                    body,
-                    mentions,
-                    created_at: ev.created_at.as_secs(),
-                });
-            }
-        }
-
         if let Ok(store) = crate::plane::rebuild_store(&self.mailbox, &self.project).await {
-            let agents = self
-                .mailbox
-                .list_agents(&self.project, ListAgentsOptions::default())
-                .await
-                .unwrap_or_default();
-            let by_pubkey: HashMap<String, String> =
-                agents.into_iter().map(|a| (a.npub, a.name)).collect();
-
             for ch in store.list().into_iter().filter(|c| !c.private) {
-                let Ok(events) =
-                    crate::plane::collect_channel_events(&self.mailbox, &self.project, &ch.id, 0)
-                        .await
+                if ch.id == "main" {
+                    continue;
+                }
+                let Ok(read) = self
+                    .mailbox
+                    .board_read(&self.project, &ch.id, 0, BOARD_LIMIT)
+                    .await
                 else {
                     continue;
                 };
-                for ev in events {
-                    let event_id = ev.id.to_hex();
-                    if !seen.insert(event_id.clone()) {
-                        continue;
-                    }
-                    let author_hex = ev.pubkey.to_hex();
-                    let author = by_pubkey
-                        .get(&author_hex)
-                        .cloned()
-                        .unwrap_or_else(|| author_hex.chars().take(12).collect());
-                    let label = if ch.name.is_empty() { &ch.id } else { &ch.name };
+                let label = if ch.name.is_empty() { &ch.id } else { &ch.name };
+                for m in read.messages {
                     posts.push(BoardPost {
-                        seq: 0,
-                        event_id,
-                        author,
-                        body: format!("[#{label}] {}", ev.content),
-                        mentions: Vec::new(),
-                        created_at: ev.created_at.as_secs(),
+                        seq: m.seq,
+                        event_id: m.event_id,
+                        author: m.author,
+                        body: format!("[#{label}] {}", m.body),
+                        mentions: m.mentions,
+                        created_at: m.created_at.max(0) as u64,
                     });
                 }
             }
@@ -234,11 +170,6 @@ impl LiveHost {
                 .cmp(&b.created_at)
                 .then_with(|| a.event_id.cmp(&b.event_id))
         });
-        for (idx, post) in posts.iter_mut().enumerate() {
-            if post.seq == 0 {
-                post.seq = idx as u64 + 1;
-            }
-        }
         Ok(posts)
     }
 

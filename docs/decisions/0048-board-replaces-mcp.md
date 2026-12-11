@@ -2,6 +2,7 @@
 
 - **Status:** Proposed (Stage B D(iii), `D4/R2`)
 - **Date:** 2026-11-25
+- **Superseded in part (bd-board-log-stream-d1civ):** the board now reads and writes the log stream `board:<project>/<channel>` through `InboxStore::read_stream` / `append_json`. Each post's number is stored in its row, so bus eviction cannot renumber it and a `since_seq` cursor cannot skip. Board posts are no longer kind-9 events; kind 9 carries wakes only. The MCP tool names below stay frozen.
 - **Context:** `toron` exposes **41 MCP tools** (38 AM-Rust parity + 3 additive: `release_file_reservations_by_reason`, `list_file_reservations`, `ask_judgment`). With the `#seq` room-class board facade (`fleet_spawn`, `board_post`, `board_read`, `board_wait`, `fleet_land`) and `toron dashboard` (`toron tui`), shared coordination no longer needs 17 separate mail-thread, contact, and product-inbox MCP tools.
 
 ## 1. Tools Proposed for Removal (17 tools, replaced by `#seq` board verbs)
