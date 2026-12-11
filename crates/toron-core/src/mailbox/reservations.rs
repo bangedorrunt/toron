@@ -59,7 +59,7 @@ use super::Mailbox;
 use super::collect_replay;
 use super::messaging::{SendMessage, SendResult};
 use super::reservations_core::{
-    self, EntryState, KernelEffect, KernelModel, KernelMsg, LeaseEntry,
+    self, EntryState, KernelEffect, KernelModel, KernelMsg, LeaseEntry, LeaseEpoch,
 };
 
 /// Default staleness threshold for force-release (holder inactive this long
@@ -94,12 +94,39 @@ pub const MAX_RESERVATION_TTL_SECS: u64 = 15 * 60;
 pub enum ReservationStatus {
     /// A live exclusive/shared lease (default for status-less 30031s).
     Held,
+    /// bd-lease-lifecycle-hxv4m: the TTL lapsed with uncommitted changes in
+    /// the leased paths (or unknown dirtiness). Still fences others; only the
+    /// holder or the captain clears it.
+    HeldDirty,
     /// A declared plan to edit a path set (soft-conflict tier, TTL-bounded).
     Intent,
     /// Holder-released marker (terminal).
     Released,
     /// Operator revocation (A1, terminal).
     Revoked,
+}
+
+/// bd-lease-lifecycle-hxv4m: typed lease-lifecycle failures (no stringly errors).
+#[derive(Debug, thiserror::Error)]
+pub enum LeaseLifecycleError {
+    /// The caller presented an epoch that is not the current lease's epoch.
+    #[error("stale epoch on {path}: held by {holder} at epoch {held}, given {given}")]
+    StaleEpoch {
+        path: String,
+        holder: String,
+        held: LeaseEpoch,
+        given: LeaseEpoch,
+    },
+    /// Nothing is held-dirty on the path.
+    #[error("{path} is not held-dirty")]
+    NotHeldDirty { path: String },
+    /// Neither the holder nor the captain may clear this lease.
+    #[error("{caller} may not clear {path}: held by {holder}")]
+    NotOwner {
+        path: String,
+        holder: String,
+        caller: String,
+    },
 }
 
 /// bd-adr-0028-implementation-zfnx.11 — claim fencing epochs.
@@ -654,7 +681,9 @@ impl Mailbox {
         let created = crate::index::writer::timestamp_from_us(now_us);
 
         for path in paths {
-            let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
+            let (mut model, meta) = self
+                .try_kernel_model_for_settled(project_slug, now_us)
+                .await?;
             let closed_beads = if closed_bead_reconcile_enabled() {
                 closed_bead_ids_from_cwd_ancestors()
             } else {
@@ -696,7 +725,7 @@ impl Mailbox {
             if !hard.is_empty() {
                 let epochs = hard_ids
                     .iter()
-                    .map(|id| model.leases.get(id).map_or(0, |lease| lease.epoch))
+                    .map(|id| model.leases.get(id).map_or(0, |lease| lease.epoch.0))
                     .collect();
                 result.conflicts.push(PathConflict {
                     path: path.clone(),
@@ -753,7 +782,7 @@ impl Mailbox {
                     exclusive,
                     expires_us: Some(now_us + ttl_secs as i64 * 1_000_000),
                     created_at_secs: created.as_secs() as i64,
-                    epoch,
+                    epoch: LeaseEpoch(epoch),
                     state: EntryState::Held,
                     now_us,
                 },
@@ -920,6 +949,164 @@ impl Mailbox {
         Ok(result)
     }
 
+    /// bd-lease-lifecycle-hxv4m: the pin holding the project's `captain` alias
+    /// at call time (the same alias flywheel loads).
+    async fn captain_pin(&self, project_slug: &str) -> Option<String> {
+        let pool = self.index_pool()?;
+        sqlx::query_scalar(
+            "SELECT canonical FROM agent_name_aliases WHERE project_slug = ?1 AND alias = 'captain'",
+        )
+        .bind(project_slug)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Clear a held-dirty lease. Only the holder or the captain may clear;
+    /// the presented epoch must be current. Journals a released marker.
+    pub async fn clear_held_dirty(
+        &self,
+        project_slug: &str,
+        path: &str,
+        presented: LeaseEpoch,
+        caller: &str,
+    ) -> anyhow::Result<ReleasedLease> {
+        let project_slug = &self.canonical_project(project_slug).await;
+        let _lock = self
+            .lock_project_acquire(project_slug)
+            .await
+            .map_err(|e| anyhow::anyhow!("reservation clear lock failed: {e}"))?;
+        let leases = self.resolved_leases(project_slug).await?;
+        let Some(lease) = leases
+            .into_iter()
+            .find(|l| l.status == ReservationStatus::HeldDirty && l.path_pattern == path)
+        else {
+            return Err(LeaseLifecycleError::NotHeldDirty { path: path.into() }.into());
+        };
+        let names = self.agent_name_map(project_slug).await;
+        let holder_name = names.get(&lease.agent_pubkey).cloned().unwrap_or_default();
+        if lease.epoch != presented.0 {
+            return Err(LeaseLifecycleError::StaleEpoch {
+                path: path.into(),
+                holder: holder_name,
+                held: LeaseEpoch(lease.epoch),
+                given: presented,
+            }
+            .into());
+        }
+        let caller_keys = self.agent_keys_for_resolved(project_slug, caller).await?;
+        let caller_hex = caller_keys.public_key().to_hex();
+        let is_holder = caller_hex == lease.agent_pubkey;
+        let captain = self.captain_pin(project_slug).await;
+        let is_captain = captain.as_deref() == Some(caller);
+        if !is_holder && !is_captain {
+            return Err(LeaseLifecycleError::NotOwner {
+                path: path.into(),
+                holder: holder_name,
+                caller: caller.into(),
+            }
+            .into());
+        }
+        let (_, effects) = self
+            .kernel_tick(
+                project_slug,
+                &KernelMsg::ClearHeldDirty {
+                    id: lease.id.clone(),
+                },
+            )
+            .await;
+        if !effects
+            .iter()
+            .any(|e| matches!(e, KernelEffect::Released { .. }))
+        {
+            return Err(LeaseLifecycleError::NotHeldDirty { path: path.into() }.into());
+        }
+        let signer = if is_holder {
+            &caller_keys
+        } else {
+            self.operator
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("no operator key configured"))?
+        };
+        let d = format!("{project_slug}:{path}");
+        let target = revocation_target(&lease.id)?;
+        let tags = with_project_scoping(
+            toron_kind(FILE_RESERVATION),
+            vec![
+                Tag::identifier(&d),
+                Tag::custom("status", ["released"]),
+                Tag::event(target),
+                Tag::custom("a", [format!("30031:{}:{d}", lease.agent_pubkey)]),
+            ],
+            Some(project_slug),
+        );
+        let event = build_event(
+            signer,
+            toron_kind(FILE_RESERVATION),
+            marker_content("released", None, lease.epoch),
+            tags,
+            self.now_timestamp(),
+        )?;
+        self.bus.publish(event.clone()).await?;
+        self.project_lease_status(
+            project_slug,
+            &lease.agent_pubkey,
+            path,
+            lease.epoch as i64,
+            "released",
+        )
+        .await;
+        self.record_transition(project_slug, &d, "released", &event.id);
+        Ok(ReleasedLease {
+            path: path.into(),
+            mode: if lease.exclusive {
+                "exclusive"
+            } else {
+                "shared"
+            }
+            .into(),
+            holder: holder_name,
+        })
+    }
+
+    /// The epoch fence for commit: the caller's live lease on `path` must
+    /// carry exactly `presented`.
+    fn assert_presented_epoch(
+        model: &KernelModel,
+        meta: &LeaseMeta,
+        holder_hex: &str,
+        path: &str,
+        presented: LeaseEpoch,
+    ) -> Result<(), LeaseLifecycleError> {
+        let mine = model.leases.values().find(|e| {
+            e.holder == holder_hex
+                && matches!(e.state, EntryState::Held | EntryState::HeldDirty)
+                && overlaps(&e.path_pattern, path)
+        });
+        match mine {
+            Some(lease) if lease.epoch == presented => Ok(()),
+            Some(lease) => Err(LeaseLifecycleError::StaleEpoch {
+                path: path.into(),
+                holder: meta
+                    .get(&lease.id)
+                    .map(|(name, _, _)| name.clone())
+                    .unwrap_or_default(),
+                held: lease.epoch,
+                given: presented,
+            }),
+            None => Err(LeaseLifecycleError::NotOwner {
+                path: path.into(),
+                holder: "none".into(),
+                caller: meta
+                    .values()
+                    .find(|_| false)
+                    .map(|(name, _, _)| name.clone())
+                    .unwrap_or_default(),
+            }),
+        }
+    }
+
     /// `check_file_reservation_conflicts`: symmetric-glob conflict report for
     /// paths vs OTHER agents' active reservations, split into hard (held) and
     /// soft (in-TTL intent) tiers (ADR-0011 Spec 4). `conflict_free` keeps its
@@ -931,6 +1118,19 @@ impl Mailbox {
         agent_name: &str,
         paths: &[String],
     ) -> anyhow::Result<ConflictReport> {
+        self.check_file_reservation_conflicts_with_epoch(project_slug, agent_name, paths, None)
+            .await
+    }
+
+    /// Same report, with the caller's acquired epoch: a lease that is no
+    /// longer theirs at that epoch fails with holder and epoch named.
+    pub async fn check_file_reservation_conflicts_with_epoch(
+        &self,
+        project_slug: &str,
+        agent_name: &str,
+        paths: &[String],
+        presented_epoch: Option<LeaseEpoch>,
+    ) -> anyhow::Result<ConflictReport> {
         let project_slug = &self.canonical_project(project_slug).await;
         let agent_keys = self.agent_keys_for(project_slug, agent_name)?;
         let mut report = ConflictReport {
@@ -940,6 +1140,22 @@ impl Mailbox {
         for path in paths {
             let now_us = self.now_us();
             let (mut model, meta) = self.try_kernel_model_for(project_slug).await?;
+            for lease in model.leases.values_mut() {
+                if lease.state == EntryState::Held
+                    && lease.expires_us.is_some_and(|exp| exp <= now_us)
+                {
+                    lease.state = EntryState::HeldDirty;
+                }
+            }
+            if let Some(presented) = presented_epoch {
+                Self::assert_presented_epoch(
+                    &model,
+                    &meta,
+                    &agent_keys.public_key().to_hex(),
+                    path,
+                    presented,
+                )?;
+            }
             let closed_beads = if closed_bead_reconcile_enabled() {
                 closed_bead_ids_from_cwd_ancestors()
             } else {
@@ -1815,7 +2031,9 @@ impl Mailbox {
             .filter(|e| {
                 matches!(
                     lease_status(e),
-                    ReservationStatus::Revoked | ReservationStatus::Released
+                    ReservationStatus::Revoked
+                        | ReservationStatus::Released
+                        | ReservationStatus::HeldDirty
                 )
             })
             .max_by(|a, b| lease_event_order(a, b));
@@ -1980,6 +2198,47 @@ impl Mailbox {
                 });
             }
         }
+        // bd-lease-lifecycle-hxv4m: a held-dirty row is a projection-derived
+        // state (the marker is operator-signed and cannot replace the holder's
+        // coordinate). Override the bus-resolved Held entry, or add one.
+        if let Some(pool) = self.index_pool() {
+            let rows: Vec<(String, String, String, i64, Option<String>, String)> = sqlx::query_as(
+                "SELECT agent_pubkey, path_pattern, COALESCE(reason,''), exclusive, repo_root, \
+                        COALESCE(event_id,'') \
+                 FROM file_reservations \
+                 WHERE project_slug = ?1 AND status = 'held_dirty'",
+            )
+            .bind(project_slug)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+            for (pubkey, path, reason, exclusive, repo_root, event_id) in rows {
+                let prior = out
+                    .iter()
+                    .find(|l| l.agent_pubkey == pubkey && l.path_pattern == path)
+                    .cloned();
+                let epoch = prior.as_ref().map(|l| l.epoch).unwrap_or(0);
+                out.retain(|l| !(l.agent_pubkey == pubkey && l.path_pattern == path));
+                out.push(ResolvedLease {
+                    id: prior
+                        .as_ref()
+                        .map(|l| l.id.clone())
+                        .filter(|id| !id.starts_with("mirror:"))
+                        .unwrap_or(event_id),
+                    agent_pubkey: pubkey,
+                    path_pattern: path,
+                    exclusive: exclusive != 0,
+                    reason,
+                    expires_ts_us: None,
+                    status: ReservationStatus::HeldDirty,
+                    created_at_secs: prior.as_ref().map(|l| l.created_at_secs).unwrap_or(0),
+                    epoch,
+                    expired: true,
+                    liveness_extended: false,
+                    repo_root,
+                });
+            }
+        }
         // bd-ll7bs: an expired lease with waiters must hand over on the READ,
         // not on some unrelated later release. The inflight guard stops the
         // sweep's own board read from recursing into another sweep.
@@ -2000,7 +2259,9 @@ impl Mailbox {
                 operator_hex.as_deref() == Some(&ev.pubkey.to_hex())
                     && matches!(
                         lease_status(ev),
-                        ReservationStatus::Revoked | ReservationStatus::Released
+                        ReservationStatus::Revoked
+                            | ReservationStatus::Released
+                            | ReservationStatus::HeldDirty
                     )
             })
             .collect();
@@ -2037,7 +2298,13 @@ impl Mailbox {
             if status == ReservationStatus::Revoked || status == ReservationStatus::Released {
                 continue;
             }
-            if let Some(exp) = winning.tags.expiration()
+            // An operator-signed held-dirty marker is not a lease of its own:
+            // it attaches to the holder's coordinate via the marker pass above.
+            if operator_hex.as_deref() == Some(&pubkey) && status == ReservationStatus::HeldDirty {
+                continue;
+            }
+            if status != ReservationStatus::HeldDirty
+                && let Some(exp) = winning.tags.expiration()
                 && (exp.as_secs() as i64) <= now_secs
             {
                 continue;
@@ -2157,7 +2424,12 @@ impl Mailbox {
             .resolved_leases(project_slug)
             .await?
             .into_iter()
-            .filter(|l| l.status == ReservationStatus::Held)
+            .filter(|l| {
+                matches!(
+                    l.status,
+                    ReservationStatus::Held | ReservationStatus::HeldDirty
+                )
+            })
             .map(|l| Reservation {
                 id: l.id,
                 agent_name: String::new(),
@@ -2166,7 +2438,7 @@ impl Mailbox {
                 exclusive: l.exclusive,
                 reason: l.reason,
                 expires_ts_us: l.expires_ts_us,
-                status: ReservationStatus::Held,
+                status: l.status,
                 epoch: l.epoch,
                 repo_root: l.repo_root,
             })
@@ -2371,6 +2643,104 @@ impl Mailbox {
         Ok(Self::kernel_model_from(leases, &names))
     }
 
+    /// bd-lease-lifecycle-hxv4m: settle expired leases before an acquire
+    /// decides. Expired + clean is free at once (bd-uuei6); expired + dirty
+    /// (or unknown) becomes held-dirty and keeps fencing.
+    async fn try_kernel_model_for_settled(
+        &self,
+        project_slug: &str,
+        now_us: i64,
+    ) -> anyhow::Result<(KernelModel, LeaseMeta)> {
+        let leases = self.resolved_leases(project_slug).await?;
+        let settled = self
+            .settle_expired_dirty(project_slug, leases, now_us)
+            .await;
+        let names = self.agent_name_map(project_slug).await;
+        Ok(Self::kernel_model_from(settled, &names))
+    }
+
+    /// Settle every expired Held lease: clean paths free it, dirty or unknown
+    /// paths move it to held-dirty (fail safe) and journal one marker.
+    async fn settle_expired_dirty(
+        &self,
+        project_slug: &str,
+        leases: Vec<ResolvedLease>,
+        now_us: i64,
+    ) -> Vec<ResolvedLease> {
+        let mut out = Vec::with_capacity(leases.len());
+        for mut lease in leases {
+            if !matches!(lease.status, ReservationStatus::Held)
+                || !lease.expires_ts_us.is_some_and(|exp| exp <= now_us)
+            {
+                out.push(lease);
+                continue;
+            }
+            let evidence = match lease.repo_root.as_deref() {
+                Some(root) => self
+                    .evidence_batch_cached(
+                        std::path::Path::new(root),
+                        &[lease.path_pattern.clone()],
+                        now_us,
+                    )
+                    .into_iter()
+                    .next()
+                    .unwrap_or(super::dirty_path::PathEvidence::Unknown),
+                None => super::dirty_path::PathEvidence::Unknown,
+            };
+            if matches!(evidence, super::dirty_path::PathEvidence::Clean { .. }) {
+                continue;
+            }
+            self.publish_held_dirty_marker(project_slug, &lease).await;
+            self.project_lease_status(
+                project_slug,
+                &lease.agent_pubkey,
+                &lease.path_pattern,
+                lease.epoch as i64,
+                "held_dirty",
+            )
+            .await;
+            lease.status = ReservationStatus::HeldDirty;
+            lease.expires_ts_us = None;
+            lease.liveness_extended = false;
+            out.push(lease);
+        }
+        out
+    }
+
+    /// Journal the held-dirty transition. The marker is operator-signed (the
+    /// observer cannot sign for the holder) and attaches to the lease
+    /// coordinate by its `e`/`a` tags.
+    async fn publish_held_dirty_marker(&self, project_slug: &str, lease: &ResolvedLease) {
+        let Some(operator) = self.operator.as_ref() else {
+            return;
+        };
+        let Ok(target) = revocation_target(&lease.id) else {
+            return;
+        };
+        let d = format!("{project_slug}:{}", lease.path_pattern);
+        let tags = with_project_scoping(
+            toron_kind(FILE_RESERVATION),
+            vec![
+                Tag::identifier(&d),
+                Tag::custom("status", ["held-dirty"]),
+                Tag::event(target),
+                Tag::custom("a", [format!("30031:{}:{d}", lease.agent_pubkey)]),
+            ],
+            Some(project_slug),
+        );
+        let content = marker_content("held-dirty", None, lease.epoch);
+        if let Ok(event) = build_event(
+            operator,
+            toron_kind(FILE_RESERVATION),
+            content,
+            tags,
+            self.now_timestamp(),
+        ) && let Err(e) = self.bus.publish(event).await
+        {
+            tracing::warn!("held-dirty marker publish failed for {d}: {e}");
+        }
+    }
+
     async fn kernel_model_for(&self, project_slug: &str) -> (KernelModel, LeaseMeta) {
         let leases = match self.resolved_leases(project_slug).await {
             Ok(leases) => leases,
@@ -2401,6 +2771,7 @@ impl Mailbox {
         for l in leases {
             let state = match l.status {
                 ReservationStatus::Held => EntryState::Held,
+                ReservationStatus::HeldDirty => EntryState::HeldDirty,
                 ReservationStatus::Intent => EntryState::Intent,
                 _ => continue,
             };
@@ -2415,7 +2786,7 @@ impl Mailbox {
                     exclusive: l.exclusive,
                     expires_us: l.expires_ts_us,
                     created_at_secs: l.created_at_secs,
-                    epoch: l.epoch,
+                    epoch: LeaseEpoch(l.epoch),
                     state,
                     liveness_extended: l.liveness_extended,
                 },
@@ -2477,7 +2848,7 @@ impl Mailbox {
                     exclusive: probe.exclusive,
                     expires_us: probe.expires_us,
                     created_at_secs: probe.now_us / 1_000_000,
-                    epoch: probe.epoch,
+                    epoch: LeaseEpoch(probe.epoch),
                     state: EntryState::Held,
                     now_us: probe.now_us,
                 },
@@ -2675,7 +3046,7 @@ impl Mailbox {
                     exclusive: holder.exclusive,
                     expires_us: None,
                     created_at_secs: acquire_ts.as_secs() as i64,
-                    epoch: acquire_epoch,
+                    epoch: LeaseEpoch(acquire_epoch),
                     state: EntryState::Held,
                     now_us: self.now_us(),
                 },
@@ -3454,8 +3825,9 @@ pub struct GhostRelease {
 fn lease_event_order(a: &Event, b: &Event) -> std::cmp::Ordering {
     fn status_rank(event: &Event) -> u8 {
         match lease_status(event) {
-            ReservationStatus::Revoked => 3,
-            ReservationStatus::Released => 2,
+            ReservationStatus::Revoked => 4,
+            ReservationStatus::Released => 3,
+            ReservationStatus::HeldDirty => 2,
             ReservationStatus::Held => 1,
             ReservationStatus::Intent => 0,
         }
@@ -3483,11 +3855,17 @@ pub fn lease_status(winning: &Event) -> ReservationStatus {
         .and_then(|t| t.as_slice().get(1).map(ToString::to_string));
     match status_tag.as_deref() {
         Some("intent") => ReservationStatus::Intent,
+        Some("held-dirty") | Some("held_dirty") => ReservationStatus::HeldDirty,
         Some("released") => ReservationStatus::Released,
         _ if winning.content.contains("status:released")
             || winning.content.contains("\"status\":\"released\"") =>
         {
             ReservationStatus::Released
+        }
+        _ if winning.content.contains("status:held-dirty")
+            || winning.content.contains("\"status\":\"held-dirty\"") =>
+        {
+            ReservationStatus::HeldDirty
         }
         _ => ReservationStatus::Held,
     }

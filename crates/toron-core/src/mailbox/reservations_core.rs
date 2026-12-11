@@ -26,11 +26,25 @@ use serde::{Deserialize, Serialize};
 /// intent auto-expires this long after declaration unless converted).
 pub const INTENT_TTL_SECS: i64 = 5 * 60;
 
+/// Fencing epoch (monotonic per (project, path, holder); carried, not decided here).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LeaseEpoch(pub u64);
+
+impl std::fmt::Display for LeaseEpoch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Entry lifecycle (subset of `ReservationStatus` the kernel decides on).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntryState {
     Held,
     Intent,
+    /// bd-lease-lifecycle-hxv4m: the TTL lapsed with uncommitted changes in
+    /// the leased paths (or unknown dirtiness). Still fences others; only the
+    /// holder or the captain clears it.
+    HeldDirty,
 }
 
 /// One projected lease/intent row. Plain data: no handles, no locks.
@@ -45,7 +59,7 @@ pub struct LeaseEntry {
     /// Declaration time (unix seconds; bounds intent TTL).
     pub created_at_secs: i64,
     /// Fencing epoch (monotonic per coordinate; carried, not decided here).
-    pub epoch: u64,
+    pub epoch: LeaseEpoch,
     pub state: EntryState,
     /// Liveness-oracle voucher (bd-lease-liveness-bo0g): an expired TTL
     /// still blocks while the holder's session is live.
@@ -81,7 +95,7 @@ pub enum KernelMsg {
         exclusive: bool,
         expires_us: Option<i64>,
         created_at_secs: i64,
-        epoch: u64,
+        epoch: LeaseEpoch,
         state: EntryState,
         now_us: i64,
     },
@@ -104,12 +118,16 @@ pub enum KernelMsg {
         exclusive: bool,
         expires_us: Option<i64>,
         created_at_secs: i64,
-        epoch: u64,
+        epoch: LeaseEpoch,
         state: EntryState,
         now_us: i64,
     },
     /// Sweep expired TTLs and stale intents at host time `now_us`.
     ExpireTick { now_us: i64 },
+    /// The TTL lapsed with changes present (or unknown dirtiness): fence it.
+    MarkHeldDirty { id: String },
+    /// The holder or the captain cleared a held-dirty lease.
+    ClearHeldDirty { id: String },
 }
 
 /// Intents the core journals; the host executes. No I/O in [`tick`].
@@ -130,6 +148,9 @@ pub enum KernelEffect {
     },
     Expired {
         ids: Vec<String>,
+    },
+    HeldDirty {
+        id: String,
     },
     /// The transfer source was absent: no release happened.
     MissingSource {
@@ -157,6 +178,9 @@ const fn ttl_live(entry: &LeaseEntry, now_us: i64) -> bool {
 }
 
 const fn is_live(entry: &LeaseEntry, now_us: i64) -> bool {
+    if matches!(entry.state, EntryState::HeldDirty) {
+        return true;
+    }
     if ttl_live(entry, now_us) {
         return true;
     }
@@ -172,7 +196,7 @@ fn entry_blocks(entry: &LeaseEntry, requester: &str, path: &str, now_us: i64) ->
         && entry.exclusive
         && is_live(entry, now_us)
         && match entry.state {
-            EntryState::Held => true,
+            EntryState::Held | EntryState::HeldDirty => true,
             EntryState::Intent => intent_live(entry, now_us),
         }
         && overlaps(&entry.path_pattern, path)
@@ -361,6 +385,21 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
             }
             _ => (next, Vec::new()),
         },
+        KernelMsg::MarkHeldDirty { id } => match next.leases.get_mut(id) {
+            Some(entry) if entry.state == EntryState::Held => {
+                entry.state = EntryState::HeldDirty;
+                entry.liveness_extended = false;
+                (next, vec![KernelEffect::HeldDirty { id: id.clone() }])
+            }
+            _ => (next, Vec::new()),
+        },
+        KernelMsg::ClearHeldDirty { id } => {
+            if next.leases.remove(id).is_some() {
+                (next, vec![KernelEffect::Released { id: id.clone() }])
+            } else {
+                (next, Vec::new())
+            }
+        }
         KernelMsg::ExpireTick { now_us } => {
             let mut dead: Vec<String> = next
                 .leases
@@ -388,15 +427,17 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
 pub fn machine_config() -> serde_json::Value {
     serde_json::json!({
         "machine": "reservations_core",
-        "states": ["Held", "Intent"],
+        "states": ["Held", "HeldDirty", "Intent"],
         "transitions": [
             {"on": "Acquire", "guard": "no_live_exclusive_conflict", "effects": ["Granted", "Denied"]},
             {"on": "Release", "guard": null, "effects": ["Released"]},
             {"on": "Renew", "guard": "holder_matches", "effects": ["Renewed"]},
             {"on": "Transfer", "guard": "source_exists_and_target_unblocked", "effects": ["Released", "Granted", "Denied"]},
             {"on": "ExpireTick", "guard": null, "effects": ["Expired"]},
+            {"on": "MarkHeldDirty", "guard": "ttl_lapsed_with_dirty_or_unknown", "effects": ["HeldDirty"]},
+            {"on": "ClearHeldDirty", "guard": "holder_or_captain", "effects": ["Released"]},
         ],
-        "guards": ["ttl_live", "is_live", "intent_live", "entry_blocks"],
+        "guards": ["ttl_live", "is_live", "intent_live", "entry_blocks", "holder_or_captain"],
     })
 }
 
@@ -556,7 +597,7 @@ mod kernel_tests {
             exclusive,
             expires_us: Some(now_us + 3_600_000_000),
             created_at_secs: 1_700_000_000,
-            epoch: 0,
+            epoch: LeaseEpoch(0),
             state: EntryState::Held,
             now_us,
         }
@@ -734,7 +775,7 @@ mod kernel_tests {
                 exclusive: true,
                 expires_us: Some(500),
                 created_at_secs: 1,
-                epoch: 0,
+                epoch: LeaseEpoch(0),
                 state: EntryState::Held,
                 liveness_extended: true,
             },
@@ -773,7 +814,7 @@ mod kernel_tests {
                 exclusive: true,
                 expires_us: Some(now_us + 3_600_000_000),
                 created_at_secs: 1_700_000_000,
-                epoch: 1,
+                epoch: LeaseEpoch(1),
                 state: EntryState::Held,
                 now_us,
             },
@@ -804,7 +845,7 @@ mod kernel_tests {
                 exclusive: true,
                 expires_us: None,
                 created_at_secs: 1_700_000_000,
-                epoch: 1,
+                epoch: LeaseEpoch(1),
                 state: EntryState::Held,
                 now_us: 1_000,
             },
@@ -837,7 +878,7 @@ mod kernel_tests {
                 exclusive: true,
                 expires_us: None,
                 created_at_secs: 1_700_000_000,
-                epoch: 1,
+                epoch: LeaseEpoch(1),
                 state: EntryState::Held,
                 now_us,
             },

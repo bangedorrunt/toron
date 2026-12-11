@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
 use toron_core::index::schema;
 use toron_core::index::writer::{Clock, FakeClock};
-use toron_core::mailbox::dirty_path::UnknownDirtyPathSource;
+use toron_core::mailbox::dirty_path::{DirtyPathSource, PathEvidence};
 use toron_core::mailbox::reservations::DEFAULT_RESERVATION_TTL_SECS;
 use toron_core::mailbox::{Mailbox, Reservation, overlaps};
 use toron_core::nostr::identity::AgentProfile;
@@ -81,6 +81,20 @@ fn lease_key(r: &Reservation) -> (String, String) {
     (r.agent_pubkey.clone(), r.path_pattern.clone())
 }
 
+/// Deterministic dirty-path evidence for the sim (the production source shells
+/// out to git; these tests decide expiry by state, not by the tree).
+struct FixedEvidence(PathEvidence);
+
+impl DirtyPathSource for FixedEvidence {
+    fn evidence(&self, _repo_root: &std::path::Path, _path: &str) -> PathEvidence {
+        self.0.clone()
+    }
+}
+
+fn clean() -> Arc<dyn DirtyPathSource> {
+    Arc::new(FixedEvidence(PathEvidence::Clean { last_edit_ts_us: 0 }))
+}
+
 async fn world() -> (
     Mailbox,
     Arc<FakeClock>,
@@ -109,7 +123,7 @@ async fn world() -> (
     .with_agent_passphrase(PASSPHRASE)
     .with_index_pool(pool.clone())
     .with_clock(clock.clone())
-    .with_dirty_source(Arc::new(UnknownDirtyPathSource));
+    .with_dirty_source(clean());
     let mut pubkeys: [String; PINS.len()] = std::array::from_fn(|_| String::new());
     for (i, pin) in PINS.iter().enumerate() {
         let agent = mailbox
@@ -248,7 +262,7 @@ async fn run_case(ops: &[Op]) {
                     let m = &mailbox;
                     futures.push(Box::pin(async move {
                         let r = m
-                            .file_reservation_paths(
+                            .file_reservation_paths_with_root(
                                 PROJECT,
                                 PINS[*agent],
                                 &paths,
@@ -260,6 +274,10 @@ async fn run_case(ops: &[Op]) {
                                 // every lease in the schedule (bd-double-exclusive-
                                 // grant-lee4p).
                                 None,
+                                // A real root so expiry uses the deterministic
+                                // clean evidence source (unknown would fail safe
+                                // to held-dirty and fence every expiry).
+                                Some("/tmp/sim-root"),
                             )
                             .await
                             .expect("acquire");
@@ -364,7 +382,7 @@ async fn run_case(ops: &[Op]) {
 
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT agent_pubkey, path_pattern FROM file_reservations \
-             WHERE project_slug = ?1 AND status = 'active'",
+             WHERE project_slug = ?1 AND status IN ('active','held_dirty')",
         )
         .bind(PROJECT)
         .fetch_all(&pool)
@@ -838,6 +856,160 @@ fn proof_seed_i1_batch_4_does_not_double_grant() {
     for _ in 0..5 {
         runtime.block_on(run_case(&schedule));
     }
+}
+
+/// bd-lease-lifecycle-hxv4m / bd-uuei6: an expired lease with a clean tree is
+/// free at once, even while its holder still looks live.
+#[tokio::test]
+async fn expired_clean_lease_is_free_at_once() {
+    let (mailbox, clock, _pool, db, data_dir, _pubkeys) = world().await;
+    let lease = mailbox
+        .file_reservation_paths_with_root(
+            PROJECT,
+            "AmberFinch",
+            &["src/a.rs".into()],
+            Some(1),
+            true,
+            None,
+            Some("/tmp/sim-root"),
+        )
+        .await
+        .expect("acquire");
+    assert_eq!(lease.granted.len(), 1);
+    clock.advance(2_000_000);
+    let second = mailbox
+        .file_reservation_paths(
+            PROJECT,
+            "BlueLake",
+            &["src/a.rs".into()],
+            Some(30),
+            true,
+            None,
+        )
+        .await
+        .expect("second acquire");
+    assert_eq!(
+        second.granted.len(),
+        1,
+        "expired clean lease must not block (bd-uuei6)"
+    );
+    let _ = std::fs::remove_file(&db);
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+/// bd-lease-lifecycle-hxv4m: expired with dirty (or unknown) paths becomes
+/// held-dirty; another pin is denied; the captain clears it.
+#[tokio::test]
+async fn expired_dirty_lease_is_held_until_the_captain_clears_it() {
+    let db = std::env::temp_dir().join(format!("toron-held-dirty-{}.sqlite", uuid::Uuid::new_v4()));
+    let pool = schema::connect(db.to_str().unwrap())
+        .await
+        .expect("connect");
+    schema::migrate(&pool).await.expect("migrate");
+    let clock = Arc::new(FakeClock::new(1_700_000_000_000_000));
+    let bus =
+        InProcessBus::open_with_clock(pool.clone(), InProcessBusConfig::default(), clock.clone())
+            .await
+            .expect("bus");
+    let data_dir =
+        std::env::temp_dir().join(format!("toron-held-dirty-data-{}", uuid::Uuid::new_v4()));
+    let mailbox = Mailbox::new(
+        Arc::new(bus),
+        data_dir.clone(),
+        Some(toron_core::keys::generate()),
+    )
+    .with_agent_passphrase(PASSPHRASE)
+    .with_index_pool(pool.clone())
+    .with_clock(clock.clone())
+    .with_dirty_source(Arc::new(FixedEvidence(PathEvidence::Dirty {
+        last_edit_ts_us: 0,
+    })));
+    for pin in PINS {
+        mailbox
+            .register_agent(
+                PROJECT,
+                &AgentProfile {
+                    name: pin.to_string(),
+                    program: None,
+                    model: None,
+                    persona: None,
+                    task_description: None,
+                },
+            )
+            .await
+            .expect("register");
+    }
+    let lease = mailbox
+        .file_reservation_paths_with_root(
+            PROJECT,
+            "AmberFinch",
+            &["src/a.rs".into()],
+            Some(1),
+            true,
+            None,
+            Some("/tmp/sim-root"),
+        )
+        .await
+        .expect("acquire");
+    let epoch = lease.granted[0].epoch;
+    clock.advance(2_000_000);
+    let second = mailbox
+        .file_reservation_paths(
+            PROJECT,
+            "BlueLake",
+            &["src/a.rs".into()],
+            Some(30),
+            true,
+            None,
+        )
+        .await
+        .expect("second acquire");
+    assert!(
+        second.granted.is_empty(),
+        "held-dirty must fence other pins"
+    );
+    let board = mailbox
+        .list_file_reservations(PROJECT, None, None)
+        .await
+        .expect("board");
+    assert!(
+        board
+            .iter()
+            .any(|r| r.path_pattern == "src/a.rs" && format!("{:?}", r.status) == "HeldDirty"),
+        "board must show held-dirty: {board:?}"
+    );
+    sqlx::query(
+        "INSERT INTO agent_name_aliases (project_slug, alias, canonical, created_ts_us) \
+         VALUES (?1, 'captain', 'CoralFinch', 0) \
+         ON CONFLICT (project_slug, alias) DO UPDATE SET canonical = excluded.canonical",
+    )
+    .bind(PROJECT)
+    .execute(&pool)
+    .await
+    .expect("captain alias");
+    mailbox
+        .clear_held_dirty(
+            PROJECT,
+            "src/a.rs",
+            toron_core::mailbox::reservations_core::LeaseEpoch(epoch),
+            "CoralFinch",
+        )
+        .await
+        .expect("captain clears");
+    let third = mailbox
+        .file_reservation_paths(
+            PROJECT,
+            "BlueLake",
+            &["src/a.rs".into()],
+            Some(30),
+            true,
+            None,
+        )
+        .await
+        .expect("third acquire");
+    assert_eq!(third.granted.len(), 1, "cleared lease is free");
+    let _ = std::fs::remove_file(&db);
+    let _ = std::fs::remove_dir_all(&data_dir);
 }
 
 #[test]
