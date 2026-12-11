@@ -59,7 +59,7 @@ pub enum GuardDecision {
 pub fn guard_input(status: ProgramStatus, input_box: InputBox) -> GuardDecision {
     match status {
         ProgramStatus::Unknown => GuardDecision::Refuse(RefuseReason::StatusUnknown),
-        ProgramStatus::Idle => match input_box {
+        ProgramStatus::Idle | ProgramStatus::Done => match input_box {
             InputBox::Unknown => GuardDecision::Refuse(RefuseReason::BoxUnknown),
             InputBox::HasText => GuardDecision::Refuse(RefuseReason::OperatorTyping),
             InputBox::Empty => GuardDecision::Send,
@@ -86,6 +86,17 @@ mod tests {
                 InputBox::Unknown,
                 GuardDecision::Refuse(RefuseReason::BoxUnknown),
             ),
+            (ProgramStatus::Done, InputBox::Empty, GuardDecision::Send),
+            (
+                ProgramStatus::Done,
+                InputBox::HasText,
+                GuardDecision::Refuse(RefuseReason::OperatorTyping),
+            ),
+            (
+                ProgramStatus::Done,
+                InputBox::Unknown,
+                GuardDecision::Refuse(RefuseReason::BoxUnknown),
+            ),
             (
                 ProgramStatus::Working,
                 InputBox::Empty,
@@ -93,11 +104,6 @@ mod tests {
             ),
             (
                 ProgramStatus::Blocked,
-                InputBox::Empty,
-                GuardDecision::Refuse(RefuseReason::Busy),
-            ),
-            (
-                ProgramStatus::Done,
                 InputBox::Empty,
                 GuardDecision::Refuse(RefuseReason::Busy),
             ),
