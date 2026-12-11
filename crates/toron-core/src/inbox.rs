@@ -754,12 +754,15 @@ impl InboxStore {
         }
         let mut number = None;
         if numbered {
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_log WHERE stream = ?1")
-                .bind(stream)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(unavailable)?;
-            seq = count as u64;
+            // A shown number is never reissued: compaction drops rows, not
+            // the stream's high-water mark.
+            let highest: Option<i64> =
+                sqlx::query_scalar("SELECT MAX(seq) FROM inbox_log WHERE stream = ?1")
+                    .bind(stream)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(unavailable)?;
+            seq = highest.map_or(0, |h| h as u64 + 1);
             let Some(object) = payload.as_object_mut() else {
                 return Err(
                     AppendError::NotAnEnvelope("numbered payload is not an object".into()).into(),
@@ -2618,6 +2621,31 @@ mod tests {
         InboxStore::new(pool)
     }
 
+    /// bd-board-number-max-bvx4t: compaction drops rows, not the numbering.
+    /// The next numbered append must clear every number already shown.
+    #[tokio::test]
+    async fn board_number_never_reuses_after_compaction() {
+        let s = open_store("board-number").await;
+        let stream = "board:proj/main";
+        let mut numbers = Vec::new();
+        let mut offsets = Vec::new();
+        for body in ["first", "second", "third"] {
+            let (appended, number) = s
+                .append_numbered(stream, &serde_json::json!({"body": body}))
+                .await
+                .expect("append");
+            numbers.push(number);
+            offsets.push(appended.offset);
+        }
+        assert_eq!(numbers, vec![1, 2, 3]);
+        s.compact_stream(stream, offsets[2]).await.expect("compact");
+        let (_, number) = s
+            .append_numbered(stream, &serde_json::json!({"body": "after compaction"}))
+            .await
+            .expect("append after compaction");
+        assert_eq!(number, 4, "a compacted stream reused a shown number");
+    }
+
     #[tokio::test]
     async fn inbox_store_stamps_injected_clock() {
         const AT_US: i64 = 1_700_000_000_500_000;
@@ -2632,6 +2660,35 @@ mod tests {
                 .await
                 .expect("row");
         assert_eq!(stamp, AT_US);
+    }
+
+    #[tokio::test]
+    async fn numbered_stream_keeps_its_high_water_after_compaction() {
+        let s = open_store("numbered-compaction").await;
+        let stream = "board:proj/main";
+        let mut issued = Vec::new();
+        for i in 0..3 {
+            let (_, number) = s
+                .append_numbered(stream, &serde_json::json!({"body": format!("m-{i}")}))
+                .await
+                .expect("numbered append");
+            issued.push(number);
+        }
+        assert_eq!(issued, vec![1, 2, 3]);
+
+        let rows = s.read_stream(stream, None).await.expect("read");
+        s.compact_stream(stream, rows[1].0)
+            .await
+            .expect("compact below the second row");
+
+        let (_, next) = s
+            .append_numbered(stream, &serde_json::json!({"body": "after"}))
+            .await
+            .expect("numbered append after compaction");
+        assert!(
+            next > *issued.last().expect("issued"),
+            "compaction reused a shown number: issued {issued:?}, next {next}"
+        );
     }
 
     fn task_to(epoch: u64, seq: u64, task: &str) -> Envelope {
