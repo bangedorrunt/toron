@@ -589,7 +589,7 @@ async fn pending_urgent_is_one_partial_index_seek_at_100k_rows_front_and_back() 
 
 /// The highest versioned migration on main; the urgent index is additive and
 /// raises no version. A pre-index binary resolves exactly this.
-const PRE_INDEX_MAX_MIGRATION: i64 = 33;
+const PRE_INDEX_MAX_MIGRATION: i64 = 34;
 
 #[tokio::test]
 async fn a_store_with_the_urgent_index_opens_on_the_pre_index_path() {

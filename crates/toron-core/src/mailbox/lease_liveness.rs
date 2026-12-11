@@ -6,8 +6,8 @@
 //! so an expired lease cannot look dead in one process and live in another.
 //! There is no process-local predicate and no refresh loop to drift.
 //!
-//! Activity source: `MAX(inbox_cursors.last_seen_us,
-//! inbox_cursors.last_poll_us)` joined to the roster npub, NOT the latest
+//! Activity source: `MAX(inbox_cursor.last_seen_us,
+//! inbox_cursor.last_poll_us)` joined to the roster npub, NOT the latest
 //! event authored by the pubkey. The bus stores `created_at` in whole seconds
 //! AND gift wraps randomize it up to two days into the past, so a
 //! MAX(created_at) read would call live agents stale and stale agents live.
@@ -60,9 +60,9 @@ pub async fn read_activity_snapshot(
     let cutoff_us = now_us.saturating_sub(ttl_secs as i64 * 1_000_000);
     let rows: Vec<(String, i64)> = match sqlx::query_as(
         "SELECT a.pubkey, MAX(MAX(c.last_seen_us, c.last_poll_us)) \
-         FROM inbox_cursors c \
+         FROM inbox_cursor c \
          JOIN agents a \
-           ON a.project_slug = c.project_slug AND a.name = c.agent_name \
+           ON a.pubkey = c.reader_npub AND c.stream = a.pubkey \
          WHERE MAX(c.last_seen_us, c.last_poll_us) > ?1 \
          GROUP BY a.pubkey",
     )
@@ -175,24 +175,22 @@ mod tests {
             .expect("agent");
         }
         sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_poll_us) \
-             VALUES ('demo', 'PollPin', 'P', ?1, ?2)",
+            "INSERT INTO inbox_cursor \
+             (reader_npub, stream, log_offset, updated_ts_us, last_seen_us, last_poll_us) \
+             VALUES ('cc', 'cc', 0, ?2, ?1, ?2)",
         )
         .bind(stale_us)
         .bind(fresh_us)
         .execute(&pool)
         .await
         .expect("poll cursor");
-        for (name, seen) in [
-            ("LivePin", fresh_us),
-            ("QuietPin", stale_us),
-            ("GhostPin", fresh_us),
-        ] {
+        for (pubkey, seen) in [("aa", fresh_us), ("bb", stale_us), ("dd", fresh_us)] {
             sqlx::query(
-                "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us) \
-                 VALUES ('demo', ?1, 'P', ?2)",
+                "INSERT INTO inbox_cursor \
+                 (reader_npub, stream, log_offset, updated_ts_us, last_seen_us) \
+                 VALUES (?1, ?1, 0, ?2, ?2)",
             )
-            .bind(name)
+            .bind(pubkey)
             .bind(seen)
             .execute(&pool)
             .await

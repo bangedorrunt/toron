@@ -2997,7 +2997,7 @@ impl WorkflowHost {
             if let Err(e) = me.run_trigger_loop().await {
                 warn!("workflow trigger loop exited: {e}");
             }
-            me.persist_delivery_cursors().await;
+            me.persist_workflow_cursors().await;
         })
     }
 
@@ -3073,7 +3073,7 @@ impl WorkflowHost {
                 }
                 me.drain_all_known().await;
             }
-            me.persist_delivery_cursors().await;
+            me.persist_workflow_cursors().await;
         })
     }
 
@@ -3097,7 +3097,7 @@ impl WorkflowHost {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let Some(d) = disp else { return };
-        match d.store().load_delivery_cursors().await {
+        match d.store().load_workflow_cursors().await {
             Ok(rows) => {
                 let mut snap = std::collections::BTreeMap::new();
                 for (session, json, cursor) in rows {
@@ -3128,14 +3128,14 @@ impl WorkflowHost {
     /// failure never blocks the others' save.
     pub async fn persist_hosts_cursors(hosts: &[Self]) {
         for h in hosts {
-            h.persist_delivery_cursors().await;
+            h.persist_workflow_cursors().await;
         }
     }
 
     /// Save cursor snapshots (bd-aqvg): upsert every session plus idle prune.
     /// Called by the flush tick when dirty; warn-only — persistence must
     /// never fail delivery. Crash window = marks since the last saved tick.
-    async fn persist_delivery_cursors(&self) {
+    async fn persist_workflow_cursors(&self) {
         if !self.delivery.take_dirty() {
             return;
         }
@@ -3153,7 +3153,7 @@ impl WorkflowHost {
         for (session, cur) in &snap {
             let json = serde_json::to_string(&cur.delivered).unwrap_or_else(|_| "[]".into());
             if let Err(e) = store
-                .save_delivery_cursor(session, &json, cur.cursor as i64)
+                .save_workflow_cursor(session, &json, cur.cursor as i64)
                 .await
             {
                 warn!("delivery cursor save failed: {e:#}");
@@ -3161,7 +3161,7 @@ impl WorkflowHost {
             }
         }
         let cutoff = ((self.clock)() as i64) * 1_000 - Self::CURSOR_IDLE_PRUNE_US;
-        if let Err(e) = store.prune_delivery_cursors(cutoff).await {
+        if let Err(e) = store.prune_workflow_cursors(cutoff).await {
             warn!("delivery cursor prune failed: {e:#}");
         }
     }
@@ -3296,7 +3296,7 @@ impl WorkflowHost {
             }
             drop(permit);
         }
-        self.persist_delivery_cursors().await;
+        self.persist_workflow_cursors().await;
     }
 
     /// Drive the trigger loop to completion (until the subscription closes).
@@ -4184,12 +4184,12 @@ mod tests {
         );
         let h0 = WorkflowHost::over_bus(bus0, vec![], None).expect("host");
         h0.ensure_cursors_loaded().await;
-        h0.persist_delivery_cursors().await;
+        h0.persist_workflow_cursors().await;
         let h1 = mk_host(&pool).await;
         h1.delivery.mark_delivered("sess", ["id-1"]);
         assert!(h1.delivery.take_dirty(), "new mark dirties");
         h1.delivery.mark_delivered("sess-aux", ["x"]);
-        h1.persist_delivery_cursors().await;
+        h1.persist_workflow_cursors().await;
         let h2 = mk_host(&pool).await;
         h2.ensure_cursors_loaded().await;
         let (keep, _) = h2.delivery.reserve_undelivered("sess", ["id-1", "id-2"]);
@@ -4207,7 +4207,7 @@ mod tests {
         let (keep4, _) = h4.delivery.reserve_undelivered("sess", ["id-1", "id-2"]);
         assert!(keep4.is_empty(), "tick-persisted marks survive restart");
         sqlx::query(
-            "INSERT INTO delivery_cursors (session, delivered_json, cursor, updated_us) \
+            "INSERT INTO workflow_delivery_cursor (session, delivered_json, cursor, updated_us) \
              VALUES ('bad', 'not-json', 0, 0)",
         )
         .execute(&pool)
@@ -4255,7 +4255,7 @@ mod tests {
         let h0 = WorkflowHost::over_bus(bus0, vec![], None).expect("host");
         WorkflowHost::persist_hosts_cursors(&[h1, h0, h2]).await;
         let rows = WorkflowEffectStore::new(pool)
-            .load_delivery_cursors()
+            .load_workflow_cursors()
             .await
             .expect("load");
         assert_eq!(rows.len(), 1);
@@ -4290,7 +4290,7 @@ mod tests {
         drop(tx);
         handle.await.expect("loop task ends on closed channel");
         let rows = WorkflowEffectStore::new(pool)
-            .load_delivery_cursors()
+            .load_workflow_cursors()
             .await
             .expect("load");
         assert_eq!(rows.len(), 1);

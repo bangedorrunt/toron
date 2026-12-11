@@ -762,7 +762,7 @@ impl WorkflowEffectStore {
     /// Save one session delivery-cursor snapshot (bd-aqvg): upsert by
     /// session. in_flight never reaches here (snapshot drops it); ids
     /// unconfirmed at crash stay retryable instead of restored-delivered.
-    pub async fn save_delivery_cursor(
+    pub async fn save_workflow_cursor(
         &self,
         session: &str,
         delivered_json: &str,
@@ -770,7 +770,7 @@ impl WorkflowEffectStore {
     ) -> anyhow::Result<()> {
         let now = self.clock.now_us();
         sqlx::query(
-            "INSERT INTO delivery_cursors (session, delivered_json, cursor, updated_us) \
+            "INSERT INTO workflow_delivery_cursor (session, delivered_json, cursor, updated_us) \
              VALUES (?, ?, ?, ?) \
              ON CONFLICT(session) DO UPDATE SET \
              delivered_json = excluded.delivered_json, cursor = excluded.cursor, \
@@ -786,9 +786,9 @@ impl WorkflowEffectStore {
     }
 
     /// Load all session cursors for boot restore (bd-aqvg).
-    pub async fn load_delivery_cursors(&self) -> anyhow::Result<Vec<(String, String, i64)>> {
+    pub async fn load_workflow_cursors(&self) -> anyhow::Result<Vec<(String, String, i64)>> {
         let rows = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT session, delivered_json, cursor FROM delivery_cursors",
+            "SELECT session, delivered_json, cursor FROM workflow_delivery_cursor",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -798,8 +798,8 @@ impl WorkflowEffectStore {
     /// Prune sessions idle longer than the bound (bd-aqvg): whole-session
     /// rows only. A pruned session re-delivers on next sighting — a bounded
     /// duplicate, chosen over unbounded table growth. Callers pass 90d in us.
-    pub async fn prune_delivery_cursors(&self, older_than_us: i64) -> anyhow::Result<u64> {
-        let r = sqlx::query("DELETE FROM delivery_cursors WHERE updated_us < ?")
+    pub async fn prune_workflow_cursors(&self, older_than_us: i64) -> anyhow::Result<u64> {
+        let r = sqlx::query("DELETE FROM workflow_delivery_cursor WHERE updated_us < ?")
             .bind(older_than_us)
             .execute(&self.pool)
             .await?;
@@ -2154,8 +2154,11 @@ mod workflow_effect_schema_tests {
             assert!(store.table_exists(table).await.unwrap(), "{table} exists");
         }
         assert!(
-            store.table_exists("delivery_cursors").await.unwrap(),
-            "delivery_cursors exists (bd-aqvg)"
+            store
+                .table_exists("workflow_delivery_cursor")
+                .await
+                .unwrap(),
+            "workflow_delivery_cursor exists (bd-aqvg)"
         );
     }
 
@@ -2165,19 +2168,19 @@ mod workflow_effect_schema_tests {
         let (p, _dir) = pool("cursor").await;
         let store = WorkflowEffectStore::new(p);
         store
-            .save_delivery_cursor("s1", r#"["a","b"]"#, 2)
+            .save_workflow_cursor("s1", r#"["a","b"]"#, 2)
             .await
             .unwrap();
-        let rows = store.load_delivery_cursors().await.unwrap();
+        let rows = store.load_workflow_cursors().await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "s1");
         assert_eq!(rows[0].1, r#"["a","b"]"#);
         assert_eq!(rows[0].2, 2);
         store
-            .save_delivery_cursor("s1", r#"["a","b","c"]"#, 3)
+            .save_workflow_cursor("s1", r#"["a","b","c"]"#, 3)
             .await
             .unwrap();
-        let rows = store.load_delivery_cursors().await.unwrap();
+        let rows = store.load_workflow_cursors().await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].1, r#"["a","b","c"]"#);
         assert_eq!(rows[0].2, 3);
@@ -2191,15 +2194,15 @@ mod workflow_effect_schema_tests {
         let (p, _dir) = pool("cursor-prune").await;
         let store = WorkflowEffectStore::new(p);
         let bound = crate::index::writer::Clock::now_us(&crate::index::writer::SystemClock);
-        store.save_delivery_cursor("fresh", "[]", 0).await.unwrap();
-        sqlx::query("UPDATE delivery_cursors SET updated_us = 1 WHERE session = 'fresh'")
+        store.save_workflow_cursor("fresh", "[]", 0).await.unwrap();
+        sqlx::query("UPDATE workflow_delivery_cursor SET updated_us = 1 WHERE session = 'fresh'")
             .execute(store.pool())
             .await
             .unwrap();
-        store.save_delivery_cursor("live", "[]", 0).await.unwrap();
-        let dropped = store.prune_delivery_cursors(bound).await.unwrap();
+        store.save_workflow_cursor("live", "[]", 0).await.unwrap();
+        let dropped = store.prune_workflow_cursors(bound).await.unwrap();
         assert_eq!(dropped, 1);
-        let rows = store.load_delivery_cursors().await.unwrap();
+        let rows = store.load_workflow_cursors().await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "live");
     }

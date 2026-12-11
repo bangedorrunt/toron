@@ -5149,8 +5149,9 @@ mod tests {
         let pool = mailbox.index_pool().expect("pool").clone();
         let poll_of = || async {
             sqlx::query_scalar::<_, i64>(
-                "SELECT last_poll_us FROM inbox_cursors \
-                 WHERE project_slug = 'demo' AND agent_name = 'BlueLake' AND plane = 'P'",
+                "SELECT c.last_poll_us FROM inbox_cursor c \
+                 JOIN agents a ON a.pubkey = c.reader_npub AND c.stream = a.pubkey \
+                 WHERE a.project_slug = 'demo' AND a.name = 'BlueLake'",
             )
             .fetch_one(&pool)
             .await
@@ -5169,7 +5170,7 @@ mod tests {
             .expect("acquire");
         assert!(poll_of().await.expect("acquire stamps") > 0);
 
-        sqlx::query("DELETE FROM inbox_cursors")
+        sqlx::query("DELETE FROM inbox_cursor")
             .execute(&pool)
             .await
             .expect("wipe");
@@ -5186,7 +5187,7 @@ mod tests {
             "a holder that only renews stays vouched: {map:?}"
         );
 
-        sqlx::query("DELETE FROM inbox_cursors")
+        sqlx::query("DELETE FROM inbox_cursor")
             .execute(&pool)
             .await
             .expect("wipe");
@@ -5203,7 +5204,7 @@ mod tests {
             .expect("send");
         assert!(poll_of().await.expect("send stamps") > 0);
 
-        sqlx::query("DROP TABLE inbox_cursors")
+        sqlx::query("DROP TABLE inbox_cursor")
             .execute(&pool)
             .await
             .expect("drop");
@@ -5332,10 +5333,13 @@ mod tests {
             .expect("a acquire");
         assert_eq!(a_acq.granted.len(), 1);
         clock.advance(2_000_000);
-        sqlx::query("DELETE FROM inbox_cursors WHERE agent_name = 'BlueLake'")
-            .execute(&pool)
-            .await
-            .expect("idle a");
+        sqlx::query(
+            "DELETE FROM inbox_cursor WHERE reader_npub IN \
+             (SELECT pubkey FROM agents WHERE project_slug = 'demo' AND name = 'BlueLake')",
+        )
+        .execute(&pool)
+        .await
+        .expect("idle a");
         let b_acq = mailbox
             .file_reservation_paths("demo", "RoseDune", &path, Some(60), true, None)
             .await
@@ -8354,10 +8358,13 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
 
         let pool = mailbox.index_pool().expect("pool").clone();
-        sqlx::query("DELETE FROM inbox_cursors WHERE agent_name = 'BlueLake'")
-            .execute(&pool)
-            .await
-            .expect("lapse bluelake activity");
+        sqlx::query(
+            "DELETE FROM inbox_cursor WHERE reader_npub IN \
+             (SELECT pubkey FROM agents WHERE project_slug = 'demo' AND name = 'BlueLake')",
+        )
+        .execute(&pool)
+        .await
+        .expect("lapse bluelake activity");
 
         let b_acq = mailbox
             .file_reservation_paths(

@@ -885,8 +885,9 @@ impl Mailbox {
             );
         };
         let row: Option<i64> = sqlx::query_scalar(
-            "SELECT last_seen_us FROM inbox_cursors \
-             WHERE project_slug = ?1 AND agent_name = ?2 AND plane = 'P'",
+            "SELECT c.last_seen_us FROM inbox_cursor c \
+             JOIN agents a ON a.pubkey = c.reader_npub AND c.stream = a.pubkey \
+             WHERE a.project_slug = ?1 AND a.name = ?2",
         )
         .bind(project)
         .bind(agent)
@@ -911,10 +912,12 @@ impl Mailbox {
             return;
         };
         let _ = sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_poll_us) \
-             VALUES (?1, ?2, 'P', 0, ?3) \
-             ON CONFLICT(project_slug, agent_name, plane) \
-             DO UPDATE SET last_poll_us = MAX(last_poll_us, excluded.last_poll_us)",
+            "INSERT INTO inbox_cursor \
+             (reader_npub, stream, log_offset, updated_ts_us, last_poll_us) \
+             SELECT a.pubkey, a.pubkey, 0, ?3, ?3 FROM agents a \
+             WHERE a.project_slug = ?1 AND a.name = ?2 \
+             ON CONFLICT(reader_npub, stream) DO UPDATE SET \
+               last_poll_us = MAX(inbox_cursor.last_poll_us, excluded.last_poll_us)",
         )
         .bind(project)
         .bind(agent)
@@ -936,27 +939,31 @@ impl Mailbox {
             return Ok(());
         };
         let ids = serde_json::to_string(seen_ids)?;
+        let now_us = self.now_us();
         sqlx::query(
-            "INSERT INTO inbox_cursors (project_slug, agent_name, plane, last_seen_us, last_seen_ids) \
-             VALUES (?1, ?2, 'P', ?3, ?4) \
-             ON CONFLICT(project_slug, agent_name, plane) \
-             DO UPDATE SET \
-               last_seen_us = MAX(last_seen_us, excluded.last_seen_us), \
+            "INSERT INTO inbox_cursor \
+             (reader_npub, stream, log_offset, updated_ts_us, last_seen_us, last_seen_ids) \
+             SELECT a.pubkey, a.pubkey, 0, ?5, ?3, ?4 FROM agents a \
+             WHERE a.project_slug = ?1 AND a.name = ?2 \
+             ON CONFLICT(reader_npub, stream) DO UPDATE SET \
+               last_seen_us = MAX(inbox_cursor.last_seen_us, excluded.last_seen_us), \
                last_seen_ids = CASE \
-                 WHEN excluded.last_seen_us > last_seen_us THEN excluded.last_seen_ids \
-                 WHEN excluded.last_seen_us = last_seen_us THEN ( \
+                 WHEN excluded.last_seen_us > inbox_cursor.last_seen_us THEN excluded.last_seen_ids \
+                 WHEN excluded.last_seen_us = inbox_cursor.last_seen_us THEN ( \
                    SELECT json_group_array(value) FROM ( \
-                     SELECT value FROM json_each(last_seen_ids) \
+                     SELECT value FROM json_each(inbox_cursor.last_seen_ids) \
                      UNION SELECT value FROM json_each(excluded.last_seen_ids) \
                      ORDER BY value \
                    ) \
                  ) \
-                 ELSE last_seen_ids END",
+                 ELSE inbox_cursor.last_seen_ids END, \
+               updated_ts_us = MAX(inbox_cursor.updated_ts_us, excluded.updated_ts_us)",
         )
         .bind(project)
         .bind(agent)
         .bind(seen_us)
         .bind(ids)
+        .bind(now_us)
         .execute(pool)
         .await?;
         Ok(())
@@ -979,8 +986,9 @@ impl Mailbox {
             );
         };
         let row: Option<(i64, String)> = sqlx::query_as(
-            "SELECT last_seen_us, last_seen_ids FROM inbox_cursors \
-             WHERE project_slug = ?1 AND agent_name = ?2 AND plane = 'P'",
+            "SELECT c.last_seen_us, c.last_seen_ids FROM inbox_cursor c \
+             JOIN agents a ON a.pubkey = c.reader_npub AND c.stream = a.pubkey \
+             WHERE a.project_slug = ?1 AND a.name = ?2",
         )
         .bind(project_slug)
         .bind(agent)
@@ -6685,8 +6693,9 @@ mod tests {
             .await
             .expect("empty inbox still reads");
         let row: (i64, i64) = sqlx::query_as(
-            "SELECT last_seen_us, last_poll_us FROM inbox_cursors \
-             WHERE project_slug = 'demo' AND agent_name = 'BlueLake' AND plane = 'P'",
+            "SELECT c.last_seen_us, c.last_poll_us FROM inbox_cursor c \
+             JOIN agents a ON a.pubkey = c.reader_npub AND c.stream = a.pubkey \
+             WHERE a.project_slug = 'demo' AND a.name = 'BlueLake'",
         )
         .fetch_one(&pool)
         .await

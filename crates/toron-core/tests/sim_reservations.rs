@@ -165,11 +165,14 @@ async fn run_case(ops: &[Op]) {
             match op {
                 Op::Advance { secs } => clock.advance(*secs as i64 * 1_000_000),
                 Op::Sweep => {
-                    sqlx::query("DELETE FROM inbox_cursors WHERE project_slug = ?1")
-                        .bind(PROJECT)
-                        .execute(&pool)
-                        .await
-                        .expect("idle holders for sweep");
+                    sqlx::query(
+                        "DELETE FROM inbox_cursor WHERE reader_npub IN \
+                         (SELECT pubkey FROM agents WHERE project_slug = ?1)",
+                    )
+                    .bind(PROJECT)
+                    .execute(&pool)
+                    .await
+                    .expect("idle holders for sweep");
                     clock.advance(181 * 1_000_000);
                     let now = clock.now_us();
                     for r in mailbox

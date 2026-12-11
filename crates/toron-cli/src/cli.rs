@@ -831,8 +831,9 @@ pub struct MailInboxArgs {
     pub thread_id: Option<String>,
     /// Only messages strictly newer than this RFC3339 timestamp (e.g.
     /// 2026-08-18T00:00:00Z), a relative offset (30s, 15m, 6h, 7d),
-    /// or the literal `last` (bd-since-cursor-70cf): the daemon-side high-water
-    /// cursor, read then atomically bumped — crash-proof incremental polling.
+    /// or the literal `last`: the reader's durable high-water cursor, read
+    /// then atomically moved. It is a single-owner read — never use it to
+    /// watch mail; `toron next --peek` is the non-destructive observer path.
     /// A malformed value is an error, never ignored.
     #[arg(long)]
     pub since: Option<String>,
