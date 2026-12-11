@@ -129,6 +129,10 @@ pub struct RingInput {
     pub pane_state: PaneState,
     /// Watermark of the last ring, if any.
     pub last_ring_wm: Option<u64>,
+    /// Oldest unread offset past the reader's cursor; None = nothing unread.
+    pub oldest_unread: Option<u64>,
+    /// Offset the last ring covered (the head at that ring).
+    pub last_rung: Option<u64>,
     /// When the last ring went out, if any.
     pub last_ring_at_ms: Option<u64>,
     /// Rings since the cursor last advanced. Resets only on a delivery.
@@ -172,6 +176,9 @@ pub enum RingDecision {
 
 /// The rule. Pure and total.
 pub fn should_ring(i: &RingInput) -> RingDecision {
+    let Some(oldest_unread) = i.oldest_unread else {
+        return RingDecision::NothingUnread;
+    };
     if i.head <= i.cursor {
         return RingDecision::NothingUnread;
     }
@@ -189,7 +196,8 @@ pub fn should_ring(i: &RingInput) -> RingDecision {
     if !ringable {
         return RingDecision::Busy;
     }
-    let fresh_mail = i.rings_since_advance == 0 && i.last_ring_wm.is_none_or(|wm| wm < i.head);
+    let fresh_mail =
+        i.rings_since_advance == 0 && i.last_rung.is_none_or(|last| oldest_unread > last);
     if fresh_mail {
         return RingDecision::Ring { wm: i.head };
     }
@@ -224,10 +232,34 @@ mod tests {
             pane_state: PaneState::Idle,
             last_ring_wm: None,
             last_ring_at_ms: None,
+            oldest_unread: Some(7),
+            last_rung: None,
             rings_since_advance: 0,
             now_ms: 1_000_000,
             urgency: Urgency::Normal,
         }
+    }
+
+    #[test]
+    fn nothing_unread_never_rings_whatever_the_watermark_says() {
+        let mut i = base();
+        i.oldest_unread = None;
+        i.last_rung = Some(99);
+        assert_eq!(should_ring(&i), RingDecision::NothingUnread);
+    }
+
+    #[test]
+    fn a_batch_already_covered_by_the_last_ring_is_not_fresh() {
+        let mut i = base();
+        i.oldest_unread = Some(5);
+        i.last_rung = Some(5);
+        i.last_ring_at_ms = Some(i.now_ms - 1_000);
+        assert_eq!(
+            should_ring(&i),
+            RingDecision::Hold {
+                until_ms: i.now_ms - 1_000 + 30_000
+            }
+        );
     }
 
     #[test]

@@ -73,6 +73,12 @@ pub struct RecipientWake {
     pub pane: PaneState,
     /// Watermark of the last ring.
     pub last_ring_wm: Option<u64>,
+    /// Oldest unread offset past the cursor (None = nothing unread).
+    #[serde(default)]
+    pub oldest_unread: Option<u64>,
+    /// Offset the last ring covered (the head at that ring).
+    #[serde(default)]
+    pub last_rung: Option<u64>,
     /// When the last ring went out.
     pub last_ring_at_ms: Option<u64>,
     /// Rings since the cursor last advanced.
@@ -92,6 +98,8 @@ impl Default for RecipientWake {
             binding: None,
             pane: PaneState::Unknown,
             last_ring_wm: None,
+            oldest_unread: None,
+            last_rung: None,
             last_ring_at_ms: None,
             rings_since_advance: 0,
             unbound_ticks: 0,
@@ -136,6 +144,9 @@ pub enum InboxMsg {
         recipient: String,
         /// Newest offset.
         head: u64,
+        /// Oldest unread offset past the cursor; None = nothing unread.
+        #[serde(default)]
+        oldest_unread: Option<u64>,
         /// Urgency of the newest mail.
         urgency: Urgency,
     },
@@ -342,6 +353,8 @@ fn evaluate(
         current_gen: generation,
         pane_state: r.pane,
         last_ring_wm: r.last_ring_wm,
+        oldest_unread: r.oldest_unread,
+        last_rung: r.last_rung,
         last_ring_at_ms: r.last_ring_at_ms,
         rings_since_advance: r.rings_since_advance,
         now_ms,
@@ -362,6 +375,7 @@ fn evaluate(
         RingDecision::Ring { wm } => {
             r.unbound_ticks = 0;
             r.last_ring_wm = Some(wm);
+            r.last_rung = Some(r.head);
             r.last_ring_at_ms = Some(now_ms);
             r.rings_since_advance = r.rings_since_advance.saturating_add(1);
             if let Some(b) = &r.binding {
@@ -399,6 +413,7 @@ impl Program for InboxProgram {
             InboxMsg::Head {
                 recipient,
                 head,
+                oldest_unread,
                 urgency,
             } => {
                 let r = next.recipients.entry(recipient.clone()).or_default();
@@ -408,6 +423,9 @@ impl Program for InboxProgram {
                 } else {
                     *urgency
                 };
+                if *head >= r.head {
+                    r.oldest_unread = *oldest_unread;
+                }
                 r.head = r.head.max(*head);
             }
             InboxMsg::Cursor { recipient, cursor } => {

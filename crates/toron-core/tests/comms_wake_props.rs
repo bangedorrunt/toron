@@ -45,6 +45,8 @@ fn input() -> impl Strategy<Value = RingInput> {
                 current_gen: cgen,
                 pane_state,
                 last_ring_wm,
+                oldest_unread: (head > cursor).then_some(cursor + 1),
+                last_rung: last_ring_wm,
                 last_ring_at_ms,
                 rings_since_advance: rings,
                 now_ms,
@@ -120,6 +122,7 @@ proptest! {
         i.binding_gen = i.current_gen;
         i.pane_state = PaneState::Idle;
         i.head = i.head.max(i.cursor + 1);
+        i.oldest_unread = Some(i.cursor + 1);
         let budget = i.urgency.max_rings();
         let start = i.rings_since_advance;
         let mut rings = 0u32;

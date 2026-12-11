@@ -31,6 +31,7 @@ fn head(r: &str, h: u64) -> InboxMsg {
     InboxMsg::Head {
         recipient: r.into(),
         head: h,
+        oldest_unread: (h > 0).then_some(h),
         urgency: Urgency::Normal,
     }
 }
@@ -200,6 +201,7 @@ fn urgent_mail_has_the_smaller_budget_and_may_ring_a_working_pane() {
             InboxMsg::Head {
                 recipient: A.into(),
                 head: 3,
+                oldest_unread: Some(3),
                 urgency: Urgency::Urgent,
             },
         ],
@@ -498,6 +500,7 @@ fn arb_msg() -> impl Strategy<Value = InboxMsg> {
         (who.clone(), 0u64..30, urgency).prop_map(|(recipient, head, urgency)| InboxMsg::Head {
             recipient,
             head,
+            oldest_unread: (head > 0).then_some(head),
             urgency
         }),
         (who.clone(), 0u64..30)
