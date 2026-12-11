@@ -99,6 +99,10 @@ pub static ADDITIVE_TABLES: &[AdditiveTable] = &[
         ddl: include_str!("../../schema/additive/mail_ingest.sql"),
     },
     AdditiveTable {
+        name: "inbox_stats",
+        ddl: include_str!("../../schema/additive/inbox_stats.sql"),
+    },
+    AdditiveTable {
         name: "durable_engine_runs",
         ddl: include_str!("../../schema/additive/durable_engine.sql"),
     },

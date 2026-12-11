@@ -917,6 +917,31 @@ impl InboxStore {
         Ok(n == 1)
     }
 
+    /// The copy-on-read backfill counter (bd-mail-log-at-send-i6reu). Rises
+    /// only while old bus-only mail drains to zero; mail sent after R1 never
+    /// bumps it. Removal date 2027-01-15 (the backfill-removal bead).
+    pub async fn bump_backfill(&self, added: u64) -> Result<u64, InboxError> {
+        if added > 0 {
+            sqlx::query(
+                "INSERT INTO inbox_stats(name, value) VALUES ('backfill_rows', ?1) \
+                 ON CONFLICT(name) DO UPDATE SET value = value + excluded.value",
+            )
+            .bind(added as i64)
+            .execute(&self.pool)
+            .await?;
+        }
+        self.backfill_rows().await
+    }
+
+    /// Rows the copy-on-read backfill has added for this store.
+    pub async fn backfill_rows(&self) -> Result<u64, InboxError> {
+        let value: Option<i64> =
+            sqlx::query_scalar("SELECT value FROM inbox_stats WHERE name = 'backfill_rows'")
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(value.unwrap_or(0).max(0) as u64)
+    }
+
     /// The next (epoch, seq) this producer may claim in a scope: the
     /// scope's epoch and one past its last seq (0 when the scope is fresh).
     /// Scopes are independent — two recipients of one sender never share a

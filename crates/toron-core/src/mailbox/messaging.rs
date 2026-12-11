@@ -131,6 +131,39 @@ pub struct SendResult {
     pub verified_sender: bool,
 }
 
+/// One local recipient whose inbox-log append failed before publish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendFailure {
+    pub recipient: String,
+    pub message: String,
+}
+
+/// A send whose local append failed for at least one recipient. The other
+/// recipients were still published; this names the failures.
+#[derive(Debug)]
+pub struct SendFailed {
+    pub failures: Vec<SendFailure>,
+}
+
+impl std::fmt::Display for SendFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "local inbox append failed for ")?;
+        for (i, failure) in self.failures.iter().enumerate() {
+            if i > 0 {
+                write!(f, "; ")?;
+            }
+            write!(f, "{} ({})", failure.recipient, failure.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for SendFailed {}
+
+#[cfg(test)]
+pub(crate) static FAIL_LOCAL_APPEND_FOR: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
 /// A projected inbox message (rumor-time order, G7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxMessage {
@@ -478,8 +511,21 @@ impl Mailbox {
                     rumor_created_at,
                 }) => match rumor_created_at {
                     Some(ts) if !published => {
-                        let (rebuilt, rebuilt_visible) =
-                            build_pending_rumors(&sender_keys, &args, &resolved, ts as u64, now_us);
+                        // Rebuild with the FIRST attempt's exact µs, or the
+                        // retry mints a new rumor id (ts_ms moved) and appends
+                        // a second log row.
+                        let intended_us =
+                            serde_json::from_str::<Vec<serde_json::Value>>(&deliveries_json)
+                                .ok()
+                                .and_then(|rows| rows.first()?.as_array()?.get(2)?.as_i64())
+                                .unwrap_or_else(|| ts * 1_000_000);
+                        let (rebuilt, rebuilt_visible) = build_pending_rumors(
+                            &sender_keys,
+                            &args,
+                            &resolved,
+                            intended_us as u64 / 1_000_000,
+                            intended_us,
+                        );
                         pending = rebuilt;
                         visible_id = rebuilt_visible;
                         claim = Some((store, key.clone(), {
@@ -548,8 +594,45 @@ impl Mailbox {
         let mut deliveries: Vec<Delivery> = Vec::new();
 
         let outer_urgent = args.importance.as_deref() == Some("urgent");
+        let sender_hex = sender_keys.public_key().to_hex();
+        let inbox_store = self.inbox_store().ok();
+        let mut append_failures: Vec<SendFailure> = Vec::new();
         for (r, rumor, rumor_id) in pending {
             let created_ts_us = rumor_ts_us(&rumor);
+            if let Some(store) = inbox_store.as_ref()
+                && self.agent_key_path(&args.project_slug, &r.name).is_file()
+            {
+                #[cfg(test)]
+                if FAIL_LOCAL_APPEND_FOR
+                    .lock()
+                    .map(|g| g.as_deref() == Some(r.name.as_str()))
+                    .unwrap_or(false)
+                {
+                    append_failures.push(SendFailure {
+                        recipient: r.name.clone(),
+                        message: "injected local append failure".into(),
+                    });
+                    continue;
+                }
+                if let Err(e) = self
+                    .append_delivered_mail(
+                        store,
+                        &args.project_slug,
+                        &sender_hex,
+                        &r.npub.to_hex(),
+                        &args.subject,
+                        &args.body_md,
+                        &rumor_id,
+                    )
+                    .await
+                {
+                    append_failures.push(SendFailure {
+                        recipient: r.name.clone(),
+                        message: format!("{e:#}"),
+                    });
+                    continue;
+                }
+            }
             let wrap =
                 gift_wrap::gift_wrap_with_urgency(&sender_keys, &r.npub, rumor, outer_urgent)
                     .map_err(|e| {
@@ -584,6 +667,18 @@ impl Mailbox {
                     );
                 }
             }
+        }
+
+        if !append_failures.is_empty() {
+            return Err(anyhow::Error::new(SendFailed {
+                failures: append_failures,
+            }));
+        }
+
+        if !append_failures.is_empty() {
+            return Err(anyhow::Error::new(SendFailed {
+                failures: append_failures,
+            }));
         }
 
         if deliveries.len() == pending_len
@@ -914,8 +1009,6 @@ impl Mailbox {
         agent_name: &str,
         store: &crate::inbox::InboxStore,
     ) -> anyhow::Result<usize> {
-        use crate::inbox::{INBOX_STREAM, InboxError};
-        use crate::kernel::AppendError;
         let project_slug = self.canonical_project(project).await;
         let (npub, mails) = self
             .collect_unwrapped_mail(&project_slug, agent_name)
@@ -926,63 +1019,74 @@ impl Mailbox {
             let Some(msg) = inbox_from(mail) else {
                 continue;
             };
-            let rumor_hex = msg.id.clone();
-            let sender = msg.sender.clone();
-            let mut env =
-                mail_envelope(&project_slug, &sender, &reader, &msg.subject, &msg.body_md);
-            // Exact dedupe: a landed claim with a live row means done; a
-            // stale claim (crash between claim and append) heals below.
-            if let Some(k) = store.mail_ingest_get(&reader, &rumor_hex).await?
-                && store.has_log_row(INBOX_STREAM, &reader, &k).await?
+            if self
+                .append_delivered_mail(
+                    store,
+                    &project_slug,
+                    &msg.sender,
+                    &reader,
+                    &msg.subject,
+                    &msg.body_md,
+                    &msg.id,
+                )
+                .await?
             {
-                continue;
-            }
-            let mut done = false;
-            // Per-scope sequence: one sender into many readers never shares a
-            // row. Resolve it ONCE: a retry must adopt the fresh triple from
-            // resync, not recompute a stale one at the loop top (bd-bn0ko).
-            let (mut epoch, mut seq) = store.ingest_seq_for(&sender, &reader).await?;
-            for _ in 0..8 {
-                env.msg.epoch = epoch;
-                env.msg.seq = seq;
-                let k = env.msg.key();
-                if !store.mail_ingest_claim(&reader, &rumor_hex, &k).await? {
-                    // Lost the claim race: the winner landed the row (done)
-                    // or crashed first (steal the claim and append below).
-                    if let Some(wk) = store.mail_ingest_get(&reader, &rumor_hex).await?
-                        && store.has_log_row(INBOX_STREAM, &reader, &wk).await?
-                    {
-                        done = true;
-                        break;
-                    }
-                    store.mail_ingest_set_key(&reader, &rumor_hex, &k).await?;
-                }
-                match store.append_envelope(&env).await {
-                    Ok(_) => {
-                        added += 1;
-                        done = true;
-                        break;
-                    }
-                    // A retryable fence: a concurrent ingester moved our
-                    // triple, a foreign payload occupies it, or a second seat
-                    // advanced the epoch. In every case adopt a FRESH unique
-                    // scope triple — retrying the same one is how a collision
-                    // becomes a permanent "8 tries lost the race" bail.
-                    Err(InboxError::Append(AppendError::SeqGap { .. }))
-                    | Err(InboxError::PayloadConflict { .. })
-                    | Err(InboxError::Append(AppendError::StaleEpoch { .. })) => {
-                        (epoch, seq) = store.resync_ingest_seq(&sender, &reader).await?;
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            if !done {
-                anyhow::bail!(
-                    "mail ingest contention for {rumor_hex}: 8 tries lost the producer race"
-                );
+                added += 1;
             }
         }
+        if added > 0 {
+            let _ = store.bump_backfill(added as u64).await;
+            eprintln!("inbox backfill: added {added} rows for {agent_name}");
+        }
         Ok(added)
+    }
+
+    /// One `request@1` row into the reader's inbox log, keyed by the rumor id.
+    /// The only writer of log rows: send uses it before publishing, and the
+    /// copy-on-read backfill uses it for old bus-only mail. `true` = added.
+    #[allow(clippy::too_many_arguments)]
+    async fn append_delivered_mail(
+        &self,
+        store: &crate::inbox::InboxStore,
+        project: &str,
+        sender: &str,
+        reader: &str,
+        subject: &str,
+        body_md: &str,
+        rumor_hex: &str,
+    ) -> anyhow::Result<bool> {
+        use crate::inbox::{INBOX_STREAM, InboxError};
+        use crate::kernel::AppendError;
+        let mut env = mail_envelope(project, sender, reader, subject, body_md);
+        if let Some(k) = store.mail_ingest_get(reader, rumor_hex).await?
+            && store.has_log_row(INBOX_STREAM, reader, &k).await?
+        {
+            return Ok(false);
+        }
+        let (mut epoch, mut seq) = store.ingest_seq_for(sender, reader).await?;
+        for _ in 0..8 {
+            env.msg.epoch = epoch;
+            env.msg.seq = seq;
+            let k = env.msg.key();
+            if !store.mail_ingest_claim(reader, rumor_hex, &k).await? {
+                if let Some(wk) = store.mail_ingest_get(reader, rumor_hex).await?
+                    && store.has_log_row(INBOX_STREAM, reader, &wk).await?
+                {
+                    return Ok(false);
+                }
+                store.mail_ingest_set_key(reader, rumor_hex, &k).await?;
+            }
+            match store.append_envelope(&env).await {
+                Ok(_) => return Ok(true),
+                Err(InboxError::Append(AppendError::SeqGap { .. }))
+                | Err(InboxError::PayloadConflict { .. })
+                | Err(InboxError::Append(AppendError::StaleEpoch { .. })) => {
+                    (epoch, seq) = store.resync_ingest_seq(sender, reader).await?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("mail ingest contention for {rumor_hex}: 8 tries lost the producer race")
     }
 
     /// `fetch_inbox`: project + agent projection of unwrapped kind-1059 mail to
@@ -6585,5 +6689,227 @@ mod tests {
                 .is_err(),
             "stranger on another pane is refused"
         );
+    }
+
+    struct FlakyBus {
+        inner: InProcessBus,
+        fail: std::sync::atomic::AtomicBool,
+        stored: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::bus::Bus for FlakyBus {
+        async fn publish(
+            &self,
+            event: Event,
+        ) -> Result<crate::bus::PublishOk, crate::bus::BusError> {
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::bus::BusError::Transport(
+                    "injected publish failure".into(),
+                ));
+            }
+            let is_wrap = event.kind == crate::nostr::Kind::GiftWrap;
+            let ok = self.inner.publish(event).await?;
+            if ok.stored && is_wrap {
+                self.stored
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(ok)
+        }
+
+        async fn subscribe(
+            &self,
+            filter: crate::nostr::Filter,
+        ) -> Result<crate::bus::Subscription, crate::bus::BusError> {
+            self.inner.subscribe(filter).await
+        }
+
+        async fn subscribe_trusted(
+            &self,
+            filter: crate::nostr::Filter,
+        ) -> Result<crate::bus::Subscription, crate::bus::BusError> {
+            self.inner.subscribe_trusted(filter).await
+        }
+
+        async fn health(&self) -> Result<crate::bus::Health, crate::bus::BusError> {
+            self.inner.health().await
+        }
+    }
+
+    async fn flaky_mailbox(
+        tag: &str,
+    ) -> (
+        Mailbox,
+        Arc<FlakyBus>,
+        sqlx::SqlitePool,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        let db_path =
+            std::env::temp_dir().join(format!("toron-flaky-{tag}-{}.sqlite", uuid::Uuid::new_v4()));
+        let pool = schema::connect(db_path.to_str().unwrap())
+            .await
+            .expect("connect");
+        schema::migrate(&pool).await.expect("migrate");
+        let bus = InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+            .await
+            .expect("bus");
+        let flaky = Arc::new(FlakyBus {
+            inner: bus,
+            fail: std::sync::atomic::AtomicBool::new(false),
+            stored: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let data_dir =
+            std::env::temp_dir().join(format!("toron-flaky-data-{tag}-{}", uuid::Uuid::new_v4()));
+        let mailbox = Mailbox::new(
+            flaky.clone(),
+            data_dir.clone(),
+            Some(crate::keys::generate()),
+        )
+        .with_agent_passphrase(PASSPHRASE)
+        .with_index_pool(pool.clone());
+        (mailbox, flaky, pool, db_path, data_dir)
+    }
+
+    async fn log_rows(pool: &sqlx::SqlitePool, recipient: &str) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM inbox_log WHERE stream = ?1 AND recipient = ?2")
+            .bind(crate::inbox::INBOX_STREAM)
+            .bind(recipient)
+            .fetch_one(pool)
+            .await
+            .expect("count inbox rows")
+    }
+
+    #[tokio::test]
+    async fn inbox_at_send_row_lands_before_a_failed_publish() {
+        let (mailbox, bus, pool, db, dir) = flaky_mailbox("before-publish").await;
+        let (_sender, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_reader, npub) = register(&mailbox, "demo", "BlueLake").await;
+        bus.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        let out = mailbox
+            .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
+            .await
+            .expect("send returns; the publish failure is printed");
+        assert!(out.deliveries.is_empty(), "the publish failed");
+        assert_eq!(
+            log_rows(&pool, &npub.to_hex()).await,
+            1,
+            "the local row landed before the publish"
+        );
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn inbox_at_send_retry_after_append_before_publish_appends_nothing() {
+        let (mailbox, bus, pool, db, dir) = flaky_mailbox("retry").await;
+        let (_sender, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_reader, npub) = register(&mailbox, "demo", "BlueLake").await;
+        let mut args = send_args("demo", "GreenCastle", &["BlueLake"]);
+        args.extra_tags = vec![crate::nostr::Tag::parse(["corr", "c-retry"]).expect("corr")];
+        bus.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        mailbox.send_message(&args).await.expect("first send");
+        assert_eq!(log_rows(&pool, &npub.to_hex()).await, 1);
+        bus.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+        mailbox.send_message(&args).await.expect("retry");
+        assert_eq!(
+            log_rows(&pool, &npub.to_hex()).await,
+            1,
+            "the retry appended nothing"
+        );
+        assert_eq!(
+            bus.stored.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "published once"
+        );
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn inbox_at_send_remote_recipient_gets_no_local_row() {
+        let (mailbox, _bus, pool, db, dir) = flaky_mailbox("remote").await;
+        let (_sender, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_remote, npub) = register(&mailbox, "demo", "AmberCove").await;
+        std::fs::remove_file(mailbox.agent_key_path("demo", "AmberCove"))
+            .expect("drop the local key");
+        mailbox
+            .send_message(&send_args("demo", "GreenCastle", &["AmberCove"]))
+            .await
+            .expect("send to the remote");
+        assert_eq!(
+            log_rows(&pool, &npub.to_hex()).await,
+            0,
+            "a remote recipient has no local row"
+        );
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn inbox_at_send_backfill_counter_zero_for_new_mail() {
+        let (mailbox, _bus, _pool, db, dir) = flaky_mailbox("backfill").await;
+        let (sender, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_reader, npub) = register(&mailbox, "demo", "BlueLake").await;
+        mailbox
+            .send_message(&send_args("demo", "GreenCastle", &["BlueLake"]))
+            .await
+            .expect("send");
+        let store = mailbox.inbox_store().expect("store");
+        assert_eq!(
+            store.backfill_rows().await.expect("counter"),
+            0,
+            "mail sent at send-time is not a backfill"
+        );
+        let rumor = crate::nostr::gift_wrap::build_rumor(
+            sender.public_key(),
+            crate::nostr::Timestamp::now(),
+            crate::nostr::Kind::PrivateDirectMessage,
+            vec![crate::nostr::Tag::parse(["p", &npub.to_hex()]).expect("p")],
+            "old bus-only mail",
+        );
+        let wrap = crate::nostr::gift_wrap::gift_wrap(&sender, &npub, rumor).expect("wrap");
+        mailbox.bus.publish(wrap).await.expect("publish old mail");
+        let added = mailbox
+            .ingest_delivered_mail("demo", "BlueLake", &store)
+            .await
+            .expect("ingest");
+        assert_eq!(added, 1, "the old mail is copied once");
+        assert_eq!(
+            store.backfill_rows().await.expect("counter"),
+            1,
+            "the backfill counter rises"
+        );
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn inbox_at_send_local_append_failure_names_the_recipient() {
+        let (mailbox, bus, pool, db, dir) = flaky_mailbox("partial").await;
+        let (_sender, _) = register(&mailbox, "demo", "GreenCastle").await;
+        let (_failed, failed_npub) = register(&mailbox, "demo", "AmberCove").await;
+        let (_kept, kept_npub) = register(&mailbox, "demo", "BlueLake").await;
+        *FAIL_LOCAL_APPEND_FOR.lock().unwrap() = Some("AmberCove".into());
+        let out = mailbox
+            .send_message(&send_args(
+                "demo",
+                "GreenCastle",
+                &["AmberCove", "BlueLake"],
+            ))
+            .await;
+        *FAIL_LOCAL_APPEND_FOR.lock().unwrap() = None;
+        let err = out.expect_err("the send names the failed local recipient");
+        let text = format!("{err:#}");
+        assert!(text.contains("AmberCove"), "{text}");
+        assert_eq!(log_rows(&pool, &failed_npub.to_hex()).await, 0);
+        assert_eq!(log_rows(&pool, &kept_npub.to_hex()).await, 1);
+        assert_eq!(
+            bus.stored.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the other recipient still published"
+        );
+        let _ = std::fs::remove_file(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
