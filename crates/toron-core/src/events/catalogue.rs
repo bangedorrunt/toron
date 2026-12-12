@@ -185,6 +185,9 @@ pub struct Fact {
     /// bd-cdite: the outer urgency tag on a mail wrap (`importance=urgent`).
     /// Typed data, never parsed out of the sealed body.
     pub importance: Option<String>,
+    /// The mail's visible id from the wrap's outer `mid` tag: the one id a
+    /// keyless reader (dispatcher, plugin) shares with the doorbell wake.
+    pub mail_id: Option<String>,
 }
 
 /// Pure classifier. D6: every event is own-pin only — a fact about somebody

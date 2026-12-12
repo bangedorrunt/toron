@@ -135,6 +135,9 @@ pub fn plan_dispatch(fact: &Fact, subs: &[Subscription], now_us: i64) -> Vec<Dis
             if let Some(importance) = &fact.importance {
                 hint["importance"] = json!(importance);
             }
+            if let Some(mail_id) = &fact.mail_id {
+                hint["mail_id"] = json!(mail_id);
+            }
             cmds.push(DispatchCmd {
                 subscription_id: sub.id.clone(),
                 hint,
@@ -231,6 +234,7 @@ pub fn fact_from_event(event: &Event) -> Fact {
         role_change: tag("role").is_some(),
         policy_change: tag("policy").is_some(),
         importance: tag("importance"),
+        mail_id: tag("mid"),
     }
 }
 

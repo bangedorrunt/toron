@@ -62,6 +62,9 @@ pub fn occurrence(payload: &str, seq: u64, now_us: i64) -> Value {
         if let Some(v) = string(hint.get("importance")) {
             data["importance"] = json!(v);
         }
+        if let Some(v) = string(hint.get("mail_id")) {
+            data["mailId"] = json!(v);
+        }
         let pin = string(hint.get("recipient_pin")).or_else(|| string(hint.get("sender_pin")));
         let action = match (string(hint.get("project")), pin) {
             (Some(project), Some(pin)) => format!("toron next --project {project} --as {pin}"),
@@ -103,6 +106,24 @@ mod tests {
         let s = occ.to_string();
         assert!(!s.contains("event_id") && !s.contains("sender_pin"));
         assert!(!s.contains("correlation_id") && !s.contains("\"timestamp\":17"));
+    }
+
+    #[test]
+    fn mail_id_is_carried_when_present() {
+        let with_mid = json!({
+            "event_id": "evt-m", "name": "mail.addressed",
+            "project": "flywheel", "recipient_pin": "VioletPike",
+            "mail_id": "mid-42", "timestamp": 0,
+        })
+        .to_string();
+        let occ = occurrence(&with_mid, 4, 0);
+        assert_eq!(occ["data"]["mailId"], json!("mid-42"));
+        let without = json!({
+            "event_id": "evt-n", "name": "mail.addressed", "timestamp": 0,
+        })
+        .to_string();
+        let occ = occurrence(&without, 2, 0);
+        assert!(occ["data"].get("mailId").is_none(), "{occ}");
     }
 
     #[test]

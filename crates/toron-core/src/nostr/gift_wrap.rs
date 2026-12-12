@@ -92,14 +92,46 @@ pub fn gift_wrap_with_urgency(
     rumor: UnsignedEvent,
     urgent: bool,
 ) -> Result<Event, BuilderError> {
+    gift_wrap_with_urgency_and_mid(sender, recipient, rumor, urgent, None)
+}
+
+/// Like [`gift_wrap_with_urgency`], plus an outer `["mid", ..]` tag carrying
+/// the mail's visible id in the clear (same exposure class as urgency: an
+/// opaque id, never content). Readers without the recipient key — the
+/// events dispatcher — use it to join a delivery to the doorbell's wake,
+/// which keys on the mail id (bd-s3-fallback-no-ring-nelgv).
+pub fn gift_wrap_with_urgency_and_mid(
+    sender: &Keys,
+    recipient: &PublicKey,
+    rumor: UnsignedEvent,
+    urgent: bool,
+    mid: Option<&str>,
+) -> Result<Event, BuilderError> {
     let builder = GiftWrapBuilder::new(*recipient, rumor);
+    let mut tags: Vec<Tag> = Vec::new();
     if urgent {
-        builder
-            .extra_tags([Tag::parse(["importance", "urgent"]).expect("urgency tag")])
-            .finalize(sender)
-    } else {
-        builder.finalize(sender)
+        tags.push(Tag::parse(["importance", "urgent"]).expect("urgency tag"));
     }
+    if let Some(mid) = mid.filter(|m| !m.is_empty()) {
+        tags.push(Tag::parse(["mid", mid]).expect("mid tag"));
+    }
+    if tags.is_empty() {
+        builder.finalize(sender)
+    } else {
+        builder.extra_tags(tags).finalize(sender)
+    }
+}
+
+/// Read the outer mail id without decrypting (see [`gift_wrap_with_urgency_and_mid`]).
+#[must_use]
+pub fn outer_mid(wrap: &Event) -> Option<String> {
+    if wrap.kind != Kind::GiftWrap {
+        return None;
+    }
+    wrap.tags.iter().find_map(|t| {
+        let v = t.as_slice();
+        (v.len() == 2 && v[0] == "mid" && !v[1].is_empty()).then(|| v[1].to_string())
+    })
 }
 
 /// Read the outer urgency bit without decrypting: true iff the 1059 event
@@ -379,6 +411,25 @@ mod tests {
                 other.map(|_| ())
             ),
         }
+    }
+
+    #[test]
+    fn test_outer_mid_tag() {
+        let sender = sender_keys();
+        let recipient = recipient_keys();
+        let rumor = sample_rumor(sender.public_key());
+        let wrapped = gift_wrap_with_urgency_and_mid(
+            &sender,
+            &recipient.public_key(),
+            rumor.clone(),
+            false,
+            Some("mid-visible-1"),
+        )
+        .expect("gift wrap");
+        assert_eq!(outer_mid(&wrapped).as_deref(), Some("mid-visible-1"));
+        let plain = gift_wrap_with_urgency(&sender, &recipient.public_key(), rumor, false)
+            .expect("gift wrap");
+        assert_eq!(outer_mid(&plain), None);
     }
 
     #[test]

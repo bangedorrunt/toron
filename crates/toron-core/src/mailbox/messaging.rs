@@ -690,11 +690,14 @@ impl Mailbox {
                     continue;
                 }
             }
-            let wrap =
-                gift_wrap::gift_wrap_with_urgency(&sender_keys, &r.npub, rumor, outer_urgent)
-                    .map_err(|e| {
-                        anyhow::anyhow!("gift wrap failed for recipient {}: {e}", r.name)
-                    })?;
+            let wrap = gift_wrap::gift_wrap_with_urgency_and_mid(
+                &sender_keys,
+                &r.npub,
+                rumor,
+                outer_urgent,
+                Some(&visible_id),
+            )
+            .map_err(|e| anyhow::anyhow!("gift wrap failed for recipient {}: {e}", r.name))?;
             match self.publish_dm(&wrap).await {
                 Ok(delivered) => {
                     if let Some(row) = intended_rows.iter_mut().find(|d| d.recipient == r.name) {
