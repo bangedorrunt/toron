@@ -1,0 +1,487 @@
+// Bounded wake, unbounded form (bd-82tyn.8, port of lean/Proto/Wake.lean
+// theorems not covered by the bounded doorbell_wake.spock check).
+//
+// Rust correspondence (toron): toron_core::wake::should_ring is the
+// implementation; lean/Proto/Wake.lean is the reference this port proves
+// against. `spock prove` discharges these by induction over unbounded
+// Nat watermarks (the bounded check in doorbell_wake.spock covers
+// MaxRings=2/MaxHead=2 instances only).
+//
+// Theorem map (lean/Proto/Wake.lean):
+//   tick_keeps_inputs      -> step property tick_keeps_inputs
+//   escalates_at_budget    -> invariant escalates_at_budget
+//   ring_stays_in_budget   -> invariant ring_stays_in_budget
+//   ring_needs_a_verified_binding -> invariant ring_needs_verified_binding
+//   ring_needs_unread_mail -> invariant ring_needs_unread
+//   caught_up_is_nothing_unread -> invariant caught_up_nothing_unread
+//   unverified_binding_never_rings -> invariant unverified_never_rings
+//   stale_gen_never_rings  -> invariant stale_gen_never_rings
+//   working_pane_normal_mail_is_busy -> invariant working_normal_busy
+//   hold_then_ring         -> invariant hold_then_ring
+//   live_rings_or_holds    -> invariant live_rings_or_holds
+//   tick_of_ring           -> step property tick_of_ring
+//   tick_of_hold           -> step property tick_of_hold
+//   live_after_ring        -> step property live_after_ring
+//   live_after_hold        -> step property live_after_hold
+//   reach + p6_bounded_wake -> invariant escalates_within_budget
+//     (measure form: while live and not escalated, ticks spent plus
+//     twice the ring budget left stays within 2*maxRings+1, with one
+//     slack tick immediately after a hold; just_held forces Ring next)
+
+type Pane =
+    | IdleP
+    | DoneP
+    | WorkingP
+    | BlockedP
+    | UnknownP
+    | GoneP
+
+type Urgency =
+    | NormalU
+    | UrgentU
+
+type Decision =
+    | NothingUnread
+    | Unbound
+    | Busy
+    | Hold(Int)
+    | Ring(Int)
+    | Escalate(Int)
+
+const IN_HEAD: Int;
+const IN_CURSOR: Int;
+const IN_BGEN: Int;
+const IN_CGEN: Int;
+const IN_RINGS: Int;
+const IN_NOW: Int;
+const IN_LRA_V: Int;
+const IN_LRA_SOME: Bool;
+const IN_LR_V: Int;
+const IN_LR_SOME: Bool;
+const IN_OU_V: Int;
+const IN_OU_SOME: Bool;
+const IN_LRWM_V: Int;
+const IN_LRWM_SOME: Bool;
+const IN_VERIFIED: Bool;
+const IN_PANE: Pane;
+const IN_URGENCY: Urgency;
+
+fn max_rings(u: Urgency) -> Int {
+    match u {
+        NormalU => 5,
+        UrgentU => 3,
+    }
+}
+
+fn pow2_capped(r: Int) -> Int {
+    if r <= 0 {
+        1
+    } else if r == 1 {
+        2
+    } else if r == 2 {
+        4
+    } else if r == 3 {
+        8
+    } else if r == 4 {
+        16
+    } else if r == 5 {
+        32
+    } else if r == 6 {
+        64
+    } else if r == 7 {
+        128
+    } else if r == 8 {
+        256
+    } else if r == 9 {
+        512
+    } else if r == 10 {
+        1024
+    } else if r == 11 {
+        2048
+    } else if r == 12 {
+        4096
+    } else if r == 13 {
+        8192
+    } else if r == 14 {
+        16384
+    } else if r == 15 {
+        32768
+    } else if r == 16 {
+        65536
+    } else if r == 17 {
+        131072
+    } else if r == 18 {
+        262144
+    } else if r == 19 {
+        524288
+    } else if r == 20 {
+        1048576
+    } else {
+        1048576
+    }
+}
+
+fn backoff(rings: Int, u: Urgency) -> Int {
+    match u {
+        NormalU => if 30000 * pow2_capped(rings) < 900000 {
+            30000 * pow2_capped(rings)
+        } else {
+            900000
+        },
+        UrgentU => if 5000 * pow2_capped(rings) < 60000 {
+            5000 * pow2_capped(rings)
+        } else {
+            60000
+        },
+    }
+}
+
+struct State {
+    head: Int,
+    cursor: Int,
+    binding_verified: Bool,
+    binding_gen: Int,
+    current_gen: Int,
+    pane: Pane,
+    last_ring_wm: Int,
+    last_ring_wm_some: Bool,
+    last_ring_at: Int,
+    last_ring_at_some: Bool,
+    rings: Int,
+    now: Int,
+    urgency: Urgency,
+    oldest_unread: Int,
+    oldest_unread_some: Bool,
+    last_rung: Int,
+    last_rung_some: Bool,
+    tick_count: Int,
+    just_held: Bool,
+    was_live: Bool,
+}
+
+impl State {
+    fn ringable(self) -> Bool {
+        match self.pane {
+            IdleP => true,
+            DoneP => true,
+            WorkingP => self.urgency == UrgentU,
+            BlockedP => false,
+            UnknownP => false,
+            GoneP => false,
+        }
+    }
+
+    fn new_mail(self) -> Bool {
+        self.rings == 0
+        && (
+            if !self.oldest_unread_some {
+                false
+            } else if !self.last_rung_some {
+                true
+            } else {
+                self.last_rung < self.oldest_unread
+            }
+        )
+    }
+
+    fn due(self) -> Int {
+        (if self.last_ring_at_some { self.last_ring_at } else { 0 }) + backoff(
+            self.rings,
+            self.urgency
+        )
+    }
+
+    fn should_ring(self) -> Decision {
+        if !self.oldest_unread_some {
+            NothingUnread
+        } else if self.head <= self.cursor {
+            NothingUnread
+        } else if !self.binding_verified
+        || self.binding_gen != self.current_gen
+        || self.pane == GoneP {
+            Unbound
+        } else if max_rings(self.urgency) <= self.rings {
+            Escalate(self.head)
+        } else if !self.ringable() {
+            Busy
+        } else if self.new_mail() {
+            Ring(self.head)
+        } else if self.due() <= self.now {
+            Ring(self.head)
+        } else {
+            Hold(self.due())
+        }
+    }
+
+    fn live(self) -> Bool {
+        self.oldest_unread_some
+        && self.cursor < self.head
+        && self.binding_verified
+        && self.binding_gen == self.current_gen
+        && (self.pane == IdleP || self.pane == DoneP)
+    }
+
+    action init() -> State {
+        let base = State {
+            head: IN_HEAD,
+            cursor: IN_CURSOR,
+            binding_verified: IN_VERIFIED,
+            binding_gen: IN_BGEN,
+            current_gen: IN_CGEN,
+            pane: IN_PANE,
+            last_ring_wm: IN_LRWM_V,
+            last_ring_wm_some: IN_LRWM_SOME,
+            last_ring_at: IN_LRA_V,
+            last_ring_at_some: IN_LRA_SOME,
+            rings: IN_RINGS,
+            now: IN_NOW,
+            urgency: IN_URGENCY,
+            oldest_unread: IN_OU_V,
+            oldest_unread_some: IN_OU_SOME,
+            last_rung: IN_LR_V,
+            last_rung_some: IN_LR_SOME,
+            tick_count: 0,
+            just_held: false,
+            was_live: false,
+        };
+        Self {
+            ..base,
+            was_live: base.live(),
+        }
+    }
+
+    // One host tick against a recipient that never reads.
+    action tick(self) -> State {
+        match self.should_ring() {
+            Ring(wm) => Self {
+                ..self,
+                last_ring_wm: wm,
+                last_ring_wm_some: true,
+                last_rung: self.head,
+                last_rung_some: true,
+                last_ring_at: self.now,
+                last_ring_at_some: true,
+                rings: self.rings + 1,
+                tick_count: self.tick_count + 1,
+                just_held: false,
+            },
+            Hold(u) => Self {
+                ..self,
+                now: u,
+                tick_count: self.tick_count + 1,
+                just_held: true,
+            },
+            _ => Self {
+                ..self,
+                tick_count: self.tick_count + 1,
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any { self.tick() }
+    }
+
+    fn tick_keeps_inputs(self, next: State) -> Bool {
+        next.head == self.head
+        && next.cursor == self.cursor
+        && next.binding_verified == self.binding_verified
+        && next.binding_gen == self.binding_gen
+        && next.current_gen == self.current_gen
+        && next.pane == self.pane
+        && next.urgency == self.urgency
+        && next.oldest_unread == self.oldest_unread
+        && next.oldest_unread_some == self.oldest_unread_some
+    }
+
+    fn tick_of_ring(self, next: State) -> Bool {
+        match self.should_ring() {
+            Ring(wm) => next.last_ring_wm == wm
+            && next.last_ring_wm_some
+            && next.last_rung == self.head
+            && next.last_rung_some
+            && next.last_ring_at == self.now
+            && next.last_ring_at_some
+            && next.rings == self.rings + 1
+            && next.now == self.now
+            && next.head == self.head
+            && next.cursor == self.cursor,
+            _ => true,
+        }
+    }
+
+    fn tick_of_hold(self, next: State) -> Bool {
+        match self.should_ring() {
+            Hold(u) => next.now == u
+            && next.rings == self.rings
+            && next.last_ring_at == self.last_ring_at
+            && next.last_ring_at_some == self.last_ring_at_some
+            && next.last_rung == self.last_rung
+            && next.last_rung_some == self.last_rung_some
+            && next.last_ring_wm == self.last_ring_wm
+            && next.last_ring_wm_some == self.last_ring_wm_some,
+            _ => true,
+        }
+    }
+
+    fn live_after_ring(self, next: State) -> Bool {
+        // live(self) is the hypothesis; the conclusion is on next.
+        !(self.live() && is_ring(self.should_ring()))
+        || (
+            next.live()
+            && max_rings(next.urgency) - next.rings < max_rings(self.urgency) - self.rings
+        )
+    }
+
+    fn live_after_hold(self, next: State) -> Bool {
+        !(self.live() && is_hold(self.should_ring())) || next.live()
+    }
+
+    fn escalates_at_budget(self) -> Bool {
+        !(
+            self.oldest_unread_some
+            && self.cursor < self.head
+            && self.binding_verified
+            && self.binding_gen == self.current_gen
+            && self.pane != GoneP
+            && max_rings(self.urgency) <= self.rings
+        )
+        || self.should_ring() == Escalate(self.head)
+    }
+
+    fn ring_stays_in_budget(self) -> Bool {
+        match self.should_ring() {
+            Ring(_) => self.rings < max_rings(self.urgency),
+            _ => true,
+        }
+    }
+
+    fn ring_needs_verified_binding(self) -> Bool {
+        match self.should_ring() {
+            Ring(_) => self.binding_verified
+            && self.binding_gen == self.current_gen
+            && self.pane != GoneP,
+            _ => true,
+        }
+    }
+
+    fn ring_needs_unread(self) -> Bool {
+        match self.should_ring() {
+            Ring(_) => self.cursor < self.head,
+            _ => true,
+        }
+    }
+
+    fn caught_up_nothing_unread(self) -> Bool {
+        !(self.head <= self.cursor) || self.should_ring() == NothingUnread
+    }
+
+    fn unverified_never_rings(self) -> Bool {
+        self.binding_verified || !is_ring(self.should_ring())
+    }
+
+    fn stale_gen_never_rings(self) -> Bool {
+        self.binding_gen == self.current_gen || !is_ring(self.should_ring())
+    }
+
+    fn working_normal_busy(self) -> Bool {
+        !(
+            self.oldest_unread_some
+            && self.cursor < self.head
+            && self.binding_verified
+            && self.binding_gen == self.current_gen
+            && self.pane == WorkingP
+            && self.urgency == NormalU
+            && self.rings < max_rings(self.urgency)
+        )
+        || self.should_ring() == Busy
+    }
+
+    fn hold_then_ring(self) -> Bool {
+        match self.should_ring() {
+            Hold(u) => {
+                let shifted = Self {
+                    ..self,
+                    now: u,
+                };
+                shifted.should_ring() == Ring(self.head)
+            },
+            _ => true,
+        }
+    }
+
+    fn live_rings_or_holds(self) -> Bool {
+        !(self.live() && self.rings < max_rings(self.urgency))
+        || is_ring(self.should_ring())
+        || is_hold(self.should_ring())
+    }
+
+    fn was_live_stays_live(self) -> Bool {
+        !self.was_live || self.live()
+    }
+
+    fn just_held_forces_ring(self) -> Bool {
+        !self.just_held || self.should_ring() == Ring(self.head)
+    }
+
+    // reach/p6 measure: from a live start, ticks spent plus twice the
+    // remaining ring budget never exceeds 2*maxRings+1 (one slack tick
+    // right after a hold), so Escalate arrives within the bound.
+    fn escalates_within_budget(self) -> Bool {
+        !self.was_live
+        || self.should_ring() == Escalate(self.head)
+        || self.tick_count + 2 * (max_rings(self.urgency) - self.rings) <= 2 * max_rings(
+            self.urgency
+        ) + 1 + (if self.just_held { 1 } else { 0 })
+    }
+}
+
+// The lean inputs are Nat; the spock consts are Int, so nonnegativity is
+// an assumption on the input constants.
+fn nat_inputs() -> Bool {
+    IN_HEAD >= 0 && IN_CURSOR >= 0 && IN_BGEN >= 0 && IN_CGEN >= 0 && IN_RINGS >= 0
+        && IN_NOW >= 0 && IN_LRA_V >= 0 && IN_LR_V >= 0 && IN_OU_V >= 0 && IN_LRWM_V >= 0
+}
+
+fn is_ring(d: Decision) -> Bool {
+    match d {
+        Ring(_) => true,
+        _ => false,
+    }
+}
+
+fn is_hold(d: Decision) -> Bool {
+    match d {
+        Hold(_) => true,
+        _ => false,
+    }
+}
+
+model fixed {
+    assumptions = [nat_inputs];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::escalates_at_budget,
+        State::ring_stays_in_budget,
+        State::ring_needs_verified_binding,
+        State::ring_needs_unread,
+        State::caught_up_nothing_unread,
+        State::unverified_never_rings,
+        State::stale_gen_never_rings,
+        State::working_normal_busy,
+        State::hold_then_ring,
+        State::live_rings_or_holds,
+        State::was_live_stays_live,
+        State::just_held_forces_ring,
+        State::escalates_within_budget,
+    ];
+    step_properties = [
+        State::tick_keeps_inputs,
+        State::tick_of_ring,
+        State::tick_of_hold,
+        State::live_after_ring,
+        State::live_after_hold,
+    ];
+    deadlock = false;
+}
