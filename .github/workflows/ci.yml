@@ -70,6 +70,13 @@ jobs:
         run: lake exe proto vectors --check vectors/delivery.jsonl
       - name: log traces are fresh
         run: lake exe proto log-traces --check vectors/log_traces.jsonl
+      - name: Install nightly toolchain (for spock-cli)
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install spock-cli (pinned)
+        run: cargo install --locked spock-cli
+      - name: spock protocol models (bd-82tyn.6)
+        working-directory: .
+        run: bash scripts/verify-spock.sh
 
   e2e-p1:
     name: toron-e2e P1 gate (requires herdr stack on runner)
