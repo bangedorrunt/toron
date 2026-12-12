@@ -1,0 +1,248 @@
+// L16 append rule, unbounded form (bd-82tyn.8, port of lean/Proto/Log.lean).
+//
+// Rust correspondence (toron): toron_core::inbox::InboxStore::append_json
+// is the implementation; lean/Proto/Log.lean is the reference. The same
+// triple appends once and returns its original offset; a lower epoch is
+// fenced (before dedupe); a gap is rejected; a new epoch starts at seq 0.
+//
+// Representation: the lean `List (Triple × Nat)` is a Map<offset, Entry>
+// here (Seq indexing makes the prove solver overflow its vector
+// expansion; map keys stay symbolic). curE/known/lastSeq become
+// max/exists/min over the key set — no recursion, which prove cannot
+// unfold. `xs ++ ys` is the disjoint key union (assumption: the two
+// logs' offsets do not overlap, as fresh offsets guarantee in every
+// real append). findOff_append_none is the same statement over the map
+// update at `n`. Producer is bounded to two atoms (equal/not-equal to
+// the queried producer is the only pattern the lemmas distinguish);
+// epochs, seqs and offsets stay unbounded Ints. Err codes: 0 ok,
+// 1 staleEpoch, 2 seqGap.
+//
+// Theorem map (lean/Proto/Log.lean):
+//   curE_append -> invariant cur_e_append
+//   known_append -> invariant known_append
+//   curE_unknown -> invariant cur_e_unknown
+//   findOff_append_none -> invariant find_off_append_none
+//   append_idempotent -> invariant append_idempotent
+//   stale_epoch_fenced -> invariant stale_epoch_fenced
+//   gap_rejected -> invariant gap_rejected
+//   append_at_most_one_row -> invariant append_at_most_one_row
+
+type Producer;
+
+struct Triple {
+    producer: Producer,
+    epoch: Int,
+    seq: Int,
+}
+
+struct Entry {
+    triple: Triple,
+    off: Int,
+}
+
+struct AppendOut {
+    ok: Bool,
+    err: Int,
+    entries: Map<Int, Entry>,
+    next: Int,
+    off: Int,
+}
+
+const IN_XS: Map<Int, Entry>;
+const IN_YS: Map<Int, Entry>;
+const IN_P: Producer;
+const IN_T: Triple;
+const IN_N: Int;
+const IN_NEXT: Int;
+
+fn cur_e(xs: Map<Int, Entry>, p: Producer) -> Int {
+    ({0} | {xs[k].triple.epoch for k in xs.keys() if xs[k].triple.producer == p}).max()
+}
+
+fn known(xs: Map<Int, Entry>, p: Producer) -> Bool {
+    exists k in xs.keys() {
+        xs[k].triple.producer == p
+    }
+}
+
+fn last_seq(xs: Map<Int, Entry>, p: Producer, epoch: Int) -> Option<Int> {
+    let seqs = {
+        xs[k].triple.seq for k in xs.keys() if xs[k].triple.producer == p
+        && xs[k].triple.epoch == epoch
+    };
+    if seqs.len() == 0 { None } else { Some(seqs.max()) }
+}
+
+fn find_off(xs: Map<Int, Entry>, t: Triple) -> Option<Int> {
+    let hits = {k for k in xs.keys() if xs[k].triple == t};
+    if hits.len() == 0 { None } else { Some(xs[hits.min()].off) }
+}
+
+fn expected(xs: Map<Int, Entry>, t: Triple) -> Int {
+    match last_seq(xs, t.producer, t.epoch) {
+        Some(s) => s + 1,
+        None => 0,
+    }
+}
+
+fn append_fn(xs: Map<Int, Entry>, next: Int, t: Triple) -> AppendOut {
+    if known(xs, t.producer) && t.epoch < cur_e(xs, t.producer) {
+        AppendOut { ok: false, err: 1, entries: xs, next: next, off: 0 }
+    } else {
+        match find_off(xs, t) {
+            Some(off) => AppendOut { ok: true, err: 0, entries: xs, next: next, off: off },
+            None => if t.seq != expected(xs, t) {
+                AppendOut { ok: false, err: 2, entries: xs, next: next, off: 0 }
+            } else {
+                AppendOut {
+                    ok: true,
+                    err: 0,
+                    entries: xs.update(next, Entry { triple: t, off: next }),
+                    next: next + 1,
+                    off: next,
+                }
+            },
+        }
+    }
+}
+
+// Disjoint-offset union of two logs (lean `xs ++ ys`).
+fn combined(xs: Map<Int, Entry>, ys: Map<Int, Entry>) -> Map<Int, Entry> {
+    {k -> if k in xs.keys() { xs[k] } else { ys[k] } for k in xs.keys() | ys.keys()}
+}
+
+// Epochs, seqs and offsets are Nat in lean; over Int the cur_e floor at
+// 0 would fence a negative-epoch re-append, which lean cannot express.
+fn nat_inputs() -> Bool {
+    IN_T.epoch >= 0
+    && IN_T.seq >= 0
+    && IN_NEXT >= 0
+    && IN_N >= 0
+    && all k in IN_XS.keys() {
+        IN_XS[k].triple.epoch >= 0 && IN_XS[k].triple.seq >= 0 && IN_XS[k].off >= 0
+    }
+    && all k in IN_YS.keys() {
+        IN_YS[k].triple.epoch >= 0 && IN_YS[k].triple.seq >= 0 && IN_YS[k].off >= 0
+    }
+}
+
+fn disjoint_inputs() -> Bool {
+    all k in IN_XS.keys() {
+        !(k in IN_YS.keys())
+    }
+}
+
+struct State {
+    xs: Map<Int, Entry>,
+    ys: Map<Int, Entry>,
+    p: Producer,
+    t: Triple,
+    n: Int,
+    nextv: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { xs: IN_XS, ys: IN_YS, p: IN_P, t: IN_T, n: IN_N, nextv: IN_NEXT, }
+    }
+
+    action noop(self) -> State {
+        Self { ..self }
+    }
+
+    action next(self) -> State {
+        any { self.noop() }
+    }
+
+    // Epoch-set form (lean xs ++ ys): max over the union of both logs'
+    // epoch sets for p, without materializing the merged map.
+    fn cur_e_append(self) -> Bool {
+        let all_epochs = {0} | {
+            self.xs[k].triple.epoch for k in self.xs.keys() if self.xs[k].triple.producer == self.p
+        } | {
+            self.ys[k].triple.epoch for k in self.ys.keys() if self.ys[k].triple.producer == self.p
+        };
+        all_epochs.max() == if cur_e(self.xs, self.p) >= cur_e(self.ys, self.p) {
+            cur_e(self.xs, self.p)
+        } else {
+            cur_e(self.ys, self.p)
+        }
+    }
+
+    fn known_append(self) -> Bool {
+        known(combined(self.xs, self.ys), self.p) == (
+            known(self.xs, self.p)
+            || known(self.ys, self.p)
+        )
+    }
+
+    fn cur_e_unknown(self) -> Bool {
+        known(self.xs, self.p) || cur_e(self.xs, self.p) == 0
+    }
+
+    fn find_off_append_none(self) -> Bool {
+        find_off(self.xs, self.t) != None
+        || find_off(self.xs.update(self.n, Entry { triple: self.t, off: self.n }), self.t,) == Some(
+            self.n
+        )
+    }
+
+    fn append_idempotent(self) -> Bool {
+        let r1 = append_fn(self.xs, self.nextv, self.t);
+        !r1.ok
+        || {
+            let r2 = append_fn(r1.entries, r1.next, self.t);
+            r2.ok && r2.entries == r1.entries && r2.next == r1.next && r2.off == r1.off
+        }
+    }
+
+    fn stale_epoch_fenced(self) -> Bool {
+        !(known(self.xs, self.t.producer) && self.t.epoch < cur_e(self.xs, self.t.producer))
+        || append_fn(self.xs, self.nextv, self.t).err == 1
+    }
+
+    fn gap_rejected(self) -> Bool {
+        !(
+            !(known(self.xs, self.t.producer) && self.t.epoch < cur_e(self.xs, self.t.producer))
+            && find_off(self.xs, self.t) == None
+            && self.t.seq != expected(self.xs, self.t)
+        )
+        || append_fn(self.xs, self.nextv, self.t).err == 2
+    }
+
+    // Map form of the lean length bound (Map::len is not SMT-supported):
+    // a successful append adds no key besides nextv and drops none.
+    fn append_at_most_one_row(self) -> Bool {
+        let r1 = append_fn(self.xs, self.nextv, self.t);
+        !r1.ok
+        || (
+            all k in r1.entries.keys() {
+                k in self.xs.keys() || k == self.nextv
+            }
+            && all k in self.xs.keys() {
+                k in r1.entries.keys()
+            }
+        )
+    }
+}
+
+model fixed {
+    type Producer = {Pa, Pb};
+    assumptions = [
+        disjoint_inputs,
+        nat_inputs,
+    ];
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::cur_e_append,
+        State::known_append,
+        State::cur_e_unknown,
+        State::find_off_append_none,
+        State::append_idempotent,
+        State::stale_epoch_fenced,
+        State::gap_rejected,
+        State::append_at_most_one_row,
+    ];
+    deadlock = false;
+}
