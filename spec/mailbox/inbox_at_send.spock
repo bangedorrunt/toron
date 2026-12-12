@@ -1,0 +1,173 @@
+// Mail logged at send, keyed by the rumor id (bd-82tyn.6, port of
+// InboxAtSend.tla; bd-mail-log-at-send-i6reu).
+//
+// Rust correspondence (toron):
+//   send_message            crates/toron-core/src/mailbox/messaging.rs
+//   ingest_delivered_mail   crates/toron-core/src/mailbox/messaging.rs
+//   mail_ingest_claim, has_log_row, append_envelope
+//                           crates/toron-core/src/inbox.rs
+// Boundary: one send's two effects (log append, bus publish) with a
+// crash between them. The fixed order logs first under the rumor id (0),
+// so a retry appends nothing and a bus eviction cannot lose the mail.
+// publish-first loses it when the bus evicts before Finish; keying by a
+// fresh key duplicates the log row on retry/replay.
+
+type Phase =
+    | IdlePh
+    | HalfPh
+    | DonePh
+    | CrashedPh
+
+type Bug =
+    | NoBug
+    | PublishFirst
+    | NoRumorKey
+
+const BUG: Bug;
+
+struct State {
+    phase: Phase,
+    key: 0..=8,
+    next_key: 0..=8,
+    log: Set<0..=8>,
+    bus: Set<0..=8>,
+    committed: Bool,
+    writes: 0..=8,
+}
+
+fn key_for(n: Int) -> Int {
+    if BUG == NoRumorKey { n } else { 0 }
+}
+
+impl State {
+    action init() -> State {
+        State { phase: IdlePh, key: 0, next_key: 1, log: {}, bus: {}, committed: false, writes: 0, }
+    }
+
+    // First effect. Fixed: append to the log. publish-first: bus first.
+    action send(self) -> State {
+        require self.phase == IdlePh;
+        let k = key_for(self.next_key);
+        Self {
+            ..self,
+            phase: HalfPh,
+            key: k,
+            log: if BUG == PublishFirst { self.log } else { self.log | {k} },
+            bus: if BUG == PublishFirst { self.bus | {k} } else { self.bus },
+            committed: true,
+            next_key: self.next_key + 1,
+            writes: self.writes + 1,
+        }
+    }
+
+    action finish(self) -> State {
+        require self.phase == HalfPh;
+        Self {
+            ..self,
+            phase: DonePh,
+            log: if BUG == PublishFirst { self.log | {self.key} } else { self.log },
+            bus: if BUG == PublishFirst { self.bus } else { self.bus | {self.key} },
+        }
+    }
+
+    action crash(self) -> State {
+        require self.phase == HalfPh;
+        Self {
+            ..self,
+            phase: CrashedPh,
+        }
+    }
+
+    // Retry after a crash: the claim table keys the append.
+    action retry(self) -> State {
+        require self.phase == CrashedPh;
+        let k = key_for(self.next_key);
+        Self {
+            ..self,
+            phase: DonePh,
+            key: k,
+            log: self.log | {k},
+            bus: self.bus | {k},
+            next_key: self.next_key + 1,
+            writes: self.writes + 1,
+        }
+    }
+
+    // Copy-on-read backfill: a bus replay appends what the log lacks.
+    action replay(self) -> State {
+        require self.committed;
+        require self.next_key <= 4;
+        require self.writes < 4;
+        let k = key_for(self.next_key);
+        Self {
+            ..self,
+            log: self.log | {k},
+            next_key: self.next_key + 1,
+            writes: self.writes + 1,
+        }
+    }
+
+    // The bus cap evicts the oldest, rumor wraps included.
+    action evict(self) -> State {
+        require self.bus.len() != 0;
+        Self {
+            ..self,
+            bus: {},
+        }
+    }
+
+    action next(self) -> State {
+        any { self.send(), self.finish(), self.crash(), self.retry(), self.replay(), self.evict(), }
+    }
+
+    fn type_ok(self) -> Bool {
+        self.key >= 0 && self.next_key >= 0 && self.writes >= 0
+    }
+
+    // A local recipient's mail stays readable from the log or a bus replay,
+    // whatever the bus evicts.
+    fn no_lost_local_mail(self) -> Bool {
+        !self.committed || self.log.len() > 0 || self.bus.len() > 0
+    }
+
+    // A retry or a replay appends nothing: one row per rumor.
+    fn no_duplicate(self) -> Bool {
+        self.log.len() <= 1
+    }
+}
+
+model fixed {
+    const BUG = NoBug;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::type_ok,
+        State::no_lost_local_mail,
+        State::no_duplicate,
+    ];
+    deadlock = false;
+}
+
+// Negative fixture: publish first, so an eviction before Finish loses it.
+model bug_publish_first {
+    ..fixed;
+    const BUG = PublishFirst;
+    invariants = [
+        State::type_ok,
+        State::no_lost_local_mail,
+        State::no_duplicate,
+    ];
+    expect = invariant(State::no_lost_local_mail);
+}
+
+// Negative fixture: fresh key per attempt, so a retry duplicates the row.
+model bug_no_rumor_key {
+    ..fixed;
+    const BUG = NoRumorKey;
+    invariants = [
+        State::type_ok,
+        State::no_lost_local_mail,
+        State::no_duplicate,
+    ];
+    expect = invariant(State::no_duplicate);
+}

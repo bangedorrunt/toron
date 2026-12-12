@@ -1,0 +1,129 @@
+// Ownership check on events/poll and events/stream (bd-82tyn.6, port of
+// SubscriptionOwnership.tla; bd-events-owner-check-tbvh9).
+//
+// Rust correspondence (toron):
+//   events/poll owner check    crates/toron-mcp/src/events/mod.rs      principal_owns
+//   events/stream owner check  crates/toron-mcp/src/events_stream.rs   stream_intercept
+// Boundary: one read step. A caller reads a subscription's events only if
+// it owns the subscription or is the operator; dropping either check lets
+// one pin read another pin's mail.
+
+type Pin;
+
+type Sub;
+
+type Principal;
+
+type OpKind =
+    | PollOp
+    | StreamOp
+
+type Bug =
+    | NoBug
+    | NoPollOwnerCheck
+    | NoStreamOwnerCheck
+
+const BUG: Bug;
+const OWNER0: Map<Sub, Pin>;
+const IS_OPERATOR: Map<Principal, Bool>;
+const CALLER_PIN: Map<Principal, Option<Pin>>;
+
+struct Read {
+    op: OpKind,
+    caller: Principal,
+    owner: Pin,
+}
+
+struct State {
+    owner: Map<Sub, Pin>,
+    reads: Set<Read>,
+}
+
+fn owns(caller: Principal, sub_owner: Pin) -> Bool {
+    IS_OPERATOR[caller] || CALLER_PIN[caller] == Some(sub_owner)
+}
+
+impl State {
+    action init() -> State {
+        State { owner: OWNER0, reads: {} }
+    }
+
+    action poll(self, caller: Principal, s: Sub) -> State {
+        if BUG == NoPollOwnerCheck || owns(caller, self.owner[s]) {
+            Self {
+                ..self,
+                reads: self.reads | {Read { op: PollOp, caller: caller, owner: self.owner[s] }},
+            }
+        } else {
+            Self { ..self }
+        }
+    }
+
+    action stream(self, caller: Principal, s: Sub) -> State {
+        if BUG == NoStreamOwnerCheck || owns(caller, self.owner[s]) {
+            Self {
+                ..self,
+                reads: self.reads | {Read { op: StreamOp, caller: caller, owner: self.owner[s] }},
+            }
+        } else {
+            Self { ..self }
+        }
+    }
+
+    action next(self) -> State {
+        any caller: Principal, s: Sub { self.poll(caller, s), self.stream(caller, s) }
+    }
+
+    fn type_ok(self) -> Bool {
+        all s: Sub {
+            exists p: Pin {
+                self.owner[s] == p
+            }
+        }
+    }
+
+    fn no_cross_pin_read(self) -> Bool {
+        all r in self.reads {
+            owns(r.caller, r.owner)
+        }
+    }
+}
+
+model fixed {
+    type Pin = {PinA, PinB};
+    type Sub = {SubA, SubB};
+    type Principal = {PinA, PinB, Operator};
+    const OWNER0 = {SubA -> PinA, SubB -> PinB};
+    const IS_OPERATOR = {PinA -> false, PinB -> false, Operator -> true};
+    const CALLER_PIN = {PinA -> Some(PinA), PinB -> Some(PinB), Operator -> None};
+    const BUG = NoBug;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::type_ok,
+        State::no_cross_pin_read,
+    ];
+    deadlock = false;
+}
+
+// Negative fixture: poll skips the owner check.
+model bug_no_poll_owner_check {
+    ..fixed;
+    const BUG = NoPollOwnerCheck;
+    invariants = [
+        State::type_ok,
+        State::no_cross_pin_read,
+    ];
+    expect = invariant(State::no_cross_pin_read);
+}
+
+// Negative fixture: stream skips the owner check.
+model bug_no_stream_owner_check {
+    ..fixed;
+    const BUG = NoStreamOwnerCheck;
+    invariants = [
+        State::type_ok,
+        State::no_cross_pin_read,
+    ];
+    expect = invariant(State::no_cross_pin_read);
+}
