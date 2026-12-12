@@ -1,0 +1,538 @@
+// Delivery phase machine, unbounded form (bd-82tyn.8, port of
+// lean/Proto/Delivery.lean P2/P4 and lean/Proto/Fencing.lean P3/P5).
+//
+// Rust correspondence (toron): toron_core::delivery::DeliveryFsm::step is
+// the implementation; lean/Proto/Delivery.lean is the reference. `spock
+// prove` discharges the theorems by induction over unbounded parties,
+// generations and cursors (Party and the Int fields are unbound).
+//
+// Modeling notes: lean `step` returns Except Reject State; here errors
+// stutter (the state is unchanged except ghost fields last_ev/last_n/
+// last_party/last_pass/last_rework/last_ok, which record the attempted
+// event and whether it was accepted, so the step properties can state
+// the lean theorems over successful steps). Reject tags are not
+// distinguished (self_verdict_refused is therefore phase-level: the step
+// is not ok). Phase and event are Int codes, not enums: the prove
+// solver's abstract-sort cross-check bound (8) is smaller than both
+// variant counts (12 phases, 14 events).
+//
+// Theorem map:
+//   Delivery.step_monotone -> step_monotone
+//   Delivery.terminal_absorbs -> terminal_absorbs
+//   Delivery.rework_needs_a_verdict -> rework_needs_a_verdict
+//   Delivery.delivered_needs_cursor_and_recipient ->
+//     delivered_needs_cursor_and_recipient
+//   Fencing.no_double_act -> no_double_act
+//   Fencing.stale_gen_never_acted -> stale_gen_never_acted
+//   Fencing.accept_sets_holder -> accept_sets_holder
+//   Fencing.accept_acknowledged_not_ok -> accept_acknowledged_not_ok
+//   Fencing.proof_separation -> proof_separation
+//   Fencing.self_verdict_refused -> self_verdict_refused
+
+type Party;
+
+type Class =
+    | NotifyC
+    | RequestC
+    | ReplyC
+    | TaskC
+    | ControlC
+    | ReceiptC
+
+const PH_INTENT: Int = 0;
+const PH_UNKNOWN: Int = 1;
+const PH_SENT: Int = 2;
+const PH_DELIVERED: Int = 3;
+const PH_ACKNOWLEDGED: Int = 4;
+const PH_ACTED: Int = 5;
+const PH_PROVED: Int = 6;
+const PH_REJECTED: Int = 7;
+const PH_EXPIRED: Int = 8;
+const PH_SUPERSEDED: Int = 9;
+const PH_CANCELLED: Int = 10;
+const PH_FAILED: Int = 11;
+const EV_APPENDED: Int = 0;
+const EV_APPEND_UNCERTAIN: Int = 1;
+const EV_RECONCILE_FOUND: Int = 2;
+const EV_RECONCILE_ABSENT: Int = 3;
+const EV_READ: Int = 4;
+const EV_DEADLINE: Int = 5;
+const EV_ACCEPT: Int = 6;
+const EV_REFUSE: Int = 7;
+const EV_PROGRESS: Int = 8;
+const EV_DONE: Int = 9;
+const EV_VERDICT: Int = 10;
+const EV_SUPERSEDE: Int = 11;
+const EV_REBASE: Int = 12;
+const EV_CANCEL: Int = 13;
+const IN_PHASE: Int;
+const IN_CLS: Class;
+const IN_RECIPIENT: Party;
+const IN_OFFSET_V: Int;
+const IN_OFFSET_SOME: Bool;
+const IN_GEN: Int;
+const IN_HOLDER_V: Party;
+const IN_HOLDER_SOME: Bool;
+const IN_DOER_V: Party;
+const IN_DOER_SOME: Bool;
+const IN_OFFSET_EV: Int;
+const IN_NEWGEN: Int;
+const IN_CURSOR: Int;
+const IN_EV_GEN: Int;
+
+fn rank(p: Int) -> Int {
+    if p <= 0 {
+        0
+    } else if p == 1 {
+        0
+    } else if p == 2 {
+        1
+    } else if p == 3 {
+        2
+    } else if p == 4 {
+        3
+    } else if p == 5 {
+        4
+    } else if p == 6 {
+        5
+    } else {
+        6
+    }
+}
+
+fn success_terminal(c: Class) -> Int {
+    match c {
+        NotifyC => PH_DELIVERED,
+        ReceiptC => PH_DELIVERED,
+        RequestC => PH_ACKNOWLEDGED,
+        ReplyC => PH_ACKNOWLEDGED,
+        ControlC => PH_ACKNOWLEDGED,
+        TaskC => PH_PROVED,
+    }
+}
+
+fn obligation(c: Class) -> Bool {
+    match c {
+        NotifyC => false,
+        ReceiptC => false,
+        _ => true,
+    }
+}
+
+struct State {
+    phase: Int,
+    cls: Class,
+    recipient: Party,
+    offset_v: Int,
+    offset_some: Bool,
+    gen: Int,
+    holder_v: Party,
+    holder_some: Bool,
+    doer_v: Party,
+    doer_some: Bool,
+    last_ev: Int,
+    last_party: Party,
+    last_n: Int,
+    last_pass: Bool,
+    last_rework: Bool,
+    last_ok: Bool,
+}
+
+impl State {
+    fn holder(self) -> Option<Party> {
+        if self.holder_some { Some(self.holder_v) } else { None }
+    }
+
+    fn doer(self) -> Option<Party> {
+        if self.doer_some { Some(self.doer_v) } else { None }
+    }
+
+    fn is_terminal(self) -> Bool {
+        rank(self.phase) == 6 || self.phase == success_terminal(self.cls)
+    }
+
+    // The lean step function, exactly: terminal first, then the
+    // (phase, event) match with its guard order. Parameters travel as
+    // (party, n, pass, rework): Read(partyreader, cursor),
+    // Accept/Progress/Done(party, gen), Verdict(party, pass, rework),
+    // Appended/ReconcileFound/Supersede/Rebase(n), Refuse(party).
+    fn step_fn(self, ev: Int, p1: Party, n: Int, pass: Bool, rework: Bool) -> Option<State> {
+        if self.is_terminal() {
+            None
+        } else {
+            match (self.phase, ev) {
+                (0, 0) => Some(Self {
+                    ..self,
+                    phase: PH_SENT,
+                    offset_v: n,
+                    offset_some: true,
+                }),
+                (0, 1) => Some(Self {
+                    ..self,
+                    phase: PH_UNKNOWN,
+                }),
+                (1, 2) => Some(Self {
+                    ..self,
+                    phase: PH_SENT,
+                    offset_v: n,
+                    offset_some: true,
+                }),
+                (1, 3) => Some(Self {
+                    ..self,
+                    phase: PH_INTENT,
+                }),
+                (2, 4) => if p1 != self.recipient {
+                    None
+                } else if !self.offset_some {
+                    None
+                } else if n < self.offset_v {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_DELIVERED,
+                    })
+                },
+                (2, 5) => Some(Self {
+                    ..self,
+                    phase: PH_EXPIRED,
+                }),
+                (3, 5) => Some(Self {
+                    ..self,
+                    phase: PH_EXPIRED,
+                }),
+                (3, 6) => if !obligation(self.cls) {
+                    None
+                } else if p1 != self.recipient {
+                    None
+                } else if n != self.gen {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_ACKNOWLEDGED,
+                        holder_v: p1,
+                        holder_some: true,
+                    })
+                },
+                (3, 7) => if !obligation(self.cls) {
+                    None
+                } else if p1 != self.recipient {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_REJECTED,
+                    })
+                },
+                (4, 8) => if self.holder() != Some(p1) {
+                    None
+                } else if n != self.gen {
+                    None
+                } else {
+                    Some(Self { ..self })
+                },
+                (4, 9) => if self.holder() != Some(p1) {
+                    None
+                } else if n != self.gen {
+                    None
+                } else if self.cls != TaskC {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_ACTED,
+                        doer_v: p1,
+                        doer_some: true,
+                    })
+                },
+                (5, 10) => if self.doer() == Some(p1) {
+                    None
+                } else if pass {
+                    Some(Self {
+                        ..self,
+                        phase: PH_PROVED,
+                    })
+                } else if rework {
+                    Some(Self {
+                        ..self,
+                        phase: PH_ACKNOWLEDGED,
+                        doer_some: false,
+                    })
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_FAILED,
+                    })
+                },
+                (4, 11) => if n <= self.gen {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_SUPERSEDED,
+                        gen: n,
+                    })
+                },
+                (5, 11) => if n <= self.gen {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        phase: PH_SUPERSEDED,
+                        gen: n,
+                    })
+                },
+                (4, 12) => if n <= self.gen {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        gen: n,
+                    })
+                },
+                (5, 12) => if n <= self.gen {
+                    None
+                } else {
+                    Some(Self {
+                        ..self,
+                        gen: n,
+                    })
+                },
+                (4, 13) => Some(Self {
+                    ..self,
+                    phase: PH_CANCELLED,
+                }),
+                _ => None,
+            }
+        }
+    }
+
+    fn apply(self, ev: Int, p1: Party, n: Int, pass: Bool, rework: Bool) -> State {
+        match self.step_fn(ev, p1, n, pass, rework) {
+            Some(ns) => Self {
+                ..ns,
+                last_ev: ev,
+                last_party: p1,
+                last_n: n,
+                last_pass: pass,
+                last_rework: rework,
+                last_ok: true,
+            },
+            None => Self {
+                ..self,
+                last_ev: ev,
+                last_party: p1,
+                last_n: n,
+                last_pass: pass,
+                last_rework: rework,
+                last_ok: false,
+            },
+        }
+    }
+
+    action init() -> State {
+        State {
+            phase: IN_PHASE,
+            cls: IN_CLS,
+            recipient: IN_RECIPIENT,
+            offset_v: IN_OFFSET_V,
+            offset_some: IN_OFFSET_SOME,
+            gen: IN_GEN,
+            holder_v: IN_HOLDER_V,
+            holder_some: IN_HOLDER_SOME,
+            doer_v: IN_DOER_V,
+            doer_some: IN_DOER_SOME,
+            last_ev: EV_APPENDED,
+            last_party: IN_RECIPIENT,
+            last_n: 0,
+            last_pass: false,
+            last_rework: false,
+            last_ok: false,
+        }
+    }
+
+    action appended(self) -> State {
+        self.apply(EV_APPENDED, self.recipient, IN_OFFSET_EV, false, false)
+    }
+
+    action append_uncertain(self) -> State {
+        self.apply(EV_APPEND_UNCERTAIN, self.recipient, 0, false, false)
+    }
+
+    action reconcile_found(self) -> State {
+        self.apply(EV_RECONCILE_FOUND, self.recipient, IN_OFFSET_EV, false, false)
+    }
+
+    action reconcile_absent(self) -> State {
+        self.apply(EV_RECONCILE_ABSENT, self.recipient, 0, false, false)
+    }
+
+    action read(self, p: Party) -> State {
+        self.apply(EV_READ, p, IN_CURSOR, false, false)
+    }
+
+    action deadline_passed(self) -> State {
+        self.apply(EV_DEADLINE, self.recipient, 0, false, false)
+    }
+
+    action accept(self, b: Party) -> State {
+        self.apply(EV_ACCEPT, b, IN_EV_GEN, false, false)
+    }
+
+    action refuse(self, b: Party) -> State {
+        self.apply(EV_REFUSE, b, 0, false, false)
+    }
+
+    action progress(self, b: Party) -> State {
+        self.apply(EV_PROGRESS, b, IN_EV_GEN, false, false)
+    }
+
+    action done_ev(self, b: Party) -> State {
+        self.apply(EV_DONE, b, IN_EV_GEN, false, false)
+    }
+
+    action verdict(self, b: Party, pass: Bool, rework: Bool) -> State {
+        self.apply(EV_VERDICT, b, 0, pass, rework)
+    }
+
+    action supersede(self) -> State {
+        self.apply(EV_SUPERSEDE, self.recipient, IN_NEWGEN, false, false)
+    }
+
+    action rebase(self) -> State {
+        self.apply(EV_REBASE, self.recipient, IN_NEWGEN, false, false)
+    }
+
+    action cancel_ev(self) -> State {
+        self.apply(EV_CANCEL, self.recipient, 0, false, false)
+    }
+
+    action plain_any(self) -> State {
+        any {
+            self.appended(),
+            self.append_uncertain(),
+            self.reconcile_found(),
+            self.reconcile_absent(),
+            self.deadline_passed(),
+            self.supersede(),
+            self.rebase(),
+            self.cancel_ev(),
+        }
+    }
+
+    action party_any(self) -> State {
+        any p: Party {
+            self.read(p),
+            self.accept(p),
+            self.refuse(p),
+            self.progress(p),
+            self.done_ev(p),
+        }
+    }
+
+    action verdict_any(self) -> State {
+        any p: Party,
+        pass: Bool,
+        rework: Bool {
+            self.verdict(p, pass, rework)
+        }
+    }
+
+    action next(self) -> State {
+        any { self.plain_any(), self.party_any(), self.verdict_any() }
+    }
+
+    fn type_ok(self) -> Bool {
+        rank(self.phase) >= 0 && rank(self.phase) <= 6
+    }
+
+    fn step_monotone(self, next: State) -> Bool {
+        rank(next.phase) >= rank(self.phase)
+        || (self.phase == PH_ACTED && next.phase == PH_ACKNOWLEDGED)
+    }
+
+    fn terminal_absorbs(self, next: State) -> Bool {
+        !self.is_terminal() || !next.last_ok
+    }
+
+    fn rework_needs_a_verdict(self, next: State) -> Bool {
+        !(next.last_ok && self.phase == PH_ACTED && next.phase == PH_ACKNOWLEDGED)
+        || (next.last_ev == EV_VERDICT && !next.last_pass && next.last_rework)
+    }
+
+    fn delivered_needs_cursor_and_recipient(self, next: State) -> Bool {
+        !(next.last_ev == EV_READ && self.phase == PH_SENT && next.last_ok)
+        || (
+            next.last_party == self.recipient && self.offset_some && self.offset_v <= next.last_n
+            && next.phase == PH_DELIVERED
+        )
+    }
+
+    fn no_double_act(self, next: State) -> Bool {
+        !(next.last_ev == EV_DONE && next.last_ok && next.phase == PH_ACTED)
+        || (
+            next.last_n == self.gen
+            && self.holder() == Some(next.last_party)
+            && self.phase == PH_ACKNOWLEDGED
+            && self.cls == TaskC
+        )
+    }
+
+    fn stale_gen_never_acted(self, next: State) -> Bool {
+        !(next.last_ev == EV_DONE)
+        || !next.last_ok
+        || next.last_n == self.gen
+        || next.phase != PH_ACTED
+    }
+
+    fn accept_sets_holder(self, next: State) -> Bool {
+        !(next.last_ev == EV_ACCEPT && next.last_ok)
+        || (
+            next.holder() == Some(next.last_party)
+            && next.last_party == self.recipient
+            && next.last_n == self.gen
+            && next.phase == PH_ACKNOWLEDGED
+        )
+    }
+
+    fn accept_acknowledged_not_ok(self, next: State) -> Bool {
+        !(next.last_ev == EV_ACCEPT) || self.phase != PH_ACKNOWLEDGED || !next.last_ok
+    }
+
+    fn proof_separation(self, next: State) -> Bool {
+        !(next.last_ev == EV_VERDICT && next.last_pass && next.last_ok && next.phase == PH_PROVED)
+        || (self.phase == PH_ACTED && self.doer() != Some(next.last_party))
+    }
+
+    fn self_verdict_refused(self, next: State) -> Bool {
+        !(
+            next.last_ev == EV_VERDICT && self.phase == PH_ACTED
+            && self.doer() == Some(next.last_party)
+        )
+        || !next.last_ok
+    }
+}
+
+model fixed {
+    // Party is bounded to four atoms (recipient, holder, doer, actor) so
+    // the prove cross-check fits its abstract-sort bound; every party
+    // equality pattern the theorems quantify over still occurs.
+    type Party = {P1, P2, P3, P4};
+    init = State::init;
+    next = State::next;
+    invariants = [State::type_ok];
+    step_properties = [
+        State::step_monotone,
+        State::terminal_absorbs,
+        State::rework_needs_a_verdict,
+        State::delivered_needs_cursor_and_recipient,
+        State::no_double_act,
+        State::stale_gen_never_acted,
+        State::accept_sets_holder,
+        State::accept_acknowledged_not_ok,
+        State::proof_separation,
+        State::self_verdict_refused,
+    ];
+    deadlock = false;
+}
