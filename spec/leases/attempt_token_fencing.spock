@@ -1,0 +1,143 @@
+// Attempt-token fencing (bd-82tyn.6, port of AttemptTokenFencing.tla).
+//
+// Rust correspondence (toron):
+//   dispatch / attempt stamp   crates/toron-core/src/mailbox/reservations.rs (lease lifecycle)
+//   acquire with epoch         attempt token stamped at acquire (status_revision)
+//   close clears leases        release-by-reason on close
+//   reopen revokes <= epoch    release_by_reason_up_to_epoch
+// Boundary: one bead, one attempt at a time, leases stamped with the
+// status revision at acquire. A reopen bumps the revision and revokes
+// every lease stamped at or before the old revision, so no stale attempt
+// can keep holding the bead.
+
+type Agent;
+
+type Status =
+    | OpenS
+    | InProgressS
+    | ClosedS
+
+const MAX_REVISIONS: Int = 2;
+
+struct Lease {
+    agent: Agent,
+    epoch: 0..=2,
+}
+
+struct State {
+    bead_status: Status,
+    status_revision: 0..=2,
+    current_attempt: Option<Agent>,
+    active_leases: Set<Lease>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            bead_status: OpenS,
+            status_revision: 0,
+            current_attempt: None,
+            active_leases: {},
+        }
+    }
+
+    action dispatch(self, a: Agent) -> State {
+        require self.bead_status == OpenS;
+        require self.status_revision < MAX_REVISIONS;
+        Self {
+            ..self,
+            bead_status: InProgressS,
+            current_attempt: Some(a),
+        }
+    }
+
+    action acquire_lease(self, a: Agent) -> State {
+        require self.bead_status == InProgressS;
+        require self.current_attempt == Some(a);
+        require self.active_leases.len() == 0;
+        Self {
+            ..self,
+            active_leases: {Lease { agent: a, epoch: self.status_revision }},
+        }
+    }
+
+    action release_lease(self, a: Agent) -> State {
+        require exists l in self.active_leases { l.agent == a };
+        Self {
+            ..self,
+            active_leases: { l for l in self.active_leases if l.agent != a },
+        }
+    }
+
+    // release_by_reason clears all leases on close.
+    action close(self) -> State {
+        require self.bead_status == InProgressS;
+        Self {
+            ..self,
+            bead_status: ClosedS,
+            active_leases: {},
+            current_attempt: None,
+        }
+    }
+
+    // release_by_reason_up_to_epoch revokes all leases with epoch <= the
+    // revision before the bump.
+    action reopen(self) -> State {
+        require self.status_revision < MAX_REVISIONS;
+        require self.bead_status == ClosedS || self.bead_status == InProgressS;
+        Self {
+            ..self,
+            bead_status: OpenS,
+            status_revision: self.status_revision + 1,
+            current_attempt: None,
+            active_leases: { l for l in self.active_leases if l.epoch > self.status_revision },
+        }
+    }
+
+    action done(self) -> State {
+        require self.status_revision == MAX_REVISIONS;
+        require self.bead_status == ClosedS || self.bead_status == OpenS;
+        Self { ..self }
+    }
+
+    action agent_any(self) -> State {
+        any a: Agent {
+            self.dispatch(a),
+            self.acquire_lease(a),
+            self.release_lease(a),
+        }
+    }
+
+    action next(self) -> State {
+        any { self.agent_any(), self.close(), self.reopen(), self.done() }
+    }
+
+    fn single_exclusive_lease(self) -> Bool {
+        self.active_leases.len() <= 1
+    }
+
+    fn no_stale_attempt_holding_lease(self) -> Bool {
+        all l in self.active_leases { l.epoch >= self.status_revision }
+    }
+
+    fn active_lease_matches_attempt(self) -> Bool {
+        // (InProgress with a lease) => every lease is the current attempt's,
+        // stamped at the current revision.
+        !(self.bead_status == InProgressS && self.active_leases.len() != 0)
+            || all l in self.active_leases {
+                self.current_attempt == Some(l.agent) && l.epoch == self.status_revision
+            }
+    }
+}
+
+model fixed {
+    type Agent = {AgentA, AgentB};
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::single_exclusive_lease,
+        State::no_stale_attempt_holding_lease,
+        State::active_lease_matches_attempt,
+    ];
+    deadlock = false;
+}

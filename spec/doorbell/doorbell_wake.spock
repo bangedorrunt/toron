@@ -1,0 +1,255 @@
+// Doorbell wake decision (bd-82tyn.6, port of DoorbellWake.tla).
+//
+// Rust correspondence (flywheel, pinned from toron):
+//   wake decision    doorbell-core wake routing (ring / hold / busy / escalate)
+//   bounded rings    MaxRings since the last cursor advance; backoff between rings
+// Boundary: one pane, one cursor. The decision is recomputed on every
+// input change: nothing unread, unbound, escalated past the ring budget,
+// busy, ring now, or hold for backoff.
+
+type Pane =
+    | IdleP
+    | WorkingP
+
+type Decision =
+    | NothingUnread
+    | Unbound
+    | Busy
+    | Hold
+    | Ring
+    | Escalate
+
+const MAX_RINGS: Int = 2;
+const MAX_HEAD: Int = 2;
+
+struct State {
+    head: 0..=2,
+    cursor: 0..=2,
+    binding_ok: Bool,
+    pane_state: Pane,
+    rings: 0..=2,
+    backoff_elapsed: Bool,
+    decision: Decision,
+}
+
+fn compute_decision(h: Int, c: Int, b_ok: Bool, p_state: Pane, r: Int, b_elapsed: Bool) -> Decision {
+    if h <= c {
+        NothingUnread
+    } else if !b_ok {
+        Unbound
+    } else if r >= MAX_RINGS {
+        Escalate
+    } else if p_state != IdleP {
+        Busy
+    } else if r == 0 || b_elapsed {
+        Ring
+    } else {
+        Hold
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            head: 0,
+            cursor: 0,
+            binding_ok: true,
+            pane_state: IdleP,
+            rings: 0,
+            backoff_elapsed: true,
+            decision: NothingUnread,
+        }
+    }
+
+    action new_mail(self) -> State {
+        require self.head < MAX_HEAD;
+        Self {
+            ..self,
+            head: self.head + 1,
+            decision: compute_decision(
+                self.head + 1,
+                self.cursor,
+                self.binding_ok,
+                self.pane_state,
+                self.rings,
+                self.backoff_elapsed,
+            ),
+        }
+    }
+
+    action ring_sent(self) -> State {
+        require self.decision == Ring;
+        require self.rings < MAX_RINGS;
+        Self {
+            ..self,
+            rings: self.rings + 1,
+            backoff_elapsed: false,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                self.binding_ok,
+                self.pane_state,
+                self.rings + 1,
+                false,
+            ),
+        }
+    }
+
+    action backoff_elapsed_act(self) -> State {
+        require !self.backoff_elapsed;
+        require self.rings > 0;
+        require self.rings < MAX_RINGS;
+        Self {
+            ..self,
+            backoff_elapsed: true,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                self.binding_ok,
+                self.pane_state,
+                self.rings,
+                true,
+            ),
+        }
+    }
+
+    action advance_cursor(self) -> State {
+        require self.cursor < self.head;
+        Self {
+            ..self,
+            cursor: self.head,
+            rings: 0,
+            backoff_elapsed: true,
+            decision: compute_decision(self.head, self.head, self.binding_ok, self.pane_state, 0, true),
+        }
+    }
+
+    action pane_starts_working(self) -> State {
+        require self.pane_state == IdleP;
+        Self {
+            ..self,
+            pane_state: WorkingP,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                self.binding_ok,
+                WorkingP,
+                self.rings,
+                self.backoff_elapsed,
+            ),
+        }
+    }
+
+    action pane_finishes_turn(self) -> State {
+        require self.pane_state == WorkingP;
+        Self {
+            ..self,
+            pane_state: IdleP,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                self.binding_ok,
+                IdleP,
+                self.rings,
+                self.backoff_elapsed,
+            ),
+        }
+    }
+
+    action binding_drops(self) -> State {
+        require self.binding_ok;
+        Self {
+            ..self,
+            binding_ok: false,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                false,
+                self.pane_state,
+                self.rings,
+                self.backoff_elapsed,
+            ),
+        }
+    }
+
+    action binding_restores(self) -> State {
+        require !self.binding_ok;
+        Self {
+            ..self,
+            binding_ok: true,
+            decision: compute_decision(
+                self.head,
+                self.cursor,
+                true,
+                self.pane_state,
+                self.rings,
+                self.backoff_elapsed,
+            ),
+        }
+    }
+
+    action done(self) -> State {
+        require self.cursor == MAX_HEAD || self.decision == Escalate;
+        Self { ..self }
+    }
+
+    action next(self) -> State {
+        any {
+            self.new_mail(),
+            self.ring_sent(),
+            self.backoff_elapsed_act(),
+            self.advance_cursor(),
+            self.pane_starts_working(),
+            self.pane_finishes_turn(),
+            self.binding_drops(),
+            self.binding_restores(),
+            self.done(),
+        }
+    }
+
+    fn bounded_wake(self) -> Bool {
+        self.rings <= MAX_RINGS
+    }
+
+    fn no_ring_when_caught_up(self) -> Bool {
+        !(self.cursor >= self.head) || self.decision == NothingUnread
+    }
+
+    fn no_ring_when_unbound(self) -> Bool {
+        !(!self.binding_ok && self.head > self.cursor) || self.decision == Unbound
+    }
+
+    fn unbound_never_rings(self) -> Bool {
+        self.binding_ok || self.decision != Ring
+    }
+
+    fn no_ring_when_busy(self) -> Bool {
+        !(self.binding_ok && self.head > self.cursor && self.rings < MAX_RINGS
+            && self.pane_state == WorkingP)
+            || self.decision == Busy
+    }
+
+    fn deaf_agent_escalates(self) -> Bool {
+        !(self.binding_ok && self.head > self.cursor && self.rings >= MAX_RINGS)
+            || self.decision == Escalate
+    }
+
+    fn no_ring_when_escalated(self) -> Bool {
+        self.decision != Escalate || self.rings >= MAX_RINGS
+    }
+}
+
+model fixed {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::bounded_wake,
+        State::no_ring_when_caught_up,
+        State::no_ring_when_unbound,
+        State::unbound_never_rings,
+        State::no_ring_when_busy,
+        State::deaf_agent_escalates,
+        State::no_ring_when_escalated,
+    ];
+    deadlock = false;
+}
