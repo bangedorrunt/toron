@@ -15,4 +15,8 @@ SPOCK="${FLYWHEEL_SPOCK:-$(command -v spock || true)}"
 [ -n "$SPOCK" ] && [ -x "$SPOCK" ] ||
   { echo "verify-spock: spock not found. Install it: cargo install --locked spock-cli" >&2; exit 1; }
 
-exec "$SPOCK" check spec/ --quiet
+"$SPOCK" check spec/ --quiet
+# Unbounded models only: proving the bounded check models above is
+# expensive and pointless (spock check already dispatches these three
+# to prove via their unbound consts/types; this step makes it explicit).
+"$SPOCK" prove spec/doorbell/wake_prove.spock spec/delivery/delivery_phase.spock spec/journal/log_append.spock --quiet --timeout 120

@@ -36,22 +36,27 @@ struct State {
 
 impl State {
     action init() -> State {
-        State {
-            phase: ReadyP,
-            node_state: { n -> Pending for n: Node },
-        }
+        State { phase: ReadyP, node_state: {n -> Pending for n: Node}, }
     }
 
     action start_workflow(self) -> State {
         require self.phase == ReadyP;
-        Self { ..self, phase: RunningP }
+        Self {
+            ..self,
+            phase: RunningP,
+        }
     }
 
     action schedule_node(self, n: Node) -> State {
         require self.phase == RunningP;
         require self.node_state[n] == Pending;
-        require all d in NEEDS[n] { self.node_state[d] == Settled };
-        Self { ..self, node_state: self.node_state.update(n, Executing) }
+        require all d in NEEDS[n] {
+            self.node_state[d] == Settled
+        };
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, Executing),
+        }
     }
 
     // approve must go through the approval gate, never direct success.
@@ -59,7 +64,10 @@ impl State {
         require self.phase == RunningP;
         require self.node_state[n] == Executing;
         require !IS_APPROVE[n];
-        Self { ..self, node_state: self.node_state.update(n, Settled) }
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, Settled),
+        }
     }
 
     // Only fetch parks (rate-limit backoff or delay).
@@ -67,26 +75,38 @@ impl State {
         require self.phase == RunningP;
         require self.node_state[n] == Executing;
         require IS_FETCH[n];
-        Self { ..self, node_state: self.node_state.update(n, Parked) }
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, Parked),
+        }
     }
 
     action node_wakes(self, n: Node) -> State {
         require self.phase == RunningP;
         require self.node_state[n] == Parked;
-        Self { ..self, node_state: self.node_state.update(n, Executing) }
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, Executing),
+        }
     }
 
     action node_requests_approval(self, n: Node) -> State {
         require self.phase == RunningP;
         require self.node_state[n] == Executing;
         require IS_APPROVE[n];
-        Self { ..self, node_state: self.node_state.update(n, AwaitingApproval) }
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, AwaitingApproval),
+        }
     }
 
     action operator_approves(self, n: Node) -> State {
         require self.phase == RunningP;
         require self.node_state[n] == AwaitingApproval;
-        Self { ..self, node_state: self.node_state.update(n, Settled) }
+        Self {
+            ..self,
+            node_state: self.node_state.update(n, Settled),
+        }
     }
 
     action operator_rejects(self, n: Node) -> State {
@@ -111,13 +131,21 @@ impl State {
 
     action workflow_succeeds(self) -> State {
         require self.phase == RunningP;
-        require all n: Node { self.node_state[n] == Settled };
-        Self { ..self, phase: SucceededP }
+        require all n: Node {
+            self.node_state[n] == Settled
+        };
+        Self {
+            ..self,
+            phase: SucceededP,
+        }
     }
 
     action cancel_workflow(self) -> State {
         require self.phase == ReadyP || self.phase == RunningP;
-        Self { ..self, phase: CancelledP }
+        Self {
+            ..self,
+            phase: CancelledP,
+        }
     }
 
     action done(self) -> State {
@@ -148,28 +176,68 @@ impl State {
         }
     }
 
+    fn approve_awaiting(self) -> Bool {
+        exists n: Node {
+            IS_APPROVE[n] && self.node_state[n] == AwaitingApproval
+        }
+    }
+
+    fn approve_settled(self) -> Bool {
+        exists n: Node {
+            IS_APPROVE[n] && self.node_state[n] == Settled
+        }
+    }
+
+    // Resolved: settled by approval, rejected, or the workflow cancelled.
+    fn approve_resolved(self) -> Bool {
+        exists n: Node {
+            IS_APPROVE[n] && (self.node_state[n] == Settled || self.node_state[n] == NodeFailed)
+        }
+        || self.phase == CancelledP
+    }
+
+    fn approval_resolves() -> Temporal {
+        leads_to(|s: State| s.approve_awaiting(), |s: State| s.approve_resolved())
+    }
+
     fn needs_precede_execution(self) -> Bool {
         all n: Node {
-            !(self.node_state[n] == Executing || self.node_state[n] == Parked
-                || self.node_state[n] == AwaitingApproval || self.node_state[n] == Settled)
-                || all d in NEEDS[n] { self.node_state[d] == Settled }
+            !(
+                self.node_state[n] == Executing
+                || self.node_state[n] == Parked
+                || self.node_state[n] == AwaitingApproval
+                || self.node_state[n] == Settled
+            )
+            || all d in NEEDS[n] {
+                self.node_state[d] == Settled
+            }
         }
     }
 
     fn terminal_success_requires_all_settled(self) -> Bool {
-        self.phase != SucceededP || all n: Node { self.node_state[n] == Settled }
+        self.phase != SucceededP
+        || all n: Node {
+            self.node_state[n] == Settled
+        }
     }
 
     fn terminal_failure_has_failed_node(self) -> Bool {
-        self.phase != FailedP || exists n: Node { self.node_state[n] == NodeFailed }
+        self.phase != FailedP
+        || exists n: Node {
+            self.node_state[n] == NodeFailed
+        }
     }
 
     fn awaiting_approval_requires_gate(self) -> Bool {
-        all n: Node { self.node_state[n] != AwaitingApproval || IS_APPROVE[n] }
+        all n: Node {
+            self.node_state[n] != AwaitingApproval || IS_APPROVE[n]
+        }
     }
 
     fn parked_requires_wake_before_settled(self) -> Bool {
-        all n: Node { self.node_state[n] != Parked || IS_FETCH[n] }
+        all n: Node {
+            self.node_state[n] != Parked || IS_FETCH[n]
+        }
     }
 }
 
@@ -188,4 +256,33 @@ model fixed {
         State::parked_requires_wake_before_settled,
     ];
     deadlock = false;
+}
+
+// Resolution liveness for operator_approval_settles (lean/Proto/Workflow.lean).
+// The lean statement is safety (approve succeeds only from
+// AwaitingApproval — the operator_approves guard in every model here).
+// The liveness form is awaiting ~> resolved: settled, rejected or
+// cancelled. Pure "~>" settled is false in this system (the operator
+// may reject), so resolves is the faithful consequent; under weakly
+// fair scheduling/approval steps an awaiting node cannot hang.
+model fixed_liveness {
+    ..fixed;
+    properties = [State::approval_resolves];
+    fairness = [
+        all n: Node {
+            weakly_fair(|s: State| s.schedule_node(n))
+        },
+        all n: Node {
+            weakly_fair(|s: State| s.node_succeeds(n))
+        },
+        all n: Node {
+            weakly_fair(|s: State| s.node_wakes(n))
+        },
+        all n: Node {
+            weakly_fair(|s: State| s.node_requests_approval(n))
+        },
+        all n: Node {
+            weakly_fair(|s: State| s.operator_approves(n))
+        },
+    ];
 }
