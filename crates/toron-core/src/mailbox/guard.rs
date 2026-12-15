@@ -838,9 +838,13 @@ pub fn build_gate_blocks_timed(
         #[cfg(unix)]
         {
             let pgid = child.id();
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-KILL", &format!("-{pgid}")])
+            // `-s KILL -- -PGID`: procps-ng 4 reads `-KILL -PGID` as two
+            // options, exits 0 and signals nothing (see proc.rs, which uses
+            // this form already). Kill the leader directly as a fallback.
+            let _ = std::process::Command::new("kill")
+                .args(["-s", "KILL", "--", &format!("-{pgid}")])
                 .status();
+            let _ = child.kill();
         }
         #[cfg(not(unix))]
         {
