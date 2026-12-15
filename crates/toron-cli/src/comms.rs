@@ -26,7 +26,7 @@ fn v1_base(endpoint: &str) -> String {
 /// verb: the daemon when one is configured or serving the default store,
 /// otherwise the same router run in this process. `extra_wait_ms` widens
 /// the HTTP timeout for a verb that blocks server-side (`board wait`).
-async fn call(
+pub(crate) async fn call(
     path: &str,
     body: serde_json::Value,
     extra_wait_ms: u64,
@@ -61,6 +61,27 @@ async fn call(
             toron_mcp::server::v1_call(&mb, path, &body).await
         }
     }
+}
+
+/// Run one `/v1/admin` verb on `mailbox` when the caller already holds the
+/// store, else on toron serve (or an embedded store when none runs).
+pub(crate) async fn admin(
+    mailbox: Option<&toron_core::mailbox::Mailbox>,
+    verb: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let (status, v) = match mailbox {
+        Some(mb) => toron_mcp::server::v1_call(mb, "/v1/admin", &verb).await?,
+        None => call("/v1/admin", verb, 0).await?,
+    };
+    if status == 200 {
+        return Ok(v);
+    }
+    anyhow::bail!(
+        "{}",
+        v.get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("toron serve refused the request")
+    )
 }
 
 /// A non-200 answer: a typed refusal (exit 3) or a failure (error).

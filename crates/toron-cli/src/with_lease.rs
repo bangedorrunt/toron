@@ -415,12 +415,10 @@ impl LeaseStore {
     /// never blocks.
     async fn warn_if_ghost(&self, project: &str, agent: &str) {
         match self {
-            Self::Embedded(mb) => crate::robot::warn_if_unregistered(mb, project, agent).await,
-            Self::Daemon(_) => {
-                if let Ok(mb) = toron_mcp::demo_mailbox().await {
-                    crate::robot::warn_if_unregistered(&mb, project, agent).await;
-                }
+            Self::Embedded(mb) => {
+                crate::robot::warn_if_unregistered(Some(mb), project, agent).await
             }
+            Self::Daemon(_) => crate::robot::warn_if_unregistered(None, project, agent).await,
         }
     }
 

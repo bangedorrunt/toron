@@ -553,7 +553,9 @@ impl MailboxSource {
                         eprintln!(
                             "toron: default daemon at {url} probed live but the connect failed ({e:#}); falling back to embedded for this command (one store per project — start the daemon or set TORON_MCP_URL to use it)."
                         );
-                        Ok(Self::Embedded(Arc::new(toron_mcp::demo_mailbox().await?)))
+                        Ok(Self::Embedded(Arc::new(
+                            toron_mcp::command_mailbox().await?,
+                        )))
                     }
                 }
             }
@@ -563,11 +565,13 @@ impl MailboxSource {
                     inputs.cli_store_root.display(),
                     inputs.default_store_root.display()
                 );
-                Ok(Self::Embedded(Arc::new(toron_mcp::demo_mailbox().await?)))
+                Ok(Self::Embedded(Arc::new(
+                    toron_mcp::command_mailbox().await?,
+                )))
             }
-            SourceDecision::EmbeddedXdg => {
-                Ok(Self::Embedded(Arc::new(toron_mcp::demo_mailbox().await?)))
-            }
+            SourceDecision::EmbeddedXdg => Ok(Self::Embedded(Arc::new(
+                toron_mcp::command_mailbox().await?,
+            ))),
         }
     }
 }

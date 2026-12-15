@@ -67,16 +67,6 @@ async fn daemon_tool_within(
 /// Deadline for `reserve respond` (bd-gtqe VERIFY): completes or errors <5s.
 const RESPOND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The single embedded entry (wave2-b): tools with no daemon MCP equivalent
-/// run against the shared durable root the daemon itself uses — the same
-/// store, never a second one. Every `*_daemon` arm that cannot go through
-/// [`daemon_tool`] calls this helper, so the fallback exists once.
-///
-/// Open the shared embedded mailbox via the one fallback helper.
-async fn embedded_mailbox() -> anyhow::Result<Mailbox> {
-    toron_mcp::demo_mailbox().await
-}
-
 /// Print a result's MCP-parity JSON shape to stdout (always pretty JSON).
 fn emit<T: ToJson>(result: T) -> anyhow::Result<()> {
     emit_with(result, None)
@@ -380,7 +370,6 @@ pub async fn flush_queued_sends() -> anyhow::Result<usize> {
     if pending.is_empty() {
         return Ok(0);
     }
-    let mailbox = embedded_mailbox().await?;
     let mut flushed = 0;
     for q in pending {
         let msg = match send_message_from_queued(&q) {
@@ -390,7 +379,21 @@ pub async fn flush_queued_sends() -> anyhow::Result<usize> {
                 continue;
             }
         };
-        match mailbox.send_message(&msg).await {
+        let verb = json!({
+            "verb": "send",
+            "project": msg.project_slug,
+            "sender": msg.sender_name,
+            "to": msg.to,
+            "cc": msg.cc,
+            "bcc": msg.bcc,
+            "subject": msg.subject,
+            "body": msg.body_md,
+            "importance": msg.importance,
+            "thread": msg.thread_id,
+            "ack_required": msg.ack_required,
+            "tags": msg.extra_tags.iter().map(|t| t.as_slice().to_vec()).collect::<Vec<_>>(),
+        });
+        match crate::comms::admin(None, verb).await {
             Ok(_) => {
                 queued_send::remove(&q.corr)?;
                 flushed += 1;
@@ -876,55 +879,8 @@ pub async fn run_agent(mailbox: &Mailbox, cmd: &AgentCommand, dry_run: bool) -> 
                 "next": "export AGENT_NAME=<pin> (or pass --as on every call); reserve before edit — the strict guard blocks unattributed or unreserved commits",
             }))
         }
-        AgentCommand::Prune(args) => {
-            if dry_run {
-                let leftovers = mailbox.folded_slug_leftovers_for(&args.project).await?;
-                print_json(&json!({
-                    "project": args.project,
-                    "as": args.agent,
-                    "would_absorb": leftovers,
-                    "count": leftovers.len(),
-                    "dry_run": true,
-                    "next": "re-run without --dry-run to absorb the listed rows; nothing was written",
-                }))?;
-                return Ok(());
-            }
-            let report = mailbox.prune_folded_slugs(&args.project).await?;
-            let held_count = report.held.len();
-            print_json(&json!({
-                "project": args.project,
-                "as": args.agent,
-                "removed": report.removed,
-                "kept": report.kept,
-                "held": report.held,
-                "removed_count": report.removed.len(),
-                "kept_count": report.kept.len(),
-                "held_count": held_count,
-                "next": if held_count > 0 {
-                    "HELD rows still hold file reservations — release or force-release them \
-                     (`toron reserve release-by-reason <bead>` or `toron reserve force-release`), \
-                     then re-run `toron agent prune`. Their roster rows were kept on purpose: \
-                     deleting a holder's row makes its live reservations unaddressable."
-                } else if report.kept.is_empty() {
-                    "no folded-slug leftovers remain — doctor's legacy_slug_identities is clean"
-                } else {
-                    "kept rows have NO registered canonical pin; register the pin, then re-run `toron agent prune`"
-                },
-            }))
-        }
-        AgentCommand::Rename(args) => {
-            let report = mailbox
-                .rename_agent(&args.project, &args.old_name, &args.new_name)
-                .await?;
-            print_json(&json!({
-                "project": report.project_slug,
-                "renamed": { "from": report.old_name, "to": report.new_name },
-                "npub": report.pubkey,
-                "leases_repointed": report.leases_repointed,
-                "next": "the npub is unchanged — mail sent to the old name is no longer \
-                          routable, and the old name's leases now answer to the new one",
-            }))
-        }
+        AgentCommand::Prune(args) => agent_prune(Some(mailbox), args, dry_run).await,
+        AgentCommand::Rename(args) => agent_rename(Some(mailbox), args).await,
         AgentCommand::List(args) => {
             use toron_core::mailbox::identity::ListAgentsOptions;
             emit(
@@ -956,6 +912,77 @@ pub async fn run_agent(mailbox: &Mailbox, cmd: &AgentCommand, dry_run: bool) -> 
             )
         }
     }
+}
+
+/// `toron agent prune` on the store (`mailbox`) or through toron serve.
+async fn agent_prune(
+    mailbox: Option<&Mailbox>,
+    args: &crate::cli::AgentPruneArgs,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let v = crate::comms::admin(
+        mailbox,
+        json!({"verb": "prune", "project": args.project, "dry_run": dry_run}),
+    )
+    .await?;
+    if dry_run {
+        let leftovers = &v["would_absorb"];
+        return print_json(&json!({
+            "project": args.project,
+            "as": args.agent,
+            "would_absorb": leftovers,
+            "count": leftovers.as_array().map_or(0, Vec::len),
+            "dry_run": true,
+            "next": "re-run without --dry-run to absorb the listed rows; nothing was written",
+        }));
+    }
+    let count = |k: &str| v[k].as_array().map_or(0, Vec::len);
+    let held_count = count("held");
+    print_json(&json!({
+        "project": args.project,
+        "as": args.agent,
+        "removed": v["removed"],
+        "kept": v["kept"],
+        "held": v["held"],
+        "removed_count": count("removed"),
+        "kept_count": count("kept"),
+        "held_count": held_count,
+        "next": if held_count > 0 {
+            "HELD rows still hold file reservations — release or force-release them \
+             (`toron reserve release-by-reason <bead>` or `toron reserve force-release`), \
+             then re-run `toron agent prune`. Their roster rows were kept on purpose: \
+             deleting a holder's row makes its live reservations unaddressable."
+        } else if count("kept") == 0 {
+            "no folded-slug leftovers remain — doctor's legacy_slug_identities is clean"
+        } else {
+            "kept rows have NO registered canonical pin; register the pin, then re-run `toron agent prune`"
+        },
+    }))
+}
+
+/// `toron agent rename` on the store (`mailbox`) or through toron serve.
+async fn agent_rename(
+    mailbox: Option<&Mailbox>,
+    args: &crate::cli::AgentRenameArgs,
+) -> anyhow::Result<()> {
+    let r = crate::comms::admin(
+        mailbox,
+        json!({
+            "verb": "rename",
+            "project": args.project,
+            "old_name": args.old_name,
+            "new_name": args.new_name,
+        }),
+    )
+    .await?;
+    print_json(&json!({
+        "project": r["project"],
+        "renamed": { "from": r["old_name"], "to": r["new_name"] },
+        "npub": r["pubkey"],
+        "leases_repointed": r["leases_repointed"],
+        "next": "the npub is unchanged — mail sent to the old name is no longer \
+                  routable, and the old name's leases now answer to the new one",
+    }))
 }
 
 /// ADR-0037 W2: when the pin already holds a key in another project, prove
@@ -1004,7 +1031,6 @@ pub async fn run_agent_daemon(
                 }))?;
                 return Ok(());
             }
-            let local = embedded_mailbox().await?;
             let profile = toron_core::nostr::identity::AgentProfile {
                 name: args.agent.clone(),
                 program: args.program.clone(),
@@ -1012,8 +1038,18 @@ pub async fn run_agent_daemon(
                 task_description: args.task.clone(),
                 persona: None,
             };
-            let reused_from = reuse_pin_key(&local, args, &profile).await?;
-            drop(local);
+            let reused_from = crate::comms::admin(
+                None,
+                json!({
+                    "verb": "reuse_pin",
+                    "project": args.project,
+                    "key_from": args.key_from,
+                    "profile": profile,
+                }),
+            )
+            .await?["reused_from"]
+                .as_str()
+                .map(str::to_string);
             let registration = dc
                 .call_tool(
                     "register_agent",
@@ -1061,20 +1097,8 @@ pub async fn run_agent_daemon(
                 "next": "export AGENT_NAME=<pin> (or pass --as on every call); reserve before edit — the strict guard blocks unattributed or unreserved commits",
             }))
         }
-        AgentCommand::Prune(_) => {
-            eprintln!(
-                "toron agent prune: no daemon tool; sweeping the shared durable root directly"
-            );
-            let mb = embedded_mailbox().await?;
-            run_agent(&mb, cmd, dry_run).await
-        }
-        AgentCommand::Rename(_) => {
-            eprintln!(
-                "toron agent rename: no daemon tool; renaming in the shared durable root directly"
-            );
-            let mb = embedded_mailbox().await?;
-            run_agent(&mb, cmd, dry_run).await
-        }
+        AgentCommand::Prune(args) => agent_prune(None, args, dry_run).await,
+        AgentCommand::Rename(args) => agent_rename(None, args).await,
         AgentCommand::List(args) => {
             daemon_tool(
                 dc,
@@ -1267,30 +1291,22 @@ pub async fn run_judgment_daemon(dc: &DaemonClient, cmd: &JudgmentCommand) -> an
     }
 }
 
-/// Ack-SLA scan+publish (bd-0zcr.2 G1): the CLI verb over the mailbox
-/// primitive — one `ack-sla-expired` wake per overdue ack-required post.
-/// Prints the expired post ids so the doorbell daemon can close its G1 gap.
-pub async fn run_ack_sla(mailbox: &Mailbox, args: &AckSlaArgs) -> anyhow::Result<()> {
-    let expired = mailbox
-        .check_ack_sla_expired(&args.project, args.sla_secs)
-        .await?;
+/// Ack-SLA scan+publish (bd-0zcr.2 G1): one `ack-sla-expired` wake per
+/// overdue ack-required post, on the store (`mailbox`) or through toron serve.
+/// Prints the expired post ids.
+pub async fn run_ack_sla(mailbox: Option<&Mailbox>, args: &AckSlaArgs) -> anyhow::Result<()> {
+    let v = crate::comms::admin(
+        mailbox,
+        json!({"verb": "ack_sla", "project": args.project, "sla_secs": args.sla_secs}),
+    )
+    .await?;
+    let expired = &v["expired"];
     print_json(&json!({
         "project": args.project,
         "sla_secs": args.sla_secs.unwrap_or(30 * 60),
         "expired": expired,
-        "count": expired.len(),
+        "count": expired.as_array().map_or(0, Vec::len),
     }))
-}
-
-/// Daemon arm of `run_ack_sla`: no daemon MCP tool exists (ADR-0020 wave 1
-/// freeze: CLI-only nouns stay CLI-only), so the scan runs against the
-/// shared durable XDG root the daemon itself uses — the same store, never
-/// a second one. SLA truth is sqlite (`message_reads` / `receipts`), never
-/// process-local state, so the cross-process read is exact.
-pub async fn run_ack_sla_daemon(_dc: &DaemonClient, args: &AckSlaArgs) -> anyhow::Result<()> {
-    eprintln!("toron ack-sla: no daemon tool; scanning the shared durable root directly");
-    let mb = embedded_mailbox().await?;
-    run_ack_sla(&mb, args).await
 }
 
 /// Normalizes path globs: trims whitespace, and if a token contains spaces
@@ -1324,21 +1340,12 @@ pub(crate) fn normalize_reserve_paths(paths: &[String]) -> Vec<String> {
 /// name-routed surface reaches it, and the guard cannot map the commit back
 /// to a pin. Warn loud, name the remedy; NEVER block (a key-file holder is
 /// legal and this is advisory).
-pub(crate) async fn warn_if_unregistered(mailbox: &Mailbox, project: &str, agent: &str) {
-    if mailbox.agent_registered(project, agent).await {
-        return;
-    }
-    if let Ok(Some(from)) = mailbox.pin_reuse_source(project, agent, None).await
-        && let Ok(proof) = mailbox.prove_pin_possession(&from, agent, project).await
+pub(crate) async fn warn_if_unregistered(mailbox: Option<&Mailbox>, project: &str, agent: &str) {
+    let verb = json!({"verb": "ensure_registered", "project": project, "agent": agent});
+    if let Ok(v) = crate::comms::admin(mailbox, verb).await
+        && v["registered"].as_bool() == Some(true)
     {
-        let profile = toron_core::nostr::identity::AgentProfile::new(agent);
-        if mailbox
-            .register_agent_reusing(project, &profile, &from, &proof)
-            .await
-            .is_ok()
-        {
-            return;
-        }
+        return;
     }
     eprintln!(
         "toron reserve: warning — `{agent}` has no registered identity in project `{project}`. \
@@ -1511,7 +1518,7 @@ pub async fn run_reserve(
     match cmd {
         ReserveCommand::Acquire(args) => {
             let paths = normalize_reserve_paths(&args.paths);
-            warn_if_unregistered(mailbox, &args.project, &args.agent).await;
+            warn_if_unregistered(Some(mailbox), &args.project, &args.agent).await;
             warn_acquire_paths(&paths).await;
             let root = acquire_repo_root();
             let out = mailbox
@@ -2436,14 +2443,12 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
         }
         ContactCommand::Captain(args) => {
             if args.clear {
-                let previous = toron_core::mailbox::identity::clear_captain_alias_in_db(
-                    &toron_core::config::ToronPaths::resolve()
-                        .index_path()
-                        .display()
-                        .to_string(),
-                    &args.project,
+                let out = crate::comms::admin(
+                    None,
+                    json!({"verb": "captain_alias", "project": args.project, "clear": true}),
                 )
                 .await?;
+                let previous = out["previous"].as_str().map(str::to_string);
                 print_json(&json!({
                     "project": args.project,
                     "cleared": previous.is_some(),
@@ -2477,13 +2482,9 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
                             )
                         })?
                         .to_string();
-                    toron_core::mailbox::identity::set_captain_alias_in_db(
-                        &db_path.display().to_string(),
-                        &args.project,
-                        &canonical,
-                        toron_core::index::writer::Clock::now_us(
-                            &toron_core::index::writer::SystemClock,
-                        ),
+                    crate::comms::admin(
+                        None,
+                        json!({"verb": "captain_alias", "project": args.project, "pin": canonical}),
                     )
                     .await?;
                     print_json(&json!({
@@ -2494,11 +2495,12 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
                     }))
                 }
                 None => {
-                    let current = toron_core::mailbox::identity::captain_alias_in_db(
-                        &db_path.display().to_string(),
-                        &args.project,
+                    let out = crate::comms::admin(
+                        None,
+                        json!({"verb": "captain_alias", "project": args.project}),
                     )
                     .await?;
+                    let current = out["captain"].as_str().map(str::to_string);
                     print_json(&json!({ "project": args.project, "captain": current }))
                 }
             }
@@ -3100,27 +3102,31 @@ pub async fn run_guard_daemon(dc: &DaemonClient, cmd: &GuardCommand) -> anyhow::
                         args.project
                     )
                 })?;
-            let local = embedded_mailbox().await.ok();
-            if let Some(mb) = local.as_ref() {
-                if let Some(name) = agent.as_deref()
-                    && let Some(pk) = mb.agent_pubkey_hex(&args.project, name).await
-                {
-                    fold.record(name, &pk);
-                }
-                let spellings = reservations
-                    .iter()
-                    .map(|r| r.holder.clone())
-                    .chain(agent.clone());
-                fold.merge(embedded_roster_fold(mb, &args.project, spellings).await);
-            }
-            if let Some(repo_name) = std::path::Path::new(&args.repo)
+            let repo_name = std::path::Path::new(&args.repo)
                 .file_name()
                 .and_then(|n| n.to_str())
-                && let Some(mb) = local.as_ref()
-                && let Ok(foreign) = mb
-                    .active_reservations_escaping_into(&args.project, repo_name)
-                    .await
-            {
+                .map(str::to_string);
+            let spellings: Vec<String> = reservations.iter().map(|r| r.holder.clone()).collect();
+            let roster = crate::comms::admin(
+                None,
+                json!({
+                    "verb": "guard_roster",
+                    "project": args.project,
+                    "agent": agent,
+                    "spellings": spellings,
+                    "repo": repo_name,
+                }),
+            )
+            .await
+            .with_context(|| format!("guard check: roster for project {}", args.project))?;
+            for pair in roster["keys"].as_array().into_iter().flatten() {
+                if let (Some(spelling), Some(key)) = (pair[0].as_str(), pair[1].as_str()) {
+                    fold.record(spelling, key);
+                }
+            }
+            if let Some(repo_name) = repo_name.as_deref() {
+                let foreign: Vec<toron_core::mailbox::Reservation> =
+                    serde_json::from_value(roster["foreign"].clone()).unwrap_or_default();
                 merge_cross_project_leases(
                     &mut reservations,
                     repo_name,

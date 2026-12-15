@@ -408,8 +408,8 @@ async fn run_robot(command: &Command, dry_run: bool, format: OutputFormat) -> an
         (crate::mailbox_source::MailboxSource::Daemon(dc), Command::Judgment(cmd)) => {
             robot::run_judgment_daemon(dc, cmd).await
         }
-        (crate::mailbox_source::MailboxSource::Daemon(dc), Command::AckSla(cmd)) => {
-            robot::run_ack_sla_daemon(dc, cmd).await
+        (crate::mailbox_source::MailboxSource::Daemon(_), Command::AckSla(cmd)) => {
+            robot::run_ack_sla(None, cmd).await
         }
         (crate::mailbox_source::MailboxSource::Embedded(mb), Command::Mail(cmd)) => {
             robot::run_mail(mb, cmd, queued_corr.as_deref()).await
@@ -439,7 +439,7 @@ async fn run_robot(command: &Command, dry_run: bool, format: OutputFormat) -> an
             robot::run_judgment(mb, cmd).await
         }
         (crate::mailbox_source::MailboxSource::Embedded(mb), Command::AckSla(cmd)) => {
-            robot::run_ack_sla(mb, cmd).await
+            robot::run_ack_sla(Some(mb), cmd).await
         }
         _ => anyhow::bail!("not a robot command"),
     };

@@ -480,7 +480,14 @@ impl ServerHandler for ToronServer {
 ///
 /// R2.0 KDF cache still bounds warm rebuilds inside a process.
 pub async fn demo_mailbox() -> anyhow::Result<Mailbox> {
-    build_mailbox(None).await
+    build_mailbox(None, false).await
+}
+
+/// [`demo_mailbox`] for a one-shot command: refused while toron serve owns
+/// the store, with the address to use instead. toron serve is the only
+/// writer of its store.
+pub async fn command_mailbox() -> anyhow::Result<Mailbox> {
+    build_mailbox(None, true).await
 }
 
 /// [`demo_mailbox`] plus the ADR-0007 R3 post-unwrap trigger channel.
@@ -492,7 +499,7 @@ pub async fn demo_mailbox() -> anyhow::Result<Mailbox> {
 pub async fn demo_mailbox_with_trigger()
 -> anyhow::Result<(Mailbox, tokio::sync::mpsc::UnboundedReceiver<UnwrappedMail>)> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    let mailbox = build_mailbox(Some(tx)).await?;
+    let mailbox = build_mailbox(Some(tx), false).await?;
     Ok((mailbox, rx))
 }
 
@@ -825,6 +832,7 @@ pub async fn build_mailbox_with_opts(
 
 async fn build_mailbox(
     trigger_tx: Option<tokio::sync::mpsc::UnboundedSender<UnwrappedMail>>,
+    refuse_if_served: bool,
 ) -> anyhow::Result<Mailbox> {
     use toron_core::config::ToronPaths;
 
@@ -851,8 +859,7 @@ async fn build_mailbox(
         };
         (paths.projects_dir(), paths.index_path(), operator)
     };
-    // A one-shot open (no trigger loop) is a command, never the serve.
-    if trigger_tx.is_none() {
+    if refuse_if_served {
         crate::serve_lock::refuse_if_served(&toron_core::config::mailbox_root(&data_dir))?;
     }
 
@@ -1360,6 +1367,453 @@ async fn v1_comms_handler(
     }
 }
 
+/// Store operations a client may ask of the serve that are not comms verbs.
+/// toron serve is the only writer of its store, so every one-shot command
+/// that used to open the store itself asks here instead.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "verb", rename_all = "snake_case")]
+pub enum AdminVerb {
+    /// One `ack-sla-expired` wake per overdue ack-required post.
+    AckSla {
+        project: String,
+        sla_secs: Option<u64>,
+    },
+    /// Absorb folded-slug leftovers, or list them with `dry_run`.
+    Prune { project: String, dry_run: bool },
+    Rename {
+        project: String,
+        old_name: String,
+        new_name: String,
+    },
+    /// ADR-0037 W2: register `profile` with the key the pin already holds in
+    /// another project. `reused_from` is null when there was nothing to reuse.
+    ReusePin {
+        project: String,
+        key_from: Option<String>,
+        profile: toron_core::nostr::identity::AgentProfile,
+    },
+    /// True when `agent` is registered in `project`, registering it with the
+    /// key it holds in another project when it has one (ADR-0037 W2).
+    EnsureRegistered { project: String, agent: String },
+    /// The guard's roster: `(spelling, key)` pairs for the roster, `agent`
+    /// and every spelling, plus leases from other projects escaping into
+    /// `repo`.
+    GuardRoster {
+        project: String,
+        agent: Option<String>,
+        spellings: Vec<String>,
+        repo: Option<String>,
+    },
+    /// Send one message with explicit tags (a queued send replays its corr).
+    Send {
+        project: String,
+        sender: String,
+        to: Vec<String>,
+        #[serde(default)]
+        cc: Vec<String>,
+        #[serde(default)]
+        bcc: Vec<String>,
+        subject: String,
+        body: String,
+        #[serde(default)]
+        importance: Option<String>,
+        #[serde(default)]
+        thread: Option<String>,
+        #[serde(default)]
+        ack_required: bool,
+        #[serde(default)]
+        tags: Vec<Vec<String>>,
+    },
+    /// The receipt recorded for `corr`, or null.
+    Receipt { corr: String },
+    /// Every receipt on record.
+    Receipts,
+    /// Record one receipt (the doorbell's workspace stamps).
+    ReceiptUpsert {
+        corr: String,
+        state: String,
+        #[serde(default)]
+        wake: Option<String>,
+        #[serde(default)]
+        due_at: Option<i64>,
+        #[serde(default)]
+        result_path: Option<String>,
+    },
+    /// The pin's comms npub and the head of its inbox log.
+    Head { project: String, who: String },
+    /// Operator release of every live lease `holder` holds.
+    ReleaseByHolder {
+        project: String,
+        requestor: String,
+        holder: String,
+        #[serde(default)]
+        notify_previous: bool,
+    },
+    /// Bind `role` to `pin` (alias table plus the signed role charter).
+    RolePin {
+        project: String,
+        role: String,
+        pin: String,
+    },
+    /// Clear `role`'s pin; returns the pin it held.
+    RoleUnpin { project: String, role: String },
+    /// Sign and publish `pin`'s presence heartbeat.
+    PresencePublish {
+        project: String,
+        pin: String,
+        state: String,
+        #[serde(default)]
+        status: Option<String>,
+    },
+    /// The last heartbeat per agent inside the presence TTL.
+    PresenceList { project: String },
+    /// How many open jobs name `assignee`.
+    OpenJobs { project: String, assignee: String },
+    /// Read, set (`pin`) or clear the project's captain alias.
+    CaptainAlias {
+        project: String,
+        #[serde(default)]
+        pin: Option<String>,
+        #[serde(default)]
+        clear: bool,
+    },
+}
+
+async fn admin_verb(
+    mailbox: &toron_core::mailbox::Mailbox,
+    verb: AdminVerb,
+) -> anyhow::Result<serde_json::Value> {
+    use serde_json::json;
+    Ok(match verb {
+        AdminVerb::AckSla { project, sla_secs } => {
+            let expired = mailbox.check_ack_sla_expired(&project, sla_secs).await?;
+            json!({ "project": project, "expired": expired })
+        }
+        AdminVerb::Prune {
+            project,
+            dry_run: true,
+        } => {
+            json!({ "would_absorb": mailbox.folded_slug_leftovers_for(&project).await? })
+        }
+        AdminVerb::Prune {
+            project,
+            dry_run: false,
+        } => {
+            let r = mailbox.prune_folded_slugs(&project).await?;
+            json!({ "removed": r.removed, "kept": r.kept, "held": r.held })
+        }
+        AdminVerb::Rename {
+            project,
+            old_name,
+            new_name,
+        } => {
+            let r = mailbox.rename_agent(&project, &old_name, &new_name).await?;
+            json!({
+                "project": r.project_slug,
+                "old_name": r.old_name,
+                "new_name": r.new_name,
+                "pubkey": r.pubkey,
+                "leases_repointed": r.leases_repointed,
+            })
+        }
+        AdminVerb::ReusePin {
+            project,
+            key_from,
+            profile,
+        } => {
+            let from = mailbox
+                .pin_reuse_source(&project, &profile.name, key_from.as_deref())
+                .await?;
+            if let Some(from) = &from {
+                let proof = mailbox
+                    .prove_pin_possession(from, &profile.name, &project)
+                    .await?;
+                mailbox
+                    .register_agent_reusing(&project, &profile, from, &proof)
+                    .await?;
+            }
+            json!({ "reused_from": from })
+        }
+        AdminVerb::EnsureRegistered { project, agent } => {
+            let mut registered = mailbox.agent_registered(&project, &agent).await;
+            if !registered
+                && let Some(from) = mailbox.pin_reuse_source(&project, &agent, None).await?
+            {
+                let proof = mailbox
+                    .prove_pin_possession(&from, &agent, &project)
+                    .await?;
+                let profile = toron_core::nostr::identity::AgentProfile::new(&agent);
+                registered = mailbox
+                    .register_agent_reusing(&project, &profile, &from, &proof)
+                    .await
+                    .is_ok();
+            }
+            json!({ "registered": registered })
+        }
+        AdminVerb::GuardRoster {
+            project,
+            agent,
+            spellings,
+            repo,
+        } => {
+            let mut keys: Vec<(String, String)> = Vec::new();
+            if let Ok(roster) = mailbox
+                .list_agents(&project, toron_core::mailbox::ListAgentsOptions::default())
+                .await
+            {
+                keys.extend(roster.into_iter().map(|w| (w.name, w.npub)));
+            }
+            if let Some(name) = &agent
+                && let Some(pk) = mailbox.agent_pubkey_hex(&project, name).await
+            {
+                keys.push((name.clone(), pk));
+            }
+            let mut wanted = spellings;
+            wanted.extend(agent);
+            wanted.sort_unstable();
+            wanted.dedup();
+            for spelling in wanted {
+                if spelling.trim().is_empty() || keys.iter().any(|(s, _)| *s == spelling) {
+                    continue;
+                }
+                if let Ok(who) = mailbox.whois(&project, &spelling).await {
+                    keys.push((spelling, who.npub.clone()));
+                    keys.push((who.name, who.npub));
+                }
+            }
+            let foreign = match repo {
+                Some(repo) => mailbox
+                    .active_reservations_escaping_into(&project, &repo)
+                    .await
+                    .unwrap_or_default(),
+                None => Vec::new(),
+            };
+            json!({ "keys": keys, "foreign": foreign })
+        }
+        AdminVerb::Send {
+            project,
+            sender,
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            importance,
+            thread,
+            ack_required,
+            tags,
+        } => {
+            let extra_tags = tags
+                .iter()
+                .map(|t| toron_core::nostr::Tag::parse(t.iter().map(String::as_str)))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| anyhow::anyhow!("send tag: {e}"))?;
+            let sent = mailbox
+                .send_message(&toron_core::mailbox::SendMessage {
+                    project_slug: project,
+                    sender_name: sender,
+                    to,
+                    subject,
+                    body_md: body,
+                    cc,
+                    bcc,
+                    importance,
+                    thread_id: thread,
+                    ack_required,
+                    extra_tags,
+                    ..Default::default()
+                })
+                .await?;
+            json!({ "count": sent.count, "verified_sender": sent.verified_sender })
+        }
+        AdminVerb::Receipt { corr } => match mailbox.receipt_store()?.get(&corr).await? {
+            Some(r) => receipt_json(&r),
+            None => serde_json::Value::Null,
+        },
+        AdminVerb::Receipts => {
+            let all = mailbox.receipt_store()?.list(None).await?;
+            json!({ "receipts": all.iter().map(receipt_json).collect::<Vec<_>>() })
+        }
+        AdminVerb::ReceiptUpsert {
+            corr,
+            state,
+            wake,
+            due_at,
+            result_path,
+        } => {
+            use toron_core::mailbox::receipts::{Receipt, ReceiptState};
+            let receipt = Receipt {
+                corr,
+                state: ReceiptState::parse(&state).map_err(anyhow::Error::msg)?,
+                wake: wake
+                    .as_deref()
+                    .map(toron_core::mailbox::send_tags::Wake::parse)
+                    .transpose()?,
+                due_at,
+                result_path,
+                updated_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+            };
+            mailbox.receipt_store()?.upsert(&receipt).await?;
+            receipt_json(&receipt)
+        }
+        AdminVerb::Head { project, who } => {
+            let npub = mailbox.comms_npub(&project, &who).await?;
+            let head = mailbox.inbox_store_with(None)?.head(&npub).await?;
+            json!({ "npub": npub, "head": head })
+        }
+        AdminVerb::ReleaseByHolder {
+            project,
+            requestor,
+            holder,
+            notify_previous,
+        } => {
+            use toron_core::json::ToJson as _;
+            mailbox
+                .release_by_holder(&project, &requestor, &holder, notify_previous)
+                .await?
+                .to_json()
+        }
+        AdminVerb::RolePin { project, role, pin } => {
+            json!({ "name": mailbox.set_role_pin(&project, &role, &pin).await? })
+        }
+        AdminVerb::RoleUnpin { project, role } => {
+            json!({ "prior": mailbox.clear_role_pin(&project, &role).await? })
+        }
+        AdminVerb::PresencePublish {
+            project,
+            pin,
+            state,
+            status,
+        } => {
+            use toron_core::nostr::presence::PresenceState;
+            let state = match state.as_str() {
+                "idle" => PresenceState::Idle,
+                "working" => PresenceState::Working,
+                "blocked" => PresenceState::Blocked,
+                "done" => PresenceState::Done,
+                other => anyhow::bail!(
+                    "unknown presence state {other:?} (want idle|working|blocked|done)"
+                ),
+            };
+            serde_json::to_value(
+                mailbox
+                    .publish_presence(&project, &pin, state, status)
+                    .await?,
+            )?
+        }
+        AdminVerb::PresenceList { project } => {
+            let ttl = std::env::var("TORON_PRESENCE_TTL_SECS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(60);
+            let rows = toron_core::bus::presence::read_spool(
+                &toron_core::bus::presence::spool_path(&toron_core::config::mailbox_root(
+                    mailbox.data_dir(),
+                )),
+                Some(&project),
+                toron_core::nostr::Timestamp::now().as_secs(),
+                std::time::Duration::from_secs(ttl),
+            );
+            json!({ "rows": rows })
+        }
+        AdminVerb::OpenJobs { project, assignee } => {
+            json!({ "count": count_open_jobs(mailbox, &project, &assignee).await? })
+        }
+        AdminVerb::CaptainAlias {
+            project,
+            pin,
+            clear,
+        } => {
+            if clear {
+                let previous = mailbox.clear_captain_alias(&project).await?;
+                json!({ "project": project, "captain": null, "previous": previous })
+            } else {
+                if let Some(pin) = &pin {
+                    mailbox.set_captain_alias(&project, pin).await?;
+                }
+                let captain = mailbox.captain_alias(&project).await?;
+                json!({ "project": project, "captain": captain })
+            }
+        }
+    })
+}
+
+/// Open kind-43001 jobs in `project` assigned to `assignee`: a request whose
+/// folded state is still open.
+async fn count_open_jobs(
+    mailbox: &toron_core::mailbox::Mailbox,
+    project: &str,
+    assignee: &str,
+) -> anyhow::Result<usize> {
+    use toron_core::nostr::kinds::{
+        JOB_ACCEPTED, JOB_CANCEL, JOB_ERROR, JOB_PROGRESS, JOB_REQUEST, JOB_RESULT, toron_kind,
+    };
+    use toron_workflow::jobs::{JobRequest, JobState, job_state};
+    let filter = toron_core::nostr::Filter::new().kinds([
+        toron_kind(JOB_REQUEST),
+        toron_kind(JOB_ACCEPTED),
+        toron_kind(JOB_PROGRESS),
+        toron_kind(JOB_RESULT),
+        toron_kind(JOB_CANCEL),
+        toron_kind(JOB_ERROR),
+    ]);
+    let events = toron_core::mailbox::collect_replay(mailbox.bus().as_ref(), filter).await?;
+    let in_project = |ev: &toron_core::nostr::Event| {
+        ev.tags
+            .iter()
+            .find_map(|t| {
+                let c = t.content()?;
+                (t.kind() == "t" && !c.starts_with("toron:")).then_some(c)
+            })
+            .is_none_or(|slug| slug == project)
+    };
+    let assigned = |ev: &toron_core::nostr::Event| {
+        ev.tags
+            .iter()
+            .find(|t| t.kind() == "assignee")
+            .and_then(|t| t.content())
+            .map(str::to_string)
+            .or_else(|| {
+                serde_json::from_str::<JobRequest>(&ev.content)
+                    .ok()
+                    .and_then(|r| r.assignee)
+            })
+    };
+    Ok(events
+        .iter()
+        .filter(|ev| ev.kind.as_u16() == JOB_REQUEST && in_project(ev))
+        .filter(|ev| assigned(ev).as_deref() == Some(assignee))
+        .filter(|ev| matches!(job_state(ev.id, &events), JobState::Open))
+        .count())
+}
+
+fn receipt_json(r: &toron_core::mailbox::receipts::Receipt) -> serde_json::Value {
+    serde_json::json!({
+        "corr": r.corr,
+        "state": r.state.as_str(),
+        "wake": r.wake.map(|w| w.as_str()),
+        "due_at": r.due_at,
+        "result_path": r.result_path,
+    })
+}
+
+/// `/v1/admin`: one [`AdminVerb`]. 200 with the result, 500 with `{error}`.
+async fn v1_admin_handler(
+    axum::extract::State(mailbox): axum::extract::State<toron_core::mailbox::Mailbox>,
+    axum::Json(verb): axum::Json<AdminVerb>,
+) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
+    match admin_verb(&mailbox, verb).await {
+        Ok(v) => (axum::http::StatusCode::OK, axum::Json(v)),
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{e:#}") })),
+        ),
+    }
+}
+
 /// `/v1/task/send`: append one `task@1` per recipient, exactly once per
 /// `(sender, task id, recipient)`. toron serve is the only writer of the
 /// comms log, so every task send lands here.
@@ -1479,6 +1933,7 @@ pub fn v1_http_router(mailbox: toron_core::mailbox::Mailbox) -> axum::Router {
         .route("/v1/next", axum::routing::post(v1_next_handler))
         .route("/v1/task/send", axum::routing::post(v1_task_send_handler))
         .route("/v1/comms", axum::routing::post(v1_comms_handler))
+        .route("/v1/admin", axum::routing::post(v1_admin_handler))
         .route("/v1/board/post", axum::routing::post(v1_board_post_handler))
         .route("/v1/board/read", axum::routing::post(v1_board_read_handler))
         .route("/v1/board/wait", axum::routing::post(v1_board_wait_handler))
@@ -2320,6 +2775,145 @@ steps:
         assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let unknown = json(unknown.into_body().collect().await.unwrap().to_bytes());
         assert_eq!(unknown["refused"]["kind"], "unknown_address", "{unknown}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn v1_admin_runs_store_operations_for_one_shot_commands() {
+        use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
+        use toron_core::index::schema;
+        use toron_core::nostr::identity::AgentProfile;
+
+        let dir = std::env::temp_dir().join(format!("toron-v1-admin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("v1.sqlite");
+        let pool = schema::connect(db.to_str().unwrap()).await.unwrap();
+        schema::migrate(&pool).await.unwrap();
+        let bus: Arc<dyn Bus> = Arc::new(
+            InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+                .await
+                .unwrap(),
+        );
+        let mb = Mailbox::new(bus, dir.clone(), Some(toron_core::keys::generate()))
+            .with_agent_passphrase("v1-test")
+            .with_index_pool(pool);
+        for name in ["AmberFalcon", "BirchOtter"] {
+            mb.register_agent("proj", &AgentProfile::new(name))
+                .await
+                .unwrap();
+        }
+        let admin = |verb: serde_json::Value| {
+            let mb = mb.clone();
+            async move { v1_call(&mb, "/v1/admin", &verb).await.unwrap() }
+        };
+
+        let (st, sent) = admin(serde_json::json!({
+            "verb": "send", "project": "proj", "sender": "AmberFalcon", "to": ["BirchOtter"],
+            "cc": [], "bcc": [], "subject": "hi", "body": "hello", "importance": null,
+            "thread": null, "tags": [["corr", "c-1"]]
+        }))
+        .await;
+        assert_eq!(st, 200, "{sent}");
+        assert_eq!(sent["count"], 1, "{sent}");
+        let (_, receipt) = admin(serde_json::json!({"verb": "receipt", "corr": "c-1"})).await;
+        assert_eq!(receipt["corr"], "c-1", "{receipt}");
+        let (_, none) = admin(serde_json::json!({"verb": "receipt", "corr": "c-none"})).await;
+        assert!(none.is_null(), "{none}");
+
+        let (st, head) =
+            admin(serde_json::json!({"verb": "head", "project": "proj", "who": "BirchOtter"}))
+                .await;
+        assert_eq!(st, 200, "{head}");
+        assert_eq!(head["head"], 1, "one message is in the inbox log: {head}");
+
+        let (_, reg) = admin(serde_json::json!(
+            {"verb": "ensure_registered", "project": "proj", "agent": "AmberFalcon"}
+        ))
+        .await;
+        assert_eq!(reg["registered"], true, "{reg}");
+        let (_, roster) = admin(serde_json::json!({
+            "verb": "guard_roster", "project": "proj", "agent": "AmberFalcon",
+            "spellings": ["BirchOtter"], "repo": null
+        }))
+        .await;
+        let keys = roster["keys"].as_array().unwrap();
+        assert!(keys.iter().any(|k| k[0] == "BirchOtter"), "{roster}");
+        let (st, sla) =
+            admin(serde_json::json!({"verb": "ack_sla", "project": "proj", "sla_secs": 60})).await;
+        assert_eq!(st, 200, "{sla}");
+        assert!(sla["expired"].as_array().unwrap().is_empty(), "{sla}");
+        let (st, err) = admin(serde_json::json!(
+            {"verb": "rename", "project": "proj", "old_name": "Nobody", "new_name": "Somebody"}
+        ))
+        .await;
+        assert_eq!(st, 500, "an unknown agent fails loudly: {err}");
+        let (_, set) = admin(serde_json::json!(
+            {"verb": "captain_alias", "project": "proj", "pin": "BirchOtter"}
+        ))
+        .await;
+        assert_eq!(set["captain"], "BirchOtter", "{set}");
+        let (_, cleared) = admin(serde_json::json!(
+            {"verb": "captain_alias", "project": "proj", "clear": true}
+        ))
+        .await;
+        assert_eq!(cleared["previous"], "BirchOtter", "{cleared}");
+        let (_, read) =
+            admin(serde_json::json!({"verb": "captain_alias", "project": "proj"})).await;
+        assert!(read["captain"].is_null(), "{read}");
+        let (st, up) = admin(serde_json::json!({
+            "verb": "receipt_upsert", "corr": "c-2", "state": "acked",
+            "wake": "standing", "result_path": "out.json"
+        }))
+        .await;
+        assert_eq!(st, 200, "{up}");
+        let (_, all) = admin(serde_json::json!({"verb": "receipts"})).await;
+        let row = all["receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["corr"] == "c-2")
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(row["state"], "acked", "{all}");
+        assert_eq!(row["wake"], "standing", "{all}");
+        assert_eq!(row["result_path"], "out.json", "{all}");
+        let (st, rel) = admin(serde_json::json!({
+            "verb": "release_by_holder", "project": "proj",
+            "requestor": "AmberFalcon", "holder": "BirchOtter"
+        }))
+        .await;
+        assert_eq!(st, 200, "{rel}");
+        let (st, pinned) = admin(serde_json::json!(
+            {"verb": "role_pin", "project": "proj", "role": "reviewer", "pin": "BirchOtter"}
+        ))
+        .await;
+        assert_eq!(st, 200, "{pinned}");
+        let (_, unpinned) = admin(serde_json::json!(
+            {"verb": "role_unpin", "project": "proj", "role": "reviewer"}
+        ))
+        .await;
+        assert_eq!(unpinned["prior"], "BirchOtter", "{unpinned}");
+        let (st, beat) = admin(serde_json::json!(
+            {"verb": "presence_publish", "project": "proj", "pin": "BirchOtter", "state": "working"}
+        ))
+        .await;
+        assert_eq!(st, 200, "{beat}");
+        let (_, live) =
+            admin(serde_json::json!({"verb": "presence_list", "project": "proj"})).await;
+        assert!(
+            live["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "BirchOtter" && r["state"] == "working"),
+            "{live}"
+        );
+        let (st, jobs) = admin(serde_json::json!(
+            {"verb": "open_jobs", "project": "proj", "assignee": "BirchOtter"}
+        ))
+        .await;
+        assert_eq!(st, 200, "{jobs}");
+        assert_eq!(jobs["count"], 0, "{jobs}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

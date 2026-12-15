@@ -24,6 +24,7 @@ pub mod workflow_host;
 
 pub use resources::RESOURCES;
 pub use server::{
-    ToronServer, demo_mailbox, router, router_with_isolated, serve_http, serve_stdio,
+    ToronServer, command_mailbox, demo_mailbox, router, router_with_isolated, serve_http,
+    serve_stdio,
 };
 pub use tools::{ToJson, ToolServer};

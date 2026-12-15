@@ -41,7 +41,7 @@ use toron_core::bus::{Bus, Filter, SubscriptionEvent};
 use toron_core::mailbox::{Mailbox, WhoIs, aliases, collect_replay};
 use toron_core::nostr::event::build_event;
 use toron_core::nostr::kinds::toron_kind;
-use toron_core::nostr::presence::{PresencePayload, PresenceState, build_presence_event};
+use toron_core::nostr::presence::PresenceState;
 use toron_workflow::channels::{
     CHANNEL_CREATE_LEGACY, CHANNEL_MESSAGE, CHANNEL_MESSAGE_LEGACY, CHANNEL_METADATA_LEGACY,
     ChannelStore, REACTION, order_lifecycle_events,
@@ -1265,16 +1265,6 @@ const fn presence_state(arg: PresenceStateArg) -> PresenceState {
     }
 }
 
-const fn state_str(state: &PresenceState) -> &'static str {
-    match state {
-        PresenceState::Idle => "idle",
-        PresenceState::Working => "working",
-        PresenceState::Blocked => "blocked",
-        PresenceState::Done => "done",
-        PresenceState::Unknown => "unknown",
-    }
-}
-
 /// CLI-side presence projection path (`<root>/presence.jsonl`). The bus
 /// never stores 20001 (ephemeral contract); this last-wins file lets a
 /// separate process read another process's heartbeat within the TTL.
@@ -1339,36 +1329,20 @@ async fn presence_publish(mailbox: &Mailbox, args: &PresencePublishArgs) -> anyh
     let as_name = resolve_presence_as(args.as_name.as_deref(), &live_env).ok_or_else(|| {
         anyhow::anyhow!("pass --as or export AGENT_NAME (no pin in flags or pane env)")
     })?;
-    let keys = resolve_agent(mailbox, &project, &as_name).await?;
-    let now = Timestamp::now();
-    let payload = PresencePayload {
-        state: presence_state(args.state),
-        status: args.status.clone(),
-        ts: now.as_secs(),
-    };
-    let ev = build_presence_event(&keys, &payload, now)?;
-    mailbox.bus().publish(ev).await?;
-
-    let whois = mailbox
-        .whois(&project, &as_name)
-        .await
-        .context("whois for presence projection")?;
-    let row = PresenceRow {
-        name: whois.name.clone(),
-        npub: keys.public_key().to_hex(),
-        state: state_str(&payload.state).to_string(),
-        status: payload.status.clone(),
-        ts: payload.ts,
-        project: project.clone(),
-    };
-    toron_core::bus::presence::append_spool(&presence_file(mailbox), &row)
-        .context("write presence projection")?;
+    let row = mailbox
+        .publish_presence(
+            &project,
+            &as_name,
+            presence_state(args.state),
+            args.status.clone(),
+        )
+        .await?;
     print_json(&serde_json::json!({
-        "npub": keys.public_key().to_hex(),
-        "name": whois.name,
-        "state": state_str(&payload.state),
-        "status": payload.status,
-        "ts": payload.ts,
+        "npub": row.npub,
+        "name": row.name,
+        "state": row.state,
+        "status": row.status,
+        "ts": row.ts,
     }))
 }
 

@@ -2196,6 +2196,49 @@ impl Mailbox {
         self.agent_keys_for(&canonical, &resolved)
     }
 
+    /// Sign `name`'s presence heartbeat with its registered key, publish it
+    /// on the bus and append the cross-process projection row it returns.
+    pub async fn publish_presence(
+        &self,
+        project_slug: &str,
+        name: &str,
+        state: crate::nostr::presence::PresenceState,
+        status: Option<String>,
+    ) -> anyhow::Result<crate::bus::presence::PresenceSpoolRow> {
+        use crate::nostr::presence::{PresencePayload, PresenceState, build_presence_event};
+        let whois = self.whois(project_slug, name).await?;
+        let keys = self.agent_keys_for_resolved(project_slug, name).await?;
+        let now = crate::nostr::Timestamp::now();
+        let payload = PresencePayload {
+            state,
+            status,
+            ts: now.as_secs(),
+        };
+        self.bus()
+            .publish(build_presence_event(&keys, &payload, now)?)
+            .await?;
+        let state = match payload.state {
+            PresenceState::Idle => "idle",
+            PresenceState::Working => "working",
+            PresenceState::Blocked => "blocked",
+            PresenceState::Done => "done",
+            PresenceState::Unknown => "unknown",
+        };
+        let row = crate::bus::presence::PresenceSpoolRow {
+            name: whois.name,
+            npub: keys.public_key().to_hex(),
+            state: state.to_string(),
+            status: payload.status,
+            ts: payload.ts,
+            project: project_slug.to_string(),
+        };
+        crate::bus::presence::append_spool(
+            &crate::bus::presence::spool_path(&crate::config::mailbox_root(&self.data_dir)),
+            &row,
+        )?;
+        Ok(row)
+    }
+
     /// Canonical hex pubkey for `name` in `project_slug`, or `None` when the
     /// agent holds no local key here (bd-guard-holder-identity-fold-dqog).
     ///
