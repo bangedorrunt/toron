@@ -16,61 +16,72 @@ use toron_core::inbox::InboxError;
 use crate::cli::{BoardCommand, Command, InboxCommand};
 use crate::output::{OutputFormat, render_json};
 
-/// Derive the daemon's `/v1/*` base URL from `TORON_MCP_URL` / `stack.toml` `toron_url`
-/// unless `TORON_CLI_DIRECT=1` is set.
-pub fn daemon_v1_base_url(
-    env_url: Option<&str>,
-    fallback_url: Option<&str>,
-    direct: bool,
-) -> Option<String> {
-    if direct {
-        return None;
-    }
-    let raw = env_url
-        .or(fallback_url)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let trimmed = raw.trim_end_matches('/');
-    let base = trimmed.strip_suffix("/mcp").unwrap_or(trimmed);
-    Some(base.to_string())
+/// The `/v1/*` base of a daemon MCP endpoint (`…/mcp` cut off).
+fn v1_base(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_end_matches('/');
+    trimmed.strip_suffix("/mcp").unwrap_or(trimmed).to_string()
 }
 
-fn live_daemon_v1_base() -> Option<String> {
-    let direct = std::env::var("TORON_CLI_DIRECT")
-        .ok()
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let toron_mcp = std::env::var("TORON_MCP_URL").ok();
-    let stack_url = crate::mailbox_source::configured_daemon_url();
-    daemon_v1_base_url(toron_mcp.as_deref(), stack_url.as_deref(), direct)
-}
-
-async fn try_daemon_v1_post(
+/// One `/v1/*` call on the mailbox the CLI resolves like every other robot
+/// verb: the daemon when one is configured or serving the default store,
+/// otherwise the same router run in this process. `extra_wait_ms` widens
+/// the HTTP timeout for a verb that blocks server-side (`board wait`).
+async fn call(
     path: &str,
-    payload: serde_json::Value,
-) -> Option<(u16, serde_json::Value)> {
-    let base = live_daemon_v1_base()?;
-    let url = format!("{base}{path}");
-    tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(std::time::Duration::from_millis(500)))
-            .timeout_global(Some(std::time::Duration::from_secs(3)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let body_str = serde_json::to_string(&payload).ok()?;
-        let mut resp = agent
-            .post(&url)
-            .header("content-type", "application/json")
-            .send(body_str)
-            .ok()?;
-        let status = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().ok()?;
-        let body: serde_json::Value = serde_json::from_str(&text).ok()?;
-        Some((status, body))
-    })
-    .await
-    .ok()
-    .flatten()
+    body: serde_json::Value,
+    extra_wait_ms: u64,
+) -> anyhow::Result<(u16, serde_json::Value)> {
+    match crate::mailbox_source::MailboxSource::resolve().await? {
+        crate::mailbox_source::MailboxSource::Daemon(dc) => {
+            let url = format!("{}{path}", v1_base(dc.endpoint()));
+            tokio::task::spawn_blocking(move || -> anyhow::Result<(u16, serde_json::Value)> {
+                let agent: ureq::Agent = ureq::Agent::config_builder()
+                    .timeout_connect(Some(std::time::Duration::from_secs(2)))
+                    .timeout_global(Some(std::time::Duration::from_millis(
+                        30_000 + extra_wait_ms,
+                    )))
+                    .http_status_as_error(false)
+                    .build()
+                    .into();
+                let mut resp = agent
+                    .post(&url)
+                    .header("content-type", "application/json")
+                    .send(serde_json::to_string(&body)?)
+                    .map_err(|e| anyhow::anyhow!("toron serve at {url} did not answer: {e}"))?;
+                let status = resp.status().as_u16();
+                let text = resp.body_mut().read_to_string()?;
+                let v = serde_json::from_str(&text).map_err(|e| {
+                    anyhow::anyhow!("toron serve at {url} answered {status} with non-JSON: {e}")
+                })?;
+                Ok((status, v))
+            })
+            .await?
+        }
+        crate::mailbox_source::MailboxSource::Embedded(mb) => {
+            toron_mcp::server::v1_call(&mb, path, &body).await
+        }
+    }
+}
+
+/// A non-200 answer: a typed refusal (exit 3) or a failure (error).
+fn refused_or_failed(
+    status: u16,
+    v: &serde_json::Value,
+    format: OutputFormat,
+) -> anyhow::Result<ExitCode> {
+    if status == 422 || status == 400 {
+        let out = if v.get("refused").is_some() {
+            v.clone()
+        } else {
+            json!({"refused": "bad_request", "error": v["error"]})
+        };
+        render_json(&out, format);
+        return Ok(ExitCode::from(3));
+    }
+    anyhow::bail!(
+        "toron serve failed ({status}): {}",
+        v["error"].as_str().unwrap_or("no error text")
+    )
 }
 
 #[tokio::main]
@@ -79,274 +90,126 @@ pub async fn run_comms(
     format: OutputFormat,
     cfg: &crate::config::Config,
 ) -> anyhow::Result<ExitCode> {
-    let command_is_board = matches!(command, Command::Board(_));
-    if !command_is_board && !toron_core::inbox::try_enabled_with(cfg.comms_inbox_log())? {
-        eprintln!("toron: error: {}", InboxError::Disabled);
-        return Ok(ExitCode::from(2));
-    }
-    if let Command::Next(a) = command {
-        if a.urgent && !a.peek {
-            eprintln!("toron: error: --urgent requires --peek");
-            return Ok(ExitCode::from(2));
-        }
-        if let Some((200, v)) = try_daemon_v1_post(
-            "/v1/next",
-            json!({
-                "project": a.project,
-                "who": a.who,
-                "stream": a.stream,
-                "peek": a.peek,
-                "urgent": a.urgent,
-            }),
-        )
-        .await
-            && v.get("batch").is_some_and(serde_json::Value::is_object)
-        {
-            let degraded = v["degraded"].as_str();
-            if a.urgent {
-                if let Some(err) = degraded {
-                    println!("degraded: mail ingest failed ({err})");
-                    return Ok(ExitCode::from(4));
-                }
-                if v["urgent_pending"].as_bool().unwrap_or(false) {
-                    println!("urgent");
-                    return Ok(ExitCode::SUCCESS);
-                }
-                return Ok(ExitCode::from(1));
-            }
-            if format == OutputFormat::Human {
-                print_next_human_json(&v["batch"], a.peek);
-                if let Some(err) = degraded {
-                    println!("degraded: mail ingest failed ({err})");
-                    return Ok(ExitCode::from(4));
-                }
-                return Ok(ExitCode::SUCCESS);
-            }
-            let out_val = match degraded {
-                Some(err) => with_degraded(v["batch"].clone(), err),
-                None => v["batch"].clone(),
-            };
-            render_json(&out_val, format);
-            return Ok(if degraded.is_some() {
-                ExitCode::from(4)
-            } else {
-                ExitCode::SUCCESS
-            });
-        }
-    }
     if let Command::Board(board_cmd) = command {
         return run_board(board_cmd, format).await;
     }
-    let mailbox = toron_mcp::demo_mailbox().await?;
-    let store = mailbox.inbox_store_with(cfg.comms_inbox_log())?;
-    // Ingest degradation rides out of the `Next` arm (JSON field + human
-    // line + exit 4); other verbs never set it.
-    let mut next_degraded: Option<String> = None;
-    let out = match command {
+    if !toron_core::inbox::try_enabled_with(cfg.comms_inbox_log())? {
+        eprintln!("toron: error: {}", InboxError::Disabled);
+        return Ok(ExitCode::from(2));
+    }
+    let (path, body) = match command {
         Command::Next(a) => {
             if a.urgent && !a.peek {
                 eprintln!("toron: error: --urgent requires --peek");
                 return Ok(ExitCode::from(2));
             }
-            let reader = mailbox.comms_npub(&a.project, &a.who).await?;
-            // Every delivered DM ingests into the reader's log first, so
-            // `next` sees each message (per-message cursor + Delivered).
-            // Ingest trouble must not take `next` down with it: loud, then
-            // serve the rows already in the log — but never as a clean read.
-            // A degraded read exits 4 so the harness hook (`next --urgent
-            // --peek >/dev/null 2>&1`) cannot mistake it for "no mail".
-            next_degraded = match mailbox
-                .ingest_delivered_mail(&a.project, &a.who, &store)
-                .await
-            {
-                Ok(_) => None,
-                Err(e) => {
-                    eprintln!("toron: mail ingest failed ({e:#}); serving logged rows only");
-                    Some(format!("{e:#}"))
-                }
-            };
-            let batch = store.next(&reader, a.stream.as_deref(), a.peek).await;
-            if batch.is_ok() {
-                let now_us = mailbox.now_us();
-                mailbox.record_inbox_poll(&a.project, &a.who, now_us).await;
+            let (status, v) = call(
+                "/v1/next",
+                json!({
+                    "project": a.project,
+                    "who": a.who,
+                    "stream": a.stream,
+                    "peek": a.peek,
+                    "urgent": a.urgent,
+                }),
+                0,
+            )
+            .await?;
+            if status != 200 {
+                return refused_or_failed(status, &v, format);
             }
-            if batch.is_ok() && !a.peek {
-                // bd-yc6jf: a committed read advances the same high-water a
-                // `mail inbox --since last` read advances, so a CLI pull at
-                // or after a mail's created_at suppresses the next ring.
-                // Best-effort and fail-open: a lost bump re-rings (the old
-                // behavior) instead of skipping a wake.
-                let _ = mailbox.note_committed_read(&a.project, &a.who).await;
-            }
-            match batch {
-                Ok(b) if a.urgent => {
-                    if let Some(err) = next_degraded.as_deref() {
-                        println!("degraded: mail ingest failed ({err})");
-                        return Ok(ExitCode::from(4));
-                    }
-                    if toron_core::inbox::urgent_pending(&b.items) {
-                        println!("urgent");
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    return Ok(ExitCode::from(1));
-                }
-                Ok(b) if format == OutputFormat::Human => {
-                    print_next_human(&b, a.peek);
-                    if let Some(err) = next_degraded.as_deref() {
-                        println!("degraded: mail ingest failed ({err})");
-                        return Ok(ExitCode::from(4));
-                    }
-                    return Ok(ExitCode::SUCCESS);
-                }
-                other => other.map(|b| serde_json::to_value(b).unwrap_or_default()),
-            }
+            return Ok(render_next(&v, a.urgent, a.peek, format));
         }
         Command::Ack(a) => {
-            let reader = mailbox.comms_npub(&a.project, &a.who).await?;
             let accept = a.verdict == "accept";
             if !accept && a.reason.as_deref().is_none_or(str::is_empty) {
                 eprintln!("toron: error: ack reject needs --reason");
                 return Ok(ExitCode::from(2));
             }
-            store
-                .ack(&reader, &a.msg, accept, a.reason.as_deref())
-                .await
-                .map(|s| json!({"msg": a.msg, "recipient": reader, "state": s}))
-        }
-        Command::Done(a) => {
-            let reader = mailbox.comms_npub(&a.project, &a.who).await?;
-            store.done(&reader, &a.task, &a.evidence).await.map(
-                |(msg, s)| json!({"task": a.task, "msg": msg, "recipient": reader, "state": s}),
+            (
+                "/v1/comms",
+                json!({"verb": "ack", "project": a.project, "who": a.who, "msg": a.msg,
+                       "accept": accept, "reason": a.reason}),
             )
         }
-        Command::Inbox(InboxCommand::Append(a)) => {
-            let raw = read_input(&a.file)?;
-            match toron_core::envelope::Envelope::from_json(&raw) {
-                Ok(env) => store.append_envelope(&env).await.map(|ap| {
-                    json!({"msg": env.msg.key(), "stream": env.to.stream(), "offset": ap.offset, "replay": ap.replay})
-                }),
-                Err(r) => Err(InboxError::Reject(r)),
-            }
-        }
+        Command::Done(a) => (
+            "/v1/comms",
+            json!({"verb": "done", "project": a.project, "who": a.who, "task": a.task,
+                   "evidence": a.evidence}),
+        ),
+        Command::Inbox(InboxCommand::Append(a)) => (
+            "/v1/comms",
+            json!({"verb": "append", "envelope": read_input(&a.file)?}),
+        ),
         Command::Inbox(InboxCommand::Send(a)) => {
-            let sender = mailbox.comms_npub(&a.project, &a.who).await?;
-            let mut sends = Vec::new();
-            if let Some(f) = &a.file {
-                let raw = read_input(f)?;
-                match toron_core::envelope::Envelope::from_json(&raw) {
-                    Ok(env) if env.from == sender => sends.push(env),
-                    Ok(env) => {
-                        let r = toron_core::delivery::Reject::SenderIsNotProducer {
-                            from: env.from,
-                            producer: sender,
-                        };
-                        render_json(
-                            &json!({"refused": r, "error": "envelope `from` is not --as"}),
-                            format,
-                        );
-                        return Ok(ExitCode::from(3));
-                    }
-                    Err(r) => {
-                        render_json(&json!({"refused": r, "error": r.to_string()}), format);
-                        return Ok(ExitCode::from(3));
-                    }
-                }
-            }
-            toron_core::outbox::send_and_recover(store, sender, sends)
-                .await
-                .map(|r| serde_json::to_value(r).unwrap_or_default())
+            let envelope = a.file.as_deref().map(read_input).transpose()?;
+            (
+                "/v1/comms",
+                json!({"verb": "send", "project": a.project, "who": a.who, "envelope": envelope}),
+            )
         }
-        Command::Inbox(InboxCommand::Task(a)) => {
-            let viewer = mailbox.comms_npub(&a.project, &a.who).await?;
-            store.by_task(&a.task, &viewer).await.map(|messages| {
-                json!({"task": a.task, "viewer": viewer, "count": messages.len(), "messages": messages})
-            })
-        }
-        Command::Inbox(InboxCommand::Msg(a)) => {
-            let Some(msg) = toron_core::envelope::MsgId::parse_key(&a.key) else {
-                render_json(
-                    &json!({"refused": "bad_key", "error": "key must be producer:epoch:seq"}),
-                    format,
-                );
-                return Ok(ExitCode::from(3));
-            };
-            let viewer = mailbox.comms_npub(&a.project, &a.who).await?;
-            store.read_triple(&msg, &viewer).await.map(|found| {
-                json!({"key": a.key, "viewer": viewer, "found": found.is_some(), "message": found})
-            })
-        }
-        Command::Inbox(InboxCommand::Cursor(a)) => {
-            match mailbox.cursor_position(&a.project, &a.who).await {
-                Ok(pos) => Ok(json!({
-                    "project": a.project,
-                    "agent": a.who,
-                    "cursor_us": pos.cursor_us,
-                    "cursor_ids": pos.cursor_ids,
-                })),
-                Err(e) => {
-                    render_json(
-                        &json!({"refused": "cursor", "error": e.to_string()}),
-                        format,
-                    );
-                    return Ok(ExitCode::from(3));
-                }
-            }
-        }
+        Command::Inbox(InboxCommand::Task(a)) => (
+            "/v1/comms",
+            json!({"verb": "task", "project": a.project, "who": a.who, "task": a.task}),
+        ),
+        Command::Inbox(InboxCommand::Msg(a)) => (
+            "/v1/comms",
+            json!({"verb": "msg", "project": a.project, "who": a.who, "key": a.key}),
+        ),
+        Command::Inbox(InboxCommand::Cursor(a)) => (
+            "/v1/comms",
+            json!({"verb": "cursor", "project": a.project, "who": a.who}),
+        ),
         _ => unreachable!("run_comms only handles the comms verbs"),
     };
-    match out {
-        Ok(v) => {
-            if let Some(err) = next_degraded {
-                render_json(&with_degraded(v, &err), format);
-                return Ok(ExitCode::from(4));
-            }
-            render_json(&v, format);
-            Ok(ExitCode::SUCCESS)
+    let (status, v) = call(path, body, 0).await?;
+    if status != 200 {
+        return refused_or_failed(status, &v, format);
+    }
+    render_json(&v, format);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Show a `/v1/next` answer. A degraded ingest exits 4 so a harness hook
+/// (`next --urgent --peek >/dev/null 2>&1`) never reads it as "no mail".
+fn render_next(v: &serde_json::Value, urgent: bool, peek: bool, format: OutputFormat) -> ExitCode {
+    let degraded = v["degraded"].as_str();
+    if let Some(err) = degraded {
+        eprintln!("toron: mail ingest failed ({err}); serving logged rows only");
+    }
+    if urgent {
+        if let Some(err) = degraded {
+            println!("degraded: mail ingest failed ({err})");
+            return ExitCode::from(4);
         }
-        Err(InboxError::Reject(r)) => {
-            if let Some(err) = next_degraded {
-                render_json(
-                    &json!({"refused": r, "error": r.to_string(), "ingest_degraded": err}),
-                    format,
-                );
-                return Ok(ExitCode::from(4));
-            }
-            render_json(&json!({"refused": r, "error": r.to_string()}), format);
-            Ok(ExitCode::from(3))
+        if v["urgent_pending"].as_bool().unwrap_or(false) {
+            println!("urgent");
+            return ExitCode::SUCCESS;
         }
-        Err(e @ InboxError::NoSuchDelivery { .. }) => {
-            if let Some(err) = next_degraded {
-                render_json(
-                    &json!({"refused": "no_such_delivery", "error": e.to_string(), "ingest_degraded": err}),
-                    format,
-                );
-                return Ok(ExitCode::from(4));
-            }
-            render_json(
-                &json!({"refused": "no_such_delivery", "error": e.to_string()}),
-                format,
-            );
-            Ok(ExitCode::from(3))
+        return ExitCode::from(1);
+    }
+    if format == OutputFormat::Human {
+        print_next_human(&v["batch"], peek);
+        if let Some(err) = degraded {
+            println!("degraded: mail ingest failed ({err})");
         }
-        Err(InboxError::Append(e)) => {
-            if let Some(err) = next_degraded {
-                render_json(
-                    &json!({"refused": "append", "error": e.to_string(), "ingest_degraded": err}),
-                    format,
-                );
-                return Ok(ExitCode::from(4));
-            }
-            render_json(
-                &json!({"refused": "append", "error": e.to_string()}),
-                format,
-            );
-            Ok(ExitCode::from(3))
-        }
-        Err(e) => Err(e.into()),
+    } else {
+        let batch = match degraded {
+            Some(err) => with_degraded(v["batch"].clone(), err),
+            None => v["batch"].clone(),
+        };
+        render_json(&batch, format);
+    }
+    if degraded.is_some() {
+        ExitCode::from(4)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
-fn print_next_human_json(b: &serde_json::Value, peek: bool) {
+/// Human view of `toron next`: one block per message, ending in the verbs
+/// the reader may run now (redesign §6.2 "Allowed now").
+fn print_next_human(b: &serde_json::Value, peek: bool) {
     let mode = if peek {
         " (peek: nothing committed)"
     } else {
@@ -379,45 +242,14 @@ fn print_next_human_json(b: &serde_json::Value, peek: bool) {
             println!("  {title}");
         }
         println!("  phase: {}", it["phase"].as_str().unwrap_or(""));
-    }
-}
-
-/// Human view of `toron next`: one block per message, ending in the verbs
-/// the reader may run now (redesign §6.2 "Allowed now").
-fn print_next_human(b: &toron_core::inbox::NextBatch, peek: bool) {
-    let mode = if peek {
-        " (peek: nothing committed)"
-    } else {
-        ""
-    };
-    println!(
-        "inbox {} cursor {} -> {}{mode}, {} message(s)",
-        b.reader,
-        b.cursor_before,
-        b.cursor_after,
-        b.items.len()
-    );
-    for it in &b.items {
-        let env = &it.envelope;
-        let title = env
-            .body
-            .get("title")
-            .or_else(|| env.body.get("text"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        println!();
-        println!(
-            "#{} {} {:?} {} from {}",
-            it.offset, it.msg_key, env.class, env.contract, env.from
-        );
-        if !title.is_empty() {
-            println!("  {title}");
-        }
-        println!("  phase: {}", it.phase.as_str());
-        if it.allowed_now.is_empty() {
+        let allowed: Vec<&str> = it["allowed_now"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        if allowed.is_empty() {
             println!("  Allowed now: (nothing)");
         } else {
-            println!("  Allowed now: {}", it.allowed_now.join(" | "));
+            println!("  Allowed now: {}", allowed.join(" | "));
         }
     }
 }
@@ -433,112 +265,53 @@ fn read_input(file: &str) -> std::io::Result<String> {
 }
 
 async fn run_board(cmd: &BoardCommand, format: OutputFormat) -> anyhow::Result<ExitCode> {
-    match cmd {
-        BoardCommand::Post(a) => {
-            if let Some((status, body)) = try_daemon_v1_post(
-                "/v1/board/post",
-                json!({
-                    "project": a.project,
-                    "channel": a.channel,
-                    "author": a.who,
-                    "body": a.body,
-                    "mentions": a.mentions,
-                    "sensitivity": a.sensitivity,
-                }),
-            )
-            .await
-            {
-                if status == 200 {
-                    render_json(&body, format);
-                    return Ok(ExitCode::SUCCESS);
-                }
-                if status == 400 {
-                    eprintln!(
-                        "toron: {}",
-                        body["error"].as_str().unwrap_or("board_post refused")
-                    );
-                    return Ok(ExitCode::from(3));
-                }
-            }
-            let mb = toron_mcp::demo_mailbox().await?;
-            match mb
-                .board_post(
-                    &a.project,
-                    &a.channel,
-                    &a.who,
-                    &a.body,
-                    &a.mentions,
-                    a.sensitivity.as_deref(),
-                )
-                .await
-            {
-                Ok(msg) => {
-                    render_json(&serde_json::to_value(msg)?, format);
-                    Ok(ExitCode::SUCCESS)
-                }
-                Err(e)
-                    if e.downcast_ref::<toron_core::mailbox::board::BoardRefusal>()
-                        .is_some() =>
-                {
-                    eprintln!("toron: {e:#}");
-                    Ok(ExitCode::from(3))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        BoardCommand::Read(a) => {
-            if let Some((200, body)) = try_daemon_v1_post(
-                "/v1/board/read",
-                json!({
-                    "project": a.project,
-                    "channel": a.channel,
-                    "since_seq": a.since_seq,
-                    "limit": a.limit,
-                }),
-            )
-            .await
-            {
-                render_json(&body, format);
-                return Ok(ExitCode::SUCCESS);
-            }
-            let mb = toron_mcp::demo_mailbox().await?;
-            let res = mb
-                .board_read(&a.project, &a.channel, a.since_seq, a.limit)
-                .await?;
-            render_json(&serde_json::to_value(res)?, format);
+    let (path, body, wait) = match cmd {
+        BoardCommand::Post(a) => (
+            "/v1/board/post",
+            json!({
+                "project": a.project,
+                "channel": a.channel,
+                "author": a.who,
+                "body": a.body,
+                "mentions": a.mentions,
+                "sensitivity": a.sensitivity,
+            }),
+            0,
+        ),
+        BoardCommand::Read(a) => (
+            "/v1/board/read",
+            json!({
+                "project": a.project,
+                "channel": a.channel,
+                "since_seq": a.since_seq,
+                "limit": a.limit,
+            }),
+            0,
+        ),
+        BoardCommand::Wait(a) => (
+            "/v1/board/wait",
+            json!({
+                "project": a.project,
+                "channel": a.channel,
+                "since_seq": a.since_seq,
+                "mentions_only": a.mentions_only,
+                "recipient": a.who,
+                "timeout_ms": a.timeout_ms,
+            }),
+            a.timeout_ms,
+        ),
+    };
+    let (status, v) = call(path, body, wait).await?;
+    match status {
+        200 => {
+            render_json(&v, format);
             Ok(ExitCode::SUCCESS)
         }
-        BoardCommand::Wait(a) => {
-            if let Some((200, body)) = try_daemon_v1_post(
-                "/v1/board/wait",
-                json!({
-                    "project": a.project,
-                    "channel": a.channel,
-                    "since_seq": a.since_seq,
-                    "mentions_only": a.mentions_only,
-                    "recipient": a.who,
-                    "timeout_ms": a.timeout_ms,
-                }),
-            )
-            .await
-            {
-                render_json(&body, format);
-                return Ok(ExitCode::SUCCESS);
-            }
-            let mb = toron_mcp::demo_mailbox().await?;
-            let res = mb
-                .board_wait(
-                    &a.project,
-                    &a.channel,
-                    a.since_seq,
-                    a.mentions_only,
-                    a.who.as_deref(),
-                    a.timeout_ms,
-                )
-                .await?;
-            render_json(&serde_json::to_value(res)?, format);
-            Ok(ExitCode::SUCCESS)
+        400 => {
+            eprintln!("toron: {}", v["error"].as_str().unwrap_or("board refused"));
+            Ok(ExitCode::from(3))
         }
+        _ => refused_or_failed(status, &v, format),
     }
 }
 
@@ -579,18 +352,11 @@ mod tests {
     }
 
     #[test]
-    fn daemon_v1_base_url_strips_mcp_suffix_and_honors_direct_bypass() {
+    fn v1_base_cuts_the_mcp_suffix() {
         assert_eq!(
-            daemon_v1_base_url(Some("http://127.0.0.1:18080/mcp/"), None, false).as_deref(),
-            Some("http://127.0.0.1:18080")
+            v1_base("http://127.0.0.1:18080/mcp/"),
+            "http://127.0.0.1:18080"
         );
-        assert_eq!(
-            daemon_v1_base_url(None, Some("http://127.0.0.1:18080"), false).as_deref(),
-            Some("http://127.0.0.1:18080")
-        );
-        assert_eq!(
-            daemon_v1_base_url(Some("http://127.0.0.1:18080/mcp"), None, true),
-            None
-        );
+        assert_eq!(v1_base("http://127.0.0.1:18080"), "http://127.0.0.1:18080");
     }
 }

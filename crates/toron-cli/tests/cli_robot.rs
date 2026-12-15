@@ -2181,6 +2181,42 @@ fn boot_daemon(data_dir: &std::path::Path) -> (DaemonGuard, u16) {
     (child, port)
 }
 
+/// Step 2: toron serve is the only writer of its store. A command pinned to
+/// the same store root (no daemon address) must refuse instead of opening
+/// `index.sqlite` beside the serve; through the address it works.
+#[test]
+fn a_command_pinned_to_a_served_store_is_refused_and_goes_through_the_address() {
+    let dir = std::env::temp_dir().join(format!("toron-one-writer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_daemon, port) = boot_daemon(&dir);
+
+    let pinned = toron()
+        .args(["reserve", "list", "--project", "demo"])
+        .env("TORON_MCP_DATA_DIR", &dir)
+        .env_remove("TORON_MCP_URL")
+        .output()
+        .expect("pinned reserve list");
+    assert!(!pinned.status.success(), "a second writer must be refused");
+    let err = String::from_utf8_lossy(&pinned.stderr);
+    assert!(
+        err.contains("owns the store"),
+        "refusal names the owner: {err}"
+    );
+
+    let served = toron()
+        .args(["reserve", "list", "--project", "demo"])
+        .env("TORON_MCP_URL", format!("http://127.0.0.1:{port}/mcp"))
+        .env_remove("TORON_MCP_DATA_DIR")
+        .output()
+        .expect("reserve list via the serve");
+    assert!(
+        served.status.success(),
+        "through the address it works: {}",
+        String::from_utf8_lossy(&served.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The serving process must bind `wake.sock` at the SAME path every
 /// consumer's discovery derives (`$XDG_STATE_HOME/toron/wake.sock`) and
 /// answer a subscribe line with EOSE. The 2026-09-23 cutover shipped the

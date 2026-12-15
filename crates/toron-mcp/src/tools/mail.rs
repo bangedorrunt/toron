@@ -71,6 +71,18 @@ impl ToolServer {
             Ok(v) => v,
             Err(e) => return ToolOutput::err(e),
         };
+        let mut extra_tags = extra_tags;
+        if let Some(bead) = args
+            .bead
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+        {
+            match toron_core::nostr::Tag::parse(["bead", bead]) {
+                Ok(t) => extra_tags.push(t),
+                Err(e) => return ToolOutput::err(format!("bead tag: {e}")),
+            }
+        }
         let msg = SendMessage {
             project_slug: args.project_key.clone(),
             sender_name: args.sender_name.clone(),
@@ -310,6 +322,8 @@ pub struct SendMessageArgs {
     pub audience: Option<String>,
     /// ADR-0027 E2: result_path rides extra_tags result_path.
     pub result_path: Option<String>,
+    /// Bead this mail resolves (`bead` tag), as `toron mail send --resolve-bead`.
+    pub bead: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]

@@ -851,6 +851,10 @@ async fn build_mailbox(
         };
         (paths.projects_dir(), paths.index_path(), operator)
     };
+    // A one-shot open (no trigger loop) is a command, never the serve.
+    if trigger_tx.is_none() {
+        crate::serve_lock::refuse_if_served(&toron_core::config::mailbox_root(&data_dir))?;
+    }
 
     let pool = toron_core::index::schema::connect(db.to_str().unwrap())
         .await
@@ -1003,12 +1007,42 @@ pub async fn router_with_isolated(
     operator_key_path: std::path::PathBuf,
     operator_passphrase: &str,
 ) -> anyhow::Result<axum::Router> {
+    isolated_serve(data_dir, operator_key_path, operator_passphrase)
+        .await
+        .map(|(router, _mailbox)| router)
+}
+
+/// [`router_with_isolated`] plus the serve's own mailbox, for an embedder's
+/// test that runs a real serve in-process and seeds fixtures through the
+/// serve's writer instead of opening the store a second time.
+pub async fn isolated_serve(
+    data_dir: std::path::PathBuf,
+    operator_key_path: std::path::PathBuf,
+    operator_passphrase: &str,
+) -> anyhow::Result<(axum::Router, Mailbox)> {
     let (tx, trigger_rx) = tokio::sync::mpsc::unbounded_channel();
     let mailbox =
         build_mailbox_with_opts(Some(tx), data_dir, operator_key_path, operator_passphrase).await?;
-    router_with_mailbox(mailbox, trigger_rx, &[])
-        .await
-        .map(|(router, _hosts)| router)
+    let (router, _hosts) = router_with_mailbox(mailbox.clone(), trigger_rx, &[]).await?;
+    Ok((router, mailbox))
+}
+
+/// Serve [`isolated_serve`] on a free loopback port on the current runtime.
+/// Returns the `…/mcp` address and the serve's mailbox. The server runs
+/// until that runtime stops.
+pub async fn spawn_isolated_serve(
+    data_dir: std::path::PathBuf,
+    operator_key_path: std::path::PathBuf,
+    operator_passphrase: &str,
+) -> anyhow::Result<(String, Mailbox)> {
+    let (router, mailbox) =
+        isolated_serve(data_dir, operator_key_path, operator_passphrase).await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    Ok((format!("http://{addr}/mcp"), mailbox))
 }
 
 /// Extra `Host` values the MCP-over-HTTP transport accepts, beyond the
@@ -1286,7 +1320,10 @@ async fn comms_verb(
             })
         }
         CommsVerb::Cursor { project, who } => {
-            let pos = mailbox.cursor_position(&project, &who).await?;
+            let pos = match mailbox.cursor_position(&project, &who).await {
+                Ok(pos) => pos,
+                Err(e) => return Ok(Err(("cursor".into(), e.to_string()))),
+            };
             Ok(serde_json::json!({
                 "project": project,
                 "agent": who,
@@ -1446,6 +1483,26 @@ pub fn v1_http_router(mailbox: toron_core::mailbox::Mailbox) -> axum::Router {
         .route("/v1/board/read", axum::routing::post(v1_board_read_handler))
         .route("/v1/board/wait", axum::routing::post(v1_board_wait_handler))
         .with_state(mailbox)
+}
+
+/// Run one `/v1/*` call against `mailbox` in this process, through the
+/// same router `toron serve` exposes, so a CLI with no daemon and the daemon
+/// share one implementation of every verb.
+pub async fn v1_call(
+    mailbox: &toron_core::mailbox::Mailbox,
+    path: &str,
+    body: &serde_json::Value,
+) -> anyhow::Result<(u16, serde_json::Value)> {
+    use tower::ServiceExt as _;
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))?;
+    let resp = v1_http_router(mailbox.clone()).oneshot(req).await?;
+    let status = resp.status().as_u16();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await?;
+    Ok((status, serde_json::from_slice(&bytes)?))
 }
 
 async fn router_with_mailbox(

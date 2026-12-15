@@ -3664,6 +3664,13 @@
               "null"
             ]
           },
+          "bead": {
+            "description": "Bead this mail resolves (`bead` tag), as `toron mail send --resolve-bead`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "body_md": {
             "type": "string"
           },

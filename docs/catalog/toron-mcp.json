@@ -504,7 +504,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-12-15T06:14:38Z",
+  "generated_at": "2026-12-15T11:45:23Z",
   "resources": [
     {
       "description": "List projects known to toron.",
@@ -1249,6 +1249,7 @@
         "audience": null,
         "auto_contact_if_blocked": null,
         "bcc": null,
+        "bead": null,
         "body_md": "<string>",
         "broadcast": null,
         "cc": null,
@@ -1309,6 +1310,13 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "bead": {
+            "description": "Bead this mail resolves (`bead` tag), as `toron mail send --resolve-bead`.",
+            "type": [
+              "string",
               "null"
             ]
           },

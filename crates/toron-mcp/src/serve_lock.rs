@@ -47,6 +47,16 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
     // The OS lock, not the pid text, is the authority: two starts racing on
     // an absent or stale file both parse nothing and both used to truncate
     // and write, so both "won". Hold the lock for the ServeLock lifetime.
+    // A one-shot opener checks the lock with a shared probe
+    // (`refuse_if_served`) and drops it at once: wait that moment out.
+    let mut probe_waits = 0;
+    while let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+        if probe_waits == 40 {
+            break;
+        }
+        probe_waits += 1;
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
     if let Err(error) = file.try_lock() {
         if !matches!(error, std::fs::TryLockError::WouldBlock) {
             anyhow::bail!(
@@ -119,6 +129,30 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
     })
 }
 
+/// Refuse to open the store at `data_dir` in-process while a `toron serve`
+/// holds its lock: the serve is the only writer, so a command must reach it
+/// over its address instead of opening `index.sqlite` beside it.
+pub fn refuse_if_served(data_dir: &Path) -> anyhow::Result<()> {
+    let path = data_dir.join("serve.pid");
+    let Ok(mut file) = File::open(&path) else {
+        return Ok(());
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(()),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let mut holder = String::new();
+            let _ = file.read_to_string(&mut holder);
+            anyhow::bail!(
+                "toron serve (pid {}) owns the store at {}; reach it through its address \
+                 (TORON_MCP_URL or stack.toml toron_url) instead of opening the store here",
+                holder.trim(),
+                data_dir.display()
+            )
+        }
+        Err(e) => Err(anyhow::anyhow!("could not check {}: {e:?}", path.display())),
+    }
+}
+
 fn pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -168,6 +202,23 @@ mod tests {
         );
         drop(first);
         acquire(&dir).expect("lock reusable after drop");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_one_shot_open_is_refused_while_a_serve_holds_the_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "toron-serve-lock-oneshot-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        refuse_if_served(&dir).expect("no serve, no refusal");
+        let held = acquire(&dir).expect("serve lock");
+        let err = refuse_if_served(&dir).expect_err("refused while served");
+        assert!(format!("{err:#}").contains("owns the store"), "{err:#}");
+        drop(held);
+        refuse_if_served(&dir).expect("free again once the serve is gone");
         let _ = fs::remove_dir_all(&dir);
     }
 
