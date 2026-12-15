@@ -79,6 +79,29 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             run_config(&cfg, args, format)?;
             ExitCode::SUCCESS
         }
+        Command::WakeReport(args) => {
+            let dir = args
+                .dir
+                .clone()
+                .unwrap_or_else(toron_core::wake_measure::measure_dir);
+            let day = args.day.clone().unwrap_or_else(|| {
+                toron_core::wake_measure::day_of(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0),
+                )
+            });
+            let lines = toron_core::wake_measure::read_day(&dir, &day)?;
+            let summary =
+                toron_core::wake_measure::summarize(&lines, args.window_secs.saturating_mul(1000));
+            let mut value = serde_json::to_value(&summary)?;
+            value["day"] = serde_json::json!(day);
+            value["dir"] = serde_json::json!(dir.display().to_string());
+            value["recording"] = serde_json::json!(toron_core::wake_measure::enabled());
+            render_json(&value, format);
+            ExitCode::SUCCESS
+        }
         Command::Stack(cmd) => {
             stack_cmd::run(cmd, format)?;
             ExitCode::SUCCESS

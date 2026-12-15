@@ -203,6 +203,12 @@ impl StreamHost {
                     }
                     self.pending
                         .push_back(self.notification("notifications/events/event", params));
+                    measure_delivery(
+                        toron_core::wake_measure::EVENTS_STREAM,
+                        &sub.principal,
+                        &delivery.payload,
+                        &event_id,
+                    );
                 }
                 if truncated {
                     // G4: a gap is a fresh active with truncated:true, never a
@@ -256,6 +262,45 @@ impl StreamHost {
 
 /// Front-door layer on `/mcp`: a POST whose JSON-RPC method is `events/stream`
 /// is answered with SSE; every other request passes through to rmcp unchanged.
+/// Step 4a: count an occurrence sent to a subscribed seat as the adapters'
+/// delivery path. The seat is the mail's recipient pin when the occurrence
+/// names one, else the subscription's principal.
+pub(crate) fn measure_delivery(path: &str, principal: &str, payload: &str, seq: &str) {
+    let (seat, corr, project, event_at_ms) = delivery_fields(principal, payload, seq);
+    toron_core::wake_measure::record(&toron_core::wake_measure::Ring {
+        path,
+        seat: &seat,
+        corr: &corr,
+        project: project.as_deref(),
+        route: None,
+        event_at_ms,
+    });
+}
+
+/// Pure: (seat, corr, project, event time in ms) of one occurrence.
+fn delivery_fields(
+    principal: &str,
+    payload: &str,
+    seq: &str,
+) -> (String, String, Option<String>, Option<u64>) {
+    let hint: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
+    let text = |k: &str| {
+        hint.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    };
+    let seat = text("recipient_pin").unwrap_or_else(|| principal.to_string());
+    let corr = text("mail_id")
+        .or_else(|| text("event_id"))
+        .unwrap_or_else(|| seq.to_string());
+    let event_at_ms = hint
+        .get("timestamp")
+        .and_then(Value::as_i64)
+        .and_then(|us| u64::try_from(us / 1000).ok());
+    (seat, corr, text("project"), event_at_ms)
+}
+
 pub async fn stream_intercept(
     State(state): State<StreamDeps>,
     request: Request,
@@ -612,4 +657,22 @@ fn listen_stream(ack: Value) -> impl Stream<Item = Result<Event, Infallible>> {
             ));
         }
     })
+}
+
+#[cfg(test)]
+mod measure_tests {
+    #[test]
+    fn a_mail_occurrence_names_its_recipient_and_mail() {
+        let payload = r#"{"name":"mail.addressed","recipient_pin":"BoldCliff","mail_id":"m-9","project":"p","timestamp":1765000000123456}"#;
+        let (seat, corr, project, at) = super::delivery_fields("principal-x", payload, "7");
+        assert_eq!(seat, "BoldCliff");
+        assert_eq!(corr, "m-9");
+        assert_eq!(project.as_deref(), Some("p"));
+        assert_eq!(at, Some(1_765_000_000_123));
+        let (seat, corr, _, at) = super::delivery_fields("principal-x", "{}", "7");
+        assert_eq!(
+            (seat.as_str(), corr.as_str(), at),
+            ("principal-x", "7", None)
+        );
+    }
 }

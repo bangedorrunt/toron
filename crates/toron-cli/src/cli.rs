@@ -178,6 +178,10 @@ pub enum Command {
     #[command(subcommand)]
     Project(ProjectCommand),
 
+    /// Wake measurement (step 4a): summarize a day of ring counters, by
+    /// path, with adapter coverage of the older paths.
+    WakeReport(WakeReportArgs),
+
     /// The one stack address shared by toron and flywheel: show/init
     /// (`~/.config/toron/stack.toml`; env vars still win, loudly).
     #[command(subcommand)]
@@ -2248,6 +2252,20 @@ pub enum ProjectCommand {
 pub struct ProjectEnsureArgs {
     /// Project slug.
     pub slug: String,
+}
+
+#[derive(Debug, Args)]
+pub struct WakeReportArgs {
+    /// The UTC day to read (YYYY-MM-DD); default today.
+    #[arg(long)]
+    pub day: Option<String>,
+    /// How close (seconds) an adapter delivery to the same seat must be to
+    /// cover an older path's ring.
+    #[arg(long, default_value_t = 60)]
+    pub window_secs: u64,
+    /// Read the day files here instead of `<state_dir>/wake-measure`.
+    #[arg(long)]
+    pub dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

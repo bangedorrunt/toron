@@ -429,6 +429,11 @@
       "name": "project"
     },
     {
+      "args": "--day <DAY>, --window-secs <WINDOW_SECS>, --dir <DIR>",
+      "description": "Wake measurement (step 4a): summarize a day of ring counters, by path, with adapter coverage of the older paths",
+      "name": "wake-report"
+    },
+    {
       "args": "show, init",
       "description": "The one stack address shared by toron and flywheel: show/init (`~/.config/toron/stack.toml`; env vars still win, loudly)",
       "name": "stack"
@@ -499,7 +504,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-12-15T05:42:36Z",
+  "generated_at": "2026-12-15T06:14:38Z",
   "resources": [
     {
       "description": "List projects known to toron.",

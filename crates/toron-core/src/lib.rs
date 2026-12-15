@@ -36,6 +36,7 @@ pub mod testkit;
 pub mod time_spec;
 pub mod topology;
 pub mod wake;
+pub mod wake_measure;
 
 #[cfg(test)]
 mod catalog_freshness_tests {

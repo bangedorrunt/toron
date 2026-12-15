@@ -456,6 +456,17 @@ pub async fn route_events(
                     .unwrap_or(32);
                 match store.poll(&sub.id, after, limit).await {
                     Ok(page) => {
+                        for d in page.events.iter().filter(|d| {
+                            !toron_core::events::occurrence::is_gap_hint(&d.payload)
+                                && max_age_us.is_none_or(|floor| d.created_us >= floor)
+                        }) {
+                            crate::events_stream::measure_delivery(
+                                toron_core::wake_measure::EVENTS_POLL,
+                                &sub.principal,
+                                &d.payload,
+                                &d.seq.to_string(),
+                            );
+                        }
                         let has_gap = page
                             .events
                             .iter()
