@@ -197,7 +197,7 @@ impl State {
     }
 
     fn approval_resolves() -> Temporal {
-        leads_to(|s: State| s.approve_awaiting(), |s: State| s.approve_resolved())
+        leads_to(fn(s: State) { s.approve_awaiting() }, fn(s: State) { s.approve_resolved() })
     }
 
     fn needs_precede_execution(self) -> Bool {
@@ -270,19 +270,19 @@ model fixed_liveness {
     properties = [State::approval_resolves];
     fairness = [
         all n: Node {
-            weakly_fair(|s: State| s.schedule_node(n))
+            weakly_fair(fn(s: State) { s.schedule_node(n) })
         },
         all n: Node {
-            weakly_fair(|s: State| s.node_succeeds(n))
+            weakly_fair(fn(s: State) { s.node_succeeds(n) })
         },
         all n: Node {
-            weakly_fair(|s: State| s.node_wakes(n))
+            weakly_fair(fn(s: State) { s.node_wakes(n) })
         },
         all n: Node {
-            weakly_fair(|s: State| s.node_requests_approval(n))
+            weakly_fair(fn(s: State) { s.node_requests_approval(n) })
         },
         all n: Node {
-            weakly_fair(|s: State| s.operator_approves(n))
+            weakly_fair(fn(s: State) { s.operator_approves(n) })
         },
     ];
 }
