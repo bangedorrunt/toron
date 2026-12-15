@@ -73,7 +73,7 @@ jobs:
       - name: Install nightly toolchain (for spock-cli)
         uses: dtolnay/rust-toolchain@stable
       - name: Install spock-cli (pinned)
-        run: cargo install --locked spock-cli
+        run: cargo install --locked spock-cli --version 0.18.0
       - name: spock protocol models (bd-82tyn.6)
         working-directory: .
         run: bash scripts/verify-spock.sh

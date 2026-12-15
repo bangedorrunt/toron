@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "elm-effect"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "thiserror 1.0.69",
  "tokio",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "elm-effect-durable"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "elm-effect",
  "elm-effect-journal",
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "elm-effect-elm"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "elm-effect",
  "elm-effect-journal",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "elm-effect-journal"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "elm-effect",
  "serde",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "elm-effect-xstate"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "elm-effect",
  "elm-effect-elm",
@@ -3506,6 +3506,7 @@ dependencies = [
  "toron-workflow",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "uuid",
 ]
 

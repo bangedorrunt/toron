@@ -584,6 +584,16 @@ model bug_split_brain {
     expect = invariant(State::single_exclusive_owner_per_path);
 }
 
+// bd-82tyn: the unpatched cfg also broke the epoch half (4 steps in TLC:
+// resolved_leases hard-coded epoch 0 on liveness-extended rows). Checked on
+// its own so the split-brain witness cannot hide it.
+model bug_epoch_zero {
+    ..fixed;
+    const FIX = false;
+    invariants = [State::liveness_extension_preserves_epoch];
+    expect = invariant(State::liveness_extension_preserves_epoch);
+}
+
 // The waitlist model on top of the fixed resolution (waitlist.cfg).
 model fixed_waitlist {
     ..fixed;

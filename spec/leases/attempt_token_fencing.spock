@@ -33,12 +33,7 @@ struct State {
 
 impl State {
     action init() -> State {
-        State {
-            bead_status: OpenS,
-            status_revision: 0,
-            current_attempt: None,
-            active_leases: {},
-        }
+        State { bead_status: OpenS, status_revision: 0, current_attempt: None, active_leases: {}, }
     }
 
     action dispatch(self, a: Agent) -> State {
@@ -62,10 +57,12 @@ impl State {
     }
 
     action release_lease(self, a: Agent) -> State {
-        require exists l in self.active_leases { l.agent == a };
+        require exists l in self.active_leases {
+            l.agent == a
+        };
         Self {
             ..self,
-            active_leases: { l for l in self.active_leases if l.agent != a },
+            active_leases: {l for l in self.active_leases if l.agent != a},
         }
     }
 
@@ -90,7 +87,7 @@ impl State {
             bead_status: OpenS,
             status_revision: self.status_revision + 1,
             current_attempt: None,
-            active_leases: { l for l in self.active_leases if l.epoch > self.status_revision },
+            active_leases: {l for l in self.active_leases if l.epoch > self.status_revision},
         }
     }
 
@@ -101,11 +98,7 @@ impl State {
     }
 
     action agent_any(self) -> State {
-        any a: Agent {
-            self.dispatch(a),
-            self.acquire_lease(a),
-            self.release_lease(a),
-        }
+        any a: Agent { self.dispatch(a), self.acquire_lease(a), self.release_lease(a), }
     }
 
     action next(self) -> State {
@@ -117,16 +110,18 @@ impl State {
     }
 
     fn no_stale_attempt_holding_lease(self) -> Bool {
-        all l in self.active_leases { l.epoch >= self.status_revision }
+        all l in self.active_leases {
+            l.epoch >= self.status_revision
+        }
     }
 
     fn active_lease_matches_attempt(self) -> Bool {
         // (InProgress with a lease) => every lease is the current attempt's,
         // stamped at the current revision.
         !(self.bead_status == InProgressS && self.active_leases.len() != 0)
-            || all l in self.active_leases {
-                self.current_attempt == Some(l.agent) && l.epoch == self.status_revision
-            }
+        || all l in self.active_leases {
+            self.current_attempt == Some(l.agent) && l.epoch == self.status_revision
+        }
     }
 }
 

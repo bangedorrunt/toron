@@ -6,14 +6,14 @@
 #   bash scripts/verify-spock.sh
 #
 # Install the pinned checker once:
-#   cargo install --locked spock-cli
+#   cargo install --locked spock-cli --version 0.18.0
 # Override the binary with FLYWHEEL_SPOCK=/path/to/spock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SPOCK="${FLYWHEEL_SPOCK:-$(command -v spock || true)}"
 [ -n "$SPOCK" ] && [ -x "$SPOCK" ] ||
-  { echo "verify-spock: spock not found. Install it: cargo install --locked spock-cli" >&2; exit 1; }
+  { echo "verify-spock: spock not found. Install it: cargo install --locked spock-cli --version 0.18.0" >&2; exit 1; }
 
 "$SPOCK" check spec/ --quiet
 # Unbounded models only: proving the bounded check models above is

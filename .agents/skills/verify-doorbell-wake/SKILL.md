@@ -11,32 +11,34 @@ This skill formally verifies the level-triggered wake protocol governed by ADR-0
 
 ### 1. `BoundedWake` (ADR-0041 P6)
 - **Plain statement**: The recipient cannot be rung indefinitely without cursor progress; rings are capped at `MAX_RINGS`.
-- **TLA+ invariant**: `rings <= MaxRings`.
+- **Spock invariant**: `State::bounded_wake` (`spec/doorbell/doorbell_wake.spock`).
 
 ### 2. `NoRingWhenCaughtUp`
 - **Plain statement**: If the recipient's cursor has caught up to the inbox head watermark (`head <= cursor`), no wake line is ever emitted.
-- **TLA+ invariant**: `cursor >= head => decision = "NothingUnread"`.
+- **Spock invariant**: `State::no_ring_when_caught_up` (`spec/doorbell/doorbell_wake.spock`).
 
 ### 3. `NoRingWhenUnbound` & `UnboundNeverRings`
 - **Plain statement**: If binding is unverified, stale generation, or pane is gone, ringing is inhibited and the decision is `Unbound`.
-- **TLA+ invariant**: `(~binding_ok /\ head > cursor) => decision = "Unbound"` and `~binding_ok => decision # "Ring"`.
+- **Spock invariant**: `State::no_ring_when_unbound`, `State::unbound_never_rings` (`spec/doorbell/doorbell_wake.spock`).
 
 ### 4. `NoRingWhenBusy`
 - **Plain statement**: A pane mid-turn (`Working` or `Blocked`) is never typed into for normal urgency, avoiding terminal input collisions.
-- **TLA+ invariant**: `(binding_ok /\ head > cursor /\ rings < MaxRings /\ pane_state = "Working") => decision = "Busy"`.
+- **Spock invariant**: `State::no_ring_when_busy` (`spec/doorbell/doorbell_wake.spock`).
 
 ### 5. `DeafAgentEscalates` & `NoRingWhenEscalated`
 - **Plain statement**: When `rings >= MaxRings` without cursor advancement, the decision transitions strictly to `Escalate` (emitting `deaf{r, wm}` and notifying supervisor).
-- **TLA+ invariant**: `(binding_ok /\ head > cursor /\ rings >= MaxRings) => decision = "Escalate"`.
+- **Spock invariant**: `State::deaf_agent_escalates`, `State::no_ring_when_escalated` (`spec/doorbell/doorbell_wake.spock`).
 
 ## Verification Instructions
 
-Run the statechart verification CLI:
+Model check the Spock specification:
 
 ```bash
-cd .agents/skills/verify-doorbell-wake/models
-~/.gemini/skills/statechart/scripts/statechart DoorbellWake.tla --config DoorbellWake.cfg --view DoorbellWake.view.ts --out out
+spock check spec/doorbell/doorbell_wake.spock
+bash scripts/verify-spock.sh        # every spec in toron
 ```
+
+bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/doorbell/doorbell_wake.spock` is the port. Models: `fixed`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 Run Rust unit and property tests:
 ```bash

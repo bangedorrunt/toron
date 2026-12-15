@@ -13,23 +13,23 @@ This skill verifies the state machine that merges Nostr kind-`30031` coordinate 
 
 ### 1. `SingleExclusiveOwnerPerPath`
 - **Plain statement**: At most one agent can hold an active exclusive lease on a `(project_slug, path_pattern)` coordinate at any time.
-- **TLA+ invariant**: `Cardinality(ActiveOwners) <= 1`, where `ActiveOwners == BusActiveOwners \cup LivenessExtendedOwners`.
+- **Spock invariant**: `State::single_exclusive_owner_per_path` (`spec/leases/lease_resolution.spock`).
 - **Rust correspondence**: `Mailbox::resolved_leases` (`crates/toron-core/src/mailbox/reservations.rs:1361-1425`) and `Mailbox::active_reservations` (`reservations.rs:1558-1582`) must never emit two `ReservationStatus::Held` rows with `exclusive == true` for the same `path_pattern`.
-- **Current status**: **Verified & Passing** on `ToronLeaseResolution.fixed.cfg`. In unpatched code at `515e1281` it was violated in 5 steps (`AcquireA -> ExpireBusLease -> LapseActivityA -> AcquireB -> RecordInboxPollA`) because:
+- **Current status**: **Verified & Passing** on the `fixed` model. In unpatched code at `515e1281` it was violated in 5 steps (`AcquireA -> ExpireBusLease -> LapseActivityA -> AcquireB -> RecordInboxPollA`) because:
   1. `project_lease_upsert` (`reservations.rs:2582-2616`) keys `file_reservations` on `(project_slug, path_pattern, agent_pubkey)` and never marks a superseded holder's expired row inactive when another agent acquires the path.
   2. `resolved_leases` (`reservations.rs:1401-1409`) checks `let dup = out.iter().any(|l| l.agent_pubkey == pubkey && l.path_pattern == path && !l.expired);` (filtering by `l.agent_pubkey == pubkey` instead of path/coordinate ownership), so when `A` later polls its inbox (`record_inbox_poll`), `A`'s expired SQLite mirror row is re-materialized as `liveness_extended: true` alongside `B`'s live bus lease.
   *Fix*: Added `conflict` check against existing `out` leases in `resolved_leases` and marked superseded rows inactive on exclusive upsert in `project_lease_upsert`. Regression witness: `mailbox::reservations::tests::liveness_extension_never_supersedes_live_exclusive_holder`.
 
 ### 2. `LivenessExtensionPreservesEpoch`
 - **Plain statement**: Extending an expired lease via `durable_live` (`inbox_cursors`) must preserve the fencing epoch the holder claimed at `d = <project_slug>:<path>`.
-- **TLA+ invariant**: `(bus_status = "Held" /\ bus_expired /\ bus_holder \in LivenessExtendedOwners) => (ResolvedEpoch(bus_holder) = bus_epoch)`.
+- **Spock invariant**: `State::liveness_extension_preserves_epoch` (`spec/leases/lease_resolution.spock`).
 - **Rust correspondence**: `Mailbox::resolved_leases` (`reservations.rs:1410-1422`) and `Mailbox::check_claim_epoch` (`reservations.rs:1660-1688`).
-- **Current status**: **Verified & Passing** on `ToronLeaseResolution.fixed.cfg`. In unpatched code at `515e1281` it was violated in 4 steps (`AcquireA -> ForceRevokeHolder -> AcquireA -> ExpireBusLease`) because `resolved_leases` (`reservations.rs:1419`) hardcodes `epoch: 0` on `liveness_extended` rows, causing `check_claim_epoch` / `release_fenced` / `renew_fenced` to reject a live holder presenting `epoch >= 1` with `stale claim epoch: presented 1, current 0`.
+- **Current status**: **Verified & Passing** on the `fixed` model. In unpatched code at `515e1281` it was violated in 4 steps (`AcquireA -> ForceRevokeHolder -> AcquireA -> ExpireBusLease`) because `resolved_leases` (`reservations.rs:1419`) hardcodes `epoch: 0` on `liveness_extended` rows, causing `check_claim_epoch` / `release_fenced` / `renew_fenced` to reject a live holder presenting `epoch >= 1` with `stale claim epoch: presented 1, current 0`.
   *Fix*: Resolved event from bus replay or directly from `bus_events WHERE event_id = ?1` to restore the original fencing epoch. Regression witness: `mailbox::reservations::tests::liveness_extended_lease_preserves_fencing_epoch`.
 
 ## Coverage Record
 
-| Code Symbol / Step | File & Lines | TLA+ Action / Operator |
+| Code Symbol / Step | File & Lines | Model step (spec/leases/lease_resolution.spock) |
 |---|---|---|
 | `Mailbox::file_reservation_paths` | `crates/toron-core/src/mailbox/reservations.rs:489-634` | `AcquireA`, `AcquireB` |
 | `Mailbox::release_file_reservations` | `crates/toron-core/src/mailbox/reservations.rs:923-985` | `ReleaseHolder` |
@@ -43,12 +43,19 @@ This skill verifies the state machine that merges Nostr kind-`30031` coordinate 
 
 ## How to Run the Verification
 
-### 1. Model Check the TLA+ Specification with `/statechart`
+### 1. Model Check the Spock Specification
 
-Copy `.agents/skills/verify-lease-resolution/models/ToronLeaseResolution.tla`, `ToronLeaseResolution.cfg` (or `ToronLeaseResolution.fixed.cfg` when verifying a candidate fix), and `ToronLeaseResolution.view.ts` to a scratch directory outside the repo (never inside the workspace tree, which `scripts/verify-workspace-clean.sh` forbids), run the `/statechart` skill on `ToronLeaseResolution.tla`, and read every result with the `/statechart` skill:
+bd-82tyn retired the TLA+ model; `spec/leases/lease_resolution.spock` is the port.
 
-- With `ToronLeaseResolution.cfg` (`FixSplitBrainAndEpoch = FALSE`, matching the unpatched code at `515e1281`), TLC explores 33 states and reports the 4-step `LivenessExtensionPreservesEpoch` counterexample and the 5-step `SingleExclusiveOwnerPerPath` counterexample.
-- With `ToronLeaseResolution.fixed.cfg` (`FixSplitBrainAndEpoch = TRUE`), TLC explores all reachable states with 0 invariant violations and `NoDeadlock` holding.
+```bash
+spock check spec/leases/lease_resolution.spock
+bash scripts/verify-spock.sh        # every spec in toron
+```
+
+- `fixed` (the old `ToronLeaseResolution.fixed.cfg`, fix on) holds both invariants.
+- `bug_split_brain` (the old `ToronLeaseResolution.cfg`, fix off) must fail on `single_exclusive_owner_per_path`.
+- `bug_epoch_zero` (fix off, epoch invariant alone) must fail on `liveness_extension_preserves_epoch`.
+- `fixed_waitlist` and its `bug_*` models port `ToronLeaseResolution.waitlist*.cfg` and the other `broken-*.cfg` fixtures, one bug model per fixture.
 
 ### 2. Run the Hermetic Rust Test & CLI Replay
 
@@ -89,7 +96,7 @@ rm -rf "$SBX"
 
 ## When to Update This Skill
 
-Update `models/ToronLeaseResolution.tla` and the coverage table above whenever:
+Update `spec/leases/lease_resolution.spock` and the coverage table above whenever:
 - `Mailbox::resolved_leases`, `resolve_leases_from_events`, or `resolve_lease_state` changes how expired `file_reservations` rows merge with kind-`30031` events.
 - `file_reservations` schema or `project_lease_upsert` / `project_lease_status` changes how `epoch` or `status` is persisted.
 - `read_activity_snapshot` (`lease_liveness.rs`) changes the SQLite liveness predicate.
@@ -97,4 +104,4 @@ Update `models/ToronLeaseResolution.tla` and the coverage table above whenever:
 ## Not Covered & Related Skills
 
 - **Not covered**: Workflow effect journal lease claiming (`crates/toron-core/src/index/workflow_effects.rs`), multiplexer backend fallback latch (`crates/toron-plane/src/backend/fallback.rs`), and Lean 4 delivery/wake proofs (`lean/Proto/`).
-- **Related skills**: `/statechart` (for running TLC and rendering statecharts), `/maintain-formal-verification-skill` (for updating this skill when `reservations.rs` evolves).
+- **Related skills**: `/maintain-formal-verification-skill` (for updating this skill when `reservations.rs` evolves).

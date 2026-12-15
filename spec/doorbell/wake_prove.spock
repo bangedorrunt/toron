@@ -439,8 +439,16 @@ impl State {
 // The lean inputs are Nat; the spock consts are Int, so nonnegativity is
 // an assumption on the input constants.
 fn nat_inputs() -> Bool {
-    IN_HEAD >= 0 && IN_CURSOR >= 0 && IN_BGEN >= 0 && IN_CGEN >= 0 && IN_RINGS >= 0
-        && IN_NOW >= 0 && IN_LRA_V >= 0 && IN_LR_V >= 0 && IN_OU_V >= 0 && IN_LRWM_V >= 0
+    IN_HEAD >= 0
+    && IN_CURSOR >= 0
+    && IN_BGEN >= 0
+    && IN_CGEN >= 0
+    && IN_RINGS >= 0
+    && IN_NOW >= 0
+    && IN_LRA_V >= 0
+    && IN_LR_V >= 0
+    && IN_OU_V >= 0
+    && IN_LRWM_V >= 0
 }
 
 fn is_ring(d: Decision) -> Bool {

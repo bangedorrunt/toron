@@ -32,7 +32,14 @@ struct State {
     decision: Decision,
 }
 
-fn compute_decision(h: Int, c: Int, b_ok: Bool, p_state: Pane, r: Int, b_elapsed: Bool) -> Decision {
+fn compute_decision(
+    h: Int,
+    c: Int,
+    b_ok: Bool,
+    p_state: Pane,
+    r: Int,
+    b_elapsed: Bool
+) -> Decision {
     if h <= c {
         NothingUnread
     } else if !b_ok {
@@ -66,14 +73,15 @@ impl State {
         Self {
             ..self,
             head: self.head + 1,
-            decision: compute_decision(
-                self.head + 1,
-                self.cursor,
-                self.binding_ok,
-                self.pane_state,
-                self.rings,
-                self.backoff_elapsed,
-            ),
+            decision:
+                compute_decision(
+                    self.head + 1,
+                    self.cursor,
+                    self.binding_ok,
+                    self.pane_state,
+                    self.rings,
+                    self.backoff_elapsed,
+                ),
         }
     }
 
@@ -84,14 +92,15 @@ impl State {
             ..self,
             rings: self.rings + 1,
             backoff_elapsed: false,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                self.binding_ok,
-                self.pane_state,
-                self.rings + 1,
-                false,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    self.binding_ok,
+                    self.pane_state,
+                    self.rings + 1,
+                    false,
+                ),
         }
     }
 
@@ -102,14 +111,15 @@ impl State {
         Self {
             ..self,
             backoff_elapsed: true,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                self.binding_ok,
-                self.pane_state,
-                self.rings,
-                true,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    self.binding_ok,
+                    self.pane_state,
+                    self.rings,
+                    true,
+                ),
         }
     }
 
@@ -120,7 +130,8 @@ impl State {
             cursor: self.head,
             rings: 0,
             backoff_elapsed: true,
-            decision: compute_decision(self.head, self.head, self.binding_ok, self.pane_state, 0, true),
+            decision:
+                compute_decision(self.head, self.head, self.binding_ok, self.pane_state, 0, true),
         }
     }
 
@@ -129,14 +140,15 @@ impl State {
         Self {
             ..self,
             pane_state: WorkingP,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                self.binding_ok,
-                WorkingP,
-                self.rings,
-                self.backoff_elapsed,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    self.binding_ok,
+                    WorkingP,
+                    self.rings,
+                    self.backoff_elapsed,
+                ),
         }
     }
 
@@ -145,14 +157,15 @@ impl State {
         Self {
             ..self,
             pane_state: IdleP,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                self.binding_ok,
-                IdleP,
-                self.rings,
-                self.backoff_elapsed,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    self.binding_ok,
+                    IdleP,
+                    self.rings,
+                    self.backoff_elapsed,
+                ),
         }
     }
 
@@ -161,14 +174,15 @@ impl State {
         Self {
             ..self,
             binding_ok: false,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                false,
-                self.pane_state,
-                self.rings,
-                self.backoff_elapsed,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    false,
+                    self.pane_state,
+                    self.rings,
+                    self.backoff_elapsed,
+                ),
         }
     }
 
@@ -177,14 +191,15 @@ impl State {
         Self {
             ..self,
             binding_ok: true,
-            decision: compute_decision(
-                self.head,
-                self.cursor,
-                true,
-                self.pane_state,
-                self.rings,
-                self.backoff_elapsed,
-            ),
+            decision:
+                compute_decision(
+                    self.head,
+                    self.cursor,
+                    true,
+                    self.pane_state,
+                    self.rings,
+                    self.backoff_elapsed,
+                ),
         }
     }
 
@@ -224,14 +239,16 @@ impl State {
     }
 
     fn no_ring_when_busy(self) -> Bool {
-        !(self.binding_ok && self.head > self.cursor && self.rings < MAX_RINGS
-            && self.pane_state == WorkingP)
-            || self.decision == Busy
+        !(
+            self.binding_ok && self.head > self.cursor && self.rings < MAX_RINGS
+            && self.pane_state == WorkingP
+        )
+        || self.decision == Busy
     }
 
     fn deaf_agent_escalates(self) -> Bool {
         !(self.binding_ok && self.head > self.cursor && self.rings >= MAX_RINGS)
-            || self.decision == Escalate
+        || self.decision == Escalate
     }
 
     fn no_ring_when_escalated(self) -> Bool {

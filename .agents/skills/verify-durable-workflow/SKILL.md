@@ -11,33 +11,30 @@ This skill formally verifies the durable workflow execution semantics governed b
 
 ### 1. `NeedsPrecedeExecution` (DAG Topological Soundness)
 - **Plain statement**: No workflow node can be dispatched, parked, or settled unless all upstream dependencies declared in `needs` have reached `Settled`.
-- **TLA+ invariant**:
-  ```tla
-  \A n \in Nodes :
-      (node_state[n] \in {"Executing", "Parked", "AwaitingApproval", "Settled"}) =>
-          (\A d \in Needs(n) : node_state[d] = "Settled")
-  ```
+- **Spock invariant**: `State::needs_precede_execution` (`spec/workflow/durable_workflow.spock`).
 
 ### 2. `ParkedRequiresWakeBeforeSettled` (Durable Park Invariant)
 - **Plain statement**: A parked node (`ParkDecision::Park`) represents an interruption, not completion or failure. It must wake and re-enter execution before settling.
-- **TLA+ invariant**: `\A n \in Nodes : node_state[n] = "Parked" => n = "fetch"`.
+- **Spock invariant**: `State::parked_requires_wake_before_settled` (`spec/workflow/durable_workflow.spock`).
 
 ### 3. `AwaitingApprovalRequiresGate` (Human-in-the-Loop Gate)
 - **Plain statement**: Operator approval is required for gated steps; unapproved steps cannot settle.
-- **TLA+ invariant**: `\A n \in Nodes : node_state[n] = "AwaitingApproval" => n = "approve"`.
+- **Spock invariant**: `State::awaiting_approval_requires_gate` (`spec/workflow/durable_workflow.spock`).
 
 ### 4. `TerminalSuccessRequiresAllSettled` & `TerminalFailureHasFailedNode`
 - **Plain statement**: A workflow transitions to `Succeeded` if and only if all nodes settled, and to `Failed` only upon a node failure.
-- **TLA+ invariant**: `phase = "Succeeded" => (\A n \in Nodes : node_state[n] = "Settled")`.
+- **Spock invariant**: `State::terminal_success_requires_all_settled`, `State::terminal_failure_has_failed_node` (`spec/workflow/durable_workflow.spock`).
 
 ## Verification Instructions
 
-Run the statechart verification CLI:
+Model check the Spock specification:
 
 ```bash
-cd .agents/skills/verify-durable-workflow/models
-~/.gemini/skills/statechart/scripts/statechart DurableWorkflow.tla --config DurableWorkflow.cfg --view DurableWorkflow.view.ts --out out
+spock check spec/workflow/durable_workflow.spock
+bash scripts/verify-spock.sh        # every spec in toron
 ```
+
+bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/workflow/durable_workflow.spock` is the port. Models: `fixed`, `fixed_liveness`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 Run Rust regression tests:
 ```bash
