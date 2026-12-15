@@ -37,27 +37,8 @@ cp "$ROOT/scripts/hooks/install.sh" scripts/hooks/install.sh
 cp "$ROOT/fence.toml" fence.toml
 chmod +x scripts/fence.sh scripts/hooks/pre-commit scripts/hooks/install.sh
 
-# The fence exports ../elm-effect-rs from git at the pin in fence.toml. An
-# archive export has no git objects for that sibling either, so build it from
-# its files and repoint the pin at the fresh commit.
-SIB_SRC="$ROOT/../elm-effect-rs"
-[ -d "$SIB_SRC" ] || { echo "test-fence: $SIB_SRC missing" >&2; exit 1; }
-if git -C "$SIB_SRC" rev-parse --git-dir >/dev/null 2>&1; then
-    git clone -q --shared "$SIB_SRC" "$TMP/elm-effect-rs"
-else
-    make_repo "$SIB_SRC" "$TMP/elm-effect-rs"
-    (cd "$TMP/elm-effect-rs" && git add -A && git commit -qm 'sibling fixture')
-    sib_pin="$(git -C "$TMP/elm-effect-rs" rev-parse HEAD)"
-    python3 - "$TMP/toron/fence.toml" "$sib_pin" <<'PY'
-import re, sys
-path, pin = sys.argv[1], sys.argv[2]
-text = open(path).read()
-text, n = re.subn(r'(?m)^rev\s*=\s*"[^"]*"', f'rev = "{pin}"', text, count=1)
-if n != 1:
-    raise SystemExit("test-fence: no sibling rev in fence.toml")
-open(path, "w").write(text)
-PY
-fi
+# elm-effect-rs is a git dependency pinned in Cargo.toml (docs/elm-effect-pin.md),
+# so the fence exports no sibling; cargo fetches the pinned tree itself.
 
 git add -A
 git commit -qm 'base'
