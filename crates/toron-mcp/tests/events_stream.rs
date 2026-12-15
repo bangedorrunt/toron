@@ -47,6 +47,18 @@ async fn setup(tag: &str) -> (axum::Router, String, Arc<SqliteSubscriptionStore>
 }
 
 async fn post_stream(app: axum::Router, body: &Value, token: Option<&str>) -> String {
+    post_stream_until(app, body, token, None).await
+}
+
+/// Post and read the SSE reply. With `until`, keep reading (up to 10 s)
+/// until that text shows, so a slow runner can't cut the stream before the
+/// event arrives; without it, stop after 300 ms of silence.
+async fn post_stream_until(
+    app: axum::Router,
+    body: &Value,
+    token: Option<&str>,
+    until: Option<&str>,
+) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -65,9 +77,16 @@ async fn post_stream(app: axum::Router, body: &Value, token: Option<&str>) -> St
     let mut reader = BufReader::new(stream);
     let mut out = String::new();
     let mut buf = [0u8; 2048];
-    let _ = tokio::time::timeout(Duration::from_millis(1200), async {
+    let (total, idle) = match until {
+        Some(_) => (Duration::from_secs(10), Duration::from_secs(10)),
+        None => (Duration::from_millis(1200), Duration::from_millis(300)),
+    };
+    let _ = tokio::time::timeout(total, async {
         loop {
-            match tokio::time::timeout(Duration::from_millis(300), reader.read(&mut buf)).await {
+            if until.is_some_and(|needle| out.contains(needle)) {
+                break;
+            }
+            match tokio::time::timeout(idle, reader.read(&mut buf)).await {
                 Ok(Ok(0)) | Err(_) => break,
                 Ok(Ok(n)) => out.push_str(&String::from_utf8_lossy(&buf[..n])),
                 Ok(Err(_)) => break,
@@ -108,7 +127,7 @@ async fn a_sep_post_streams_active_then_an_event_with_the_request_id() {
         "jsonrpc": "2.0", "id": 42, "method": "events/stream",
         "params": {"subscriptionId": id}
     });
-    let out = post_stream(app, &body, Some(&token)).await;
+    let out = post_stream_until(app, &body, Some(&token), Some("bus-e1")).await;
     assert!(out.contains("text/event-stream"), "{out}");
     assert!(out.contains("notifications/events/active"), "{out}");
     assert!(out.contains("notifications/events/event"), "{out}");
@@ -117,10 +136,6 @@ async fn a_sep_post_streams_active_then_an_event_with_the_request_id() {
         "routed by _meta: {out}"
     );
     assert!(out.contains("bus-e1"), "unique bus event id: {out}");
-    assert!(
-        out.contains("bus-e1") || out.contains("notifications/events/event"),
-        "{out}"
-    );
 }
 
 #[tokio::test]
@@ -293,7 +308,7 @@ async fn pin_b_cannot_stream_pin_a_subscription_by_id() {
         "pin B must never receive pin A events: {out_b}"
     );
 
-    let out_a = post_stream(app, &body, Some(&token_a)).await;
+    let out_a = post_stream_until(app, &body, Some(&token_a), Some("pin-a-secret")).await;
     assert!(
         out_a.contains("text/event-stream"),
         "pin A succeeds: {out_a}"
