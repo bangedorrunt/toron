@@ -37,5 +37,6 @@ ureq = "3"
 fault-injection = ["toron-core/fault-injection"]
 
 [dev-dependencies]
+tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }

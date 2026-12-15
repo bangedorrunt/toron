@@ -536,6 +536,7 @@ impl MailboxSource {
             }
             SourceDecision::DaemonDefault => {
                 let url = inputs.default_probe.0;
+                check_daemon_store(&url, &inputs.default_store_root).await?;
                 match DaemonClient::connect(&url).await {
                     Ok(dc) => Ok(Self::Daemon(dc)),
                     Err(e) => {
@@ -558,6 +559,41 @@ impl MailboxSource {
                 Ok(Self::Embedded(Arc::new(toron_mcp::demo_mailbox().await?)))
             }
         }
+    }
+}
+
+/// `host:port` of an `http(s)://host:port/...` URL, if it names a port.
+fn host_port(url: &str) -> Option<String> {
+    let after_scheme = url.split("://").nth(1)?;
+    let authority = after_scheme.split('/').next()?;
+    authority.rsplit_once(':')?;
+    Some(authority.to_string())
+}
+
+/// Step 0 ("stop silent failure"): before using a discovered daemon, ask
+/// its `/health` which store it serves and compare with the store id this
+/// CLI would open. A different id is a loud error: the default port is
+/// held by a serve of another store, and neither using it nor quietly
+/// falling back to embedded would be what the operator meant. A daemon
+/// without an id (older serve) or a store never served yet passes.
+async fn check_daemon_store(url: &str, expected_root: &Path) -> anyhow::Result<()> {
+    let Some(addr) = host_port(url) else {
+        return Ok(());
+    };
+    let toron_mcp::server::HealthProbe::Toron {
+        store_id,
+        data_root,
+    } = toron_mcp::server::probe_health(&addr).await
+    else {
+        return Ok(());
+    };
+    let expected = toron_core::store_id::read_store_id(expected_root).unwrap_or(None);
+    match toron_core::store_id::compare_store_ids(expected.as_deref(), Some(&store_id)) {
+        toron_core::store_id::StoreMatch::Different { expected, reported } => anyhow::bail!(
+            "toron: the daemon at {url} serves another store (id {reported}, data root {data_root}), not this one ({}, id {expected}). Stop that serve, or set TORON_MCP_URL to use it on purpose.",
+            expected_root.display()
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -736,6 +772,53 @@ mod selector_tests {
         for (name, (a0, a1, a2, a3, a4, a5), want) in cases {
             assert_eq!(decide_source(a0, a1, a2, a3, a4, a5), want, "{name}");
         }
+    }
+
+    #[test]
+    fn host_port_reads_the_authority() {
+        assert_eq!(
+            host_port("http://127.0.0.1:18080/mcp").as_deref(),
+            Some("127.0.0.1:18080")
+        );
+        assert_eq!(
+            host_port("http://localhost:9/").as_deref(),
+            Some("localhost:9")
+        );
+        assert_eq!(host_port("http://example.com/mcp"), None);
+    }
+
+    /// Step 0: a daemon on the default port that reports another store id
+    /// is refused loudly instead of used.
+    #[tokio::test]
+    async fn a_daemon_of_another_store_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = tempfile::tempdir().unwrap();
+        let ours = toron_core::store_id::load_or_create_store_id(root.path()).unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let peer = tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut req = [0u8; 512];
+            let _ = c.read(&mut req).await;
+            c.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"store_id\":\"ffffffffffffffffffffffffffffffff\",\"data_root\":\"/elsewhere\"}")
+                .await
+                .unwrap();
+        });
+        let err = check_daemon_store(&format!("http://{addr}/mcp"), root.path())
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("another store") && msg.contains(&ours),
+            "{msg}"
+        );
+        peer.await.unwrap();
+        // A quiet port is not this check's business.
+        assert!(
+            check_daemon_store("http://127.0.0.1:1/mcp", root.path())
+                .await
+                .is_ok()
+        );
     }
 
     #[test]

@@ -1268,6 +1268,7 @@ async fn router_with_mailbox(
     let hosts = spawn_mail_trigger_host(mailbox.clone(), trigger_rx);
     let index_pool = mailbox.index_pool().cloned().expect("mailbox index pool");
     let v1 = v1_http_router(mailbox.clone());
+    let store_root = toron_core::config::mailbox_root(mailbox.data_dir());
     let server = ToronServer::new().with_mailbox(mailbox);
     let service: StreamableHttpService<ToronServer, LocalSessionManager> =
         StreamableHttpService::new(
@@ -1279,7 +1280,13 @@ async fn router_with_mailbox(
                 .with_stateless_protocol_metadata_required(false)
                 .with_allowed_hosts(resolve_allowed_hosts(extra_hosts)),
         );
-    let blob_root = std::env::temp_dir().join("toron-mcp-demo").join("blobs");
+    // Step 0 of the architecture proposal: the store says who it is, and
+    // its blobs live with it, not in a shared temp dir.
+    let health = HealthInfo {
+        store_id: toron_core::store_id::load_or_create_store_id(&store_root)?,
+        data_root: store_root.display().to_string(),
+    };
+    let blob_root = store_root.join("blobs");
     let blossom =
         crate::blob_serve::blossom_router(toron_core::archive::blob::BlobStore::new(blob_root));
     // ADR-0039 D7: `events/stream` is a JSON-RPC POST to /mcp answered with
@@ -1321,12 +1328,37 @@ async fn router_with_mailbox(
             axum::routing::get(crate::events::signal_http::signal_get),
         )
         .with_state(signal_state);
+    let health_router = axum::Router::new()
+        .route("/health", axum::routing::get(health_handler))
+        .with_state(Arc::new(health));
     let router = axum::Router::new()
         .merge(mcp_router)
         .merge(v1)
         .merge(blossom)
-        .merge(signal_router);
+        .merge(signal_router)
+        .merge(health_router);
     Ok((router, hosts))
+}
+
+/// What `GET /health` reports: which store this serve owns. A client that
+/// meant another store compares the id and refuses (step 0, "stop silent
+/// failure").
+#[derive(Debug, Clone, serde::Serialize)]
+struct HealthInfo {
+    store_id: String,
+    data_root: String,
+}
+
+async fn health_handler(
+    axum::extract::State(info): axum::extract::State<Arc<HealthInfo>>,
+) -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({
+        "ok": true,
+        "service": "toron",
+        "version": env!("CARGO_PKG_VERSION"),
+        "store_id": info.store_id,
+        "data_root": info.data_root,
+    }))
 }
 
 /// Serve the toron MCP server over Streamable HTTP on `bind_addr`
@@ -1335,15 +1367,34 @@ async fn router_with_mailbox(
 pub async fn serve_http(bind_addr: &str, extra_hosts: &[String]) -> anyhow::Result<()> {
     let (mailbox, trigger_rx) = demo_mailbox_with_trigger().await?;
     let checkpoint_pool = mailbox.index_pool().cloned();
-    let _lock = crate::serve_lock::acquire(&toron_core::config::mailbox_root(mailbox.data_dir()))?;
+    let store_root = toron_core::config::mailbox_root(mailbox.data_dir());
+    let _lock = crate::serve_lock::acquire(&store_root)?;
+    let own_store_id = toron_core::store_id::load_or_create_store_id(&store_root)
+        .with_context(|| format!("store id for {}", store_root.display()))?;
     let listener = match tokio::net::TcpListener::bind(bind_addr).await {
         Ok(listener) => listener,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            match classify_port_peer(bind_addr).await {
-                PortPeer::HttpPeer => {
+            match classify_port_peer(bind_addr, &own_store_id).await {
+                PortPeer::SameStore => {
                     tracing::info!(
                         %bind_addr,
-                        "toron MCP HTTP already served by another instance; exiting cleanly"
+                        "toron MCP HTTP already served for this store; exiting cleanly"
+                    );
+                    return Ok(());
+                }
+                PortPeer::OtherStore {
+                    reported,
+                    data_root,
+                } => {
+                    anyhow::bail!(
+                        "{bind_addr} is already served by toron for ANOTHER store (id {reported}, data root {data_root}); this serve owns {} (id {own_store_id}). Stop the other serve or give this one another port; serving both would split the crew between two stores.",
+                        store_root.display()
+                    );
+                }
+                PortPeer::HttpPeer => {
+                    tracing::warn!(
+                        %bind_addr,
+                        "an HTTP server without a toron store id holds the port (an older toron serve?); exiting without serving"
                     );
                     return Ok(());
                 }
@@ -1378,34 +1429,110 @@ pub async fn serve_http(bind_addr: &str, extra_hosts: &[String]) -> anyhow::Resu
 /// What holds a port our bind could not take.
 #[derive(Debug, PartialEq, Eq)]
 enum PortPeer {
-    /// An HTTP/1.x endpoint answered — treat as a healthy toron serve peer.
+    /// A toron serve of this very store already answers: nothing to do.
+    SameStore,
+    /// A toron serve of ANOTHER store holds the port. Serving would split
+    /// the crew between two stores, so this is a loud failure.
+    OtherStore { reported: String, data_root: String },
+    /// Something answered HTTP but did not report a store id (an older
+    /// serve, or another HTTP service). Kept as before: a clean exit, but
+    /// with a warning naming the problem.
     HttpPeer,
     /// Nothing answered HTTP (dead port, or a non-HTTP squatter).
     NonHttp,
 }
 
-/// Probe the current holder of `bind_addr`: connect, send a minimal HTTP
-/// request, and check for an HTTP/1.x response line. Any HTTP response
-/// counts (axum answers 404/405 on probes just like a healthy peer).
-async fn classify_port_peer(bind_addr: &str) -> PortPeer {
+/// What `GET /health` on a toron serve said, if anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HealthProbe {
+    /// A toron serve answered with its store id and data root.
+    Toron { store_id: String, data_root: String },
+    /// An HTTP server answered without a store id.
+    OtherHttp,
+    /// No HTTP answer.
+    NoAnswer,
+}
+
+/// Ask whatever listens on `addr` (`host:port`) for `/health`, bounded by
+/// a short timeout. Plain HTTP/1.1 so it needs no client stack and works
+/// before any MCP handshake.
+pub async fn probe_health(addr: &str) -> HealthProbe {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let connect = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        tokio::net::TcpStream::connect(bind_addr),
-    )
-    .await;
-    let Ok(Ok(mut conn)) = connect else {
-        return PortPeer::NonHttp;
+    let timeout = std::time::Duration::from_secs(2);
+    let Ok(Ok(mut conn)) =
+        tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr)).await
+    else {
+        return HealthProbe::NoAnswer;
     };
-    let req = format!("GET /mcp HTTP/1.1\r\nHost: {bind_addr}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     if conn.write_all(req.as_bytes()).await.is_err() {
-        return PortPeer::NonHttp;
+        return HealthProbe::NoAnswer;
     }
-    let mut buf = [0u8; 16];
-    let read = tokio::time::timeout(std::time::Duration::from_secs(2), conn.read(&mut buf)).await;
-    match read {
-        Ok(Ok(n)) if buf[..n].starts_with(b"HTTP/") => PortPeer::HttpPeer,
-        _ => PortPeer::NonHttp,
+    let mut buf = Vec::with_capacity(1024);
+    let read = tokio::time::timeout(timeout, async {
+        let mut chunk = [0u8; 1024];
+        loop {
+            match conn.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.len() > 64 * 1024 {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    if !buf.starts_with(b"HTTP/") {
+        // A peer that answered nothing before the timeout is not HTTP.
+        let _ = read;
+        return HealthProbe::NoAnswer;
+    }
+    parse_health_response(&buf)
+}
+
+/// Pull `store_id` and `data_root` out of a raw `/health` response.
+fn parse_health_response(raw: &[u8]) -> HealthProbe {
+    let text = String::from_utf8_lossy(raw);
+    let Some((_, body)) = text.split_once("\r\n\r\n") else {
+        return HealthProbe::OtherHttp;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return HealthProbe::OtherHttp;
+    };
+    match (
+        json.get("store_id").and_then(|v| v.as_str()),
+        json.get("data_root").and_then(|v| v.as_str()),
+    ) {
+        (Some(id), Some(root)) if toron_core::store_id::is_valid_store_id(id) => {
+            HealthProbe::Toron {
+                store_id: id.to_string(),
+                data_root: root.to_string(),
+            }
+        }
+        _ => HealthProbe::OtherHttp,
+    }
+}
+
+/// Classify the current holder of `bind_addr` against our own store id.
+async fn classify_port_peer(bind_addr: &str, own_store_id: &str) -> PortPeer {
+    match probe_health(bind_addr).await {
+        HealthProbe::Toron {
+            store_id,
+            data_root,
+        } => {
+            if store_id == own_store_id {
+                PortPeer::SameStore
+            } else {
+                PortPeer::OtherStore {
+                    reported: store_id,
+                    data_root,
+                }
+            }
+        }
+        HealthProbe::OtherHttp => PortPeer::HttpPeer,
+        HealthProbe::NoAnswer => PortPeer::NonHttp,
     }
 }
 
@@ -1414,23 +1541,52 @@ mod tests {
     use super::*;
     use crate::resources::RESOURCES;
 
-    /// bd-serve-double-spawn-oqe6: bind-conflict classification — a healthy
-    /// HTTP peer reads as HttpPeer; junk (silent) holders and dead ports
-    /// read as NonHttp so serve still fails loudly on real squatters.
+    /// bd-serve-double-spawn-oqe6 + step 0: bind-conflict classification.
+    /// A toron peer of the same store reads SameStore, of another store
+    /// OtherStore (serve then fails loudly), an id-less HTTP peer HttpPeer;
+    /// junk (silent) holders and dead ports read NonHttp.
     #[tokio::test]
-    async fn port_peer_classifies_http_junk_and_dead() {
-        use tokio::io::AsyncWriteExt;
+    async fn port_peer_classifies_same_store_other_store_http_junk_and_dead() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = l.local_addr().unwrap().to_string();
-        let responder = tokio::spawn(async move {
-            let (mut c, _) = l.accept().await.unwrap();
-            c.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
-                .await
-                .unwrap();
-        });
-        assert_eq!(classify_port_peer(&addr).await, PortPeer::HttpPeer);
-        responder.await.unwrap();
+        async fn answer_once(body: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = l.local_addr().unwrap().to_string();
+            let h = tokio::spawn(async move {
+                let (mut c, _) = l.accept().await.unwrap();
+                let mut req = [0u8; 512];
+                let _ = c.read(&mut req).await;
+                c.write_all(body.as_bytes()).await.unwrap();
+            });
+            (addr, h)
+        }
+
+        let ours = "0123456789abcdef0123456789abcdef";
+        let theirs = "fedcba9876543210fedcba9876543210";
+        let (addr, h) = answer_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"store_id\":\"0123456789abcdef0123456789abcdef\",\"data_root\":\"/a\"}",
+        )
+        .await;
+        assert_eq!(classify_port_peer(&addr, ours).await, PortPeer::SameStore);
+        h.await.unwrap();
+
+        let (addr, h) = answer_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"store_id\":\"fedcba9876543210fedcba9876543210\",\"data_root\":\"/b\"}",
+        )
+        .await;
+        assert_eq!(
+            classify_port_peer(&addr, ours).await,
+            PortPeer::OtherStore {
+                reported: theirs.to_string(),
+                data_root: "/b".to_string()
+            }
+        );
+        h.await.unwrap();
+
+        let (addr, h) =
+            answer_once("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n").await;
+        assert_eq!(classify_port_peer(&addr, ours).await, PortPeer::HttpPeer);
+        h.await.unwrap();
 
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
@@ -1438,13 +1594,13 @@ mod tests {
             let (_c, _) = l.accept().await.unwrap();
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
-        assert_eq!(classify_port_peer(&addr).await, PortPeer::NonHttp);
+        assert_eq!(classify_port_peer(&addr, ours).await, PortPeer::NonHttp);
         junk.abort();
 
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
         drop(l);
-        assert_eq!(classify_port_peer(&addr).await, PortPeer::NonHttp);
+        assert_eq!(classify_port_peer(&addr, ours).await, PortPeer::NonHttp);
     }
 
     #[test]

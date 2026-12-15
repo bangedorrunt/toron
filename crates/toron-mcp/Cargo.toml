@@ -39,6 +39,7 @@ ureq = "3"
 tower = { version = "0.5", features = ["timeout", "limit", "util"] }
 
 [dev-dependencies]
+tempfile = "3"
 async-trait = "0.1"
 http-body-util = "0.1"
 uuid = { version = "1", features = ["v4"] }
