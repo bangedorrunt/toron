@@ -27,7 +27,12 @@ pub(crate) struct InstallCtx<'a> {
     pub addr: &'a str,
     pub key_path: &'a Path,
     pub pass: &'a Path,
+    // Read by the launchd and fallback units. The systemd unit builds its own
+    // log paths from `state` (linux.rs), so on Linux these are unread and
+    // `-D warnings` refuses the build.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub out_log: &'a Path,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub err_log: &'a Path,
     /// bd-launchd-rex-path-vf0n2: the rex CLI directory the unit must carry.
     /// launchd starts a job with no PATH, so the daemon cannot see rex.
