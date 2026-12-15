@@ -116,8 +116,9 @@ impl ToolServer {
         if registered.is_ok()
             && let Some(alias) = args.alias.as_deref().filter(|s| !s.is_empty())
         {
+            let project = self.mailbox.canonical_project(&args.project_key).await;
             self.mailbox
-                .fold_agent_name_alias(&args.project_key, alias, &name)
+                .fold_agent_name_alias(&project, alias, &name)
                 .await;
         }
         ToolOutput::result(registered)

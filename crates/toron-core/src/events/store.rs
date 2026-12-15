@@ -157,6 +157,12 @@ pub trait SubscriptionStore: Send + Sync {
 
     async fn set_dispatcher_cursor(&self, rowid: u64) -> anyhow::Result<()>;
 
+    /// Record that a stream delivered up to `seq`, so a reconnect that
+    /// carries no resume point picks up after it instead of replaying.
+    async fn mark_delivered(&self, _id: &str, _seq: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     async fn append(&self, id: &str, payload: &Value, now_us: i64) -> anyhow::Result<()>;
     async fn poll(&self, id: &str, after: u64, limit: u32) -> anyhow::Result<Page>;
     /// Current head position for one subscription (max delivery seq, 0 when
@@ -405,6 +411,15 @@ impl SubscriptionStore for SqliteSubscriptionStore {
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(rowid.map(|v| v.max(0) as u64))
+    }
+
+    async fn mark_delivered(&self, id: &str, seq: u64) -> anyhow::Result<()> {
+        sqlx::query("UPDATE event_subscriptions SET cursor = MAX(cursor, ?1) WHERE id = ?2")
+            .bind(i64::try_from(seq).unwrap_or(i64::MAX))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn set_dispatcher_cursor(&self, rowid: u64) -> anyhow::Result<()> {

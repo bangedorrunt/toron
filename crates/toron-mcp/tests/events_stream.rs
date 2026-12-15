@@ -111,6 +111,49 @@ async fn subscribe(store: &Arc<SqliteSubscriptionStore>, project: &str) -> Strin
     store.subscribe(&spec).await.unwrap().id
 }
 
+/// A stream records how far it delivered, so a reconnect with no resume
+/// point gets only what is new instead of every retained wake again.
+#[tokio::test]
+async fn a_reconnect_without_a_cursor_does_not_replay_delivered_events() {
+    let (app, token, store) = setup("reconnect").await;
+    let id = subscribe(&store, "flywheel").await;
+    store
+        .append(
+            &id,
+            &json!({"event_id": "bus-old", "name": "mail.addressed"}),
+            1001,
+        )
+        .await
+        .unwrap();
+    let body = json!({
+        "jsonrpc": "2.0", "id": 7, "method": "events/stream",
+        "params": {"subscriptionId": id}
+    });
+    let first = post_stream_until(app.clone(), &body, Some(&token), Some("bus-old")).await;
+    assert!(
+        first.contains("bus-old"),
+        "first open delivers the pending event: {first}"
+    );
+
+    store
+        .append(
+            &id,
+            &json!({"event_id": "bus-new", "name": "mail.addressed"}),
+            1002,
+        )
+        .await
+        .unwrap();
+    let again = post_stream_until(app, &body, Some(&token), Some("bus-new")).await;
+    assert!(
+        again.contains("bus-new"),
+        "the reconnect gets the new event: {again}"
+    );
+    assert!(
+        !again.contains("bus-old"),
+        "the reconnect does not replay: {again}"
+    );
+}
+
 #[tokio::test]
 async fn a_sep_post_streams_active_then_an_event_with_the_request_id() {
     let (app, token, store) = setup("event").await;

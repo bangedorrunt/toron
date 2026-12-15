@@ -167,6 +167,7 @@ impl StreamHost {
             self.pending
                 .push_back(self.notification("notifications/events/heartbeat", params));
         }
+        let from = self.cursor;
         match self.store.poll(&self.id, self.cursor, 32).await {
             Err(e) => self.gap(e),
             Ok(page) => {
@@ -220,6 +221,11 @@ impl StreamHost {
                     self.pending
                         .push_back(self.notification("notifications/events/active", params));
                     self.cursor = page.cursor;
+                }
+                if self.cursor > from
+                    && let Err(e) = self.store.mark_delivered(&self.id, self.cursor).await
+                {
+                    tracing::warn!("events stream could not record its cursor: {e}");
                 }
             }
         }

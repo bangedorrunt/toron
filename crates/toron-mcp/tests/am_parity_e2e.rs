@@ -272,6 +272,25 @@ async fn cluster_infra_and_identity() -> anyhow::Result<()> {
         "whois carries program (AM parity)"
     );
 
+    // A fold sent with a path-shaped project key lands on the canonical
+    // project, so the alias routes to the pin.
+    d.call(
+        "register_agent",
+        serde_json::json!({ "project_key": proj, "name": "AliceOak", "alias": "flywheel-am-oc" }),
+    )
+    .await;
+    let via_alias = d
+        .call(
+            "whois",
+            serde_json::json!({ "project_key": proj, "agent_name": "flywheel-am-oc" }),
+        )
+        .await;
+    assert_eq!(
+        via_alias["npub"].as_str(),
+        Some(npub_a.as_str()),
+        "the folded alias resolves to the pin: {via_alias}"
+    );
+
     let carol = d
         .call(
             "create_agent_identity",
