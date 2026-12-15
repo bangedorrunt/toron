@@ -39,12 +39,6 @@ envelope_ttl_days = 90
 # federation_pow = 20               # NIP-13 POW difficulty
 # federation_allowlist = ["wss://trusted-relay.example.com"]
 
-# Comms inbox log (ADR-0041). Default on when this key is absent.
-# TORON_COMMS_INBOX overrides it: 1|true|on forces on, 0|false|off forces off,
-# any other set value is off. inbox_log = false opts out.
-# [comms]
-# inbox_log = true
-
 # --- Keyring priority (open Q #2, resolved as recommended) ---
 # Key material is unlocked in this order at process start:
 #   1. macOS Keychain

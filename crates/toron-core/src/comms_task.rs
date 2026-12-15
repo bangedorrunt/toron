@@ -33,7 +33,6 @@ use crate::outbox::{self, SendState};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SendError {
-    Disabled,
     BadAddress {
         token: String,
     },
@@ -63,10 +62,6 @@ pub enum SendError {
 impl std::fmt::Display for SendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Disabled => write!(
-                f,
-                "comms inbox is off: TORON_COMMS_INBOX=0 or [comms] inbox_log = false (default is on; nothing sent)"
-            ),
             Self::BadAddress { token } => write!(
                 f,
                 "bad address {token:?}: use an npub (64 hex), pin, or pin@project (nothing sent)"

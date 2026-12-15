@@ -63,18 +63,6 @@ pub struct Config {
     /// `Host`, e.g. `toron.example-tailnet.ts.net`).
     #[serde(default)]
     pub mcp_allowed_hosts: Vec<String>,
-    /// `[comms]` table (ADR-0041).
-    pub comms: Option<CommsConfig>,
-}
-
-/// The `[comms]` table. Unknown keys are refused, like the top level.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommsConfig {
-    /// Turn the per-recipient inbox log and its verbs (`next`, `ack`, `done`,
-    /// `inbox ...`) on. Absent means on. `TORON_COMMS_INBOX` overrides it
-    /// when set. `inbox_log = false` opts out.
-    pub inbox_log: Option<bool>,
 }
 
 /// A per-project envelope TTL override (`{ project = "demo", days = 14 }`).
@@ -111,12 +99,6 @@ impl Config {
             return pt.days;
         }
         self.envelope_ttl_days.unwrap_or(DEFAULT_ENVELOPE_TTL_DAYS)
-    }
-
-    /// The `[comms] inbox_log` value (`None` = key absent), for
-    /// `toron_core::inbox::try_enabled_with`.
-    pub fn comms_inbox_log(&self) -> Option<bool> {
-        self.comms.as_ref().and_then(|c| c.inbox_log)
     }
 
     /// Effective pane plane (defaults to `auto`: rex first, hc fallback).
@@ -196,13 +178,6 @@ impl Config {
         }
         if !other.mcp_allowed_hosts.is_empty() {
             self.mcp_allowed_hosts = other.mcp_allowed_hosts;
-        }
-        if let Some(c) = other.comms
-            && c.inbox_log.is_some()
-        {
-            self.comms
-                .get_or_insert_with(CommsConfig::default)
-                .inbox_log = c.inbox_log;
         }
     }
 
@@ -292,7 +267,6 @@ pub fn validate_startup_env() -> Result<(), toron_core::config::ConfigError> {
     }
     parse_env_path("TORON_GIT_BINARY")?;
     parse_env_url("TORON_MCP_URL")?;
-    parse_env_bool("TORON_COMMS_INBOX")?;
     parse_env_bool("TORON_GUARD_STRICT")?;
     Ok(())
 }
@@ -387,61 +361,5 @@ mod tests {
         assert_eq!(cfg.mcp_allowed_hosts, vec!["toron.example-tailnet.ts.net"]);
         let cfg = Config::default();
         assert!(cfg.mcp_allowed_hosts.is_empty());
-    }
-
-    /// bd-10zs: `Config::load` merges the SYSTEM, USER and PROJECT layers
-    /// before the file it is given, so it reads the operator's real
-    /// ~/.config/toron/config.toml. This test asserted about the MERGED
-    /// result while intending to assert about the FILE it just wrote, so on
-    /// any machine whose own config sets `[comms] inbox_log` the CONTROL case
-    /// saw the ambient value and failed - a test that fails on the wrong day
-    /// and gets misread as a regression.
-    ///
-    /// The fix is to read the file's own parse. `Config::load` still gets its
-    /// own coverage elsewhere (the merge ladder is tested through
-    /// `comms_merges_key_by_key_so_a_silent_layer_does_not_erase_it`).
-    #[test]
-    fn comms_inbox_log_parses_and_defaults_to_absent() {
-        let dir = scratch("comms");
-        let on = write_config(&dir, "on.toml", "[comms]\ninbox_log = true\n");
-        assert_eq!(file_comms_inbox_log(&on), Some(true));
-        let off = write_config(&dir, "off.toml", "[comms]\ninbox_log = false\n");
-        assert_eq!(file_comms_inbox_log(&off), Some(false));
-        let none = write_config(&dir, "none.toml", "backend = \"hc\"\n");
-        assert_eq!(file_comms_inbox_log(&none), None);
-    }
-
-    /// The `[comms] inbox_log` value of ONE file, with no other layer in
-    /// play (bd-10zs).
-    fn file_comms_inbox_log(path: &Path) -> Option<bool> {
-        let raw = std::fs::read_to_string(path).expect("read the config file");
-        let cfg: Config = toml::from_str(&raw).expect("the config file parses");
-        cfg.comms_inbox_log()
-    }
-
-    #[test]
-    fn an_unknown_comms_key_is_refused_like_any_other() {
-        let err = toml::from_str::<Config>("[comms]\ninbox_logg = true\n").unwrap_err();
-        assert!(err.to_string().contains("inbox_logg"), "{err}");
-    }
-
-    #[test]
-    fn comms_merges_key_by_key_so_a_silent_layer_does_not_erase_it() {
-        let mut cfg = Config::default();
-        cfg.merge(toml::from_str("[comms]\ninbox_log = true\n").unwrap());
-        cfg.merge(toml::from_str("backend = \"hc\"\n").unwrap());
-        cfg.merge(toml::from_str("[comms]\n").unwrap());
-        assert_eq!(cfg.comms_inbox_log(), Some(true));
-        cfg.merge(toml::from_str("[comms]\ninbox_log = false\n").unwrap());
-        assert_eq!(cfg.comms_inbox_log(), Some(false));
-    }
-
-    #[test]
-    fn the_sample_config_documents_the_comms_table() {
-        let sample = include_str!("../../../examples/toron.sample.toml");
-        let uncommented =
-            sample.replace("# [comms]\n# inbox_log = true", "[comms]\ninbox_log = true");
-        let cfg: Config = toml::from_str(&uncommented).expect("sample parses once enabled");
-        assert_eq!(cfg.comms_inbox_log(), Some(true));
     }
 }

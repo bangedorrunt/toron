@@ -77,45 +77,6 @@ fn seq_key(producer: &str) -> String {
     format!("{producer}\u{1e}SEQ")
 }
 
-/// The comms flag (ADR-0041), decided from the `TORON_COMMS_INBOX` value and
-/// the `[comms] inbox_log` config key (bd-652a). Pure, so the whole table is
-/// testable.
-///
-/// * The env var wins whenever it is set to anything but the empty string:
-///   `1|true|on` is on, `0|false|off` is off, and any other value is off
-///   (fail closed; a typo never turns the log on).
-/// * Unset or empty, the config key decides.
-/// * Neither: on. `inbox_log = false` or `TORON_COMMS_INBOX=0` opts out.
-pub fn resolve_enabled(env: Option<&str>, config: Option<bool>) -> bool {
-    match env {
-        Some("1" | "true" | "on") => true,
-        Some("") | None => config.unwrap_or(true),
-        Some(_) => false,
-    }
-}
-
-/// Parse-or-refuse form: `1|true|on` is on, `0|false|off` is off, unset/empty
-/// defers to the config key (absent = on); any other set value is a
-/// [`ConfigError`](crate::config::ConfigError) naming the accepted forms.
-/// command handlers call this; the pure [`resolve_enabled`] table stays for
-/// read-only classification.
-pub fn try_enabled_with(config: Option<bool>) -> Result<bool, crate::config::ConfigError> {
-    let raw = std::env::var_os("TORON_COMMS_INBOX").filter(|v| !v.is_empty());
-    let Some(os) = raw else {
-        return Ok(config.unwrap_or(true));
-    };
-    let value = os.to_string_lossy();
-    match value.to_ascii_lowercase().as_str() {
-        "1" | "true" | "on" => Ok(true),
-        "0" | "false" | "off" => Ok(false),
-        _ => Err(crate::config::ConfigError {
-            name: "TORON_COMMS_INBOX",
-            value: value.into_owned(),
-            accepted: "1|true|on|0|false|off",
-        }),
-    }
-}
-
 /// Failures of the inbox verbs.
 #[derive(Debug, thiserror::Error)]
 pub enum InboxError {
@@ -137,11 +98,6 @@ pub enum InboxError {
         "payload conflict on {msg_key}: the log already holds different content under this producer triple"
     )]
     PayloadConflict { msg_key: String },
-    /// The flag is off.
-    #[error(
-        "comms inbox is off: TORON_COMMS_INBOX=0 or `[comms] inbox_log = false` (default is on)"
-    )]
-    Disabled,
     /// Store failure.
     #[error("store: {0}")]
     Store(#[from] sqlx::Error),

@@ -1,11 +1,11 @@
 // governed-by: ADR-0041
 //! The toron half of `bd-toron-known-contracts-control-b7wx`, end to end on
 //! the store: the Control class is in `KNOWN`, an urgent steer read back from
-//! the log is what drives the smaller ring budget, and a captain notice can
+//! the log reads as urgent, and a captain notice can
 //! ride a Control contract (`escalate@1`) from the system producer.
 //!
 //! The pieces were landed separately (KNOWN rows, `urgent_pending`,
-//! `Urgency::max_rings`); each had its own unit test, and nothing pinned the
+//! `Urgency`); each had its own unit test, and nothing pinned the
 //! path through a real append and a real `next`. This file does.
 //!
 //! What urgency is NOT: a `notify@1` or `escalate@1` notice, whatever its
@@ -17,7 +17,7 @@ use toron_core::delivery::Reject;
 use toron_core::envelope::{Class, ContextId, ContractId, Envelope, MsgId, Recipient, TaskId};
 use toron_core::inbox::{InboxStore, urgent_pending};
 use toron_core::index::schema;
-use toron_core::wake::{MAX_RINGS, MAX_RINGS_URGENT, Urgency};
+use toron_core::wake::Urgency;
 
 const OP: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 /// Stands in for flywheel's `system_producer(project)`: a stable 64-hex id
@@ -115,7 +115,7 @@ fn known_carries_the_control_class_and_it_is_not_interchangeable() {
 }
 
 #[tokio::test]
-async fn an_urgent_steer_in_the_log_drives_the_smaller_ring_budget() {
+async fn an_urgent_steer_in_the_log_reads_as_urgent() {
     let s = store("urgent").await;
     s.append_envelope(&env(
         OP,
@@ -147,7 +147,6 @@ async fn an_urgent_steer_in_the_log_drives_the_smaller_ring_budget() {
     .unwrap();
     let batch = s.next(CREW, None, true).await.unwrap();
     assert_eq!(urgency(&batch.items), Urgency::Normal);
-    assert_eq!(urgency(&batch.items).max_rings(), MAX_RINGS);
 
     s.append_envelope(&env(
         SYS,
@@ -164,8 +163,6 @@ async fn an_urgent_steer_in_the_log_drives_the_smaller_ring_budget() {
     let batch = s.next(CREW, None, true).await.unwrap();
     assert_eq!(batch.items.len(), 2, "peek leaves both unread");
     assert_eq!(urgency(&batch.items), Urgency::Urgent);
-    assert_eq!(urgency(&batch.items).max_rings(), MAX_RINGS_URGENT);
-    const { assert!(MAX_RINGS_URGENT < MAX_RINGS) };
 
     let err = s
         .append_envelope(&env(

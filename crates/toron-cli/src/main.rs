@@ -163,7 +163,7 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         | Command::Ack(_)
         | Command::Done(_)
         | Command::Inbox(_)
-        | Command::Board(_) => comms::run_comms(command, format, &cfg)?,
+        | Command::Board(_) => comms::run_comms(command, format)?,
         Command::RunState(cmd) => {
             run_run_state(cmd, &cfg, format)?;
             ExitCode::SUCCESS

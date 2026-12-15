@@ -129,7 +129,6 @@ fn startup_knobs_refuse_garbage_and_accept_valid_values() {
             "an http:// or https:// URL",
             "http://127.0.0.1:9",
         ),
-        ("TORON_COMMS_INBOX", "perhaps", "1|true|on|0|false|off", "0"),
         (
             "TORON_GUARD_STRICT",
             "perhaps",

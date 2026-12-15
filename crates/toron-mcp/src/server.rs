@@ -1169,7 +1169,7 @@ async fn v1_next_handler(
     axum::extract::State(mailbox): axum::extract::State<toron_core::mailbox::Mailbox>,
     axum::Json(req): axum::Json<V1NextRequest>,
 ) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
-    let store = match mailbox.inbox_store_with(None) {
+    let store = match mailbox.inbox_store() {
         Ok(s) => s,
         Err(e) => {
             return (
@@ -1309,7 +1309,7 @@ async fn comms_verb(
 ) -> anyhow::Result<Result<serde_json::Value, (serde_json::Value, String)>> {
     use toron_core::envelope::{Envelope, MsgId};
     use toron_core::inbox::InboxError;
-    let store = mailbox.inbox_store_with(None)?;
+    let store = mailbox.inbox_store()?;
     let refusal = |e: InboxError| -> anyhow::Result<(serde_json::Value, String)> {
         Ok(match e {
             InboxError::Reject(r) => (serde_json::to_value(&r)?, r.to_string()),
@@ -1798,7 +1798,7 @@ async fn admin_verb(
         }
         AdminVerb::Head { project, who } => {
             let npub = mailbox.comms_npub(&project, &who).await?;
-            let head = mailbox.inbox_store_with(None)?.head(&npub).await?;
+            let head = mailbox.inbox_store()?.head(&npub).await?;
             json!({ "npub": npub, "head": head })
         }
         AdminVerb::ReleaseByHolder {
@@ -1959,7 +1959,7 @@ async fn v1_task_send_handler(
     axum::Json(req): axum::Json<toron_core::comms_task::TaskSend>,
 ) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
     use toron_core::comms_task::{SendFailure, send_task};
-    let store = match mailbox.inbox_store_with(None) {
+    let store = match mailbox.inbox_store() {
         Ok(s) => s,
         Err(e) => {
             return (

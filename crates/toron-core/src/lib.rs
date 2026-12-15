@@ -16,7 +16,6 @@ pub mod events;
 pub mod fallback;
 pub mod harness;
 pub mod inbox;
-pub mod inbox_program;
 pub mod index;
 pub mod job_kinds;
 pub mod journal;

@@ -226,15 +226,6 @@ fn decode_intended(
     Ok(out)
 }
 
-/// The explicit inbox-log opt-out is not a store failure: a send stays
-/// bus-only when `TORON_COMMS_INBOX=0` (ADR-0041).
-fn inbox_log_off(err: &anyhow::Error) -> bool {
-    matches!(
-        err.downcast_ref::<crate::inbox::InboxError>(),
-        Some(crate::inbox::InboxError::Disabled)
-    )
-}
-
 /// A projected inbox message (rumor-time order, G7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxMessage {
@@ -649,7 +640,6 @@ impl Mailbox {
             None => (None, None),
             Some(_) => match self.inbox_store() {
                 Ok(store) => (Some(store), None),
-                Err(e) if inbox_log_off(&e) => (None, None),
                 Err(e) => (None, Some(format!("{e:#}"))),
             },
         };

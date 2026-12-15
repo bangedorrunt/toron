@@ -33,7 +33,6 @@ fn toron(dir: &Path, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", dir.join("xdg-state"))
         .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
         .env("TORON_DATA_DIR", dir.join("data"))
-        .env("TORON_COMMS_INBOX", "1")
         .current_dir(dir)
         .args(args)
         .arg("--json");

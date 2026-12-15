@@ -33,9 +33,8 @@ fn scratch(tag: &str) -> PathBuf {
     d
 }
 
-/// `toron` with a cleared environment. `flag` = the value of
-/// `TORON_COMMS_INBOX` (None = unset).
-fn toron_with(dir: &Path, op_key: Option<&Path>, flag: Option<&str>, args: &[&str]) -> Output {
+/// `toron` with a cleared environment.
+fn toron_with(dir: &Path, op_key: Option<&Path>, args: &[&str]) -> Output {
     let mut cmd = toron_core::testkit::toron_command_clean(env!("CARGO_BIN_EXE_toron"));
     cmd.env("HOME", dir)
         .env("XDG_DATA_HOME", dir.join("xdg-data"))
@@ -45,9 +44,6 @@ fn toron_with(dir: &Path, op_key: Option<&Path>, flag: Option<&str>, args: &[&st
         .current_dir(dir)
         .args(args)
         .arg("--json");
-    if let Some(f) = flag {
-        cmd.env("TORON_COMMS_INBOX", f);
-    }
     if let Some(k) = op_key {
         cmd.env("TORON_OPERATOR_KEY", k);
     }
@@ -76,7 +72,6 @@ fn rig(tag: &str) -> (PathBuf, PathBuf, String) {
     let key = dir.join("operator.ncryptsec");
     let o = toron_with(
         &dir,
-        None,
         None,
         &[
             "key",
@@ -162,12 +157,11 @@ fn shaped_at(
     }
 }
 
-fn append(dir: &Path, key: &Path, flag: Option<&str>, name: &str, env: &Envelope) -> Output {
+fn append(dir: &Path, key: &Path, name: &str, env: &Envelope) -> Output {
     let f = write_env(dir, name, env);
     toron_with(
         dir,
         Some(key),
-        flag,
         &["inbox", "append", "--file", f.to_str().unwrap()],
     )
 }
@@ -183,7 +177,7 @@ fn governed(tag: &str) -> (PathBuf, PathBuf) {
         // (producer, epoch, seq) key also needs a distinct epoch per scope.
         ("r2.json", role_fact_at(CAP, 1, 0, PEER, Role::Peer)),
     ] {
-        let o = append(&dir, &key, Some("1"), name, &env);
+        let o = append(&dir, &key, name, &env);
         assert!(
             o.status.success(),
             "seed {name}: {} | {}",
@@ -220,7 +214,7 @@ fn a_crew_task_is_refused_with_the_expected_set_and_exit_3() {
         Some("t-1"),
         serde_json::json!({"title": "t", "brief": "b"}),
     );
-    let v = refused(&append(&dir, &key, Some("1"), "t.json", &t));
+    let v = refused(&append(&dir, &key, "t.json", &t));
     assert_eq!(v["refused"]["role"], "crew");
     assert_eq!(v["refused"]["class"], "task");
     assert_eq!(v["refused"]["contract"], "task@1");
@@ -254,7 +248,7 @@ fn a_crew_verdict_and_a_peer_task_are_refused() {
         Some("t-1"),
         serde_json::json!({"pass": true}),
     );
-    let v = refused(&append(&dir, &key, Some("1"), "v.json", &verdict));
+    let v = refused(&append(&dir, &key, "v.json", &verdict));
     assert_eq!(v["refused"]["role"], "crew");
     assert_eq!(v["refused"]["contract"], "verdict@1");
     assert_eq!(v["refused"]["class"], "control");
@@ -268,7 +262,7 @@ fn a_crew_verdict_and_a_peer_task_are_refused() {
         Some("t-2"),
         serde_json::json!({"title": "t", "brief": "b"}),
     );
-    let v = refused(&append(&dir, &key, Some("1"), "p.json", &t));
+    let v = refused(&append(&dir, &key, "p.json", &t));
     assert_eq!(v["refused"]["role"], "peer");
     assert_eq!(
         v["refused"]["expected"],
@@ -280,7 +274,7 @@ fn a_crew_verdict_and_a_peer_task_are_refused() {
 fn a_role_fact_from_a_non_operator_without_rank_is_refused_with_who_could_grant() {
     let (dir, key) = governed("rolerefused");
     let f = role_fact(CREW, 0, CREW, Role::Captain);
-    let v = refused(&append(&dir, &key, Some("1"), "self.json", &f));
+    let v = refused(&append(&dir, &key, "self.json", &f));
     assert_eq!(v["refused"]["role"], "crew");
     assert_eq!(v["refused"]["contract"], "role@1");
 }
@@ -297,7 +291,7 @@ fn an_unroled_sender_in_a_governed_context_is_refused_with_no_role() {
         None,
         serde_json::json!({"text": "hi"}),
     );
-    let v = refused(&append(&dir, &key, Some("1"), "n.json", &n));
+    let v = refused(&append(&dir, &key, "n.json", &n));
     assert!(v["refused"]["role"].is_null(), "{v}");
     assert_eq!(v["refused"]["expected"], serde_json::json!([]));
 }
@@ -314,71 +308,9 @@ fn what_the_role_allows_still_goes_through() {
         None,
         serde_json::json!({"text": "done soon"}),
     );
-    let o = append(&dir, &key, Some("1"), "ok.json", &n);
+    let o = append(&dir, &key, "ok.json", &n);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     assert_eq!(json(&o)["replay"], false);
-}
-
-/// Opt-out values still refuse before any evaluation. Unset and empty are
-/// on (the default), so they are not in this list.
-#[test]
-fn with_the_flag_off_the_same_sequence_is_unchanged() {
-    let (dir, key, op) = rig("flagoff");
-    let boot = role_fact(&op, 0, CAP, Role::Captain);
-    let t = shaped(
-        CREW,
-        0,
-        CREW2,
-        Class::Task,
-        "task",
-        Some("t-1"),
-        serde_json::json!({"title": "t", "brief": "b"}),
-    );
-    for flag in [Some("0"), Some("off"), Some("false")] {
-        for (name, env) in [("a.json", &boot), ("b.json", &t)] {
-            let o = append(&dir, &key, flag, name, env);
-            assert_eq!(o.status.code(), Some(2), "flag {flag:?}");
-            assert!(
-                String::from_utf8_lossy(&o.stderr).contains("comms inbox is off"),
-                "{}",
-                String::from_utf8_lossy(&o.stderr)
-            );
-            assert!(
-                o.stdout.is_empty(),
-                "nothing is rendered while the flag is off"
-            );
-        }
-    }
-    // Parse-or-refuse: a garbage value is a typed config error, not "off".
-    for (name, env) in [("a.json", &boot), ("b.json", &t)] {
-        let o = append(&dir, &key, Some("nope"), name, env);
-        assert!(
-            !o.status.success(),
-            "garbage flag must fail, got {:?}",
-            o.status.code()
-        );
-        assert!(
-            String::from_utf8_lossy(&o.stderr).contains("TORON_COMMS_INBOX"),
-            "{}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        assert!(o.stdout.is_empty(), "nothing is rendered on a config error");
-    }
-}
-
-/// CONTROL: nothing set, and an empty env value, open the gate. A role fact lands.
-#[test]
-fn with_nothing_set_the_gate_is_open() {
-    for (tag, flag) in [("unset", None), ("empty", Some(""))] {
-        let (dir, key, op) = rig(tag);
-        let boot = role_fact(&op, 0, CAP, Role::Captain);
-        let o = append(&dir, &key, flag, "a.json", &boot);
-        assert!(
-            o.status.success(),
-            "flag {flag:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-    }
 }
 
 /// Exit 3 with the typed refusal `tag`, never a panic.
@@ -420,7 +352,7 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
         ("r1.json", role_fact(CAP, 0, CREW, Role::Crew)),
     ];
     for (name, env) in seed {
-        let o = append(&dir, &key, Some("1"), name, &env);
+        let o = append(&dir, &key, name, &env);
         assert!(
             o.status.success(),
             "seed {name}: {}",
@@ -429,13 +361,7 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
     }
 
     let v = refused_as(
-        &append(
-            &dir,
-            &key,
-            Some("1"),
-            "s0.json",
-            &steer_at_epoch(CAP, 2, 0, 1),
-        ),
+        &append(&dir, &key, "s0.json", &steer_at_epoch(CAP, 2, 0, 1)),
         "no_lead",
     );
     assert_eq!(v["refused"]["context"], CTX);
@@ -444,13 +370,7 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
         "{v}"
     );
 
-    let o = append(
-        &dir,
-        &key,
-        Some("1"),
-        "s0op.json",
-        &steer_at_epoch(&op, 1, 0, 0),
-    );
+    let o = append(&dir, &key, "s0op.json", &steer_at_epoch(&op, 1, 0, 0));
     assert!(
         o.status.success(),
         "operator steer with no lead: {}",
@@ -468,7 +388,7 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
         None,
         serde_json::json!({"holder": CAP, "sup_epoch": 1}),
     );
-    let o = append(&dir, &key, Some("1"), "lead.json", &lead);
+    let o = append(&dir, &key, "lead.json", &lead);
     assert!(
         o.status.success(),
         "lead: exit {:?} stdout {} stderr {}",
@@ -478,13 +398,7 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
     );
 
     let v = refused_as(
-        &append(
-            &dir,
-            &key,
-            Some("1"),
-            "s1.json",
-            &steer_at_epoch(&op, 3, 0, 1),
-        ),
+        &append(&dir, &key, "s1.json", &steer_at_epoch(&op, 3, 0, 1)),
         "not_lead_holder",
     );
     assert_eq!(v["refused"]["actor"], op.as_str());
@@ -492,24 +406,12 @@ fn a_steer_is_fenced_to_the_lead_holder_with_exit_3() {
     assert_eq!(v["refused"]["sup_epoch"], 1);
 
     let v = refused_as(
-        &append(
-            &dir,
-            &key,
-            Some("1"),
-            "s2.json",
-            &steer_at_epoch(CAP, 2, 0, 0),
-        ),
+        &append(&dir, &key, "s2.json", &steer_at_epoch(CAP, 2, 0, 0)),
         "stale_sup_epoch",
     );
     assert_eq!(v["refused"]["current"], 1);
 
-    let o = append(
-        &dir,
-        &key,
-        Some("1"),
-        "s3.json",
-        &steer_at_epoch(CAP, 2, 0, 1),
-    );
+    let o = append(&dir, &key, "s3.json", &steer_at_epoch(CAP, 2, 0, 1));
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     assert_eq!(json(&o)["replay"], false);
 }

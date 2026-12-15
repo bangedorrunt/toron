@@ -130,7 +130,7 @@ impl Wake {
         project: &str,
         pin: &str,
     ) -> anyhow::Result<(SeatKey, u64, Option<u64>)> {
-        let store = self.mailbox.inbox_store_with(None)?;
+        let store = self.mailbox.inbox_store()?;
         let reader = self.mailbox.comms_npub(project, pin).await?;
         let cursor = store.cursor(&reader, &reader).await?;
         let (pending, oldest_us) = store.pending(&reader, cursor).await?;

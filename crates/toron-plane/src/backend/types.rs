@@ -176,30 +176,6 @@ pub struct PaneWaitResult {
     pub read: String,
 }
 
-/// Classification of a confirmed `agent.prompt` outcome.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SendVerdict {
-    Landed(Option<AgentStatus>),
-    Stalled,
-    TimedOut,
-    Coded(String),
-}
-
-/// Map a herdr error code + observed status to a verdict. Classifies on the
-/// protocol code, never message strings. `agent_blocked` (protocol v22:
-/// herdr refused to send — agent at an approval/question dialog) stays
-/// [`SendVerdict::Coded`]: no text was delivered, so callers must NOT
-/// respawn-on-stalled or blind-retry; the blocked-agent escalation paths
-/// (flywheel loop tiers) own recovery from state polls.
-pub fn classify_send_result(code: Option<&str>, status: Option<AgentStatus>) -> SendVerdict {
-    match code {
-        Some("agent_prompt_stalled") => SendVerdict::Stalled,
-        Some("timeout") => SendVerdict::TimedOut,
-        Some(other) => SendVerdict::Coded(other.to_string()),
-        None => SendVerdict::Landed(status),
-    }
-}
-
 /// Subscription event kinds accepted by `events.subscribe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionEventKind {

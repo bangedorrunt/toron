@@ -1,8 +1,8 @@
 // governed-by: ADR-0041
 //! `toron next | ack | done | inbox append | send | task` (ADR-0041): CLI-only comms
-//! verbs over the shared durable root, behind `TORON_COMMS_INBOX` or `[comms] inbox_log`.
+//! verbs over the shared durable root. Comms is always on.
 //!
-//! Exit codes: 0 ok, 1 no urgent (urgent-peek only), 2 flag off / usage,
+//! Exit codes: 0 ok, 1 no urgent (urgent-peek only), 2 usage,
 //! 3 refused by the delivery FSM or the envelope rules (the refusal JSON is
 //! printed on stdout), 4 ingest degraded (mail ingest failed; the served
 //! rows are stale and must never read as empty).
@@ -11,7 +11,6 @@ use std::io::Read as _;
 use std::process::ExitCode;
 
 use serde_json::json;
-use toron_core::inbox::InboxError;
 
 use crate::cli::{BoardCommand, Command, InboxCommand};
 use crate::output::{OutputFormat, render_json};
@@ -109,17 +108,9 @@ fn refused_or_failed(
 }
 
 #[tokio::main]
-pub async fn run_comms(
-    command: &Command,
-    format: OutputFormat,
-    cfg: &crate::config::Config,
-) -> anyhow::Result<ExitCode> {
+pub async fn run_comms(command: &Command, format: OutputFormat) -> anyhow::Result<ExitCode> {
     if let Command::Board(board_cmd) = command {
         return run_board(board_cmd, format).await;
-    }
-    if !toron_core::inbox::try_enabled_with(cfg.comms_inbox_log())? {
-        eprintln!("toron: error: {}", InboxError::Disabled);
-        return Ok(ExitCode::from(2));
     }
     let (path, body) = match command {
         Command::Next(a) => {

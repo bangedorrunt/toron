@@ -9,21 +9,11 @@
 
 use super::Mailbox;
 use crate::envelope::is_npub_hex;
-use crate::inbox::{InboxError, InboxStore, try_enabled_with};
+use crate::inbox::InboxStore;
 
 impl Mailbox {
-    /// The comms inbox store over the index pool. On when the env is unset.
-    /// Refuses on `TORON_COMMS_INBOX=0` (environment alone; no config key).
+    /// The comms inbox store over the index pool. Comms is always on.
     pub fn inbox_store(&self) -> anyhow::Result<InboxStore> {
-        self.inbox_store_with(None)
-    }
-
-    /// As [`Self::inbox_store`], with the loaded `[comms] inbox_log` value
-    /// (`None` = key absent). The environment variable still wins when set.
-    pub fn inbox_store_with(&self, inbox_log: Option<bool>) -> anyhow::Result<InboxStore> {
-        if !try_enabled_with(inbox_log)? {
-            return Err(InboxError::Disabled.into());
-        }
         let pool = self
             .index_pool()
             .cloned()
