@@ -191,6 +191,7 @@ async fn sc9_mention_to_job_claim_to_result() {
         &JobResult {
             status: "ok".into(),
             body: "fixed".into(),
+            witness: None,
         },
         Timestamp::now(),
     )

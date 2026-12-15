@@ -100,7 +100,9 @@ async fn sc6_build_slot_serialization_and_ttl() {
         .expect("OCBeta re-acquire");
     assert_eq!(ok.granted.len(), 1, "OCBeta acquires after release");
 
-    let active = active_slots(&pool, "demo").await.expect("active slots");
+    let active = active_slots(&pool, "demo", now_us())
+        .await
+        .expect("active slots");
     for s in &active {
         if let Some(exp) = s.expires_ts_us {
             assert!(exp > now_us(), "active lease not expired");
