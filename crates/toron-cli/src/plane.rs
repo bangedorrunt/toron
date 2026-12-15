@@ -726,6 +726,11 @@ async fn wait_for_readback(
 }
 
 async fn channel_read(mailbox: &Mailbox, args: &ChannelReadArgs) -> anyhow::Result<()> {
+    // A malformed --since is the caller's mistake; say so before any store work.
+    let since = match &args.since {
+        Some(s) => parse_since(s)?,
+        None => 0,
+    };
     let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
     let store = rebuild_store(mailbox, &args.project).await?;
     let ch = store
@@ -759,10 +764,6 @@ async fn channel_read(mailbox: &Mailbox, args: &ChannelReadArgs) -> anyhow::Resu
         None => None,
     };
 
-    let since = match &args.since {
-        Some(s) => parse_since(s)?,
-        None => 0,
-    };
     let mut events = collect_channel_events(mailbox, &args.project, &args.id, since).await?;
     if let Some(pk) = &author_pk {
         events.retain(|ev| ev.pubkey == *pk);
