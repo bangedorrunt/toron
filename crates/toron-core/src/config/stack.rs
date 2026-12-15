@@ -1,4 +1,4 @@
-// governed-by: architecture-proposal step 1 (one address)
+// governed-by: ADR-0007 (config precedence; stack.toml is the architecture proposal step 1)
 #![forbid(unsafe_code)]
 
 //! `stack.toml`: the one file that says where this machine's stack lives.
