@@ -343,12 +343,30 @@ impl ServerHandler for ToronServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        match &self.tools {
-            Some(tools) => tools.call_tool(request, context).await,
-            None => Err(ErrorData::method_not_found::<
+        let Some(tools) = &self.tools else {
+            return Err(ErrorData::method_not_found::<
                 rmcp::model::CallToolRequestMethod,
-            >()),
-        }
+            >());
+        };
+        // Architecture step 3: a seat's token acts only as that seat.
+        let authorization = context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| crate::seat_gate::bearer(&parts.headers));
+        let unauthorized =
+            |e: String| ErrorData::new(rmcp::model::ErrorCode::INVALID_PARAMS, e, None);
+        let principal =
+            crate::seat_gate::principal(authorization.as_deref()).map_err(unauthorized)?;
+        let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
+        let mailbox = tools.mailbox().clone();
+        let canonical = |p: String| {
+            let mb = mailbox.clone();
+            async move { mb.canonical_project(&p).await }
+        };
+        crate::seat_gate::admit(principal.as_ref(), &request.name, &args, canonical)
+            .await
+            .map_err(unauthorized)?;
+        tools.call_tool(request, context).await
     }
 
     /// Tool definition lookup, delegated to `ToolServer`.
@@ -1937,6 +1955,10 @@ pub fn v1_http_router(mailbox: toron_core::mailbox::Mailbox) -> axum::Router {
         .route("/v1/board/post", axum::routing::post(v1_board_post_handler))
         .route("/v1/board/read", axum::routing::post(v1_board_read_handler))
         .route("/v1/board/wait", axum::routing::post(v1_board_wait_handler))
+        .route_layer(axum::middleware::from_fn_with_state(
+            mailbox.clone(),
+            crate::seat_gate::v1_gate,
+        ))
         .with_state(mailbox)
 }
 

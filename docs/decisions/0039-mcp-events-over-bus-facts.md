@@ -97,3 +97,15 @@ informed: flywheel x toron x beads x chiebukuro maintainers
   deduped by bus event id. No operator-global opencode config is edited.
 - 2026-11-22: status corrected (bd-g5cp6) against code and bead state: mint and bridge code is committed, the live end-to-end turn is not (bd-znczi). Decision text in §Decision was not edited; only Status lines, one Consequences line and this dated note changed.
 - 2026-11-27: bd-delete-events-bridges-3rlxl retires the legacy Claude wake hook and the pi first-party bridge; all four harness rows now use pinned in-seat plugins.
+- 2026-12-15: architecture step 3 (one credential per seat). The per-seat
+  token that already opened `events/*` now opens every tool call and every
+  `/v1/*` route too (`toron-mcp/src/seat_gate.rs`). A pin token may act only as
+  its own pin, in its own project (compared after canonicalizing both), and is
+  refused operator-only verbs; an unknown verb is operator-only. A request with
+  no bearer is the operator's own shell and is not restricted. Seats carry the
+  token by file in `TORON_TOKEN_FILE` (flywheel sets it at every launch); the
+  toron and flywheel CLIs send it as `Authorization: Bearer`, and an unreadable
+  named file is an error rather than a fall back to the operator. The env name
+  `FLYWHEEL_TORON_TOKEN_FILE` in the 2026-11-21 note is now `TORON_TOKEN_FILE`.
+  This stops a seat acting under another name; it is not a wall against a
+  hostile process running as the operator's user.

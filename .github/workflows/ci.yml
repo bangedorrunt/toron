@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          sudo apt-get update && sudo apt-get install -y ripgrep
       - name: Verify ADR-0003 gates (no asupersync/fastmcp, forbid unsafe)
         run: bash scripts/verify-gates.sh
 
@@ -35,7 +37,9 @@ jobs:
       # ripgrep: the commit-fence test runs scripts/verify-gates.sh;
       # jq: the behavior matrix below.
       - name: Install ripgrep and jq
-        run: sudo apt-get update && sudo apt-get install -y ripgrep jq
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          sudo apt-get update && sudo apt-get install -y ripgrep jq
       - name: cargo check --workspace
         run: cargo check --workspace
       - name: cargo test --workspace
@@ -76,6 +80,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Install spock-cli (pinned) and z3 (its prover)
         run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
           sudo apt-get update && sudo apt-get install -y z3
           cargo install --locked spock-cli --version 0.18.0
       - name: spock protocol models (bd-82tyn.6)

@@ -34,6 +34,7 @@ pub(crate) async fn call(
     match crate::mailbox_source::MailboxSource::resolve().await? {
         crate::mailbox_source::MailboxSource::Daemon(dc) => {
             let url = format!("{}{path}", v1_base(dc.endpoint()));
+            let token = crate::mailbox_source::seat_token()?;
             tokio::task::spawn_blocking(move || -> anyhow::Result<(u16, serde_json::Value)> {
                 let agent: ureq::Agent = ureq::Agent::config_builder()
                     .timeout_connect(Some(std::time::Duration::from_secs(2)))
@@ -43,9 +44,11 @@ pub(crate) async fn call(
                     .http_status_as_error(false)
                     .build()
                     .into();
-                let mut resp = agent
-                    .post(&url)
-                    .header("content-type", "application/json")
+                let mut req = agent.post(&url).header("content-type", "application/json");
+                if let Some(token) = &token {
+                    req = req.header("authorization", &format!("Bearer {token}"));
+                }
+                let mut resp = req
                     .send(serde_json::to_string(&body)?)
                     .map_err(|e| anyhow::anyhow!("toron serve at {url} did not answer: {e}"))?;
                 let status = resp.status().as_u16();

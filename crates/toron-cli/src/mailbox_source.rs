@@ -112,6 +112,29 @@ fn try_tool_call_timeout() -> Result<std::time::Duration, toron_core::config::Co
         .unwrap_or(TOOL_CALL_TIMEOUT))
 }
 
+/// The seat credential this process carries, if any: the token in the file
+/// `TORON_TOKEN_FILE` names (architecture step 3). A seat's pane sets it at
+/// launch; the operator's own shell has none. A named file that cannot be
+/// read is an error, so a seat never falls back to acting as the operator.
+pub fn seat_token() -> anyhow::Result<Option<String>> {
+    let Some(path) = std::env::var_os("TORON_TOKEN_FILE").filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    let raw = std::fs::read_to_string(&path).with_context(|| {
+        format!(
+            "TORON_TOKEN_FILE {} cannot be read",
+            std::path::Path::new(&path).display()
+        )
+    })?;
+    let token = raw.trim();
+    anyhow::ensure!(
+        !token.is_empty(),
+        "TORON_TOKEN_FILE {} is empty",
+        std::path::Path::new(&path).display()
+    );
+    Ok(Some(token.to_string()))
+}
+
 /// One live toron daemon connection (rmcp client over Streamable HTTP).
 ///
 /// `call_tool` returns the parsed JSON of the first text content block —
@@ -145,9 +168,11 @@ impl DaemonClient {
                 kind: UnreachableKind::Refused,
             }));
         }
-        let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(endpoint.clone()),
-        );
+        let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.clone());
+        if let Some(token) = seat_token()? {
+            config = config.auth_header(token);
+        }
+        let transport = StreamableHttpClientTransport::from_config(config);
         let client_info = ClientConfig::new(
             ClientCapabilities::default(),
             Implementation::from_build_env(),

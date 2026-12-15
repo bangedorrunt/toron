@@ -17,6 +17,7 @@ pub mod events_stream;
 pub mod platform;
 pub mod resources;
 pub mod responses;
+pub mod seat_gate;
 pub mod serve_lock;
 pub mod server;
 pub mod tools;
