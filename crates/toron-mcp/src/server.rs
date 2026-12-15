@@ -1171,6 +1171,192 @@ async fn v1_next_handler(
     )
 }
 
+/// One comms verb as `toron serve` takes it on `/v1/comms`. The CLI sends
+/// file contents, never paths: the daemon reads nothing from the caller's cwd.
+#[derive(serde::Deserialize)]
+#[serde(tag = "verb", rename_all = "snake_case")]
+pub enum CommsVerb {
+    Ack {
+        project: String,
+        who: String,
+        msg: String,
+        accept: bool,
+        reason: Option<String>,
+    },
+    Done {
+        project: String,
+        who: String,
+        task: String,
+        evidence: Vec<String>,
+    },
+    Append {
+        envelope: String,
+    },
+    Send {
+        project: String,
+        who: String,
+        envelope: Option<String>,
+    },
+    Task {
+        project: String,
+        who: String,
+        task: String,
+    },
+    Msg {
+        project: String,
+        who: String,
+        key: String,
+    },
+    Cursor {
+        project: String,
+        who: String,
+    },
+}
+
+/// Run one comms verb. `Err` is a typed refusal the CLI shows as such.
+async fn comms_verb(
+    mailbox: &toron_core::mailbox::Mailbox,
+    verb: CommsVerb,
+) -> anyhow::Result<Result<serde_json::Value, (serde_json::Value, String)>> {
+    use toron_core::envelope::{Envelope, MsgId};
+    use toron_core::inbox::InboxError;
+    let store = mailbox.inbox_store_with(None)?;
+    let refusal = |e: InboxError| -> anyhow::Result<(serde_json::Value, String)> {
+        Ok(match e {
+            InboxError::Reject(r) => (serde_json::to_value(&r)?, r.to_string()),
+            e @ InboxError::NoSuchDelivery { .. } => ("no_such_delivery".into(), e.to_string()),
+            InboxError::Append(e) => ("append".into(), e.to_string()),
+            e => return Err(e.into()),
+        })
+    };
+    let out = match verb {
+        CommsVerb::Ack { project, who, msg, accept, reason } => {
+            let reader = mailbox.comms_npub(&project, &who).await?;
+            store
+                .ack(&reader, &msg, accept, reason.as_deref())
+                .await
+                .map(|s| serde_json::json!({"msg": msg, "recipient": reader, "state": s}))
+        }
+        CommsVerb::Done { project, who, task, evidence } => {
+            let reader = mailbox.comms_npub(&project, &who).await?;
+            store.done(&reader, &task, &evidence).await.map(|(msg, s)| {
+                serde_json::json!({"task": task, "msg": msg, "recipient": reader, "state": s})
+            })
+        }
+        CommsVerb::Append { envelope } => match Envelope::from_json(&envelope) {
+            Ok(env) => store.append_envelope(&env).await.map(|ap| {
+                serde_json::json!({"msg": env.msg.key(), "stream": env.to.stream(), "offset": ap.offset, "replay": ap.replay})
+            }),
+            Err(r) => Err(InboxError::Reject(r)),
+        },
+        CommsVerb::Send { project, who, envelope } => {
+            let sender = mailbox.comms_npub(&project, &who).await?;
+            let mut sends = Vec::new();
+            if let Some(raw) = envelope {
+                match Envelope::from_json(&raw) {
+                    Ok(env) if env.from == sender => sends.push(env),
+                    Ok(env) => {
+                        return Ok(Err(refusal(InboxError::Reject(
+                            toron_core::delivery::Reject::SenderIsNotProducer {
+                                from: env.from,
+                                producer: sender,
+                            },
+                        ))?));
+                    }
+                    Err(r) => return Ok(Err(refusal(InboxError::Reject(r))?)),
+                }
+            }
+            toron_core::outbox::send_and_recover(store, sender, sends)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default())
+        }
+        CommsVerb::Task { project, who, task } => {
+            let viewer = mailbox.comms_npub(&project, &who).await?;
+            store.by_task(&task, &viewer).await.map(|messages| {
+                serde_json::json!({"task": task, "viewer": viewer, "count": messages.len(), "messages": messages})
+            })
+        }
+        CommsVerb::Msg { project, who, key } => {
+            let Some(msg) = MsgId::parse_key(&key) else {
+                return Ok(Err(("bad_key".into(), "key must be producer:epoch:seq".into())));
+            };
+            let viewer = mailbox.comms_npub(&project, &who).await?;
+            store.read_triple(&msg, &viewer).await.map(|found| {
+                serde_json::json!({"key": key, "viewer": viewer, "found": found.is_some(), "message": found})
+            })
+        }
+        CommsVerb::Cursor { project, who } => {
+            let pos = mailbox.cursor_position(&project, &who).await?;
+            Ok(serde_json::json!({
+                "project": project,
+                "agent": who,
+                "cursor_us": pos.cursor_us,
+                "cursor_ids": pos.cursor_ids,
+            }))
+        }
+    };
+    match out {
+        Ok(v) => Ok(Ok(v)),
+        Err(e) => Ok(Err(refusal(e)?)),
+    }
+}
+
+/// `/v1/comms`: ack, done and the inbox verbs. 200 with the result, 422 with
+/// `{refused, error}` for a typed refusal, 500 for a store failure.
+async fn v1_comms_handler(
+    axum::extract::State(mailbox): axum::extract::State<toron_core::mailbox::Mailbox>,
+    axum::Json(verb): axum::Json<CommsVerb>,
+) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
+    match comms_verb(&mailbox, verb).await {
+        Ok(Ok(v)) => (axum::http::StatusCode::OK, axum::Json(v)),
+        Ok(Err((refused, error))) => (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(serde_json::json!({
+                "refused": refused,
+                "error": error,
+            })),
+        ),
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{e:#}") })),
+        ),
+    }
+}
+
+/// `/v1/task/send`: append one `task@1` per recipient, exactly once per
+/// `(sender, task id, recipient)`. toron serve is the only writer of the
+/// comms log, so every task send lands here.
+async fn v1_task_send_handler(
+    axum::extract::State(mailbox): axum::extract::State<toron_core::mailbox::Mailbox>,
+    axum::Json(req): axum::Json<toron_core::comms_task::TaskSend>,
+) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
+    use toron_core::comms_task::{SendFailure, send_task};
+    let store = match mailbox.inbox_store_with(None) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(serde_json::json!({ "error": format!("{e:#}") })),
+            );
+        }
+    };
+    let intents = mailbox.data_dir().join(".serve");
+    match send_task(&mailbox, &store, &intents, &req).await {
+        Ok(rows) => (
+            axum::http::StatusCode::OK,
+            axum::Json(serde_json::json!({ "rows": rows })),
+        ),
+        Err(SendFailure::Refused(r)) => (
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(serde_json::json!({ "refused": r, "error": r.to_string() })),
+        ),
+        Err(SendFailure::Store(e)) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": format!("{e:#}") })),
+        ),
+    }
+}
+
 async fn v1_board_post_handler(
     axum::extract::State(mailbox): axum::extract::State<toron_core::mailbox::Mailbox>,
     axum::Json(req): axum::Json<V1BoardPostRequest>,
@@ -1254,6 +1440,8 @@ async fn v1_board_wait_handler(
 pub fn v1_http_router(mailbox: toron_core::mailbox::Mailbox) -> axum::Router {
     axum::Router::new()
         .route("/v1/next", axum::routing::post(v1_next_handler))
+        .route("/v1/task/send", axum::routing::post(v1_task_send_handler))
+        .route("/v1/comms", axum::routing::post(v1_comms_handler))
         .route("/v1/board/post", axum::routing::post(v1_board_post_handler))
         .route("/v1/board/read", axum::routing::post(v1_board_read_handler))
         .route("/v1/board/wait", axum::routing::post(v1_board_wait_handler))
@@ -2012,6 +2200,174 @@ steps:
         let read_bytes = read_res.into_body().collect().await.unwrap().to_bytes();
         let read_json: serde_json::Value = serde_json::from_slice(&read_bytes).unwrap();
         assert_eq!(read_json["head_seq"], 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn v1_task_send_appends_once_and_refuses_an_unknown_recipient() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt as _;
+        use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
+        use toron_core::index::schema;
+        use toron_core::nostr::identity::AgentProfile;
+        use tower::ServiceExt as _;
+
+        let dir = std::env::temp_dir().join(format!("toron-v1-task-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("v1.sqlite");
+        let pool = schema::connect(db.to_str().unwrap()).await.unwrap();
+        schema::migrate(&pool).await.unwrap();
+        let bus: Arc<dyn Bus> = Arc::new(
+            InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+                .await
+                .unwrap(),
+        );
+        let mb = Mailbox::new(bus, dir.clone(), Some(toron_core::keys::generate()))
+            .with_agent_passphrase("v1-test")
+            .with_index_pool(pool);
+        for name in ["AmberFalcon", "BirchOtter"] {
+            mb.register_agent("proj", &AgentProfile::new(name))
+                .await
+                .unwrap();
+        }
+        let app = v1_http_router(mb);
+        let send = |to: &str| {
+            let body = serde_json::json!({
+                "project": "proj", "from": "AmberFalcon", "to": [to], "task_id": "t-1",
+                "task": {"title": "Fix it", "brief": "Fix it", "scope_paths": [],
+                         "acceptance": [], "bead": null}
+            });
+            Request::builder()
+                .method("POST")
+                .uri("/v1/task/send")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let json =
+            |b: axum::body::Bytes| -> serde_json::Value { serde_json::from_slice(&b).unwrap() };
+
+        let first = app.clone().oneshot(send("BirchOtter")).await.unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+        let first = json(first.into_body().collect().await.unwrap().to_bytes());
+        assert_eq!(first["rows"][0]["state"], "appended", "{first}");
+        assert!(first["rows"][0]["head"].as_u64().unwrap() > 0, "{first}");
+
+        let again = app.clone().oneshot(send("BirchOtter")).await.unwrap();
+        let again = json(again.into_body().collect().await.unwrap().to_bytes());
+        assert_eq!(again["rows"][0]["state"], "already-appended", "{again}");
+        assert_eq!(again["rows"][0]["msg_id"], first["rows"][0]["msg_id"]);
+
+        let unknown = app.clone().oneshot(send("Nobody")).await.unwrap();
+        assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let unknown = json(unknown.into_body().collect().await.unwrap().to_bytes());
+        assert_eq!(unknown["refused"]["kind"], "unknown_address", "{unknown}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn v1_comms_reads_acks_and_refuses_a_bad_key() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt as _;
+        use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
+        use toron_core::index::schema;
+        use toron_core::nostr::identity::AgentProfile;
+        use tower::ServiceExt as _;
+
+        let dir = std::env::temp_dir().join(format!("toron-v1-comms-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("v1.sqlite");
+        let pool = schema::connect(db.to_str().unwrap()).await.unwrap();
+        schema::migrate(&pool).await.unwrap();
+        let bus: Arc<dyn Bus> = Arc::new(
+            InProcessBus::open(pool.clone(), InProcessBusConfig::default())
+                .await
+                .unwrap(),
+        );
+        let mb = Mailbox::new(bus, dir.clone(), Some(toron_core::keys::generate()))
+            .with_agent_passphrase("v1-test")
+            .with_index_pool(pool);
+        for name in ["AmberFalcon", "BirchOtter"] {
+            mb.register_agent("proj", &AgentProfile::new(name))
+                .await
+                .unwrap();
+        }
+        let app = v1_http_router(mb);
+        let post = |uri: &str, body: serde_json::Value| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let call = |uri: &'static str, body: serde_json::Value| {
+            let app = app.clone();
+            async move {
+                let r = app.oneshot(post(uri, body)).await.unwrap();
+                let status = r.status();
+                let b = r.into_body().collect().await.unwrap().to_bytes();
+                (
+                    status,
+                    serde_json::from_slice::<serde_json::Value>(&b).unwrap(),
+                )
+            }
+        };
+
+        let (st, sent) = call(
+            "/v1/task/send",
+            serde_json::json!({
+                "project": "proj", "from": "AmberFalcon", "to": ["BirchOtter"], "task_id": "t-9",
+                "task": {"title": "Fix it", "brief": "Fix it", "scope_paths": [],
+                         "acceptance": [], "bead": null}
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{sent}");
+        let key = sent["rows"][0]["msg_id"].as_str().unwrap().to_string();
+
+        let (st, task) = call(
+            "/v1/comms",
+            serde_json::json!({"verb": "task", "project": "proj", "who": "BirchOtter", "task": "t-9"}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{task}");
+        assert_eq!(task["count"], 1, "{task}");
+
+        let (st, msg) = call(
+            "/v1/comms",
+            serde_json::json!({"verb": "msg", "project": "proj", "who": "BirchOtter", "key": key}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{msg}");
+        assert_eq!(msg["found"], true, "{msg}");
+
+        let (st, ack) = call(
+            "/v1/comms",
+            serde_json::json!({"verb": "ack", "project": "proj", "who": "BirchOtter",
+                               "msg": key, "accept": true, "reason": null}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{ack}");
+        assert_eq!(ack["refused"]["reject"], "illegal_transition", "{ack}");
+
+        let (st, bad) = call(
+            "/v1/comms",
+            serde_json::json!({"verb": "msg", "project": "proj", "who": "BirchOtter", "key": "nope"}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(bad["refused"], "bad_key", "{bad}");
+
+        let (st, cur) = call(
+            "/v1/comms",
+            serde_json::json!({"verb": "cursor", "project": "proj", "who": "BirchOtter"}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{cur}");
+        assert_eq!(cur["agent"], "BirchOtter", "{cur}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
