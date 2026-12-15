@@ -72,8 +72,10 @@ jobs:
         run: lake exe proto log-traces --check vectors/log_traces.jsonl
       - name: Install nightly toolchain (for spock-cli)
         uses: dtolnay/rust-toolchain@stable
-      - name: Install spock-cli (pinned)
-        run: cargo install --locked spock-cli --version 0.18.0
+      - name: Install spock-cli (pinned) and z3 (its prover)
+        run: |
+          sudo apt-get update && sudo apt-get install -y z3
+          cargo install --locked spock-cli --version 0.18.0
       - name: spock protocol models (bd-82tyn.6)
         working-directory: .
         run: bash scripts/verify-spock.sh
