@@ -69,12 +69,22 @@ async fn stock_client_serve_http_child() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_stock_client_lib_works_against_real_serve_http() {
-    let agy_core_dir = Path::new("/Users/bangedorrunt/workspace/agy-mcp-events");
-    assert!(
-        agy_core_dir.join("src/core/client.ts").is_file(),
-        "stock client repo missing at {}",
-        agy_core_dir.display()
+    // A live test: it needs the stock client checkout and its node_modules.
+    // TORON_STOCK_CLIENT_DIR names the checkout; without one (CI, Linux
+    // boxes) the test says so and passes vacuously instead of failing on a
+    // path that exists only on the operator's machine.
+    let agy_core_dir = std::env::var_os("TORON_STOCK_CLIENT_DIR").map_or_else(
+        || Path::new("/Users/bangedorrunt/workspace/agy-mcp-events").to_path_buf(),
+        std::path::PathBuf::from,
     );
+    let agy_core_dir = agy_core_dir.as_path();
+    if !agy_core_dir.join("src/core/client.ts").is_file() {
+        eprintln!(
+            "SKIP: stock client repo missing at {} (set TORON_STOCK_CLIENT_DIR)",
+            agy_core_dir.display()
+        );
+        return;
+    }
     let esbuild_bin = agy_core_dir.join("node_modules/.bin/esbuild");
     assert!(
         esbuild_bin.is_file(),

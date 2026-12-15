@@ -1105,7 +1105,22 @@ pub async fn run_agent_daemon(
 /// Pane identity verbs: thin wrappers over the same mailbox calls the
 /// resolve/cleanup MCP tools use (bd-5jeyj CLI parity).
 pub async fn run_pane(mailbox: &Mailbox, cmd: &PaneCommand) -> anyhow::Result<()> {
-    let plane = toron_plane::LivePanePlane::connect_default()?;
+    // Degraded, not failed: with no plane (no rex, no hc socket) the verbs
+    // still answer with their shape and say why nothing was resolved.
+    let plane = match toron_plane::LivePanePlane::connect_default() {
+        Ok(plane) => plane,
+        Err(e) => {
+            let note = format!("{e:#}");
+            return match cmd {
+                PaneCommand::Resolve(args) => {
+                    print_json(&json!({"pane_id": args.pane, "note": note}))
+                }
+                PaneCommand::Cleanup(args) => {
+                    print_json(&json!({"project": args.project, "removed": [], "note": note}))
+                }
+            };
+        }
+    };
     match cmd {
         PaneCommand::Resolve(args) => match mailbox.resolve_pane_identity(&plane, &args.pane) {
             Ok(name) => print_json(&json!({"pane_id": args.pane, "agent_name": name})),
