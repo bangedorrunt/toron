@@ -16,6 +16,20 @@ fn have_script() -> bool {
         || std::path::Path::new("/usr/bin/script").exists()
 }
 
+/// `script(1)` running `sh -c <cmd>` on a fresh PTY. BSD/macOS takes the
+/// command as trailing argv; util-linux takes it with `-c` and needs `-e` to
+/// return the child's exit status.
+fn script_sh(shell_cmd: &str) -> Command {
+    let mut c = Command::new("script");
+    if cfg!(target_os = "linux") {
+        c.env("SHELL", "/bin/sh")
+            .args(["-q", "-e", "-c", shell_cmd, "/dev/null"]);
+    } else {
+        c.args(["-q", "/dev/null", "sh", "-c", shell_cmd]);
+    }
+    c
+}
+
 fn shared_data_dir() -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("toron-cli-tui-pty-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&d);
@@ -32,8 +46,7 @@ fn run_on_45_col_pty(program: &std::path::Path, keys: &str) -> (String, i32) {
         "stty cols 45 rows 24; exec '{}' dashboard --project tuipty --as PtyAgent --refresh-ms 250",
         program.display()
     );
-    let mut child = Command::new("script")
-        .args(["-q", "/dev/null", "sh", "-c", &shell_cmd])
+    let mut child = script_sh(&shell_cmd)
         .env_remove("TORON_MCP_URL")
         .envs(cmd.get_envs().filter_map(|(k, v)| v.map(|val| (k, val))))
         .stdin(Stdio::piped())
