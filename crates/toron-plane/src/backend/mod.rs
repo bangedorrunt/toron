@@ -109,11 +109,7 @@ pub trait Backend: Send + Sync {
     /// a confident "healthy"); `Err(Unsupported)` = this backend has no probe;
     /// `Err(other)` = the probe failed. bd-1hkt0: liveness must come from the
     /// plane that owns the pane, not from some other plane's socket.
-    fn agent_alive(
-        &self,
-        _pane_id: &str,
-        _kind: &str,
-    ) -> Result<Option<bool>, BackendError> {
+    fn agent_alive(&self, _pane_id: &str, _kind: &str) -> Result<Option<bool>, BackendError> {
         Err(unsupported(self.name(), "agent_alive"))
     }
 

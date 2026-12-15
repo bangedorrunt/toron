@@ -780,7 +780,8 @@ mod tests {
     #[tokio::test]
     async fn ae4_a_503_then_200_uses_the_same_webhook_id_and_one_socket() {
         let p = EgressPolicy::default();
-        let target = egress::validate_target("https://foo.example-tailnet.ts.net/hook", &p).unwrap();
+        let target =
+            egress::validate_target("https://foo.example-tailnet.ts.net/hook", &p).unwrap();
         let secret = Secret::from_whsec("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw").unwrap();
         let fake = Fake::new(
             vec![vec!["100.64.2.3".parse().unwrap()]],

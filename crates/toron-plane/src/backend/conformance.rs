@@ -35,10 +35,7 @@ pub fn check_result<T>(
         (true, true) => {}
         (true, false) => failures.push(ConformanceFailure {
             method,
-            detail: format!(
-                "expected typed Unsupported, got {}",
-                describe(&result)
-            ),
+            detail: format!("expected typed Unsupported, got {}", describe(&result)),
         }),
         (false, true) => failures.push(ConformanceFailure {
             method,
@@ -78,43 +75,183 @@ pub fn conformance<B: Backend>(harness: &ConformanceHarness<B>) -> Vec<Conforman
     };
     let statuses: [AgentStatus; 0] = [];
 
-    check_result(&mut failures, "workspace_list", unsupported, backend.workspace_list().map(|_| ()));
-    check_result(&mut failures, "workspace_create", unsupported, backend.workspace_create(Some(label)).map(|_| ()));
-    check_result(&mut failures, "workspace_close", unsupported, backend.workspace_close(target, false));
-    check_result(&mut failures, "pane_split", unsupported, backend.pane_split(target, "h", None).map(|_| ()));
-    check_result(&mut failures, "pane_list", unsupported, backend.pane_list(None).map(|_| ()));
-    check_result(&mut failures, "pane_close", unsupported, backend.pane_close(target));
-    check_result(&mut failures, "pane_run", unsupported, backend.pane_run(target, "true"));
-    check_result(&mut failures, "pane_wait_output", unsupported, backend.pane_wait_output(target, "conformance-never", 1).map(|_| ()));
-    check_result(&mut failures, "agent_alive", unsupported, backend.agent_alive(target, "opencode").map(|_| ()));
-    check_result(&mut failures, "agent_list", unsupported, backend.agent_list().map(|_| ()));
-    check_result(&mut failures, "identity_snapshot", unsupported, backend.identity_snapshot().map(|_| ()));
-    check_result(&mut failures, "agent_start", unsupported, backend.agent_start(label, "opencode", target, &[]).map(|_| ()));
-    check_result(&mut failures, "agent_rename", unsupported, backend.agent_rename(target, None));
-    check_result(&mut failures, "prompt", unsupported, backend.prompt(target, "conformance", Some(&wait)).map(|_| ()));
-    check_result(&mut failures, "prompt_coded", unsupported, backend.prompt_coded(target, "conformance", Some(&wait)).map(|_| ()));
-    check_result(&mut failures, "agent_wait", unsupported, backend.agent_wait(target, &statuses, Some(1)).map(|_| ()));
-    check_result(&mut failures, "agent_read", unsupported, backend.agent_read(target, "text", 1).map(|_| ()));
-    check_result(&mut failures, "agent_send_keys", unsupported, backend.agent_send_keys(target, &["enter"]));
-    check_result(&mut failures, "subscribe", unsupported, backend.subscribe(&[]).map(|_| ()));
+    check_result(
+        &mut failures,
+        "workspace_list",
+        unsupported,
+        backend.workspace_list().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "workspace_create",
+        unsupported,
+        backend.workspace_create(Some(label)).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "workspace_close",
+        unsupported,
+        backend.workspace_close(target, false),
+    );
+    check_result(
+        &mut failures,
+        "pane_split",
+        unsupported,
+        backend.pane_split(target, "h", None).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "pane_list",
+        unsupported,
+        backend.pane_list(None).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "pane_close",
+        unsupported,
+        backend.pane_close(target),
+    );
+    check_result(
+        &mut failures,
+        "pane_run",
+        unsupported,
+        backend.pane_run(target, "true"),
+    );
+    check_result(
+        &mut failures,
+        "pane_wait_output",
+        unsupported,
+        backend
+            .pane_wait_output(target, "conformance-never", 1)
+            .map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_alive",
+        unsupported,
+        backend.agent_alive(target, "opencode").map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_list",
+        unsupported,
+        backend.agent_list().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "identity_snapshot",
+        unsupported,
+        backend.identity_snapshot().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_start",
+        unsupported,
+        backend
+            .agent_start(label, "opencode", target, &[])
+            .map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_rename",
+        unsupported,
+        backend.agent_rename(target, None),
+    );
+    check_result(
+        &mut failures,
+        "prompt",
+        unsupported,
+        backend
+            .prompt(target, "conformance", Some(&wait))
+            .map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "prompt_coded",
+        unsupported,
+        backend
+            .prompt_coded(target, "conformance", Some(&wait))
+            .map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_wait",
+        unsupported,
+        backend.agent_wait(target, &statuses, Some(1)).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_read",
+        unsupported,
+        backend.agent_read(target, "text", 1).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_send_keys",
+        unsupported,
+        backend.agent_send_keys(target, &["enter"]),
+    );
+    check_result(
+        &mut failures,
+        "subscribe",
+        unsupported,
+        backend.subscribe(&[]).map(|_| ()),
+    );
 
     failures
 }
 
 /// The side-effect-free subset, for live backends: read calls and a sentinel
 /// liveness probe only. Mutating methods would create real panes/sessions.
-pub fn conformance_readonly<B: Backend>(harness: &ConformanceHarness<B>) -> Vec<ConformanceFailure> {
+pub fn conformance_readonly<B: Backend>(
+    harness: &ConformanceHarness<B>,
+) -> Vec<ConformanceFailure> {
     let backend: &dyn Backend = &harness.backend;
     let mut failures = Vec::new();
     let unsupported = harness.expected_unsupported;
     let target = "conformance:sentinel";
-    check_result(&mut failures, "workspace_list", unsupported, backend.workspace_list().map(|_| ()));
-    check_result(&mut failures, "pane_list", unsupported, backend.pane_list(None).map(|_| ()));
-    check_result(&mut failures, "agent_list", unsupported, backend.agent_list().map(|_| ()));
-    check_result(&mut failures, "identity_snapshot", unsupported, backend.identity_snapshot().map(|_| ()));
-    check_result(&mut failures, "agent_alive", unsupported, backend.agent_alive(target, "opencode").map(|_| ()));
-    check_result(&mut failures, "agent_read", unsupported, backend.agent_read(target, "text", 1).map(|_| ()));
-    check_result(&mut failures, "subscribe", unsupported, backend.subscribe(&[]).map(|_| ()));
+    check_result(
+        &mut failures,
+        "workspace_list",
+        unsupported,
+        backend.workspace_list().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "pane_list",
+        unsupported,
+        backend.pane_list(None).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_list",
+        unsupported,
+        backend.agent_list().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "identity_snapshot",
+        unsupported,
+        backend.identity_snapshot().map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_alive",
+        unsupported,
+        backend.agent_alive(target, "opencode").map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "agent_read",
+        unsupported,
+        backend.agent_read(target, "text", 1).map(|_| ()),
+    );
+    check_result(
+        &mut failures,
+        "subscribe",
+        unsupported,
+        backend.subscribe(&[]).map(|_| ()),
+    );
     failures
 }
 
@@ -146,7 +283,11 @@ mod tests {
             &["agent_alive"],
             Ok::<Option<bool>, BackendError>(None),
         );
-        assert_eq!(failures.len(), 1, "a silently implemented capability must fail");
+        assert_eq!(
+            failures.len(),
+            1,
+            "a silently implemented capability must fail"
+        );
         assert_eq!(failures[0].method, "agent_alive");
     }
 
@@ -199,7 +340,8 @@ mod tests {
     #[test]
     #[ignore = "live rex: needs REX_BIN_DIR with a rex CLI"]
     fn live_rex_conformance() {
-        let dir = std::env::var_os("REX_BIN_DIR").expect("live rex conformance needs REX_BIN_DIR set");
+        let dir =
+            std::env::var_os("REX_BIN_DIR").expect("live rex conformance needs REX_BIN_DIR set");
         assert!(
             std::path::Path::new(&dir).is_dir(),
             "REX_BIN_DIR={} missing; gated live run refused",

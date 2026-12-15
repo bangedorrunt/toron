@@ -51,9 +51,20 @@ fn mint_without_an_operator_key_fails_loud() {
     let dir = sandbox("no-key");
     let out = run(
         &dir,
-        &["events", "token", "mint", "--pin", "AmberProbe", "--project", "flywheel"],
+        &[
+            "events",
+            "token",
+            "mint",
+            "--pin",
+            "AmberProbe",
+            "--project",
+            "flywheel",
+        ],
     );
-    assert!(!out.status.success(), "mint without the operator key must fail");
+    assert!(
+        !out.status.success(),
+        "mint without the operator key must fail"
+    );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("operator key missing"), "{err}");
     assert!(out.stdout.is_empty(), "no token printed on failure");
@@ -65,9 +76,21 @@ fn a_pin_token_is_printed_once_and_only_its_hash_is_listed() {
     write_operator_key(&dir);
     let out = run(
         &dir,
-        &["events", "token", "mint", "--pin", "AmberProbe", "--project", "flywheel"],
+        &[
+            "events",
+            "token",
+            "mint",
+            "--pin",
+            "AmberProbe",
+            "--project",
+            "flywheel",
+        ],
     );
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v = parse(&out);
     let token = v["token"].as_str().expect("plaintext token once");
     assert_eq!(token.len(), 64, "32 bytes hex");
@@ -77,24 +100,31 @@ fn a_pin_token_is_printed_once_and_only_its_hash_is_listed() {
     let listed = parse(&run(&dir, &["events", "token", "list"]));
     let rows = listed["tokens"].as_array().expect("token list");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["hash"], toron_core::events::principal::hash_token(token));
+    assert_eq!(
+        rows[0]["hash"],
+        toron_core::events::principal::hash_token(token)
+    );
     let dump = format!("{:?}", listed);
-    assert!(!dump.contains(token), "the plaintext token must never be listed");
+    assert!(
+        !dump.contains(token),
+        "the plaintext token must never be listed"
+    );
 }
 
 #[test]
 fn revoke_makes_the_token_unusable() {
     let dir = sandbox("revoke");
     write_operator_key(&dir);
-    let minted = parse(&run(
-        &dir,
-        &["events", "token", "mint", "--operator"],
-    ));
+    let minted = parse(&run(&dir, &["events", "token", "mint", "--operator"]));
     assert_eq!(minted["principal"]["kind"], "operator");
     let hash = minted["token"].as_str().unwrap();
     let token_hash = toron_core::events::principal::hash_token(hash);
     let out = run(&dir, &["events", "token", "revoke", "--hash", &token_hash]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let listed = parse(&run(&dir, &["events", "token", "list"]));
     assert_eq!(listed["tokens"][0]["revoked"], true);
 }
@@ -108,9 +138,19 @@ fn no_key_material_ever_appears_in_output() {
         vec!["events", "token", "list"],
     ] {
         let out = run(&dir, &args);
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(!text.to_lowercase().contains("nsec"), "secret leaked: {text}");
-        assert!(!text.to_lowercase().contains("ncryptsec"), "secret leaked: {text}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !text.to_lowercase().contains("nsec"),
+            "secret leaked: {text}"
+        );
+        assert!(
+            !text.to_lowercase().contains("ncryptsec"),
+            "secret leaked: {text}"
+        );
     }
 }
 
@@ -120,7 +160,17 @@ fn a_bad_ttl_is_refused() {
     write_operator_key(&dir);
     let out = run(
         &dir,
-        &["events", "token", "mint", "--pin", "P", "--project", "f", "--ttl-secs", "999999"],
+        &[
+            "events",
+            "token",
+            "mint",
+            "--pin",
+            "P",
+            "--project",
+            "f",
+            "--ttl-secs",
+            "999999",
+        ],
     );
     assert!(!out.status.success(), "a >24h pin TTL must be refused");
 }
