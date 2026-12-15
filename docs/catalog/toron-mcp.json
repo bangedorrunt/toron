@@ -429,6 +429,11 @@
       "name": "project"
     },
     {
+      "args": "show, init",
+      "description": "The one stack address shared by toron and flywheel: show/init (`~/.config/toron/stack.toml`; env vars still win, loudly)",
+      "name": "stack"
+    },
+    {
       "args": "list, add, remove, info",
       "description": "Relay federation config: list/add/remove/info (config-backed)",
       "name": "relay"
@@ -494,7 +499,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-12-11T01:47:02Z",
+  "generated_at": "2026-12-15T05:42:36Z",
   "resources": [
     {
       "description": "List projects known to toron.",

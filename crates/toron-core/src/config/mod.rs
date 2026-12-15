@@ -32,6 +32,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod stack;
+
 /// Relative path of the operator key inside the data root.
 ///
 /// LEGACY (ADR-0038): the data root was where the operator key used to live,
@@ -75,6 +77,8 @@ pub const UNDER_TEST_ENV: &str = "TORON_UNDER_TEST";
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DataRootEnv {
     pub toron_data_dir: Option<PathBuf>,
+    /// `data_root` from `stack.toml`, below `TORON_DATA_DIR`.
+    pub stack_data_root: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
     pub home: Option<PathBuf>,
     /// `Some` when this process is under test and must never land on the
@@ -132,6 +136,7 @@ impl DataRootEnv {
     pub fn from_ambient() -> Self {
         Self {
             toron_data_dir: env_non_empty("TORON_DATA_DIR"),
+            stack_data_root: stack::current().data_root.clone(),
             xdg_data_home: env_non_empty("XDG_DATA_HOME"),
             home: env_non_empty("HOME"),
             sandbox: ambient_sandbox(),
@@ -328,6 +333,23 @@ pub fn parse_env_url(name: &'static str) -> Result<Option<String>, ConfigError> 
 /// home. Anywhere else it gets its sandbox root instead.
 pub fn resolve_data_root(env: &DataRootEnv) -> PathBuf {
     if let Some(dir) = &env.toron_data_dir {
+        if let Some(file) = &env.stack_data_root
+            && file != dir
+        {
+            stack::report_override(
+                "TORON_DATA_DIR",
+                "data_root",
+                &dir.display().to_string(),
+                &file.display().to_string(),
+            );
+        }
+        return dir.clone();
+    }
+    // stack.toml names the root for every process on the machine. Under
+    // test it counts only inside scratch space, like an implicit root.
+    if let Some(dir) = &env.stack_data_root
+        && env.sandbox.as_ref().is_none_or(|s| s.is_scratch(dir))
+    {
         return dir.clone();
     }
     let implicit = env
@@ -501,6 +523,8 @@ pub fn ensure_operator_key_at(
 /// mutating the process-global env — mirrors [`DataRootEnv`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StateDirEnv {
+    /// `state_dir` from `stack.toml`, above the XDG default.
+    pub stack_state_dir: Option<PathBuf>,
     pub xdg_state_home: Option<PathBuf>,
     pub home: Option<PathBuf>,
 }
@@ -509,6 +533,10 @@ impl StateDirEnv {
     /// Snapshot the ambient environment.
     pub fn from_ambient() -> Self {
         Self {
+            stack_state_dir: stack::current()
+                .state_dir
+                .clone()
+                .filter(|dir| ambient_sandbox().is_none_or(|s| s.is_scratch(dir))),
             xdg_state_home: home_env("XDG_STATE_HOME"),
             home: home_env("HOME"),
         }
@@ -527,6 +555,9 @@ impl StateDirEnv {
 /// is the exact starvation this closes: every consumer dialed
 /// `$XDG_STATE_HOME/toron/wake.sock` while nothing served it.
 pub fn resolve_state_dir(env: &StateDirEnv) -> PathBuf {
+    if let Some(dir) = &env.stack_state_dir {
+        return dir.clone();
+    }
     if let Some(dir) = &env.xdg_state_home {
         return dir.join("toron");
     }
@@ -719,11 +750,13 @@ mod tests {
     #[test]
     fn state_dir_resolution_prefers_xdg_then_home() {
         let xdg = StateDirEnv {
+            stack_state_dir: None,
             xdg_state_home: Some("/xdg".into()),
             home: Some("/h".into()),
         };
         assert_eq!(resolve_state_dir(&xdg), PathBuf::from("/xdg/toron"));
         let home = StateDirEnv {
+            stack_state_dir: None,
             xdg_state_home: None,
             home: Some("/h".into()),
         };
@@ -762,6 +795,7 @@ mod tests {
     fn env_override_beats_xdg() {
         let env = DataRootEnv {
             toron_data_dir: Some(PathBuf::from("/env/root")),
+            stack_data_root: None,
             xdg_data_home: Some(PathBuf::from("/xdg")),
             home: Some(PathBuf::from("/home")),
             sandbox: sandbox(SandboxKind::TestBinary),
@@ -773,6 +807,7 @@ mod tests {
     fn xdg_data_home_wins_over_home_fallback() {
         let env = DataRootEnv {
             toron_data_dir: None,
+            stack_data_root: None,
             xdg_data_home: Some(PathBuf::from("/xdg")),
             home: Some(PathBuf::from("/home")),
             sandbox: None,
@@ -784,6 +819,7 @@ mod tests {
     fn home_fallback_is_local_share_toron() {
         let env = DataRootEnv {
             toron_data_dir: None,
+            stack_data_root: None,
             xdg_data_home: None,
             home: Some(PathBuf::from("/home/alice")),
             sandbox: None,
@@ -805,6 +841,7 @@ mod tests {
     fn a_test_process_never_resolves_the_operators_live_root() {
         let env = DataRootEnv {
             toron_data_dir: None,
+            stack_data_root: None,
             xdg_data_home: None,
             home: Some(PathBuf::from("/home/alice")),
             sandbox: sandbox(SandboxKind::TestBinary),
@@ -839,6 +876,7 @@ mod tests {
             ] {
                 let env = DataRootEnv {
                     toron_data_dir: None,
+                    stack_data_root: None,
                     xdg_data_home: xdg.map(PathBuf::from),
                     home: home.map(PathBuf::from),
                     sandbox: sb.clone(),
@@ -863,6 +901,7 @@ mod tests {
             let fixture = tmp.join("toron-fixture-home");
             let env = DataRootEnv {
                 toron_data_dir: None,
+                stack_data_root: None,
                 xdg_data_home: Some(fixture.join("xdg")),
                 home: Some(PathBuf::from("/home/alice")),
                 sandbox: sb.clone(),
@@ -870,6 +909,7 @@ mod tests {
             assert_eq!(resolve_data_root(&env), fixture.join("xdg").join("toron"));
             let env = DataRootEnv {
                 toron_data_dir: None,
+                stack_data_root: None,
                 xdg_data_home: None,
                 home: Some(fixture.clone()),
                 sandbox: sb.clone(),
@@ -880,6 +920,7 @@ mod tests {
             );
             let env = DataRootEnv {
                 toron_data_dir: None,
+                stack_data_root: None,
                 xdg_data_home: Some(PathBuf::from("/tmp/ih/fixture")),
                 home: None,
                 sandbox: sb.clone(),
@@ -890,6 +931,7 @@ mod tests {
             );
             let env = DataRootEnv {
                 toron_data_dir: None,
+                stack_data_root: None,
                 xdg_data_home: Some(PathBuf::from("/tmp/../home/alice/.local/share")),
                 home: None,
                 sandbox: sb.clone(),
@@ -906,6 +948,7 @@ mod tests {
         for kind in KINDS {
             let env = DataRootEnv {
                 toron_data_dir: Some(PathBuf::from("/env/root")),
+                stack_data_root: None,
                 xdg_data_home: Some(PathBuf::from("/home/alice/.local/share")),
                 home: Some(PathBuf::from("/home/alice")),
                 sandbox: sandbox(kind),

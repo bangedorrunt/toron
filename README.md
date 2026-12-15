@@ -247,6 +247,21 @@ Empty by default — zero implicit network egress (matches AM-Rust's local-first
 
 ## Operator guidelines
 
+### One stack address (`stack.toml`)
+
+`~/.config/toron/stack.toml` (or `$XDG_CONFIG_HOME/toron/stack.toml`, or the
+path in `TORON_STACK`) names this machine's stack once, for toron and
+flywheel alike: `store_id`, `data_root`, `state_dir`, `toron_url`,
+`flywheel_url` and `plane` (`auto|rex|superlogical|hc`). `toron stack init`
+writes it from what the machine resolves now, including the store id of the
+data root; `toron stack show` prints each value and where it came from.
+An environment variable of the same meaning (`TORON_DATA_DIR`,
+`TORON_MCP_URL`, `TORON_BACKEND`, `FLYWHEEL_BACKEND`) still wins and says so
+on stderr. The file wins over flywheel's older `[mail.toron] url` and
+`[backend] multiplexer`, also loudly. A daemon reached through `toron_url`
+must report the file's `store_id` on `/health`, or the command stops. Tests
+never read the real file.
+
 ### Keys (three roles)
 
 | Role | What | Where |

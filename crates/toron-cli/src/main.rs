@@ -14,6 +14,7 @@ mod plane;
 mod platform;
 mod robot;
 mod self_watch;
+mod stack_cmd;
 mod theme;
 mod tracker;
 mod tui;
@@ -76,6 +77,10 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Config(args) => {
             run_config(&cfg, args, format)?;
+            ExitCode::SUCCESS
+        }
+        Command::Stack(cmd) => {
+            stack_cmd::run(cmd, format)?;
             ExitCode::SUCCESS
         }
         Command::Daemon(args) => {

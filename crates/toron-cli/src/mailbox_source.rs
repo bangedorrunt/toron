@@ -368,6 +368,7 @@ pub fn default_store_root() -> PathBuf {
     }
     toron_core::config::resolve_data_root(&toron_core::config::DataRootEnv {
         toron_data_dir: None,
+        stack_data_root: toron_core::config::stack::current().data_root.clone(),
         xdg_data_home: var_non_empty("XDG_DATA_HOME"),
         home: var_non_empty("HOME"),
         sandbox: toron_core::config::ambient_sandbox(),
@@ -469,6 +470,9 @@ pub struct ResolveInputs {
     pub config_url: Option<String>,
     /// Default-port probe: the URL probed plus whether it answered.
     pub default_probe: (String, bool),
+    /// `store_id` from `stack.toml`. A daemon reached through the configured
+    /// URL (not `TORON_MCP_URL`) must report this id on `/health`.
+    pub stack_store_id: Option<String>,
 }
 
 impl MailboxSource {
@@ -492,7 +496,9 @@ impl MailboxSource {
     /// 2. Explicit store root (`TORON_MCP_DATA_DIR` / `TORON_DATA_DIR` /
     ///    `TORON_DEMO`) that resolves away from the durable default —
     ///    embedded with a loud note, never discovered, never cross-store.
-    /// 3. flywheel `[mail.toron] url` — configured daemon (connect loud).
+    /// 3. `stack.toml` `toron_url`, else flywheel `[mail.toron] url` —
+    ///    configured daemon (connect loud; a `stack.toml` `store_id` must
+    ///    match the daemon's `/health`).
     /// 4. Default `http://127.0.0.1:18080/mcp` — used when its health probe
     ///    answers; connect-race failure falls back loud, never refuses.
     /// 5. Embedded against the durable root (no daemon anywhere, or an
@@ -508,8 +514,9 @@ impl MailboxSource {
             cli_store_root: identity.root,
             store_root_explicit: identity.explicit,
             default_store_root: default_store_root(),
-            config_url: flywheel_toron_url(),
+            config_url: configured_daemon_url(),
             default_probe: (DEFAULT_DAEMON_URL.to_string(), default_port_serving()),
+            stack_store_id: toron_core::config::stack::current().store_id.clone(),
         })
         .await
     }
@@ -522,6 +529,7 @@ impl MailboxSource {
     /// roots so temp-root + healthy-probe resolves embedded without ever
     /// connecting.
     pub async fn resolve_with(inputs: ResolveInputs) -> anyhow::Result<Self> {
+        let from_env = inputs.env_url.is_some();
         let decision = decide_source(
             inputs.env_url,
             &inputs.cli_store_root,
@@ -532,6 +540,9 @@ impl MailboxSource {
         );
         match decision {
             SourceDecision::DaemonExplicit(url) => {
+                if !from_env && let Some(expected) = inputs.stack_store_id.as_deref() {
+                    check_daemon_store_id(&url, expected).await?;
+                }
                 Ok(Self::Daemon(DaemonClient::connect(&url).await?))
             }
             SourceDecision::DaemonDefault => {
@@ -595,6 +606,37 @@ async fn check_daemon_store(url: &str, expected_root: &Path) -> anyhow::Result<(
         ),
         _ => Ok(()),
     }
+}
+
+/// The configured daemon answers `/health` with the `stack.toml` store id,
+/// or the command stops: a stack file that names one store and a daemon
+/// that serves another is the split this file exists to catch.
+async fn check_daemon_store_id(url: &str, expected: &str) -> anyhow::Result<()> {
+    let Some(addr) = host_port(url) else {
+        return Ok(());
+    };
+    let toron_mcp::server::HealthProbe::Toron {
+        store_id,
+        data_root,
+    } = toron_mcp::server::probe_health(&addr).await
+    else {
+        return Ok(());
+    };
+    match toron_core::store_id::compare_store_ids(Some(expected), Some(&store_id)) {
+        toron_core::store_id::StoreMatch::Different { expected, reported } => anyhow::bail!(
+            "toron: the daemon at {url} serves store {reported} (data root {data_root}), but stack.toml names store {expected}. Fix stack.toml (toron stack show) or stop that serve."
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The configured daemon URL: `stack.toml` first, then the legacy read of
+/// flywheel's `[mail.toron] url`.
+pub(crate) fn configured_daemon_url() -> Option<String> {
+    toron_core::config::stack::current()
+        .toron_url
+        .clone()
+        .or_else(flywheel_toron_url)
 }
 
 /// True when a daemon endpoint URL is loopback (same machine): the
@@ -821,6 +863,37 @@ mod selector_tests {
         );
     }
 
+    /// Step 1: the daemon named by `stack.toml` must serve the store that
+    /// `stack.toml` names.
+    #[tokio::test]
+    async fn a_stack_daemon_of_another_store_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let peer = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut c, _) = l.accept().await.unwrap();
+                let mut req = [0u8; 512];
+                let _ = c.read(&mut req).await;
+                c.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"store_id\":\"ffffffffffffffffffffffffffffffff\",\"data_root\":\"/elsewhere\"}")
+                    .await
+                    .unwrap();
+            }
+        });
+        let url = format!("http://{addr}/mcp");
+        let err = check_daemon_store_id(&url, "00000000000000000000000000000000")
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("stack.toml names store"), "{msg}");
+        assert!(
+            check_daemon_store_id(&url, "ffffffffffffffffffffffffffffffff")
+                .await
+                .is_ok()
+        );
+        peer.await.unwrap();
+    }
+
     #[test]
     fn daemon_url_loopback_means_shared_local_store() {
         assert!(daemon_url_is_loopback("http://127.0.0.1:18080/mcp"));
@@ -906,6 +979,7 @@ mod selector_tests {
             default_store_root,
             config_url,
             default_probe: dead_default(live),
+            stack_store_id: None,
         }
     }
 

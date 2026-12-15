@@ -178,6 +178,11 @@ pub enum Command {
     #[command(subcommand)]
     Project(ProjectCommand),
 
+    /// The one stack address shared by toron and flywheel: show/init
+    /// (`~/.config/toron/stack.toml`; env vars still win, loudly).
+    #[command(subcommand)]
+    Stack(StackCommand),
+
     /// Relay federation config: list/add/remove/info (config-backed).
     #[command(subcommand)]
     Relay(RelayCommand),
@@ -2243,6 +2248,34 @@ pub enum ProjectCommand {
 pub struct ProjectEnsureArgs {
     /// Project slug.
     pub slug: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum StackCommand {
+    /// Print each resolved stack value and where it came from.
+    Show,
+    /// Write stack.toml from what this machine resolves now (store id of
+    /// the data root included).
+    Init(StackInitArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct StackInitArgs {
+    /// Write here instead of the default stack path.
+    #[arg(long)]
+    pub path: Option<std::path::PathBuf>,
+    /// Replace an existing file.
+    #[arg(long)]
+    pub force: bool,
+    /// The toron daemon URL (default http://127.0.0.1:18080/mcp).
+    #[arg(long)]
+    pub toron_url: Option<String>,
+    /// The flywheel daemon URL, if it serves one.
+    #[arg(long)]
+    pub flywheel_url: Option<String>,
+    /// The multiplexer plane: auto|rex|superlogical|hc.
+    #[arg(long)]
+    pub plane: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

@@ -347,8 +347,18 @@ pub fn resolve_default() -> ResolvedPlane {
     resolve(&PlaneEnv::from_raw(&configured_name()))
 }
 
+/// `TORON_BACKEND`, else `stack.toml` `plane`, else empty (auto).
 fn configured_name() -> String {
-    std::env::var("TORON_BACKEND").unwrap_or_default()
+    let env = std::env::var("TORON_BACKEND")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let file = toron_core::config::stack::current().plane.clone();
+    if let (Some(env), Some(file)) = (&env, &file)
+        && env != file
+    {
+        toron_core::config::stack::report_override("TORON_BACKEND", "plane", env, file);
+    }
+    env.or(file).unwrap_or_default()
 }
 
 /// Build the backend the resolved plane names. The one construction site.
