@@ -614,6 +614,21 @@ impl MultiplexerBackend for SuperlogicalBackend {
         self.prompt_gated(target, text, Duration::from_secs(10))
     }
 
+    fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, crate::backend::BackendError> {
+        let rex = Self::rex()?;
+        let (session, block) = Self::locate(&rex, target).map_err(RexFail::into_backend)?;
+        crate::backend::wake_gate::gated_send(
+            target,
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            || {
+                Self::block_status(&rex, &session.session_id, &block.block_id)
+                    .map_err(RexFail::into_backend)
+            },
+            || self.prompt_ready(&session.session_id, &block.block_id, text),
+        )
+    }
+
     fn agent_read(
         &self,
         target: &str,

@@ -301,6 +301,12 @@ impl Backend for FallbackBackend {
         })
     }
 
+    fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, BackendError> {
+        self.run_for_id(target, Policy::Write, |backend| {
+            backend.wake_prompt(target, text)
+        })
+    }
+
     fn prompt_coded(
         &self,
         target: &str,

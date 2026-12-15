@@ -1742,6 +1742,19 @@ impl Backend for HcBackend {
         }
     }
 
+    fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, BackendError> {
+        // hc also refuses a send to a `blocked` program on its own side;
+        // the client gate keeps `working` out too and re-reads before the
+        // send, so a wake never depends on the server's default.
+        crate::backend::wake_gate::gated_send(
+            target,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(50),
+            || self.client.agent_get(target).map(|a| a.agent_status),
+            || self.client.terminal_send(target, text, None),
+        )
+    }
+
     fn prompt_coded(
         &self,
         target: &str,

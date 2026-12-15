@@ -18,6 +18,8 @@ struct MockState {
     prompts: Vec<(String, String)>,
     keys: Vec<(String, String)>,
     statuses: Vec<AgentStatus>,
+    /// Status every `wake_prompt` reads (default idle).
+    wake_status: Option<AgentStatus>,
     events: std::sync::mpsc::Sender<BackendEvent>,
 }
 
@@ -28,6 +30,7 @@ impl Default for MockState {
             prompts: Vec::new(),
             keys: Vec::new(),
             statuses: Vec::new(),
+            wake_status: None,
             events: std::sync::mpsc::channel::<BackendEvent>().0,
         }
     }
@@ -60,6 +63,11 @@ impl MockBackend {
 
     pub fn keys(&self) -> Vec<(String, String)> {
         self.state.lock().keys.clone()
+    }
+
+    /// Set the status `wake_prompt` reads (default idle).
+    pub fn set_wake_status(&self, status: AgentStatus) {
+        self.state.lock().wake_status = Some(status);
     }
 
     /// Set the status the next `agent_wait` returns.
@@ -220,6 +228,20 @@ impl super::Backend for MockBackend {
         Ok(json!({ "status": "working" }))
     }
 
+    fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, BackendError> {
+        let state = Arc::clone(&self.state);
+        crate::backend::wake_gate::gated_send(
+            target,
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(1),
+            || Ok(state.lock().wake_status.unwrap_or(AgentStatus::Idle)),
+            || {
+                self.state.lock().prompts.push((target.into(), text.into()));
+                Ok(json!({ "status": "working" }))
+            },
+        )
+    }
+
     fn prompt_coded(
         &self,
         target: &str,
@@ -306,6 +328,23 @@ mod tests {
     use super::*;
     use crate::backend::Backend;
     use crate::backend::error::BackendErrorCode;
+
+    /// The mock honours the wake gate, so callers can test their deferral
+    /// path: a blocked agent records no prompt and returns AgentBlocked.
+    #[test]
+    fn mock_wake_prompt_refuses_a_blocked_agent() {
+        let backend = MockBackend::new();
+        backend.set_wake_status(AgentStatus::Blocked);
+        let err = backend.wake_prompt("p1", "[wake]").expect_err("refused");
+        assert_eq!(*err.code(), BackendErrorCode::AgentBlocked);
+        assert!(backend.prompts().is_empty());
+        backend.set_wake_status(AgentStatus::Idle);
+        backend.wake_prompt("p1", "[wake]").expect("sent");
+        assert_eq!(
+            backend.prompts(),
+            vec![("p1".to_string(), "[wake]".to_string())]
+        );
+    }
 
     #[test]
     fn mock_records_prompts_and_keys() {

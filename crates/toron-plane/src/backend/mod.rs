@@ -16,6 +16,7 @@ pub mod rex_schema;
 pub mod superlogical;
 pub mod types;
 pub mod wait;
+pub mod wake_gate;
 
 pub use fallback::{FallbackBackend, PinnedPlane, PlanePin};
 pub use hc::{
@@ -30,6 +31,7 @@ pub use types::{
     BackendEvent, PaneId, PromptLanding, SpawnOptions, Subscription, WaitOptions, WorkspaceInfo,
 };
 pub use wait::{ACTIVITY_GATE_MS, PromptHost, PromptTarget, WaitOutcome, prompt_wait};
+pub use wake_gate::{WakeGate, gated_send, is_wake_deferral, wake_gate, wake_refusal};
 
 use std::time::Duration;
 
@@ -142,6 +144,28 @@ pub trait Backend: Send + Sync {
         _wait: Option<&WaitOptions>,
     ) -> Result<Value, BackendError> {
         Err(unsupported(self.name(), "prompt"))
+    }
+    /// Type an automatic wake note: only into an agent that reports `idle`
+    /// or `done`, never into one `blocked` on a permission, question or
+    /// sign-in dialog (see [`wake_gate`]). A refusal is `AgentBlocked` or
+    /// `AgentNotIdle` and means nothing was typed. The
+    /// default reads the target's status from [`Backend::agent_list`] (by
+    /// pane id or agent name) and types through [`Backend::prompt`], so a
+    /// backend that cannot list agents never types a wake.
+    fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, BackendError> {
+        wake_gate::gated_send(
+            target,
+            Duration::from_secs(10),
+            Duration::from_millis(100),
+            || {
+                let agents = self.agent_list()?;
+                Ok(agents
+                    .iter()
+                    .find(|a| a.pane_id == target || a.name.as_deref() == Some(target))
+                    .map_or(AgentStatus::Unknown, |a| a.agent_status))
+            },
+            || self.prompt(target, text, None),
+        )
     }
     /// Coded `agent.prompt` — landing data (status XOR protocol code), so a
     /// backend-agnostic caller can classify like the herdr client
