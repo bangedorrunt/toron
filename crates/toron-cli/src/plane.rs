@@ -1907,7 +1907,7 @@ pub async fn run_plane_command(command: &crate::cli::Command) -> anyhow::Result<
             if !crate::mailbox_source::daemon_url_is_loopback(dc.endpoint()) {
                 anyhow::bail!(
                     "plane commands need the daemon's store, but it is remote ({}): \
-                     unset TORON_MCP_URL / [mail.toron] url or run against the local daemon. \
+                     unset TORON_MCP_URL / stack.toml toron_url or run against the local daemon. \
                      Refusing to shadow-write a local store the daemon never wakes on (bd-d41q).",
                     dc.endpoint()
                 );

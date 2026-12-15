@@ -200,22 +200,6 @@ pub fn pick<T: PartialEq + Clone>(
     }
 }
 
-/// Say once per key that `stack.toml` wins over an older per-tool setting
-/// (flywheel's `[mail.toron] url`, `[backend] multiplexer`) that disagrees.
-pub fn report_shadowed(legacy: &str, key: &str, legacy_value: &str, file: &str) {
-    if legacy_value == file {
-        return;
-    }
-    static SEEN: OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
-    let seen = SEEN.get_or_init(Default::default);
-    let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.insert(key.to_string()) {
-        eprintln!(
-            "toron: stack.toml {key} = {file} wins over {legacy} = {legacy_value}; remove the older setting"
-        );
-    }
-}
-
 /// Say once per key that an environment variable overrides `stack.toml`.
 pub fn report_override(var: &str, key: &str, env: &str, file: &str) {
     static SEEN: OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();

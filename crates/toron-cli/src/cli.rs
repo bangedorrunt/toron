@@ -614,8 +614,7 @@ pub enum DaemonCommand {
 
 #[derive(Debug, Args)]
 pub struct DaemonArgs {
-    /// MCP-over-HTTP listen address for the daemon (defaults to the
-    /// flywheel `[mail.toron]` address).
+    /// MCP-over-HTTP listen address for the daemon.
     #[arg(long, default_value = crate::daemon::DEFAULT_ADDR)]
     pub addr: String,
 

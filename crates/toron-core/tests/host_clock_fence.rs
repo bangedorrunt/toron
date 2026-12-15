@@ -21,6 +21,12 @@ const NEEDLES: &[&str] = &[
 /// allowlisted file breaks the expected count instead of hiding behind it.
 const ALLOW: &[(&str, &str, usize, &str)] = &[
     (
+        "crates/toron-core/src/wake_measure.rs",
+        "SystemTime::now",
+        1,
+        "wake measurement timestamp (telemetry file, never state)",
+    ),
+    (
         "crates/toron-core/src/index/writer.rs",
         "SystemTime::now",
         1,

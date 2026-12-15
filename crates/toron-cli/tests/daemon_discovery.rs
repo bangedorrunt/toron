@@ -1,8 +1,8 @@
 // governed-by: ADR-0035
-//! wave8-b acceptance: one endpoint resolver — env > config > healthy
+//! wave8-b acceptance: one endpoint resolver — env > stack.toml > healthy
 //! default > embedded. Shelled-out `toron` with per-child env (never the
 //! parent's): a dead loopback URL for the failure arms (refused instantly,
-//! no daemon), a scrubbed HOME for the config arm, and the operator-shaped
+//! no daemon), a scratch `TORON_STACK` for the stack arm, and the operator-shaped
 //! `reserve list` for the no-refusal arm (exit 0 with a live daemon or an
 //! embedded store — both are success; the refusal was the bug).
 //!
@@ -51,26 +51,22 @@ fn env_url_wins_and_a_dead_one_fails_typed() {
 }
 
 #[test]
-fn config_url_wins_and_a_dead_one_fails_typed() {
-    let home = std::env::temp_dir().join(format!("toron-cli-ddisc-cfg-{}", std::process::id()));
-    let cfg_dir = home.join(".config").join("flywheel");
-    std::fs::create_dir_all(&cfg_dir).expect("sandbox config dir");
-    std::fs::write(
-        cfg_dir.join("config.toml"),
-        "[mail.toron]\nurl = \"http://127.0.0.1:9/mcp\"\n",
-    )
-    .expect("sandbox flywheel config");
+fn stack_url_wins_and_a_dead_one_fails_typed() {
+    let dir = std::env::temp_dir().join(format!("toron-cli-ddisc-stack-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("sandbox stack dir");
+    let stack = dir.join("stack.toml");
+    std::fs::write(&stack, "toron_url = \"http://127.0.0.1:9/mcp\"\n").expect("sandbox stack.toml");
     let mut cmd = toron();
-    cmd.env("HOME", &home)
+    cmd.env("TORON_STACK", &stack)
         .args(["reserve", "list", "--project", "flywheel"]);
     let out = run(cmd);
-    assert!(!out.status.success(), "a dead config daemon must fail loud");
+    assert!(!out.status.success(), "a dead stack daemon must fail loud");
     let err = stderr(&out);
     assert!(
         err.contains("127.0.0.1:9") && err.contains("toron serve --mcp-http"),
-        "typed refusal names the config endpoint + remedy, got: {err}"
+        "typed refusal names the stack endpoint + remedy, got: {err}"
     );
-    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

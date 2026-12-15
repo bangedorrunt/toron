@@ -16,7 +16,7 @@ use toron_core::inbox::InboxError;
 use crate::cli::{BoardCommand, Command, InboxCommand};
 use crate::output::{OutputFormat, render_json};
 
-/// Derive the daemon's `/v1/*` base URL from `TORON_MCP_URL` / `FLYWHEEL_TORON_URL`
+/// Derive the daemon's `/v1/*` base URL from `TORON_MCP_URL` / `stack.toml` `toron_url`
 /// unless `TORON_CLI_DIRECT=1` is set.
 pub fn daemon_v1_base_url(
     env_url: Option<&str>,
@@ -40,8 +40,8 @@ fn live_daemon_v1_base() -> Option<String> {
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let toron_mcp = std::env::var("TORON_MCP_URL").ok();
-    let fw_url = std::env::var("FLYWHEEL_TORON_URL").ok();
-    daemon_v1_base_url(toron_mcp.as_deref(), fw_url.as_deref(), direct)
+    let stack_url = crate::mailbox_source::configured_daemon_url();
+    daemon_v1_base_url(toron_mcp.as_deref(), stack_url.as_deref(), direct)
 }
 
 async fn try_daemon_v1_post(

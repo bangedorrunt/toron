@@ -10,8 +10,8 @@
 //! Unreserved. This module is the SAME mailbox selector flywheel uses:
 //!
 //! 1. `TORON_MCP_URL` env — explicit daemon URL.
-//! 2. Default `http://127.0.0.1:18080/mcp` when that port serves.
-//! 3. flywheel `[mail.toron] url` (best-effort config read).
+//! 2. `stack.toml` `toron_url`.
+//! 3. Default `http://127.0.0.1:18080/mcp` when that port serves.
 //! 4. Otherwise: embed once against the durable XDG root the daemon would
 //!    use — never a third dir.
 //!
@@ -32,7 +32,7 @@ use rmcp::transport::streamable_http_client::{
 };
 use serde_json::Value;
 
-/// The default toron daemon MCP endpoint (flywheel `[mail.toron]` default).
+/// The default toron daemon MCP endpoint.
 pub const DEFAULT_DAEMON_URL: &str = "http://127.0.0.1:18080/mcp";
 
 /// Hard ceiling for one daemon tool call (bd-gtqe). A wedged daemon used to
@@ -281,7 +281,7 @@ impl DaemonClient {
 /// The mailbox source for the robot path (bd-pin-public-plane-s-easy.14).
 ///
 /// `Daemon(url)` when a toron MCP HTTP endpoint is explicitly configured
-/// (`TORON_MCP_URL`, flywheel `[mail.toron] url`); `Embedded` otherwise —
+/// (`TORON_MCP_URL`, `stack.toml` `toron_url`); `Embedded` otherwise —
 /// the durable XDG root the daemon would use. A live default-port daemon
 /// with no configured URL refuses resolution loudly (one store).
 #[derive(Clone)]
@@ -466,7 +466,7 @@ pub struct ResolveInputs {
     pub store_root_explicit: bool,
     /// The durable default root (no pins); the default daemon serves this.
     pub default_store_root: PathBuf,
-    /// flywheel `[mail.toron] url`.
+    /// `stack.toml` `toron_url`.
     pub config_url: Option<String>,
     /// Default-port probe: the URL probed plus whether it answered.
     pub default_probe: (String, bool),
@@ -496,8 +496,7 @@ impl MailboxSource {
     /// 2. Explicit store root (`TORON_MCP_DATA_DIR` / `TORON_DATA_DIR` /
     ///    `TORON_DEMO`) that resolves away from the durable default —
     ///    embedded with a loud note, never discovered, never cross-store.
-    /// 3. `stack.toml` `toron_url`, else flywheel `[mail.toron] url` —
-    ///    configured daemon (connect loud; a `stack.toml` `store_id` must
+    /// 3. `stack.toml` `toron_url` — configured daemon (connect loud; a `stack.toml` `store_id` must
     ///    match the daemon's `/health`).
     /// 4. Default `http://127.0.0.1:18080/mcp` — used when its health probe
     ///    answers; connect-race failure falls back loud, never refuses.
@@ -630,13 +629,9 @@ async fn check_daemon_store_id(url: &str, expected: &str) -> anyhow::Result<()> 
     }
 }
 
-/// The configured daemon URL: `stack.toml` first, then the legacy read of
-/// flywheel's `[mail.toron] url`.
+/// The configured daemon URL: `stack.toml` `toron_url`.
 pub(crate) fn configured_daemon_url() -> Option<String> {
-    toron_core::config::stack::current()
-        .toron_url
-        .clone()
-        .or_else(flywheel_toron_url)
+    toron_core::config::stack::current().toron_url.clone()
 }
 
 /// True when a daemon endpoint URL is loopback (same machine): the
@@ -712,20 +707,6 @@ fn default_port_serving() -> bool {
         .unwrap_or("127.0.0.1:18080");
     let (addr, port) = host.split_once(':').unwrap_or((host, "18080"));
     port_serving(&format!("{addr}:{port}"))
-}
-
-/// flywheel `[mail.toron] url` (best-effort: `~/.config/flywheel/config.toml`).
-fn flywheel_toron_url() -> Option<String> {
-    let home = toron_core::config::home_env("HOME")?;
-    let path = home.join(".config").join("flywheel").join("config.toml");
-    let raw = std::fs::read_to_string(path).ok()?;
-    let value: toml::Value = toml::from_str(&raw).ok()?;
-    value
-        .get("mail")?
-        .get("toron")?
-        .get("url")?
-        .as_str()
-        .map(ToString::to_string)
 }
 
 #[cfg(test)]

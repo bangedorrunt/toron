@@ -257,8 +257,7 @@ writes it from what the machine resolves now, including the store id of the
 data root; `toron stack show` prints each value and where it came from.
 An environment variable of the same meaning (`TORON_DATA_DIR`,
 `TORON_MCP_URL`, `TORON_BACKEND`, `FLYWHEEL_BACKEND`) still wins and says so
-on stderr. The file wins over flywheel's older `[mail.toron] url` and
-`[backend] multiplexer`, also loudly. A daemon reached through `toron_url`
+on stderr. There is no other place to set these. A daemon reached through `toron_url`
 must report the file's `store_id` on `/health`, or the command stops. Tests
 never read the real file.
 

@@ -29,7 +29,7 @@ flowchart TB
 | Workflow YAML engine, @mention jobs, durable approvals | toron (fabric); flywheel runs it |
 | Beads | br |
 
-`FLYWHEEL_MAIL=toron` wires flywheel to it. With `[mail.toron] url` set, a standalone `toron serve --mcp-http` runs; unset, the mailbox embeds in flywheel. `flywheel setup-mcp --flywheel` points flywheel and every harness at the same daemon (`127.0.0.1:18080`).
+`FLYWHEEL_MAIL=toron` wires flywheel to it. With `toron_url` set in `stack.toml`, a standalone `toron serve --mcp-http` runs; unset, the mailbox embeds in flywheel. `flywheel setup-mcp --flywheel` points flywheel and every harness at the same daemon (`127.0.0.1:18080`).
 
 ## Rules that hold everywhere
 
