@@ -37,10 +37,6 @@ pub mod time_spec;
 pub mod topology;
 pub mod wake;
 
-/// Client/relay pool. rust-nostr 0.45 no longer nests protocol types under
-/// `nostr_sdk::nostr`; use `nostr_sdk::prelude::*` or the `nostr` crate.
-pub use nostr_sdk;
-
 #[cfg(test)]
 mod catalog_freshness_tests {
     /// Non-vacuous wrapper for `cargo test catalog_freshness` at workspace root.

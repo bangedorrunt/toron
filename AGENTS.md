@@ -123,8 +123,7 @@ clock (`index::writer::Clock`, µs; `engine::park::ParkClock`, ms) or a value
 its caller passes, once per decision. Only default construction
 (`Arc::new(SystemClock)`, `Arc::new(system_clock_ms)`) names the system
 clock; `tests/host_clock_fence.rs` enforces it. Simulations:
-`tests/sim_reservations.rs` (`PROPTEST_CASES` digs deeper) and
-`bus/relay_sim.rs`.
+`tests/sim_reservations.rs` (`PROPTEST_CASES` digs deeper).
 
 ## Test sandbox (hard)
 

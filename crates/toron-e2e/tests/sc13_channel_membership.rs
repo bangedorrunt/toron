@@ -25,7 +25,7 @@
 //! Gate: `cargo test -p toron-e2e --features p2`.
 #![cfg(feature = "p2")]
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_workflow::channels::{
     CHANNEL_CREATE, CHANNEL_MESSAGE, CHANNEL_MESSAGE_LEGACY, ChannelStore, REACTION,
 };

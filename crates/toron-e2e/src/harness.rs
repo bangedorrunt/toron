@@ -83,7 +83,7 @@ impl TestDaemon {
     }
 
     /// Publish a signed event onto the bus (send_event).
-    pub async fn send_event(&self, event: &nostr_sdk::prelude::Event) -> anyhow::Result<()> {
+    pub async fn send_event(&self, event: &nostr::prelude::Event) -> anyhow::Result<()> {
         self.bus.publish(event.clone()).await?;
         Ok(())
     }
@@ -101,7 +101,7 @@ impl TestDaemon {
         &self,
         mut sub: toron_core::bus::Subscription,
         max: usize,
-    ) -> Vec<nostr_sdk::prelude::Event> {
+    ) -> Vec<nostr::prelude::Event> {
         let mut events = Vec::new();
         for _ in 0..max {
             match sub.next().await {

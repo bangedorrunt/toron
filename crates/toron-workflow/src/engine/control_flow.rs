@@ -809,7 +809,7 @@ pub(crate) fn is_approval_decision(action: &Action, value: &serde_json::Value) -
 ///
 /// The stamp is a pure builder: given a tags vector, returns a new vector
 /// with the marker `t`-tag appended (idempotent — never double-stamps).
-pub fn stamp_workflow_emitted(tags: Vec<nostr_sdk::prelude::Tag>) -> Vec<nostr_sdk::prelude::Tag> {
+pub fn stamp_workflow_emitted(tags: Vec<nostr::prelude::Tag>) -> Vec<nostr::prelude::Tag> {
     use crate::trigger_filter::WORKFLOW_EMITTED_TAG;
     if tags.iter().any(|t| {
         t.as_slice().first().map(String::as_str) == Some("t")
@@ -818,7 +818,7 @@ pub fn stamp_workflow_emitted(tags: Vec<nostr_sdk::prelude::Tag>) -> Vec<nostr_s
         return tags;
     }
     let mut out = tags;
-    out.push(nostr_sdk::prelude::Tag::parse(["t", WORKFLOW_EMITTED_TAG]).expect("stamp tag"));
+    out.push(nostr::prelude::Tag::parse(["t", WORKFLOW_EMITTED_TAG]).expect("stamp tag"));
     out
 }
 
@@ -837,12 +837,12 @@ pub fn stamp_workflow_emitted(tags: Vec<nostr_sdk::prelude::Tag>) -> Vec<nostr_s
 /// The event is addressable by run id (`d` = run_id), matching the
 /// WORKFLOW_RUN_FIRST..=LAST registry contract.
 pub fn build_workflow_run_terminal(
-    keys: &nostr_sdk::prelude::Keys,
+    keys: &nostr::prelude::Keys,
     run_id: &str,
     outcome: &serde_json::Value,
-    timestamp: nostr_sdk::prelude::Timestamp,
-) -> anyhow::Result<nostr_sdk::prelude::Event> {
-    use nostr_sdk::prelude::Tag;
+    timestamp: nostr::prelude::Timestamp,
+) -> anyhow::Result<nostr::prelude::Event> {
+    use nostr::prelude::Tag;
     use toron_core::nostr::event::build_event;
     use toron_core::nostr::kinds::{WORKFLOW_RUN_LAST, toron_kind};
 

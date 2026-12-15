@@ -14,7 +14,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::bus::in_process::{AuthPolicy, InProcessBusConfig};
 use toron_core::bus::presence::PresenceBroker;
 use toron_core::bus::{Bus, InProcessBus};

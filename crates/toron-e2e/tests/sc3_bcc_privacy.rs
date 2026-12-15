@@ -13,7 +13,7 @@
 //! Gate: `cargo test -p toron-e2e --features p1`.
 #![cfg(feature = "p1")]
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::nostr::gift_wrap;
 
 /// `p`-tag roles in a rumor: ["p", npub, relay, role].

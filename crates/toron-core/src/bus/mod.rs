@@ -3,9 +3,9 @@
 
 //! Bus trait + Filter/Subscription model.
 //!
-//! Mailbox core and projection depend only on [`Bus`] — swap `InProcessBus`
-//! (channels) vs `RelayBus` (WS) without tool changes. Events are
-//! wire-identical across both.
+//! Mailbox core and projection depend only on [`Bus`]; the one bus is
+//! `InProcessBus` inside toron serve. Relay federation (`RelayBus`) was
+//! removed on 2026-12-15 with the nostr-sdk dependency.
 
 pub mod addressable;
 pub mod common;
@@ -17,13 +17,8 @@ pub mod filter;
 pub mod http_guard;
 pub mod in_process;
 pub mod inspection;
-#[cfg(test)]
-mod mock_relay;
 pub mod presence;
 pub mod reconcile;
-pub mod relay_bus;
-#[cfg(test)]
-mod relay_sim;
 pub mod scoping;
 pub mod subscription;
 pub mod ttl;
@@ -46,7 +41,6 @@ pub use filter::{
 };
 pub use http_guard::{FEED_MAX_LIMIT, clamp_feed_limit, is_private_ip};
 pub use in_process::InProcessBus;
-pub use relay_bus::{RelayBus, RelayBusConfig, RelayConfig, RelayRole};
 pub use scoping::{
     is_ephemeral_kind, is_metadata_hiding_kind, project_scoping_tags, with_project_scoping,
 };

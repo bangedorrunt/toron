@@ -1041,9 +1041,8 @@ impl UnwrapPipeline {
 
     /// bd-verify-once-ph7t: projection for events the bus already verified.
     /// The trust boundary is the bus: every publish is schnorr-verified at
-    /// ingress (`InProcessBus::publish` → `verify_publish_event`), and relay
-    /// replay verifies at ingress (`relay_bus.rs`) before the event enters
-    /// the store. Bus-driven loops consume events ONLY from bus
+    /// ingress (`InProcessBus::publish` → `verify_publish_event`) before the
+    /// event enters the store. Bus-driven loops consume events ONLY from bus
     /// subscriptions, so re-verifying here doubles the schnorr verify + the
     /// canonical serialization per event (~100us/event; matters at replay
     /// bursts and projection catch-up).

@@ -21,7 +21,6 @@ anyhow = "1"
 async-trait = "0.1"
 thiserror = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
-nostr-sdk = "0.45.2"
 nostr = { version = "0.45.3", features = ["nip44", "nip49", "nip59", "os-rng"] }
 negentropy = "0.5"
 hex = "0.4"
@@ -47,7 +46,6 @@ elm-effect-xstate = { git = "https://github.com/bangedorrunt/elm-effect-rs", rev
 fault-injection = []
 
 [dev-dependencies]
-tokio-tungstenite = "0.24"
 tempfile = "3"
 toron-core = { path = ".", features = ["fault-injection"] }
 proptest = "1.11"

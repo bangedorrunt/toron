@@ -4,7 +4,7 @@
 //! Smoke test: daemon boots + `health_check` equivalent + send/subscribe
 //! round-trip. Acceptance gate for the harness skeleton.
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::bus::{Filter, SubscriptionEvent};
 use toron_e2e::harness::TestDaemon;
 

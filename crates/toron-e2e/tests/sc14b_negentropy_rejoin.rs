@@ -11,7 +11,7 @@
 //! Gate: `cargo test -p toron-e2e --features p2` (or `federation`).
 #![cfg(feature = "p2")]
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::bus::event_store::BusEventStore;
 use toron_core::index::schema;
 

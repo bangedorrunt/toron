@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use nostr::prelude::Tag;
+use ::nostr::prelude::Tag;
 use serde::{Deserialize, Serialize};
 
 use crate::nostr::event::build_event;
@@ -204,7 +204,7 @@ mod tests {
     use crate::bus::in_process::{InProcessBus, InProcessBusConfig};
     use crate::bus::{Filter, SubscriptionEvent};
     use crate::index::schema;
-    use nostr::prelude::Kind;
+    use ::nostr::prelude::Kind;
     use std::sync::Arc;
     use tempfile::TempDir;
 

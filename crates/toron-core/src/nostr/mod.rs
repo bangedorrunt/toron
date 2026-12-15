@@ -5,8 +5,7 @@
 //!
 //! Pure — no I/O. Every bus publish goes through [`event::build_event`].
 //!
-//! rust-nostr 0.45 split protocol types into the `nostr` crate (no longer
-//! nested under `nostr_sdk::nostr`). Types are re-exported here so the rest
+//! Protocol types come from the `nostr` crate. They are re-exported here so the rest
 //! of toron-core can `use crate::nostr::{Event, Keys, ...}` without colliding
 //! with the external `::nostr` crate path.
 

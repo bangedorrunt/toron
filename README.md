@@ -17,17 +17,16 @@ with no orchestrator in the hot path.
    │   Workflow engine (in-house durable) ──▶ triggers/actions │               │
    │   Backend trait ──▶ rex (hc fallback)                                   ▼ │
    │                                      InProcessBus (tokio broadcast+SQLite)│
-   │   toron-mcp server ◀── MCP (stdio/HTTP) ── agents    │ (opt. RelayBus→relay)│
-   └───────────▲──────────────────────────────│──────────────────────────────┘
-               │ MCP                           │ (opt. wss federate)
-   agents: pi · opencode · claude (external)     external relays (opt-in)
+   │   toron-mcp server ◀── MCP (stdio/HTTP) ── agents                         │
+   └───────────▲─────────────────────────────────────────────────────────────┘
+               │ MCP
+   agents: pi · opencode · claude (external)
         peer mail: agent → MCP → toron → bus → toron → MCP → agent
         (flywheel only dispatches/monitors — never in the peer path)
 ```
 
-> **Local-first by default, federated on demand.** One process (no Postgres, no
-> Redis) serves a full agent swarm. Point it at external relays to collaborate
-> across machines or operators.
+> **Local-first.** One process (no Postgres, no Redis) serves a full agent
+> swarm on one machine. Relay federation was removed on 2026-12-15.
 
 ---
 
@@ -48,10 +47,9 @@ raises the ceiling with Nostr:
 | Mail privacy | plaintext SQLite | plaintext relay (membership-gated) | **NIP-17 E2E gift-wrap** |
 | Delivery | poll inbox | relay push | **bus push (sub-50ms)** |
 | Automation | none | YAML workflow (in-process, approval can't resume) | **Durable workflow (crash-survivable, no server)** |
-| Federation | impossible | single owned relay | **opt-in multi-relay** |
 | Footprint | one process | Postgres + Redis + relay | **one embedded process** |
 
-toron = AM-Rust's tool surface + Nostr's trust/privacy/federation + in-house
+toron = AM-Rust's tool surface + Nostr's trust and privacy + in-house
 durable execution + flywheel's swarm orchestration.
 
 ---
@@ -87,7 +85,7 @@ lineage. The live surface is 38 parity + 3 additive tools — run
   _precommit_guard`.
 
 Plus: CLI robot mode + metrics (parity); `#![forbid(unsafe_code)]`; Git-backed
-human-auditable archive; two-source disaster recovery (Git + relay replay).
+human-auditable archive; disaster recovery from the Git archive.
 
 ### Phase 2 — Collaboration & Automation (superset, exceeds both references)
 

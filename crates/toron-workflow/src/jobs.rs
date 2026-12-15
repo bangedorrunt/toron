@@ -10,9 +10,8 @@
 //! frozen registry).
 //!
 //! Claim resolution on the InProcessBus is a **total order** — the first
-//! observed `43002` for a `(job-id, e)` wins. Federated claim races (two
-//! agents claim on different relays simultaneously) are a P2.2 problem when
-//! RelayBus lands; this module documents that boundary.
+//! observed `43002` for a `(job-id, e)` wins. Relay federation was removed
+//! on 2026-12-15, so there is no cross-relay claim race to resolve.
 
 use std::collections::HashMap;
 

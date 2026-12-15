@@ -4,9 +4,8 @@
 //! Subscription model for the [`Bus`](crate::bus::Bus) trait.
 //!
 //! A subscription delivers matched events then an EOSE-equivalent marker,
-//! followed by live events. Transport-agnostic: the bus implementation feeds a
-//! channel; `RelayBus` maps WS frames onto the same shape so mailbox code is
-//! identical for both buses.
+//! followed by live events. The bus implementation feeds a channel, so
+//! mailbox code never sees the transport.
 
 use tokio::sync::mpsc;
 

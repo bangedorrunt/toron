@@ -7,7 +7,7 @@
 //!
 //! This is the **mailbox layer**: tools publish signed events to the [`Bus`]
 //! and query the projection. It depends only on the bus + nostr/keys/archive
-//! layers — swap `InProcessBus` ↔ `RelayBus` without tool changes.
+//! layers, never on a bus implementation.
 //!
 //! bd-led.5.1 ships the Infrastructure cluster (health_check, ensure_project,
 //! install/uninstall_precommit_guard). Subsequent `.5.x` beads add the other

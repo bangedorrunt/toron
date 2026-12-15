@@ -18,7 +18,6 @@ p4 = ["p5"]
 toron-core = { path = "../toron-core" }
 toron-plane = { path = "../toron-plane" }
 tokio = { version = "1", features = ["full"] }
-nostr-sdk = "0.45.2"
 nostr = { version = "0.45.3", features = ["nip44", "nip59", "os-rng"] }
 uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
@@ -27,5 +26,4 @@ serde_json = "1"
 
 [dev-dependencies]
 toron-workflow = { path = "../toron-workflow" }
-nostr-sdk = "0.45.2"
 nostr = { version = "0.45.3", features = ["nip44", "nip59", "os-rng"] }

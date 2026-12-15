@@ -205,7 +205,7 @@ mod tests {
     use super::*;
     use crate::nostr::Keys;
     use crate::nostr::gift_wrap;
-    use nostr_sdk::prelude::*;
+    use ::nostr::prelude::*;
 
     /// Build a rumor + gift-wrap envelope with a FIXED envelope timestamp so
     /// tests can invert envelope order vs rumor order (G7).

@@ -15,7 +15,7 @@
 //! Gate: `cargo test -p toron-e2e --features p1`.
 #![cfg(feature = "p1")]
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::index::schema;
 use toron_core::nostr::proof::{
     Attestation, NonceStore, ProofClaim, ProofError, ProofGate, build_attestation_event,

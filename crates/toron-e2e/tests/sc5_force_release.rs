@@ -23,7 +23,7 @@
 
 use std::sync::Arc;
 
-use nostr_sdk::prelude::*;
+use nostr::prelude::*;
 use toron_core::bus::InProcessBus;
 use toron_core::bus::addressable::is_revocation;
 use toron_core::bus::in_process::{AuthPolicy, InProcessBusConfig};
