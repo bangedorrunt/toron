@@ -408,10 +408,13 @@ async fn a_supervisor_cannot_verdict_its_own_task_but_can_verdict_a_captains() {
         (Some(Role::Supervisor), "verdict@1")
     );
     assert!(
-        !expected.contains(&"control/verdict".to_string()),
+        !expected.iter().any(|i: &String| i == "control/verdict"),
         "{expected:?}"
     );
-    assert!(expected.contains(&"task/*".to_string()), "{expected:?}");
+    assert!(
+        expected.iter().any(|i: &String| i == "task/*"),
+        "{expected:?}"
+    );
 
     let m = q.msg(SUP);
     put(&s, &mut q, verdict(m, CAP, CTX, "t-cap")).await;

@@ -106,7 +106,7 @@ mod tests {
     use std::time::Duration;
 
     fn run(readings: &[AgentStatus]) -> (Result<&'static str, BackendError>, usize) {
-        let seq = RefCell::new(readings.to_vec().into_iter());
+        let seq = RefCell::new(readings.iter().copied());
         let last = *readings.last().expect("readings");
         let reads = RefCell::new(0usize);
         let out = gated_send(

@@ -1685,8 +1685,8 @@ mod tests {
         index.write().expect("write index");
 
         let staged = staged_paths(&repo);
-        assert!(staged.contains(&"src/lib.rs".to_string()));
-        assert!(staged.contains(&"Cargo.toml".to_string()));
+        assert!(staged.iter().any(|i| i == "src/lib.rs"));
+        assert!(staged.iter().any(|i| i == "Cargo.toml"));
         drop(repo);
         let _ = std::fs::remove_dir_all(root);
     }

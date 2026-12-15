@@ -5313,7 +5313,7 @@ mod tests {
             .await
             .expect("check");
         assert!(
-            emitted.contains(&"post-123".to_string()),
+            emitted.iter().any(|i: &String| i == "post-123"),
             "overdue post emitted"
         );
         let filter = crate::bus::Filter::new()
@@ -5452,7 +5452,7 @@ mod tests {
             .await
             .expect("check");
         assert!(
-            emitted.contains(&"post-fan".to_string()),
+            emitted.iter().any(|i: &String| i == "post-fan"),
             "partial read still overdue for RoseDune"
         );
         let _ = std::fs::remove_file(&db_path);
@@ -5495,7 +5495,7 @@ mod tests {
             .await
             .expect("check");
         assert!(
-            emitted.contains(&"post-both".to_string()),
+            emitted.iter().any(|i: &String| i == "post-both"),
             "read alone must not satisfy the ack SLA"
         );
 
@@ -5521,7 +5521,7 @@ mod tests {
             .await
             .expect("check after ack");
         assert!(
-            !emitted.contains(&"post-both".to_string()),
+            !emitted.iter().any(|i: &String| i == "post-both"),
             "all acked → silent"
         );
         let _ = std::fs::remove_file(&db_path);

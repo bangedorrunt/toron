@@ -254,7 +254,7 @@ async fn sc25_migration_folds_preexisting_path_slug_rows_read_only() {
         .expect("reconcile");
     let set = mailbox.project_read_set(SHORT).await;
     assert!(
-        set.contains(&legacy_slug.to_string()),
+        set.iter().any(|i: &String| i == legacy_slug),
         "legacy path-slug root is aliased read-only: {set:?}"
     );
 

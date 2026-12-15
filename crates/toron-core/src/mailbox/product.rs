@@ -104,7 +104,7 @@ impl Mailbox {
             .as_ref()
             .map(member_projects_of)
             .unwrap_or_default();
-        if members.contains(&project_slug.to_string()) {
+        if members.iter().any(|i: &String| i == project_slug) {
             let name = existing
                 .as_ref()
                 .and_then(parse_product_name)

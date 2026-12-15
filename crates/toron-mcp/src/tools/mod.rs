@@ -546,11 +546,13 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(
-            props("whois").contains(&"npub".to_string()),
+            props("whois").iter().any(|i: &String| i == "npub"),
             "whois schema must expose npub"
         );
         assert!(
-            props("whois").contains(&"last_active_ts_us".to_string()),
+            props("whois")
+                .iter()
+                .any(|i: &String| i == "last_active_ts_us"),
             "whois schema must expose *_ts_us timestamp"
         );
         let schema_obj = by("send_message")
@@ -590,7 +592,9 @@ mod tests {
             "set_contact_policy wrapper must be object"
         );
         assert!(
-            props("set_contact_policy").contains(&"event_id".to_string()),
+            props("set_contact_policy")
+                .iter()
+                .any(|i: &String| i == "event_id"),
             "set_contact_policy schema must expose event_id"
         );
     }

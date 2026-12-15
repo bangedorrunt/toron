@@ -1024,7 +1024,7 @@ impl Mailbox {
             let mut roles = latest
                 .map(crate::nostr::identity::profile_roles)
                 .unwrap_or_default();
-            if !roles.contains(&role.to_string()) {
+            if !roles.iter().any(|i: &String| i == role) {
                 roles.push(role.to_string());
                 let profile = latest
                     .and_then(crate::nostr::identity::parse_profile)
@@ -4454,16 +4454,18 @@ mod tests {
         std::fs::create_dir_all(legacy.join("agents")).unwrap();
         let aliases = mailbox.project_slug_aliases("demo");
         assert!(
-            aliases.contains(&"demo".to_string()),
+            aliases.iter().any(|i: &String| i == "demo"),
             "the given slug is always an alias: {aliases:?}"
         );
         assert!(
-            aliases.contains(&"tmp/legacy/workspace/demo".to_string()),
+            aliases
+                .iter()
+                .any(|i: &String| i == "tmp/legacy/workspace/demo"),
             "legacy path-slug root found via basename: {aliases:?}"
         );
         let fresh = mailbox.project_slug_aliases("tmp/x/workspace/demo");
         assert!(
-            fresh.contains(&"demo".to_string()),
+            fresh.iter().any(|i: &String| i == "demo"),
             "reverse direction: {fresh:?}"
         );
         let _ = std::fs::remove_file(&db_path);
@@ -4499,7 +4501,7 @@ mod tests {
             .expect("profile event");
         let roles = crate::nostr::identity::profile_roles(ev);
         assert!(
-            roles.contains(&"wheelhouse".to_string()),
+            roles.iter().any(|i| i == "wheelhouse"),
             "profile must carry role=wheelhouse tag: {roles:?}"
         );
         let list = mailbox.list_role_pins("demo").await.expect("list");

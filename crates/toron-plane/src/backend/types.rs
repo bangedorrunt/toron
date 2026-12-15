@@ -131,26 +131,6 @@ pub struct SpawnOptions {
     pub cwd: Option<String>,
 }
 
-#[cfg(test)]
-mod backend_types_s1 {
-    use super::*;
-
-    #[test]
-    fn pane_id_opaque_compare_clone_only() {
-        let a = PaneId::new("w1:p1");
-        let b = PaneId::from("w1:p1");
-        let c: PaneId = "w1:p2".into();
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(a.as_str(), "w1:p1");
-        assert_eq!(a.clone().into_string(), "w1:p1");
-        assert!(PaneId::empty().is_empty());
-        let json = serde_json::to_string(&a).expect("serializes");
-        assert_eq!(json, "\"w1:p1\"");
-        assert_eq!(serde_json::from_str::<PaneId>(&json).expect("parses"), a);
-    }
-}
-
 /// Source id for toron mail-identity pane stamps (bd-6f57). Display-only
 /// metadata — never steals lifecycle authority from the multiplexer.
 pub const MAIL_IDENTITY_SOURCE: &str = "toron:mail-identity";
@@ -287,4 +267,24 @@ pub fn report_metadata_params(pane_id: &str, pin: &str, project: &str, npub: &st
             TOKEN_NPUB: npub,
         },
     })
+}
+
+#[cfg(test)]
+mod backend_types_s1 {
+    use super::*;
+
+    #[test]
+    fn pane_id_opaque_compare_clone_only() {
+        let a = PaneId::new("w1:p1");
+        let b = PaneId::from("w1:p1");
+        let c: PaneId = "w1:p2".into();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.as_str(), "w1:p1");
+        assert_eq!(a.clone().into_string(), "w1:p1");
+        assert!(PaneId::empty().is_empty());
+        let json = serde_json::to_string(&a).expect("serializes");
+        assert_eq!(json, "\"w1:p1\"");
+        assert_eq!(serde_json::from_str::<PaneId>(&json).expect("parses"), a);
+    }
 }

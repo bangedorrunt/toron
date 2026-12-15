@@ -684,7 +684,7 @@ mod tests {
             assert_eq!(contract, format!("{name}@1"));
             assert_eq!(expected, allow_list);
             let leaked = match class {
-                Class::Task => expected.contains(&"task/*".to_string()),
+                Class::Task => expected.iter().any(|i: &String| i == "task/*"),
                 _ => expected.iter().any(|e| e == &format!("control/{name}")),
             };
             assert!(!leaked, "the attempted verb is offered back: {expected:?}");
@@ -727,10 +727,10 @@ mod tests {
         };
         assert_eq!(role, Some(Role::Supervisor));
         assert!(
-            !expected.contains(&"control/verdict".to_string()),
+            !expected.iter().any(|i: &String| i == "control/verdict"),
             "the attempted verb is not offered back: {expected:?}"
         );
-        assert!(expected.contains(&"control/steer".to_string()));
+        assert!(expected.iter().any(|i: &String| i == "control/steer"));
         assert!(
             a.check_send(
                 Standing::Holds(Role::Supervisor),

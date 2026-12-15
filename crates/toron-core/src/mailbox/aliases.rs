@@ -358,14 +358,21 @@ mod tests {
         canonicalize(Some(&pool), "/Users/bangedorrunt/workspace/toron", NOW_US).await;
         canonicalize(Some(&pool), "/srv/legacy/toron", NOW_US).await;
         let set = alias_read_set(Some(&pool), "/Users/bangedorrunt/workspace/toron", NOW_US).await;
-        assert!(set.contains(&"toron".to_string()));
-        assert!(set.contains(&"/Users/bangedorrunt/workspace/toron".to_string()));
+        assert!(set.iter().any(|i: &String| i == "toron"));
         assert!(
-            set.contains(&"/srv/legacy/toron".to_string()),
+            set.iter()
+                .any(|i: &String| i == "/Users/bangedorrunt/workspace/toron")
+        );
+        assert!(
+            set.iter().any(|i: &String| i == "/srv/legacy/toron"),
             "legacy path-slug rows stay addressable: {set:?}"
         );
         let via_canonical = alias_read_set(Some(&pool), "toron", NOW_US).await;
-        assert!(via_canonical.contains(&"/srv/legacy/toron".to_string()));
+        assert!(
+            via_canonical
+                .iter()
+                .any(|i: &String| i == "/srv/legacy/toron")
+        );
     }
 
     #[tokio::test]
@@ -383,8 +390,14 @@ mod tests {
         assert_eq!(inserted, 2, "both spellings of the path-form root fold");
 
         let set = alias_read_set(Some(&pool), "toron", NOW_US).await;
-        assert!(set.contains(&"Users/bangedorrunt/workspace/toron".to_string()));
-        assert!(set.contains(&"/Users/bangedorrunt/workspace/toron".to_string()));
+        assert!(
+            set.iter()
+                .any(|i: &String| i == "Users/bangedorrunt/workspace/toron")
+        );
+        assert!(
+            set.iter()
+                .any(|i: &String| i == "/Users/bangedorrunt/workspace/toron")
+        );
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }

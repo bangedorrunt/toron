@@ -117,12 +117,12 @@ fn adr0027_s1_toron_mail_send_rejects_unknown_wake() {
     assert!(Wake::parse("bogus").is_err());
 }
 
-/// NOTE (bd-8jgv): removed `rejects_unknown_priority`, `rejects_unknown_audience`,
-/// and `human_fanout_hard_error` — pure library-level replays of the
-/// `send_tags` unit matrix (`send_tags_parse_rejects_unknown_enums`,
-/// `send_tags_validate_send_guards`), same `SendTags` calls, no subprocess.
-/// `rejects_unknown_wake` stays: it additionally pins the CLI `--help`
-/// vocabulary surface, a risk the unit tests cannot reach.
+// NOTE (bd-8jgv): removed `rejects_unknown_priority`, `rejects_unknown_audience`,
+// and `human_fanout_hard_error` — pure library-level replays of the
+// `send_tags` unit matrix (`send_tags_parse_rejects_unknown_enums`,
+// `send_tags_validate_send_guards`), same `SendTags` calls, no subprocess.
+// `rejects_unknown_wake` stays: it additionally pins the CLI `--help`
+// vocabulary surface, a risk the unit tests cannot reach.
 
 #[test]
 fn adr0027_s1_toron_receipt_help_lists_get_and_list() {

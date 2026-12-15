@@ -4584,7 +4584,10 @@ mod tests {
             "a genuinely disjoint path stays clear"
         );
         assert!(
-            report.clear_paths.contains(&"docs/readme.md".to_string()),
+            report
+                .clear_paths
+                .iter()
+                .any(|i: &String| i == "docs/readme.md"),
             "and lands in clear_paths, so clear_paths now means 'nobody holds \
              or declared it': {:?}",
             report.clear_paths
@@ -4606,7 +4609,11 @@ mod tests {
             .await
             .expect("own conflicts");
         assert!(
-            !own.has_soft_conflicts && own.clear_paths.contains(&"crates/x/src/y.rs".to_string()),
+            !own.has_soft_conflicts
+                && own
+                    .clear_paths
+                    .iter()
+                    .any(|i: &String| i == "crates/x/src/y.rs"),
             "your own shared lease is not a conflict with yourself: {own:?}"
         );
 
@@ -4804,7 +4811,7 @@ mod tests {
             .await
             .expect("clear");
         assert!(clear.conflict_free);
-        assert!(clear.clear_paths.contains(&"docs/x.md".to_string()));
+        assert!(clear.clear_paths.iter().any(|i: &String| i == "docs/x.md"));
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -4861,7 +4868,10 @@ mod tests {
 
         let report = check(&mailbox).await;
         assert!(
-            report.clear_paths.contains(&"src/fleeting.rs".to_string()),
+            report
+                .clear_paths
+                .iter()
+                .any(|i: &String| i == "src/fleeting.rs"),
             "expired clean lease frees at once"
         );
         assert!(
@@ -4911,7 +4921,10 @@ mod tests {
         .expect("clear held-dirty");
         let report = check(&mailbox).await;
         assert!(
-            report.clear_paths.contains(&"src/fleeting.rs".to_string()),
+            report
+                .clear_paths
+                .iter()
+                .any(|i: &String| i == "src/fleeting.rs"),
             "cleared held-dirty frees: {:?}",
             report.conflicts
         );
@@ -4954,7 +4967,11 @@ mod tests {
             .await
             .expect("conflict check");
         assert!(
-            free.conflict_free && free.clear_paths.contains(&"src/oracle.rs".to_string()),
+            free.conflict_free
+                && free
+                    .clear_paths
+                    .iter()
+                    .any(|i: &String| i == "src/oracle.rs"),
             "rootless expiry is free: {free:?}"
         );
         sqlx::query(
@@ -6443,7 +6460,12 @@ mod tests {
                 .iter()
                 .any(|h| h == "BlueLake")
         );
-        assert!(report.clear_paths.contains(&"clear/c.md".to_string()));
+        assert!(
+            report
+                .clear_paths
+                .iter()
+                .any(|i: &String| i == "clear/c.md")
+        );
         assert_eq!(report.total_conflicting_reservations, 1, "hard count only");
 
         let _ = std::fs::remove_file(&db_path);

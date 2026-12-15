@@ -1994,7 +1994,7 @@ mod reserve_warn_scan_tests {
         std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
 
         let files = repo_relative_files_within(&root, Duration::from_secs(1));
-        assert!(files.contains(&"src/main.rs".to_string()), "{files:?}");
+        assert!(files.iter().any(|i| i == "src/main.rs"), "{files:?}");
         assert!(
             !files.iter().any(|f| f.starts_with("target/")
                 || f.starts_with(".git/")

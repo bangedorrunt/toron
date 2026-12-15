@@ -829,13 +829,14 @@ mod tests {
             .await
             .expect("summary");
         assert_eq!(summary.message_count, 3);
-        assert!(summary.participants.contains(&"PiAlpha".to_string()));
+        assert!(summary.participants.iter().any(|i: &String| i == "PiAlpha"));
         assert!(
             summary
                 .key_points
-                .contains(&"Fix the flaky test".to_string())
+                .iter()
+                .any(|i: &String| i == "Fix the flaky test")
         );
-        assert!(summary.key_points.contains(&"Ship it".to_string()));
+        assert!(summary.key_points.iter().any(|i: &String| i == "Ship it"));
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
