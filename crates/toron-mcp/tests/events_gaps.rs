@@ -72,6 +72,7 @@ async fn stream_gap(store: &Arc<SqliteSubscriptionStore>, id: &str, cursor: u64)
             toron_mcp::events_stream::StreamDeps {
                 store: store.clone(),
                 tokens,
+                wake: None,
             },
             toron_mcp::events_stream::stream_intercept,
         ));

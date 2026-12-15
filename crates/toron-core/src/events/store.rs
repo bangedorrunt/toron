@@ -10,6 +10,18 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
+/// Bumped after every stored delivery, so a stream waits on it instead of
+/// polling (architecture proposal step 4e). Process-wide: one serve per
+/// process, and a stream re-reads only its own subscription when woken.
+static APPENDED: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+/// A receiver that changes whenever any subscription gets a delivery.
+#[must_use]
+pub fn appended() -> tokio::sync::watch::Receiver<u64> {
+    APPENDED.subscribe()
+}
+
 pub const MAX_PIN_TTL_US: i64 = 24 * 60 * 60 * 1_000_000;
 /// A delivery row is a hint, not a second bus: keep the table bounded by both
 /// age and count per subscription, pruned on append and by the sweep (ADR-0039).
@@ -462,6 +474,7 @@ impl SubscriptionStore for SqliteSubscriptionStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        APPENDED.send_modify(|n| *n = n.wrapping_add(1));
         Ok(())
     }
 

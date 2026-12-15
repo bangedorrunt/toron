@@ -21,11 +21,12 @@ pub mod seat_gate;
 pub mod serve_lock;
 pub mod server;
 pub mod tools;
+pub mod wake;
 pub mod workflow_host;
 
 pub use resources::RESOURCES;
 pub use server::{
-    ToronServer, command_mailbox, demo_mailbox, router, router_with_isolated, serve_http,
-    serve_stdio,
+    ToronServer, command_mailbox, demo_mailbox, isolated_serve, router, router_with_isolated,
+    serve_http, serve_stdio,
 };
 pub use tools::{ToJson, ToolServer};

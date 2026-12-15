@@ -49,13 +49,15 @@ pub async fn upsert_subscription(
 /// for rmcp, so the layer never rejects a request rmcp would have accepted.
 pub const MCP_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
-const POLL_MS: u64 = 200;
 const HEARTBEAT_MS: u64 = 5000;
 
 #[derive(Clone)]
 pub struct StreamDeps {
     pub store: Arc<dyn SubscriptionStore>,
     pub tokens: Arc<dyn TokenStore>,
+    /// Seat presence for the wake decider (ADR-0049); `None` where no
+    /// decider runs (tests of the stream alone).
+    pub wake: Option<Arc<crate::wake::Wake>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,10 @@ struct StreamHost {
     result_id: Value,
     /// Granted heartbeat interval, suggested by the client in heartbeatMs.
     heartbeat_ms: u64,
+    /// Changes whenever any subscription gets a delivery.
+    appended: tokio::sync::watch::Receiver<u64>,
+    /// The seat's presence, held while this stream is open.
+    _seat: Option<crate::wake::SeatGuard>,
 }
 
 impl StreamHost {
@@ -448,8 +454,26 @@ pub async fn stream_intercept(
         .as_u64()
         .map(|v| v.clamp(1000, 60_000))
         .unwrap_or(HEARTBEAT_MS);
-    stream_sse_with_correlation(state, sub.id, correlation, cursor, result_id, heartbeat_ms)
-        .into_response()
+    // ADR-0049: a seat's adapter that can push counts as present; one that
+    // says it cannot (`"push": false`) leaves the seat to the typed note.
+    let seat = match (&principal, &state.wake) {
+        (toron_core::events::principal::Principal::Pin { pin, project }, Some(wake))
+            if params["push"].as_bool() != Some(false) =>
+        {
+            Some(wake.connect(project, pin).await)
+        }
+        _ => None,
+    };
+    stream_sse_with_correlation(
+        state,
+        sub.id,
+        correlation,
+        cursor,
+        result_id,
+        heartbeat_ms,
+        seat,
+    )
+    .into_response()
 }
 
 /// Build the SSE response for an authorized `events/stream` JSON-RPC request.
@@ -467,6 +491,7 @@ pub fn stream_sse(
         cursor,
         result_id,
         heartbeat_ms,
+        None,
     )
 }
 
@@ -477,7 +502,11 @@ fn stream_sse_with_correlation(
     cursor: u64,
     result_id: Value,
     heartbeat_ms: u64,
+    seat: Option<crate::wake::SeatGuard>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let mut appended = toron_core::events::store::appended();
+    // Read the backlog at once: deliveries stored before this stream opened.
+    appended.mark_changed();
     let host = StreamHost {
         store: state.store,
         id: subscription_id,
@@ -490,6 +519,8 @@ fn stream_sse_with_correlation(
         done: false,
         result_id,
         heartbeat_ms,
+        appended,
+        _seat: seat,
     };
     let stream = futures_util::stream::unfold(host, |mut host| async move {
         loop {
@@ -509,7 +540,12 @@ fn stream_sse_with_correlation(
                     .push_back(host.notification("notifications/events/active", params));
                 continue;
             }
-            tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
+            // Push, not poll (ADR-0049): wake on a stored delivery, or when
+            // the next heartbeat is due.
+            let due = (host.last_heartbeat_ms + host.heartbeat_ms)
+                .saturating_sub(StreamHost::now_ms())
+                .max(1);
+            let _ = tokio::time::timeout(Duration::from_millis(due), host.appended.changed()).await;
             host.step().await;
         }
     });
@@ -621,7 +657,8 @@ fn listen_stream(ack: Value) -> impl Stream<Item = Result<Event, Infallible>> {
             if let Some(ack) = host.ack.take() {
                 return Some((Ok(ack), host));
             }
-            tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
+            let due = (host.last_beat_ms + HEARTBEAT_MS).saturating_sub(StreamHost::now_ms());
+            tokio::time::sleep(Duration::from_millis(due.max(1))).await;
             if StreamHost::now_ms() < host.last_beat_ms + HEARTBEAT_MS {
                 continue;
             }

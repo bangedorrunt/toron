@@ -1832,6 +1832,26 @@ impl InboxStore {
         Ok(h.map_or(0, |h| h as u64))
     }
 
+    /// How many messages wait past `after` (the reader's cursor) and when
+    /// the oldest of them was appended: what the wake decision reads
+    /// ([`crate::fallback::decide`]). Read-only, metadata only.
+    pub async fn pending(
+        &self,
+        recipient: &str,
+        after: u64,
+    ) -> Result<(u64, Option<i64>), sqlx::Error> {
+        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
+            "SELECT COUNT(*), MIN(appended_ts_us) FROM inbox_log \
+             WHERE stream = ?1 AND recipient = ?2 AND log_offset > ?3",
+        )
+        .bind(INBOX_STREAM)
+        .bind(recipient)
+        .bind(after as i64)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok((count.max(0) as u64, oldest))
+    }
+
     /// The recipient's oldest unread message past `after` (pass the reader's
     /// cursor, `cursor(npub, npub)`), or `None` when nothing past it is
     /// unread. FIFO: the first item `toron next` would serve, from the same

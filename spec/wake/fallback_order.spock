@@ -1,0 +1,180 @@
+// governed-by: ADR-0049
+//
+// The typed wake note. toron serve is the only decider: a seat gets a
+// typed note only when it has unread mail, no live adapter covers it
+// (or the oldest unread mail is stale), and no note went out in the
+// current window. flywheel types the note only after re-checking the
+// order, so a seat that read its mail or got its adapter back in the
+// meantime is never typed at.
+//
+// Twin of toron_core::fallback::decide and toron_mcp::wake.
+
+type Decision =
+    | Nothing
+    | Covered
+    | Hold
+    | Order
+
+type Bug =
+    | NoBug
+    | NoRecheck
+    | NoWindow
+
+const BUG: Bug;
+
+struct State {
+    pending: 0..=2,
+    live: Bool,
+    grace_over: Bool,
+    stale: Bool,
+    window_open: Bool,
+    open: Bool,
+    notes_in_window: 0..=2,
+    typed_wrongly: Bool,
+}
+
+fn decide(pending: Int, live: Bool, grace_over: Bool, stale: Bool, window_open: Bool) -> Decision {
+    if pending == 0 {
+        Nothing
+    } else if (live || !grace_over) && !stale {
+        Covered
+    } else if window_open {
+        Hold
+    } else {
+        Order
+    }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pending: 0,
+            live: false,
+            grace_over: false,
+            stale: false,
+            window_open: false,
+            open: false,
+            notes_in_window: 0,
+            typed_wrongly: false,
+        }
+    }
+
+    fn now(self) -> Decision {
+        decide(self.pending, self.live, self.grace_over, self.stale, self.window_open)
+    }
+
+    action mail(self) -> State {
+        require self.pending < 2;
+        Self { ..self, pending: self.pending + 1 }
+    }
+
+    action read(self) -> State {
+        require self.pending > 0;
+        Self { ..self, pending: 0, stale: false }
+    }
+
+    action age(self) -> State {
+        require self.pending > 0 && !self.stale;
+        Self { ..self, stale: true }
+    }
+
+    action connect(self) -> State {
+        require !self.live;
+        Self { ..self, live: true, grace_over: false }
+    }
+
+    action drop(self) -> State {
+        require self.live;
+        Self { ..self, live: false, grace_over: false }
+    }
+
+    action grace_passes(self) -> State {
+        require !self.live && !self.grace_over;
+        Self { ..self, grace_over: true }
+    }
+
+    action window_ends(self) -> State {
+        require self.window_open;
+        Self { ..self, window_open: false, notes_in_window: 0 }
+    }
+
+    // The serve's tick: an order is opened only on an Order decision.
+    // A tick that no longer sees Order or Hold withdraws the open order.
+    action tick(self) -> State {
+        let d = self.now();
+        if d == Order || (BUG == NoWindow && d == Hold) {
+            Self { ..self, open: true }
+        } else if d == Hold {
+            self
+        } else {
+            Self { ..self, open: false }
+        }
+    }
+
+    // flywheel re-checks the order, then types the note and reports it.
+    action deliver(self) -> State {
+        require self.open;
+        let d = self.now();
+        let stands = BUG == NoRecheck || d == Order || d == Hold;
+        if stands {
+            Self {
+                ..self,
+                open: false,
+                window_open: true,
+                notes_in_window: if self.notes_in_window < 2 { self.notes_in_window + 1 } else { 2 },
+                typed_wrongly: self.typed_wrongly || d == Nothing || d == Covered,
+            }
+        } else {
+            Self { ..self, open: false }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.mail(),
+            self.read(),
+            self.age(),
+            self.connect(),
+            self.drop(),
+            self.grace_passes(),
+            self.window_ends(),
+            self.tick(),
+            self.deliver(),
+        }
+    }
+
+    fn never_typed_needlessly(self) -> Bool {
+        !self.typed_wrongly
+    }
+
+    fn one_note_per_window(self) -> Bool {
+        self.notes_in_window <= 1
+    }
+}
+
+model fixed {
+    const BUG = NoBug;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::never_typed_needlessly,
+        State::one_note_per_window,
+    ];
+    deadlock = false;
+}
+
+// Negative fixture: flywheel types without re-checking the order.
+model bug_no_recheck {
+    ..fixed;
+    const BUG = NoRecheck;
+    invariants = [State::never_typed_needlessly];
+    expect = invariant(State::never_typed_needlessly);
+}
+
+// Negative fixture: the serve orders again inside the window.
+model bug_no_window {
+    ..fixed;
+    const BUG = NoWindow;
+    invariants = [State::one_note_per_window];
+    expect = invariant(State::one_note_per_window);
+}

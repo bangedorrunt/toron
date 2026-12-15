@@ -13,6 +13,7 @@ pub mod delivery;
 pub mod dispatch_core;
 pub mod envelope;
 pub mod events;
+pub mod fallback;
 pub mod harness;
 pub mod inbox;
 pub mod inbox_program;

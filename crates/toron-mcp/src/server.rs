@@ -2110,6 +2110,19 @@ async fn router_with_mailbox(
     let index_pool = mailbox.index_pool().cloned().expect("mailbox index pool");
     let v1 = v1_http_router(mailbox.clone());
     let store_root = toron_core::config::mailbox_root(mailbox.data_dir());
+    // ADR-0049: the one wake decider, and the orders flywheel carries out.
+    let wake = crate::wake::Wake::new(mailbox.clone());
+    wake.spawn_ticks();
+    let wake_router = axum::Router::new()
+        .route(
+            "/v1/wake",
+            axum::routing::post(crate::wake::v1_wake_handler),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            mailbox.clone(),
+            crate::seat_gate::v1_gate,
+        ))
+        .with_state(wake.clone());
     let server = ToronServer::new().with_mailbox(mailbox);
     let service: StreamableHttpService<ToronServer, LocalSessionManager> =
         StreamableHttpService::new(
@@ -2140,6 +2153,7 @@ async fn router_with_mailbox(
         tokens: std::sync::Arc::new(toron_core::events::principal::FileTokenStore::at_root(
             &toron_core::config::ToronPaths::resolve().root,
         )),
+        wake: Some(wake),
     };
     let mcp_router = axum::Router::new()
         .nest_service("/mcp", service)
@@ -2175,6 +2189,7 @@ async fn router_with_mailbox(
     let router = axum::Router::new()
         .merge(mcp_router)
         .merge(v1)
+        .merge(wake_router)
         .merge(blossom)
         .merge(signal_router)
         .merge(health_router);

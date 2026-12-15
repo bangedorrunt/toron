@@ -35,7 +35,11 @@ async fn app() -> axum::Router {
             axum::routing::any(|| async { "fallthrough".into_response() }),
         )
         .layer(axum::middleware::from_fn_with_state(
-            toron_mcp::events_stream::StreamDeps { store, tokens },
+            toron_mcp::events_stream::StreamDeps {
+                store,
+                tokens,
+                wake: None,
+            },
             toron_mcp::events_stream::stream_intercept,
         ))
 }

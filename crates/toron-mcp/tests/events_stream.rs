@@ -40,6 +40,7 @@ async fn setup(tag: &str) -> (axum::Router, String, Arc<SqliteSubscriptionStore>
             toron_mcp::events_stream::StreamDeps {
                 store: store.clone(),
                 tokens,
+                wake: None,
             },
             toron_mcp::events_stream::stream_intercept,
         ));
@@ -333,6 +334,7 @@ async fn pin_b_cannot_stream_pin_a_subscription_by_id() {
             toron_mcp::events_stream::StreamDeps {
                 store: store.clone(),
                 tokens,
+                wake: None,
             },
             toron_mcp::events_stream::stream_intercept,
         ));
@@ -403,7 +405,11 @@ async fn foreign_and_unknown_subscription_ids_return_identical_not_found() {
             axum::routing::any(|| async { "fallthrough".into_response() }),
         )
         .layer(axum::middleware::from_fn_with_state(
-            toron_mcp::events_stream::StreamDeps { store, tokens },
+            toron_mcp::events_stream::StreamDeps {
+                store,
+                tokens,
+                wake: None,
+            },
             toron_mcp::events_stream::stream_intercept,
         ));
     let foreign_body = json!({
@@ -512,6 +518,7 @@ async fn store_error_on_stream_get_fails_closed() {
             toron_mcp::events_stream::StreamDeps {
                 store: Arc::new(FailingGetStore),
                 tokens,
+                wake: None,
             },
             toron_mcp::events_stream::stream_intercept,
         ));
@@ -558,6 +565,7 @@ async fn name_and_arguments_stream_auto_upserts_and_routes_by_request_id() {
             toron_mcp::events_stream::StreamDeps {
                 store: store.clone(),
                 tokens,
+                wake: None,
             },
             toron_mcp::events_stream::stream_intercept,
         ));
