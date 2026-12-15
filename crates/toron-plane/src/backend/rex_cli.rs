@@ -564,7 +564,10 @@ fn kill_tree(pid: u32) {
     {
         let _ = std::process::Command::new("sh")
             .arg("-c")
-            .arg("kill -9 \"$1\" 2>/dev/null; kill -9 -- -\"$1\" 2>/dev/null; exit 0")
+            // No `--`: dash (Debian/Ubuntu /bin/sh) rejects it as "Illegal
+            // number" and the group survives; `-9 -PGID` works in dash, bash
+            // and zsh alike.
+            .arg("kill -9 \"$1\" 2>/dev/null; kill -9 -\"$1\" 2>/dev/null; exit 0")
             .arg("kill-tree")
             .arg(pid.to_string())
             .stdin(std::process::Stdio::null())
@@ -585,7 +588,7 @@ fn kill_tree(pid: u32) {
 fn spawn_reaper(parent_pid: u32, child_pid: u32) -> std::io::Result<std::process::Child> {
     let mut cmd = std::process::Command::new("sh");
     cmd.arg("-c")
-        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; kill -9 \"$2\" 2>/dev/null; kill -9 -- -\"$2\" 2>/dev/null; exit 0")
+        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; kill -9 \"$2\" 2>/dev/null; kill -9 -\"$2\" 2>/dev/null; exit 0")
         .arg("toron-reaper")
         .arg(parent_pid.to_string())
         .arg(child_pid.to_string())
