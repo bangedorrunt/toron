@@ -109,3 +109,14 @@ informed: flywheel x toron x beads x chiebukuro maintainers
   `FLYWHEEL_TORON_TOKEN_FILE` in the 2026-11-21 note is now `TORON_TOKEN_FILE`.
   This stops a seat acting under another name; it is not a wall against a
   hostile process running as the operator's user.
+- 2026-12-15: architecture step 4 (stop when toron is down). flywheel no longer
+  opens toron's store for its system facts. `/v1/comms append` takes `mint`
+  (the serve claims the producer epoch and starts at seq 0, so callers never
+  pick message ids) and `as_operator` (the serve signs with its own operator
+  key, replacing the caller's placeholder producer); `roles`, `role_of`,
+  `context_of`, `lead_of` and `levels` read the facts back. `/v1/admin
+  bind_agents` upserts the pin → pane bindings a spawn made. Both writes are
+  open to the operator and to the captain seat of the project the call names
+  (a captain spawning crews records their facts). With toron serve down these
+  calls fail and flywheel holds the steer or skips the fact; nothing falls
+  back to a second writer.

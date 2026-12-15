@@ -225,7 +225,7 @@ impl Envelope {
         }
         if !is_npub_hex(&self.msg.producer) {
             return Err(Reject::BadAddress {
-                field: "msg.producer",
+                field: "msg.producer".into(),
                 value: self.msg.producer.clone(),
             });
         }
@@ -238,13 +238,13 @@ impl Envelope {
         match &self.to {
             Recipient::Npub(n) if !is_npub_hex(n) => {
                 return Err(Reject::BadAddress {
-                    field: "to",
+                    field: "to".into(),
                     value: n.clone(),
                 });
             }
             Recipient::Group(g) if g.trim().is_empty() => {
                 return Err(Reject::BadAddress {
-                    field: "to",
+                    field: "to".into(),
                     value: g.clone(),
                 });
             }

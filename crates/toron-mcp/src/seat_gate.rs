@@ -25,6 +25,9 @@ enum Rule {
     /// Each of these arguments, when present, names the caller and must be
     /// the seat's pin; `required` means at least one must be present.
     Actor(&'static [&'static str], bool),
+    /// The operator, or the captain of the one project the call names (a
+    /// captain spawning crews records their facts and bindings).
+    Captain,
 }
 
 /// The arguments that name a project. A seat's call may name only its own.
@@ -90,6 +93,8 @@ fn rule(op: &str, args: &Value) -> Rule {
             Some("ack" | "done" | "send" | "task" | "msg" | "cursor") => {
                 Rule::Actor(&["who"], true)
             }
+            Some("roles" | "role_of" | "context_of" | "lead_of" | "levels") => Rule::Open,
+            Some("append") => Rule::Captain,
             _ => Rule::Operator,
         },
         "v1/admin" => match args.get("verb").and_then(Value::as_str) {
@@ -101,6 +106,7 @@ fn rule(op: &str, args: &Value) -> Rule {
             Some("release_by_holder") => Rule::Actor(&["requestor"], true),
             Some("captain_alias") if !present(args, "pin") && !flag(args, "clear") => Rule::Open,
             Some("presence_list" | "open_jobs" | "receipt" | "receipts") => Rule::Open,
+            Some("bind_agents") => Rule::Captain,
             _ => Rule::Operator,
         },
         _ => Rule::Operator,
@@ -126,6 +132,10 @@ pub fn check(pin: &str, op: &str, args: &Value) -> Result<Vec<String>, String> {
         .collect();
     match rule(op, args) {
         Rule::Open => {}
+        Rule::Captain if projects.is_empty() => {
+            return Err(format!("seat {pin} must name its project in {op}"));
+        }
+        Rule::Captain => {}
         Rule::Operator => {
             return Err(format!(
                 "seat {pin} may not call {op}: only the operator can"
@@ -157,19 +167,31 @@ pub fn check(pin: &str, op: &str, args: &Value) -> Result<Vec<String>, String> {
     Ok(projects)
 }
 
+/// What the gate asks the store: a project's canonical slug and its captain.
+#[allow(async_fn_in_trait)]
+pub trait Directory {
+    async fn canonical(&self, project: &str) -> String;
+    async fn captain(&self, project: &str) -> Option<String>;
+}
+
+impl Directory for toron_core::mailbox::Mailbox {
+    async fn canonical(&self, project: &str) -> String {
+        self.canonical_project(project).await
+    }
+    async fn captain(&self, project: &str) -> Option<String> {
+        self.captain_alias(project).await.ok().flatten()
+    }
+}
+
 /// The whole decision for one call: `None` is the operator (no token, or an
-/// operator token); a pin is checked by [`check`] and then by project, with
-/// `canonical` mapping a project key to the store's canonical slug.
-pub async fn admit<F, Fut>(
+/// operator token); a pin is checked by [`check`], then by project, then, for
+/// a captain's verb, against the project's captain.
+pub async fn admit(
     principal: Option<&Principal>,
     op: &str,
     args: &Value,
-    canonical: F,
-) -> Result<(), String>
-where
-    F: Fn(String) -> Fut,
-    Fut: std::future::Future<Output = String>,
-{
+    dir: &impl Directory,
+) -> Result<(), String> {
     let Some(Principal::Pin { pin, project }) = principal else {
         return Ok(());
     };
@@ -177,14 +199,19 @@ where
     if named.is_empty() {
         return Ok(());
     }
-    let own = canonical(project.clone()).await;
+    let own = dir.canonical(project).await;
     for p in named {
-        let theirs = canonical(p.clone()).await;
+        let theirs = dir.canonical(&p).await;
         if theirs != own {
             return Err(format!(
                 "seat {pin} belongs to project {own}, not {theirs} ({op})"
             ));
         }
+    }
+    if rule(op, args) == Rule::Captain && dir.captain(&own).await.as_deref() != Some(pin.as_str()) {
+        return Err(format!(
+            "seat {pin} may not call {op}: only the operator or the captain of {own} can"
+        ));
     }
     Ok(())
 }
@@ -233,11 +260,7 @@ pub async fn v1_gate(
         Err(e) => return refuse(axum::http::StatusCode::BAD_REQUEST, e.to_string()),
     };
     let args: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let canonical = |p: String| {
-        let mb = mailbox.clone();
-        async move { mb.canonical_project(&p).await }
-    };
-    if let Err(e) = admit(who.as_ref(), &op, &args, canonical).await {
+    if let Err(e) = admit(who.as_ref(), &op, &args, &mailbox).await {
         return refuse(axum::http::StatusCode::FORBIDDEN, e);
     }
     next.run(axum::extract::Request::from_parts(
@@ -331,9 +354,40 @@ mod tests {
         );
     }
 
+    /// Projects under `/repo/`; Ada captains chie.
+    struct Dir;
+    impl Directory for Dir {
+        async fn canonical(&self, project: &str) -> String {
+            project.trim_start_matches("/repo/").to_string()
+        }
+        async fn captain(&self, project: &str) -> Option<String> {
+            (project == "chie").then(|| "Ada".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_captain_seat_records_system_facts() {
+        let ada = Principal::Pin {
+            pin: "Ada".into(),
+            project: "chie".into(),
+        };
+        let bo = Principal::Pin {
+            pin: "Bo".into(),
+            project: "chie".into(),
+        };
+        let append = json!({"verb": "append", "project": "chie", "envelope": "e"});
+        assert!(admit(Some(&ada), "v1/comms", &append, &Dir).await.is_ok());
+        let err = admit(Some(&bo), "v1/comms", &append, &Dir)
+            .await
+            .unwrap_err();
+        assert!(err.contains("only the operator or the captain"), "{err}");
+        let unnamed = json!({"verb": "append", "envelope": "e"});
+        assert!(admit(Some(&ada), "v1/comms", &unnamed, &Dir).await.is_err());
+    }
+
     #[tokio::test]
     async fn a_seat_stays_in_its_own_project_and_the_operator_goes_anywhere() {
-        let canonical = |p: String| async move { p.trim_start_matches("/repo/").to_string() };
+        let canonical = &Dir;
         let seat = Principal::Pin {
             pin: "Ada".into(),
             project: "chie".into(),

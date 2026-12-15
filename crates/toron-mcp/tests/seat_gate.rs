@@ -165,3 +165,50 @@ async fn a_seat_token_on_v1_routes_is_checked_by_verb() {
     assert_ne!(status, 401);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Architecture step 4: flywheel's system facts go through the serve. The
+/// serve mints the message id and signs as its operator; seats may read the
+/// facts but may not append.
+#[tokio::test]
+async fn the_serve_mints_and_signs_system_facts_and_seats_only_read_them() {
+    use toron_core::contracts::context_v1::ContextV1;
+    use toron_core::envelope::{ContextId, MsgId};
+    let (router, dir, token) = router().await;
+    let placeholder = "ab".repeat(32);
+    let env = ContextV1 {
+        topology: toron_core::topology::Topology::Swarm,
+        generation: 1,
+    }
+    .into_envelope(
+        MsgId {
+            producer: placeholder.clone(),
+            epoch: 0,
+            seq: 0,
+        },
+        ContextId("gateproj".into()),
+        placeholder.clone(),
+    );
+    let append = serde_json::json!({
+        "verb": "append",
+        "envelope": serde_json::to_string(&env).unwrap(),
+        "mint": true,
+        "as_operator": true,
+    });
+    let (status, _) = send(&router, "/v1/comms", Some(&token), append.clone()).await;
+    assert_eq!(status, 403, "a seat may not sign as the operator");
+    let (status, v) = send(&router, "/v1/comms", None, append.clone()).await;
+    assert_eq!(status, 200, "{v}");
+    assert!(!v["msg"].as_str().unwrap().starts_with(&placeholder), "{v}");
+    // A second mint is a fresh epoch, never a replay of the first id.
+    let (_, again) = send(&router, "/v1/comms", None, append).await;
+    assert_ne!(v["msg"], again["msg"], "{again}");
+
+    let read = serde_json::json!({"verb": "context_of", "context": "gateproj"});
+    let (status, v) = send(&router, "/v1/comms", Some(&token), read).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["topology"], "swarm", "{v}");
+    let levels = serde_json::json!({"verb": "levels", "npub": "cd".repeat(32)});
+    let (status, v) = send(&router, "/v1/comms", Some(&token), levels).await;
+    assert_eq!((status, v["head"].as_u64()), (200, Some(0)), "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

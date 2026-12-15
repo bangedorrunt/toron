@@ -358,12 +358,7 @@ impl ServerHandler for ToronServer {
         let principal =
             crate::seat_gate::principal(authorization.as_deref()).map_err(unauthorized)?;
         let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
-        let mailbox = tools.mailbox().clone();
-        let canonical = |p: String| {
-            let mb = mailbox.clone();
-            async move { mb.canonical_project(&p).await }
-        };
-        crate::seat_gate::admit(principal.as_ref(), &request.name, &args, canonical)
+        crate::seat_gate::admit(principal.as_ref(), &request.name, &args, &**tools.mailbox())
             .await
             .map_err(unauthorized)?;
         tools.call_tool(request, context).await
@@ -1248,8 +1243,43 @@ pub enum CommsVerb {
         task: String,
         evidence: Vec<String>,
     },
+    /// Append one envelope. `mint`: the serve claims a fresh epoch for the
+    /// producer and starts it at seq 0, so callers never pick message ids.
+    /// `as_operator`: the serve signs as its operator key, replacing the
+    /// envelope's `from` (and a `to` that named the same producer).
+    /// `project`: whose fact this is; a captain's seat must name its own
+    /// project (the seat gate checks it), the operator may leave it out.
     Append {
         envelope: String,
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        mint: bool,
+        #[serde(default)]
+        as_operator: bool,
+    },
+    /// Current role facts of a context.
+    Roles {
+        context: String,
+    },
+    /// One agent's role fact in a context.
+    RoleOf {
+        context: String,
+        npub: String,
+    },
+    /// The context's topology fact.
+    ContextOf {
+        context: String,
+    },
+    /// The context's `lead@1` row.
+    LeadOf {
+        context: String,
+    },
+    /// One reader's inbox levels: head, its own cursor, and the first unread
+    /// and first urgent rows after `after` (default: the cursor).
+    Levels {
+        npub: String,
+        after: Option<u64>,
     },
     Send {
         project: String,
@@ -1289,26 +1319,95 @@ async fn comms_verb(
         })
     };
     let out = match verb {
-        CommsVerb::Ack { project, who, msg, accept, reason } => {
+        CommsVerb::Ack {
+            project,
+            who,
+            msg,
+            accept,
+            reason,
+        } => {
             let reader = mailbox.comms_npub(&project, &who).await?;
             store
                 .ack(&reader, &msg, accept, reason.as_deref())
                 .await
                 .map(|s| serde_json::json!({"msg": msg, "recipient": reader, "state": s}))
         }
-        CommsVerb::Done { project, who, task, evidence } => {
+        CommsVerb::Done {
+            project,
+            who,
+            task,
+            evidence,
+        } => {
             let reader = mailbox.comms_npub(&project, &who).await?;
             store.done(&reader, &task, &evidence).await.map(|(msg, s)| {
                 serde_json::json!({"task": task, "msg": msg, "recipient": reader, "state": s})
             })
         }
-        CommsVerb::Append { envelope } => match Envelope::from_json(&envelope) {
-            Ok(env) => store.append_envelope(&env).await.map(|ap| {
+        CommsVerb::Append {
+            envelope,
+            mint,
+            as_operator,
+            project: _,
+        } => {
+            let mut env = match Envelope::from_json(&envelope) {
+                Ok(env) => env,
+                Err(r) => return Ok(Err(refusal(InboxError::Reject(r))?)),
+            };
+            if as_operator {
+                let Some(op) = mailbox.operator() else {
+                    return Ok(Err((
+                        "no_operator".into(),
+                        "toron serve holds no operator key".into(),
+                    )));
+                };
+                let op = op.public_key().to_hex();
+                if env.to == toron_core::envelope::Recipient::Npub(env.from.clone()) {
+                    env.to = toron_core::envelope::Recipient::Npub(op.clone());
+                }
+                env.from.clone_from(&op);
+                env.msg.producer = op;
+            }
+            if mint {
+                let claim = store.claim_epoch(&env.msg.producer, "serve").await?;
+                env.msg.epoch = claim.epoch;
+                env.msg.seq = 0;
+            }
+            store.append_envelope(&env).await.map(|ap| {
                 serde_json::json!({"msg": env.msg.key(), "stream": env.to.stream(), "offset": ap.offset, "replay": ap.replay})
-            }),
-            Err(r) => Err(InboxError::Reject(r)),
-        },
-        CommsVerb::Send { project, who, envelope } => {
+            })
+        }
+        CommsVerb::Roles { context } => {
+            return Ok(Ok(serde_json::to_value(store.roles(&context).await?)?));
+        }
+        CommsVerb::RoleOf { context, npub } => {
+            return Ok(Ok(serde_json::to_value(
+                store.role_of(&context, &npub).await?,
+            )?));
+        }
+        CommsVerb::ContextOf { context } => {
+            return Ok(Ok(serde_json::to_value(store.context_of(&context).await?)?));
+        }
+        CommsVerb::LeadOf { context } => {
+            return Ok(Ok(serde_json::to_value(store.lead_of(&context).await?)?));
+        }
+        CommsVerb::Levels { npub, after } => {
+            let head = store.head(&npub).await?;
+            let cursor = store.cursor(&npub, &npub).await?;
+            let after = after.unwrap_or(cursor);
+            let unread = store.unread_head(&npub, after).await;
+            let urgent = store.pending_urgent(&npub, after).await;
+            match unread.and_then(|u| urgent.map(|g| (u, g))) {
+                Ok((unread, urgent)) => Ok(serde_json::json!({
+                    "head": head, "cursor": cursor, "unread_head": unread, "pending_urgent": urgent,
+                })),
+                Err(e) => Err(e),
+            }
+        }
+        CommsVerb::Send {
+            project,
+            who,
+            envelope,
+        } => {
             let sender = mailbox.comms_npub(&project, &who).await?;
             let mut sends = Vec::new();
             if let Some(raw) = envelope {
@@ -1337,7 +1436,10 @@ async fn comms_verb(
         }
         CommsVerb::Msg { project, who, key } => {
             let Some(msg) = MsgId::parse_key(&key) else {
-                return Ok(Err(("bad_key".into(), "key must be producer:epoch:seq".into())));
+                return Ok(Err((
+                    "bad_key".into(),
+                    "key must be producer:epoch:seq".into(),
+                )));
             };
             let viewer = mailbox.comms_npub(&project, &who).await?;
             store.read_triple(&msg, &viewer).await.map(|found| {
@@ -1402,6 +1504,12 @@ pub enum AdminVerb {
         project: String,
         old_name: String,
         new_name: String,
+    },
+    /// Upsert the pin → pane bindings a spawn made (flywheel's seat record
+    /// publishes them; toron reads them to map panes to agents).
+    BindAgents {
+        project: String,
+        bindings: Vec<toron_core::mailbox::agent_bindings::AgentBinding>,
     },
     /// ADR-0037 W2: register `profile` with the key the pin already holds in
     /// another project. `reused_from` is null when there was nothing to reuse.
@@ -1519,6 +1627,17 @@ async fn admin_verb(
         } => {
             let r = mailbox.prune_folded_slugs(&project).await?;
             json!({ "removed": r.removed, "kept": r.kept, "held": r.held })
+        }
+        AdminVerb::BindAgents { project, bindings } => {
+            let pool = mailbox
+                .index_pool()
+                .ok_or_else(|| anyhow::anyhow!("agent bindings need the index pool"))?;
+            let now_us = mailbox.now_us();
+            for binding in &bindings {
+                toron_core::mailbox::agent_bindings::upsert(pool, &project, binding, now_us)
+                    .await?;
+            }
+            json!({ "project": project, "bound": bindings.len() })
         }
         AdminVerb::Rename {
             project,

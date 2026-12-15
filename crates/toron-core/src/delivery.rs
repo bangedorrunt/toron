@@ -248,7 +248,10 @@ pub enum Reject {
     },
     /// An address is not an npub (names are never addresses).
     #[error("{field} is not an npub (64 lowercase hex): {value:?}")]
-    BadAddress { field: &'static str, value: String },
+    BadAddress {
+        field: std::borrow::Cow<'static, str>,
+        value: String,
+    },
     /// `from` must be the producer.
     #[error("from {from} is not the producer {producer}")]
     SenderIsNotProducer { from: String, producer: String },
@@ -272,13 +275,19 @@ pub enum Reject {
     SelfVerdict { actor: String },
     /// The class does not admit this event.
     #[error("class {class:?} does not admit {event}")]
-    NotApplicable { class: Class, event: &'static str },
+    NotApplicable {
+        class: Class,
+        event: std::borrow::Cow<'static, str>,
+    },
     /// Terminal deliveries never move.
     #[error("delivery is terminal ({phase:?})")]
     Terminal { phase: Phase },
     /// No such edge.
     #[error("no transition from {phase:?} on {event}")]
-    IllegalTransition { phase: Phase, event: &'static str },
+    IllegalTransition {
+        phase: Phase,
+        event: std::borrow::Cow<'static, str>,
+    },
     /// The sender's role does not allow this act in this context
     /// (redesign §6.1, Phase 4.1). `role` is the sender's role there (`None`:
     /// a governed context and the sender holds no role fact). `contract` is
@@ -385,7 +394,7 @@ impl DeliveryFsm {
         }
         let illegal = || Reject::IllegalTransition {
             phase: s.phase,
-            event: e.name(),
+            event: e.name().into(),
         };
         let to = |phase: Phase| DeliveryState { phase, ..s.clone() };
         let obligation = !matches!(s.class, Class::Notify | Class::Receipt);
@@ -421,7 +430,7 @@ impl DeliveryFsm {
                 if !obligation {
                     return Err(Reject::NotApplicable {
                         class: s.class,
-                        event: e.name(),
+                        event: e.name().into(),
                     });
                 }
                 if *by != s.recipient {
@@ -445,7 +454,7 @@ impl DeliveryFsm {
                 if !obligation {
                     return Err(Reject::NotApplicable {
                         class: s.class,
-                        event: e.name(),
+                        event: e.name().into(),
                     });
                 }
                 if *by != s.recipient {
@@ -470,7 +479,7 @@ impl DeliveryFsm {
                     E::Progress { .. } => Ok(s.clone()),
                     _ if s.class != Class::Task => Err(Reject::NotApplicable {
                         class: s.class,
-                        event: e.name(),
+                        event: e.name().into(),
                     }),
                     _ => Ok(DeliveryState {
                         doer: Some(by.clone()),

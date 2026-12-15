@@ -2208,7 +2208,7 @@ impl Mailbox {
         use crate::nostr::presence::{PresencePayload, PresenceState, build_presence_event};
         let whois = self.whois(project_slug, name).await?;
         let keys = self.agent_keys_for_resolved(project_slug, name).await?;
-        let now = crate::nostr::Timestamp::now();
+        let now = self.now_timestamp();
         let payload = PresencePayload {
             state,
             status,

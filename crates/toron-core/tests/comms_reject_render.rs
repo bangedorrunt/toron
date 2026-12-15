@@ -28,7 +28,7 @@ fn every_reject() -> Vec<Reject> {
         },
         Reject::bad_envelope("not an envelope"),
         Reject::BadAddress {
-            field: "to",
+            field: "to".into(),
             value: "bob".into(),
         },
         Reject::SenderIsNotProducer {
@@ -52,14 +52,14 @@ fn every_reject() -> Vec<Reject> {
         Reject::SelfVerdict { actor: "a".into() },
         Reject::NotApplicable {
             class: Class::Notify,
-            event: "accept",
+            event: "accept".into(),
         },
         Reject::Terminal {
             phase: Phase::Proved,
         },
         Reject::IllegalTransition {
             phase: Phase::Sent,
-            event: "done",
+            event: "done".into(),
         },
         Reject::Unauthorized {
             role: Some(Role::Crew),

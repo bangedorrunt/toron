@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
 use crate::authority::{
@@ -148,7 +148,7 @@ pub enum InboxError {
 }
 
 /// One appended row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Appended {
     /// Minted offset.
     pub offset: u64,
@@ -311,7 +311,7 @@ pub const PENDING_URGENT_SQL: &str = concat!(
 /// through [`InboxStore::next`], which refuses a reader who is not the
 /// recipient. The urgency is derived from the body at read, by
 /// [`urgency_of`], the same rule [`urgent_pending`] applies to a peeked batch.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeadRow {
     /// Log offset. The log's first offset is 1, so a head is never 0.
     pub offset: std::num::NonZeroU64,
@@ -473,7 +473,7 @@ async fn mark_closed(
 }
 
 /// The current `lead@1` row for one context.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeadRow {
     /// Who holds the lease (the fact's `holder`, not checked as an npub).
     pub holder: String,
@@ -2153,7 +2153,7 @@ async fn apply_steer(
 }
 
 /// One current topology fact (the `inbox_context` projection of a `context@1`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextFact {
     /// The context.
     pub context: String,
@@ -2213,7 +2213,7 @@ async fn write_context(
 }
 
 /// One current role fact (the `inbox_role` projection of a `role@1`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleFact {
     /// The context the role holds in.
     pub context: String,
