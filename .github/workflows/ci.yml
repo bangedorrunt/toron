@@ -32,12 +32,14 @@ jobs:
           # 2026-09-06; was pinned nightly-2026-08-20 per bd-14ea).
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # ripgrep: the commit-fence test runs scripts/verify-gates.sh;
+      # jq: the behavior matrix below.
+      - name: Install ripgrep and jq
+        run: sudo apt-get update && sudo apt-get install -y ripgrep jq
       - name: cargo check --workspace
         run: cargo check --workspace
       - name: cargo test --workspace
         run: cargo test --workspace
-      - name: Install jq for behavior matrix
-        run: sudo apt-get update && sudo apt-get install -y jq
       - name: Build toron CLI for behavior matrix
         run: cargo build -p toron-cli --bin toron
       - name: Daemon-free e2e behavior matrix
