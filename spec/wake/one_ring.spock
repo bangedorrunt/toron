@@ -1,0 +1,155 @@
+// governed-by: ADR-0049
+//
+// One push per mail under at-least-once delivery. toron serve streams a
+// seat's deliveries from the cursor the adapter sends back on reconnect
+// (Last-Event-ID), so a mail the adapter received but had not checkpointed
+// comes again after a restart. The adapter remembers which deliveries it
+// pushed (a durable seen set, written before the push is acknowledged) and
+// checkpoints the cursor only after the push, so a redelivered mail never
+// rings twice and a checkpointed mail always rang.
+//
+// Twin of toron_mcp::events_stream (cursor resume) and the mcp-events core
+// seen set (mcp-events spec/seen_ids.spock models its store in depth).
+// The typed fallback note is fallback_order.spock.
+
+type Bug =
+    | NoBug
+    // The seen set lives in memory and is lost on restart.
+    | SeenNotDurable
+    // The cursor is checkpointed when the mail arrives, before the push.
+    | CheckpointFirst
+
+const BUG: Bug;
+
+struct State {
+    appended: 0..=2,
+    sent: 0..=2,
+    checkpoint: 0..=2,
+    held: 0..=2,
+    pushed: 0..=2,
+    seen1: Bool,
+    seen2: Bool,
+    rings1: 0..=2,
+    rings2: 0..=2,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            appended: 0,
+            sent: 0,
+            checkpoint: 0,
+            held: 0,
+            pushed: 0,
+            seen1: false,
+            seen2: false,
+            rings1: 0,
+            rings2: 0,
+        }
+    }
+
+    fn seen(self, m: Int) -> Bool {
+        if m == 1 { self.seen1 } else { self.seen2 }
+    }
+
+    fn rings(self, m: Int) -> Int {
+        if m == 1 { self.rings1 } else { self.rings2 }
+    }
+
+    action mail(self) -> State {
+        require self.appended < 2;
+        Self { ..self, appended: self.appended + 1 }
+    }
+
+    // The stream hands the next delivery to the adapter.
+    action receive(self) -> State {
+        require self.held == 0 && self.pushed == 0 && self.sent < self.appended;
+        let m = self.sent + 1;
+        Self {
+            ..self,
+            sent: m,
+            held: m,
+            checkpoint: if BUG == CheckpointFirst { m } else { self.checkpoint },
+        }
+    }
+
+    // The adapter pushes an unseen delivery and records it as seen.
+    action push(self) -> State {
+        require self.held > 0;
+        let m = self.held;
+        let fresh = !self.seen(m);
+        let r1 = if fresh && m == 1 && self.rings1 < 2 { self.rings1 + 1 } else { self.rings1 };
+        let r2 = if fresh && m == 2 && self.rings2 < 2 { self.rings2 + 1 } else { self.rings2 };
+        Self {
+            ..self,
+            held: 0,
+            seen1: self.seen1 || m == 1,
+            seen2: self.seen2 || m == 2,
+            rings1: r1,
+            rings2: r2,
+            pushed: m,
+        }
+    }
+
+    // The push is acknowledged: the cursor moves past it.
+    action checkpoint_pushed(self) -> State {
+        require self.pushed > 0;
+        Self { ..self, checkpoint: self.pushed, pushed: 0 }
+    }
+
+    // The adapter restarts: the stream resumes from the checkpoint.
+    action restart(self) -> State {
+        let lose = BUG == SeenNotDurable;
+        Self {
+            ..self,
+            sent: self.checkpoint,
+            held: 0,
+            pushed: 0,
+            seen1: self.seen1 && !lose,
+            seen2: self.seen2 && !lose,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.mail(),
+            self.receive(),
+            self.push(),
+            self.checkpoint_pushed(),
+            self.restart(),
+        }
+    }
+
+    fn one_ring_per_mail(self) -> Bool {
+        self.rings1 <= 1 && self.rings2 <= 1
+    }
+
+    fn checkpointed_mail_rang(self) -> Bool {
+        (self.checkpoint < 1 || self.rings(1) >= 1)
+            && (self.checkpoint < 2 || self.rings(2) >= 1)
+    }
+}
+
+model fixed {
+    const BUG = NoBug;
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_ring_per_mail, State::checkpointed_mail_rang];
+    deadlock = false;
+}
+
+// Negative fixture: a restart forgets what was pushed.
+model bug_seen_not_durable {
+    ..fixed;
+    const BUG = SeenNotDurable;
+    invariants = [State::one_ring_per_mail];
+    expect = invariant(State::one_ring_per_mail);
+}
+
+// Negative fixture: checkpoint before push loses a ring on restart.
+model bug_checkpoint_first {
+    ..fixed;
+    const BUG = CheckpointFirst;
+    invariants = [State::checkpointed_mail_rang];
+    expect = invariant(State::checkpointed_mail_rang);
+}

@@ -17,6 +17,6 @@ SPOCK="${FLYWHEEL_SPOCK:-$(command -v spock || true)}"
 
 "$SPOCK" check spec/ --quiet
 # Unbounded models only: proving the bounded check models above is
-# expensive and pointless (spock check already dispatches these three
+# expensive and pointless (spock check already dispatches these two
 # to prove via their unbound consts/types; this step makes it explicit).
-"$SPOCK" prove spec/doorbell/wake_prove.spock spec/delivery/delivery_phase.spock spec/journal/log_append.spock --quiet --timeout 120
+"$SPOCK" prove spec/delivery/delivery_phase.spock spec/journal/log_append.spock --quiet --timeout 120
