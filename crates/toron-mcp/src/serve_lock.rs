@@ -36,6 +36,13 @@ impl Drop for ServeLock {
 /// Fails loud if another live process already holds it. A stale pid file
 /// from a crash is replaced.
 pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
+    acquire_waiting(data_dir, SHARED_WAIT_TICKS)
+}
+
+fn acquire_waiting(data_dir: &Path, wait_ticks: u32) -> anyhow::Result<ServeLock> {
+    // This process becomes the writer: a shared lock it took earlier for an
+    // in-process open (the boot's queued-send flush) would block itself.
+    drop(EMBEDDED.lock().unwrap_or_else(|e| e.into_inner()).take());
     fs::create_dir_all(data_dir)?;
     let path = data_dir.join("serve.pid");
     let mut file = OpenOptions::new()
@@ -47,11 +54,11 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
     // The OS lock, not the pid text, is the authority: two starts racing on
     // an absent or stale file both parse nothing and both used to truncate
     // and write, so both "won". Hold the lock for the ServeLock lifetime.
-    // A one-shot opener checks the lock with a shared probe
-    // (`refuse_if_served`) and drops it at once: wait that moment out.
+    // A one-shot command that opened the store in-process holds a shared
+    // lock until it exits (`refuse_if_served`): wait for it to finish.
     let mut probe_waits = 0;
     while let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
-        if probe_waits == 40 {
+        if probe_waits == wait_ticks {
             break;
         }
         probe_waits += 1;
@@ -67,11 +74,17 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
         let mut holder = String::new();
         let _ = file.read_to_string(&mut holder);
         let holder = holder.trim();
+        if holder.is_empty() {
+            anyhow::bail!(
+                "the store at {} is in use: another toron serve already holds it, or a \
+                 toron command opened it in-process — one writer per data dir (bd-741i)",
+                data_dir.display()
+            );
+        }
         anyhow::bail!(
-            "another toron serve already holds {} (pid {}) — \
+            "another toron serve already holds {} (pid {holder}) — \
              one writer per data dir (bd-741i)",
-            data_dir.display(),
-            if holder.is_empty() { "unknown" } else { holder }
+            data_dir.display()
         );
     }
     let mut existing = String::new();
@@ -129,16 +142,39 @@ pub fn acquire(data_dir: &Path) -> anyhow::Result<ServeLock> {
     })
 }
 
+/// How long a starting serve waits (25 ms ticks) for one-shot commands
+/// that hold the store open in-process.
+const SHARED_WAIT_TICKS: u32 = 400;
+
+/// The shared lock a one-shot command holds on `serve.pid` until it exits.
+static EMBEDDED: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
+
 /// Refuse to open the store at `data_dir` in-process while a `toron serve`
 /// holds its lock: the serve is the only writer, so a command must reach it
-/// over its address instead of opening `index.sqlite` beside it.
+/// over its address instead of opening `index.sqlite` beside it. Otherwise
+/// keep a shared lock until this process exits, so a serve that starts
+/// meanwhile waits for the command instead of writing beside it.
 pub fn refuse_if_served(data_dir: &Path) -> anyhow::Result<()> {
+    let mut held = EMBEDDED.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_none() {
+        *held = Some(open_shared(data_dir)?);
+    }
+    Ok(())
+}
+
+/// The shared lock a one-shot opener holds: refused while a serve holds
+/// the exclusive one.
+fn open_shared(data_dir: &Path) -> anyhow::Result<File> {
+    fs::create_dir_all(data_dir)?;
     let path = data_dir.join("serve.pid");
-    let Ok(mut file) = File::open(&path) else {
-        return Ok(());
-    };
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)?;
     match file.try_lock_shared() {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => {
             let mut holder = String::new();
             let _ = file.read_to_string(&mut holder);
@@ -194,7 +230,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let first = acquire(&dir).expect("first lock");
-        let err = acquire(&dir).expect_err("second lock must fail");
+        let err = acquire_waiting(&dir, 0).expect_err("second lock must fail");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("already holds") && msg.contains(&std::process::id().to_string()),
@@ -212,13 +248,31 @@ mod tests {
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
-        fs::create_dir_all(&dir).unwrap();
-        refuse_if_served(&dir).expect("no serve, no refusal");
+        drop(open_shared(&dir).expect("no serve, no refusal"));
         let held = acquire(&dir).expect("serve lock");
-        let err = refuse_if_served(&dir).expect_err("refused while served");
+        let err = open_shared(&dir).expect_err("refused while served");
         assert!(format!("{err:#}").contains("owns the store"), "{err:#}");
         drop(held);
-        refuse_if_served(&dir).expect("free again once the serve is gone");
+        drop(open_shared(&dir).expect("free again once the serve is gone"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A serve that starts while a one-shot command has the store open
+    /// in-process waits for it, and never writes beside it.
+    #[test]
+    fn a_serve_never_starts_beside_an_open_one_shot_command() {
+        let dir = std::env::temp_dir().join(format!(
+            "toron-serve-lock-embedded-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let command = open_shared(&dir).expect("command opens the store");
+        let err = acquire_waiting(&dir, 0).expect_err("serve must not start beside it");
+        assert!(format!("{err:#}").contains("in-process"), "{err:#}");
+        drop(command);
+        // A sibling test's child may hold a forked copy of the lock for a
+        // moment before its exec closes it.
+        drop(acquire_waiting(&dir, 40).expect("serve starts once the command ends"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -242,7 +296,7 @@ mod tests {
         // Blank the pid so the liveness check cannot be what rejects the
         // second acquire; only the held lock proves the dir is taken.
         fs::write(dir.join("serve.pid"), "").unwrap();
-        let err = acquire(&dir).expect_err("a held lock must refuse a second serve");
+        let err = acquire_waiting(&dir, 0).expect_err("a held lock must refuse a second serve");
         assert!(format!("{err:#}").contains("already holds"), "got: {err:#}");
         // Reuse-after-drop is covered by the live-pid test. Asserting it here
         // would race sibling tests that spawn children: a child can hold a
@@ -318,7 +372,7 @@ mod tests {
             pid_is_toron_serve(pid),
             "fake toron pid must be detected as toron"
         );
-        let err = acquire(&dir).expect_err("live toron pid must still block");
+        let err = acquire_waiting(&dir, 0).expect_err("live toron pid must still block");
         assert!(format!("{err:#}").contains("already holds"));
         child.kill().ok();
         let _ = child.wait();
