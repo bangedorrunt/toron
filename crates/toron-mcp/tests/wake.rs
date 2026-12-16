@@ -234,3 +234,34 @@ async fn only_the_operator_reads_and_answers_orders() {
     assert_eq!(v["ok"], false);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn the_serve_posts_overdue_acks_itself() {
+    let (router, mailbox, dir) = serve().await;
+    bind_and_mail(&router, &mailbox, "wakeproj3", "Dee").await;
+    let (status, v) = post(
+        &router,
+        "/v1/admin",
+        None,
+        serde_json::json!({
+            "verb": "send", "project": "wakeproj3", "sender": "Captain", "to": ["Dee"],
+            "subject": "need an answer", "body": "ack please",
+            "importance": "high", "ack_required": true
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let clock = Arc::new(TestClock(AtomicI64::new(mailbox.now_us())));
+    let wake = Wake::new(mailbox.clone().with_clock(clock.clone()));
+
+    assert_eq!(wake.ack_sla().await.unwrap(), 0, "inside the SLA");
+    clock.advance_ms(
+        u64::try_from(toron_core::mailbox::messaging::ACK_SLA_DEFAULT_SECS).unwrap() * 1000 + 1000,
+    );
+    assert_eq!(
+        wake.ack_sla().await.unwrap(),
+        1,
+        "past the SLA, posted once"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

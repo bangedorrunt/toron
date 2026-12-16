@@ -20,6 +20,10 @@ use toron_core::mailbox::Mailbox;
 /// How often the decider looks at every seat.
 pub const TICK_MS: u64 = 5_000;
 
+/// How often the serve posts `ack-sla-expired` for overdue ack-required
+/// mail. The post is mail, so the decider rings it like any other.
+pub const ACK_SLA_EVERY_MS: u64 = 60_000;
+
 /// A seat: (canonical project, pin).
 type SeatKey = (String, String);
 
@@ -302,14 +306,45 @@ impl Wake {
         true
     }
 
-    /// Run the decider every [`TICK_MS`] for the life of the serve.
+    /// Post `ack-sla-expired` for every project with a bound seat. Ack
+    /// deadlines are a serve event like any other mail (ADR-0049 step 4b);
+    /// nothing outside the serve has to poll for them.
+    pub async fn ack_sla(&self) -> anyhow::Result<usize> {
+        let Some(pool) = self.mailbox.index_pool() else {
+            return Ok(0);
+        };
+        let projects: Vec<(String,)> =
+            sqlx::query_as("SELECT DISTINCT project_slug FROM agent_bindings WHERE pane_id != ''")
+                .fetch_all(pool)
+                .await?;
+        let mut posted = 0;
+        for (project,) in projects {
+            posted += self
+                .mailbox
+                .check_ack_sla_expired(&project, None)
+                .await?
+                .len();
+        }
+        Ok(posted)
+    }
+
+    /// Run the decider every [`TICK_MS`] and the ack-SLA scan every
+    /// [`ACK_SLA_EVERY_MS`] for the life of the serve.
     pub fn spawn_ticks(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let wake = Arc::clone(self);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_millis(TICK_MS));
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut last_sla_ms = 0;
             loop {
                 every.tick().await;
+                let now = wake.now_ms();
+                if now.saturating_sub(last_sla_ms) >= ACK_SLA_EVERY_MS {
+                    last_sla_ms = now;
+                    if let Err(e) = wake.ack_sla().await {
+                        tracing::warn!("ack-sla scan failed: {e:#}");
+                    }
+                }
                 if let Err(e) = wake.tick().await {
                     tracing::warn!("wake decider tick failed: {e:#}");
                 }
