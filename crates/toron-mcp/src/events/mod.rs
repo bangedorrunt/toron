@@ -3,7 +3,7 @@
 
 //! MCP Events U1 protocol surface (ADR-0039 D1/D2).
 //!
-//! These are JSON-RPC methods, NOT tools: the 41-tool surface stays frozen.
+//! These are JSON-RPC methods, NOT tools: the tool surface stays frozen.
 //! A handler error is an in-band JSON-RPC error, never an HTTP 401.
 
 use rmcp::ErrorData;

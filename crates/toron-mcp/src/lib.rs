@@ -14,6 +14,7 @@ pub mod blob_serve;
 pub mod catalog;
 pub mod events;
 pub mod events_stream;
+pub mod plane;
 pub mod platform;
 pub mod resources;
 pub mod responses;
@@ -21,6 +22,7 @@ pub mod seat_gate;
 pub mod serve_lock;
 pub mod server;
 pub mod tools;
+pub mod v1;
 pub mod wake;
 pub mod workflow_host;
 

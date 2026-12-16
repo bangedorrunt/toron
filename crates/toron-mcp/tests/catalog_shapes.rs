@@ -3,7 +3,7 @@
 //!
 //! `catalog_freshness` guards the 38-parity CLI catalog, but nothing froze
 //! the MCP wire shapes: an additive tool could silently reshape a parity
-//! tool and stay green. This test freezes all 41 tool shapes
+//! tool and stay green. This test freezes every tool shape
 //! (name/description/input/output schema) + 25 resource shapes in
 //! `fixtures/tool-method-shapes-v2.json` (v1 kept beside it as the audit
 //! trail per ADR-0033 §4). Any drift without regen fails red.
@@ -13,11 +13,10 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use toron_mcp::catalog::{ADDITIVE_TOOLS, resource_catalog, tool_catalog};
+use toron_mcp::catalog::{additive_tools, resource_catalog, tool_catalog};
 use toron_mcp::tools::ToolServer;
 
 const FIXTURE: &str = include_str!("fixtures/tool-method-shapes-v2.json");
-const TOOL_COUNT: usize = 41;
 const RESOURCE_COUNT: usize = 25;
 
 /// Live shapes: all router tools (38 parity + additives) + resources.
@@ -48,9 +47,9 @@ fn live_shapes() -> Value {
             "parity tool `{name}` missing from router surface"
         );
     }
-    for additive in ADDITIVE_TOOLS {
+    for additive in additive_tools() {
         assert!(
-            map.contains_key(*additive),
+            map.contains_key(additive),
             "additive tool `{additive}` missing from router surface"
         );
     }
@@ -90,8 +89,8 @@ fn catalog_shapes_frozen() {
     let live = live_shapes();
     assert_eq!(
         live["tools"].as_object().map(serde_json::Map::len),
-        Some(TOOL_COUNT),
-        "frozen surface is 41 tools (38 parity + 3 additive)"
+        Some(38 + additive_tools().len()),
+        "frozen surface is the 38 parity tools + the additives"
     );
     assert_eq!(
         live["resources"].as_array().map(Vec::len),

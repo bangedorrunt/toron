@@ -25,6 +25,7 @@ pub mod product;
 pub mod reservation;
 pub mod slot;
 pub mod system;
+pub mod verbs;
 pub mod workflow;
 
 use std::sync::Arc;
@@ -186,6 +187,7 @@ impl ToolServer {
             + Self::contact_router()
             + Self::slot_router()
             + Self::workflow_router()
+            + Self::verbs_router()
     }
 }
 
@@ -346,10 +348,10 @@ mod tests {
 
     /// Every tool must declare an outputSchema (ADR-0003 rev7 SEP-2106).
     /// Parity tools carry a schemars-derived `output_schema` on their tool
-    /// definition. The count is 41: 38 AM-Rust parity tools + the additives
-    /// `release_file_reservations_by_reason` +
-    /// `list_file_reservations` + `ask_judgment` — the parity names/args/returns
-    /// stay byte-identical (ADR-0007 C3).
+    /// definition. The count is 38 AM-Rust parity tools + the additives
+    /// (`release_file_reservations_by_reason`, `list_file_reservations`,
+    /// `ask_judgment` and the ADR-0050 verb tools) — the parity
+    /// names/args/returns stay byte-identical (ADR-0007 C3).
     #[test]
     fn all_tools_declare_output_schema() {
         let tools = ToolServer::tool_router().list_all();
@@ -367,9 +369,8 @@ mod tests {
         );
         assert_eq!(
             tools.len(),
-            41,
-            "38 AM-Rust parity tools + release_file_reservations_by_reason \
-             + list_file_reservations + ask_judgment"
+            crate::catalog::PARITY_TOOL_COUNT + crate::catalog::additive_tools().len(),
+            "38 AM-Rust parity tools + the additives"
         );
     }
 
@@ -415,7 +416,7 @@ mod tests {
         for token in [
             "REQUIRED: project_key, agent_name, bead_id",
             "release_file_reservations",
-            "toron reserve release",
+            "toron reserve release-by-reason",
         ] {
             assert!(
                 release.contains(token),

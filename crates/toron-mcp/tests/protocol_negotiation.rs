@@ -120,7 +120,11 @@ async fn every_advertised_version_can_initialize_and_list_tools() -> anyhow::Res
         let peer = client.peer_info().expect("peer info after initialize");
         assert_eq!(peer.protocol_version, *version, "negotiated version");
         let tools = client.list_tools(None).await?;
-        assert_eq!(tools.tools.len(), 41, "old clients keep the tool surface");
+        assert_eq!(
+            tools.tools.len(),
+            38 + toron_mcp::catalog::additive_tools().len(),
+            "old clients keep the tool surface"
+        );
         client.close().await?;
         server.abort();
     }

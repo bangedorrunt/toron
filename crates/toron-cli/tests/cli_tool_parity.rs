@@ -1,8 +1,6 @@
-//! bd-5jeyj: every live MCP tool has a CLI command.
-//!
-//! The gap list comes from this test, not from a hand-kept audit: it reads
-//! the live router (`tools/list` source of truth) and fails naming any tool
-//! with no parity-table row, or whose CLI path does not exist.
+//! bd-5jeyj: the CLI commands that cover MCP tools behave like them. The
+//! coverage map itself (every CLI command against the live tools) is
+//! `catalog::CLI_COVER`, tested in toron-mcp and toron-cli (ADR-0050).
 
 use std::process::Command;
 use std::sync::PoisonError;
@@ -10,49 +8,6 @@ use std::sync::{Mutex, OnceLock};
 
 fn toron() -> Command {
     toron_core::testkit::toron_command(env!("CARGO_BIN_EXE_toron"))
-}
-
-/// Every live tool names its CLI command in the parity table.
-#[test]
-fn every_live_tool_has_a_parity_row() {
-    let live = toron_mcp::tools::ToolServer::tool_router().list_all();
-    assert!(!live.is_empty(), "router must enumerate the tools");
-    let missing: Vec<String> = live
-        .iter()
-        .filter(|t| {
-            !toron_mcp::catalog::TOOL_CLI_PARITY
-                .iter()
-                .any(|(name, _)| t.name.as_ref() == *name)
-        })
-        .map(|t| t.name.to_string())
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "tools with no CLI mapping ({}): {}",
-        missing.len(),
-        missing.join(", ")
-    );
-}
-
-/// Every mapped CLI path exists: `<words...> --help` must succeed, so a
-/// future tool cannot ship mapped to a command that was never built.
-#[test]
-fn every_mapped_cli_command_exists() {
-    let mut missing = Vec::new();
-    for (tool, cli) in toron_mcp::catalog::TOOL_CLI_PARITY {
-        let mut args: Vec<&str> = cli.split_whitespace().collect();
-        args.push("--help");
-        let out = toron().args(&args).output().expect("run toron");
-        if !out.status.success() {
-            missing.push(format!("{tool} -> `{cli}`"));
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "tools mapped to missing CLI commands ({}): {}",
-        missing.len(),
-        missing.join(", ")
-    );
 }
 
 fn shared_data_dir() -> std::path::PathBuf {

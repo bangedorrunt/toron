@@ -36,10 +36,11 @@ sqlx = { version = "0.8", features = ["sqlite", "runtime-tokio"] }
 # delta stays clear of aws-lc*/cmake/quinn*/jni* (the captain's acceptance rule).
 ureq = "3"
 tower = { version = "0.5", features = ["timeout", "limit", "util"] }
+chrono = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
 async-trait = "0.1"
 http-body-util = "0.1"
 uuid = { version = "1", features = ["v4"] }
-chrono = "0.4"
+

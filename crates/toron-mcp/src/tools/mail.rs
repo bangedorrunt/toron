@@ -27,7 +27,7 @@ impl ToolServer {
     /// `send_message`: NIP-17 gift-wrapped fan-out.
     #[tool(
         name = "send_message",
-        description = "Send a NIP-17 gift-wrapped message to one or more recipients. REQUIRED: project_key, sender_name (your adjective+noun pin), to[], subject, body_md. Shell available? Prefer: flywheel mail send <proj> --to <names> --subject S --body B.",
+        description = "Send a NIP-17 gift-wrapped message to one or more recipients. REQUIRED: project_key, sender_name (your adjective+noun pin), to[], subject, body_md. Same as `flywheel mail send`.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<crate::responses::SendResultOut>(),
         annotations(title = "Send message", destructive_hint = true)
     )]

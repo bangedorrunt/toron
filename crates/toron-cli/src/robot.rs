@@ -470,28 +470,7 @@ pub async fn run_mail(
             )
         }
         MailCommand::Overseer(args) => {
-            let msg = SendMessage {
-                project_slug: args.project.clone(),
-                sender_name: String::new(),
-                to: args.to.clone(),
-                subject: args
-                    .subject
-                    .clone()
-                    .unwrap_or_else(|| "Operator override".to_string()),
-                body_md: format!(
-                    "Operator override. Pause current work, handle this, then resume.\n\n{}",
-                    args.body
-                ),
-                cc: vec![],
-                bcc: vec![],
-                importance: Some("high".to_string()),
-                ack_required: false,
-                thread_id: None,
-                sender_token: None,
-                overseer: true,
-                extra_tags: Vec::new(),
-            };
-            emit(mailbox.send_message(&msg).await?)
+            print_json(&crate::comms::admin(Some(mailbox), overseer_verb(args)).await?)
         }
         MailCommand::Reply(args) => {
             let extra_tags = build_send_tags(
@@ -595,9 +574,19 @@ pub async fn run_mail(
     }
 }
 
+/// The `/v1/admin` overseer verb for `mail overseer` (operator only).
+fn overseer_verb(args: &crate::cli::MailOverseerArgs) -> serde_json::Value {
+    json!({
+        "verb": "overseer",
+        "project": args.project,
+        "to": args.to,
+        "subject": args.subject,
+        "body": args.body,
+    })
+}
+
 /// Daemon arm of `run_mail` (bd-pin-public-plane-s-easy.14): call the daemon's
-/// MCP tool, print the parity JSON. CLI-only commands with no daemon tool
-/// (overseer) fail loud rather than silently using a second mailbox.
+/// MCP tool, print the parity JSON.
 /// `reserve request-release`/`respond`/`transfer` compose existing tools
 /// (`send_message` / `reply_message` / `file_reservation_paths`).
 pub async fn run_mail_daemon(
@@ -632,10 +621,11 @@ pub async fn run_mail_daemon(
             )
             .await
         }
-        MailCommand::Overseer(_) => anyhow::bail!(
-            "mail overseer is a local-operator command (ADR-0004 Ship 5) — the daemon has no \
-             overseer tool; run it with the daemon URL unset (embedded mode)"
-        ),
+        MailCommand::Overseer(args) => {
+            let mut verb = overseer_verb(args);
+            verb.as_object_mut().map(|o| o.remove("verb"));
+            daemon_tool(dc, "mail_overseer", verb).await
+        }
         MailCommand::Reply(args) => {
             daemon_tool_with_extra(
                 dc,

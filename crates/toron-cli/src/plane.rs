@@ -1,68 +1,42 @@
 // governed-by: ADR-0003
 // governed-by: ADR-0020
 // governed-by: ADR-0023
+// governed-by: ADR-0050
 #![forbid(unsafe_code)]
 
-//! Two-plane shared surface (ADR-0020 Spec 2): channel/react (plane S),
-//! job (plane J), presence (plane N), watch (plane W). CLI-first; the MCP
-//! cluster stays frozen.
+//! The two-plane commands: channel/react (plane S), job (plane J),
+//! presence (plane N), `wait`, and `watch` (plane W).
 //!
-//! Plane P (private NIP-17 gift-wrap) stays `toron mail *`. These handlers
-//! never gift-wrap: kind-9 posts are plaintext to channel members.
+//! toron serve is the only writer of its store, so every verb but `watch`
+//! goes to serve: channels, reactions, jobs and `wait` as one
+//! [`toron_mcp::plane::PlaneVerb`] on `/v1/plane`, presence through
+//! `/v1/admin`. The MCP tools of the same names call the same routes
+//! (ADR-0050), so the CLI and MCP cannot drift. This module only reads
+//! flags and files, fills pane defaults, and prints.
 //!
-//! Identity (ADR-0018): writes sign with the `--as` agent's REGISTERED key
-//! (ncryptsec under `{project}/agents/{name}/key.ncryptsec`). Unknown `--as`
-//! is a [`UsageError`] (exit 2) — the CLI never calls `Keys::generate()` in a
-//! write path. Agent keys are encrypted with the mailbox default passphrase
-//! ("toron-dev", matching `Mailbox::agent_passphrase` when
-//! `with_agent_passphrase` was never called — `demo_mailbox` does not call it).
+//! `watch` tails the wake socket, falling back to the local bus.
 //!
-//! Channel lifecycle is persisted on the bus so a fresh CLI process can
-//! rebuild the in-memory `ChannelStore` from replay (cross-process SC-27):
-//!   - kind 39000 group metadata (ADR-0023): `d`=`h`=id, `name`, `private`,
-//!     `t`=project; close adds `closed`. Signed by the creator.
-//!   - kind 39002 members snapshot: `d`=`h`=id, `p`=each member. Signed by
-//!     the joining/leaving actor. Legacy ingest: 40/41.
-//!
-//! Posts (kind 9) and reactions (kind 7) ride the bus as their own events.
-//!
-//! Presence (20001) is ephemeral on the bus (module contract); `presence list`
-//! reads a CLI-side last-wins projection (`{data_dir}/presence.jsonl`) so a
-//! separate process sees another process's heartbeat within the TTL.
+//! Exit codes: 2 for a usage error (serve answers 400), 1 for a lost job
+//! claim (the claim JSON is still printed), 4 for `watch --idle-exit`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use nostr::prelude::{Event, EventId, Keys, Kind, PublicKey, Tag, Timestamp};
-use serde_json::Value;
+use nostr::prelude::Event;
+use serde_json::{Value, json};
 use toron_core::bus::{Bus, Filter, SubscriptionEvent};
-use toron_core::mailbox::{Mailbox, WhoIs, aliases, collect_replay};
-use toron_core::nostr::event::build_event;
+use toron_core::mailbox::Mailbox;
 use toron_core::nostr::kinds::toron_kind;
-use toron_core::nostr::presence::PresenceState;
-use toron_workflow::channels::{
-    CHANNEL_CREATE_LEGACY, CHANNEL_MESSAGE, CHANNEL_MESSAGE_LEGACY, CHANNEL_METADATA_LEGACY,
-    ChannelStore, REACTION, order_lifecycle_events,
-};
-use toron_workflow::coalesce::MentionCoalescer;
-use toron_workflow::jobs::{
-    ClaimArrivals, JobError, JobRequest, JobResult, JobState, build_job_cancel, build_job_claim,
-    build_job_error, build_job_progress, build_job_result, claim_author_conflict, first_claimer,
-    first_claimer_by_arrival, job_parent, job_state, job_state_by_arrival,
-};
-use toron_workflow::mention::{build_job_from_coalesced, wire_mention_dispatch};
 
 use crate::cli::{
-    ChannelCloseArgs, ChannelCommand, ChannelCreateArgs, ChannelJoinArgs, ChannelListArgs,
-    ChannelMembersArgs, ChannelPostArgs, ChannelPurgeArgs, ChannelReadArgs, JobCancelArgs,
-    JobClaimArgs, JobCommand, JobErrorArgs, JobListArgs, JobProgressArgs, JobResultArgs,
-    JobShowArgs, JobStateArg, JobStatusArg, PresenceCommand, PresenceListArgs, PresencePublishArgs,
-    PresenceStateArg, ReactArgs, WaitArgs, WatchArgs,
+    ChannelCommand, JobCommand, JobStateArg, JobStatusArg, PresenceCommand, PresenceStateArg,
+    WatchArgs,
 };
 
-/// Default presence TTL (mirrors `bus::presence::DEFAULT_PRESENCE_TTL`).
+pub(crate) use toron_mcp::plane::rebuild_store;
+
 const PRESENCE_TTL_SECS: u64 = 60;
 
 /// Usage error → exit 2 (clig.dev, ADR-0003). Unknown `--as` and malformed
@@ -104,37 +78,6 @@ fn print_json(value: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Monotonic-ish millis for the mention coalescer (SystemTime since epoch).
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-/// The project slug an event is scoped to (mirrors InProcessBus's rule:
-/// `toron:`-prefixed `t` values are internal markers, not slugs).
-fn event_project(ev: &Event) -> Option<&str> {
-    ev.tags.iter().find_map(|t| {
-        if t.kind() == "t" {
-            let c = t.content()?;
-            if c.starts_with("toron:") {
-                return None;
-            }
-            Some(c)
-        } else {
-            None
-        }
-    })
-}
-
-/// True when the event belongs to `project`: project-scoped events must match
-/// the slug; un-scoped events (presence, reactions, DM-path jobs) are
-/// project-agnostic on the local bus and pass through.
-fn in_project(ev: &Event, project: &str) -> bool {
-    event_project(ev).is_none_or(|slug| slug == project)
-}
-
 /// Collect all events matching `filter` via a TRUSTED subscription (the CLI
 /// holds the bus by construction — like the workflow host), draining replay
 /// until the EOSE-equivalent marker.
@@ -147,134 +90,6 @@ async fn collect_trusted(bus: &dyn Bus, filter: Filter) -> anyhow::Result<Vec<Ev
     Ok(events)
 }
 
-/// Resolve `--as <name>` to the agent's registered keys (ADR-0018).
-///
-/// Unknown name → [`UsageError`] (exit 2). No `Keys::generate()` — if the
-/// key file is missing the write is refused.
-async fn resolve_agent(mailbox: &Mailbox, project: &str, name: &str) -> anyhow::Result<Keys> {
-    let whois = mailbox
-        .whois(project, name)
-        .await
-        .map_err(|_| UsageError(format!("unknown agent name: {name} for project {project}")))?;
-    load_agent_key(mailbox, project, &whois).await
-}
-
-/// Load the registered agent's ncryptsec from the project identity root.
-async fn load_agent_key(mailbox: &Mailbox, project: &str, whois: &WhoIs) -> anyhow::Result<Keys> {
-    let canonical = mailbox.canonical_project(project).await;
-    let path = aliases::project_root(mailbox.data_dir(), &canonical)
-        .join("agents")
-        .join(&whois.name)
-        .join("key.ncryptsec");
-    toron_core::keys::load_encrypted_key(&path, "toron-dev").map_err(|e| {
-        anyhow::anyhow!(
-            "agent {} has no usable local key at {} ({e}); register the agent first",
-            whois.name,
-            path.display()
-        )
-    })
-}
-
-/// Rebuild the in-memory channel store from bus lifecycle events so a
-/// fresh process sees rooms created by other processes (cross-process SC-27).
-/// Canonical: 39000/39002. Legacy ingest: 40/41.
-///
-/// Parsing lives in [`ChannelStore::apply_lifecycle`] (bd-e03q, Spec 4 — one
-/// parser, not two); this edge stays lenient like before (a malformed event
-/// is skipped, never a command-killing abort), while library callers that
-/// need fail-closed use [`ChannelStore::rebuild`].
-/// `pub(crate)`: the TUI is another reader of this same projection — one
-/// rebuild, not a second copy of the lifecycle rules.
-pub(crate) async fn rebuild_store(
-    mailbox: &Mailbox,
-    project: &str,
-) -> anyhow::Result<ChannelStore> {
-    let store = ChannelStore::new();
-    let filter = Filter::new()
-        .kinds([
-            Kind::GroupMetadata,
-            Kind::GroupMembers,
-            toron_kind(CHANNEL_CREATE_LEGACY),
-            toron_kind(CHANNEL_METADATA_LEGACY),
-        ])
-        .hashtag(project);
-    let events = collect_replay(mailbox.bus().as_ref(), filter).await?;
-    for ev in order_lifecycle_events(events) {
-        let _ = store.apply_lifecycle(&ev);
-    }
-    Ok(store)
-}
-
-/// The `h` tag of an event (channel binding).
-fn event_channel(ev: &Event) -> Option<String> {
-    ev.tags
-        .iter()
-        .find(|t| t.kind() == "h")
-        .and_then(|t| t.content())
-        .map(str::to_string)
-}
-
-/// One channel's posts + reactions (kind 9/42 + 7), project-scoped, newest
-/// first. Shared by `channel read` and the TUI's post pane — one filter, so
-/// the two surfaces cannot drift.
-pub(crate) async fn collect_channel_events(
-    mailbox: &Mailbox,
-    project: &str,
-    channel_id: &str,
-    since_secs: u64,
-) -> anyhow::Result<Vec<Event>> {
-    let filter = Filter::new()
-        .kinds([
-            toron_kind(CHANNEL_MESSAGE),
-            toron_kind(CHANNEL_MESSAGE_LEGACY),
-            toron_kind(REACTION),
-        ])
-        .custom_tag(nostr::filter::SingleLetterTag::LOWERCASE_H, channel_id);
-    let mut events = collect_trusted(mailbox.bus().as_ref(), filter).await?;
-    events.retain(|ev| {
-        in_project(ev, project)
-            && ev.created_at.as_secs() >= since_secs
-            && event_channel(ev).as_deref() == Some(channel_id)
-    });
-    events.sort_by_key(|ev| std::cmp::Reverse(ev.created_at.as_secs()));
-    Ok(events)
-}
-
-/// Post count + newest post time per channel id, from one project-wide
-/// replay. The Channels sidebar needs "is this room alive?" without paying a
-/// replay per room; the TUI is the only caller today.
-#[allow(dead_code)]
-pub(crate) async fn channel_activity(
-    mailbox: &Mailbox,
-    project: &str,
-) -> anyhow::Result<std::collections::HashMap<String, (usize, u64)>> {
-    let filter = Filter::new()
-        .kinds([
-            toron_kind(CHANNEL_MESSAGE),
-            toron_kind(CHANNEL_MESSAGE_LEGACY),
-            toron_kind(REACTION),
-        ])
-        .hashtag(project);
-    let events = collect_replay(mailbox.bus().as_ref(), filter).await?;
-    let mut out: std::collections::HashMap<String, (usize, u64)> = std::collections::HashMap::new();
-    for ev in events {
-        if !in_project(&ev, project) {
-            continue;
-        }
-        let Some(channel) = event_channel(&ev) else {
-            continue;
-        };
-        let secs = ev.created_at.as_secs();
-        let entry = out.entry(channel).or_insert((0, 0));
-        let kind = ev.kind;
-        if kind == toron_kind(CHANNEL_MESSAGE) || kind == toron_kind(CHANNEL_MESSAGE_LEGACY) {
-            entry.0 += 1;
-        }
-        entry.1 = entry.1.max(secs);
-    }
-    Ok(out)
-}
-
 /// The pane env ladders, shared with the TUI (one ladder, never two copies).
 pub(crate) fn pane_project(flag: Option<&str>) -> Option<String> {
     resolve_presence_project(flag, &live_env)
@@ -283,987 +98,6 @@ pub(crate) fn pane_project(flag: Option<&str>) -> Option<String> {
 /// Acting pin: `--as`, else AGENT_NAME.
 pub(crate) fn pane_agent(flag: Option<&str>) -> Option<String> {
     resolve_presence_as(flag, &live_env)
-}
-
-/// `--since` to unix seconds via the shared [`toron_core::time_spec`] parser:
-/// RFC3339 (byte-identical to the old behavior), relative offsets (`30s`,
-/// `15m`, `6h`, `7d`), or `last` — which has no high-water cursor on the
-/// channel-read path and fails loudly instead of silently meaning 0.
-fn parse_since(s: &str) -> anyhow::Result<u64> {
-    let spec = toron_core::time_spec::parse(s).map_err(|e| anyhow::anyhow!("--since {e}"))?;
-    let now_secs = chrono::Utc::now().timestamp().max(0) as u64;
-    spec.resolve_since(now_secs, None)
-        .map_err(|e| anyhow::anyhow!("--since {e}"))
-}
-
-/// Publish the channel-create lifecycle event (kind 39000).
-async fn publish_create(
-    bus: &dyn Bus,
-    keys: &Keys,
-    args: &ChannelCreateArgs,
-) -> anyhow::Result<Event> {
-    let ev = build_event(
-        keys,
-        Kind::GroupMetadata,
-        "channel-create",
-        vec![
-            Tag::parse(["d", &args.id]).expect("d"),
-            Tag::parse(["h", &args.id]).expect("h"),
-            Tag::parse(["name", &args.name]).expect("name"),
-            Tag::parse(["private", if args.private { "true" } else { "false" }]).expect("private"),
-            Tag::parse(["t", &args.project]).expect("t"),
-        ],
-        Timestamp::now(),
-    )?;
-    bus.publish(ev.clone()).await?;
-    Ok(ev)
-}
-
-/// Publish a kind-39002 member snapshot after join/leave.
-async fn publish_members(
-    bus: &dyn Bus,
-    keys: &Keys,
-    channel: &str,
-    project: &str,
-    members: &[String],
-) -> anyhow::Result<Event> {
-    let mut tags = vec![
-        Tag::parse(["d", channel]).expect("d"),
-        Tag::parse(["h", channel]).expect("h"),
-        Tag::parse(["t", project]).expect("t"),
-    ];
-    for m in members {
-        if let Ok(pk) = PublicKey::from_hex(m) {
-            tags.push(Tag::public_key(pk));
-        }
-    }
-    let content = serde_json::to_string(members).unwrap_or_else(|_| "[]".into());
-    let ev = build_event(keys, Kind::GroupMembers, content, tags, Timestamp::now())?;
-    bus.publish(ev.clone()).await?;
-    Ok(ev)
-}
-
-async fn channel_create(mailbox: &Mailbox, args: &ChannelCreateArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    store.create_channel(
-        &keys.public_key(),
-        &args.id,
-        &args.name,
-        args.private,
-        Some(&args.project),
-    )?;
-    let ev = publish_create(mailbox.bus().as_ref(), &keys, args).await?;
-    print_json(&serde_json::json!({
-        "channel_id": args.id,
-        "name": args.name,
-        "private": args.private,
-        "creator": keys.public_key().to_hex(),
-        "event_id": ev.id.to_hex(),
-    }))
-}
-
-async fn channel_join(mailbox: &Mailbox, args: &ChannelJoinArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    if args.if_missing && store.is_member(&args.id, &keys.public_key()) {
-        print_json(&serde_json::json!({
-            "channel_id": args.id,
-            "member": keys.public_key().to_hex(),
-            "event_id": null,
-            "if_missing": true,
-        }))?;
-        return Ok(());
-    }
-    store
-        .join(&args.id, &keys.public_key())
-        .with_context(|| format!("join {} as {}", args.id, args.as_name))?;
-    let members = store.members(&args.id);
-    let ev = publish_members(
-        mailbox.bus().as_ref(),
-        &keys,
-        &args.id,
-        &args.project,
-        &members,
-    )
-    .await?;
-    print_json(&serde_json::json!({
-        "channel_id": args.id,
-        "member": keys.public_key().to_hex(),
-        "event_id": ev.id.to_hex(),
-    }))?;
-    Ok(())
-}
-
-async fn channel_leave(mailbox: &Mailbox, args: &ChannelJoinArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    store
-        .leave(&args.id, &keys.public_key())
-        .with_context(|| format!("leave {} as {}", args.id, args.as_name))?;
-    let members = store.members(&args.id);
-    let ev = publish_members(
-        mailbox.bus().as_ref(),
-        &keys,
-        &args.id,
-        &args.project,
-        &members,
-    )
-    .await?;
-    store.settle_authority(&args.id);
-    print_json(&serde_json::json!({
-        "channel_id": args.id,
-        "member": keys.public_key().to_hex(),
-        "event_id": ev.id.to_hex(),
-        "authority_settled": true,
-    }))?;
-    Ok(())
-}
-/// Publish the channel-close tombstone (kind 39000 + `closed`).
-async fn publish_close(
-    bus: &dyn Bus,
-    keys: &Keys,
-    channel: &str,
-    project: &str,
-    name: &str,
-    private: bool,
-) -> anyhow::Result<Event> {
-    let ev = build_event(
-        keys,
-        Kind::GroupMetadata,
-        "channel-close",
-        vec![
-            Tag::parse(["d", channel]).expect("d"),
-            Tag::parse(["h", channel]).expect("h"),
-            Tag::parse(["name", name]).expect("name"),
-            Tag::parse(["private", if private { "true" } else { "false" }]).expect("private"),
-            Tag::parse(["closed", "true"]).expect("closed"),
-            Tag::parse(["t", project]).expect("t"),
-        ],
-        Timestamp::now(),
-    )?;
-    bus.publish(ev.clone()).await?;
-    Ok(ev)
-}
-
-/// `toron channel close <id>` — retire a channel (creator-only,
-/// idempotent). The tombstone rides the bus; posts/joins refuse afterwards.
-async fn channel_close(mailbox: &Mailbox, args: &ChannelCloseArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    let ch = store
-        .get(&args.id)
-        .with_context(|| format!("channel not found: {}", args.id))?;
-    store
-        .close(&args.id, &keys.public_key())
-        .with_context(|| format!("close channel {} as {}", args.id, args.as_name))?;
-    let ev = publish_close(
-        mailbox.bus().as_ref(),
-        &keys,
-        &args.id,
-        &args.project,
-        &ch.name,
-        ch.private,
-    )
-    .await?;
-    store.settle_authority(&args.id);
-    let _ = ch;
-    print_json(&serde_json::json!({
-        "channel": args.id,
-        "closed": true,
-        "already_closed": ch.closed,
-        "tombstone_id": ev.id.to_hex(),
-        "authority_settled": true,
-    }))
-}
-
-/// `toron channel purge <id>` — operator-grade removal of a CLOSED
-/// channel's local bus events (creator or operator only; audited to
-/// {data_dir}/channel_purge.log).
-async fn channel_purge(mailbox: &Mailbox, args: &ChannelPurgeArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    let ch = store
-        .get(&args.id)
-        .with_context(|| format!("channel not found: {}", args.id))?;
-    if !ch.closed {
-        anyhow::bail!(
-            "channel {} is still open — close it first (lifecycle: open -> closed -> purged): \
-             toron channel close {} --project {} --as <creator>",
-            args.id,
-            args.id,
-            args.project
-        );
-    }
-    let caller = keys.public_key().to_hex();
-    let is_creator = ch.creator == caller;
-    let is_operator = mailbox
-        .operator()
-        .is_some_and(|op| op.public_key().to_hex() == caller);
-    if !is_creator && !is_operator {
-        anyhow::bail!(
-            "purge refused: {} is neither the channel creator nor the operator \
-             (bd-channel-close-purge-bsqb)",
-            args.as_name
-        );
-    }
-
-    let filter = Filter::new()
-        .kinds([
-            Kind::GroupMetadata,
-            Kind::GroupMembers,
-            toron_kind(CHANNEL_CREATE_LEGACY),
-            toron_kind(CHANNEL_METADATA_LEGACY),
-            toron_kind(CHANNEL_MESSAGE),
-            toron_kind(CHANNEL_MESSAGE_LEGACY),
-            toron_kind(REACTION),
-        ])
-        .custom_tag(nostr::filter::SingleLetterTag::LOWERCASE_H, &args.id);
-    let events = collect_trusted(mailbox.bus().as_ref(), filter).await?;
-    let ids: Vec<String> = events
-        .iter()
-        .filter(|ev| in_project(ev, &args.project))
-        .filter(|ev| event_channel(ev).as_deref() == Some(args.id.as_str()))
-        .map(|ev| ev.id.to_hex())
-        .collect();
-    let removed = mailbox
-        .bus()
-        .purge_ids(&ids)
-        .await
-        .map_err(|e| anyhow::anyhow!("purge failed: {e}"))?;
-
-    let log_line = serde_json::json!({
-        "ts": chrono::Utc::now().to_rfc3339(),
-        "project": args.project,
-        "channel": args.id,
-        "by": args.as_name,
-        "role": if is_creator { "creator" } else { "operator" },
-        "removed_events": removed,
-    });
-    let log_path = mailbox.data_dir().join("channel_purge.log");
-    let _ = toron_core::jsonl::append_row(&log_path, &log_line);
-
-    print_json(&serde_json::json!({
-        "channel": args.id,
-        "purged": removed,
-        "audit_log": log_path.display().to_string(),
-    }))
-}
-
-async fn channel_list(mailbox: &Mailbox, args: &ChannelListArgs) -> anyhow::Result<()> {
-    let reader = match &args.as_name {
-        Some(name) => {
-            let whois = mailbox.whois(&args.project, name).await.map_err(|_| {
-                UsageError(format!(
-                    "unknown agent name: {name} for project {}",
-                    args.project
-                ))
-            })?;
-            Some(PublicKey::from_hex(&whois.npub).context("whois npub parses")?)
-        }
-        None => None,
-    };
-    let store = rebuild_store(mailbox, &args.project).await?;
-    let channels: Vec<Value> = store
-        .list()
-        .into_iter()
-        .filter(|c| {
-            if c.closed && !args.all {
-                return false;
-            }
-            if !c.private {
-                return true;
-            }
-            reader.as_ref().is_some_and(|r| c.is_member(r))
-        })
-        .map(|c| {
-            serde_json::json!({
-                "id": c.id,
-                "name": c.name,
-                "private": c.private,
-                "closed": c.closed,
-                "project": c.project,
-                "creator": c.creator,
-                "members": c.members.iter().collect::<Vec<_>>(),
-            })
-        })
-        .collect();
-    print_json(&serde_json::Value::Array(channels))
-}
-
-async fn channel_members(mailbox: &Mailbox, args: &ChannelMembersArgs) -> anyhow::Result<()> {
-    let store = rebuild_store(mailbox, &args.project).await?;
-    let members = store.members(&args.id);
-    print_json(&serde_json::json!({
-        "channel_id": args.id,
-        "members": members,
-    }))
-}
-
-async fn channel_post(mailbox: &Mailbox, args: &ChannelPostArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-
-    let bodies: Vec<String> = match (&args.body, &args.file) {
-        (Some(b), None) => vec![b.clone()],
-        (None, Some(f)) => toron_workflow::channels::split_channel_post(
-            &std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?,
-            700,
-        ),
-        (Some(_), Some(_)) => {
-            return Err(anyhow::anyhow!("--body and --file are mutually exclusive"));
-        }
-        (None, None) => {
-            return Err(anyhow::anyhow!("provide --body or --file <path>"));
-        }
-    };
-    for (i, chunk) in bodies.iter().enumerate() {
-        post_one(mailbox, &store, &keys, args, chunk, i == 0).await?;
-    }
-    if bodies.len() > 1 {
-        eprintln!(
-            "posted {} chunks ((1/{})-marked thread)",
-            bodies.len(),
-            bodies.len()
-        );
-    }
-    Ok(())
-}
-
-/// One kind-9 post + mention dispatch (the former inline body of
-/// `channel_post`, factored for the --file chunk loop).
-async fn post_one(
-    mailbox: &Mailbox,
-    store: &toron_workflow::channels::ChannelStore,
-    keys: &Keys,
-    args: &ChannelPostArgs,
-    body: &str,
-    with_mentions: bool,
-) -> anyhow::Result<()> {
-    let mut mention_pks: Vec<PublicKey> = Vec::new();
-    for name in args.mention.iter().filter(|_| with_mentions) {
-        if !toron_workflow::mention::body_mentions(body, name) {
-            return Err(UsageError(format!(
-                "--mention {name} requires @{name} in the post body: the p tag alone does not \
-                 dispatch a 43001 job. Add '@{name}' to the message body."
-            ))
-            .into());
-        }
-        let whois = mailbox
-            .whois(&args.project, name)
-            .await
-            .map_err(|_| UsageError(format!("unknown --mention agent: {name}")))?;
-        mention_pks.push(PublicKey::from_hex(&whois.npub).context("whois npub parses")?);
-    }
-
-    let ev = store
-        .post(keys, &args.id, body, &mention_pks)
-        .with_context(|| format!("post to channel {}", args.id))?;
-    mailbox.bus().publish(ev.clone()).await?;
-
-    if !args.mention.is_empty() {
-        let mut coalescer = MentionCoalescer::with_defaults();
-        let mut jobs =
-            wire_mention_dispatch(&ev, &mut coalescer, keys, Some(&args.project), now_ms());
-        for batch in coalescer.force_flush_all() {
-            if let Ok(job) =
-                build_job_from_coalesced(&batch, keys, Some(&args.project), Timestamp::now())
-            {
-                jobs.push(job);
-            }
-        }
-        for job in jobs {
-            mailbox.bus().publish(job).await?;
-        }
-    }
-
-    let mut verified = false;
-    if let Some(secs) = args.wait_ack {
-        let timeout = Duration::from_secs(secs.max(1));
-        verified = wait_for_readback(mailbox, &args.id, &ev.id.to_hex(), timeout).await?;
-        if !verified {
-            anyhow::bail!(
-                "verify-after-send FAILED: event {} was not readable from channel {} \
-                 within {timeout:?} — delivery is NOT confirmed",
-                ev.id.to_hex(),
-                args.id
-            );
-        }
-    }
-
-    print_json(&serde_json::json!({
-        "event_id": ev.id.to_hex(),
-        "kind": 9,
-        "channel": args.id,
-        "mentions": mention_pks.iter().map(toron_core::nostr::PublicKey::to_hex).collect::<Vec<_>>(),
-        "verified": verified,
-    }))
-}
-
-/// bd-verify-after-send-fxtv: poll the channel projection until the
-/// just-published event id reads back (delivery is claimed only after it is
-/// observed). Returns false on timeout — the caller fails loud.
-async fn wait_for_readback(
-    mailbox: &Mailbox,
-    channel: &str,
-    event_id: &str,
-    timeout: Duration,
-) -> anyhow::Result<bool> {
-    let filter = Filter::new()
-        .kinds([toron_kind(CHANNEL_MESSAGE)])
-        .custom_tag(nostr::filter::SingleLetterTag::LOWERCASE_H, channel);
-    let deadline = Instant::now() + timeout;
-    loop {
-        let events = collect_trusted(mailbox.bus().as_ref(), filter.clone()).await?;
-        if events.iter().any(|ev| ev.id.to_hex() == event_id) {
-            return Ok(true);
-        }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-async fn channel_read(mailbox: &Mailbox, args: &ChannelReadArgs) -> anyhow::Result<()> {
-    // A malformed --since is the caller's mistake; say so before any store work.
-    let since = match &args.since {
-        Some(s) => parse_since(s)?,
-        None => 0,
-    };
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-    let ch = store
-        .get(&args.id)
-        .with_context(|| format!("channel not found: {}", args.id))?;
-    if ch.private && !store.can_read(&args.id, &keys.public_key()) {
-        anyhow::bail!(
-            "not a member of private channel {} — membership is the only gate",
-            args.id
-        );
-    }
-
-    if ch.closed {
-        anyhow::bail!(
-            "channel {} is closed (retired) — history lives until purge: \
-             toron channel purge {} --project {} --as <creator|operator>",
-            args.id,
-            args.id,
-            args.project
-        );
-    }
-
-    let author_pk: Option<PublicKey> = match &args.author {
-        Some(name) => {
-            let whois = mailbox
-                .whois(&args.project, name)
-                .await
-                .map_err(|_| UsageError(format!("unknown --author agent: {name}")))?;
-            Some(PublicKey::from_hex(&whois.npub).context("whois npub parses")?)
-        }
-        None => None,
-    };
-
-    let mut events = collect_channel_events(mailbox, &args.project, &args.id, since).await?;
-    if let Some(pk) = &author_pk {
-        events.retain(|ev| ev.pubkey == *pk);
-    }
-    events.sort_by_key(|ev| std::cmp::Reverse(ev.created_at.as_secs()));
-    if let Some(limit) = args.limit {
-        events.truncate(limit);
-    }
-    let rows: Vec<Value> = events
-        .iter()
-        .map(|ev| {
-            let react_to = ev
-                .tags
-                .iter()
-                .find(|t| t.kind() == "e")
-                .and_then(|t| t.content())
-                .map(str::to_string);
-            let mentions: Vec<String> = ev
-                .tags
-                .iter()
-                .filter(|t| t.kind() == "p")
-                .filter_map(|t| t.content())
-                .map(str::to_string)
-                .collect();
-            serde_json::json!({
-                "event_id": ev.id.to_hex(),
-                "channel_id": args.id,
-                "author": ev.pubkey.to_hex(),
-                "kind": ev.kind.as_u16(),
-                "content": ev.content,
-                "react_to": react_to,
-                "mentions": mentions,
-                "created_at": ev.created_at.as_secs(),
-            })
-        })
-        .collect();
-
-    if let Some(pk) = &author_pk {
-        let posts = events.iter().filter(|ev| ev.kind.as_u16() == 9).count();
-        let newest = events.first().map(|ev| ev.created_at.as_secs());
-        print_json(&serde_json::json!({
-            "channel_id": args.id,
-            "author": pk.to_hex(),
-            "author_name": args.author,
-            "delivered_posts": posts,
-            "newest_post_at": newest,
-            "events": rows,
-        }))?;
-        return Ok(());
-    }
-    print_json(&serde_json::Value::Array(rows))
-}
-
-async fn react(mailbox: &Mailbox, args: &ReactArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let store = rebuild_store(mailbox, &args.project).await?;
-
-    let channel = match &args.channel {
-        Some(c) => c.clone(),
-        None => {
-            let target = EventId::from_hex(&args.to)
-                .map_err(|_| anyhow::anyhow!("bad --to event id: {}", args.to))?;
-            let filter = Filter::new().id(target).kinds([
-                toron_kind(CHANNEL_MESSAGE),
-                toron_kind(CHANNEL_MESSAGE_LEGACY),
-            ]);
-            let hits = collect_trusted(mailbox.bus().as_ref(), filter).await?;
-            hits.into_iter()
-                .find(|ev| ev.id == target && in_project(ev, &args.project))
-                .and_then(|ev| event_channel(&ev))
-                .with_context(|| format!("cannot resolve channel of event {}", args.to))?
-        }
-    };
-
-    {
-        let target = EventId::from_hex(&args.to)
-            .map_err(|_| anyhow::anyhow!("bad --to event id: {}", args.to))?;
-        let already = store
-            .history(&channel)
-            .iter()
-            .any(|e| e.event_id == args.to);
-        if !already {
-            let filter = Filter::new().id(target).kinds([
-                toron_kind(CHANNEL_MESSAGE),
-                toron_kind(CHANNEL_MESSAGE_LEGACY),
-            ]);
-            if let Ok(hits) = collect_trusted(mailbox.bus().as_ref(), filter).await
-                && let Some(ev) = hits.into_iter().find(|ev| {
-                    ev.id == target
-                        && in_project(ev, &args.project)
-                        && event_channel(ev).as_deref() == Some(channel.as_str())
-                })
-            {
-                let _ = store.hydrate_message(&ev);
-            }
-        }
-    }
-
-    let ev = store
-        .react(&keys, &channel, &args.to, &args.emoji)
-        .with_context(|| format!("react in channel {channel}"))?;
-    mailbox.bus().publish(ev.clone()).await?;
-    print_json(&serde_json::json!({
-        "event_id": ev.id.to_hex(),
-        "kind": 7,
-        "channel": channel,
-        "react_to": args.to,
-    }))
-}
-
-/// Collect every job-lifecycle event for `project` (43001-43006). Un-scoped
-/// events pass (DM-path jobs may lack `t`); scoped events must match the slug.
-async fn collect_jobs(mailbox: &Mailbox, project: &str) -> anyhow::Result<Vec<Event>> {
-    let filter = Filter::new().kinds([
-        toron_kind(43001),
-        toron_kind(43002),
-        toron_kind(43003),
-        toron_kind(43004),
-        toron_kind(43005),
-        toron_kind(43006),
-    ]);
-    let events = collect_trusted(mailbox.bus().as_ref(), filter).await?;
-    Ok(events
-        .into_iter()
-        .filter(|ev| in_project(ev, project))
-        .collect())
-}
-
-/// Find the 43001 request event for a job id.
-async fn find_request(mailbox: &Mailbox, project: &str, job_id: &str) -> anyhow::Result<Event> {
-    let events = collect_jobs(mailbox, project).await?;
-    request_from(&events, project, job_id)
-}
-
-/// The 43001 request event for `job_id` in an already-collected stream.
-fn request_from(events: &[Event], project: &str, job_id: &str) -> anyhow::Result<Event> {
-    let job = EventId::from_hex(job_id)
-        .map_err(|_| anyhow::anyhow!("bad job id {job_id} (expected a 43001 event id)"))?;
-    events
-        .iter()
-        .find(|ev| ev.id == job && ev.kind.as_u16() == 43001)
-        .cloned()
-        .with_context(|| format!("job {job_id} not found in project {project}"))
-}
-
-/// The `assignee` tag of a job request (canonical name).
-fn request_assignee(ev: &Event) -> Option<String> {
-    ev.tags
-        .iter()
-        .find(|t| t.as_slice().first().map(String::as_str) == Some("assignee"))
-        .and_then(|t| t.as_slice().get(1).cloned())
-}
-
-const fn state_name(state: &JobState) -> &'static str {
-    match state {
-        JobState::Open => "open",
-        JobState::Claimed(_) => "claimed",
-        JobState::InProgress(_) => "in_progress",
-        JobState::Done(_) => "done",
-        JobState::Cancelled => "cancelled",
-        JobState::Failed(_) => "error",
-    }
-}
-
-/// A job's state, with the claimer resolved by arrival order when the store
-/// keeps an arrival log (the same rule `job claim` used to answer its caller).
-fn job_state_for(job: EventId, events: &[Event], arrivals: Option<&ClaimArrivals>) -> JobState {
-    match arrivals {
-        Some(a) => job_state_by_arrival(job, events, a),
-        None => job_state(job, events),
-    }
-}
-
-/// Arrival seq of every claim (43002) in `events`: the store's commit order,
-/// which is what decides a claim race. `None` when this backend keeps no
-/// arrival log (the caller falls back to the created_at rule). A claim the
-/// log has evicted is simply absent from the map (it is the oldest).
-async fn claim_arrivals(bus: &dyn Bus, events: &[Event]) -> anyhow::Result<Option<ClaimArrivals>> {
-    let mut out = ClaimArrivals::new();
-    let mut missing = false;
-    for ev in events.iter().filter(|ev| ev.kind.as_u16() == 43002) {
-        match bus.arrival_seq_of(&ev.id.to_hex()).await? {
-            Some(seq) => {
-                out.insert(ev.id, seq);
-            }
-            None => missing = true,
-        }
-    }
-    if missing && bus.arrivals_evicted_through().await? == 0 {
-        return Ok(None);
-    }
-    Ok(Some(out))
-}
-
-/// One job row for list/show.
-fn job_row(job: &Event, events: &[Event], arrivals: Option<&ClaimArrivals>) -> Value {
-    let state = job_state_for(job.id, events, arrivals);
-    let claimer = match &state {
-        JobState::Claimed(c) | JobState::InProgress(c) => Some(c.clone()),
-        _ => None,
-    };
-    let request: JobRequest = serde_json::from_str(&job.content).unwrap_or_else(|_| JobRequest {
-        title: job.content.clone(),
-        spec: serde_json::Value::Null,
-        assignee: None,
-    });
-    serde_json::json!({
-        "job_id": job.id.to_hex(),
-        "title": request.title,
-        "assignee": request_assignee(job).or(request.assignee),
-        "state": state_name(&state),
-        "requester": job.pubkey.to_hex(),
-        "claimer": claimer,
-        "created_at": job.created_at.as_secs(),
-        "spec": request.spec,
-    })
-}
-
-async fn job_list(mailbox: &Mailbox, args: &JobListArgs) -> anyhow::Result<()> {
-    if let Some(name) = &args.as_name {
-        let _ = mailbox.whois(&args.project, name).await.map_err(|_| {
-            UsageError(format!(
-                "unknown agent name: {name} for project {}",
-                args.project
-            ))
-        })?;
-    }
-    let events = collect_jobs(mailbox, &args.project).await?;
-    let arrivals = claim_arrivals(mailbox.bus().as_ref(), &events).await?;
-    let requests: Vec<&Event> = events
-        .iter()
-        .filter(|ev| ev.kind.as_u16() == 43001)
-        .collect();
-    let mut rows: Vec<Value> = Vec::new();
-    for job in requests {
-        let state = job_state_for(job.id, &events, arrivals.as_ref());
-        let state_pass = match (args.state, &state) {
-            (None, _) => true,
-            (Some(JobStateArg::Open), JobState::Open) => true,
-            (Some(JobStateArg::Claimed), JobState::Claimed(_) | JobState::InProgress(_)) => true,
-            (Some(JobStateArg::Done), JobState::Done(_)) => true,
-            (Some(JobStateArg::Error), JobState::Failed(_)) => true,
-            (Some(_), _) => false,
-        };
-        if !state_pass {
-            continue;
-        }
-        if let Some(want) = &args.assignee {
-            let has = request_assignee(job)
-                .or_else(|| {
-                    serde_json::from_str::<JobRequest>(&job.content)
-                        .ok()
-                        .and_then(|r| r.assignee)
-                })
-                .map(|a| a == *want)
-                .unwrap_or(false);
-            if !has {
-                continue;
-            }
-        }
-        rows.push(job_row(job, &events, arrivals.as_ref()));
-    }
-    rows.sort_by(|a, b| {
-        let ka = a["created_at"].as_u64().unwrap_or(0);
-        let kb = b["created_at"].as_u64().unwrap_or(0);
-        kb.cmp(&ka)
-    });
-    print_json(&serde_json::Value::Array(rows))
-}
-
-async fn job_show(mailbox: &Mailbox, args: &JobShowArgs) -> anyhow::Result<()> {
-    let job = find_request(mailbox, &args.project, &args.job_id).await?;
-    let events = collect_jobs(mailbox, &args.project).await?;
-    let arrivals = claim_arrivals(mailbox.bus().as_ref(), &events).await?;
-    print_json(&job_row(&job, &events, arrivals.as_ref()))
-}
-
-/// Wait until an observed count stops growing (quiescence = convergence
-/// signal), bounded by `wait` (G6). Fast when the peer is fast (two stable
-/// polls and out), bounded when claims storm in. Returns the latest count.
-/// Replaces fixed blind settle sleeps: the store is watched, not hoped on.
-async fn wait_claim_quiescent<F, Fut>(wait: toron_core::policy::Timeout, mut count: F) -> usize
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = usize>,
-{
-    let start = Instant::now();
-    let mut stable = 0u32;
-    let mut last = count().await;
-    loop {
-        if wait.expired(start) {
-            return last;
-        }
-        tokio::time::sleep(wait.poll).await;
-        let now = count().await;
-        if now == last {
-            stable += 1;
-            if stable >= 2 {
-                return now;
-            }
-        } else {
-            stable = 0;
-            last = now;
-        }
-    }
-}
-
-/// Who won the claim race for `job`, as seen right after this process
-/// published its own claim.
-///
-/// The winner is the claim with the lowest arrival seq in the store (SC-28):
-/// the seq is assigned inside the insert transaction, so a claim published
-/// before ours is visible to us and ours is visible to a later claimer. Every
-/// process therefore computes the same answer from its own publish, with no
-/// waiting for a peer. Waiting for the claim set to go quiet (the previous
-/// rule) let a peer that started a moment late find the set stable, decide on
-/// its own claim alone, and then lose the later `(created_at, id)` comparison
-/// to a lower id: two winners (bd-sc28-two-winners-flake-9b60).
-///
-/// A backend with no arrival log (a remote bus) cannot give that order; it
-/// keeps the bounded quiescence wait and the `(created_at, id)` rule.
-async fn resolve_claim_winner(
-    mailbox: &Mailbox,
-    project: &str,
-    job: EventId,
-) -> anyhow::Result<Option<String>> {
-    let claims_of = |events: &[Event]| -> Vec<Event> {
-        events
-            .iter()
-            .filter(|ev| ev.kind.as_u16() == 43002 && job_parent(ev) == Some(job))
-            .cloned()
-            .collect()
-    };
-    let claims = claims_of(&collect_jobs(mailbox, project).await?);
-    if let Some(arrivals) = claim_arrivals(mailbox.bus().as_ref(), &claims).await? {
-        return Ok(first_claimer_by_arrival(job, &claims, &arrivals));
-    }
-    let quiesce = toron_core::policy::Timeout::new(Duration::from_secs(2))
-        .with_poll(Duration::from_millis(50));
-    wait_claim_quiescent(quiesce, || {
-        let project = project.to_string();
-        async move {
-            collect_jobs(mailbox, &project)
-                .await
-                .map(|events| claims_of(&events).len())
-                .unwrap_or(0)
-        }
-    })
-    .await;
-    let claims = claims_of(&collect_jobs(mailbox, project).await?);
-    Ok(first_claimer(job, &claims))
-}
-
-/// Claim a job: publish a 43002 signed by `--as`, then resolve the winner
-/// from the stored 43002 stream. First claimer wins; a second claimer gets
-/// `won: false` and exits 1 (never a silent success).
-async fn job_claim(mailbox: &Mailbox, args: &JobClaimArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let events = collect_jobs(mailbox, &args.project).await?;
-    let request = request_from(&events, &args.project, &args.job_id)?;
-    let job = EventId::from_hex(&args.job_id).context("job id parses")?;
-    // bd-6setu.6 (V10 at the claim): a review job REFUSES the pin that authored
-    // one of the nodes it reads in this run — the author guard belongs where
-    // the pin binds, because a plane-S job is claimed in the agent's own pane
-    // where flywheel's dispatch-side binder cannot see it. Refuse BEFORE the
-    // claim is published: a refused claim must leave the job open for a peer.
-    if let Some(conflict) =
-        claim_author_conflict(job, &request, &events, &keys.public_key().to_hex())
-    {
-        anyhow::bail!(conflict.refusal(&args.as_name));
-    }
-
-    let claim = build_job_claim(&keys, job, Timestamp::now())?;
-    mailbox.bus().publish(claim.clone()).await?;
-
-    let winner = resolve_claim_winner(mailbox, &args.project, job).await?;
-    let won = winner.as_deref() == Some(keys.public_key().to_hex().as_str());
-
-    print_json(&serde_json::json!({
-        "job_id": args.job_id,
-        "kind": 43002,
-        "claimer": args.as_name,
-        "npub": keys.public_key().to_hex(),
-        "won": won,
-    }))?;
-    if won {
-        Ok(())
-    } else {
-        anyhow::bail!(
-            "job claim lost: {} already claimed {}",
-            winner.unwrap_or_else(|| "another agent".to_string()),
-            args.job_id
-        )
-    }
-}
-
-/// Requester-or-operator check for cancel (ADR-0020 Spec 2).
-fn can_cancel(mailbox: &Mailbox, request: &Event, canceller_npub: &str) -> bool {
-    if request.pubkey.to_hex() == canceller_npub {
-        return true;
-    }
-    mailbox
-        .operator()
-        .map(|op| op.public_key().to_hex() == canceller_npub)
-        .unwrap_or(false)
-}
-
-async fn job_progress(mailbox: &Mailbox, args: &JobProgressArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let _ = find_request(mailbox, &args.project, &args.job_id).await?;
-    let job = EventId::from_hex(&args.job_id).context("job id parses")?;
-    let ev = build_job_progress(&keys, job, &args.body, Timestamp::now())?;
-    mailbox.bus().publish(ev.clone()).await?;
-    print_json(&serde_json::json!({
-        "job_id": args.job_id,
-        "kind": 43003,
-        "event_id": ev.id.to_hex(),
-    }))
-}
-
-async fn job_result(mailbox: &Mailbox, args: &JobResultArgs) -> anyhow::Result<()> {
-    // The witness file is validated BEFORE anything is published: a loud
-    // failure here sends nothing, so no half-reported job exists.
-    let witness = match &args.witness {
-        Some(path) => {
-            let raw = std::fs::read_to_string(path)
-                .with_context(|| format!("read witness {}", path.display()))?;
-            let value: serde_json::Value = serde_json::from_str(&raw)
-                .with_context(|| format!("parse witness {}", path.display()))?;
-            if !value.is_object() {
-                anyhow::bail!("witness {} must be a JSON object", path.display());
-            }
-            Some(value)
-        }
-        None => None,
-    };
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let _ = find_request(mailbox, &args.project, &args.job_id).await?;
-    let job = EventId::from_hex(&args.job_id).context("job id parses")?;
-    let result = JobResult {
-        status: match args.status {
-            JobStatusArg::Ok => "ok".to_string(),
-            JobStatusArg::Failed => "failed".to_string(),
-        },
-        body: args.body.clone().unwrap_or_default(),
-        witness,
-    };
-    let ev = build_job_result(&keys, job, &result, Timestamp::now())?;
-    mailbox.bus().publish(ev.clone()).await?;
-    print_json(&serde_json::json!({
-        "job_id": args.job_id,
-        "kind": 43004,
-        "status": result.status,
-        "event_id": ev.id.to_hex(),
-    }))
-}
-
-async fn job_error(mailbox: &Mailbox, args: &JobErrorArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let _ = find_request(mailbox, &args.project, &args.job_id).await?;
-    let job = EventId::from_hex(&args.job_id).context("job id parses")?;
-    let err = JobError {
-        message: args.message.clone(),
-    };
-    let ev = build_job_error(&keys, job, &err, Timestamp::now())?;
-    mailbox.bus().publish(ev.clone()).await?;
-    print_json(&serde_json::json!({
-        "job_id": args.job_id,
-        "kind": 43006,
-        "event_id": ev.id.to_hex(),
-    }))
-}
-
-async fn job_cancel(mailbox: &Mailbox, args: &JobCancelArgs) -> anyhow::Result<()> {
-    let keys = resolve_agent(mailbox, &args.project, &args.as_name).await?;
-    let request = find_request(mailbox, &args.project, &args.job_id).await?;
-    if !can_cancel(mailbox, &request, &keys.public_key().to_hex()) {
-        anyhow::bail!(
-            "only the job requester or the operator may cancel {} (canceller {})",
-            args.job_id,
-            args.as_name
-        );
-    }
-    let job = EventId::from_hex(&args.job_id).context("job id parses")?;
-    let ev = build_job_cancel(&keys, job, "cancelled by requester", Timestamp::now())?;
-    mailbox.bus().publish(ev.clone()).await?;
-    print_json(&serde_json::json!({
-        "job_id": args.job_id,
-        "kind": 43005,
-        "event_id": ev.id.to_hex(),
-    }))
-}
-
-const fn presence_state(arg: PresenceStateArg) -> PresenceState {
-    match arg {
-        PresenceStateArg::Idle => PresenceState::Idle,
-        PresenceStateArg::Working => PresenceState::Working,
-        PresenceStateArg::Blocked => PresenceState::Blocked,
-        PresenceStateArg::Done => PresenceState::Done,
-    }
 }
 
 /// CLI-side presence projection path (`<root>/presence.jsonl`). The bus
@@ -1318,48 +152,6 @@ fn nonblank(s: Option<String>) -> Option<String> {
 /// Production env provider for the resolvers above.
 fn live_env(key: &str) -> Option<String> {
     std::env::var(key).ok()
-}
-
-async fn presence_publish(mailbox: &Mailbox, args: &PresencePublishArgs) -> anyhow::Result<()> {
-    let project =
-        resolve_presence_project(args.project.as_deref(), &live_env).ok_or_else(|| {
-            anyhow::anyhow!(
-                "pass --project or export TORON_PROJECT (no project in flags or pane env)"
-            )
-        })?;
-    let as_name = resolve_presence_as(args.as_name.as_deref(), &live_env).ok_or_else(|| {
-        anyhow::anyhow!("pass --as or export AGENT_NAME (no pin in flags or pane env)")
-    })?;
-    let row = mailbox
-        .publish_presence(
-            &project,
-            &as_name,
-            presence_state(args.state),
-            args.status.clone(),
-        )
-        .await?;
-    print_json(&serde_json::json!({
-        "npub": row.npub,
-        "name": row.name,
-        "state": row.state,
-        "status": row.status,
-        "ts": row.ts,
-    }))
-}
-
-async fn presence_list(mailbox: &Mailbox, args: &PresenceListArgs) -> anyhow::Result<()> {
-    let project =
-        resolve_presence_project(args.project.as_deref(), &live_env).ok_or_else(|| {
-            anyhow::anyhow!(
-                "pass --project or export TORON_PROJECT (no project in flags or pane env)"
-            )
-        })?;
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let rows = read_presence(mailbox, &project, now_secs);
-    print_json(&serde_json::to_value(rows)?)
 }
 
 fn parse_kinds(s: &str) -> anyhow::Result<Vec<u16>> {
@@ -1625,141 +417,6 @@ async fn watch_once(mailbox: &Mailbox, args: &WatchArgs) -> anyhow::Result<()> {
     }
 }
 
-/// bd-rkom: wait --corr subscribe-until-receipt (E9) — shares the live
-/// subscription with `watch --live` (one bus source). Unparks when the
-/// receipt appears in the durable `receipts` store; no thread.sleep poll loop.
-///
-/// ADR-0028 E2 (zfnx.6): WaitCorr interest vocabulary. The wait subscribes
-/// to the already-held doorbell kinds (`DOORBELL_WATCH_KINDS` mirror:
-/// 9/14/20001/30013/43001/30031/39002) plus 1059 (gift-wrapped receipt
-/// acks) and 43004 (job results) for the direct receipt paths. Any bus
-/// event only re-checks the store fast path — the store is the truth, the
-/// bus is the wake. No second watch child, no wake kind, no poll.
-pub const WAIT_WAKE_KINDS: &[u16] = &[9, 14, 1059, 20001, 30013, 43001, 43004, 30031, 39002];
-
-/// Print one receipt in the binding wait shape (bd-qg6w, wave 3): one
-/// printer, three callers (fast path, socket wake, in-process wake) —
-/// the store is the truth on every path.
-fn print_corr_receipt(r: &toron_core::mailbox::Receipt) -> anyhow::Result<()> {
-    let v = serde_json::json!({
-        "corr": r.corr,
-        "state": r.state.as_str(),
-        "wake": r.wake.map(toron_core::mailbox::send_tags::Wake::as_str),
-        "due_at": r.due_at,
-        "result_path": r.result_path,
-        "updated_at": r.updated_at,
-    });
-    println!("{}", serde_json::to_string(&v)?);
-    Ok(())
-}
-
-async fn wait_for_corr(mailbox: &Mailbox, args: &WaitArgs) -> anyhow::Result<()> {
-    let timeout = args.timeout.unwrap_or(30);
-    let deadline = if timeout == 0 {
-        None
-    } else {
-        Some(Instant::now() + Duration::from_secs(timeout))
-    };
-    let canonical = mailbox.canonical_project(&args.project).await;
-    let store = mailbox.receipt_store().map_err(|e| {
-        anyhow::anyhow!("wait --corr for project {canonical} requires receipts store: {e}")
-    })?;
-    if let Some(r) = store.get(&args.corr).await? {
-        print_corr_receipt(&r)?;
-        return Ok(());
-    }
-    {
-        let mut cfg = crate::wake_sock::WakeSockConfig::try_discover(WAIT_WAKE_KINDS.to_vec())?;
-        cfg.project = Some(canonical.clone());
-        let tail = crate::wake_sock::WakeSockTail::new(cfg);
-        match tail.connect().await {
-            Ok(mut conn) => {
-                let socketed = async {
-                    loop {
-                        match conn.next().await {
-                            Err(e) => {
-                                eprintln!("{e}");
-                                break;
-                            }
-                            Ok(crate::wake_sock::ConnEvent::Event(_)) => {
-                                if let Some(r) = store.get(&args.corr).await? {
-                                    print_corr_receipt(&r)?;
-                                    return Ok::<bool, anyhow::Error>(true);
-                                }
-                            }
-                            Ok(crate::wake_sock::ConnEvent::Shed { resync_from }) => {
-                                eprintln!(
-                                    "wake.sock shed during wait resync_from={resync_from} — store stays the truth, continuing in-process (LOUD fallback)"
-                                );
-                                break;
-                            }
-                            Ok(_) => {}
-                        }
-                    }
-                    Ok::<bool, anyhow::Error>(false)
-                };
-                match deadline {
-                    Some(d) => {
-                        let remain = d.saturating_duration_since(Instant::now());
-                        match tokio::time::timeout(remain, socketed).await {
-                            Err(_) => anyhow::bail!(
-                                "wait --corr {} for project {canonical} timed out after {}s",
-                                args.corr,
-                                timeout
-                            ),
-                            Ok(Ok(true)) => return Ok(()),
-                            Ok(Ok(false)) | Ok(Err(_)) => {}
-                        }
-                    }
-                    None => {
-                        if socketed.await? {
-                            return Ok(());
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-            }
-        }
-    }
-    let filter = Filter::new().kinds(WAIT_WAKE_KINDS.iter().map(|k| toron_kind(*k)));
-    let mut sub = mailbox.bus().subscribe_trusted(filter).await?;
-    loop {
-        if let Some(d) = deadline
-            && Instant::now() >= d
-        {
-            anyhow::bail!(
-                "wait --corr {} for project {canonical} timed out after {}s",
-                args.corr,
-                timeout
-            );
-        }
-        if let Some(r) = store.get(&args.corr).await? {
-            print_corr_receipt(&r)?;
-            return Ok(());
-        }
-        if let Some(d) = deadline {
-            let remain = d.saturating_duration_since(Instant::now());
-            tokio::select! {
-                _ = tokio::time::sleep(remain) => {
-                    anyhow::bail!(
-                        "wait --corr {} for project {canonical} timed out after {}s",
-                        args.corr,
-                        timeout
-                    );
-                }
-                ev = sub.next() => {
-                    if ev.is_none() {}
-                }
-            }
-        } else {
-            let ev = sub.next().await;
-            if ev.is_none() {}
-        }
-    }
-}
-
 /// bd-rkom: live subscription (E7) — the same source the flywheel dispatcher
 /// uses (`bus.subscribe`, not a snapshot poll). Every line yields WatchNdjson
 /// for the consumer. `--once` is a bounded live subscription with the same
@@ -1827,81 +484,328 @@ async fn watch_live(mailbox: &Mailbox, args: &WatchArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Run a two-plane command against the shared mailbox (built once per
-/// invocation, the same in-process bus the MCP server uses).
-pub async fn run_plane(mailbox: &Mailbox, command: &crate::cli::Command) -> anyhow::Result<()> {
-    match command {
-        crate::cli::Command::Channel(cmd) => match cmd {
-            ChannelCommand::Create(args) => channel_create(mailbox, args).await,
-            ChannelCommand::Join(args) => channel_join(mailbox, args).await,
-            ChannelCommand::Leave(args) => channel_leave(mailbox, args).await,
-            ChannelCommand::List(args) => channel_list(mailbox, args).await,
-            ChannelCommand::Members(args) => channel_members(mailbox, args).await,
-            ChannelCommand::Post(args) => channel_post(mailbox, args).await,
-            ChannelCommand::Read(args) => channel_read(mailbox, args).await,
-            ChannelCommand::Close(args) => channel_close(mailbox, args).await,
-            ChannelCommand::Purge(args) => channel_purge(mailbox, args).await,
-        },
-        crate::cli::Command::React(args) => react(mailbox, args).await,
-        crate::cli::Command::Job(cmd) => match cmd {
-            JobCommand::List(args) => job_list(mailbox, args).await,
-            JobCommand::Show(args) => job_show(mailbox, args).await,
-            JobCommand::Claim(args) => job_claim(mailbox, args).await,
-            JobCommand::Progress(args) => job_progress(mailbox, args).await,
-            JobCommand::Result(args) => job_result(mailbox, args).await,
-            JobCommand::Error(args) => job_error(mailbox, args).await,
-            JobCommand::Cancel(args) => job_cancel(mailbox, args).await,
-        },
-        crate::cli::Command::Presence(cmd) => match cmd {
-            PresenceCommand::Publish(args) => presence_publish(mailbox, args).await,
-            PresenceCommand::List(args) => presence_list(mailbox, args).await,
-        },
-        crate::cli::Command::Watch(args) => watch(mailbox, args).await,
-        crate::cli::Command::Wait(args) => wait_for_corr(mailbox, args).await,
-        _ => anyhow::bail!("not a two-plane command"),
+/// One plane verb on serve's `/v1/plane`: its answer, a [`UsageError`] for
+/// a 400, or the refusal as an error.
+async fn plane(verb: Value, extra_wait_ms: u64) -> anyhow::Result<Value> {
+    let (status, v) = crate::comms::call("/v1/plane", verb, extra_wait_ms).await?;
+    let error = || {
+        v.get("error")
+            .and_then(Value::as_str)
+            .map_or_else(|| v.to_string(), str::to_owned)
+    };
+    match status {
+        200 => Ok(v),
+        400 => Err(UsageError(error()).into()),
+        _ => anyhow::bail!("{}", error()),
     }
 }
 
-/// Re-export for `main.rs`: resolve the one mailbox source, then dispatch.
-/// `#[tokio::main]` mirrors `run_robot` — called from sync `run()`.
-///
-/// governed-by: bd-d41q — plane commands go through the same
-/// [`MailboxSource`] selector as the robot path (no silent second store
-/// beside a live daemon). There are no plane MCP tools by design, so
-/// execution is always embedded: on a loopback daemon the durable root
-/// IS the daemon's store (writes fan out via its wake sidecar); a remote
-/// daemon owns a store this process cannot see — refuse loudly instead
-/// of shadow-writing local events the daemon never wakes on.
+/// The body of one plane verb.
+fn verb(verb: &str, args: Value) -> Value {
+    let mut body = args;
+    body["verb"] = verb.into();
+    body
+}
+
+/// The array under `key` of an answer (lists print as bare arrays).
+fn field(v: &Value, key: &str) -> Value {
+    v.get(key).cloned().unwrap_or_else(|| json!([]))
+}
+
+const fn job_state(s: JobStateArg) -> &'static str {
+    match s {
+        JobStateArg::Open => "open",
+        JobStateArg::Claimed => "claimed",
+        JobStateArg::Done => "done",
+        JobStateArg::Error => "error",
+    }
+}
+
+const fn presence_state(s: PresenceStateArg) -> &'static str {
+    match s {
+        PresenceStateArg::Idle => "idle",
+        PresenceStateArg::Working => "working",
+        PresenceStateArg::Blocked => "blocked",
+        PresenceStateArg::Done => "done",
+    }
+}
+
+/// `--witness`: a JSON object, checked before anything is sent.
+fn read_witness(path: &PathBuf) -> anyhow::Result<Value> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("read witness {}", path.display()))?;
+    let value: Value =
+        serde_json::from_str(&raw).with_context(|| format!("parse witness {}", path.display()))?;
+    anyhow::ensure!(
+        value.is_object(),
+        "witness {} must be a JSON object",
+        path.display()
+    );
+    Ok(value)
+}
+
+fn pane_project_or_fail(flag: Option<&str>) -> anyhow::Result<String> {
+    pane_project(flag).ok_or_else(|| {
+        anyhow::anyhow!("pass --project or export TORON_PROJECT (no project in flags or pane env)")
+    })
+}
+
+async fn channel(cmd: &ChannelCommand) -> anyhow::Result<()> {
+    let act = |v: &str, id: &str, project: &str, who: &str| {
+        verb(v, json!({ "project": project, "who": who, "channel": id }))
+    };
+    let out = match cmd {
+        ChannelCommand::Create(a) => {
+            plane(
+                verb(
+                    "channel_create",
+                    json!({ "project": a.project, "who": a.as_name, "channel": a.id,
+                        "name": a.name, "private": a.private }),
+                ),
+                0,
+            )
+            .await?
+        }
+        ChannelCommand::Join(a) => {
+            let mut body = act("channel_join", &a.id, &a.project, &a.as_name);
+            body["if_missing"] = a.if_missing.into();
+            plane(body, 0).await?
+        }
+        ChannelCommand::Leave(a) => {
+            plane(act("channel_leave", &a.id, &a.project, &a.as_name), 0).await?
+        }
+        ChannelCommand::Close(a) => {
+            plane(act("channel_close", &a.id, &a.project, &a.as_name), 0).await?
+        }
+        ChannelCommand::Purge(a) => {
+            plane(act("channel_purge", &a.id, &a.project, &a.as_name), 0).await?
+        }
+        ChannelCommand::List(a) => field(
+            &plane(
+                verb(
+                    "channel_list",
+                    json!({ "project": a.project, "who": a.as_name, "all": a.all }),
+                ),
+                0,
+            )
+            .await?,
+            "channels",
+        ),
+        ChannelCommand::Members(a) => {
+            plane(
+                verb(
+                    "channel_members",
+                    json!({ "project": a.project, "channel": a.id }),
+                ),
+                0,
+            )
+            .await?
+        }
+        ChannelCommand::Post(a) => {
+            let (body, split) = match (&a.body, &a.file) {
+                (Some(b), None) => (b.clone(), false),
+                (None, Some(f)) => (
+                    std::fs::read_to_string(f)
+                        .with_context(|| format!("reading {}", f.display()))?,
+                    true,
+                ),
+                (Some(_), Some(_)) => anyhow::bail!("--body and --file are mutually exclusive"),
+                (None, None) => anyhow::bail!("provide --body or --file <path>"),
+            };
+            let wait_ms = a.wait_ack.map_or(0, |s| s.saturating_mul(1000));
+            let v = plane(
+                verb(
+                    "channel_post",
+                    json!({ "project": a.project, "who": a.as_name, "channel": a.id, "body": body,
+                            "split": split, "mention": a.mention, "wait_ack": a.wait_ack }),
+                ),
+                wait_ms,
+            )
+            .await?;
+            let posts = field(&v, "posts");
+            let posts = posts.as_array().map(Vec::as_slice).unwrap_or_default();
+            for post in posts {
+                print_json(post)?;
+            }
+            if posts.len() > 1 {
+                eprintln!("posted {n} chunks ((1/{n})-marked thread)", n = posts.len());
+            }
+            return Ok(());
+        }
+        ChannelCommand::Read(a) => {
+            let v = plane(
+                verb(
+                    "channel_read",
+                    json!({ "project": a.project, "who": a.as_name, "channel": a.id,
+                            "limit": a.limit, "since": a.since, "author": a.author }),
+                ),
+                0,
+            )
+            .await?;
+            if a.author.is_some() {
+                v
+            } else {
+                field(&v, "events")
+            }
+        }
+    };
+    print_json(&out)
+}
+
+async fn job(cmd: &JobCommand) -> anyhow::Result<()> {
+    let act = |v: &str, id: &str, project: &str, who: &str| {
+        verb(v, json!({ "project": project, "who": who, "job_id": id }))
+    };
+    let out = match cmd {
+        JobCommand::List(a) => field(
+            &plane(
+                verb(
+                    "job_list",
+                    json!({ "project": a.project, "who": a.as_name, "assignee": a.assignee,
+                            "state": a.state.map(job_state) }),
+                ),
+                0,
+            )
+            .await?,
+            "jobs",
+        ),
+        JobCommand::Show(a) => {
+            plane(
+                verb(
+                    "job_show",
+                    json!({ "project": a.project, "job_id": a.job_id }),
+                ),
+                0,
+            )
+            .await?
+        }
+        JobCommand::Claim(a) => {
+            let v = plane(act("job_claim", &a.job_id, &a.project, &a.as_name), 0).await?;
+            print_json(&v)?;
+            if v["won"].as_bool() == Some(true) {
+                return Ok(());
+            }
+            anyhow::bail!(
+                "job claim lost: {} already claimed {}",
+                v["winner"].as_str().unwrap_or("another agent"),
+                a.job_id
+            );
+        }
+        JobCommand::Progress(a) => {
+            let mut body = act("job_progress", &a.job_id, &a.project, &a.as_name);
+            body["body"] = a.body.clone().into();
+            plane(body, 0).await?
+        }
+        JobCommand::Result(a) => {
+            let witness = a.witness.as_ref().map(read_witness).transpose()?;
+            let mut body = act("job_result", &a.job_id, &a.project, &a.as_name);
+            body["status"] = match a.status {
+                JobStatusArg::Ok => "ok",
+                JobStatusArg::Failed => "failed",
+            }
+            .into();
+            body["body"] = json!(a.body);
+            body["witness"] = json!(witness);
+            plane(body, 0).await?
+        }
+        JobCommand::Error(a) => {
+            let mut body = act("job_error", &a.job_id, &a.project, &a.as_name);
+            body["message"] = a.message.clone().into();
+            plane(body, 0).await?
+        }
+        JobCommand::Cancel(a) => {
+            plane(act("job_cancel", &a.job_id, &a.project, &a.as_name), 0).await?
+        }
+    };
+    print_json(&out)
+}
+
+async fn presence(cmd: &PresenceCommand) -> anyhow::Result<()> {
+    let out = match cmd {
+        PresenceCommand::Publish(a) => {
+            let project = pane_project_or_fail(a.project.as_deref())?;
+            let pin = pane_agent(a.as_name.as_deref()).ok_or_else(|| {
+                anyhow::anyhow!("pass --as or export AGENT_NAME (no pin in flags or pane env)")
+            })?;
+            crate::comms::admin(
+                None,
+                json!({ "verb": "presence_publish", "project": project, "pin": pin,
+                        "state": presence_state(a.state), "status": a.status }),
+            )
+            .await?
+        }
+        PresenceCommand::List(a) => {
+            let project = pane_project_or_fail(a.project.as_deref())?;
+            field(
+                &crate::comms::admin(None, json!({ "verb": "presence_list", "project": project }))
+                    .await?,
+                "rows",
+            )
+        }
+    };
+    print_json(&out)
+}
+
+/// `wait --corr`: serve blocks until the receipt lands (0 waits without limit).
+async fn wait(a: &crate::cli::WaitArgs) -> anyhow::Result<()> {
+    let timeout = a.timeout.unwrap_or(30);
+    let extra_ms = if timeout == 0 {
+        u64::MAX / 4
+    } else {
+        timeout * 1000
+    };
+    let v = plane(
+        verb(
+            "wait",
+            json!({ "project": a.project, "corr": a.corr, "timeout": timeout }),
+        ),
+        extra_ms,
+    )
+    .await?;
+    println!("{}", serde_json::to_string(&v)?);
+    Ok(())
+}
+
+/// Run one two-plane command. `watch` reads the store's bus in this process
+/// (the wake socket first); every other verb goes to serve.
 #[tokio::main]
 pub async fn run_plane_command(command: &crate::cli::Command) -> anyhow::Result<()> {
-    match crate::mailbox_source::MailboxSource::resolve().await? {
-        crate::mailbox_source::MailboxSource::Embedded(mailbox) => {
-            run_plane(&mailbox, command).await
+    match command {
+        crate::cli::Command::Channel(cmd) => channel(cmd).await,
+        crate::cli::Command::React(a) => print_json(
+            &plane(
+                verb(
+                    "react",
+                    json!({ "project": a.project, "who": a.as_name, "to": a.to,
+                            "emoji": a.emoji, "channel": a.channel }),
+                ),
+                0,
+            )
+            .await?,
+        ),
+        crate::cli::Command::Job(cmd) => job(cmd).await,
+        crate::cli::Command::Presence(cmd) => presence(cmd).await,
+        crate::cli::Command::Wait(a) => wait(a).await,
+        crate::cli::Command::Watch(a) => {
+            let mailbox = match crate::mailbox_source::MailboxSource::resolve().await? {
+                crate::mailbox_source::MailboxSource::Embedded(mailbox) => mailbox,
+                crate::mailbox_source::MailboxSource::Daemon(_) => {
+                    std::sync::Arc::new(toron_mcp::demo_mailbox().await?)
+                }
+            };
+            watch(&mailbox, a).await
         }
-        crate::mailbox_source::MailboxSource::Daemon(dc) => {
-            if !crate::mailbox_source::daemon_url_is_loopback(dc.endpoint()) {
-                anyhow::bail!(
-                    "plane commands need the daemon's store, but it is remote ({}): \
-                     unset TORON_MCP_URL / stack.toml toron_url or run against the local daemon. \
-                     Refusing to shadow-write a local store the daemon never wakes on (bd-d41q).",
-                    dc.endpoint()
-                );
-            }
-            let mailbox = toron_mcp::demo_mailbox().await?;
-            run_plane(&mailbox, command).await
-        }
+        _ => anyhow::bail!("not a two-plane command"),
     }
 }
 
 #[cfg(test)]
 mod live_watch_tests {
     use super::*;
-    use crate::cli::WaitArgs;
     use std::sync::Arc;
     use toron_core::bus::in_process::{InProcessBus, InProcessBusConfig};
     use toron_core::index::schema;
-    use toron_core::mailbox::send_tags::Wake;
-    use toron_core::mailbox::{Mailbox, Receipt, ReceiptState};
+    use toron_core::mailbox::Mailbox;
 
     /// bd-nepl: isolate wake-socket discovery for this whole test binary.
     /// Since `serve` started holding the real `$state/wake.sock` (ADR-0036
@@ -1960,29 +864,6 @@ mod live_watch_tests {
         (mailbox, pool, db_path, data_dir)
     }
 
-    /// ADR-0028 E2: WaitCorr interest rides the already-held doorbell
-    /// subscription vocabulary (DOORBELL_WATCH_KINDS mirror + 1059/43004 for
-    /// the direct receipt paths). No second watch child, no wake kind.
-    ///
-    /// Second half: the sidecar emits its own WAKE_KINDS list, so a kind this
-    /// client asks for but the server never emits leaves `wait --corr` parked
-    /// until its timeout with no diagnostic. Keep WAIT_WAKE_KINDS a subset.
-    #[test]
-    fn live_watch_wait_wake_kinds_cover_doorbell() {
-        for kind in [9u16, 14, 20001, 30013, 43001, 30031, 39002] {
-            assert!(
-                WAIT_WAKE_KINDS.contains(&kind),
-                "wait wake kinds must cover doorbell kind {kind}"
-            );
-        }
-        for kind in WAIT_WAKE_KINDS {
-            assert!(
-                toron_core::bus::wake::WAKE_KINDS.contains(kind),
-                "wait asks for kind {kind} that the wake sidecar never emits"
-            );
-        }
-    }
-
     #[tokio::test]
     async fn live_watch_yields_kind9_lines() {
         let (mailbox, _pool, db_path, data_dir) = test_mailbox("yield").await;
@@ -2030,83 +911,6 @@ mod live_watch_tests {
         assert!(
             got.is_some(),
             "live subscription must yield the kind-9 event"
-        );
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&data_dir);
-    }
-
-    #[tokio::test]
-    async fn live_watch_wait_corr_unparks_on_receipt() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox("wait-unpark").await;
-        let store = mailbox.receipt_store().expect("store");
-        let corr = format!("test-corr-{}", uuid::Uuid::new_v4());
-        let mb_clone = mailbox.clone();
-        let corr_clone = corr.clone();
-        let handle = tokio::spawn(async move {
-            let args = WaitArgs {
-                corr: corr_clone,
-                timeout: Some(5),
-                project: "demo".into(),
-            };
-            wait_for_corr(&mb_clone, &args).await
-        });
-        let receipt = Receipt {
-            corr: corr.clone(),
-            state: ReceiptState::Owed,
-            wake: Some(Wake::Tasked),
-            due_at: None,
-            result_path: None,
-            updated_at: 1_700_000_000_000_000,
-        };
-        store.upsert(&receipt).await.expect("upsert");
-        let keys = toron_core::keys::generate();
-        let ev = toron_core::nostr::event::build_event(
-            &keys,
-            toron_core::nostr::kinds::toron_kind(9),
-            "wake",
-            vec![toron_core::nostr::Tag::parse(["t", "demo"]).unwrap()],
-            toron_core::nostr::Timestamp::now(),
-        )
-        .expect("ev");
-        let mb_wake = mailbox.clone();
-        let wake_task = tokio::spawn(async move {
-            for _ in 0..30 {
-                mb_wake
-                    .bus()
-                    .publish(ev.clone())
-                    .await
-                    .expect("publish wake");
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
-        });
-        tokio::time::timeout(std::time::Duration::from_secs(4), handle)
-            .await
-            .expect("timeout")
-            .expect("join")
-            .expect("wait ok");
-        wake_task.abort();
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&data_dir);
-    }
-
-    #[tokio::test]
-    async fn live_watch_wait_corr_timeout() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox("wait-timeout").await;
-        let args = WaitArgs {
-            corr: "non-existent-corr-xyz".into(),
-            timeout: Some(1),
-            project: "demo".into(),
-        };
-        let res = wait_for_corr(&mailbox, &args).await;
-        assert!(res.is_err(), "wait should timeout on missing corr");
-        let msg = format!("{res:?}");
-        assert!(
-            msg.contains("timed out") || msg.contains("timeout"),
-            "timeout message: {msg}"
-        );
-        assert!(
-            msg.contains("demo"),
-            "error must name resolved project: {msg}"
         );
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -2192,134 +996,12 @@ mod live_watch_tests {
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
-
-    /// ADR-0028 E2/S5: tasked corr survives walker death via sqlite — a
-    /// receipt that landed before the wait starts resolves on the store
-    /// fast path with no bus event at all (no live walker required).
-    #[tokio::test]
-    async fn live_watch_wait_corr_survives_walker_death() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox("wait-walkerdeath").await;
-        let store = mailbox.receipt_store().expect("store");
-        let corr = format!("test-corr-dead-{}", uuid::Uuid::new_v4());
-        store
-            .upsert(&Receipt {
-                corr: corr.clone(),
-                state: ReceiptState::Owed,
-                wake: Some(Wake::Tasked),
-                due_at: None,
-                result_path: None,
-                updated_at: 1_700_000_000_000_000,
-            })
-            .await
-            .expect("upsert");
-        let args = WaitArgs {
-            corr,
-            timeout: Some(5),
-            project: "demo".into(),
-        };
-        tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            wait_for_corr(&mailbox, &args),
-        )
-        .await
-        .expect("no hang without a live walker")
-        .expect("wait ok from sqlite fast path");
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&data_dir);
-    }
-
-    /// SC-28 (bd-sc28-two-winners-flake-9b60): the claim race is decided by
-    /// the store's commit order, not by the claimers' clocks or ids. The
-    /// first claim to land carries the LATER created_at, so the old
-    /// `(created_at, id)` rule hands the win to the claim that landed second:
-    /// the first claimer had already been told it won, so both would win.
-    #[tokio::test]
-    async fn claim_winner_is_first_to_land_not_lowest_clock() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox("claim-order").await;
-        let job = EventId::from_hex(&"b3".repeat(32)).expect("job id");
-        let first = toron_core::keys::generate();
-        let second = toron_core::keys::generate();
-        let now = Timestamp::now().as_secs();
-        let lands_first = build_job_claim(&first, job, Timestamp::from(now + 100)).expect("claim");
-        let lands_second = build_job_claim(&second, job, Timestamp::from(now)).expect("claim");
-
-        mailbox
-            .bus()
-            .publish(lands_first.clone())
-            .await
-            .expect("publish");
-        let seen_alone = resolve_claim_winner(&mailbox, "demo", job)
-            .await
-            .expect("winner");
-        assert_eq!(
-            seen_alone,
-            Some(first.public_key().to_hex()),
-            "a lone claim wins at once, with no peer to wait for"
-        );
-
-        mailbox
-            .bus()
-            .publish(lands_second.clone())
-            .await
-            .expect("publish");
-        let seen_after = resolve_claim_winner(&mailbox, "demo", job)
-            .await
-            .expect("winner");
-        assert_eq!(
-            seen_after,
-            Some(first.public_key().to_hex()),
-            "a later claim never overtakes the one that landed first"
-        );
-        assert_eq!(
-            first_claimer(job, &[lands_first, lands_second]),
-            Some(second.public_key().to_hex())
-        );
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&data_dir);
-    }
-
-    /// A claim for another job, or a second claim by the winner, never
-    /// changes who won.
-    #[tokio::test]
-    async fn claim_winner_ignores_other_jobs_and_repeat_claims() {
-        let (mailbox, _pool, db_path, data_dir) = test_mailbox("claim-scope").await;
-        let job = EventId::from_hex(&"c4".repeat(32)).expect("job id");
-        let other = EventId::from_hex(&"d5".repeat(32)).expect("job id");
-        let winner = toron_core::keys::generate();
-        let rival = toron_core::keys::generate();
-        let now = Timestamp::now().as_secs();
-        for ev in [
-            build_job_claim(&rival, other, Timestamp::from(now)).expect("claim"),
-            build_job_claim(&winner, job, Timestamp::from(now + 9)).expect("claim"),
-            build_job_claim(&rival, job, Timestamp::from(now)).expect("claim"),
-            build_job_claim(&winner, job, Timestamp::from(now + 10)).expect("claim"),
-        ] {
-            mailbox.bus().publish(ev).await.expect("publish");
-        }
-        assert_eq!(
-            resolve_claim_winner(&mailbox, "demo", job)
-                .await
-                .expect("winner"),
-            Some(winner.public_key().to_hex())
-        );
-        assert_eq!(
-            resolve_claim_winner(&mailbox, "demo", other)
-                .await
-                .expect("winner"),
-            Some(rival.public_key().to_hex()),
-            "the other job keeps its own first claimer"
-        );
-        let _ = std::fs::remove_file(&db_path);
-        let _ = std::fs::remove_dir_all(&data_dir);
-    }
 }
 
-/// bd-1wwc: presence --project/--as default from pane env (RED first).
 #[cfg(test)]
 mod presence_env_tests {
-    use super::{resolve_presence_as, resolve_presence_project, wait_claim_quiescent};
+    use super::{resolve_presence_as, resolve_presence_project};
     use std::collections::HashMap;
-    use std::time::{Duration, Instant};
 
     fn env_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
@@ -2349,43 +1031,6 @@ mod presence_env_tests {
                 "flag={flag:?} env={env:?}"
             );
         }
-    }
-
-    /// G6: quiescence returns fast once the claim set stops growing…
-    #[tokio::test]
-    async fn claim_quiescence_returns_fast_on_stable_set() {
-        let wait = toron_core::policy::Timeout::new(Duration::from_secs(2))
-            .with_poll(Duration::from_millis(10));
-        let scripted = std::sync::Mutex::new(vec![1usize, 1, 1, 1].into_iter());
-        let start = Instant::now();
-        let seen = wait_claim_quiescent(wait, || {
-            let next = scripted.lock().unwrap().next().unwrap_or(1);
-            async move { next }
-        })
-        .await;
-        assert_eq!(seen, 1);
-        assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "stable set returns without waiting out the bound"
-        );
-    }
-
-    /// …and stays bounded (returns the latest count) while claims storm in.
-    #[tokio::test]
-    async fn claim_quiescence_bounded_when_storm() {
-        let wait = toron_core::policy::Timeout::new(Duration::from_millis(150))
-            .with_poll(Duration::from_millis(10));
-        let n = std::sync::Mutex::new(0usize);
-        let seen = wait_claim_quiescent(wait, || {
-            let next = {
-                let mut guard = n.lock().unwrap();
-                *guard += 1;
-                *guard
-            };
-            async move { next }
-        })
-        .await;
-        assert!(seen >= 3, "kept observing until the bound: {seen}");
     }
 
     #[test]

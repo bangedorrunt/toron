@@ -192,10 +192,8 @@ async fn http_initialize_negotiates_2026_07_28() -> anyhow::Result<()> {
     let tools = client.list_tools(None).await?;
     assert_eq!(
         tools.tools.len(),
-        41,
-        "38 AM-Rust parity tools + release_file_reservations_by_reason (bd-h3oj) \
-         + list_file_reservations (bd-locks-list-daemon-xetz) \
-         + ask_judgment (bd-ncpt, the frozen41-surface)"
+        38 + toron_mcp::catalog::additive_tools().len(),
+        "38 AM-Rust parity tools + the additives (ADR-0033, ADR-0050)"
     );
 
     client.close().await?;
@@ -232,10 +230,8 @@ async fn http_lists_exactly_38_am_rust_tools() -> anyhow::Result<()> {
     let tools = client.list_tools(None).await?;
     assert_eq!(
         tools.tools.len(),
-        AM_RUST_TOOLS.len() + 3,
-        "38 parity tools + release_file_reservations_by_reason (bd-h3oj) \
-         + list_file_reservations (bd-locks-list-daemon-xetz) \
-         + ask_judgment (bd-ncpt), got {}",
+        AM_RUST_TOOLS.len() + toron_mcp::catalog::additive_tools().len(),
+        "38 parity tools + the additives (ADR-0033, ADR-0050), got {}",
         tools.tools.len()
     );
 

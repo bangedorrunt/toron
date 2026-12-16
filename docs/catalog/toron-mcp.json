@@ -2,7 +2,7 @@
   "additive_tools": [
     {
       "cli": "reserve release-by-reason",
-      "description": "Release all file reservations whose reason is the given bead id (operator-signed; release-on-bead-close). REQUIRED: project_key, agent_name, bead_id. Operator/loop after-close hook; crews release their own locks via release_file_reservations (by agent_name) or CLI: toron reserve release --project <p> --as <pin>. Operator CLI door: toron reserve release-by-reason <bead> --project <p> --as <operator>.",
+      "description": "Release all file reservations whose reason is the given bead id (operator-signed; release-on-bead-close). REQUIRED: project_key, agent_name, bead_id. Operator/loop after-close hook; crews release their own locks with release_file_reservations. Same as `toron reserve release-by-reason`.",
       "example": {
         "agent_name": "<string>",
         "bead_id": "<string>",
@@ -295,6 +295,1918 @@
         "type": "object"
       },
       "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "next",
+      "description": "Read the next batch of your inbox (tasks, messages, review asks) and commit the cursor; peek reads without committing. Each item lists allowed_now: the ack/done calls it takes. REQUIRED: project, who (your pin). Same as `toron next`.",
+      "example": {
+        "peek": true,
+        "project": "<string>",
+        "stream": null,
+        "urgent": true,
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Read the next batch of a pin's inbox (and commit the cursor unless\n`peek`).",
+        "properties": {
+          "peek": {
+            "default": false,
+            "description": "Read without committing the cursor.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "stream": {
+            "description": "Only this stream of the inbox.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "urgent": {
+            "default": false,
+            "description": "Report whether an urgent message is pending (`urgent_pending`).",
+            "type": "boolean"
+          },
+          "who": {
+            "description": "The reading pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who"
+        ],
+        "title": "Next",
+        "type": "object"
+      },
+      "name": "next",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "ack",
+      "description": "Accept a delivered message, or reject it with a reason. REQUIRED: project, who, msg (the key from next), accept. Same as `toron ack`.",
+      "example": {
+        "accept": true,
+        "msg": "<string>",
+        "project": "<string>",
+        "reason": null,
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Answer a delivered message: accept it, or reject it with a reason.",
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "msg": {
+            "description": "The message key (`producer:epoch:seq`).",
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Required when rejecting.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "who": {
+            "description": "The recipient pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "msg",
+          "accept"
+        ],
+        "title": "Ack",
+        "type": "object"
+      },
+      "name": "ack",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "done",
+      "description": "Mark an accepted task done with its evidence (commits, paths, URLs). REQUIRED: project, who, task, evidence. Same as `toron done`.",
+      "example": {
+        "evidence": [
+          "<string>"
+        ],
+        "project": "<string>",
+        "task": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Mark an accepted task done, citing its evidence.",
+        "properties": {
+          "evidence": {
+            "description": "Evidence references (commits, paths, URLs).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "description": "The task id.",
+            "type": "string"
+          },
+          "who": {
+            "description": "The assignee pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "task",
+          "evidence"
+        ],
+        "title": "Done",
+        "type": "object"
+      },
+      "name": "done",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "inbox append",
+      "description": "Append one signed envelope to the comms log (the project's captain or the operator). Same as `toron inbox append`.",
+      "example": {
+        "as_operator": true,
+        "envelope": "<string>",
+        "mint": true,
+        "project": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Append one signed envelope to the comms log (captain or operator).",
+        "properties": {
+          "as_operator": {
+            "default": false,
+            "description": "Sign as toron serve's operator key, replacing `from`.",
+            "type": "boolean"
+          },
+          "envelope": {
+            "description": "The envelope JSON.",
+            "type": "string"
+          },
+          "mint": {
+            "default": false,
+            "description": "Claim a fresh epoch for the producer and start it at seq 0.",
+            "type": "boolean"
+          },
+          "project": {
+            "default": null,
+            "description": "Whose fact this is; a captain names its own project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "envelope"
+        ],
+        "title": "Append",
+        "type": "object"
+      },
+      "name": "inbox_append",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "inbox send",
+      "description": "Send one envelope from your outbox and retry stuck sends. REQUIRED: project, who. Same as `toron inbox send`.",
+      "example": {
+        "envelope": null,
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Send one envelope from a pin's outbox (and retry its stuck sends).",
+        "properties": {
+          "envelope": {
+            "description": "The envelope JSON; absent only retries stuck sends.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "description": "The sending pin; the envelope's `from` must be its key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who"
+        ],
+        "title": "InboxSend",
+        "type": "object"
+      },
+      "name": "inbox_send",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "inbox task",
+      "description": "Every message of one task you may see. Same as `toron inbox task`.",
+      "example": {
+        "project": "<string>",
+        "task": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every message of one task the pin may see.",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "task"
+        ],
+        "title": "InboxTask",
+        "type": "object"
+      },
+      "name": "inbox_task",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "inbox msg",
+      "description": "One message by key (producer:epoch:seq). Same as `toron inbox msg`.",
+      "example": {
+        "key": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One message by key (`producer:epoch:seq`).",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "key"
+        ],
+        "title": "InboxMsg",
+        "type": "object"
+      },
+      "name": "inbox_msg",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "inbox cursor",
+      "description": "Your inbox cursor position. Same as `toron inbox cursor`.",
+      "example": {
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A pin in a project (whose inbox cursor to read).",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who"
+        ],
+        "title": "Seat",
+        "type": "object"
+      },
+      "name": "inbox_cursor",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "board post",
+      "description": "Post to a project board channel (default main). REQUIRED: project, author (your pin), body. Same as `toron board post`.",
+      "example": {
+        "author": "<string>",
+        "body": "<string>",
+        "channel": "<string>",
+        "mentions": [
+          "<string>"
+        ],
+        "project": "<string>",
+        "sensitivity": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Post to a project board channel.",
+        "properties": {
+          "author": {
+            "description": "The posting pin.",
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "channel": {
+            "default": "main",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Pins the post mentions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "sensitivity": {
+            "description": "Refused unless public: secret traffic goes by `send_message`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "author",
+          "body"
+        ],
+        "title": "BoardPost",
+        "type": "object"
+      },
+      "name": "board_post",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "board read",
+      "description": "Read a board channel after since_seq. Same as `toron board read`.",
+      "example": {
+        "channel": "<string>",
+        "limit": 0,
+        "project": "<string>",
+        "since_seq": 0
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Read a board channel after `since_seq`.",
+        "properties": {
+          "channel": {
+            "default": "main",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "format": "int64",
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "since_seq": {
+            "default": 0,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "BoardRead",
+        "type": "object"
+      },
+      "name": "board_read",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "board wait",
+      "description": "Wait up to timeout_ms for a board post after since_seq. Same as `toron board wait`.",
+      "example": {
+        "channel": "<string>",
+        "mentions_only": true,
+        "project": "<string>",
+        "recipient": null,
+        "since_seq": 0,
+        "timeout_ms": 0
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Wait for a board post after `since_seq` (or one mentioning `recipient`).",
+        "properties": {
+          "channel": {
+            "default": "main",
+            "type": "string"
+          },
+          "mentions_only": {
+            "default": false,
+            "description": "Only posts that mention `recipient`.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "recipient": {
+            "description": "The waiting pin.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since_seq": {
+            "default": 0,
+            "format": "int64",
+            "type": "integer"
+          },
+          "timeout_ms": {
+            "default": 5000,
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "BoardWait",
+        "type": "object"
+      },
+      "name": "board_wait",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "presence publish",
+      "description": "Publish your presence heartbeat (idle|working|blocked|done, optional status line). REQUIRED: project, pin, state. Same as `toron presence publish`.",
+      "example": {
+        "pin": "<string>",
+        "project": "<string>",
+        "state": "<string>",
+        "status": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Sign and publish `pin`'s presence heartbeat.",
+        "properties": {
+          "pin": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "description": "idle | working | blocked | done",
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "pin",
+          "state"
+        ],
+        "title": "PresencePublish",
+        "type": "object"
+      },
+      "name": "presence_publish",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "presence list",
+      "description": "The last heartbeat per agent inside the presence TTL. Same as `toron presence list`.",
+      "example": {
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A project.",
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "ProjectRef",
+        "type": "object"
+      },
+      "name": "presence_list",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "receipt get",
+      "description": "The receipt for one correlation id (receipt is null when none). Same as `toron receipt get`.",
+      "example": {
+        "corr": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One receipt by correlation id.",
+        "properties": {
+          "corr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "corr"
+        ],
+        "title": "ReceiptGet",
+        "type": "object"
+      },
+      "name": "receipt_get",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "receipt list",
+      "description": "Receipts on record, optionally in one state (owed|acked|resulted). Same as `toron receipt list`.",
+      "example": {
+        "state": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Receipts on record, optionally in one state (owed|acked|resulted).",
+        "properties": {
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "ReceiptList",
+        "type": "object"
+      },
+      "name": "receipt_list",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "receipt set",
+      "description": "Mark a receipt resulted (operator). Same as `toron receipt set`.",
+      "example": {
+        "corr": "<string>",
+        "result_path": null,
+        "state": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Mark a receipt resulted (the only state set by hand).",
+        "properties": {
+          "corr": {
+            "type": "string"
+          },
+          "result_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "Must be `resulted`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corr",
+          "state"
+        ],
+        "title": "ReceiptSet",
+        "type": "object"
+      },
+      "name": "receipt_set",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "role pin",
+      "description": "Bind a role to a registered pin (captain or operator). Same as `toron role pin`.",
+      "example": {
+        "pin": "<string>",
+        "project": "<string>",
+        "role": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Bind `role` to `pin` (alias table plus the signed role charter).",
+        "properties": {
+          "pin": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "role",
+          "pin"
+        ],
+        "title": "RolePin",
+        "type": "object"
+      },
+      "name": "role_pin",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "role list",
+      "description": "Every role and the pin that holds it. Same as `toron role list`.",
+      "example": {
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A project.",
+        "properties": {
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "ProjectRef",
+        "type": "object"
+      },
+      "name": "role_list",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "role clear",
+      "description": "Clear a role's pin (captain or operator). Same as `toron role clear`.",
+      "example": {
+        "project": "<string>",
+        "role": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A role in a project.",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "role"
+        ],
+        "title": "RoleRef",
+        "type": "object"
+      },
+      "name": "role_clear",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "contact captain",
+      "description": "Read the project's captain, or set (pin) or clear it (operator). Same as `toron contact captain`.",
+      "example": {
+        "clear": true,
+        "pin": null,
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Read, set (`pin`) or clear the project's captain alias.",
+        "properties": {
+          "clear": {
+            "default": false,
+            "type": "boolean"
+          },
+          "pin": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "CaptainAlias",
+        "type": "object"
+      },
+      "name": "captain",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "agent prune",
+      "description": "Absorb folded-slug agent leftovers, or list them with dry_run (operator). Same as `toron agent prune`.",
+      "example": {
+        "dry_run": true,
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Absorb folded-slug agent leftovers, or list them with `dry_run`.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "Prune",
+        "type": "object"
+      },
+      "name": "agent_prune",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "agent rename",
+      "description": "Rename an agent; its key and leases follow (operator). Same as `toron agent rename`.",
+      "example": {
+        "new_name": "<string>",
+        "old_name": "<string>",
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Rename an agent; its key and leases follow the new name.",
+        "properties": {
+          "new_name": {
+            "type": "string"
+          },
+          "old_name": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "old_name",
+          "new_name"
+        ],
+        "title": "Rename",
+        "type": "object"
+      },
+      "name": "agent_rename",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "ack-sla",
+      "description": "Wake the senders of overdue ack-required mail (operator). Same as `toron ack-sla`.",
+      "example": {
+        "project": "<string>",
+        "sla_secs": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One `ack-sla-expired` wake per overdue ack-required post.",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "sla_secs": {
+            "description": "The SLA in seconds (default: the configured one).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "AckSla",
+        "type": "object"
+      },
+      "name": "ack_sla",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "mail overseer",
+      "description": "Operator override: a high-importance message signed by the operator key that contact policy cannot block (operator). Same as `toron mail overseer`.",
+      "example": {
+        "body": "<string>",
+        "project": "<string>",
+        "subject": null,
+        "to": [
+          "<string>"
+        ]
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Operator override: a high-importance message signed by the operator key\nthat contact policy cannot block.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "subject": {
+            "description": "Default \"Operator override\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "to",
+          "body"
+        ],
+        "title": "Overseer",
+        "type": "object"
+      },
+      "name": "mail_overseer",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel create",
+      "description": "Create a channel. REQUIRED: project, who, channel, name. Same as `toron channel create`.",
+      "example": {
+        "channel": "<string>",
+        "name": "<string>",
+        "private": true,
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Create a channel (kind 39000, signed by the creator).",
+        "properties": {
+          "channel": {
+            "description": "Channel id (the `h` tag).",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "private": {
+            "default": false,
+            "description": "Private channel: only members read it.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "description": "Creating agent's registered pin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel",
+          "name"
+        ],
+        "title": "ChannelCreate",
+        "type": "object"
+      },
+      "name": "channel_create",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel join",
+      "description": "Join a channel. Same as `toron channel join`.",
+      "example": {
+        "channel": "<string>",
+        "if_missing": true,
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Join a channel (kind 39002 member snapshot).",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "if_missing": {
+            "default": false,
+            "description": "Succeed without a new snapshot when already a member.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel"
+        ],
+        "title": "ChannelJoin",
+        "type": "object"
+      },
+      "name": "channel_join",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel leave",
+      "description": "Leave a channel. Same as `toron channel leave`.",
+      "example": {
+        "channel": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Leave, close (creator only) or purge (creator or operator, closed\nchannels only) a channel.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel"
+        ],
+        "title": "ChannelAct",
+        "type": "object"
+      },
+      "name": "channel_leave",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel list",
+      "description": "List a project's channels (private ones only to a member named in who). Same as `toron channel list`.",
+      "example": {
+        "all": true,
+        "project": "<string>",
+        "who": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "List channels; private ones show only to a member named in `who`.",
+        "properties": {
+          "all": {
+            "default": false,
+            "description": "Include closed channels.",
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "ChannelList",
+        "type": "object"
+      },
+      "name": "channel_list",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel members",
+      "description": "A channel's members. Same as `toron channel members`.",
+      "example": {
+        "channel": "<string>",
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A channel's members.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "channel"
+        ],
+        "title": "ChannelMembers",
+        "type": "object"
+      },
+      "name": "channel_members",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel post",
+      "description": "Post to a channel; each mention must appear as @name in the body and dispatches a job to that agent. REQUIRED: project, who, channel, body. Same as `toron channel post`.",
+      "example": {
+        "body": "<string>",
+        "channel": "<string>",
+        "mention": [
+          "<string>"
+        ],
+        "project": "<string>",
+        "split": true,
+        "wait_ack": null,
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Post to a channel (kind 9). Each name in `mention` must appear as\n`@name` in the body; a mention dispatches a 43001 job to that agent.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "mention": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "split": {
+            "default": false,
+            "description": "Split a long body into numbered posts of at most 700 characters.",
+            "type": "boolean"
+          },
+          "wait_ack": {
+            "description": "Seconds to wait until each post reads back from the channel; the\ncall fails when it does not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel",
+          "body"
+        ],
+        "title": "ChannelPost",
+        "type": "object"
+      },
+      "name": "channel_post",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel read",
+      "description": "Read a channel's posts and reactions, newest first. Same as `toron channel read`.",
+      "example": {
+        "author": null,
+        "channel": "<string>",
+        "limit": null,
+        "project": "<string>",
+        "since": null,
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Read a channel's posts and reactions, newest first.",
+        "properties": {
+          "author": {
+            "description": "Only this agent's events, with a delivered-post count.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "limit": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "since": {
+            "description": "RFC 3339 time or a relative offset (`30s`, `15m`, `6h`, `7d`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel"
+        ],
+        "title": "ChannelRead",
+        "type": "object"
+      },
+      "name": "channel_read",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel close",
+      "description": "Close a channel (creator only). Same as `toron channel close`.",
+      "example": {
+        "channel": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Leave, close (creator only) or purge (creator or operator, closed\nchannels only) a channel.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel"
+        ],
+        "title": "ChannelAct",
+        "type": "object"
+      },
+      "name": "channel_close",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "channel purge",
+      "description": "Remove a closed channel's events (operator). Same as `toron channel purge`.",
+      "example": {
+        "channel": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Leave, close (creator only) or purge (creator or operator, closed\nchannels only) a channel.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "channel"
+        ],
+        "title": "ChannelAct",
+        "type": "object"
+      },
+      "name": "channel_purge",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "react",
+      "description": "React to a channel post. Same as `toron react`.",
+      "example": {
+        "channel": null,
+        "emoji": "<string>",
+        "project": "<string>",
+        "to": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "React to a channel post (kind 7).",
+        "properties": {
+          "channel": {
+            "description": "The post's channel; looked up from the post when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "to": {
+            "description": "Event id of the post.",
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "to",
+          "emoji"
+        ],
+        "title": "React",
+        "type": "object"
+      },
+      "name": "react",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job list",
+      "description": "List a project's jobs, newest first. Same as `toron job list`.",
+      "example": {
+        "assignee": null,
+        "project": "<string>",
+        "state": null,
+        "who": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$defs": {
+          "JobStateFilter": {
+            "description": "Job state filter.",
+            "enum": [
+              "open",
+              "claimed",
+              "done",
+              "error"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "List jobs in a project, newest first.",
+        "properties": {
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JobStateFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "who": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "title": "JobList",
+        "type": "object"
+      },
+      "name": "job_list",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job show",
+      "description": "One job by id. Same as `toron job show`.",
+      "example": {
+        "job_id": "<string>",
+        "project": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One job by its 43001 request id.",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "job_id"
+        ],
+        "title": "JobShow",
+        "type": "object"
+      },
+      "name": "job_show",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job claim",
+      "description": "Claim a job; won is false (with the winner) when another agent claimed first. Same as `toron job claim`.",
+      "example": {
+        "job_id": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Claim, or cancel (requester or operator only), a job.",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "job_id"
+        ],
+        "title": "JobAct",
+        "type": "object"
+      },
+      "name": "job_claim",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job progress",
+      "description": "Report progress on a job. Same as `toron job progress`.",
+      "example": {
+        "body": "<string>",
+        "job_id": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Report progress on a claimed job (43003).",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "job_id",
+          "body"
+        ],
+        "title": "JobProgress",
+        "type": "object"
+      },
+      "name": "job_progress",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job result",
+      "description": "Report a job's result (ok|failed) with a body or a witness object. Same as `toron job result`.",
+      "example": {
+        "body": null,
+        "job_id": "<string>",
+        "project": "<string>",
+        "status": null,
+        "who": "<string>",
+        "witness": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$defs": {
+          "JobStatus": {
+            "description": "Result status.",
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Report a job's result (43004).",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/JobStatus"
+          },
+          "who": {
+            "type": "string"
+          },
+          "witness": {
+            "description": "Witness JSON object recorded with the result."
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "job_id",
+          "status"
+        ],
+        "title": "JobResultReport",
+        "type": "object"
+      },
+      "name": "job_result",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job error",
+      "description": "Report a job error. Same as `toron job error`.",
+      "example": {
+        "job_id": "<string>",
+        "message": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Report a job error (43006).",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "job_id",
+          "message"
+        ],
+        "title": "JobErrorReport",
+        "type": "object"
+      },
+      "name": "job_error",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "job cancel",
+      "description": "Cancel a job (requester or operator). Same as `toron job cancel`.",
+      "example": {
+        "job_id": "<string>",
+        "project": "<string>",
+        "who": "<string>"
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Claim, or cancel (requester or operator only), a job.",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "who",
+          "job_id"
+        ],
+        "title": "JobAct",
+        "type": "object"
+      },
+      "name": "job_cancel",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
+    },
+    {
+      "cli": "wait",
+      "description": "Wait until the receipt for a correlation id exists, then return it (timeout seconds, default 30). Same as `toron wait`.",
+      "example": {
+        "corr": "<string>",
+        "project": "<string>",
+        "timeout": null
+      },
+      "group": "Additive",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Wait until the receipt for `corr` exists, then return it.",
+        "properties": {
+          "corr": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "timeout": {
+            "description": "Seconds (default 30; 0 waits without limit).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "corr"
+        ],
+        "title": "Wait",
+        "type": "object"
+      },
+      "name": "wait_receipt",
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "title": "Map_of_AnyValue",
+        "type": "object"
+      },
+      "parity": "AM-Rust 38-tool surface"
     }
   ],
   "cli_commands": [
@@ -504,7 +2416,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-12-15T11:45:23Z",
+  "generated_at": "2026-12-16T05:24:33Z",
   "resources": [
     {
       "description": "List projects known to toron.",
@@ -1242,7 +3154,7 @@
       "parity": "AM-Rust 38-tool surface"
     },
     {
-      "description": "Send a NIP-17 gift-wrapped message to one or more recipients. REQUIRED: project_key, sender_name (your adjective+noun pin), to[], subject, body_md. Shell available? Prefer: flywheel mail send <proj> --to <names> --subject S --body B.",
+      "description": "Send a NIP-17 gift-wrapped message to one or more recipients. REQUIRED: project_key, sender_name (your adjective+noun pin), to[], subject, body_md. Same as `flywheel mail send`.",
       "example": {
         "ack_required": null,
         "attachment_paths": null,

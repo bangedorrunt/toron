@@ -60,7 +60,7 @@ pub(crate) async fn call(
             .await?
         }
         crate::mailbox_source::MailboxSource::Embedded(mb) => {
-            toron_mcp::server::v1_call(&mb, path, &body).await
+            toron_mcp::v1::call(&mb, path, &body).await
         }
     }
 }
@@ -72,7 +72,7 @@ pub(crate) async fn admin(
     verb: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
     let (status, v) = match mailbox {
-        Some(mb) => toron_mcp::server::v1_call(mb, "/v1/admin", &verb).await?,
+        Some(mb) => toron_mcp::v1::call(mb, "/v1/admin", &verb).await?,
         None => call("/v1/admin", verb, 0).await?,
     };
     if status == 200 {

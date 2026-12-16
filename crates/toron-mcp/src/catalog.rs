@@ -140,7 +140,7 @@ pub fn tool_catalog() -> anyhow::Result<Vec<Value>> {
     let unexpected: Vec<&str> = extras
         .iter()
         .copied()
-        .filter(|n| !ADDITIVE_TOOLS.contains(n))
+        .filter(|n| !additive_tools().contains(n))
         .collect();
     if !unexpected.is_empty() {
         anyhow::bail!(
@@ -161,56 +161,292 @@ pub fn resource_catalog() -> Vec<Value> {
         .collect()
 }
 
-/// Every live MCP tool and the CLI command that covers it (bd-5jeyj).
-/// The parity test reads the live router and fails naming any tool with no
-/// row here, or whose CLI path does not exist — so a future tool cannot
-/// ship without a CLI. Paths are `toron` subcommand words (`mail send`).
-pub const TOOL_CLI_PARITY: &[(&str, &str)] = &[
-    ("register_agent", "agent bootstrap"),
-    ("create_agent_identity", "agent bootstrap"),
-    ("whois", "mail whois"),
-    ("resolve_pane_identity", "pane resolve"),
-    ("cleanup_pane_identities", "pane cleanup"),
-    ("list_agents", "agent list"),
-    ("send_message", "mail send"),
-    ("reply_message", "mail reply"),
-    ("fetch_inbox", "mail inbox"),
-    ("acknowledge_message", "mail ack"),
-    ("mark_message_read", "mail read"),
-    ("request_contact", "contact request"),
-    ("respond_contact", "contact respond"),
-    ("list_contacts", "contact list"),
-    ("set_contact_policy", "contact policy"),
-    ("check_file_reservation_conflicts", "reserve conflicts"),
-    ("file_reservation_paths", "reserve acquire"),
-    ("renew_file_reservations", "reserve renew"),
-    ("release_file_reservations", "reserve release"),
-    ("force_release_file_reservation", "reserve force-release"),
-    ("list_file_reservations", "reserve list"),
+/// How one CLI command is covered on the MCP surface (ADR-0050).
+#[derive(Debug, Clone, Copy)]
+pub enum Cover {
+    /// The MCP tools that do what the command does.
+    Tools(&'static [&'static str]),
+    /// No tool, and why: the command acts on the caller's own machine or
+    /// process, so an MCP client has nothing to call it for.
+    CliOnly(&'static str),
+}
+
+/// Every CLI command (as `toron` subcommand words) and how MCP covers it.
+/// Two tests keep it whole: every CLI command has a row and every row is a
+/// command (toron-cli `catalog` tests), and every live tool covers at least
+/// one command (here). A new command cannot ship without an MCP answer.
+pub const CLI_COVER: &[(&str, Cover)] = &[
     (
-        "release_file_reservations_by_reason",
-        "reserve release-by-reason",
+        "agent bootstrap",
+        Cover::Tools(&[
+            "register_agent",
+            "create_agent_identity",
+            "macro_start_session",
+        ]),
     ),
-    ("search_messages", "mail search"),
-    ("summarize_thread", "mail thread-summarize"),
-    ("macro_start_session", "agent bootstrap"),
-    ("macro_prepare_thread", "mail prepare-thread"),
-    ("macro_contact_handshake", "contact handshake"),
-    ("macro_file_reservation_cycle", "reserve cycle"),
-    ("ensure_product", "product ensure"),
-    ("products_link", "product link"),
-    ("search_messages_product", "product search"),
-    ("fetch_inbox_product", "product inbox"),
-    ("summarize_thread_product", "product summarize"),
-    ("acquire_build_slot", "slot acquire"),
-    ("renew_build_slot", "slot renew"),
-    ("release_build_slot", "slot release"),
-    ("health_check", "status"),
-    ("ensure_project", "project ensure"),
-    ("install_precommit_guard", "guard install"),
-    ("uninstall_precommit_guard", "guard uninstall"),
-    ("ask_judgment", "judgment ask"),
+    ("agent list", Cover::Tools(&["list_agents"])),
+    ("agent mint", Cover::Tools(&["create_agent_identity"])),
+    ("agent prune", Cover::Tools(&["agent_prune"])),
+    ("agent rename", Cover::Tools(&["agent_rename"])),
+    ("mail whois", Cover::Tools(&["whois"])),
+    ("mail send", Cover::Tools(&["send_message"])),
+    ("mail reply", Cover::Tools(&["reply_message"])),
+    ("mail inbox", Cover::Tools(&["fetch_inbox"])),
+    ("mail ack", Cover::Tools(&["acknowledge_message"])),
+    ("mail read", Cover::Tools(&["mark_message_read"])),
+    ("mail search", Cover::Tools(&["search_messages"])),
+    ("mail thread-summarize", Cover::Tools(&["summarize_thread"])),
+    (
+        "mail prepare-thread",
+        Cover::Tools(&["macro_prepare_thread"]),
+    ),
+    ("mail overseer", Cover::Tools(&["mail_overseer"])),
+    (
+        "mail queue",
+        Cover::CliOnly(
+            "the offline spool of sends this CLI could not deliver; it lives on the caller's machine",
+        ),
+    ),
+    ("pane resolve", Cover::Tools(&["resolve_pane_identity"])),
+    ("pane cleanup", Cover::Tools(&["cleanup_pane_identities"])),
+    ("contact request", Cover::Tools(&["request_contact"])),
+    ("contact respond", Cover::Tools(&["respond_contact"])),
+    ("contact list", Cover::Tools(&["list_contacts"])),
+    ("contact policy", Cover::Tools(&["set_contact_policy"])),
+    (
+        "contact handshake",
+        Cover::Tools(&["macro_contact_handshake"]),
+    ),
+    ("contact captain", Cover::Tools(&["captain"])),
+    (
+        "reserve conflicts",
+        Cover::Tools(&["check_file_reservation_conflicts"]),
+    ),
+    ("reserve acquire", Cover::Tools(&["file_reservation_paths"])),
+    ("reserve renew", Cover::Tools(&["renew_file_reservations"])),
+    (
+        "reserve release",
+        Cover::Tools(&["release_file_reservations"]),
+    ),
+    (
+        "reserve force-release",
+        Cover::Tools(&["force_release_file_reservation"]),
+    ),
+    ("reserve list", Cover::Tools(&["list_file_reservations"])),
+    (
+        "reserve release-by-reason",
+        Cover::Tools(&["release_file_reservations_by_reason"]),
+    ),
+    (
+        "reserve cycle",
+        Cover::Tools(&["macro_file_reservation_cycle"]),
+    ),
+    ("reserve request-release", Cover::Tools(&["send_message"])),
+    ("reserve respond", Cover::Tools(&["reply_message"])),
+    (
+        "reserve transfer",
+        Cover::Tools(&["file_reservation_paths"]),
+    ),
+    (
+        "reserve sweep",
+        Cover::Tools(&[
+            "list_file_reservations",
+            "release_file_reservations_by_reason",
+        ]),
+    ),
+    (
+        "reserve with-lease",
+        Cover::CliOnly("holds a lease for the life of a child process it runs"),
+    ),
+    ("product ensure", Cover::Tools(&["ensure_product"])),
+    ("product link", Cover::Tools(&["products_link"])),
+    ("product search", Cover::Tools(&["search_messages_product"])),
+    ("product inbox", Cover::Tools(&["fetch_inbox_product"])),
+    (
+        "product summarize",
+        Cover::Tools(&["summarize_thread_product"]),
+    ),
+    ("slot acquire", Cover::Tools(&["acquire_build_slot"])),
+    ("slot renew", Cover::Tools(&["renew_build_slot"])),
+    ("slot release", Cover::Tools(&["release_build_slot"])),
+    ("status", Cover::Tools(&["health_check"])),
+    ("project ensure", Cover::Tools(&["ensure_project"])),
+    ("guard install", Cover::Tools(&["install_precommit_guard"])),
+    (
+        "guard uninstall",
+        Cover::Tools(&["uninstall_precommit_guard"]),
+    ),
+    ("guard check", Cover::CliOnly("runs inside a git hook")),
+    ("guard record", Cover::CliOnly("runs inside a git hook")),
+    ("judgment ask", Cover::Tools(&["ask_judgment"])),
+    ("next", Cover::Tools(&["next"])),
+    ("ack", Cover::Tools(&["ack"])),
+    ("done", Cover::Tools(&["done"])),
+    ("inbox append", Cover::Tools(&["inbox_append"])),
+    ("inbox send", Cover::Tools(&["inbox_send"])),
+    ("inbox task", Cover::Tools(&["inbox_task"])),
+    ("inbox msg", Cover::Tools(&["inbox_msg"])),
+    ("inbox cursor", Cover::Tools(&["inbox_cursor"])),
+    ("board post", Cover::Tools(&["board_post"])),
+    ("board read", Cover::Tools(&["board_read"])),
+    ("board wait", Cover::Tools(&["board_wait"])),
+    ("presence publish", Cover::Tools(&["presence_publish"])),
+    ("presence list", Cover::Tools(&["presence_list"])),
+    ("receipt get", Cover::Tools(&["receipt_get"])),
+    ("receipt list", Cover::Tools(&["receipt_list"])),
+    ("receipt set", Cover::Tools(&["receipt_set"])),
+    ("role pin", Cover::Tools(&["role_pin"])),
+    ("role list", Cover::Tools(&["role_list"])),
+    ("role clear", Cover::Tools(&["role_clear"])),
+    ("ack-sla", Cover::Tools(&["ack_sla"])),
+    ("channel create", Cover::Tools(&["channel_create"])),
+    ("channel join", Cover::Tools(&["channel_join"])),
+    ("channel leave", Cover::Tools(&["channel_leave"])),
+    ("channel list", Cover::Tools(&["channel_list"])),
+    ("channel members", Cover::Tools(&["channel_members"])),
+    ("channel post", Cover::Tools(&["channel_post"])),
+    ("channel read", Cover::Tools(&["channel_read"])),
+    ("channel close", Cover::Tools(&["channel_close"])),
+    ("channel purge", Cover::Tools(&["channel_purge"])),
+    ("react", Cover::Tools(&["react"])),
+    ("job list", Cover::Tools(&["job_list"])),
+    ("job show", Cover::Tools(&["job_show"])),
+    ("job claim", Cover::Tools(&["job_claim"])),
+    ("job progress", Cover::Tools(&["job_progress"])),
+    ("job result", Cover::Tools(&["job_result"])),
+    ("job error", Cover::Tools(&["job_error"])),
+    ("job cancel", Cover::Tools(&["job_cancel"])),
+    ("wait", Cover::Tools(&["wait_receipt"])),
+    (
+        "watch",
+        Cover::CliOnly(
+            "a live event stream; MCP clients subscribe to toron's events stream instead",
+        ),
+    ),
+    ("serve", Cover::CliOnly("starts the server itself")),
+    (
+        "catalog",
+        Cover::CliOnly("writes this catalog; a build step"),
+    ),
+    ("config", Cover::CliOnly("edits the local config file")),
+    ("metrics", Cover::CliOnly("reads the local process metrics")),
+    ("bench", Cover::CliOnly("a local benchmark")),
+    ("tui", Cover::CliOnly("an interactive terminal screen")),
+    ("wake-report", Cover::CliOnly("reads the local wake log")),
+    (
+        "daemon status",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "daemon start",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "daemon stop",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "daemon restart",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "daemon install",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "daemon uninstall",
+        Cover::CliOnly("manages the local toron serve service"),
+    ),
+    (
+        "events token mint",
+        Cover::CliOnly("the operator mints seat tokens; the secret is shown once to them"),
+    ),
+    (
+        "events token list",
+        Cover::CliOnly("the operator manages seat tokens"),
+    ),
+    (
+        "events token revoke",
+        Cover::CliOnly("the operator manages seat tokens"),
+    ),
+    (
+        "doctor reconstruct",
+        Cover::CliOnly("rebuilds the local store offline, with toron serve stopped"),
+    ),
+    (
+        "key generate",
+        Cover::CliOnly("makes a key file on the caller's machine"),
+    ),
+    (
+        "key inspect",
+        Cover::CliOnly("reads a key file on the caller's machine"),
+    ),
+    ("project list", Cover::CliOnly("not built yet")),
+    ("stack show", Cover::CliOnly("reads the local stack.toml")),
+    ("stack init", Cover::CliOnly("writes the local stack.toml")),
+    ("relay list", Cover::CliOnly("not built yet")),
+    ("relay add", Cover::CliOnly("not built yet")),
+    ("relay remove", Cover::CliOnly("not built yet")),
+    ("relay info", Cover::CliOnly("not built yet")),
+    (
+        "backend list",
+        Cover::CliOnly("reads the local pane backends"),
+    ),
+    (
+        "backend status",
+        Cover::CliOnly("reads the local pane backends"),
+    ),
+    (
+        "backend default",
+        Cover::CliOnly("sets the local pane backend"),
+    ),
+    (
+        "workflow lint",
+        Cover::CliOnly("checks a workflow file in the caller's checkout"),
+    ),
+    (
+        "workflow validate",
+        Cover::CliOnly("checks a workflow file in the caller's checkout"),
+    ),
+    (
+        "workflow run",
+        Cover::CliOnly("runs a workflow file from the caller's checkout"),
+    ),
+    (
+        "workflow invoke",
+        Cover::CliOnly("runs a workflow file from the caller's checkout"),
+    ),
+    (
+        "workflow dry-run",
+        Cover::CliOnly("runs a workflow file from the caller's checkout"),
+    ),
+    (
+        "run-state replay",
+        Cover::CliOnly("reads a run-state file in the caller's checkout"),
+    ),
+    (
+        "run-state fork",
+        Cover::CliOnly("writes a run-state file in the caller's checkout"),
+    ),
 ];
+
+/// The CLI command a tool covers first, for the catalog.
+fn cli_of(tool: &str) -> Option<&'static str> {
+    CLI_COVER
+        .iter()
+        .find(|(_, c)| matches!(c, Cover::Tools(t) if t.contains(&tool)))
+        .map(|(cli, _)| *cli)
+}
+
+/// Every additive tool: the three named in [`ADDITIVE_TOOLS`], then the verb
+/// tools (ADR-0050).
+pub fn additive_tools() -> Vec<&'static str> {
+    ADDITIVE_TOOLS
+        .iter()
+        .copied()
+        .chain(crate::tools::verbs::VERBS.iter().map(|v| v.name))
+        .collect()
+}
 
 /// The live additive tools as catalog entries (bd-5jeyj): same shape as
 /// the parity rows, plus the CLI command that covers each one. The frozen
@@ -218,23 +454,20 @@ pub const TOOL_CLI_PARITY: &[(&str, &str)] = &[
 /// the catalog lists ALL live tools.
 pub fn additive_tool_catalog() -> anyhow::Result<Vec<Value>> {
     let tools = ToolServer::tool_router().list_all();
-    let mut out = Vec::with_capacity(ADDITIVE_TOOLS.len());
-    for name in ADDITIVE_TOOLS {
+    let additive = additive_tools();
+    let mut out = Vec::with_capacity(additive.len());
+    for name in additive {
         let tool = tools
             .iter()
-            .find(|t| t.name.as_ref() == *name)
+            .find(|t| t.name.as_ref() == name)
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "catalog drift: additive tool `{name}` missing from the MCP surface"
                 )
             })?;
-        let cli = TOOL_CLI_PARITY
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, c)| *c)
-            .ok_or_else(|| {
-                anyhow::anyhow!("catalog drift: additive tool `{name}` has no CLI mapping")
-            })?;
+        let cli = cli_of(name).ok_or_else(|| {
+            anyhow::anyhow!("catalog drift: additive tool `{name}` has no CLI mapping")
+        })?;
         let mut entry = tool_entry(tool, "Additive");
         entry["cli"] = Value::String(cli.to_string());
         out.push(entry);
@@ -285,5 +518,56 @@ fn sample_value(schema: &Value) -> Value {
         ]),
         Some("object") => sample_schema(schema),
         _ => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every live tool covers a CLI command, and every tool a row names is
+    /// live (ADR-0050). The other direction, every CLI command has a row,
+    /// is toron-cli's test, which owns the clap tree.
+    #[test]
+    fn cli_cover_and_the_live_surface_agree() {
+        let live: Vec<String> = ToolServer::tool_router()
+            .list_all()
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        let uncovered: Vec<&String> = live.iter().filter(|t| cli_of(t).is_none()).collect();
+        assert!(
+            uncovered.is_empty(),
+            "tools that cover no CLI command: {uncovered:?}"
+        );
+        let dead: Vec<&str> = CLI_COVER
+            .iter()
+            .filter_map(|(_, c)| match c {
+                Cover::Tools(t) => Some(*t),
+                Cover::CliOnly(_) => None,
+            })
+            .flatten()
+            .copied()
+            .filter(|t| !live.iter().any(|l| l == t))
+            .collect();
+        assert!(
+            dead.is_empty(),
+            "CLI_COVER names tools that are not live: {dead:?}"
+        );
+        let mut paths: Vec<&str> = CLI_COVER.iter().map(|(p, _)| *p).collect();
+        paths.sort_unstable();
+        let n = paths.len();
+        paths.dedup();
+        assert_eq!(paths.len(), n, "a CLI command appears twice in CLI_COVER");
+    }
+
+    #[test]
+    fn the_catalog_lists_every_live_tool() {
+        let live = ToolServer::tool_router().list_all().len();
+        assert_eq!(
+            tool_catalog().expect("catalog").len()
+                + additive_tool_catalog().expect("additive").len(),
+            live
+        );
     }
 }

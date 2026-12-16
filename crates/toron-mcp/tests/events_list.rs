@@ -1,6 +1,6 @@
 // governed-by: ADR-0039
 //! U1 conformance: SEP-3415 wire shape, AE1's in-band -32023 vs HTTP 400, the
-//! frozen 41-tool surface, and the regression that legacy clients keep working.
+//! frozen tool surface, and the regression that legacy clients keep working.
 //! No live daemon, no operator key material (throwaway keys in temp).
 
 use rmcp::ClientServiceExt;
@@ -240,7 +240,7 @@ async fn ae1_http_contract() -> anyhow::Result<()> {
 
 /// R13 regression: 2026-07-28 is the only supported version, and its clients
 /// send per-request `_meta`. A tools/call with that metadata must succeed
-/// through the transport, and tools/list must still be 41 — U1 added no tools.
+/// through the transport, and tools/list must still be the frozen surface — U1 added no tools.
 #[tokio::test]
 async fn modern_2026_client_calls_tools_with_meta() -> anyhow::Result<()> {
     let router = isolated_router().await?;
@@ -267,7 +267,11 @@ async fn modern_2026_client_calls_tools_with_meta() -> anyhow::Result<()> {
         )
         .await?;
     let tools = client.list_all_tools().await?;
-    assert_eq!(tools.len(), 41, "frozen tool surface (R13)");
+    assert_eq!(
+        tools.len(),
+        38 + toron_mcp::catalog::additive_tools().len(),
+        "frozen tool surface (R13)"
+    );
     let health = client
         .call_tool(rmcp::model::CallToolRequestParams::new(
             "health_check".to_string(),

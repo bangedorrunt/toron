@@ -105,9 +105,17 @@ fn rule(op: &str, args: &Value) -> Rule {
             Some("presence_publish") => Rule::Actor(&["pin"], true),
             Some("release_by_holder") => Rule::Actor(&["requestor"], true),
             Some("captain_alias") if !present(args, "pin") && !flag(args, "clear") => Rule::Open,
-            Some("presence_list" | "open_jobs" | "receipt" | "receipts") => Rule::Open,
-            Some("bind_agents") => Rule::Captain,
+            Some("presence_list" | "open_jobs" | "receipt" | "receipts" | "role_list") => {
+                Rule::Open
+            }
+            Some("bind_agents" | "role_pin" | "role_unpin") => Rule::Captain,
             _ => Rule::Operator,
+        },
+        "v1/plane" => match args.get("verb").and_then(Value::as_str) {
+            Some("channel_members" | "channel_read" | "job_show" | "wait") => Rule::Open,
+            Some("channel_list" | "job_list") => Rule::Actor(&["who"], false),
+            Some("channel_purge") | None => Rule::Operator,
+            Some(_) => Rule::Actor(&["who"], true),
         },
         _ => Rule::Operator,
     }
@@ -195,6 +203,9 @@ pub async fn admit(
     let Some(Principal::Pin { pin, project }) = principal else {
         return Ok(());
     };
+    // A verb tool is judged as the route it runs (ADR-0050).
+    let routed = crate::tools::verbs::find(op).map(|v| (v.op(), v.body(args)));
+    let (op, args) = routed.as_ref().map_or((op, args), |(o, a)| (o.as_str(), a));
     let named = check(pin, op, args)?;
     if named.is_empty() {
         return Ok(());
@@ -412,6 +423,34 @@ mod tests {
             admit(None, "create_agent_identity", &away, canonical)
                 .await
                 .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_verb_tool_is_judged_as_its_route() {
+        let ada = Principal::Pin {
+            pin: "Ada".into(),
+            project: "p".into(),
+        };
+        let mine = json!({"project": "p", "who": "Ada", "msg": "k", "accept": true});
+        assert!(admit(Some(&ada), "ack", &mine, &Dir).await.is_ok());
+        let theirs = json!({"project": "p", "who": "Bo", "msg": "k", "accept": true});
+        assert!(admit(Some(&ada), "ack", &theirs, &Dir).await.is_err());
+        let post = json!({"project": "p", "who": "Ada", "channel": "c", "body": "hi"});
+        assert!(admit(Some(&ada), "channel_post", &post, &Dir).await.is_ok());
+        let purge = json!({"project": "p", "who": "Ada", "channel": "c"});
+        assert!(
+            admit(Some(&ada), "channel_purge", &purge, &Dir)
+                .await
+                .is_err()
+        );
+        let read = json!({"project": "p", "channel": "c"});
+        assert!(admit(Some(&ada), "channel_read", &read, &Dir).await.is_ok());
+        let rename = json!({"project": "p", "old_name": "Ada", "new_name": "Ava"});
+        assert!(
+            admit(Some(&ada), "agent_rename", &rename, &Dir)
+                .await
+                .is_err()
         );
     }
 }

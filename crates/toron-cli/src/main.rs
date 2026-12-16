@@ -24,7 +24,6 @@ mod workflow;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::str::FromStr;
 
 use toron_core::index::run_state::{ForkIntent, RunStateStore, plan_fork};
 
@@ -483,7 +482,7 @@ fn outage(e: &anyhow::Error) -> bool {
 
 /// `toron catalog` — the MCP surface catalog (ADR-0002 D3): frozen 38 parity
 /// tools, 25 resources, CLI commands. The live surface adds 3 additive tools;
-/// `catalog --json` is the spec and the 41-tool shapes gate pins it.
+/// `catalog --json` is the spec and the tool shapes gate pins it.
 /// `--output <path>` writes the committed
 /// `docs/catalog/toron-mcp.json`; otherwise the catalog prints to stdout.
 fn run_catalog(output: Option<PathBuf>) -> anyhow::Result<()> {
@@ -711,115 +710,64 @@ fn resolve_data_dir(cfg: &Config) -> PathBuf {
 #[tokio::main]
 async fn run_receipt(cmd: &cli::ReceiptCommand, format: OutputFormat) -> anyhow::Result<()> {
     use crate::cli::ReceiptCommand;
-    use toron_core::mailbox::ReceiptState;
-    let mailbox = toron_mcp::demo_mailbox().await?;
-    let store = mailbox.receipt_store()?;
-    match cmd {
+    let value = match cmd {
         ReceiptCommand::Get(args) => {
-            let receipt = store.get(&args.corr).await?;
-            match receipt {
-                Some(r) => {
-                    let value = serde_json::json!({
-                        "corr": r.corr,
-                        "state": r.state.as_str(),
-                        "wake": r.wake.map(toron_core::mailbox::send_tags::Wake::as_str),
-                        "due_at": r.due_at,
-                        "result_path": r.result_path,
-                        "updated_at": r.updated_at,
-                    });
-                    render_json(&value, format);
-                }
-                None => {
-                    anyhow::bail!("receipt not found for corr {}", args.corr);
-                }
+            let v = comms::admin(
+                None,
+                serde_json::json!({ "verb": "receipt", "corr": args.corr }),
+            )
+            .await?;
+            match v.get("receipt") {
+                Some(r) if !r.is_null() => r.clone(),
+                _ => anyhow::bail!("receipt not found for corr {}", args.corr),
             }
         }
-        ReceiptCommand::List(args) => {
-            let state = match &args.state {
-                Some(s) => Some(ReceiptState::parse(s).map_err(|e| anyhow::anyhow!(e))?),
-                None => None,
-            };
-            let receipts = store.list(state).await?;
-            let value: Vec<serde_json::Value> = receipts
-                .into_iter()
-                .map(|r| {
-                    serde_json::json!({
-                        "corr": r.corr,
-                        "state": r.state.as_str(),
-                        "wake": r.wake.map(toron_core::mailbox::send_tags::Wake::as_str),
-                        "due_at": r.due_at,
-                        "result_path": r.result_path,
-                        "updated_at": r.updated_at,
-                    })
-                })
-                .collect();
-            render_json(&serde_json::Value::Array(value), format);
-        }
+        ReceiptCommand::List(args) => comms::admin(
+            None,
+            serde_json::json!({ "verb": "receipts", "state": args.state }),
+        )
+        .await?["receipts"]
+            .take(),
         ReceiptCommand::Set(args) => {
-            let state = ReceiptState::parse(&args.state).map_err(|e| anyhow::anyhow!(e))?;
-            if state != ReceiptState::Resulted {
-                anyhow::bail!(
-                    "receipt set only supports --state resulted (got {})",
-                    args.state
-                );
-            }
-            let corr = toron_core::mailbox::Corr::from_str(&args.corr)
-                .map_err(|e| anyhow::anyhow!("invalid --corr: {e}"))?;
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            let receipt = store
-                .set_resulted(&corr, args.result_path.clone(), now_ms)
-                .await?;
-            let value = serde_json::json!({
-                "corr": receipt.corr,
-                "state": receipt.state.as_str(),
-                "wake": receipt.wake.map(toron_core::mailbox::send_tags::Wake::as_str),
-                "due_at": receipt.due_at,
-                "result_path": receipt.result_path,
-                "updated_at": receipt.updated_at,
-            });
-            render_json(&value, format);
+            comms::admin(
+                None,
+                serde_json::json!({ "verb": "receipt_set", "corr": args.corr,
+                                    "state": args.state, "result_path": args.result_path }),
+            )
+            .await?
         }
-    }
+    };
+    render_json(&value, format);
     Ok(())
 }
 
 #[tokio::main]
 async fn run_role(cmd: &cli::RoleCommand, format: OutputFormat) -> anyhow::Result<()> {
     use crate::cli::RoleCommand;
-    let mailbox = toron_mcp::demo_mailbox().await?;
-    match cmd {
+    let value = match cmd {
         RoleCommand::Pin(args) => {
-            let pin = mailbox
-                .set_role_pin(&args.project, &args.role, &args.pin)
-                .await?;
-            let value = serde_json::json!({
-                "project": args.project,
-                "role": args.role,
-                "pin": pin,
-            });
-            render_json(&value, format);
+            comms::admin(
+                None,
+                serde_json::json!({ "verb": "role_pin", "project": args.project,
+                                    "role": args.role, "pin": args.pin }),
+            )
+            .await?
         }
-        RoleCommand::List(args) => {
-            let roles = mailbox.list_role_pins(&args.project).await?;
-            let value: Vec<serde_json::Value> = roles
-                .into_iter()
-                .map(|(role, pin)| serde_json::json!({"role": role, "pin": pin}))
-                .collect();
-            render_json(&serde_json::Value::Array(value), format);
-        }
+        RoleCommand::List(args) => comms::admin(
+            None,
+            serde_json::json!({ "verb": "role_list", "project": args.project }),
+        )
+        .await?["roles"]
+            .take(),
         RoleCommand::Clear(args) => {
-            let cleared = mailbox.clear_role_pin(&args.project, &args.role).await?;
-            let value = serde_json::json!({
-                "project": args.project,
-                "role": args.role,
-                "cleared": cleared.is_some(),
-                "previous": cleared,
-            });
-            render_json(&value, format);
+            comms::admin(
+                None,
+                serde_json::json!({ "verb": "role_unpin", "project": args.project,
+                                    "role": args.role }),
+            )
+            .await?
         }
-    }
+    };
+    render_json(&value, format);
     Ok(())
 }

@@ -135,7 +135,8 @@ mod tests {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let agents = std::fs::read_to_string(repo.join("AGENTS.md")).expect("AGENTS.md");
         let parity = toron_mcp::catalog::PARITY_TOOL_COUNT;
-        let additive = toron_mcp::catalog::ADDITIVE_TOOLS;
+        let named = toron_mcp::catalog::ADDITIVE_TOOLS;
+        let additive = toron_mcp::catalog::additive_tools();
         let total = parity + additive.len();
 
         let mut claims = 0usize;
@@ -148,7 +149,7 @@ mod tests {
             assert_eq!(
                 n,
                 additive.len(),
-                "AGENTS.md claims {n} additive tools; catalog::ADDITIVE_TOOLS has {}",
+                "AGENTS.md claims {n} additive tools; catalog::additive_tools() has {}",
                 additive.len()
             );
             claims += 1;
@@ -195,7 +196,7 @@ mod tests {
             .skip(1)
             .step_by(2)
             .collect();
-        let expected: std::collections::BTreeSet<&str> = additive.iter().copied().collect();
+        let expected: std::collections::BTreeSet<&str> = named.iter().copied().collect();
         assert_eq!(
             listed, expected,
             "AGENTS.md's additive list and catalog::ADDITIVE_TOOLS disagree"
@@ -277,13 +278,13 @@ mod tests {
             .expect("additive_tools array");
         assert_eq!(
             additive.len(),
-            toron_mcp::catalog::ADDITIVE_TOOLS.len(),
+            toron_mcp::catalog::additive_tools().len(),
             "the catalog lists every live additive tool"
         );
         for tool in additive {
             let name = tool["name"].as_str().unwrap_or("");
             assert!(
-                toron_mcp::catalog::ADDITIVE_TOOLS.contains(&name),
+                toron_mcp::catalog::additive_tools().contains(&name),
                 "unexpected additive row: {name}"
             );
             assert!(
@@ -291,6 +292,46 @@ mod tests {
                 "additive tool {name} names its CLI command"
             );
         }
+    }
+
+    /// ADR-0050: every CLI command has a `CLI_COVER` row (MCP tools, or
+    /// CLI-only with a reason), and every row is a real command. A new
+    /// command cannot ship without deciding its MCP answer.
+    #[test]
+    fn every_cli_command_has_an_mcp_answer() {
+        fn leaves(cmd: &clap::Command, prefix: &str, out: &mut Vec<String>) {
+            for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
+                let path = format!("{prefix}{}", sub.get_name()).trim().to_string();
+                if sub.has_subcommands() {
+                    leaves(sub, &format!("{path} "), out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let mut cli = Vec::new();
+        leaves(&Cli::command(), "", &mut cli);
+        let cover: Vec<&str> = toron_mcp::catalog::CLI_COVER
+            .iter()
+            .map(|(p, _)| *p)
+            .collect();
+        let missing: Vec<&String> = cli
+            .iter()
+            .filter(|c| !cover.contains(&c.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "CLI commands with no CLI_COVER row ({}): {missing:?}",
+            missing.len()
+        );
+        let stale: Vec<&&str> = cover
+            .iter()
+            .filter(|p| !cli.iter().any(|c| c == *p))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "CLI_COVER rows that are not commands: {stale:?}"
+        );
     }
 
     #[test]
