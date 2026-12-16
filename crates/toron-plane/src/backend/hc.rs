@@ -2884,6 +2884,134 @@ mod tests {
         let _ = writeln!(log, "transcript_path={}", transcript.display());
         eprintln!("live hc transcript: {}", transcript.display());
     }
+
+    /// A throwaway hc server in /tmp, stopped on drop.
+    struct LiveHc {
+        hc: PathBuf,
+        dir: tempfile::TempDir,
+        session: String,
+    }
+
+    impl LiveHc {
+        fn start() -> LiveHc {
+            let hc = PathBuf::from(std::env::var_os("HC_BIN").expect("set HC_BIN"));
+            let dir = tempfile::Builder::new()
+                .prefix("thc")
+                .tempdir_in("/tmp")
+                .expect("tmpdir");
+            let live = LiveHc {
+                hc,
+                dir,
+                session: format!("toron-wake-{}", std::process::id()),
+            };
+            let out = live.cmd(&["server", "start", "--json"]).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            live
+        }
+
+        fn cmd(&self, args: &[&str]) -> std::process::Command {
+            let mut cmd = std::process::Command::new(&self.hc);
+            for (var, sub) in [
+                ("HOME", "home"),
+                ("XDG_CONFIG_HOME", "config"),
+                ("XDG_DATA_HOME", "data"),
+                ("XDG_STATE_HOME", "state"),
+                ("XDG_CACHE_HOME", "cache"),
+            ] {
+                let path = self.dir.path().join(sub);
+                std::fs::create_dir_all(&path).unwrap();
+                cmd.env(var, path);
+            }
+            cmd.env("HC_SESSION", &self.session)
+                .env_remove("HC_SOCKET_PATH")
+                .env_remove("HERDR_SOCKET_PATH")
+                .args(args);
+            cmd
+        }
+
+        fn socket(&self) -> String {
+            let sock = self.dir.path().join("state/herdr-core").join(&self.session);
+            sock.join(format!("{}.sock", self.session))
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    impl Drop for LiveHc {
+        fn drop(&mut self) {
+            let _ = self.cmd(&["server", "stop", "--json"]).output();
+        }
+    }
+
+    /// The wake note against a real hc: typed into an idle seat, refused by
+    /// hc's own `if: idle` once a turn has started, held back by the client
+    /// gate on a working seat, and typed into a done seat. Run with:
+    /// `HC_BIN=/path/to/herdr-core cargo test -p toron-plane --lib live_hc_wake -- --ignored`
+    #[test]
+    #[ignore = "live hc; needs HC_BIN"]
+    fn live_hc_wake_types_only_while_idle() {
+        let live = LiveHc::start();
+        // A seat that reports idle, echoes each line it reads, and changes
+        // state on command.
+        let seat = r"printf '\033]7501;state=idle\033\\'; while IFS= read -r l; do echo GOT:$l; case $l in busy) printf '\033]7501;state=working\033\\';; done) printf '\033]7501;state=done\033\\';; esac; done";
+        let out = live
+            .cmd(&["run", "--bg", "--name", "seat", "--", "sh", "-c", seat])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+
+        let client = Client::connect(Some(&live.socket())).expect("client");
+        let backend = HcBackend::connect(Some(&live.socket())).expect("backend");
+        let state = || {
+            client
+                .terminal_get("seat")
+                .ok()
+                .and_then(|t| t.status.map(|s| s.state))
+        };
+        let wait_for = |want: &str| {
+            for _ in 0..100 {
+                if state().as_deref() == Some(want) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("seat never reported {want}, last {:?}", state());
+        };
+        let screen = || client.terminal_read("seat", 200).unwrap().to_string();
+
+        wait_for("idle");
+        backend
+            .wake_prompt("seat", "wake-idle")
+            .expect("typed while idle");
+
+        client
+            .terminal_send("seat", "busy", None, None)
+            .expect("send");
+        wait_for("working");
+        let err = client
+            .terminal_send("seat", "wake-raced", None, Some("idle"))
+            .expect_err("hc refuses a send whose seat is no longer idle");
+        assert_eq!(*err.code(), BackendErrorCode::AgentNotIdle, "{err}");
+        let err = backend
+            .wake_prompt("seat", "wake-working")
+            .expect_err("the gate waits out a working seat, then defers");
+        assert!(crate::backend::is_wake_deferral(&err), "{err}");
+
+        client
+            .terminal_send("seat", "done", None, None)
+            .expect("send");
+        wait_for("done");
+        backend
+            .wake_prompt("seat", "wake-done")
+            .expect("typed while done");
+
+        std::thread::sleep(Duration::from_millis(500));
+        let text = screen();
+        assert!(text.contains("GOT:wake-idle"), "{text}");
+        assert!(text.contains("GOT:wake-done"), "{text}");
+        assert!(!text.contains("wake-raced"), "{text}");
+        assert!(!text.contains("wake-working"), "{text}");
+    }
 }
 
 /// The live push shape is `{"method":"event","params":{"type":…,"terminal":…,
