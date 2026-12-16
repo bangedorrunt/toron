@@ -65,15 +65,16 @@ pub fn is_wake_deferral(err: &BackendError) -> bool {
 
 /// Drive the gate over a status source: read, wait while `Wait`, refuse on
 /// `Refuse` or when the bound runs out, and read once more right before the
-/// send so a turn that started meanwhile is caught (the rex status check and
-/// its `input` call are still two calls; this shrinks that window to one
-/// round trip). `send` runs only after a fresh `Send` reading.
+/// send so a turn that started meanwhile is caught. `send` runs only after a
+/// fresh `Send` reading and gets that reading, so a backend that can gate on
+/// its own side (hc's `if`) checks the same status in the same step as the
+/// typing. rex has no such condition, so there the window is one round trip.
 pub fn gated_send<T>(
     target: &str,
     wait: std::time::Duration,
     poll: std::time::Duration,
     mut status: impl FnMut() -> Result<AgentStatus, BackendError>,
-    send: impl FnOnce() -> Result<T, BackendError>,
+    send: impl FnOnce(AgentStatus) -> Result<T, BackendError>,
 ) -> Result<T, BackendError> {
     let deadline = std::time::Instant::now() + wait;
     let mut reading = status()?;
@@ -84,7 +85,7 @@ pub fn gated_send<T>(
                 // Re-check immediately before typing.
                 let fresh = status()?;
                 match wake_gate(fresh) {
-                    WakeGate::Send => return send(),
+                    WakeGate::Send => return send(fresh),
                     WakeGate::Refuse => return Err(wake_refusal(target, fresh)),
                     WakeGate::Wait => reading = fresh,
                 }
@@ -117,7 +118,7 @@ mod tests {
                 *reads.borrow_mut() += 1;
                 Ok(seq.borrow_mut().next().unwrap_or(last))
             },
-            || Ok("sent"),
+            |_| Ok("sent"),
         );
         (out, reads.into_inner())
     }

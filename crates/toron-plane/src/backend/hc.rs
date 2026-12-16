@@ -66,18 +66,22 @@ pub const ID_PREFIX: &str = "hc:";
 /// Protocol generation this client speaks (hc OpenRPC `hello.generation`).
 pub const HC_GENERATION: u32 = 1;
 
-/// Minimum hc patch version this client is tested against. Connect fails
+/// Minimum hc version: 0.1.20 holds a send while a person has an unsent
+/// draft and cancels a send whose caller hung up before typing. Connect fails
 /// (typed `hc_too_old`) when the server reports an older version, so an
 /// upgrade gap surfaces at connect time instead of as `Malformed` later.
 /// Bump together with the tested-max note below.
-pub const MIN_HC_VERSION: &str = "0.1.16";
+pub const MIN_HC_VERSION: &str = "0.1.20";
 /// Highest hc version exercised by the test suite. Newer servers still
 /// connect (additive-only), but emit a one-time stderr note so drift is
 /// visible without bricking production.
-pub const TESTED_HC_VERSION: &str = "0.1.18";
+pub const TESTED_HC_VERSION: &str = "0.1.23";
 
 /// Default unary RPC budget when params omit a timeout.
 pub const DEFAULT_RPC_TIMEOUT_MS: u64 = 30_000;
+/// Socket budget for a send that doesn't wait for its turn: hc's default
+/// draft hold (60 s) plus its quiet pause, settle and start window.
+pub const SEND_BUDGET_MS: u64 = 75_000;
 /// hc's documented default wait (config `wait_timeout`, else 180 s).
 const DEFAULT_WAIT_MS: u64 = 180_000;
 /// Margin above the call budget so the socket deadline loses the race cleanly.
@@ -640,11 +644,21 @@ impl Client {
     }
 
     pub fn call_coded(&self, method: &str, params: Value) -> Result<Value, BackendError> {
+        let timeout = socket_timeout_from_params(&params);
+        self.call_within(method, params, timeout)
+    }
+
+    /// One call with an explicit socket budget.
+    fn call_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, BackendError> {
         if !self.caps.methods.is_empty() {
             self.caps.ensure_method(method)?;
         }
         let id = self.alloc_id();
-        let timeout = socket_timeout_from_params(&params);
         let req = json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -775,44 +789,58 @@ impl Client {
         })
     }
 
-    /// Send without waiting for the turn.
+    /// Send without waiting for the turn. hc holds the paste while a person
+    /// has an unsent draft (at most `draft_wait`, default 60 s) and until ~3 s
+    /// of quiet, then watches ~5 s for the turn to start, so the socket gets
+    /// [`SEND_BUDGET_MS`]: a shorter one drops the call mid-hold, and a drop
+    /// after the paste went in would read as "not typed" when it was.
+    /// `only_if` is hc's `if`: the status check and the typing happen in one
+    /// step on hc's side, or nothing is typed (`status_mismatch`).
     pub fn terminal_send(
         &self,
         terminal: &str,
         text: &str,
         wait_ms: Option<u64>,
+        only_if: Option<&str>,
     ) -> Result<Value, BackendError> {
-        match wait_ms {
-            Some(ms) => self.terminal_send_wait(terminal, text, Some(ms)),
-            None => self.call_coded(
-                "terminal.send",
-                json!({
-                    "terminal": strip_id_prefix(terminal),
-                    "text": text,
-                    "caller": self.caller,
-                }),
-            ),
+        if let Some(ms) = wait_ms {
+            return self.terminal_send_wait(terminal, text, Some(ms));
         }
+        let mut params = json!({
+            "terminal": strip_id_prefix(terminal),
+            "text": text,
+            "caller": self.caller,
+        });
+        if let Some(status) = only_if {
+            params["if"] = json!(status);
+        }
+        self.call_within(
+            "terminal.send",
+            params,
+            Duration::from_millis(SEND_BUDGET_MS),
+        )
     }
 
     /// Send, then wait for the turn it started. `timeout_ms: None` means the
-    /// hc default (180 s), sent explicitly so the socket deadline covers it.
+    /// hc default (180 s), sent explicitly. hc's timeout covers the wait after
+    /// the paste, so the socket also gets the draft hold before it.
     pub fn terminal_send_wait(
         &self,
         terminal: &str,
         text: &str,
         timeout_ms: Option<u64>,
     ) -> Result<Value, BackendError> {
-        let secs = timeout_ms.unwrap_or(DEFAULT_WAIT_MS) as f64 / 1000.0;
-        self.call_coded(
+        let ms = timeout_ms.unwrap_or(DEFAULT_WAIT_MS);
+        self.call_within(
             "terminal.send",
             json!({
                 "terminal": strip_id_prefix(terminal),
                 "text": text,
                 "caller": self.caller,
                 "wait": true,
-                "timeout": secs,
+                "timeout": ms as f64 / 1000.0,
             }),
+            Duration::from_millis(ms + SEND_BUDGET_MS + RPC_TIMEOUT_MARGIN_MS),
         )
     }
 
@@ -1668,7 +1696,7 @@ impl Backend for HcBackend {
     }
 
     fn pane_run(&self, pane_id: &str, command: &str) -> Result<(), BackendError> {
-        let _ = self.client.terminal_send(pane_id, command, None)?;
+        let _ = self.client.terminal_send(pane_id, command, None, None)?;
         Ok(())
     }
 
@@ -1712,7 +1740,7 @@ impl Backend for HcBackend {
         words.push(kind.to_string());
         words.extend(args.iter().cloned());
         let line = shell_join(&words);
-        self.client.terminal_send(pane_id, &line, None)?;
+        self.client.terminal_send(pane_id, &line, None, None)?;
         self.client.agent_get(pane_id)
     }
 
@@ -1738,20 +1766,24 @@ impl Backend for HcBackend {
     ) -> Result<Value, BackendError> {
         match wait {
             Some(w) => self.client.terminal_send_wait(target, text, w.timeout_ms),
-            None => self.client.terminal_send(target, text, None),
+            None => self.client.terminal_send(target, text, None, None),
         }
     }
 
     fn wake_prompt(&self, target: &str, text: &str) -> Result<Value, BackendError> {
-        // hc also refuses a send to a `blocked` program on its own side;
-        // the client gate keeps `working` out too and re-reads before the
-        // send, so a wake never depends on the server's default.
+        // The client gate waits out `working`; hc refuses `blocked` itself,
+        // holds the note while someone has an unsent draft, and with `if`
+        // checks `idle` in the same step as the typing. hc's `if` takes only
+        // idle or working, so a `done` reading goes without it.
         crate::backend::wake_gate::gated_send(
             target,
             std::time::Duration::from_secs(10),
             std::time::Duration::from_millis(50),
             || self.client.agent_get(target).map(|a| a.agent_status),
-            || self.client.terminal_send(target, text, None),
+            |status| {
+                let only_if = (status == AgentStatus::Idle).then_some("idle");
+                self.client.terminal_send(target, text, None, only_if)
+            },
         )
     }
 
@@ -1976,7 +2008,7 @@ mod tests {
                     let m = methods.lock().expect("lock").clone();
                     json!({
                         "generation": 1,
-                        "version": "0.1.16-fake",
+                        "version": "0.1.23-fake",
                         "core": { "id": "fake", "name": "fake" },
                         "framed": false,
                         "methods": m,
@@ -2001,8 +2033,53 @@ mod tests {
                         .cloned()
                         .unwrap_or(json!({"address": term}))
                 }
-                "terminal.send" | "terminal.keys" | "terminal.read" | "terminal.wait"
-                | "terminal.rm" => json!({ "ok": true, "turn": 1 }),
+                "terminal.send" => {
+                    // hc 0.1.23: the effective status is the root record, else
+                    // `blocked` if a child is; `send_state` stands in for a turn
+                    // that started after the client read the status.
+                    let p = req.get("params").cloned().unwrap_or(json!({}));
+                    let term = p["terminal"].as_str().unwrap_or("");
+                    let state = terminals
+                        .lock()
+                        .expect("lock")
+                        .iter()
+                        .find(|t| t["address"] == term)
+                        .and_then(|t| {
+                            t["send_state"]
+                                .as_str()
+                                .or_else(|| t["status"]["state"].as_str())
+                                .or_else(|| {
+                                    t["records"].as_object()?.values().find_map(|r| {
+                                        r["state"].as_str().filter(|w| *w == "blocked")
+                                    })
+                                })
+                                .map(str::to_string)
+                        });
+                    let refusal =
+                        if state.as_deref() == Some("blocked") && p["force"] != json!(true) {
+                            Some("blocked")
+                        } else if p["if"].is_string() && p["if"].as_str() != state.as_deref() {
+                            Some("status_mismatch")
+                        } else {
+                            None
+                        };
+                    if let Some(kind) = refusal {
+                        let resp = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32000, "message": kind, "data": { "kind": kind } },
+                        });
+                        let mut line = serde_json::to_string(&resp).unwrap();
+                        line.push('\n');
+                        let _ = writer.write_all(line.as_bytes());
+                        let _ = writer.flush();
+                        continue;
+                    }
+                    json!({ "ok": true, "turn": 1, "status": state, "started": true })
+                }
+                "terminal.keys" | "terminal.read" | "terminal.wait" | "terminal.rm" => {
+                    json!({ "ok": true, "turn": 1 })
+                }
                 "terminal.label" => {
                     let term = req
                         .pointer("/params/terminal")
@@ -2348,7 +2425,9 @@ mod tests {
     fn send_and_wait_use_schema_params() {
         let fake = FakeHc::spawn(full_methods(), vec![sample_terminal()]);
         let client = Client::connect(Some(fake.socket.to_str().unwrap())).expect("connect");
-        client.terminal_send("t7", "hi", Some(2000)).expect("send");
+        client
+            .terminal_send("t7", "hi", Some(2000), None)
+            .expect("send");
         client.terminal_wait("t7", Some(3000)).expect("wait");
         client
             .terminal_wait_output("t7", "needle", Some(1500))
@@ -2366,6 +2445,65 @@ mod tests {
         assert!(waits[0].get("output").is_none());
         assert_eq!(waits[1]["output"], "needle");
         assert_eq!(waits[1]["timeout"], 1.5);
+    }
+
+    fn idle_terminal(send_state: Option<&str>) -> Value {
+        let mut t = json!({
+            "address": "t7",
+            "name": "lane",
+            "state": "live",
+            "status": { "state": "idle" },
+            "records": {},
+            "reported": true,
+        });
+        if let Some(s) = send_state {
+            t["send_state"] = json!(s);
+        }
+        t
+    }
+
+    /// A wake to an idle seat asks hc to check `idle` in the same step as the
+    /// typing, so a turn that starts after the client's read isn't typed into.
+    #[test]
+    fn a_wake_note_asks_hc_to_type_only_while_idle() {
+        let fake = FakeHc::spawn(full_methods(), vec![idle_terminal(None)]);
+        let backend = HcBackend::connect(Some(fake.socket.to_str().unwrap())).expect("backend");
+        backend.wake_prompt("hc:t7", "[wake]").expect("typed");
+        let sends = fake.requests_for("terminal.send");
+        assert_eq!(sends.len(), 1);
+        assert_eq!(sends[0]["if"], "idle");
+        assert!(sends[0].get("force").is_none());
+    }
+
+    /// The race the client can't see: the seat reads idle, then a turn starts
+    /// before the paste. hc refuses (`status_mismatch`), and that is a
+    /// deferral, not a failure. Mutation: drop `if` and this sends.
+    #[test]
+    fn a_turn_that_starts_before_the_paste_defers_the_wake() {
+        let fake = FakeHc::spawn(full_methods(), vec![idle_terminal(Some("working"))]);
+        let backend = HcBackend::connect(Some(fake.socket.to_str().unwrap())).expect("backend");
+        let err = backend.wake_prompt("hc:t7", "[wake]").expect_err("refused");
+        assert_eq!(*err.code(), BackendErrorCode::AgentNotIdle);
+        assert!(crate::backend::is_wake_deferral(&err));
+    }
+
+    /// hc's `if` takes only idle or working, so a `done` seat gets the note
+    /// without it (hc still refuses `blocked` on its own side).
+    #[test]
+    fn a_done_seat_is_woken_without_the_idle_condition() {
+        let mut t = idle_terminal(None);
+        t["status"]["state"] = json!("done");
+        let fake = FakeHc::spawn(full_methods(), vec![t]);
+        let backend = HcBackend::connect(Some(fake.socket.to_str().unwrap())).expect("backend");
+        backend.wake_prompt("hc:t7", "[wake]").expect("typed");
+        assert!(fake.requests_for("terminal.send")[0].get("if").is_none());
+    }
+
+    /// A send that doesn't wait still outlasts hc's hold for an unsent draft
+    /// (60 s by default), so the client never hangs up after the paste went in.
+    #[test]
+    fn a_plain_send_outlasts_the_draft_hold() {
+        const _: () = assert!(SEND_BUDGET_MS >= 60_000 + 3_000 + 5_000);
     }
 
     #[test]
@@ -2724,7 +2862,7 @@ mod tests {
         }
 
         let _ = client
-            .terminal_send("osc-live", "ping-from-toron-live-test", None)
+            .terminal_send("osc-live", "ping-from-toron-live-test", None, None)
             .expect("send");
         let _ = writeln!(log, "send_ok");
         let _ = client.terminal_kill("osc-live").expect("kill");

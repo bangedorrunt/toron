@@ -625,7 +625,7 @@ impl MultiplexerBackend for SuperlogicalBackend {
                 Self::block_status(&rex, &session.session_id, &block.block_id)
                     .map_err(RexFail::into_backend)
             },
-            || self.prompt_ready(&session.session_id, &block.block_id, text),
+            |_| self.prompt_ready(&session.session_id, &block.block_id, text),
         )
     }
 

@@ -124,7 +124,7 @@ hc has no workspace/tab/pane hierarchy. A terminal is the unit:
 | Primitive | Does |
 |---|---|
 | `terminal.run` | Start a program (or a shell with empty `argv`). Accepts `cwd`, `env`, `parent`, `no_parent`, `outlive_parent`, `labels`, `name`, `wait`. |
-| `terminal.send` | Paste text, then press Enter once a person has paused (~3 s). Refuses a `blocked` program unless `force`; `status_mismatch` when `if` names another status. |
+| `terminal.send` | Paste text, then press Enter once a person has sent or cleared their draft (at most `draft_wait`, 60 s by default), else after ~3 s of quiet. Refuses a `blocked` program unless `force`; with `if` (idle or working) it checks the status in the same step as the typing and refuses with `status_mismatch`. A caller that hangs up before the paste cancels it. |
 | `terminal.keys` | Named keys (`enter`, `esc`, `ctrl+c`, `up`, …). |
 | `terminal.read` | The screen plus `lines` of history as text; `ReadResult` also carries `complete` and `how` (`screen`/`history`/`stitched`). |
 | `terminal.wait` | Wait until the program is not `working`, or until post-wait output contains `output`. A timeout is a check-in (`ended: false`). |
@@ -158,6 +158,17 @@ client queues those status rows, then reports `EventsLost`. Event kinds are
 `status`, `turn`, `finished`/`lost`/`removed`, `created`/`restarted`, plus
 `labels`/`title`/`size`/`foreground`/`keep`/`doc` which do not change the
 status fold.
+
+## Wake notes on hc
+
+`wake_prompt` waits out `working` on the client, then sends with `if: idle`
+when the seat reads idle, so a turn that starts after the client's read is
+refused by hc (`status_mismatch`, a deferral) instead of typed into. hc's `if`
+has no `done`, so a `done` seat gets the note without it. A send that doesn't
+wait gets a 75 s socket budget (`SEND_BUDGET_MS`) to outlast hc's draft hold;
+a shorter one could hang up after the paste and read a typed note as
+deferred. The minimum hc is 0.1.20, the first with the draft hold and
+cancel-on-hangup; the client is checked against the 0.1.23 schema.
 
 ## 0.1.16 gotchas
 

@@ -164,7 +164,7 @@ pub trait Backend: Send + Sync {
                     .find(|a| a.pane_id == target || a.name.as_deref() == Some(target))
                     .map_or(AgentStatus::Unknown, |a| a.agent_status))
             },
-            || self.prompt(target, text, None),
+            |_| self.prompt(target, text, None),
         )
     }
     /// Coded `agent.prompt` — landing data (status XOR protocol code), so a

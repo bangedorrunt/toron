@@ -235,7 +235,7 @@ impl super::Backend for MockBackend {
             std::time::Duration::from_millis(20),
             std::time::Duration::from_millis(1),
             || Ok(state.lock().wake_status.unwrap_or(AgentStatus::Idle)),
-            || {
+            |_| {
                 self.state.lock().prompts.push((target.into(), text.into()));
                 Ok(json!({ "status": "working" }))
             },
