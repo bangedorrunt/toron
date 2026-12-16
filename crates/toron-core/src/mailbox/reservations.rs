@@ -760,6 +760,13 @@ impl Mailbox {
             }
             let d_epoch = format!("{project_slug}:{path}");
             let epoch = self.next_epoch_at(project_slug, &d_epoch).await;
+            let exclusive = reservations_core::granted_mode(
+                &model,
+                &agent_keys.public_key().to_hex(),
+                path,
+                exclusive,
+                now_us,
+            );
             let content = lease_content(exclusive, reason.unwrap_or(""), epoch);
             let event = build_event(
                 &agent_keys,
@@ -902,7 +909,28 @@ impl Mailbox {
         let mut result = IntentResult::default();
         let now_us = self.now_us();
         let created = crate::index::writer::timestamp_from_us(now_us);
+        let holder = agent_keys.public_key().to_hex();
+        let (model, _) = self.kernel_model_for(project_slug).await;
         for path in paths {
+            // One lease per holder and path: an intent over the holder's own
+            // held lease would replace it and let it lapse with the intent
+            // (M10). The held lease already says more, so it stands.
+            if let Some(held) = model.leases.values().find(|e| {
+                e.holder == holder
+                    && e.path_pattern == *path
+                    && matches!(e.state, EntryState::Held | EntryState::HeldDirty)
+                    && e.expires_us.is_none_or(|x| x > now_us)
+            }) {
+                result.declared.push(GrantedReservation {
+                    id: held.id.clone(),
+                    path_pattern: path.clone(),
+                    exclusive: held.exclusive,
+                    reason: reason.unwrap_or("").to_string(),
+                    expires_ts_us: held.expires_us,
+                    epoch: held.epoch.0,
+                });
+                continue;
+            }
             let d = format!("{project_slug}:{path}");
             let ttl = ttl_secs.unwrap_or(INTENT_TTL_SECS);
             let mut tags = with_project_scoping(

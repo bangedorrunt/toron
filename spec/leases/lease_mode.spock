@@ -1,0 +1,121 @@
+// governed-by: ADR-0035
+//
+// Lease mode safety (M10). One holder has one lease per path: the store
+// keys a lease by (holder, path), so a later reserve by the same holder
+// replaces the earlier one. Exclusive is sticky: a shared re-reserve or
+// an intent over the holder's own exclusive lease keeps the fence, and a
+// downgrade is an explicit release followed by a shared reserve.
+//
+// Twin of toron_core::mailbox::reservations_core::granted_mode and tick
+// (Acquire), and of declare_intent's held-lease guard.
+
+type Agent;
+
+type Mode =
+    | Free
+    | Shared
+    | Exclusive
+    | Intent
+
+type Bug =
+    | NoBug
+    | ReplaceMode
+    | IntentReplacesHeld
+
+const BUG: Bug;
+
+struct State {
+    lease: Map<Agent, Mode>,
+    // Agents granted exclusive that have not released since.
+    fenced: Set<Agent>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            lease: {a -> Free for a: Agent},
+            fenced: {},
+        }
+    }
+
+    fn blocked(self, a: Agent) -> Bool {
+        exists b: Agent { b != a && self.lease[b] == Exclusive }
+    }
+
+    action reserve(self, a: Agent, exclusive: Bool) -> State {
+        require !self.blocked(a);
+        let keep = BUG != ReplaceMode && self.lease[a] == Exclusive;
+        let mode = if exclusive || keep { Exclusive } else { Shared };
+        Self {
+            ..self,
+            lease: self.lease.update(a, mode),
+            fenced: if mode == Exclusive { self.fenced | {a} } else { self.fenced },
+        }
+    }
+
+    action declare_intent(self, a: Agent) -> State {
+        let held = self.lease[a] == Exclusive || self.lease[a] == Shared;
+        if held && BUG != IntentReplacesHeld {
+            self
+        } else {
+            Self { ..self, lease: self.lease.update(a, Intent) }
+        }
+    }
+
+    action release(self, a: Agent) -> State {
+        require self.lease[a] != Free;
+        Self {
+            ..self,
+            lease: self.lease.update(a, Free),
+            fenced: self.fenced - {a},
+        }
+    }
+
+    action next(self) -> State {
+        any a: Agent {
+            self.reserve(a, true),
+            self.reserve(a, false),
+            self.declare_intent(a),
+            self.release(a),
+        }
+    }
+
+    // An agent granted exclusive keeps the fence until it releases.
+    fn exclusive_until_released(self) -> Bool {
+        all a in self.fenced { self.lease[a] == Exclusive }
+    }
+
+    fn one_exclusive_holder(self) -> Bool {
+        all a: Agent {
+            self.lease[a] != Exclusive || !self.blocked(a)
+        }
+    }
+}
+
+model fixed {
+    type Agent = {A, B};
+    const BUG = NoBug;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::exclusive_until_released,
+        State::one_exclusive_holder,
+    ];
+    deadlock = false;
+}
+
+// Negative fixture: a re-reserve takes the requested mode (M10).
+model bug_replace_mode {
+    ..fixed;
+    const BUG = ReplaceMode;
+    invariants = [State::exclusive_until_released];
+    expect = invariant(State::exclusive_until_released);
+}
+
+// Negative fixture: an intent replaces the holder's held lease.
+model bug_intent_replaces_held {
+    ..fixed;
+    const BUG = IntentReplacesHeld;
+    invariants = [State::exclusive_until_released];
+    expect = invariant(State::exclusive_until_released);
+}

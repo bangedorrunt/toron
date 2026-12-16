@@ -215,6 +215,31 @@ pub fn entry_notices(entry: &LeaseEntry, requester: &str, path: &str, now_us: i6
         && overlaps(&entry.path_pattern, path)
 }
 
+/// The mode a grant to `holder` on `path` must carry (M10).
+///
+/// One holder has one lease per path: the store keys a lease by
+/// (holder, path), so a later reserve replaces the earlier one. A shared
+/// re-reserve over the holder's own live exclusive lease would therefore
+/// silently drop the fence. Exclusive is sticky: a re-reserve keeps it,
+/// asking for exclusive upgrades, and a downgrade is an explicit release
+/// followed by a shared reserve.
+pub fn granted_mode(
+    model: &KernelModel,
+    holder: &str,
+    path: &str,
+    requested_exclusive: bool,
+    now_us: i64,
+) -> bool {
+    requested_exclusive
+        || model.leases.values().any(|e| {
+            e.holder == holder
+                && e.path_pattern == path
+                && e.exclusive
+                && matches!(e.state, EntryState::Held | EntryState::HeldDirty)
+                && is_live(e, now_us)
+        })
+}
+
 /// Every lease in `model` that a reader must be told about for `path`,
 /// regardless of whether it blocks. Pure; the advisory twin of the blocking
 /// scan, and the reason `clear_paths` can be trusted to mean "nobody is here".
@@ -274,13 +299,16 @@ pub fn tick(model: &KernelModel, msg: &KernelMsg) -> (KernelModel, Vec<KernelEff
                     }],
                 );
             }
+            let exclusive = granted_mode(&next, holder, path_pattern, *exclusive, *now_us);
+            next.leases
+                .retain(|_, e| !(e.holder == *holder && e.path_pattern == *path_pattern));
             next.leases.insert(
                 id.clone(),
                 LeaseEntry {
                     id: id.clone(),
                     holder: holder.clone(),
                     path_pattern: path_pattern.clone(),
-                    exclusive: *exclusive,
+                    exclusive,
                     expires_us: *expires_us,
                     created_at_secs: *created_at_secs,
                     epoch: *epoch,
@@ -708,6 +736,49 @@ mod kernel_tests {
             }
         }
         assert_eq!(model.leases.len(), live.len());
+        let mut coords: Vec<(&str, &str)> = live
+            .iter()
+            .map(|e| (e.holder.as_str(), e.path_pattern.as_str()))
+            .collect();
+        coords.sort_unstable();
+        coords.dedup();
+        assert_eq!(coords.len(), live.len(), "one lease per holder and path");
+    }
+
+    /// M10: a shared re-reserve replaces the holder's lease on that path
+    /// but keeps its exclusive fence, so another agent is still denied.
+    #[test]
+    fn shared_reserve_over_own_exclusive_keeps_the_fence() {
+        let (m1, _) = tick(
+            &KernelModel::new(),
+            &acquire("a", "alice", "src/x.rs", true, 1_000),
+        );
+        let (m2, fx) = tick(&m1, &acquire("b", "alice", "src/x.rs", false, 2_000));
+        assert_eq!(fx, vec![KernelEffect::Granted { id: "b".into() }]);
+        assert_eq!(m2.leases.len(), 1, "the re-reserve replaces the lease");
+        assert!(m2.leases["b"].exclusive, "exclusive is sticky");
+        let (_, fx) = tick(&m2, &acquire("c", "bob", "src/x.rs", true, 3_000));
+        assert!(matches!(
+            fx[0],
+            KernelEffect::Denied {
+                reason: DenyReason::HardConflict { .. },
+                ..
+            }
+        ));
+    }
+
+    /// The explicit downgrade: release, then reserve shared.
+    #[test]
+    fn release_then_shared_reserve_downgrades() {
+        let (m1, _) = tick(
+            &KernelModel::new(),
+            &acquire("a", "alice", "src/x.rs", true, 1_000),
+        );
+        let (m2, _) = tick(&m1, &KernelMsg::Release { id: "a".into() });
+        let (m3, _) = tick(&m2, &acquire("b", "alice", "src/x.rs", false, 2_000));
+        assert!(!m3.leases["b"].exclusive);
+        let (_, fx) = tick(&m3, &acquire("c", "bob", "src/x.rs", true, 3_000));
+        assert_eq!(fx, vec![KernelEffect::Granted { id: "c".into() }]);
     }
 
     #[test]
