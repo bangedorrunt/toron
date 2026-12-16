@@ -66,13 +66,24 @@ pub fn occurrence(payload: &str, seq: u64, now_us: i64) -> Value {
             data["mailId"] = json!(v);
         }
         let pin = string(hint.get("recipient_pin")).or_else(|| string(hint.get("sender_pin")));
-        let action = match (string(hint.get("project")), pin) {
+        // ADR-0050: the toron `next` tool first; the CLI line stays as the
+        // shell fallback (and keeps `--as <pin>`, which adapters read).
+        let project = string(hint.get("project"));
+        let cli = match (&project, &pin) {
             (Some(project), Some(pin)) => format!("toron next --project {project} --as {pin}"),
             (Some(project), None) => format!("toron next --project {project}"),
             (None, Some(pin)) => format!("toron next --as {pin}"),
             (None, None) => "toron next".to_string(),
         };
-        data["action"] = json!(action);
+        let mut args = serde_json::Map::new();
+        if let Some(project) = project {
+            args.insert("project".into(), json!(project));
+        }
+        if let Some(pin) = pin {
+            args.insert("who".into(), json!(pin));
+        }
+        data["action"] = json!(format!("call the toron `next` tool; no MCP: {cli}"));
+        data["tool"] = json!({ "name": "next", "arguments": args });
     }
     json!({
         "eventId": event_id,
@@ -135,7 +146,10 @@ mod tests {
         .to_string();
         let urgent_occ = occurrence(&urgent, 1, 0);
         assert_eq!(urgent_occ["data"]["importance"], "urgent");
-        assert_eq!(urgent_occ["data"]["action"], "toron next --as BoldCliff");
+        assert_eq!(
+            urgent_occ["data"]["action"],
+            "call the toron `next` tool; no MCP: toron next --as BoldCliff"
+        );
 
         let normal = json!({
             "event_id": "evt-n", "name": "mail.addressed", "timestamp": 0,
@@ -143,7 +157,10 @@ mod tests {
         .to_string();
         assert_eq!(
             occurrence(&normal, 2, 0)["data"],
-            json!({"action": "toron next"})
+            json!({
+                "action": "call the toron `next` tool; no MCP: toron next",
+                "tool": {"name": "next", "arguments": {}},
+            })
         );
 
         let full = json!({
@@ -151,9 +168,14 @@ mod tests {
             "project": "flywheel", "recipient_pin": "VioletPike", "timestamp": 0,
         })
         .to_string();
+        let data = &occurrence(&full, 4, 0)["data"];
         assert_eq!(
-            occurrence(&full, 4, 0)["data"]["action"],
-            "toron next --project flywheel --as VioletPike"
+            data["action"],
+            "call the toron `next` tool; no MCP: toron next --project flywheel --as VioletPike"
+        );
+        assert_eq!(
+            data["tool"],
+            json!({"name": "next", "arguments": {"project": "flywheel", "who": "VioletPike"}})
         );
 
         let other = json!({

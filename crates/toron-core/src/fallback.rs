@@ -102,7 +102,9 @@ pub const NOTE_PREFIX: &str = "[wake from toron]";
 /// at any time and harmless when it arrives late or twice.
 #[must_use]
 pub fn note(count: u64) -> String {
-    format!("{NOTE_PREFIX} when you are free, run toron next ({count} new)")
+    format!(
+        "{NOTE_PREFIX} when you are free, call the toron next tool or run toron next ({count} new)"
+    )
 }
 
 #[cfg(test)]
@@ -183,7 +185,7 @@ mod tests {
     fn the_note_points_at_toron_next() {
         assert_eq!(
             note(3),
-            "[wake from toron] when you are free, run toron next (3 new)"
+            "[wake from toron] when you are free, call the toron next tool or run toron next (3 new)"
         );
     }
 }

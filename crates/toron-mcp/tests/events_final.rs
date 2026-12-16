@@ -212,7 +212,13 @@ fn fixture_webhook_header_and_occurrence_shape() {
     let occ = toron_core::events::occurrence::occurrence(&hint, 3, 0);
     assert_eq!(occ["eventId"], "evt_789");
     assert_eq!(occ["name"], "mail.addressed");
-    assert_eq!(occ["data"], json!({"action": "toron next"}));
+    assert_eq!(
+        occ["data"],
+        json!({
+            "action": "call the toron `next` tool; no MCP: toron next",
+            "tool": {"name": "next", "arguments": {}},
+        })
+    );
     let hdr = toron_core::events::webhook::Secret::from_client_whsec(
         "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
     );

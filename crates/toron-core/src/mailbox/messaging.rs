@@ -2009,7 +2009,7 @@ impl Mailbox {
                                 format!("available roles: {available}")
                             };
                             anyhow::bail!(
-                                "unknown role: {role_name} (register it with `toron role pin --project {} {role_name} <pin>`; {avail_msg})",
+                                "unknown role: {role_name} (register it with the role_pin tool or `toron role pin --project {} {role_name} <pin>`; {avail_msg})",
                                 args.project_slug
                             );
                         }

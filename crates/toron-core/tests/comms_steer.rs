@@ -294,8 +294,8 @@ fn steer_pending_verbs_are_the_two_ack_lines() {
     assert_eq!(
         steer_pending_verbs("p:0:1"),
         vec![
-            "toron ack p:0:1 accept".to_string(),
-            "toron ack p:0:1 reject --reason <why>".to_string(),
+            "ack msg=p:0:1 accept=true".to_string(),
+            "ack msg=p:0:1 accept=false reason=<why>".to_string(),
         ]
     );
 }

@@ -2343,30 +2343,33 @@ async fn write_delivery(
     Ok(())
 }
 
-/// The two ack lines a reader is limited to while a steer on this task is
+/// The two ack calls a reader is limited to while a steer on this task is
 /// still `pending`. `msg_key` is the steer message, not the task.
 pub fn steer_pending_verbs(msg_key: &str) -> Vec<String> {
+    ack_calls(msg_key)
+}
+
+/// The `ack` tool calls on one message (ADR-0050: written as tool calls; the
+/// CLI takes the same words as `toron ack <msg> accept|reject --reason`).
+fn ack_calls(msg_key: &str) -> Vec<String> {
     vec![
-        format!("toron ack {msg_key} accept"),
-        format!("toron ack {msg_key} reject --reason <why>"),
+        format!("ack msg={msg_key} accept=true"),
+        format!("ack msg={msg_key} accept=false reason=<why>"),
     ]
 }
 
-/// The verbs a reader may run on a delivery now (the projection the CLI
-/// prints as "Allowed now").
+/// The tool calls a reader may make on a delivery now (the projection the
+/// CLI prints as "Allowed now").
 pub fn allowed_now(s: &DeliveryState, msg_key: &str, env: &Envelope) -> Vec<String> {
     match (s.phase, s.class) {
         (Phase::Delivered, Class::Request | Class::Reply | Class::Task | Class::Control) => {
-            vec![
-                format!("toron ack {msg_key} accept"),
-                format!("toron ack {msg_key} reject --reason <why>"),
-            ]
+            ack_calls(msg_key)
         }
         (Phase::Acknowledged, Class::Task) => {
             let task = env.task.as_ref().map_or("<task>", |t| t.0.as_str());
-            vec![format!("toron done {task} --evidence <ref>")]
+            vec![format!("done task={task} evidence=<ref>")]
         }
-        (Phase::Sent, _) => vec![format!("toron next   (marks {msg_key} delivered)")],
+        (Phase::Sent, _) => vec![format!("next (marks {msg_key} delivered)")],
         _ => Vec::new(),
     }
 }

@@ -143,7 +143,7 @@ async fn a_seat_without_an_adapter_gets_one_note_after_the_grace_window() {
     assert_eq!(order.count, 1);
     assert_eq!(
         order.note,
-        "[wake from toron] when you are free, run toron next (1 new)"
+        "[wake from toron] when you are free, call the toron next tool or run toron next (1 new)"
     );
     assert!(wake.check(order.id).await.is_some(), "still stands");
 
