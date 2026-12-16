@@ -60,6 +60,17 @@ async fn post_stream_until(
     token: Option<&str>,
     until: Option<&str>,
 ) -> String {
+    post_stream_until_n(app, body, token, until, 1).await
+}
+
+/// As `post_stream_until`, but keep reading until `until` shows `times` times.
+async fn post_stream_until_n(
+    app: axum::Router,
+    body: &Value,
+    token: Option<&str>,
+    until: Option<&str>,
+    times: usize,
+) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -84,7 +95,7 @@ async fn post_stream_until(
     };
     let _ = tokio::time::timeout(total, async {
         loop {
-            if until.is_some_and(|needle| out.contains(needle)) {
+            if until.is_some_and(|needle| out.matches(needle).count() >= times) {
                 break;
             }
             match tokio::time::timeout(idle, reader.read(&mut buf)).await {
@@ -128,9 +139,18 @@ async fn a_reconnect_without_a_cursor_does_not_replay_delivered_events() {
         .unwrap();
     let body = json!({
         "jsonrpc": "2.0", "id": 7, "method": "events/stream",
-        "params": {"subscriptionId": id}
+        "params": {"subscriptionId": id, "heartbeatMs": 1000}
     });
-    let first = post_stream_until(app.clone(), &body, Some(&token), Some("bus-old")).await;
+    // The stream records its cursor only once it has outlived two flushes
+    // after the event, so stay connected for a few heartbeats.
+    let first = post_stream_until_n(
+        app.clone(),
+        &body,
+        Some(&token),
+        Some("events/heartbeat"),
+        4,
+    )
+    .await;
     assert!(
         first.contains("bus-old"),
         "first open delivers the pending event: {first}"
@@ -152,6 +172,45 @@ async fn a_reconnect_without_a_cursor_does_not_replay_delivered_events() {
     assert!(
         !again.contains("bus-old"),
         "the reconnect does not replay: {again}"
+    );
+}
+
+/// A client that hung up must not have its events recorded as delivered by
+/// a stream still running on the server: the next open without a cursor
+/// gets them.
+#[tokio::test]
+async fn events_pushed_after_the_client_left_are_not_lost() {
+    let (app, token, store) = setup("orphan").await;
+    let id = subscribe(&store, "flywheel").await;
+    store
+        .append(
+            &id,
+            &json!({"event_id": "bus-old", "name": "mail.addressed"}),
+            1001,
+        )
+        .await
+        .unwrap();
+    let body = json!({
+        "jsonrpc": "2.0", "id": 7, "method": "events/stream",
+        "params": {"subscriptionId": id, "heartbeatMs": 1000}
+    });
+    let first = post_stream_until(app.clone(), &body, Some(&token), Some("bus-old")).await;
+    assert!(first.contains("bus-old"), "{first}");
+
+    store
+        .append(
+            &id,
+            &json!({"event_id": "bus-new", "name": "mail.addressed"}),
+            1002,
+        )
+        .await
+        .unwrap();
+    // Give the orphaned stream time to push bus-new into the dead socket.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let again = post_stream_until(app, &body, Some(&token), Some("bus-new")).await;
+    assert!(
+        again.contains("bus-new"),
+        "the event pushed to the dead client is still delivered: {again}"
     );
 }
 

@@ -102,6 +102,16 @@ struct StreamHost {
     appended: tokio::sync::watch::Receiver<u64>,
     /// The seat's presence, held while this stream is open.
     _seat: Option<crate::wake::SeatGuard>,
+    /// Cursors queued for the client, each with the flush count when queued.
+    unacked: VecDeque<(u64, u64)>,
+    /// Flushes this stream outlived: hyper flushes what it took while the
+    /// stream waits, and drops the stream when a write fails.
+    flushes: u64,
+    /// Something was handed to hyper since the last wait.
+    yielded: bool,
+    /// When the last counted flush happened. Flushes count at most once a
+    /// second, so a peer's reset (one round trip) lands between two of them.
+    flushed_ms: u64,
 }
 
 impl StreamHost {
@@ -228,12 +238,33 @@ impl StreamHost {
                         .push_back(self.notification("notifications/events/active", params));
                     self.cursor = page.cursor;
                 }
-                if self.cursor > from
-                    && let Err(e) = self.store.mark_delivered(&self.id, self.cursor).await
-                {
-                    tracing::warn!("events stream could not record its cursor: {e}");
+                if self.cursor > from {
+                    self.unacked.push_back((self.cursor, self.flushes));
                 }
             }
+        }
+    }
+
+    /// Record how far the client got, for a reconnect that carries no
+    /// cursor. A write to a peer that already hung up still lands in the
+    /// kernel; only the write after it fails. So a cursor counts as delivered
+    /// once the stream has outlived two counted flushes after its events, a
+    /// second or more apart: the first carried them, the second proves the
+    /// peer was still there. Anything
+    /// later comes again on reconnect, and the adapter drops what it has seen.
+    async fn commit(&mut self) {
+        let mut upto = None;
+        while let Some(&(cursor, at)) = self.unacked.front() {
+            if self.flushes < at + 2 {
+                break;
+            }
+            upto = Some(cursor);
+            self.unacked.pop_front();
+        }
+        if let Some(cursor) = upto
+            && let Err(e) = self.store.mark_delivered(&self.id, cursor).await
+        {
+            tracing::warn!("events stream could not record its cursor: {e}");
         }
     }
 
@@ -521,10 +552,15 @@ fn stream_sse_with_correlation(
         heartbeat_ms,
         appended,
         _seat: seat,
+        unacked: VecDeque::new(),
+        flushes: 0,
+        yielded: false,
+        flushed_ms: 0,
     };
     let stream = futures_util::stream::unfold(host, |mut host| async move {
         loop {
             if let Some(event) = host.pending.pop_front() {
+                host.yielded = true;
                 return Some((Ok(event), host));
             }
             if host.done {
@@ -545,7 +581,14 @@ fn stream_sse_with_correlation(
             let due = (host.last_heartbeat_ms + host.heartbeat_ms)
                 .saturating_sub(StreamHost::now_ms())
                 .max(1);
+            let flushing = std::mem::take(&mut host.yielded);
             let _ = tokio::time::timeout(Duration::from_millis(due), host.appended.changed()).await;
+            let now_ms = StreamHost::now_ms();
+            if flushing && now_ms >= host.flushed_ms + 1000 {
+                host.flushes += 1;
+                host.flushed_ms = now_ms;
+                host.commit().await;
+            }
             host.step().await;
         }
     });
