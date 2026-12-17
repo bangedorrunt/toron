@@ -1288,18 +1288,11 @@ mod tests {
         })
     }
 
-    /// The wait rides the doorbell kinds, and never asks for a kind the wake
-    /// sidecar does not emit (it would park until its timeout).
+    /// The wait re-checks the store on every mail, receipt and lease kind.
     #[test]
-    fn wait_wake_kinds_cover_the_doorbell() {
+    fn wait_wake_kinds_cover_mail_and_receipts() {
         for kind in [9u16, 14, 20001, 30013, 43001, 30031, 39002] {
-            assert!(WAIT_WAKE_KINDS.contains(&kind), "doorbell kind {kind}");
-        }
-        for kind in WAIT_WAKE_KINDS {
-            assert!(
-                toron_core::bus::wake::WAKE_KINDS.contains(kind),
-                "the wake sidecar never emits kind {kind}"
-            );
+            assert!(WAIT_WAKE_KINDS.contains(&kind), "kind {kind}");
         }
     }
 

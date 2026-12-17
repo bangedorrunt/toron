@@ -309,22 +309,9 @@ impl LiveHost {
             } else {
                 (!self.settings.source.daemon_loopback, None)
             };
-        let (wake_liveness_ok, wake_never_stamped) =
-            if self.settings.source.daemon_loopback && !skip_http {
-                let root = std::path::Path::new(&self.settings.source.data_dir);
-                let wake_sock_exists = toron_core::bus::wake::wake_sock_path(root).exists();
-                (
-                    daemon_reachable && wake_sock_exists,
-                    daemon_reachable && !wake_sock_exists,
-                )
-            } else {
-                (true, false)
-            };
         ToronHealthSignals {
             daemon_reachable,
             daemon_latency_ms,
-            wake_liveness_ok,
-            wake_never_stamped,
             wake_publish_failures,
             stuck_queued_sends,
         }

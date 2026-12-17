@@ -340,6 +340,12 @@ impl Mailbox {
 
     /// Override the pane-plane port (tests, embedders holding their own
     /// plane). Builders that need live pane facts inject the plane here.
+    /// The pane plane, when the embedder injected one.
+    #[must_use]
+    pub fn plane(&self) -> Option<&std::sync::Arc<dyn crate::plane_port::PanePlane>> {
+        self.plane.as_ref()
+    }
+
     pub fn with_plane(mut self, plane: std::sync::Arc<dyn crate::plane_port::PanePlane>) -> Self {
         self.plane = Some(plane);
         self

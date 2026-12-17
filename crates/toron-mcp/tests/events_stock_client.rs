@@ -129,7 +129,6 @@ async fn real_stock_client_lib_works_against_real_serve_http() {
 
     let port = free_port();
     let bind_addr = format!("127.0.0.1:{port}");
-    let wake_sock = root.join("wake.sock");
     let base_path = std::env::var("PATH").unwrap_or_default();
     let sandbox_path = format!("{}:{base_path}", bin_dir.display());
 
@@ -142,7 +141,6 @@ async fn real_stock_client_lib_works_against_real_serve_http() {
         .env("XDG_CONFIG_HOME", &xdg_cfg)
         .env("XDG_STATE_HOME", &xdg_state)
         .env("TORON_DATA_DIR", &data_dir)
-        .env("TORON_WAKE_SOCK", &wake_sock)
         .env("TORON_OPERATOR_KEY", &op_key_path)
         .env("TORON_KEY_PASSPHRASE", "test-pass")
         .env("PATH", &sandbox_path)

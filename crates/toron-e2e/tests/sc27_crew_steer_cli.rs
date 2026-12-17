@@ -62,14 +62,11 @@ fn toron_bin() -> PathBuf {
 /// program name so the "no flywheel binary invoked" assert is exact.
 fn run(data_dir: &Path, args: &[&str]) -> Output {
     SPAWNED.lock().unwrap().push("toron".to_string());
-    let absent = std::env::temp_dir().join(format!("toron-e2e-absent-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&absent);
     toron_core::testkit::toron_command(toron_bin())
         .args(args)
         .arg("--json")
         .env("TORON_MCP_DATA_DIR", data_dir)
         .env_remove("TORON_MCP_URL")
-        .env("TORON_WAKE_SOCK", &absent)
         .output()
         .expect("spawn toron")
 }

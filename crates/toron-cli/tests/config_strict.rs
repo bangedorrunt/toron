@@ -112,18 +112,6 @@ fn startup_knobs_refuse_garbage_and_accept_valid_values() {
             "60",
         ),
         (
-            "TORON_WAKE_SOCK_HANDSHAKE_MS",
-            "firm",
-            "a non-negative integer",
-            "5000",
-        ),
-        (
-            "TORON_WAKE_SOCK_IDLE_MS",
-            "lazy",
-            "a non-negative integer",
-            "60000",
-        ),
-        (
             "TORON_MCP_URL",
             "not-a-url",
             "an http:// or https:// URL",

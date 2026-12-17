@@ -23,7 +23,6 @@ pub mod scoping;
 pub mod subscription;
 pub mod ttl;
 pub mod verify_tripwire;
-pub mod wake;
 
 pub use addressable::{
     AddressableKey, KeyPriority, is_addressable, is_revocation, nip01_replaceable_cmp,

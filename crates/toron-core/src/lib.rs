@@ -33,6 +33,7 @@ pub mod proc;
 pub mod queued_send;
 pub mod serve_build;
 pub mod store_id;
+pub mod supervise;
 pub mod testkit;
 pub mod time_spec;
 pub mod topology;

@@ -260,8 +260,6 @@ pub fn validate_startup_env() -> Result<(), toron_core::config::ConfigError> {
         "TORON_TOOL_TIMEOUT_MS",
         "TORON_TUI_TIMEOUT_MS",
         "TORON_PRESENCE_TTL_SECS",
-        "TORON_WAKE_SOCK_HANDSHAKE_MS",
-        "TORON_WAKE_SOCK_IDLE_MS",
     ] {
         parse_env_u64(knob)?;
     }

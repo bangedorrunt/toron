@@ -72,22 +72,12 @@ fn render_header(f: &mut Frame, area: Rect, model: &Model, compact: bool) {
     ];
 
     if !compact {
-        let toron_ok =
-            model.toron_health.wake_liveness_ok && !model.toron_health.wake_never_stamped;
         let toron_warn = model.toron_health.wake_publish_failures > 0
             || model.toron_health.stuck_queued_sends > 0;
-        spans.push(widgets::health_pill("toron", toron_ok, toron_warn));
-        spans.push(Span::raw(" "));
-        let wake_lbl =
-            if model.toron_health.wake_liveness_ok && !model.toron_health.wake_never_stamped {
-                "wake Live"
-            } else {
-                "wake Deaf"
-            };
         spans.push(widgets::health_pill(
-            wake_lbl,
-            model.toron_health.wake_liveness_ok && !model.toron_health.wake_never_stamped,
-            false,
+            "toron",
+            model.toron_health.daemon_reachable,
+            toron_warn,
         ));
         if let Some(fw) = &model.flywheel {
             spans.push(Span::raw(" "));

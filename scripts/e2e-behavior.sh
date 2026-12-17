@@ -70,7 +70,6 @@ fi
 mkdir -p "$DATA"
 export TORON_MCP_DATA_DIR="$DATA"
 export TORON_DATA_DIR="$DATA"
-export TORON_WAKE_SOCK="$ROOT/no-wake.sock"
 unset TORON_MCP_URL
 
 run() {

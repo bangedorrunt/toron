@@ -121,51 +121,17 @@ fn default_source() -> String {
 }
 
 /// Signals probed for `toron` health.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToronHealthSignals {
     pub daemon_reachable: bool,
     pub daemon_latency_ms: Option<u64>,
-    pub wake_liveness_ok: bool,
-    pub wake_never_stamped: bool,
     pub wake_publish_failures: u64,
     pub stuck_queued_sends: usize,
-}
-
-impl Default for ToronHealthSignals {
-    fn default() -> Self {
-        Self {
-            daemon_reachable: false,
-            daemon_latency_ms: None,
-            wake_liveness_ok: true,
-            wake_never_stamped: false,
-            wake_publish_failures: 0,
-            stuck_queued_sends: 0,
-        }
-    }
 }
 
 /// Pure `toron` v1 diagnostic rules over [`ToronHealthSignals`].
 pub fn diagnose_toron(signals: &ToronHealthSignals) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    if signals.wake_never_stamped {
-        out.push(Diagnostic {
-            id: "WAKE_NEVER_STAMPED".to_string(),
-            severity: DiagnosticSeverity::P1,
-            source: "toron".to_string(),
-            summary: "Wake liveness has never been stamped".to_string(),
-            evidence: "wake_never_stamped=true".to_string(),
-            remedy_cmd: "toron daemon status --json".to_string(),
-        });
-    } else if !signals.wake_liveness_ok {
-        out.push(Diagnostic {
-            id: "WAKE_DEAF".to_string(),
-            severity: DiagnosticSeverity::P0,
-            source: "toron".to_string(),
-            summary: "Wake listener is deaf or expired".to_string(),
-            evidence: "wake_liveness_ok=false".to_string(),
-            remedy_cmd: "toron daemon status --json".to_string(),
-        });
-    }
     if signals.wake_publish_failures > 0 {
         out.push(Diagnostic {
             id: "WAKE_PUBLISH_FAILURES".to_string(),

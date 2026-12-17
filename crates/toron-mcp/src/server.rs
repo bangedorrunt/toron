@@ -516,17 +516,6 @@ pub async fn demo_mailbox_with_trigger()
     Ok((mailbox, rx))
 }
 
-/// ADR-0036 Spec 2 (bd-ewsi): the serving process IS the wake sidecar —
-/// one held `subscribe_trusted` fans bus events over `wake.sock` at the
-/// path [`toron_core::config::state_dir`] derives for EVERYONE (toron-cli
-/// slice B, doorbell `discover_from`), so producer and consumers agree by
-/// construction instead of by review.
-///
-/// Best-effort per Spec 2.5: a live peer on the socket (exotic layout —
-/// two serves sharing one state dir) or a bind failure degrades LOUD
-/// (`tracing::warn`) and serve continues; consumers already degrade loud
-/// on an absent socket. The returned handle must be HELD for the serve's
-/// lifetime — dropping it removes the socket file (RAII).
 /// U3 producer: one trusted bus subscription for every event subscription,
 /// plus the 60s expiry sweep. The returned handle must be held for the serve's
 /// lifetime; dropping it aborts the dispatcher task.
@@ -754,43 +743,6 @@ where
     Some(handle)
 }
 
-async fn start_wake_sidecar(mailbox: &Mailbox) -> Option<toron_core::bus::wake::WakeHandle> {
-    use toron_core::bus::wake::{SystemClock, WakeConfig, WakeServer};
-    let sock = match std::env::var("TORON_WAKE_SOCK") {
-        Ok(p) if !p.is_empty() => std::path::PathBuf::from(p),
-        _ => toron_core::config::state_dir().join("wake.sock"),
-    };
-    let server = WakeServer::new(
-        {
-            let mut config = WakeConfig::new(&sock);
-            if let Some(cap) = std::env::var("TORON_WAKE_MAX_SUBSCRIBERS")
-                .ok()
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                && cap > 0
-            {
-                config.max_subscribers = cap;
-            }
-            config
-        },
-        mailbox.bus().clone(),
-        Arc::new(SystemClock),
-    );
-    match server.start().await {
-        Ok(handle) => {
-            tracing::info!(sock = %sock.display(), "wake sidecar listening");
-            Some(handle)
-        }
-        Err(e) => {
-            tracing::warn!(
-                sock = %sock.display(),
-                error = %e,
-                "wake sidecar not serving — consumers degrade loud (ADR-0036 Spec 2.5)"
-            );
-            None
-        }
-    }
-}
-
 /// bd-6wfv: build the mailbox from EXPLICIT paths instead of process-global
 /// env vars. The e2e parity suite boots one daemon per cluster test in
 /// PARALLEL threads — each `LiveDaemon::boot` used to set
@@ -979,7 +931,6 @@ pub async fn serve_stdio() -> anyhow::Result<()> {
     let (mailbox, trigger_rx) = demo_mailbox_with_trigger().await?;
     let checkpoint_pool = mailbox.index_pool().cloned();
     let _lock = crate::serve_lock::acquire(&toron_core::config::mailbox_root(mailbox.data_dir()))?;
-    let _wake = start_wake_sidecar(&mailbox).await;
     let _events = start_events_dispatcher(&mailbox).await;
     // bd-uak1x: the webhook delivery half runs on the production path.
     let webhook_policy = toron_core::bus::egress::EgressPolicy::default();
@@ -1117,6 +1068,9 @@ async fn router_with_mailbox(
     // ADR-0049: the one wake decider, and the orders flywheel carries out.
     let wake = crate::wake::Wake::new(mailbox.clone());
     wake.spawn_ticks();
+    // Step 4b: crew supervision (blocked seats, lease conflicts, release
+    // ladder, forks) is a serve pass too.
+    crate::supervise::Supervise::new(mailbox.clone()).spawn_ticks();
     let wake_router = axum::Router::new()
         .route(
             "/v1/wake",
@@ -1264,7 +1218,6 @@ pub async fn serve_http(bind_addr: &str, extra_hosts: &[String]) -> anyhow::Resu
         Err(e) => return Err(e.into()),
     };
     tracing::info!(%bind_addr, "toron MCP Streamable HTTP listening at /mcp");
-    let _wake = start_wake_sidecar(&mailbox).await;
     let _events = start_events_dispatcher(&mailbox).await;
     // bd-uak1x: the webhook delivery half runs on the production path.
     let webhook_policy = toron_core::bus::egress::EgressPolicy::default();

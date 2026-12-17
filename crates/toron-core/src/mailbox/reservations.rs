@@ -976,7 +976,7 @@ impl Mailbox {
 
     /// bd-lease-lifecycle-hxv4m: the pin holding the project's `captain` alias
     /// at call time (the same alias flywheel loads).
-    async fn captain_pin(&self, project_slug: &str) -> Option<String> {
+    pub async fn captain_pin(&self, project_slug: &str) -> Option<String> {
         let pool = self.index_pool()?;
         sqlx::query_scalar(
             "SELECT canonical FROM agent_name_aliases WHERE project_slug = ?1 AND alias = 'captain'",

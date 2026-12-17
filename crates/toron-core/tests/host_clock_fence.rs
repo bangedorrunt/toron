@@ -33,12 +33,6 @@ const ALLOW: &[(&str, &str, usize, &str)] = &[
         "SystemClock impl",
     ),
     (
-        "crates/toron-core/src/bus/wake.rs",
-        "SystemTime::now",
-        1,
-        "SystemClock impl",
-    ),
-    (
         "crates/toron-workflow/src/engine/park.rs",
         "SystemTime::now",
         1,

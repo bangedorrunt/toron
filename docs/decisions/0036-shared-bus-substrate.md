@@ -1,6 +1,6 @@
 <!-- governed-by: ADR-0003, ADR-0014, ADR-0019, ADR-0027, ADR-0032, ADR-0035 -->
 ---
-status: proposed
+status: superseded by ADR-0049
 date: 2026-09-22
 decision-makers: bangedorrunt
 consulted: bd-un5s no-go record (RoseCitadel, sqlite-replay load-bearing proof); wake-transport map + substrate survey 2026-09-22 (bd-42tn); effect-oriented skill (rust.md, patterns.md)
@@ -8,6 +8,8 @@ informed: flywheel x toron x beads maintainers
 ---
 
 # ADR-0036: Daemon Push Sidecar (Wake Bus) for Cross-Process Observation
+
+**Superseded 2026-12-17 by ADR-0049.** toron serve decides every wake itself and the flywheel doorbell is gone, so `wake.sock` had no consumer; the sidecar (`bus::wake`, `WakeServer`) was removed.
 
 **Status:** Accepted — operator word 2026-09-23; serve wiring landed (bd-ewsi), see status log. Design bead bd-42tn and transports bead bd-un5s closed with the wake-unity waves.
 

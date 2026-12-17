@@ -21,6 +21,7 @@ pub mod responses;
 pub mod seat_gate;
 pub mod serve_lock;
 pub mod server;
+pub mod supervise;
 pub mod tools;
 pub mod v1;
 pub mod wake;

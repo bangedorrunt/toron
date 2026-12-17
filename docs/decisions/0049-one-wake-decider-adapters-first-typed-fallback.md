@@ -31,12 +31,23 @@
    never repeats work.
 6. **Push, not poll.** A stored delivery wakes the open event streams at
    once (`events::store::appended`); the 200 ms poll is gone.
+7. **The serve supervises its crews** (`toron_mcp::supervise`, rules in
+   `toron_core::supervise`). Every 30 s it posts operator mail, once per
+   episode: to the captain for a seat blocked 10 minutes or more, a
+   `[request-release]` unanswered past the 15-minute tier window, and a
+   `[fork] <bead>: <question>` mail; to both holders for overlapping
+   exclusive leases. A send with `audience=human`, a `corr` and no verdict
+   is copied to the captain as `[human] question <corr>`. Notes drawn from
+   mail are also checked against the store, so a restart does not post them
+   twice (`spec/wake/supervise_episode.spock`). Seat respawn and bead reclaim
+   stay in flywheel's swarm loop, which spawns the seats.
 
 ## Consequences
 
 - The doorbell, its owner host, the `InboxHost` arbiter, the mail wake, the
   daemon events pump and the cron wake healing in flywheel are deleted, with
   `should_ring`, `InboxProgram` and their models.
+- `wake.sock` and its sidecar (ADR-0036) are deleted: nothing consumes them.
 - `/v1/wake` is operator-only (the flywheel daemon); seats cannot see or
   answer orders.
 - A seat with no adapter gets its first note within about 25 s of new mail

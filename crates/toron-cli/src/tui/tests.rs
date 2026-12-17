@@ -163,28 +163,10 @@ fn diagnose_toron_rules_cover_wake_and_queued_sends() {
     let healthy = ToronHealthSignals {
         daemon_reachable: true,
         daemon_latency_ms: Some(12),
-        wake_liveness_ok: true,
-        wake_never_stamped: false,
         wake_publish_failures: 0,
         stuck_queued_sends: 0,
     };
     assert!(diagnose_toron(&healthy).is_empty());
-
-    let deaf = ToronHealthSignals {
-        wake_liveness_ok: false,
-        ..healthy.clone()
-    };
-    let deaf_diags = diagnose_toron(&deaf);
-    assert_eq!(deaf_diags.len(), 1);
-    assert_eq!(deaf_diags[0].id, "WAKE_DEAF");
-    assert_eq!(deaf_diags[0].severity, DiagnosticSeverity::P0);
-
-    let never_stamped = ToronHealthSignals {
-        wake_never_stamped: true,
-        wake_liveness_ok: false,
-        ..healthy.clone()
-    };
-    assert_eq!(diagnose_toron(&never_stamped)[0].id, "WAKE_NEVER_STAMPED");
 
     let pub_fail = ToronHealthSignals {
         wake_publish_failures: 2,

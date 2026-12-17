@@ -428,6 +428,37 @@ impl Mailbox {
     /// first and publishes nothing when the claim cannot be taken. A mailbox
     /// with no index pool has no duplicate check (`ClaimStore::NotConfigured`)
     /// and sends on every call.
+    /// A question for the human (`audience=human`, with a `corr` and no
+    /// verdict) reaches the captain too, who carries it to the human
+    /// (architecture proposal step 4b: this was the doorbell's relay). Best
+    /// effort: a missing captain or operator key never fails the send.
+    async fn relay_human_question(&self, args: &SendMessage, corr: &str) {
+        if args.body_md.trim().is_empty() {
+            return;
+        }
+        let Some(captain) = self.captain_pin(&args.project_slug).await else {
+            return;
+        };
+        if captain == args.sender_name || args.to.iter().chain(&args.cc).any(|t| *t == captain) {
+            return;
+        }
+        let relay = SendMessage {
+            project_slug: args.project_slug.clone(),
+            to: vec![captain],
+            subject: format!("[human] question {corr}"),
+            body_md: format!(
+                "{} asks the human: {}",
+                args.sender_name,
+                args.body_md.trim()
+            ),
+            overseer: true,
+            ..Default::default()
+        };
+        if let Err(e) = Box::pin(self.send_message(&relay)).await {
+            tracing::warn!("human question {corr} not relayed to the captain: {e:#}");
+        }
+    }
+
     pub async fn send_message(&self, args: &SendMessage) -> anyhow::Result<SendResult> {
         let parsed_tags = crate::mailbox::send_tags::SendTags::parse(&args.extra_tags)
             .map_err(|e| anyhow::anyhow!(e.message))?;
@@ -843,6 +874,12 @@ impl Mailbox {
 
         self.record_inbox_poll(&args.project_slug, &args.sender_name, now_us)
             .await;
+        if parsed_tags.audience == Some(crate::mailbox::send_tags::Audience::Human)
+            && parsed_tags.verdict.is_none()
+            && let Some(corr) = &parsed_tags.corr
+        {
+            self.relay_human_question(&args, corr.as_str()).await;
+        }
 
         Ok(SendResult {
             count: deliveries.len(),
