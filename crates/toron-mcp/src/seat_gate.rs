@@ -88,6 +88,8 @@ fn rule(op: &str, args: &Value) -> Rule {
         "v1/task/send" => Rule::Actor(&["from"], true),
         "v1/board/post" => Rule::Actor(&["author"], true),
         "v1/board/read" => Rule::Open,
+        // Watching kind 1059 names the watcher, whose inbox it reads.
+        "v1/watch" => Rule::Actor(&["as"], false),
         "v1/board/wait" => Rule::Actor(&["recipient"], false),
         "v1/comms" => match args.get("verb").and_then(Value::as_str) {
             Some("ack" | "done" | "send" | "task" | "msg" | "cursor") => {
@@ -105,9 +107,11 @@ fn rule(op: &str, args: &Value) -> Rule {
             Some("presence_publish") => Rule::Actor(&["pin"], true),
             Some("release_by_holder") => Rule::Actor(&["requestor"], true),
             Some("captain_alias") if !present(args, "pin") && !flag(args, "clear") => Rule::Open,
-            Some("presence_list" | "open_jobs" | "receipt" | "receipts" | "role_list") => {
-                Rule::Open
-            }
+            Some(
+                "presence_list" | "open_jobs" | "receipt" | "receipts" | "role_list" | "agents"
+                | "leases" | "counters",
+            ) => Rule::Open,
+            Some("inbox_counts") => Rule::Actor(&["agent"], true),
             Some("bind_agents" | "role_pin" | "role_unpin") => Rule::Captain,
             _ => Rule::Operator,
         },

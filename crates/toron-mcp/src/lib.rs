@@ -24,6 +24,7 @@ pub mod server;
 pub mod tools;
 pub mod v1;
 pub mod wake;
+pub mod watch;
 pub mod workflow_host;
 
 pub use resources::RESOURCES;

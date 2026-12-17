@@ -18,7 +18,6 @@ mod stack_cmd;
 mod theme;
 mod tracker;
 mod tui;
-mod wake_sock;
 mod with_lease;
 mod workflow;
 
@@ -236,14 +235,14 @@ async fn run_bench(args: &cli::BenchArgs, format: OutputFormat) -> anyhow::Resul
     let mb = if args.case == cli::BenchCaseArg::Startup {
         None
     } else {
-        Some(toron_mcp::demo_mailbox().await?)
+        Some(toron_mcp::command_mailbox().await?)
     };
 
     for _ in 0..ITERATIONS {
         let start = std::time::Instant::now();
         let _ = match args.case {
             cli::BenchCaseArg::Startup => {
-                let _mb = toron_mcp::demo_mailbox().await;
+                let _mb = toron_mcp::command_mailbox().await;
                 Ok(())
             }
             _ => {
@@ -507,13 +506,17 @@ fn status_health() -> serde_json::Value {
         Err(e) => return serde_json::json!({"error": format!("{e:#}")}),
     };
     rt.block_on(async {
-        match toron_mcp::demo_mailbox().await {
-            Ok(mb) => match serde_json::to_value(mb.health_check().await) {
-                Ok(v) => v,
-                Err(e) => serde_json::json!({"error": format!("{e:#}")}),
-            },
-            Err(e) => serde_json::json!({"error": format!("{e:#}")}),
-        }
+        use toron_core::json::ToJson as _;
+        let health = match crate::mailbox_source::MailboxSource::resolve().await {
+            Ok(crate::mailbox_source::MailboxSource::Daemon(dc)) => {
+                dc.call_tool("health_check", serde_json::json!({})).await
+            }
+            Ok(crate::mailbox_source::MailboxSource::Embedded(mb)) => {
+                Ok(mb.health_check().await.to_json())
+            }
+            Err(e) => Err(e),
+        };
+        health.unwrap_or_else(|e| serde_json::json!({"error": format!("{e:#}")}))
     })
 }
 
@@ -619,7 +622,7 @@ fn run_run_state(
     };
 
     let value = rt.block_on(async {
-        let pool = toron_core::index::schema::connect(db_path.to_str().unwrap()).await?;
+        let pool = toron_core::index::schema::connect_read_only(db_path.to_str().unwrap()).await?;
         let store = RunStateStore::new(pool);
         let boundary = store.replay(&thread, seq).await?;
         let value = match cmd {

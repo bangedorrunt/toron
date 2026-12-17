@@ -2446,16 +2446,8 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
                 }))?;
                 return Ok(());
             }
-            let db_path = toron_core::config::ToronPaths::resolve().index_path();
-            let db_path_s = db_path.display().to_string();
-            let mode = toron_core::mailbox::identity::project_identity_mode_in_db(
-                &db_path_s,
-                &args.project,
-            )
-            .await?;
             match &args.pin {
                 Some(pin) => {
-                    captain_write_gate(&mode, args.force, &args.project)?;
                     let out = dc
                         .call_tool(
                             "whois",
@@ -2472,16 +2464,18 @@ pub async fn run_contact_daemon(dc: &DaemonClient, cmd: &ContactCommand) -> anyh
                             )
                         })?
                         .to_string();
-                    crate::comms::admin(
+                    let set = crate::comms::admin(
                         None,
                         json!({"verb": "captain_alias", "project": args.project, "pin": canonical}),
                     )
                     .await?;
+                    if args.force && set["identity_mode"] == "open" {
+                        captain_open_mode_audit(&args.project);
+                    }
                     print_json(&json!({
                         "project": args.project,
                         "captain": canonical,
                         "resolved_via": "captain",
-                        "store": db_path.display().to_string(),
                     }))
                 }
                 None => {
@@ -3350,85 +3344,17 @@ fn fold_from_daemon_leases(res: &serde_json::Value, agents: &serde_json::Value) 
     fold
 }
 
-/// bd-ow6c: the captain fold routes in BOTH identity modes.
-///
-/// The old gate refused an open-mode write with "where the fold can never
-/// route" — FALSE. The alias table is authoritative in Open mode too
-/// (ADR-0018 D1a: ONE resolver), the read path applied no such gate, and
-/// `toron mail whois flywheel captain` resolved in the open-mode flywheel
-/// project while this gate refused to let that fold be written. The pin is
-/// validated against the daemon's whois tool on the write path, so the fold
-/// routes.
-///
-/// What the gate still does: an open-mode write is AUDITED (the `--force`
-/// flag asks for the record), because a captain fold is an operational
-/// pointer an operator should be able to see was set.
-pub(crate) fn captain_write_gate(
-    mode: &toron_core::mailbox::naming::IdentityMode,
-    force: bool,
-    project: &str,
-) -> anyhow::Result<()> {
-    if matches!(mode, toron_core::mailbox::naming::IdentityMode::Open) && force {
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "audit": "captain fold written in open identity mode",
-                "project": project,
-                "routes": true,
-            })
-        );
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod captain_open_mode_tests {
-    use super::*;
-
-    /// bd-ow6c: the captain fold routes in BOTH identity modes, so an
-    /// open-mode write is NOT refused. The old matrix pinned the opposite
-    /// ("open refuses: swarm-only"), which was false: the alias table is
-    /// authoritative in Open mode, the read path applied no such gate, and
-    /// `toron mail whois flywheel captain` resolved in the open-mode flywheel
-    /// project while this gate refused to let that fold be written.
-    #[test]
-    fn captain_write_gate_does_not_refuse_a_fold_that_routes() {
-        captain_write_gate(
-            &toron_core::mailbox::naming::IdentityMode::Open,
-            false,
-            "flywheel",
-        )
-        .expect("an open-mode captain fold routes; it is not refused");
-        captain_write_gate(
-            &toron_core::mailbox::naming::IdentityMode::Open,
-            true,
-            "flywheel",
-        )
-        .expect("force only asks for the audit");
-        captain_write_gate(
-            &toron_core::mailbox::naming::IdentityMode::Swarm,
-            false,
-            "toron",
-        )
-        .expect("swarm mode routes without force");
-    }
-
-    /// The reader defaults a fresh (migrated) index DB to Open — the mode a
-    /// captain fold is written in by default.
-    #[tokio::test]
-    async fn captain_open_mode_reader_defaults_open() {
-        let dir = std::env::temp_dir().join(format!("bd-lsgm-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        let db = dir.join("index.sqlite").display().to_string();
-        let mode = toron_core::mailbox::identity::project_identity_mode_in_db(&db, "flywheel")
-            .await
-            .expect("read mode");
-        assert!(matches!(
-            mode,
-            toron_core::mailbox::naming::IdentityMode::Open
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+/// bd-ow6c: a captain fold routes in both identity modes, so an open-mode
+/// write is never refused; `--force` only asks for this audit line.
+fn captain_open_mode_audit(project: &str) {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "audit": "captain fold written in open identity mode",
+            "project": project,
+            "routes": true,
+        })
+    );
 }
 
 #[cfg(test)]

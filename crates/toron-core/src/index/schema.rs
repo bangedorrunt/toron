@@ -289,6 +289,23 @@ async fn connect_with_budget(db_path: &str, busy: Duration) -> anyhow::Result<Sq
     Ok(pool)
 }
 
+/// Open an existing store read-only (`SQLITE_OPEN_READONLY`): no create,
+/// no migration, no pragma that writes. SQLite itself refuses every write on
+/// it, so a diagnostic may read beside a running `toron serve` without ever
+/// becoming a second writer.
+pub async fn connect_read_only(db_path: &str) -> anyhow::Result<SqlitePool> {
+    let opts = SqliteConnectOptions::new()
+        .filename(db_path)
+        .read_only(true)
+        .busy_timeout(BUSY_BUDGET);
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(opts)
+        .await
+        .with_context(|| format!("open {db_path} read-only"))
+}
+
 /// SQLITE_BUSY as sqlx surfaces it (primary code 5, or the locked messages)
 /// — the only error class worth retrying at establish; every other error
 /// fails loud on first sight.

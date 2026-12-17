@@ -21,48 +21,189 @@ fn v1_base(endpoint: &str) -> String {
     trimmed.strip_suffix("/mcp").unwrap_or(trimmed).to_string()
 }
 
-/// One `/v1/*` call on the mailbox the CLI resolves like every other robot
-/// verb: the daemon when one is configured or serving the default store,
-/// otherwise the same router run in this process. `extra_wait_ms` widens
-/// the HTTP timeout for a verb that blocks server-side (`board wait`).
+/// The `/v1/*` door the CLI resolves like every other robot verb: the
+/// daemon when one is configured or serving the default store, otherwise
+/// the same router run in this process on the embedded store (refused while
+/// a serve owns it).
+#[derive(Clone)]
+pub(crate) enum V1 {
+    Daemon {
+        /// `http://host:port`, the endpoint with `/mcp` cut off.
+        base: String,
+        token: Option<String>,
+    },
+    Embedded(std::sync::Arc<toron_core::mailbox::Mailbox>),
+}
+
+impl V1 {
+    pub(crate) async fn resolve() -> anyhow::Result<Self> {
+        Ok(
+            match crate::mailbox_source::MailboxSource::resolve().await? {
+                crate::mailbox_source::MailboxSource::Daemon(dc) => Self::Daemon {
+                    base: v1_base(dc.endpoint()),
+                    token: crate::mailbox_source::seat_token()?,
+                },
+                crate::mailbox_source::MailboxSource::Embedded(mb) => Self::Embedded(mb),
+            },
+        )
+    }
+
+    fn agent(timeout: Option<std::time::Duration>) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(std::time::Duration::from_secs(2)))
+            .timeout_global(timeout)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    }
+
+    fn post(
+        agent: &ureq::Agent,
+        url: &str,
+        token: Option<&str>,
+        body: &serde_json::Value,
+    ) -> anyhow::Result<ureq::http::Response<ureq::Body>> {
+        let mut req = agent.post(url).header("content-type", "application/json");
+        if let Some(token) = token {
+            req = req.header("authorization", &format!("Bearer {token}"));
+        }
+        req.send(serde_json::to_string(body)?)
+            .map_err(|e| anyhow::anyhow!("toron serve at {url} did not answer: {e}"))
+    }
+
+    /// One `/v1/*` call. `extra_wait_ms` widens the HTTP timeout for a verb
+    /// that blocks server-side (`board wait`).
+    pub(crate) async fn call(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+        extra_wait_ms: u64,
+    ) -> anyhow::Result<(u16, serde_json::Value)> {
+        match self {
+            Self::Daemon { base, token } => {
+                let url = format!("{base}{path}");
+                let token = token.clone();
+                tokio::task::spawn_blocking(move || -> anyhow::Result<(u16, serde_json::Value)> {
+                    let agent = Self::agent(Some(std::time::Duration::from_millis(
+                        30_000 + extra_wait_ms,
+                    )));
+                    let mut resp = Self::post(&agent, &url, token.as_deref(), &body)?;
+                    let status = resp.status().as_u16();
+                    let text = resp.body_mut().read_to_string()?;
+                    let v = serde_json::from_str(&text).map_err(|e| {
+                        anyhow::anyhow!("toron serve at {url} answered {status} with non-JSON: {e}")
+                    })?;
+                    Ok((status, v))
+                })
+                .await?
+            }
+            Self::Embedded(mb) => toron_mcp::v1::call(mb, path, &body).await,
+        }
+    }
+
+    /// Run one watch where the store is (`/v1/watch` on serve, or in this
+    /// process), handing each event line and the live marker to `line`. A
+    /// request the caller got wrong is a [`crate::plane::UsageError`].
+    pub(crate) async fn watch(
+        &self,
+        spec: toron_mcp::watch::WatchSpec,
+        line: impl FnMut(&str),
+    ) -> anyhow::Result<Option<toron_mcp::watch::WatchEnd>> {
+        let usage = |e: anyhow::Error| match e.downcast_ref::<toron_mcp::plane::Usage>() {
+            Some(u) => anyhow::Error::new(crate::plane::UsageError(u.0.clone())),
+            None => e,
+        };
+        let idle = spec.idle_exit;
+        let (tx, rx) = tokio::sync::mpsc::channel::<anyhow::Result<String>>(256);
+        let (base, token) = match self {
+            Self::Embedded(mb) => {
+                let prepared = toron_mcp::watch::prepare(mb, spec).await.map_err(usage)?;
+                let mut lines = toron_mcp::watch::spawn((**mb).clone(), prepared);
+                tokio::spawn(async move {
+                    while let Some(l) = lines.recv().await {
+                        if tx.send(Ok(l)).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+                return Self::follow(idle, rx, line).await;
+            }
+            Self::Daemon { base, token } => (base.clone(), token.clone()),
+        };
+        let body = serde_json::to_value(&spec)?;
+        tokio::task::spawn_blocking(move || {
+            use std::io::BufRead as _;
+            let url = format!("{base}/v1/watch");
+            let resp = Self::post(&Self::agent(None), &url, token.as_deref(), &body);
+            let mut resp = match resp {
+                Ok(r) => r,
+                Err(e) => return drop(tx.blocking_send(Err(e))),
+            };
+            let status = resp.status().as_u16();
+            if status != 200 {
+                let text = resp.body_mut().read_to_string().unwrap_or_default();
+                let v: serde_json::Value =
+                    serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!({}));
+                let error = v["error"].as_str().unwrap_or(&text).to_string();
+                let e = if status == 400 {
+                    anyhow::Error::new(crate::plane::UsageError(error))
+                } else {
+                    anyhow::anyhow!("toron serve refused the watch ({status}): {error}")
+                };
+                return drop(tx.blocking_send(Err(e)));
+            }
+            for l in std::io::BufReader::new(resp.into_body().into_reader()).lines() {
+                let sent = tx.blocking_send(l.map_err(anyhow::Error::from));
+                if sent.is_err() {
+                    return;
+                }
+            }
+        });
+        Self::follow(idle, rx, line).await
+    }
+
+    /// Hand a watch's lines to `line` until its end line, or until it goes
+    /// quiet past `idle` (a connection that died without closing).
+    async fn follow(
+        idle: Option<u64>,
+        mut rx: tokio::sync::mpsc::Receiver<anyhow::Result<String>>,
+        mut line: impl FnMut(&str),
+    ) -> anyhow::Result<Option<toron_mcp::watch::WatchEnd>> {
+        use toron_mcp::watch::WatchEnd;
+        loop {
+            // Serve ends an idle watch itself; this only catches a
+            // connection that went silent without closing.
+            let next = match idle {
+                Some(secs) => {
+                    let grace = std::time::Duration::from_secs(secs + 5);
+                    match tokio::time::timeout(grace, rx.recv()).await {
+                        Ok(next) => next,
+                        Err(_) => return Ok(Some(WatchEnd::Idle(secs))),
+                    }
+                }
+                None => rx.recv().await,
+            };
+            let Some(l) = next else {
+                return Ok(Some(WatchEnd::Closed));
+            };
+            let l = l?;
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&l)
+                && let Some(end) = WatchEnd::parse(&v)
+            {
+                return Ok(Some(end));
+            }
+            line(&l);
+        }
+    }
+}
+
+/// One `/v1/*` call on the door [`V1::resolve`] picks.
 pub(crate) async fn call(
     path: &str,
     body: serde_json::Value,
     extra_wait_ms: u64,
 ) -> anyhow::Result<(u16, serde_json::Value)> {
-    match crate::mailbox_source::MailboxSource::resolve().await? {
-        crate::mailbox_source::MailboxSource::Daemon(dc) => {
-            let url = format!("{}{path}", v1_base(dc.endpoint()));
-            let token = crate::mailbox_source::seat_token()?;
-            tokio::task::spawn_blocking(move || -> anyhow::Result<(u16, serde_json::Value)> {
-                let agent: ureq::Agent = ureq::Agent::config_builder()
-                    .timeout_connect(Some(std::time::Duration::from_secs(2)))
-                    .timeout_global(Some(std::time::Duration::from_millis(
-                        30_000 + extra_wait_ms,
-                    )))
-                    .http_status_as_error(false)
-                    .build()
-                    .into();
-                let mut req = agent.post(&url).header("content-type", "application/json");
-                if let Some(token) = &token {
-                    req = req.header("authorization", &format!("Bearer {token}"));
-                }
-                let mut resp = req
-                    .send(serde_json::to_string(&body)?)
-                    .map_err(|e| anyhow::anyhow!("toron serve at {url} did not answer: {e}"))?;
-                let status = resp.status().as_u16();
-                let text = resp.body_mut().read_to_string()?;
-                let v = serde_json::from_str(&text).map_err(|e| {
-                    anyhow::anyhow!("toron serve at {url} answered {status} with non-JSON: {e}")
-                })?;
-                Ok((status, v))
-            })
-            .await?
-        }
-        crate::mailbox_source::MailboxSource::Embedded(mb) => {
-            toron_mcp::v1::call(&mb, path, &body).await
-        }
-    }
+    V1::resolve().await?.call(path, body, extra_wait_ms).await
 }
 
 /// Run one `/v1/admin` verb on `mailbox` when the caller already holds the

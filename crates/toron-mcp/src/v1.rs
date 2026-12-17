@@ -640,6 +640,17 @@ pub enum AdminVerb {
     },
     CaptainAlias(CaptainAlias),
     Overseer(Overseer),
+    /// The project's roster.
+    Agents(ProjectRef),
+    /// The project's live leases.
+    Leases(ProjectRef),
+    /// The size of `agent`'s inbox and how much of it is unread.
+    InboxCounts {
+        project: String,
+        agent: String,
+    },
+    /// How many wake publishes this serve has failed.
+    Counters,
 }
 
 async fn admin_verb(
@@ -928,6 +939,31 @@ async fn admin_verb(
             );
             json!({ "rows": rows })
         }
+        AdminVerb::Agents(ProjectRef { project }) => {
+            let agents = mailbox
+                .list_agents(&project, toron_core::mailbox::ListAgentsOptions::default())
+                .await?;
+            json!({ "agents": agents })
+        }
+        AdminVerb::Leases(ProjectRef { project }) => {
+            json!({ "leases": mailbox.list_file_reservations(&project, None, None).await? })
+        }
+        AdminVerb::InboxCounts { project, agent } => {
+            let rows = mailbox
+                .fetch_inbox(&toron_core::mailbox::FetchInbox {
+                    project_slug: project,
+                    agent_name: agent,
+                    limit: Some(200),
+                    include_bodies: false,
+                    ..Default::default()
+                })
+                .await?;
+            let unread = rows.iter().filter(|r| r.read_ts_us.is_none()).count();
+            json!({ "total": rows.len(), "unread": unread })
+        }
+        AdminVerb::Counters => {
+            json!({ "wake_publish_failures": mailbox.wake_publish_failures() })
+        }
         AdminVerb::OpenJobs { project, assignee } => {
             json!({ "count": count_open_jobs(mailbox, &project, &assignee).await? })
         }
@@ -944,7 +980,8 @@ async fn admin_verb(
                     mailbox.set_captain_alias(&project, pin).await?;
                 }
                 let captain = mailbox.captain_alias(&project).await?;
-                json!({ "project": project, "captain": captain })
+                let mode = mailbox.project_identity_mode(&project).await;
+                json!({ "project": project, "captain": captain, "identity_mode": mode.as_str() })
             }
         }
         AdminVerb::Overseer(Overseer {
@@ -1166,6 +1203,10 @@ pub fn router(mailbox: toron_core::mailbox::Mailbox) -> axum::Router {
         .route("/v1/board/read", axum::routing::post(v1_board_read_handler))
         .route("/v1/board/wait", axum::routing::post(v1_board_wait_handler))
         .route("/v1/plane", axum::routing::post(v1_plane_handler))
+        .route(
+            "/v1/watch",
+            axum::routing::post(crate::watch::v1_watch_handler),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             mailbox.clone(),
             crate::seat_gate::v1_gate,

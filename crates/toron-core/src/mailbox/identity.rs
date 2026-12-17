@@ -2138,10 +2138,7 @@ pub fn resolve_pin_for_pane(
         .and_then(|a| a.name.clone())
 }
 
-/// bd-captain-alias-0g8a: shared UPSERT for the `captain` fold. Plain state
-/// in `agent_name_aliases` — no event projection, so the daemon-mode CLI may
-/// write it against the durable root directly (guard precedent,
-/// bd-pin-public-plane-s-easy.14) without opening a second mailbox.
+/// bd-captain-alias-0g8a: shared UPSERT for the `captain` fold.
 pub(crate) async fn upsert_captain_alias(
     pool: &sqlx::SqlitePool,
     project_slug: &str,
@@ -2160,109 +2157,6 @@ pub(crate) async fn upsert_captain_alias(
     .execute(pool)
     .await?;
     Ok(())
-}
-/// bd-lsgm: read the project's identity mode straight from an index DB —
-/// the CLI captain write path has no live `Mailbox`, only the durable root.
-pub async fn project_identity_mode_in_db(
-    db_path: &str,
-    project_slug: &str,
-) -> anyhow::Result<crate::mailbox::naming::IdentityMode> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    let mode: Option<String> = sqlx::query_scalar(
-        "SELECT identity_mode FROM project_identity_modes WHERE project_slug = ?1",
-    )
-    .bind(project_slug)
-    .fetch_optional(&pool)
-    .await
-    .ok()
-    .flatten();
-    Ok(crate::mailbox::naming::IdentityMode::parse(
-        mode.as_deref().unwrap_or("open"),
-    ))
-}
-
-/// bd-captain-alias-0g8a: set the captain fold directly in an index DB —
-/// the daemon-mode CLI surface. Callers validate the pin first (whois).
-pub async fn set_captain_alias_in_db(
-    db_path: &str,
-    project_slug: &str,
-    canonical_pin: &str,
-    now_us: i64,
-) -> anyhow::Result<()> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    upsert_captain_alias(&pool, project_slug, canonical_pin, now_us).await
-}
-
-/// bd-captain-alias-0g8a: read the current captain pin from an index DB.
-pub async fn captain_alias_in_db(
-    db_path: &str,
-    project_slug: &str,
-) -> anyhow::Result<Option<String>> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    let row: Option<String> = sqlx::query_scalar(
-        "SELECT canonical FROM agent_name_aliases WHERE project_slug = ?1 AND alias = 'captain'",
-    )
-    .bind(project_slug)
-    .fetch_optional(&pool)
-    .await?;
-    Ok(row)
-}
-
-/// bd-auqj: clear the captain alias for the project.
-pub async fn clear_captain_alias_in_db(
-    db_path: &str,
-    project_slug: &str,
-) -> anyhow::Result<Option<String>> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    let current: Option<String> = sqlx::query_scalar(
-        "SELECT canonical FROM agent_name_aliases WHERE project_slug = ?1 AND alias = 'captain'",
-    )
-    .bind(project_slug)
-    .fetch_optional(&pool)
-    .await?;
-    if current.is_some() {
-        sqlx::query("DELETE FROM agent_name_aliases WHERE project_slug = ?1 AND alias = 'captain'")
-            .bind(project_slug)
-            .execute(&pool)
-            .await?;
-    }
-    Ok(current)
-}
-
-/// bd-lmcy: generic role alias — same table as captain, but any role name.
-/// The alias table is the durable role → live pin map (30013 role= tags are
-/// the signed source; the alias is the whois cache, like captain).
-pub async fn set_role_alias_in_db(
-    db_path: &str,
-    project_slug: &str,
-    role: &str,
-    canonical_pin: &str,
-    now_us: i64,
-) -> anyhow::Result<()> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    upsert_role_alias(&pool, project_slug, role, canonical_pin, now_us).await
-}
-
-pub async fn role_alias_in_db(
-    db_path: &str,
-    project_slug: &str,
-    role: &str,
-) -> anyhow::Result<Option<String>> {
-    let pool = crate::index::schema::connect(db_path).await?;
-    crate::index::schema::migrate(&pool).await?;
-    let row: Option<String> = sqlx::query_scalar(
-        "SELECT canonical FROM agent_name_aliases WHERE project_slug = ?1 AND alias = ?2",
-    )
-    .bind(project_slug)
-    .bind(role)
-    .fetch_optional(&pool)
-    .await?;
-    Ok(row)
 }
 
 async fn upsert_role_alias(

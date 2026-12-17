@@ -7,6 +7,8 @@
 // a serve that starts while a command has the store open waits for it.
 // Commands may share the store with each other (SQLite serialises them);
 // a serve never writes beside anyone.
+// Read-only opens (doctor checks, index inspect, run-state replay) use a
+// read-only SQLite connection that cannot write, so they are not writers here.
 //
 // Twin of toron_mcp::serve_lock::{acquire, refuse_if_served}.
 

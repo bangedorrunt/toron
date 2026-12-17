@@ -21,8 +21,6 @@ use crossterm::event::{DisableFocusChange, EnableFocusChange, Event};
 use crossterm::execute;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use toron_core::bus::{Filter, SubscriptionEvent};
-use toron_core::nostr::kinds::toron_kind;
 
 use crate::cli::TuiArgs;
 
@@ -155,25 +153,26 @@ async fn run_loop(
     Ok(())
 }
 
+/// Refresh the board on each live board post: a kind-9 watch on serve (or
+/// the embedded store), acting only after the stored posts are replayed.
 fn spawn_bus_watcher(host: &LiveHost, tx: mpsc::Sender<Msg>) {
-    let mailbox = host.mailbox().clone();
+    let v1 = host.v1().clone();
+    let spec = toron_mcp::watch::WatchSpec {
+        project: host.project().to_string(),
+        kinds: "9".to_string(),
+        ..Default::default()
+    };
     tokio::spawn(async move {
-        let filter = Filter::new().kinds([toron_kind(9)]);
-        let Ok(mut sub) = mailbox.bus().subscribe_trusted(filter).await else {
-            return;
-        };
         let mut live = false;
-        while let Some(ev) = sub.next().await {
-            match ev {
-                SubscriptionEvent::Eose => live = true,
-                SubscriptionEvent::Event(_)
-                    if live && tx.try_send(Msg::BusChanged).is_err() && tx.is_closed() =>
-                {
-                    break;
+        let _ = v1
+            .watch(spec, |line| {
+                if line == toron_mcp::watch::LIVE_LINE {
+                    live = true;
+                } else if live {
+                    let _ = tx.try_send(Msg::BusChanged);
                 }
-                _ => {}
-            }
-        }
+            })
+            .await;
     });
 }
 

@@ -256,7 +256,7 @@ pub async fn inspect_index(db_path: &Path) -> anyhow::Result<(bool, bool, Option
         return Ok((false, false, None));
     }
     let path_str = db_path.to_string_lossy().to_string();
-    let pool = match crate::index::schema::connect(&path_str).await {
+    let pool = match crate::index::schema::connect_read_only(&path_str).await {
         Ok(p) => p,
         Err(_) => return Ok((true, false, None)),
     };

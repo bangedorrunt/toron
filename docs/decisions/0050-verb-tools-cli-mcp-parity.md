@@ -46,5 +46,7 @@ already sends its store work to the serve's `/v1/*` routes.
   `"previous"`, lists sit under a named key. The CLI unwraps them, so its
   output is unchanged.
 - Agent-facing text names the tool first and the CLI as the fallback.
-- `toron watch` still opens the store itself; moving it behind the serve is
-  left for later.
+- `toron watch` streams from the serve's `POST /v1/watch` (NDJSON). With no
+  serve it runs the same code in-process under the shared store lock. It stays
+  CLI-only: a stream does not fit one tool call, and agents subscribe through
+  MCP events instead.

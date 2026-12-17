@@ -249,7 +249,7 @@ fn check_freshness(cfg: &Config) -> CheckResult {
             .build()
             .ok()?;
         rt.block_on(async {
-            let pool = toron_core::index::schema::connect(db.to_str()?)
+            let pool = toron_core::index::schema::connect_read_only(db.to_str()?)
                 .await
                 .ok()?;
             toron_core::index::schema::store_version(&pool).await.ok()
@@ -352,7 +352,7 @@ fn check_legacy_slug_identities(cfg: &Config) -> CheckResult {
         }
     };
     let scanned = rt.block_on(async {
-        let pool = toron_core::index::schema::connect(db_path.to_str().unwrap()).await?;
+        let pool = toron_core::index::schema::connect_read_only(db_path.to_str().unwrap()).await?;
         let leftovers = toron_core::mailbox::identity::folded_slug_leftovers(&pool).await?;
         pool.close().await;
         Ok::<_, anyhow::Error>(leftovers)
@@ -432,7 +432,7 @@ fn check_name_collisions(cfg: &Config) -> CheckResult {
         }
     };
     let scanned = rt.block_on(async {
-        let pool = toron_core::index::schema::connect(db_path.to_str().unwrap()).await?;
+        let pool = toron_core::index::schema::connect_read_only(db_path.to_str().unwrap()).await?;
         let found = toron_core::mailbox::identity::name_collisions_across_projects(&pool).await?;
         pool.close().await;
         Ok::<_, anyhow::Error>(found)
@@ -591,7 +591,7 @@ fn check_identity_divergence(cfg: &Config) -> CheckResult {
         }
     };
     let roster = rt.block_on(async {
-        let pool = toron_core::index::schema::connect(db_path.to_str().unwrap()).await?;
+        let pool = toron_core::index::schema::connect_read_only(db_path.to_str().unwrap()).await?;
         let rows = toron_core::mailbox::identity::identity_roster(&pool).await?;
         pool.close().await;
         Ok::<_, anyhow::Error>(rows)
@@ -1065,6 +1065,12 @@ pub fn run_doctor_reconstruct(
 
     let mut reports = Vec::with_capacity(projects.len());
     if resolved && !projects.is_empty() {
+        // A rebuild swaps index files: never beside the serve that owns them.
+        if !args.dry_run {
+            toron_mcp::serve_lock::refuse_if_served(&toron_core::config::mailbox_root(
+                data_dir.as_ref().unwrap(),
+            ))?;
+        }
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -1401,13 +1407,20 @@ fn run_project_list() -> anyhow::Result<()> {
     print_json(&json!({ "projects": projects, "note": note }))
 }
 
-/// `project ensure` needs the demo mailbox (kind-30010 manifest signing), so it
-/// is async via `#[tokio::main]` like the robot commands.
+/// `project ensure` signs a kind-30010 manifest: on toron serve when one
+/// owns the store, in this process only when none does.
 #[tokio::main]
 async fn run_project_ensure(args: &ProjectEnsureArgs) -> anyhow::Result<()> {
-    let mailbox = toron_mcp::demo_mailbox().await?;
-    let state = mailbox.ensure_project(&args.slug).await?;
-    print_json(&state.to_json())
+    let state = match crate::mailbox_source::MailboxSource::resolve().await? {
+        crate::mailbox_source::MailboxSource::Daemon(dc) => {
+            dc.call_tool("ensure_project", json!({ "human_key": args.slug }))
+                .await?
+        }
+        crate::mailbox_source::MailboxSource::Embedded(mb) => {
+            mb.ensure_project(&args.slug).await?.to_json()
+        }
+    };
+    print_json(&state)
 }
 
 pub fn run_project(cmd: &ProjectCommand) -> anyhow::Result<()> {

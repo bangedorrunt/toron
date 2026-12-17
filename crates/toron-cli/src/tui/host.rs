@@ -3,10 +3,13 @@
 //! Effectful edge for the Swarm Board: `LiveHost` and `FakeHost`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
-use toron_core::mailbox::{FetchInbox, ListAgentsOptions, Mailbox, ReceiptState};
+use serde_json::{Value, json};
+use toron_core::bus::presence::PresenceSpoolRow;
+use toron_core::mailbox::WhoIs;
+use toron_core::mailbox::board::{BoardMessage, BoardReadResult};
+use toron_core::mailbox::reservations::Reservation;
 
 use super::compose::{extract_mentions, validate_board_draft};
 use super::model::{
@@ -41,9 +44,12 @@ pub trait TuiHost: Clone + Send + Sync + 'static {
     fn settings(&self) -> SettingsState;
 }
 
+/// The live board: every read and post goes through toron serve's `/v1`
+/// routes (or the same router on the embedded store when no serve runs),
+/// so the board never opens a store that serve owns.
 #[derive(Clone)]
 pub struct LiveHost {
-    mailbox: Arc<Mailbox>,
+    v1: crate::comms::V1,
     project: String,
     agent: Option<String>,
     settings: SettingsState,
@@ -58,62 +64,64 @@ impl LiveHost {
         })?;
         let agent = crate::plane::pane_agent(args.agent.as_deref());
 
-        let source = crate::mailbox_source::MailboxSource::resolve().await?;
-        let (mailbox, kind, detail, daemon_loopback) = match source {
-            crate::mailbox_source::MailboxSource::Embedded(mb) => (
-                mb,
+        let v1 = crate::comms::V1::resolve().await?;
+        let (kind, detail, data_dir, daemon_loopback) = match &v1 {
+            crate::comms::V1::Embedded(mb) => (
                 "embedded",
                 "durable root (no daemon configured)".to_string(),
+                mb.data_dir().display().to_string(),
                 false,
             ),
-            crate::mailbox_source::MailboxSource::Daemon(dc) => {
-                if !crate::mailbox_source::daemon_url_is_loopback(dc.endpoint()) {
+            crate::comms::V1::Daemon { base, .. } => {
+                if !crate::mailbox_source::daemon_url_is_loopback(base) {
                     anyhow::bail!(
-                        "configured daemon is remote ({}); refusing remote store (bd-d41q)",
-                        dc.endpoint()
+                        "configured daemon is remote ({base}); refusing remote store (bd-d41q)"
                     );
                 }
-                let mb = Arc::new(toron_mcp::demo_mailbox().await?);
-                (mb, "daemon (loopback)", dc.endpoint().to_string(), true)
+                let root = serve_data_root(base).await.unwrap_or_default();
+                ("daemon (loopback)", base.clone(), root, true)
             }
         };
 
-        let npub = match &agent {
-            Some(pin) => mailbox
-                .whois(&project, pin)
-                .await
-                .ok()
-                .map(|w| w.npub)
-                .filter(|n| !n.is_empty()),
-            None => None,
-        };
-        let data_dir = mailbox.data_dir().display().to_string();
-        let settings = SettingsState {
+        let mut host = Self {
+            v1,
             project: project.clone(),
             agent: agent.clone(),
-            npub,
-            source: SourceInfo {
-                kind: kind.to_string(),
-                detail,
-                data_dir,
-                daemon_loopback,
+            settings: SettingsState {
+                project,
+                agent,
+                npub: None,
+                source: SourceInfo {
+                    kind: kind.to_string(),
+                    detail,
+                    data_dir,
+                    daemon_loopback,
+                },
+                refresh_ms: args
+                    .refresh_ms
+                    .clamp(SettingsState::MIN_REFRESH_MS, SettingsState::MAX_REFRESH_MS),
+                relative_time: true,
+                chart_window_hours: 24,
             },
-            refresh_ms: args
-                .refresh_ms
-                .clamp(SettingsState::MIN_REFRESH_MS, SettingsState::MAX_REFRESH_MS),
-            relative_time: true,
-            chart_window_hours: 24,
         };
-        Ok(Self {
-            mailbox,
-            project,
-            agent,
-            settings,
-        })
+        if let Some(pin) = host.agent.clone() {
+            host.settings.npub = host
+                .agents()
+                .await
+                .ok()
+                .and_then(|all| all.into_iter().find(|w| w.name == pin))
+                .map(|w| w.npub)
+                .filter(|n| !n.is_empty());
+        }
+        Ok(host)
     }
 
-    pub fn mailbox(&self) -> &Arc<Mailbox> {
-        &self.mailbox
+    pub fn v1(&self) -> &crate::comms::V1 {
+        &self.v1
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
     }
 
     fn require_agent(&self) -> anyhow::Result<&str> {
@@ -122,47 +130,66 @@ impl LiveHost {
             .ok_or_else(|| anyhow::anyhow!("no acting pin — pass --as or export AGENT_NAME"))
     }
 
+    /// One `/v1` call whose answer must be 200.
+    async fn ask(&self, path: &str, body: Value) -> anyhow::Result<Value> {
+        let (status, v) = self.v1.call(path, body, 0).await?;
+        if status == 200 {
+            return Ok(v);
+        }
+        anyhow::bail!(
+            "toron serve failed ({status}): {}",
+            v["error"].as_str().unwrap_or("no error text")
+        )
+    }
+
+    async fn admin(&self, verb: Value) -> anyhow::Result<Value> {
+        self.ask("/v1/admin", verb).await
+    }
+
+    async fn agents(&self) -> anyhow::Result<Vec<WhoIs>> {
+        let v = self
+            .admin(json!({"verb": "agents", "project": self.project}))
+            .await?;
+        Ok(serde_json::from_value(v["agents"].clone())?)
+    }
+
+    async fn read_channel(&self, channel: &str) -> anyhow::Result<Vec<BoardMessage>> {
+        let v = self
+            .ask(
+                "/v1/board/read",
+                json!({"project": self.project, "channel": channel, "since_seq": 0,
+                       "limit": BOARD_LIMIT}),
+            )
+            .await?;
+        Ok(serde_json::from_value::<BoardReadResult>(v)?.messages)
+    }
+
     async fn fetch_board(&self) -> anyhow::Result<Vec<BoardPost>> {
         let mut posts: Vec<BoardPost> = self
-            .mailbox
-            .board_read(&self.project, "main", 0, BOARD_LIMIT)
+            .read_channel("main")
             .await?
-            .messages
             .into_iter()
-            .map(|m| BoardPost {
-                seq: m.seq,
-                event_id: m.event_id,
-                author: m.author,
-                body: m.body,
-                mentions: m.mentions,
-                created_at: m.created_at.max(0) as u64,
-            })
+            .map(|m| board_post(m, None))
             .collect();
 
-        if let Ok(store) = crate::plane::rebuild_store(&self.mailbox, &self.project).await {
-            for ch in store.list().into_iter().filter(|c| !c.private) {
-                if ch.id == "main" {
-                    continue;
-                }
-                let Ok(read) = self
-                    .mailbox
-                    .board_read(&self.project, &ch.id, 0, BOARD_LIMIT)
-                    .await
-                else {
-                    continue;
-                };
-                let label = if ch.name.is_empty() { &ch.id } else { &ch.name };
-                for m in read.messages {
-                    posts.push(BoardPost {
-                        seq: m.seq,
-                        event_id: m.event_id,
-                        author: m.author,
-                        body: format!("[#{label}] {}", m.body),
-                        mentions: m.mentions,
-                        created_at: m.created_at.max(0) as u64,
-                    });
-                }
+        let channels = self
+            .ask(
+                "/v1/plane",
+                json!({"verb": "channel_list", "project": self.project, "all": true}),
+            )
+            .await
+            .map(|v| v["channels"].as_array().cloned().unwrap_or_default())
+            .unwrap_or_default();
+        for ch in channels {
+            let id = ch["id"].as_str().unwrap_or_default();
+            if id.is_empty() || id == "main" {
+                continue;
             }
+            let Ok(messages) = self.read_channel(id).await else {
+                continue;
+            };
+            let label = ch["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(id);
+            posts.extend(messages.into_iter().map(|m| board_post(m, Some(label))));
         }
 
         posts.sort_by(|a, b| {
@@ -174,12 +201,13 @@ impl LiveHost {
     }
 
     async fn fetch_roster(&self) -> anyhow::Result<Vec<RosterRow>> {
-        let agents = self
-            .mailbox
-            .list_agents(&self.project, ListAgentsOptions::default())
-            .await?;
+        let agents = self.agents().await?;
+        let presence: Vec<PresenceSpoolRow> = serde_json::from_value(
+            self.admin(json!({"verb": "presence_list", "project": self.project}))
+                .await?["rows"]
+                .clone(),
+        )?;
         let now = now_unix();
-        let presence = crate::plane::read_presence(&self.mailbox, &self.project, now);
         let mut by_npub: HashMap<String, (String, u64)> = HashMap::new();
         for row in presence {
             by_npub.insert(row.npub, (row.state, now.saturating_sub(row.ts)));
@@ -216,10 +244,10 @@ impl LiveHost {
     }
 
     async fn fetch_leases(&self) -> anyhow::Result<Vec<LeaseRow>> {
-        let rows = self
-            .mailbox
-            .list_file_reservations(&self.project, None, None)
+        let v = self
+            .admin(json!({"verb": "leases", "project": self.project}))
             .await?;
+        let rows: Vec<Reservation> = serde_json::from_value(v["leases"].clone())?;
         Ok(rows
             .into_iter()
             .map(|r| LeaseRow {
@@ -233,15 +261,15 @@ impl LiveHost {
     }
 
     async fn fetch_receipts(&self) -> anyhow::Result<ReceiptCounts> {
-        let store = self.mailbox.receipt_store()?;
-        let rows = store.list(None).await?;
+        let v = self.admin(json!({"verb": "receipts"})).await?;
         let mut counts = ReceiptCounts::default();
-        for r in rows {
-            match r.state {
-                ReceiptState::Owed => counts.owed += 1,
-                ReceiptState::Acked => counts.acked += 1,
-                ReceiptState::Resulted => counts.resulted += 1,
-                ReceiptState::Degraded => counts.degraded += 1,
+        for r in v["receipts"].as_array().into_iter().flatten() {
+            match r["state"].as_str() {
+                Some("owed") => counts.owed += 1,
+                Some("acked") => counts.acked += 1,
+                Some("resulted") => counts.resulted += 1,
+                Some("degraded") => counts.degraded += 1,
+                _ => {}
             }
         }
         Ok(counts)
@@ -251,20 +279,13 @@ impl LiveHost {
         let Some(agent) = self.agent.as_deref() else {
             return Ok(SealedInboxCounts::default());
         };
-        let rows = self
-            .mailbox
-            .fetch_inbox(&FetchInbox {
-                project_slug: self.project.clone(),
-                agent_name: agent.to_string(),
-                limit: Some(200),
-                include_bodies: false,
-                ..Default::default()
-            })
+        let v = self
+            .admin(json!({"verb": "inbox_counts", "project": self.project, "agent": agent}))
             .await?;
-        let unread = rows.iter().filter(|r| r.read_ts_us.is_none()).count();
+        let count = |k: &str| usize::try_from(v[k].as_u64().unwrap_or(0)).unwrap_or(0);
         Ok(SealedInboxCounts {
-            total: rows.len(),
-            unread,
+            total: count("total"),
+            unread: count("unread"),
         })
     }
 
@@ -272,7 +293,12 @@ impl LiveHost {
         let stuck_queued_sends = toron_core::queued_send::pending()
             .map(|v| v.len())
             .unwrap_or(0);
-        let wake_publish_failures = self.mailbox.wake_publish_failures();
+        let wake_publish_failures = self
+            .admin(json!({"verb": "counters"}))
+            .await
+            .ok()
+            .and_then(|v| v["wake_publish_failures"].as_u64())
+            .unwrap_or(0);
         let skip_http = std::env::var("TORON_TUI_NO_HTTP_PROBE").ok().as_deref() == Some("1");
         let (daemon_reachable, daemon_latency_ms) =
             if self.settings.source.daemon_loopback && !skip_http {
@@ -285,8 +311,8 @@ impl LiveHost {
             };
         let (wake_liveness_ok, wake_never_stamped) =
             if self.settings.source.daemon_loopback && !skip_http {
-                let root = toron_core::config::mailbox_root(self.mailbox.data_dir());
-                let wake_sock_exists = toron_core::bus::wake::wake_sock_path(&root).exists();
+                let root = std::path::Path::new(&self.settings.source.data_dir);
+                let wake_sock_exists = toron_core::bus::wake::wake_sock_path(root).exists();
                 (
                     daemon_reachable && wake_sock_exists,
                     daemon_reachable && !wake_sock_exists,
@@ -358,20 +384,53 @@ impl LiveHost {
     async fn post_board(&self, body: &str) -> anyhow::Result<BoardPost> {
         let agent = self.require_agent()?;
         validate_board_draft(body)?;
-        let mentions = extract_mentions(body);
-        let msg = self
-            .mailbox
-            .board_post(&self.project, "main", agent, body, &mentions, None)
+        let v = self
+            .ask(
+                "/v1/board/post",
+                json!({"project": self.project, "channel": "main", "author": agent,
+                       "body": body, "mentions": extract_mentions(body)}),
+            )
             .await?;
-        Ok(BoardPost {
-            seq: msg.seq,
-            event_id: msg.event_id,
-            author: msg.author,
-            body: msg.body,
-            mentions: msg.mentions,
-            created_at: msg.created_at.max(0) as u64,
-        })
+        Ok(board_post(serde_json::from_value(v)?, None))
     }
+}
+
+/// One board message as a row, prefixed with its channel when not `main`.
+fn board_post(m: BoardMessage, channel: Option<&str>) -> BoardPost {
+    BoardPost {
+        seq: m.seq,
+        event_id: m.event_id,
+        author: m.author,
+        body: match channel {
+            Some(label) => format!("[#{label}] {}", m.body),
+            None => m.body,
+        },
+        mentions: m.mentions,
+        created_at: m.created_at.max(0) as u64,
+    }
+}
+
+/// The store root a serve reports on `/health`.
+async fn serve_data_root(base: &str) -> Option<String> {
+    let url = format!("{base}/health");
+    tokio::task::spawn_blocking(move || {
+        let config = ureq::config::Config::builder()
+            .timeout_global(Some(HEALTH_HTTP_TIMEOUT))
+            .build();
+        let agent = ureq::Agent::new_with_config(config);
+        let text = agent
+            .get(&url)
+            .call()
+            .ok()?
+            .body_mut()
+            .read_to_string()
+            .ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        v["data_root"].as_str().map(str::to_string)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn probe_http_endpoint(endpoint: &str) -> (bool, Option<u64>) {

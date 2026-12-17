@@ -1945,100 +1945,6 @@ fn presence_publish_then_list_cross_process() {
 }
 
 #[test]
-fn watch_once_catches_cross_process_post() {
-    let _g = plane_guard();
-    plane_register(&["TestAgent"]);
-    let id = channel_id("watch");
-    let created = plane_run(&[
-        "channel",
-        "create",
-        &id,
-        "--name",
-        "Watch",
-        "--project",
-        "demo",
-        "--as",
-        "TestAgent",
-        "--json",
-    ]);
-    assert!(
-        created.status.success(),
-        "create: {}",
-        String::from_utf8_lossy(&created.stderr)
-    );
-
-    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let (server, watch, post_err) = rt.block_on(async {
-        let mailbox = plane_mailbox().await.expect("plane mailbox");
-        let sock =
-            std::env::temp_dir().join(format!("toron-cli-watch-{}.sock", std::process::id()));
-        let server = toron_core::bus::wake::WakeServer::new(
-            toron_core::bus::wake::WakeConfig::new(&sock),
-            mailbox.bus().clone(),
-            std::sync::Arc::new(toron_core::bus::wake::SystemClock),
-        )
-        .start()
-        .await
-        .expect("harness wake.sock");
-
-        let watch = toron()
-            .env("TORON_MCP_DATA_DIR", plane_data_dir())
-            .env("TORON_WAKE_SOCK", &sock)
-            .args([
-                "watch",
-                "--project",
-                "demo",
-                "--as",
-                "TestAgent",
-                "--kinds",
-                "9",
-                "--channel",
-                &id,
-                "--once",
-                "--timeout-ms",
-                "15000",
-            ])
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn watch");
-
-        std::thread::sleep(std::time::Duration::from_millis(800));
-
-        let keys = toron_core::keys::generate();
-        let ev = toron_core::nostr::event::build_event(
-            &keys,
-            toron_core::nostr::kinds::toron_kind(9),
-            "seen by watch",
-            vec![
-                toron_core::nostr::Tag::parse(["t", "demo"]).expect("t tag"),
-                toron_core::nostr::Tag::parse(["h", &id]).expect("h tag"),
-            ],
-            toron_core::nostr::Timestamp::now(),
-        )
-        .expect("sign kind-9");
-        let post = mailbox.bus().publish(ev).await.map_err(|e| e.to_string());
-        (server, watch, post)
-    });
-    assert!(post_err.is_ok(), "harness publish: {post_err:?}");
-
-    let out = watch.wait_with_output().expect("watch completes");
-    assert!(
-        out.status.success(),
-        "watch --once must exit 0 on a match, stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let ev: Value = serde_json::from_slice(&out.stdout).expect("watch emits one event JSON");
-    assert_eq!(ev["kind"], serde_json::json!(9), "watched kind 9");
-    assert_eq!(
-        ev["content"],
-        serde_json::json!("seen by watch"),
-        "watched the posted content"
-    );
-    drop(server);
-}
-
-#[test]
 fn watch_once_timeout_exits_1() {
     let _g = plane_guard();
     plane_register(&["TestAgent"]);
@@ -4307,6 +4213,40 @@ fn robot_opens_no_store_itself() {
         .map(|(i, l)| (i + 1, l.trim()))
         .collect();
     assert!(hits.is_empty(), "robot.rs opens a store: {hits:?}");
+}
+
+/// toron serve is the only writer of its store: no CLI production code
+/// opens one beside it. A writer goes through serve or `command_mailbox`
+/// (refused while serve runs); a reader opens SQLite read-only.
+#[test]
+fn cli_opens_no_store_beside_serve() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+        &mut files,
+    );
+    let mut hits = Vec::new();
+    for file in files {
+        let src = std::fs::read_to_string(&file).expect("source");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        for (i, l) in prod.lines().enumerate() {
+            let code = l.split("//").next().unwrap_or("");
+            if code.contains("demo_mailbox()") || code.contains("schema::connect(") {
+                hits.push(format!("{}:{}: {}", file.display(), i + 1, l.trim()));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "a store opened beside serve: {hits:#?}");
 }
 
 /// bd-9zqjo: the documented form takes the tracker path. `--closed-beads` used
