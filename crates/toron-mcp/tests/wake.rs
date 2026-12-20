@@ -294,6 +294,19 @@ async fn the_serve_posts_overdue_acks_itself() {
     )
     .await;
     assert_eq!(status, 200, "{v}");
+    // The send returns before the index has the row; under a loaded test
+    // run the scan below could miss it. Wait for the row, not for time.
+    let pool = mailbox.index_pool().expect("index").clone();
+    for _ in 0..500 {
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE ack_required = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if rows == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     let clock = Arc::new(TestClock(AtomicI64::new(mailbox.now_us())));
     let wake = Wake::new(mailbox.clone().with_clock(clock.clone()));
 
