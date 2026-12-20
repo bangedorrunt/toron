@@ -75,13 +75,16 @@ struct Subscriber {
     /// True when this subscription is global (no project scoping).
     global: bool,
     /// Event ids captured in the subscribe-time snapshot (replayed by the
-    /// background task). Live fanout skips these until `replay_done`.
+    /// background task). Live fanout always skips these: a publish stores
+    /// first and fans out second, so an event in the snapshot can still
+    /// reach fanout after the seal.
     snapshot: Arc<HashSet<String>>,
     /// Ids delivered by EITHER path (live fanout or the replay task's
     /// snapshot/delta) while the replay task is still running — the
     /// exactly-once claim check for the overlap window (publishes during
-    /// subscribe setup). Cleared once `replay_done` (single-path delivery
-    /// needs no dedup; bounded memory).
+    /// subscribe setup). Frozen, not cleared, at the seal: an event the
+    /// delta re-read delivered can reach fanout after the seal too. Only
+    /// the setup window ever adds to it, so it stays small.
     delivered: Arc<Mutex<HashSet<String>>>,
     /// Set to true once the replay task has pushed history + EOSE AND every
     /// live event buffered during replay has been delivered. Until then live
@@ -246,6 +249,13 @@ impl InProcessBus {
     fn fanout_to(&self, sub: &Subscriber, event: &Event) {
         let id = event.id.to_hex();
         let gate = sub.gate.lock();
+        if sub.replay_done.load(std::sync::atomic::Ordering::Acquire)
+            && (sub.snapshot.contains(&id) || sub.delivered.lock().contains(&id))
+        {
+            // Stored before the seal and already delivered by the replay:
+            // its own publish reached fanout late.
+            return;
+        }
         if !sub.replay_done.load(std::sync::atomic::Ordering::Acquire) {
             if sub.snapshot.contains(&id) {
                 return;
@@ -357,6 +367,30 @@ impl InProcessBus {
         let filter_clone = filter.clone();
         let delivered_clone = delivered.clone();
         let snapshot_ids_clone = snapshot_ids.clone();
+        let lagged = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let sub = Arc::new(Subscriber {
+            id: id.clone(),
+            filter,
+            tx,
+            global,
+            snapshot: snapshot_ids,
+            delivered,
+            replay_done,
+            pending,
+            gate,
+            last_full_warn: Arc::new(Mutex::new(
+                std::time::Instant::now()
+                    .checked_sub(Subscriber::FULL_WARN_INTERVAL)
+                    .unwrap_or_else(std::time::Instant::now),
+            )),
+            lagged: lagged.clone(),
+        });
+        // Register before the replay task starts: an event stored after the
+        // snapshot read but fanned out before registration would otherwise
+        // reach this subscriber by neither path if the task's delta re-read
+        // ran first.
+        self.subs.write().insert(id.clone(), sub);
+
         tokio::spawn(async move {
             for ev in snapshot_clone {
                 if global_clone && Self::project_slug(&ev).is_some() {
@@ -400,7 +434,6 @@ impl InProcessBus {
                 if batch.is_empty() {
                     replay_done_clone.store(true, std::sync::atomic::Ordering::Release);
                     drop(gate);
-                    delivered_clone.lock().clear();
                     return;
                 }
                 let mut overflow = Vec::new();
@@ -424,26 +457,6 @@ impl InProcessBus {
                 }
             }
         });
-
-        let lagged = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let sub = Arc::new(Subscriber {
-            id: id.clone(),
-            filter,
-            tx,
-            global,
-            snapshot: snapshot_ids,
-            delivered,
-            replay_done,
-            pending,
-            gate,
-            last_full_warn: Arc::new(Mutex::new(
-                std::time::Instant::now()
-                    .checked_sub(Subscriber::FULL_WARN_INTERVAL)
-                    .unwrap_or_else(std::time::Instant::now),
-            )),
-            lagged: lagged.clone(),
-        });
-        self.subs.write().insert(id.clone(), sub);
 
         let registry = self.subs.clone();
         let release_id = id.clone();
@@ -823,6 +836,60 @@ mod tests {
     /// stays exactly-once. Hammer test: seed history, publish a stream
     /// concurrently with subscribe, assert every STORED event arrives
     /// exactly once. (Ephemeral non-stored kinds are best-effort by design.)
+    /// A publish stores first and fans out second. An event stored before
+    /// the subscribe snapshot, whose own fanout arrives only after the
+    /// replay has sealed, must not be delivered twice. This pins the race
+    /// `subscribe_gap_no_missed_stored_events` hit about one run in 100.
+    /// Mutation: clear `delivered` at the seal, or drop the post-seal
+    /// snapshot check, and this fails.
+    #[tokio::test]
+    async fn a_late_fanout_after_the_seal_is_not_delivered_twice() {
+        let (bus, path) = temp_bus_with(InProcessBusConfig::default()).await;
+        let keys = Keys::generate();
+        // Stored, but its fanout has not happened yet.
+        let early = signed(&keys, PROJECT_MANIFEST, "stored early", "demo");
+        assert!(bus.store.insert(&early).await.expect("insert"));
+
+        let mut sub = bus
+            .subscribe(crate::bus::project_filter("demo"))
+            .await
+            .expect("sub");
+        let mut seen = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), sub.next()).await {
+                Ok(Some(SubscriptionEvent::Event(ev))) => seen.push(ev.id),
+                Ok(Some(SubscriptionEvent::Eose)) => break,
+                other => panic!("no EOSE: {other:?}"),
+            }
+        }
+        assert_eq!(seen, vec![early.id], "the snapshot delivers it once");
+        // Wait for the seal: the replay task flips `replay_done` after EOSE.
+        for _ in 0..500 {
+            let sealed = bus
+                .subs
+                .read()
+                .values()
+                .all(|s| s.replay_done.load(std::sync::atomic::Ordering::Acquire));
+            if sealed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+
+        // The early publish's fanout lands now, after the seal.
+        bus.fanout(early.clone(), true).expect("fanout");
+        let late = signed(&keys, PROJECT_MANIFEST, "published live", "demo");
+        bus.publish(late.clone()).await.expect("publish");
+        let mut after = Vec::new();
+        while let Ok(Some(SubscriptionEvent::Event(ev))) =
+            tokio::time::timeout(Duration::from_millis(300), sub.next()).await
+        {
+            after.push(ev.id);
+        }
+        assert_eq!(after, vec![late.id], "only the new event, once");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn subscribe_gap_no_missed_stored_events() {
         let (bus, path) = temp_bus_with(InProcessBusConfig {
