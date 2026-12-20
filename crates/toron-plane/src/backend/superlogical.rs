@@ -32,7 +32,7 @@ use crate::backend::rex_cli::{self, InputPart, input_args};
 use crate::backend::Backend as MultiplexerBackend;
 use rex_cli::rex_map::{
     board_of, capture_format, child_exit_from_line, parse_process_view, split_direction,
-    state_labels_from_board, status_for_block, status_from_program_status,
+    state_labels_from_board, status_for_block, status_from_program_status, wake_status,
 };
 use rex_cli::{
     Rex, RexBlock, RexFail, RexSession, RexTarget, block_close_args, events_args, list_blocks_args,
@@ -240,6 +240,15 @@ impl SuperlogicalBackend {
 
     fn block_status(rex: &Rex, session: &str, block: &str) -> Result<AgentStatus, RexFail> {
         Self::block_state(rex, session, block).map(|(status, _)| status)
+    }
+
+    /// The status a wake may act on: the records and the process in front,
+    /// both read every time (see [`wake_status`]).
+    fn block_wake_status(rex: &Rex, session: &str, block: &str) -> Result<AgentStatus, RexFail> {
+        let records = rex.json(&program_status_args(session, block))?;
+        let (board, order) = board_of(&records);
+        let process = rex.json(&process_args(session, block))?;
+        Ok(wake_status(&board, &order, &parse_process_view(&process)))
     }
 
     /// C: readiness gate with an explicit bound (production: 10 s).
@@ -622,7 +631,7 @@ impl MultiplexerBackend for SuperlogicalBackend {
             Duration::from_secs(10),
             Duration::from_millis(50),
             || {
-                Self::block_status(&rex, &session.session_id, &block.block_id)
+                Self::block_wake_status(&rex, &session.session_id, &block.block_id)
                     .map_err(RexFail::into_backend)
             },
             |_| self.prompt_ready(&session.session_id, &block.block_id, text),

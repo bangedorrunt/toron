@@ -36,9 +36,17 @@ pub struct Order {
     pub count: u64,
     /// The note to type.
     pub note: String,
+    /// The pane the seat is bound to: the one place the note may go.
+    /// flywheel types nowhere else, so a pin that another project also uses
+    /// can never draw the note into the wrong pane.
+    pub pane: String,
     /// Not offered again before this time (after a `deferred` report).
     #[serde(skip)]
     retry_at_ms: u64,
+    /// The seat's window before [`Wake::check`] claimed it, put back by a
+    /// `deferred` report. `None` while unclaimed.
+    #[serde(skip)]
+    claimed_over: Option<Option<u64>>,
 }
 
 #[derive(Default)]
@@ -159,14 +167,29 @@ impl Wake {
         })
     }
 
-    fn apply(&self, inner: &mut Inner, key: SeatKey, decision: Decision, now_ms: u64) -> bool {
+    fn apply(
+        &self,
+        inner: &mut Inner,
+        key: SeatKey,
+        pane: &str,
+        decision: Decision,
+        now_ms: u64,
+    ) -> bool {
         match decision {
             Decision::Nothing | Decision::Covered => inner.orders.remove(&key).is_some(),
             Decision::Hold { .. } => false,
             Decision::Order { count } => {
                 if let Some(order) = inner.orders.get_mut(&key) {
-                    let changed = order.count != count;
+                    // A claimed order whose window ran out with no report:
+                    // the flywheel that claimed it died before saying what
+                    // happened. Offer it again, now that a note is allowed.
+                    let reopened = order.claimed_over.take().is_some();
+                    if reopened {
+                        order.retry_at_ms = 0;
+                    }
+                    let changed = reopened || order.count != count || order.pane != pane;
                     order.count = count;
+                    order.pane = pane.to_owned();
                     order.note = toron_core::fallback::note(count);
                     return changed;
                 }
@@ -177,7 +200,9 @@ impl Wake {
                     pin: key.1.clone(),
                     count,
                     note: toron_core::fallback::note(count),
+                    pane: pane.to_owned(),
                     retry_at_ms: 0,
+                    claimed_over: None,
                 };
                 inner.last_order_ms.insert(key.clone(), now_ms);
                 inner.orders.insert(key, order);
@@ -191,15 +216,15 @@ impl Wake {
         let Some(pool) = self.mailbox.index_pool() else {
             return Ok(());
         };
-        let seats: Vec<(String, String)> = sqlx::query_as(
-            "SELECT project_slug, pin FROM agent_bindings WHERE pane_id != '' ORDER BY project_slug, pin",
+        let seats: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT project_slug, pin, pane_id FROM agent_bindings WHERE pane_id != '' ORDER BY project_slug, pin",
         )
         .fetch_all(pool)
         .await?;
         let mut inputs = Vec::with_capacity(seats.len());
-        for (project, pin) in &seats {
+        for (project, pin, pane) in &seats {
             match self.seat_input(project, pin).await {
-                Ok(input) => inputs.push(input),
+                Ok((key, pending, oldest)) => inputs.push((key, pending, oldest, pane.clone())),
                 Err(e) => tracing::debug!("wake: no inbox for {pin} in {project}: {e:#}"),
             }
         }
@@ -208,13 +233,13 @@ impl Wake {
         {
             let mut inner = self.lock();
             let bound: std::collections::HashSet<&SeatKey> =
-                inputs.iter().map(|(k, _, _)| k).collect();
+                inputs.iter().map(|(k, _, _, _)| k).collect();
             let before = inner.orders.len();
             inner.orders.retain(|k, _| bound.contains(k));
             changed |= inner.orders.len() != before;
-            for (key, pending, oldest) in &inputs {
+            for (key, pending, oldest, pane) in &inputs {
                 let decision = self.decide_for(&inner, key, *pending, *oldest, now);
-                changed |= self.apply(&mut inner, key.clone(), decision, now);
+                changed |= self.apply(&mut inner, key.clone(), pane, decision, now);
             }
         }
         if changed {
@@ -230,7 +255,7 @@ impl Wake {
         self.lock()
             .orders
             .values()
-            .filter(|o| o.retry_at_ms <= now)
+            .filter(|o| o.retry_at_ms <= now && o.claimed_over.is_none())
             .cloned()
             .collect()
     }
@@ -248,6 +273,7 @@ impl Wake {
                 .lock()
                 .orders
                 .values()
+                .filter(|o| o.claimed_over.is_none())
                 .map(|o| o.retry_at_ms.saturating_sub(self.now_ms()))
                 .min();
             let until = retry_in.map_or(deadline, |ms| {
@@ -270,9 +296,17 @@ impl Wake {
     }
 
     /// Just before typing: does the order still stand? Re-reads the store,
-    /// so work picked up since the last tick cancels it.
+    /// so work picked up since the last tick cancels it. A standing order is
+    /// claimed: the seat's window starts now, before anything is typed, so a
+    /// flywheel that types and then dies before its report never causes a
+    /// second note in the window. A `deferred` report gives the window back.
     pub async fn check(&self, id: u64) -> Option<Order> {
         let key = Self::by_id(&self.lock(), id)?;
+        if self.lock().orders.get(&key)?.claimed_over.is_some() {
+            // Already claimed: a second carrier, or a retry of a carry-out
+            // that may already have typed. Never a second note.
+            return None;
+        }
         let (_, pending, oldest) = self.seat_input(&key.0, &key.1).await.ok()?;
         let now = self.now_ms();
         let mut inner = self.lock();
@@ -283,10 +317,16 @@ impl Wake {
             inner.orders.remove(&key);
             return None;
         }
+        let previous = inner.last_order_ms.get(&key).copied();
         let order = inner.orders.get_mut(&key)?;
         order.count = pending;
         order.note = toron_core::fallback::note(pending);
-        Some(order.clone())
+        if order.claimed_over.is_none() {
+            order.claimed_over = Some(previous);
+        }
+        let order = order.clone();
+        inner.last_order_ms.insert(key, now);
+        Some(order)
     }
 
     /// flywheel typed the note (`delivered`) or the pane refused it
@@ -302,6 +342,15 @@ impl Wake {
             inner.last_order_ms.insert(key, now);
         } else if let Some(order) = inner.orders.get_mut(&key) {
             order.retry_at_ms = now + RETRY_MS;
+            match order.claimed_over.take() {
+                Some(Some(before)) => {
+                    inner.last_order_ms.insert(key, before);
+                }
+                Some(None) => {
+                    inner.last_order_ms.remove(&key);
+                }
+                None => {}
+            }
         }
         true
     }

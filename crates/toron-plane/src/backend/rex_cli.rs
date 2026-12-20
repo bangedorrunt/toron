@@ -1497,6 +1497,20 @@ pub mod rex_map {
         }
     }
 
+    /// The status a wake may act on (ADR-0045). A wake types text and Enter,
+    /// so it goes only to a live agent that said itself where it is: a shell
+    /// in front means the agent exited or crashed (a kept-open pane), and a
+    /// `done` or `idle` record outlives its program by the OSC 7501 rules, so
+    /// it reads as no status at all. An empty board (no report yet) is no
+    /// status either, never the process guess.
+    pub fn wake_status(board: &Board, order: &[String], view: &ProcessView) -> AgentStatus {
+        if SHELLS.contains(&view.foreground.as_str()) || board.is_empty() {
+            AgentStatus::Unknown
+        } else {
+            status_for_block(board, order, view)
+        }
+    }
+
     /// FNV-1a digest of a capture, for "did this screen move?" wake checks.
     /// It decides nothing about status — only whether a screen changed.
     #[must_use]
@@ -2057,6 +2071,50 @@ mod wire_contract_tests {
             process_status(&view("")),
             AgentStatus::Working,
             "an empty foreground cannot prove a prompt"
+        );
+    }
+
+    /// A wake never types into a dead seat or on a guess. OSC 7501 keeps a
+    /// `done` record after its program exits, so a crashed agent in a
+    /// kept-open pane still shows `done` over a bare shell. Mutation: drop
+    /// the shell check and the first assertion fails.
+    #[test]
+    fn a_wake_reads_no_status_over_a_shell_or_an_empty_board() {
+        use super::rex_map::{ProcessView, board_of, wake_status};
+        let view = |name: &str| ProcessView {
+            foreground: name.into(),
+            cwd: None,
+        };
+        let done = board_of(&json!([{"state": "done", "app": "claude-code"}]));
+        let idle = board_of(&json!([{"state": "idle", "app": "claude-code"}]));
+        let empty = board_of(&json!([]));
+        assert_eq!(
+            wake_status(&done.0, &done.1, &view("zsh")),
+            AgentStatus::Unknown,
+            "a done record over a shell is a dead seat"
+        );
+        assert_eq!(
+            wake_status(&idle.0, &idle.1, &view("bash")),
+            AgentStatus::Unknown,
+            "an idle record over a shell is a dead seat"
+        );
+        assert_eq!(
+            wake_status(&empty.0, &empty.1, &view("opencode")),
+            AgentStatus::Unknown,
+            "no report is no status, never the process guess"
+        );
+        assert_eq!(
+            wake_status(&empty.0, &empty.1, &view("zsh")),
+            AgentStatus::Unknown,
+            "a bare shell is never idle for a wake"
+        );
+        assert_eq!(
+            wake_status(&idle.0, &idle.1, &view("claude")),
+            AgentStatus::Idle
+        );
+        assert_eq!(
+            wake_status(&done.0, &done.1, &view("node")),
+            AgentStatus::Done
         );
     }
 

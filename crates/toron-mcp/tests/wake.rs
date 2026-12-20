@@ -181,6 +181,49 @@ async fn a_seat_without_an_adapter_gets_one_note_after_the_grace_window() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// At most one note per window, even when flywheel types and dies before
+/// it reports: `check` claims the window before anything is typed. A claim
+/// that is never reported is offered again only once the window has passed,
+/// so the wake is late, never lost and never doubled. Mutation: drop the
+/// claim in `check` and the second `check` stands.
+#[tokio::test]
+async fn a_claimed_order_is_never_carried_out_twice() {
+    let (router, mailbox, dir) = serve().await;
+    bind_and_mail(&router, &mailbox, "wakeproj5", "Eli").await;
+    let clock = Arc::new(TestClock(AtomicI64::new(mailbox.now_us())));
+    let wake = Wake::new(mailbox.clone().with_clock(clock.clone()));
+
+    clock.advance_ms(GRACE_MS);
+    wake.tick().await.unwrap();
+    let order = wake.open_orders().pop().expect("an order");
+    assert_eq!(order.pane, "pane-1", "the note goes to the bound pane only");
+    assert!(wake.check(order.id).await.is_some(), "claimed for typing");
+
+    // flywheel typed and died before its report; a restarted carrier asks again.
+    assert!(
+        wake.check(order.id).await.is_none(),
+        "a claim is carried out once"
+    );
+    assert!(
+        wake.open_orders().is_empty(),
+        "a claimed order is not offered"
+    );
+    clock.advance_ms(RETRY_MS);
+    wake.tick().await.unwrap();
+    assert!(wake.open_orders().is_empty(), "still inside the window");
+
+    // The window passes with the mail still unread: one more note, not lost.
+    clock.advance_ms(WINDOW_MS);
+    wake.tick().await.unwrap();
+    let again = wake
+        .open_orders()
+        .pop()
+        .expect("offered again after the window");
+    assert_eq!(again.id, order.id);
+    assert!(wake.check(again.id).await.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_connected_adapter_covers_the_seat_until_it_drops() {
     let (router, mailbox, dir) = serve().await;
