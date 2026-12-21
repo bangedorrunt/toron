@@ -48,8 +48,7 @@ pub fn project_filter(slug: &str) -> Filter {
 /// Project-scoped filter over NIP-32 labels (`#l`).
 ///
 /// Matches `["l", <slug>, "toron"]` events (the tag content at position 1).
-/// Use for relay-crossing queries and federation, where bare `#t` collides
-/// with other applications (ADR-0003 A3).
+/// Use where bare `#t` could collide with other applications (ADR-0003 A3).
 pub fn project_label_filter(slug: &str) -> Filter {
     let tag = SingleLetterTag::LOWERCASE_L;
     Filter::new().custom_tag(tag, slug)

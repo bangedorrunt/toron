@@ -10,7 +10,7 @@
 //!   operator-signed kind-30031 `status:revoked` event, never a NIP-09
 //!   delete (author-only, protocol-illegal cross-key).
 //! - staleness heuristic gates the release (fresh holder → denied).
-//! - a federated observer sees the operator revocation; the lease is resolved
+//! - any observer sees the operator revocation; the lease is resolved
 //!   revoked by projection key-priority with NO NIP-09 dependence.
 //!
 //! Deterministic: uses a fresh holder (never stale) to assert the staleness

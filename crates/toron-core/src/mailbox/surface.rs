@@ -2038,7 +2038,7 @@ mod tests {
         for g in ["*", "repo:flywheel", "pin/abc", "chan/general"] {
             assert!(is_group_target(g), "{g}");
         }
-        for p in ["MistyCreek", "grok-1", "captain", ""] {
+        for p in ["MistyCreek", "pi-1", "captain", ""] {
             assert!(!is_group_target(p), "{p}");
         }
         assert!(loop_refused_msg("a -> b burst").contains("loop_refused"));

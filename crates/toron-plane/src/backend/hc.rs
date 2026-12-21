@@ -1553,7 +1553,6 @@ fn kind_process_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "opencode" | "oc" => &["opencode"],
         "pi" => &["pi"],
-        "grok" | "gk" => &["grok", "grok-build"],
         _ => &[],
     }
 }

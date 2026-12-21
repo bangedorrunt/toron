@@ -3,8 +3,8 @@
 //!
 //! Hermetic: the environment is cleared and HOME, XDG and the data dir are a
 //! throwaway directory per test. A fresh reader's committed pull cursor is 0,
-//! served with a stable JSON shape the doorbell ring guard can take as the
-//! one notion of consumed.
+//! served with a stable JSON shape readers can take as the one notion of
+//! consumed.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;

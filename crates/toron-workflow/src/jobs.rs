@@ -10,8 +10,7 @@
 //! frozen registry).
 //!
 //! Claim resolution on the InProcessBus is a **total order** — the first
-//! observed `43002` for a `(job-id, e)` wins. Relay federation was removed
-//! on 2026-12-15, so there is no cross-relay claim race to resolve.
+//! observed `43002` for a `(job-id, e)` wins.
 
 use std::collections::HashMap;
 

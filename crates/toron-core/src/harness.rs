@@ -9,8 +9,6 @@ pub enum Harness {
     Pi,
     Opencode,
     Claude,
-    Grok,
-    Codex,
     Other,
 }
 
@@ -20,8 +18,6 @@ impl Harness {
             "pi" => Self::Pi,
             "opencode" | "oc" => Self::Opencode,
             "claude" | "claude-code" | "cc" => Self::Claude,
-            "grok" | "gk" => Self::Grok,
-            "codex" | "cx" => Self::Codex,
             _ => Self::Other,
         }
     }

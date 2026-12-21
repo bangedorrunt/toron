@@ -11,7 +11,6 @@
 #   4. urgent peer mail is acked, replied to, and receipted
 #   5. done mail lands in the thread
 #   6. optional: supervisor view exposes queued input / not_started
-#   7. optional: doorbell why sees canonical flywheel-<project>* scope
 #
 # Usage:
 #   bash scripts/e2e-behavior.sh
@@ -174,13 +173,13 @@ assert_jq "$ROOT/thread-done.json" 'map(select(.subject | contains("done"))) | l
 run receipt set --corr "$CORR" --state resulted >"$ROOT/receipt-resulted.json"
 assert_jq "$ROOT/receipt-resulted.json" '.state == "resulted"'
 
-step "flywheel supervisor queue and doorbell scope"
+step "flywheel supervisor queue"
 FLYWHEEL="${FLYWHEEL_BIN:-}"
 if [[ -z "$FLYWHEEL" || ! -x "$FLYWHEEL" ]]; then
-    printf 'SKIP: set FLYWHEEL_BIN to a rebuilt flywheel to test supervisor/doorbell\n'
+    printf 'SKIP: set FLYWHEEL_BIN to a rebuilt flywheel to test the supervisor\n'
 else
     FW="$ROOT/flywheel"
-    mkdir -p "$FW/home" "$FW/config" "$FW/state" "$FW/data" "$FW/state/flywheel/journals"
+    mkdir -p "$FW/home" "$FW/config" "$FW/state" "$FW/data"
     (
         export HOME="$FW/home"
         export XDG_CONFIG_HOME="$FW/config"
@@ -194,24 +193,6 @@ else
             "$FW/view.json" >/dev/null || {
             cat "$FW/view.json" >&2
             die "supervisor view must expose queued input and not_started"
-        }
-
-        printf '%s\n' \
-            "{\"actions\":[],\"msg\":{\"rt_kind\":\"Watch\"},\"pins\":[\"$A\"],\"seq\":0,\"subscriber\":\"workspace:flywheel-$PROJECT-rk\",\"ts\":\"2026-11-09T00:00:00Z\",\"v\":2,\"workspace\":\"flywheel-$PROJECT-rk\"}" \
-            >"$FW/state/flywheel/journals/doorbell-journal-flywheel-$PROJECT-rk.jsonl"
-        "$FLYWHEEL" doorbell why "$PROJECT" "$A" >"$FW/why.out" 2>"$FW/why.err"
-        grep -q "flywheel-$PROJECT-rk" "$FW/why.out" || {
-            cat "$FW/why.out" >&2
-            cat "$FW/why.err" >&2
-            die "doorbell why did not find the canonical workspace row"
-        }
-        grep -q 'Watch' "$FW/why.out" || {
-            cat "$FW/why.out" >&2
-            die "doorbell why did not render the journaled Watch row"
-        }
-        ! grep -q 'flywheel-other' "$FW/why.err" || {
-            cat "$FW/why.err" >&2
-            die "doorbell why admitted an out-of-scope workspace"
         }
     )
 fi

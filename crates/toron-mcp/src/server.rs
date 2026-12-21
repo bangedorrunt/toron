@@ -178,10 +178,10 @@ pub const SUPPORTED_PROTOCOL_VERSIONS: &[ProtocolVersion] = &[
 ];
 
 /// Typed fallback for `events/*` and `signal/*` on an older negotiated
-/// session: the seat must know to use the doorbell instead of guessing at a
-/// protocol error.
+/// session: the seat must know it is woken by toron serve's typed wake note
+/// instead of guessing at a protocol error.
 pub const EVENTS_NEED_NEW_PROTOCOL: &str =
-    "events require MCP protocol 2026-07-28; use the doorbell fallback";
+    "events require MCP protocol 2026-07-28; toron serve wakes this seat with a typed note instead";
 
 fn events_version_error(
     method: &str,

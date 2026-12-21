@@ -33,7 +33,7 @@ pub struct PersonaPack {
 pub struct AgentProfile {
     /// Display name (project-scoped).
     pub name: String,
-    /// Agent program (pi / opencode / grok).
+    /// Agent program (pi / opencode / claude).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
     /// Model id.

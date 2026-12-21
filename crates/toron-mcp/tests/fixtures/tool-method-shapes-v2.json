@@ -5590,7 +5590,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "agent_name": {
-            "description": "The identity to look up: a REGISTERED adjective+noun pin, canonical\nname, folded alias, or npub. `name` is accepted as a serde alias\n(grok/other wrappers pass `name`); the field stays REQUIRED (both\nmissing fails — never defaults to $USER or a generated pin).",
+            "description": "The identity to look up: a REGISTERED adjective+noun pin, canonical\nname, folded alias, or npub. `name` is accepted as a serde alias\n(some wrappers pass `name`); the field stays REQUIRED (both\nmissing fails — never defaults to $USER or a generated pin).",
             "type": "string"
           },
           "commit_limit": {

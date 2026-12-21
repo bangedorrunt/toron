@@ -24,7 +24,7 @@
 //!
 //! Lives in toron-core because it speaks backend vocabulary (`PaneId`,
 //! `AgentStatus`) and nothing else: no tokio, no Nostr types, no
-//! flywheel/doorbell imports. Flywheel prompt paths adopt it as callers;
+//! flywheel imports. Flywheel prompt paths adopt it as callers;
 //! other loops follow only if the pattern earns it.
 
 use super::types::PaneId;

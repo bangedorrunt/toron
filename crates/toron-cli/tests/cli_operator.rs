@@ -1,6 +1,6 @@
 // governed-by: ADR-0003
 
-//! bd-led.8.2 acceptance: operator commands (doctor/metrics/key/project/relay/backend).
+//! bd-led.8.2 acceptance: operator commands (doctor/metrics/key/project/backend).
 //!
 //! Shells out to the built `toron` binary. No network: herdr probes are local
 //! socket connects, NIP-11 is explicitly unwired, and key ops use the env
@@ -444,18 +444,6 @@ fn project_list_is_object_with_projects_array() {
 }
 
 #[test]
-fn relay_list_defaults_empty() {
-    let out = run(&["relay", "list", "--json"]);
-    assert!(out.status.success());
-    let value = parse(&out.stdout);
-    assert_eq!(
-        value["relays"],
-        serde_json::json!([]),
-        "relays must default empty (zero egress)"
-    );
-}
-
-#[test]
 fn agent_bootstrap_registers_and_reserves() {
     let args = [
         "agent",
@@ -489,18 +477,6 @@ fn agent_bootstrap_registers_and_reserves() {
         second["created"],
         serde_json::json!(false),
         "second bootstrap upserts, got {second}"
-    );
-}
-
-#[test]
-fn relay_add_returns_proposed_list() {
-    let out = run(&["relay", "add", "wss://relay.example.com", "--json"]);
-    assert!(out.status.success());
-    let value = parse(&out.stdout);
-    assert_eq!(
-        value["relays"],
-        serde_json::json!(["wss://relay.example.com"]),
-        "relay add must propose the appended list, got {value}"
     );
 }
 

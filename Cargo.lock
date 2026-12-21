@@ -1773,12 +1773,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "negentropy"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0efe882e02d206d8d279c20eb40e03baf7cb5136a1476dc084a324fbc3ec42d"
-
-[[package]]
 name = "nostr"
 version = "0.45.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3374,7 +3368,6 @@ dependencies = [
  "getrandom 0.3.4",
  "git2",
  "hex",
- "negentropy",
  "nostr",
  "papaya",
  "parking_lot",

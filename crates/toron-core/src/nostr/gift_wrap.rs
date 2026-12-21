@@ -98,8 +98,8 @@ pub fn gift_wrap_with_urgency(
 /// Like [`gift_wrap_with_urgency`], plus an outer `["mid", ..]` tag carrying
 /// the mail's visible id in the clear (same exposure class as urgency: an
 /// opaque id, never content). Readers without the recipient key — the
-/// events dispatcher — use it to join a delivery to the doorbell's wake,
-/// which keys on the mail id (bd-s3-fallback-no-ring-nelgv).
+/// events dispatcher — use it to join a delivery to its wake, which keys on
+/// the mail id.
 pub fn gift_wrap_with_urgency_and_mid(
     sender: &Keys,
     recipient: &PublicKey,

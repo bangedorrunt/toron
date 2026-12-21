@@ -46,7 +46,6 @@ fn status_json_parses() {
     let value: serde_json::Value =
         serde_json::from_str(&text).expect("status --json must emit valid JSON");
     assert!(value.is_object());
-    assert_eq!(value["relays"], serde_json::json!([]));
 }
 
 #[test]
@@ -81,16 +80,10 @@ fn config_show_emits_effective_defaults() {
     assert!(out.status.success());
     let value: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("config --json must parse");
-    assert_eq!(
-        value["relays"],
-        serde_json::json!([]),
-        "zero egress by default"
-    );
     assert_eq!(value["envelope_ttl_days"], serde_json::json!(90));
     // ADR-0045 rex-first: the shipped default is `auto` (rex primary, hc
     // fallback), not the pre-rex `hc` literal (bd-config-default-test-red-98gy).
     assert_eq!(value["backend"], serde_json::json!("auto"));
-    assert_eq!(value["federation_auth"], serde_json::json!(false));
     assert_eq!(value["proof_scheme"], serde_json::json!("schnorr"));
 }
 

@@ -4,21 +4,18 @@
 //! Bus trait + Filter/Subscription model.
 //!
 //! Mailbox core and projection depend only on [`Bus`]; the one bus is
-//! `InProcessBus` inside toron serve. Relay federation (`RelayBus`) was
-//! removed on 2026-12-15 with the nostr-sdk dependency.
+//! `InProcessBus` inside toron serve. Events never leave the machine.
 
 pub mod addressable;
 pub mod common;
 pub mod convergence;
 pub mod egress;
 pub mod event_store;
-pub mod federation;
 pub mod filter;
 pub mod http_guard;
 pub mod in_process;
 pub mod inspection;
 pub mod presence;
-pub mod reconcile;
 pub mod scoping;
 pub mod subscription;
 pub mod ttl;
@@ -33,7 +30,6 @@ pub use convergence::{
     tick as convergence_tick,
 };
 pub use event_store::BusEventStore;
-pub use federation::{FederationIssue, FederationMode, FederationPolicy, PowDifficulty};
 pub use filter::{
     Filter, LabelValue, authors_project_filter, kind_project_filter, project_filter,
     project_label_filter,

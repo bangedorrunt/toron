@@ -14,7 +14,6 @@ pub use ::nostr::event::{
 };
 pub use ::nostr::filter::{Filter, MatchEventOptions, SingleLetterTag};
 pub use ::nostr::key::{Keys, PublicKey, SecretKey};
-pub use ::nostr::message::{ClientMessage, RelayMessage, SubscriptionId};
 pub use ::nostr::types::Timestamp;
 
 pub mod event;

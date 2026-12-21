@@ -245,22 +245,6 @@ fn conformance_stale_takeover_identity() {
     ));
 }
 
-/// (5) Tripwire: the 1s snapshot pump and the socket consumer are never both
-/// live. Today the pump is live and the socket is absent, so this passes;
-/// when slice B lands the socket tail it must delete the pump or fail here.
-#[test]
-fn conformance_tripwire_single_live_path() {
-    const PLANE: &str = include_str!("../../toron-cli/src/plane.rs");
-    const PUMP_MARKER: &str = "Re-snapshot sqlite each tick";
-    const SOCK_MARKER: &str = "wake.sock";
-    let pump_live = PLANE.contains(PUMP_MARKER);
-    let sock_live = PLANE.contains(SOCK_MARKER);
-    assert!(
-        !(pump_live && sock_live),
-        "tripwire: snapshot pump and socket consumer both live"
-    );
-}
-
 /// (6) Quiet-vs-deaf preserved: recent heartbeat with zero events is quiet
 /// (not deaf); only a stale heartbeat is deaf; boundary is exact.
 #[test]

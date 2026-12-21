@@ -15,9 +15,6 @@ backend = "hc"
 # Operator key path (NIP-49 ncryptsec, 0600). Never the secret itself.
 # operator_key = "~/.config/toron/operator_nsec"
 
-# Federation relays — EMPTY by default = zero network egress (opt-in).
-# relays = ["wss://relay.example.com"]
-
 # Bus envelope TTL (NIP-40 expiration), days. Default 90 (open Q #1).
 envelope_ttl_days = 90
 
@@ -33,11 +30,6 @@ envelope_ttl_days = 90
 
 # git2 override binary (AM-Rust TORON_GIT_BINARY parity).
 # git_binary = "/usr/local/bin/git"
-
-# Federation hardening (A4) — all default OFF; never silently enabled.
-# federation_auth = true            # NIP-42 AUTH membership gate
-# federation_pow = 20               # NIP-13 POW difficulty
-# federation_allowlist = ["wss://trusted-relay.example.com"]
 
 # --- Keyring priority (open Q #2, resolved as recommended) ---
 # Key material is unlocked in this order at process start:

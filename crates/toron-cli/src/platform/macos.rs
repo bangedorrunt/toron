@@ -306,7 +306,7 @@ pub fn plist_xml(label: &str, binary: &Path, addr: &str, env: &PlistEnv<'_>) -> 
 
 /// Hourly copy-truncate of the toron serve logs (bd-741i).
 ///
-/// Weekly rotation left the serve logs at 1.3GB (`RUST_LOG=info` doorbell
+/// Weekly rotation once left the serve logs at 1.3GB (a `RUST_LOG=info`
 /// poll-fail storm). Hourly + 1 MiB threshold caps both daemons. Pure —
 /// golden-tested.
 pub fn logrotate_plist_xml() -> String {

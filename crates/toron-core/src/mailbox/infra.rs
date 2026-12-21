@@ -235,7 +235,6 @@ mod tests {
     use crate::bus::in_process::{InProcessBus, InProcessBusConfig};
     use crate::index::schema;
     use crate::keys;
-    use crate::nostr::{Keys, SubscriptionId, Timestamp};
     use sqlx::SqlitePool;
 
     async fn test_mailbox(
@@ -437,7 +436,4 @@ mod tests {
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
-
-    #[allow(dead_code)]
-    fn _keep(_: &Keys, _: SubscriptionId, _: Timestamp) {}
 }

@@ -384,10 +384,6 @@ pub const CLI_COVER: &[(&str, Cover)] = &[
     ("project list", Cover::CliOnly("not built yet")),
     ("stack show", Cover::CliOnly("reads the local stack.toml")),
     ("stack init", Cover::CliOnly("writes the local stack.toml")),
-    ("relay list", Cover::CliOnly("not built yet")),
-    ("relay add", Cover::CliOnly("not built yet")),
-    ("relay remove", Cover::CliOnly("not built yet")),
-    ("relay info", Cover::CliOnly("not built yet")),
     (
         "backend list",
         Cover::CliOnly("reads the local pane backends"),

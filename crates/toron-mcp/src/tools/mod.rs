@@ -318,8 +318,8 @@ mod tests {
     }
 
     /// bd-pin-public-plane-s-easy.8: `whois` accepts the identity as
-    /// `agent_name` (canonical) OR `name` (serde alias — grok/other wrappers
-    /// pass `name`). Both missing still fails (required identity field).
+    /// `agent_name` (canonical) OR `name` (serde alias — some wrappers pass
+    /// `name`). Both missing still fails (required identity field).
     #[test]
     fn whois_args_accepts_name_alias_and_stays_required() {
         let by_agent_name: WhoisArgs = serde_json::from_value(json!({

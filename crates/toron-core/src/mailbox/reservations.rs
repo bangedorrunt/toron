@@ -4459,8 +4459,8 @@ mod tests {
     async fn test_glob_holder_is_visible_to_a_literal_inside_it() {
         const HELD: &str = "crates/*/src/*.rs";
         const MATRIX: &[(&str, bool)] = &[
-            ("crates/doorbell-rt/src/store.rs", true),
-            ("crates/doorbell-rt/src/*.rs", true),
+            ("crates/wake-rt/src/store.rs", true),
+            ("crates/wake-rt/src/*.rs", true),
             (HELD, true),
             ("crates/other/src/x.rs", true),
             ("docs/readme.md", false),
@@ -4574,7 +4574,7 @@ mod tests {
                 "demo",
                 "TealMarlin",
                 &[
-                    "crates/doorbell-rt/src/store.rs".to_string(),
+                    "crates/wake-rt/src/store.rs".to_string(),
                     "docs/readme.md".to_string(),
                 ],
             )
@@ -4603,7 +4603,7 @@ mod tests {
             .map(|c| c.path.as_str())
             .collect();
         assert!(
-            soft_paths.contains(&"crates/doorbell-rt/src/store.rs"),
+            soft_paths.contains(&"crates/wake-rt/src/store.rs"),
             "the declared path is named, with its holder: {:?}",
             report.soft_conflicts
         );
@@ -4657,8 +4657,8 @@ mod tests {
     fn test_glob_matcher_agrees_with_the_matrix() {
         const HELD: &str = "crates/*/src/*.rs";
         for (path, should_conflict) in [
-            ("crates/doorbell-rt/src/store.rs", true),
-            ("crates/doorbell-rt/src/*.rs", true),
+            ("crates/wake-rt/src/store.rs", true),
+            ("crates/wake-rt/src/*.rs", true),
             (HELD, true),
             ("crates/other/src/x.rs", true),
             ("docs/readme.md", false),

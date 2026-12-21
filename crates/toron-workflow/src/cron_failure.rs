@@ -5,7 +5,7 @@
 //! does, and surface the decision to the embedding.
 //!
 //! toron never imports flywheel (ADR-0003 3A), and `br create` + kind-14 DMs
-//! are flywheel capabilities. So this module owns the DECISION (pure, TDD)
+//! are flywheel capabilities. So this module owns the DECISION (pure, tested)
 //! and records it on a [`PolicySink`] side-channel (same idiom as
 //! [`crate::engine::ApprovalSink`]); the embedding reads the sink and performs
 //! the side effects (bead / escalate DM). The decision is:

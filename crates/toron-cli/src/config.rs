@@ -20,8 +20,7 @@ pub const DEFAULT_ENVELOPE_TTL_DAYS: u64 = 90;
 ///   - project: `./.toron.toml` (`TORON_CONFIG` overrides the project path)
 ///
 /// Operational defaults (ADR-0003 open Q resolved): bus envelope TTL global
-/// 90 days + per-project override; federation relays empty (zero egress);
-/// proof gate off (schnorr); federation hardening (AUTH/POW/allowlist) off.
+/// 90 days + per-project override; proof gate off (schnorr).
 /// Keyring unlock priority: macOS Keychain → Linux Secret Service →
 /// passphrase file. See `examples/toron.sample.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -33,9 +32,6 @@ pub struct Config {
     pub backend: Option<String>,
     /// Operator key path (ncryptsec; 0600; never the secret itself).
     pub operator_key: Option<PathBuf>,
-    /// Federation relays (empty default = no network egress; opt-in).
-    #[serde(default)]
-    pub relays: Vec<String>,
     /// Bus envelope TTL in days (NIP-40 `expiration`; default 90).
     pub envelope_ttl_days: Option<u64>,
     /// Per-project envelope TTL override map (project slug → days).
@@ -50,13 +46,6 @@ pub struct Config {
     pub proof_scheme: Option<String>,
     /// `git2` override binary path (AM-Rust `TORON_GIT_BINARY` parity).
     pub git_binary: Option<PathBuf>,
-    /// Federation hardening: NIP-42 AUTH membership gate. Default off.
-    pub federation_auth: Option<bool>,
-    /// Federation hardening: NIP-13 POW difficulty. Default off.
-    pub federation_pow: Option<u8>,
-    /// Federation hardening: relay allowlist. Default empty (reject all).
-    #[serde(default)]
-    pub federation_allowlist: Vec<String>,
     /// Extra MCP-over-HTTP `Host` values (Tailnet service names, reverse
     /// proxies). Loopback stays allowed; rmcp rejects anything else by
     /// default, which breaks `tailscale serve` (it forwards the Tailnet
@@ -146,9 +135,6 @@ impl Config {
         if other.operator_key.is_some() {
             self.operator_key = other.operator_key;
         }
-        if !other.relays.is_empty() {
-            self.relays = other.relays;
-        }
         if other.envelope_ttl_days.is_some() {
             self.envelope_ttl_days = other.envelope_ttl_days;
         }
@@ -166,15 +152,6 @@ impl Config {
         }
         if other.git_binary.is_some() {
             self.git_binary = other.git_binary;
-        }
-        if other.federation_auth.is_some() {
-            self.federation_auth = other.federation_auth;
-        }
-        if other.federation_pow.is_some() {
-            self.federation_pow = other.federation_pow;
-        }
-        if !other.federation_allowlist.is_empty() {
-            self.federation_allowlist = other.federation_allowlist;
         }
         if !other.mcp_allowed_hosts.is_empty() {
             self.mcp_allowed_hosts = other.mcp_allowed_hosts;

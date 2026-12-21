@@ -182,7 +182,7 @@ async fn events_answer_a_typed_fallback_on_old_sessions() -> anyhow::Result<()> 
     );
     assert!(
         text.contains(EVENTS_NEED_NEW_PROTOCOL),
-        "older sessions get the doorbell-fallback pointer: {text}"
+        "older sessions get the typed-note fallback pointer: {text}"
     );
 
     let new_router = isolated_router().await?;

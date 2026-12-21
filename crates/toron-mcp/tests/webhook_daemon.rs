@@ -104,9 +104,9 @@ async fn an_addressed_mail_produces_one_signed_webhook_post_then_no_duplicate_on
     .await
     .expect("dispatcher starts");
     // Publish a catalogue fact on the REAL bus: kind 9 addressed to the
-    // webhook subscriber's pin. (bd-crt8o: the mail-delivered toron-kind is
-    // the doorbell's private ring and no longer maps to mail.addressed, so
-    // the fixture is a bare addressed post, the shape the feed classifies.)
+    // webhook subscriber's pin. (bd-crt8o: the mail-delivered toron-kind no
+    // longer maps to mail.addressed, so the fixture is a bare addressed
+    // post, the shape the feed classifies.)
     let keys = toron_core::nostr::Keys::generate();
     let ev = toron_core::nostr::event::build_event(
         &keys,

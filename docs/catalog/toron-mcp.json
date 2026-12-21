@@ -2351,11 +2351,6 @@
       "name": "stack"
     },
     {
-      "args": "list, add, remove, info",
-      "description": "Relay federation config: list/add/remove/info (config-backed)",
-      "name": "relay"
-    },
-    {
       "args": "list, status, default",
       "description": "Backend selection: list/status/default",
       "name": "backend"
@@ -2416,7 +2411,7 @@
       "name": "board"
     }
   ],
-  "generated_at": "2026-12-16T05:24:33Z",
+  "generated_at": "2026-12-21T08:18:45Z",
   "resources": [
     {
       "description": "List projects known to toron.",
@@ -2782,7 +2777,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "agent_name": {
-            "description": "The identity to look up: a REGISTERED adjective+noun pin, canonical\nname, folded alias, or npub. `name` is accepted as a serde alias\n(grok/other wrappers pass `name`); the field stays REQUIRED (both\nmissing fails — never defaults to $USER or a generated pin).",
+            "description": "The identity to look up: a REGISTERED adjective+noun pin, canonical\nname, folded alias, or npub. `name` is accepted as a serde alias\n(some wrappers pass `name`); the field stays REQUIRED (both\nmissing fails — never defaults to $USER or a generated pin).",
             "type": "string"
           },
           "commit_limit": {

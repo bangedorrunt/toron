@@ -7,8 +7,8 @@
 //!
 //! The rules, over every `.rs` file under `crates/*/tests/` and `crates/*/src/`:
 //! 1. No `Command::new(...)` (std or tokio) may take the binary directly:
-//!    `CARGO_BIN_EXE_*`, `toron_bin()`, or a literal `"toron"` / `"flywheel"` /
-//!    `"doorbell"`. Those go through the harness, which builds the command.
+//!    `CARGO_BIN_EXE_*`, `toron_bin()`, or a literal `"toron"` / `"flywheel"`.
+//!    Those go through the harness, which builds the command.
 //! 2. Any other mention of `CARGO_BIN_EXE_` (a path used for PATH, or handed
 //!    to `script(1)`) must say why it is safe: a `spawn-harness:` comment on
 //!    the same line or within the three lines above it.
@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-const BINARIES: &[&str] = &["\"toron\"", "\"flywheel\"", "\"doorbell\""];
+const BINARIES: &[&str] = &["\"toron\"", "\"flywheel\""];
 
 /// `(line number, line)` for every violation in one file's source.
 fn violations(source: &str) -> Vec<(usize, String)> {

@@ -3,10 +3,10 @@
 
 //! SC-3 — to/cc/bcc privacy matrix (P1 / v1 gate).
 //!
-//! Actors: Pi-α (sender), OC-β (to), Grok-γ (cc), Pi-δ + Pi-ε (bcc).
+//! Actors: Pi-α (sender), OC-β (to), Agy-γ (cc), Pi-δ + Pi-ε (bcc).
 //!
 //! Assert (ADR G3):
-//! - OC-β / Grok-γ rumors list to+cc, NO bcc.
+//! - OC-β / Agy-γ rumors list to+cc, NO bcc.
 //! - each bcc's rumor lists to+cc+itself but NOT the other bcc.
 //! - non-recipients cannot unwrap (cryptographically enforced).
 //!

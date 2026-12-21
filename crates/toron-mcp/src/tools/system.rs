@@ -323,7 +323,7 @@ pub struct WhoisArgs {
     pub project_key: String,
     /// The identity to look up: a REGISTERED adjective+noun pin, canonical
     /// name, folded alias, or npub. `name` is accepted as a serde alias
-    /// (grok/other wrappers pass `name`); the field stays REQUIRED (both
+    /// (some wrappers pass `name`); the field stays REQUIRED (both
     /// missing fails — never defaults to $USER or a generated pin).
     #[serde(alias = "name")]
     pub agent_name: String,

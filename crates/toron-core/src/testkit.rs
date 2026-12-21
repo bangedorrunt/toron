@@ -119,7 +119,7 @@ pub fn pid_alive(pid: u32) -> bool {
 /// directory its own harness marker names).
 ///
 /// A spawned child gets the SAME directory, so a test and the `toron` it runs
-/// agree on the data root, the config home and the state home (`wake.sock`)
+/// agree on the data root, the config home and the state home
 /// by construction instead of by inheriting the operator's.
 pub fn harness_root() -> std::path::PathBuf {
     crate::config::ambient_sandbox()

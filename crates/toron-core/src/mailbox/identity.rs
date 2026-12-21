@@ -2039,7 +2039,7 @@ pub fn spawn_registry_bindings(json: &str) -> Vec<SpawnRegistryBinding> {
 }
 
 /// bd-zoir: pure — is `stem` (a registry file name without `.json`) a key
-/// for `slug`? Flywheel's `doorbell_core::registry_key` is the bare project
+/// for `slug`? Flywheel's `state::spawn_registry_key` is the bare project
 /// string, or `<base>-<8 lowercase hex>` when the project resolved to a
 /// directory. Exact suffix matching keeps a dashy sibling (`flywheel-toron`)
 /// from answering for `flywheel`.

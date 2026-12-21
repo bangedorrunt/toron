@@ -12,7 +12,7 @@
 //! monotonic `local_seq` — never the envelope `created_at`.
 //!
 //! **Idempotency (beads-review):** a re-delivered kind-1059 (bus redelivery,
-//! federation replay, duplicate wrap) MUST NOT duplicate a Git commit or a
+//! replay, duplicate wrap) MUST NOT duplicate a Git commit or a
 //! SQLite row. Dedup key = `(recipient-npub, rumor-id)`; the rumor id is the
 //! canonical `UnsignedEvent` id (content-addressed). The pipeline also keeps a
 //! per-wrap event-id guard so the same wrap arriving twice is a no-op.
@@ -2239,8 +2239,8 @@ mod tests {
 
     /// P3 (bd-p3-replay-dedup-per-sink-nve6): the git sink's dedup SURVIVES a
     /// process restart — a NEW sink instance on the same archive root must
-    /// not re-project (marker file on disk), so federation replay after a
-    /// crash cannot duplicate commits.
+    /// not re-project (marker file on disk), so a replay after a crash
+    /// cannot duplicate commits.
     #[tokio::test]
     async fn git_sink_restart_persists_dedup() {
         let sender = keys();

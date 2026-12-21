@@ -1,7 +1,7 @@
 // governed-by: ADR-0003
 // governed-by: ADR-0004 (run_doctor_reconstruct — Ship 3)
 
-//! Operator surface (bd-led.8.2): doctor/metrics/key/project/relay/backend.
+//! Operator surface (bd-led.8.2): doctor/metrics/key/project/backend.
 //!
 //! The daemon-persona commands. Read ops emit JSON on stdout (clig.dev:
 //! stdout = data, stderr = messages). Exit-code discipline: 0 ok · 1 runtime ·
@@ -19,7 +19,7 @@ use crate::cli::{
     AgentCommand, BackendCommand, Command, ContactCommand, DoctorArgs, DoctorCmd,
     DoctorReconstructArgs, GuardCommand, JudgmentCommand, KeyCommand, KeyGenerateArgs,
     KeyInspectArgs, MailCommand, PaneCommand, ProductCommand, ProjectCommand, ProjectEnsureArgs,
-    RelayCommand, RelayUrlArg, ReserveCommand, SlotCommand,
+    ReserveCommand, SlotCommand,
 };
 use crate::config::Config;
 use crate::output::{OutputFormat, render_json};
@@ -1427,33 +1427,6 @@ pub fn run_project(cmd: &ProjectCommand) -> anyhow::Result<()> {
     match cmd {
         ProjectCommand::Ensure(args) => run_project_ensure(args),
         ProjectCommand::List => run_project_list(),
-    }
-}
-
-pub fn run_relay(cfg: &Config, cmd: &RelayCommand) -> anyhow::Result<()> {
-    match cmd {
-        RelayCommand::List => print_json(&json!({ "relays": cfg.relays })),
-        RelayCommand::Add(RelayUrlArg { url }) => {
-            let mut relays = cfg.relays.clone();
-            if !relays.iter().any(|r| r == url) {
-                relays.push(url.clone());
-            }
-            print_json(&json!({
-                "relays": relays,
-                "note": "persist via .toron.toml (config write-back not wired)",
-            }))
-        }
-        RelayCommand::Remove(RelayUrlArg { url }) => {
-            let relays: Vec<String> = cfg.relays.iter().filter(|r| *r != url).cloned().collect();
-            print_json(&json!({
-                "relays": relays,
-                "note": "persist via .toron.toml (config write-back not wired)",
-            }))
-        }
-        RelayCommand::Info(RelayUrlArg { url }) => print_json(&json!({
-            "url": url,
-            "note": "NIP-11 fetch not wired (bd-led.3.4+)",
-        })),
     }
 }
 

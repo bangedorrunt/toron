@@ -170,7 +170,7 @@ pub fn catalogue() -> Vec<CatalogueEvent> {
 /// A bus fact reduced to the fields the classifier needs (no Nostr types).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fact {
-    /// The bus event's OWN unique id — D8 bridges and doorbell dedupe by it.
+    /// The bus event's OWN unique id — D8 bridges dedupe by it.
     pub id: String,
     pub kind: u16,
     pub toron_kind: Option<String>,
@@ -186,7 +186,7 @@ pub struct Fact {
     /// Typed data, never parsed out of the sealed body.
     pub importance: Option<String>,
     /// The mail's visible id from the wrap's outer `mid` tag: the one id a
-    /// keyless reader (dispatcher, plugin) shares with the doorbell wake.
+    /// keyless reader (dispatcher, plugin) shares with the mail's wake.
     pub mail_id: Option<String>,
 }
 
@@ -212,10 +212,9 @@ pub fn classify(fact: &Fact, subscriber_pin: &str) -> Option<EventName> {
         return Some(EventName::PolicyChanged);
     }
     if fact.toron_kind.as_deref() == Some("mail-delivered") {
-        // bd-crt8o: the kind-9 mail-delivered wake is the doorbell's private
-        // ring (wake.sock, deferred highwater), not a second feed event. The
-        // sealed gift wrap is the one mail.addressed source per mail, so one
-        // send emits one event instead of two with distinct ids.
+        // bd-crt8o: the kind-9 mail-delivered wake is not a second feed
+        // event. The sealed gift wrap is the one mail.addressed source per
+        // mail, so one send emits one event instead of two with distinct ids.
         return None;
     }
     if matches!(fact.kind, 9 | 1059) {

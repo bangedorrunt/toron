@@ -1,5 +1,5 @@
 // governed-by: ADR-0007
-// governed-by: ADR-0036 (daemon state dir — wake.sock discovery)
+// governed-by: ADR-0036 (daemon state dir discovery)
 // governed-by: ADR-0038 (canonical operator key path — config home, not data root)
 #![forbid(unsafe_code)]
 
@@ -188,7 +188,7 @@ pub fn ambient_sandbox() -> Option<Sandbox> {
 /// In production it is the value. Under test, a scratch value is honoured (a
 /// test's fixture home) and anything else is mapped into the sandboxed home,
 /// so that every path derived from it (the operator key, the passphrase, the
-/// state dir and wake.sock, the flywheel config, launchd / systemd unit dirs)
+/// state dir, the flywheel config, launchd / systemd unit dirs)
 /// lands in the sandbox. An unset variable stays unset.
 pub fn resolve_home_var(
     name: &str,
@@ -519,7 +519,7 @@ pub fn ensure_operator_key_at(
 }
 
 /// Ambient environment inputs to daemon **state**-dir resolution (pidfiles,
-/// logs, `wake.sock`). Pure struct so resolution is unit-testable without
+/// logs). Pure struct so resolution is unit-testable without
 /// mutating the process-global env — mirrors [`DataRootEnv`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StateDirEnv {
@@ -548,12 +548,8 @@ impl StateDirEnv {
 /// relative `toron-state` name the CLI always used.
 ///
 /// The single derivation for state-side discovery (ADR-0036 Spec 2,
-/// bd-ewsi): pidfiles, logs, and `wake.sock` resolve through here — the
-/// serve-side sidecar bind and the consumer-side discoveries (toron-cli
-/// slice B, doorbell `discover_from`) share it, so producer and consumers
-/// cannot disagree about the path by construction. Deriving independently
-/// is the exact starvation this closes: every consumer dialed
-/// `$XDG_STATE_HOME/toron/wake.sock` while nothing served it.
+/// bd-ewsi): pidfiles and logs resolve through here, so serve and every
+/// consumer cannot disagree about the path by construction.
 pub fn resolve_state_dir(env: &StateDirEnv) -> PathBuf {
     if let Some(dir) = &env.stack_state_dir {
         return dir.clone();
@@ -1034,7 +1030,7 @@ mod tests {
 
     /// In this very process (a test binary, whatever HOME the runner gave it),
     /// every ambient home-derived path is the sandbox's or a scratch fixture:
-    /// the operator key, the passphrase files, the state dir (wake.sock), and
+    /// the operator key, the passphrase files, the state dir, and
     /// flywheel's git-facts journal. Never the operator's.
     #[test]
     fn this_test_binarys_config_and_state_paths_are_sandboxed() {

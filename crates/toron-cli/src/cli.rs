@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 /// toron: a Nostr-native agent mailbox.
 ///
 /// Two personas from one surface:
-///   - Operators: daemon lifecycle, keys, projects, relays, backend, doctor.
+///   - Operators: daemon lifecycle, keys, projects, backend, doctor.
 ///   - Agents/scripts (robot mode): the agent-mailbox tool surface (AM-Rust
 ///     lineage; the live spec is `toron catalog --json`, 38 parity + 3 additive).
 ///
@@ -186,10 +186,6 @@ pub enum Command {
     /// (`~/.config/toron/stack.toml`; env vars still win, loudly).
     #[command(subcommand)]
     Stack(StackCommand),
-
-    /// Relay federation config: list/add/remove/info (config-backed).
-    #[command(subcommand)]
-    Relay(RelayCommand),
 
     /// Backend selection: list/status/default.
     #[command(subcommand)]
@@ -373,8 +369,8 @@ pub enum InboxCommand {
     /// epoch has been fenced (read-only).
     Msg(InboxMsgArgs),
     /// The pin's committed pull cursor as rumor-time micros (read-only):
-    /// the high-water every `next` and `since last` read advances, which the
-    /// doorbell ring guard takes as the one notion of consumed (bd-yc6jf).
+    /// the high-water every `next` and `since last` read advances: the one
+    /// notion of consumed (bd-yc6jf).
     /// Missing row = 0.
     Cursor(InboxCursorArgs),
 }
@@ -1388,7 +1384,7 @@ pub struct AgentMintArgs {
     pub project: String,
     /// Display name (project-scoped).
     pub name: String,
-    /// Agent program (pi / opencode / grok).
+    /// Agent program (pi / opencode / claude).
     #[arg(long)]
     pub program: Option<String>,
     /// Model id.
@@ -2293,24 +2289,6 @@ pub struct StackInitArgs {
     /// The multiplexer plane: auto|rex|superlogical|hc.
     #[arg(long)]
     pub plane: Option<String>,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum RelayCommand {
-    /// Print the configured federation relays.
-    List,
-    /// Propose appending a relay URL (in-memory; no config write-back).
-    Add(RelayUrlArg),
-    /// Propose removing a relay URL (in-memory; no config write-back).
-    Remove(RelayUrlArg),
-    /// Relay metadata lookup (NIP-11; network — not wired yet).
-    Info(RelayUrlArg),
-}
-
-#[derive(Debug, Args)]
-pub struct RelayUrlArg {
-    /// Relay URL (e.g. wss://relay.example.com).
-    pub url: String,
 }
 
 /// Backend selector (hc).

@@ -4,7 +4,7 @@
 //! SC-9 — @mention → job claim → result (P2 / Phase-2 gate). **Plane P
 //! mention** (NIP-17 gift-wrap DM): the shared-plane (kind-9) path is SC-27.
 //!
-//! Actors: human H in channel #forge, OC-β, Grok-γ (members).
+//! Actors: human H in channel #forge, OC-β, Agy-γ (members).
 //!
 //! 1. H posts "@OCβ fix the flaky test" (kind-14 DM carrying p=OC-β — the
 //!    channel-agnostic @mention path from bd-yt2; the job's parent is this
@@ -13,7 +13,7 @@
 //!    a job request (kind-43001) + OC-β claims it (kind-43002, first-claimer
 //!    wins — signed).
 //! 3. OC-β posts a result (kind-43004) → lifecycle closes.
-//! 4. Grok-γ (mentioned nowhere) does NOT receive the job, but sees the thread
+//! 4. Agy-γ (mentioned nowhere) does NOT receive the job, but sees the thread
 //!    (the trigger message) — isolation of the job to the mentioned agent.
 //!
 //! Gate: `cargo test -p toron-e2e --features p2`.
@@ -73,16 +73,16 @@ async fn sc9_mention_to_job_claim_to_result() {
 
     let _h_pk = register(&mailbox, "forge", "Human").await;
     let oc_pk = register(&mailbox, "forge", "OCBeta").await;
-    let grok_pk = register(&mailbox, "forge", "GrokGamma").await;
+    let agy_pk = register(&mailbox, "forge", "AgyGamma").await;
 
     let mut oc_sub = bus
         .subscribe(Filter::new().kinds([Kind::GiftWrap]).pubkey(oc_pk))
         .await
         .expect("OC subscribes to wraps");
-    let mut grok_sub = bus
-        .subscribe(Filter::new().kinds([Kind::GiftWrap]).pubkey(grok_pk))
+    let mut agy_sub = bus
+        .subscribe(Filter::new().kinds([Kind::GiftWrap]).pubkey(agy_pk))
         .await
-        .expect("Grok subscribes to wraps");
+        .expect("Agy subscribes to wraps");
 
     let sent = mailbox
         .send_message(&toron_core::mailbox::messaging::SendMessage {
@@ -155,15 +155,15 @@ async fn sc9_mention_to_job_claim_to_result() {
 
     let oc_claim = build_job_claim(&oc_keys, job_req.id, Timestamp::now()).expect("OC claim");
     assert_eq!(oc_claim.kind.as_u16(), 43002, "claim signed");
-    let grok_keys = Keys::generate();
-    let grok_claim = build_job_claim(
-        &grok_keys,
+    let agy_keys = Keys::generate();
+    let agy_claim = build_job_claim(
+        &agy_keys,
         job_req.id,
         Timestamp::from(Timestamp::now().as_secs() + 1),
     )
-    .expect("Grok claim (later)");
+    .expect("Agy claim (later)");
     bus.publish(oc_claim.clone()).await.expect("OC claims");
-    bus.publish(grok_claim).await.expect("Grok claims later");
+    bus.publish(agy_claim).await.expect("Agy claims later");
 
     let all = bus
         .subscribe(Filter::new().kinds([Kind::from_u16(43002)]))
@@ -181,9 +181,9 @@ async fn sc9_mention_to_job_claim_to_result() {
     assert_eq!(
         winner,
         oc_claim.pubkey.to_hex(),
-        "first claimer (OC-β, signed first) wins, not Grok-γ"
+        "first claimer (OC-β, signed first) wins, not Agy-γ"
     );
-    assert_ne!(winner, grok_pk.to_hex(), "later claimer must lose");
+    assert_ne!(winner, agy_pk.to_hex(), "later claimer must lose");
 
     let oc_result = build_job_result(
         &oc_keys,
@@ -223,9 +223,9 @@ async fn sc9_mention_to_job_claim_to_result() {
         "lifecycle reaches Done(ok)"
     );
 
-    let grok_got_job = tokio::time::timeout(std::time::Duration::from_millis(50), async {
+    let agy_got_job = tokio::time::timeout(std::time::Duration::from_millis(50), async {
         loop {
-            match grok_sub.next().await {
+            match agy_sub.next().await {
                 Some(SubscriptionEvent::Event(_)) => return true,
                 Some(SubscriptionEvent::Eose) => {}
                 Some(SubscriptionEvent::Closed(_)) | None => return false,
@@ -235,8 +235,8 @@ async fn sc9_mention_to_job_claim_to_result() {
     .await
     .unwrap_or(false);
     assert!(
-        !grok_got_job,
-        "Grok-γ (not mentioned) must NOT receive the job wrap"
+        !agy_got_job,
+        "Agy-γ (not mentioned) must NOT receive the job wrap"
     );
 
     assert!(mention_msg.body_md.contains("@OCBeta"));

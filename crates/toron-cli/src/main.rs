@@ -125,10 +125,6 @@ fn run(cli: &Cli) -> anyhow::Result<ExitCode> {
             operator::run_project(cmd)?;
             ExitCode::SUCCESS
         }
-        Command::Relay(cmd) => {
-            operator::run_relay(&cfg, cmd)?;
-            ExitCode::SUCCESS
-        }
         Command::Backend(cmd) => {
             operator::run_backend(&cfg, cmd)?;
             ExitCode::SUCCESS
@@ -525,7 +521,6 @@ fn run_status(cfg: &Config, format: OutputFormat) -> anyhow::Result<()> {
         "data_dir": cfg.data_dir.as_ref().map(|p| p.display().to_string()),
         "backend": cfg.effective_backend(),
         "operator_key": cfg.operator_key.as_ref().map(|p| p.display().to_string()),
-        "relays": cfg.relays,
         "envelope_ttl_days": cfg.envelope_ttl_days(None),
         "proof_gate_enabled": cfg.proof_gate_enabled(),
         "proof_scheme": cfg.effective_proof_scheme(),
@@ -559,7 +554,6 @@ fn run_config(cfg: &Config, args: &cli::ConfigArgs, format: OutputFormat) -> any
         "data_dir": cfg.data_dir.as_ref().map(|p| p.display().to_string()),
         "backend": cfg.effective_backend(),
         "operator_key": cfg.operator_key.as_ref().map(|p| p.display().to_string()),
-        "relays": cfg.relays,
         "envelope_ttl_days": cfg.envelope_ttl_days(None),
         "project_ttl_days": cfg.project_ttl_days.iter().map(|pt| serde_json::json!({
             "project": pt.project,
@@ -569,9 +563,6 @@ fn run_config(cfg: &Config, args: &cli::ConfigArgs, format: OutputFormat) -> any
         "proof_trusted_keys": cfg.proof_trusted_keys,
         "proof_scheme": cfg.effective_proof_scheme(),
         "git_binary": cfg.git_binary.as_ref().map(|p| p.display().to_string()),
-        "federation_auth": cfg.federation_auth.unwrap_or(false),
-        "federation_pow": cfg.federation_pow.unwrap_or(0),
-        "federation_allowlist": cfg.federation_allowlist,
     });
     match format {
         OutputFormat::Json | OutputFormat::Plain => render_json(&value, format),

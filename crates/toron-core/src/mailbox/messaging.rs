@@ -304,8 +304,8 @@ pub const ACK_SLA_WAKE_BUDGET: i64 = 3;
 /// the bus.
 pub const ACK_SLA_SCAN_MAX_EMIT: usize = 500;
 
-/// bd-4v1a: the scan deadline. The doorbell kills `toron ack-sla` at 15s, so
-/// a scan that outruns that never reports anything at all.
+/// bd-4v1a: the scan deadline. A caller that runs `toron ack-sla` under a
+/// timeout gets nothing at all from a scan that outruns it.
 pub const ACK_SLA_SCAN_DEADLINE_MS: u64 = 10_000;
 
 /// `fetch_inbox` options.
@@ -430,7 +430,7 @@ impl Mailbox {
     /// and sends on every call.
     /// A question for the human (`audience=human`, with a `corr` and no
     /// verdict) reaches the captain too, who carries it to the human
-    /// (architecture proposal step 4b: this was the doorbell's relay). Best
+    /// (architecture proposal step 4b). Best
     /// effort: a missing captain or operator key never fails the send.
     async fn relay_human_question(&self, args: &SendMessage, corr: &str) {
         if args.body_md.trim().is_empty() {
@@ -836,7 +836,7 @@ impl Mailbox {
             .unwrap_or_else(|| "normal".to_string());
         for r in &resolved {
             let wake_content = format!(
-                "[doorbell] mail from {} thread {} importance {}",
+                "[toron] mail from {} thread {} importance {}",
                 args.sender_name, thread_ref, importance
             );
             let tags = vec![
@@ -1000,7 +1000,7 @@ impl Mailbox {
     }
 
     /// bd-yc6jf: the pin's committed pull cursor as rumor-time micros — the
-    /// one notion of consumed the doorbell ring guard reads. Missing row = 0
+    /// one notion of consumed. Missing row = 0
     /// (everything is new on a cold start). Read-only: never bumps.
     pub async fn cursor_us(&self, project: &str, agent: &str) -> anyhow::Result<i64> {
         Ok(self.cursor_position(project, agent).await?.cursor_us)
@@ -1492,10 +1492,9 @@ impl Mailbox {
     /// ROOM plane. A reminder is a wake, not a chat message: on the room
     /// plane every reminder competed with real crew posts for the bus's
     /// capped rows (measured live: 95,077 of 100,000 rows were this one
-    /// reminder) and the doorbell forwarded every one of them into its
-    /// single-serial wake brain, which dropped 1,879 real wake lines. The
-    /// doorbell still sees the obligation — through `toron ack-sla`'s
-    /// `expired` list, which is what its own scan reads.
+    /// reminder) and the wake path forwarded every one of them, dropping
+    /// 1,879 real wake lines. `toron ack-sla`'s `expired` list still names
+    /// the obligation.
     pub async fn emit_ack_sla_expired(
         &self,
         project_slug: &str,
@@ -1515,7 +1514,7 @@ impl Mailbox {
     ///
     /// bd-4v1a: resolved ONCE per scan. Resolving it per candidate re-read
     /// and re-decrypted the key file thousands of times, and that was the
-    /// two-minute scan the doorbell killed at its 15s timeout.
+    /// two-minute scan that outran its caller's 15s timeout.
     async fn ack_sla_signer(&self, project_slug: &str) -> anyhow::Result<Keys> {
         if let Some(op) = self.operator().cloned() {
             return Ok(op);
@@ -1547,8 +1546,7 @@ impl Mailbox {
         } else {
             audience.join(",")
         };
-        let content =
-            format!("[doorbell] ack-sla-expired post {post_id} thread {tid} audience {aud}");
+        let content = format!("[toron] ack-sla-expired post {post_id} thread {tid} audience {aud}");
         let mut tags = vec![
             Tag::parse(["t", project_slug]).expect("t"),
             Tag::parse(["h", tid]).expect("h"),
@@ -5283,7 +5281,7 @@ mod tests {
 
     /// bd-crt8o: one send to one pin must emit exactly one mail.addressed
     /// event on the feed. The send path publishes a sealed gift wrap (the
-    /// inbox source) plus a kind-9 mail-delivered wake (the doorbell ring);
+    /// inbox source) plus a kind-9 mail-delivered wake;
     /// both classified as mail.addressed, so one mail rang twice.
     #[tokio::test]
     async fn one_mail_emits_exactly_one_mail_addressed_hint() {
@@ -5928,8 +5926,8 @@ mod tests {
     /// bd-4v1a: the reminder is a WAKE, not a room post. On the kind-9 room
     /// plane every reminder competed with real crew posts for the bus's
     /// capped rows (measured live: 95,077 of 100,000 rows were this one
-    /// reminder) and the doorbell's wake brain forwarded every one of them,
-    /// dropping 1,879 real wake lines.
+    /// reminder) and the wake path forwarded every one of them, dropping
+    /// 1,879 real wake lines.
     #[tokio::test]
     async fn ack_sla_wake_rides_its_own_kind_not_the_room_plane() {
         let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("wake-kind").await;
@@ -6126,8 +6124,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
-    /// bd-4v1a: one scan cannot run forever. The doorbell kills `toron
-    /// ack-sla` at 15s, so a scan that outruns that reports nothing at all.
+    /// bd-4v1a: one scan cannot run forever. A caller that runs `toron
+    /// ack-sla` under a timeout gets nothing from a scan that outruns it.
     #[tokio::test]
     async fn ack_sla_scan_deadline_stops_the_scan() {
         let (mailbox, pool, db_path, data_dir) = test_mailbox_with_pool("wake-deadline").await;

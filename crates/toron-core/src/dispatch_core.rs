@@ -3,7 +3,7 @@
 //!
 //! Verbatim move of the `toron-workflow` dispatch-pool kernel — bounded concurrency + one-in-flight-per-agent + FIFO queue —
 //! into a dependency-free module: **std + serde only**. No tokio, no Nostr
-//! client types, no flywheel/doorbell imports (fenced by test below).
+//! client types, no flywheel imports (fenced by test below).
 //!
 //! ## Shape (XState `setup()` split)
 //!
@@ -268,7 +268,7 @@ mod pure_cores_tests {
     use super::*;
 
     /// Standalone-build fence: this file's IMPORTS must never touch the
-    /// runtime (tokio, Nostr clients, flywheel/doorbell, sibling backends).
+    /// runtime (tokio, Nostr clients, flywheel, sibling backends).
     /// Scoped to `use` lines so doc prose may name what is forbidden.
     /// (Mirrors verify-0012.sh Phase-0 checks; allow-list: none needed.)
     #[test]
@@ -288,7 +288,6 @@ mod pure_cores_tests {
             "tokio",
             "nostr",
             "flywheel",
-            "doorbell",
             "herdr",
             "sqlx",
             "axum",

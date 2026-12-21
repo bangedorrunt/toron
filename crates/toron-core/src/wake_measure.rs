@@ -24,8 +24,7 @@ use serde::{Deserialize, Serialize};
 pub const EVENTS_STREAM: &str = "events-stream";
 
 /// An adapter that polls (`events/poll`) instead of streaming. Counted as
-/// an adapter delivery too; flywheel's own pump (codex/grok seats only, both
-/// switched off) also polls, and its pane writes carry `events-pump`.
+/// an adapter delivery too.
 pub const EVENTS_POLL: &str = "events-poll";
 
 /// The paths that count as adapter deliveries in [`summarize`].
@@ -302,13 +301,13 @@ mod tests {
             at("inbox-host", "A", 100_000), // nothing near: uncovered
             at("mail-wake", "B", 10_000),   // B never got an adapter delivery
             at(EVENTS_STREAM, "C", 50_000),
-            at("doorbell", "A", 9_000), // 1 s before: covered
+            at("typed-note", "A", 9_000), // 1 s before: covered
         ];
         let s = summarize(&lines, 5_000);
         assert_eq!(s.rings, 6);
         assert_eq!(s.paths["inbox-host"].rings, 2);
         assert_eq!(s.paths["inbox-host"].covered, 1);
-        assert_eq!(s.paths["doorbell"].covered, 1);
+        assert_eq!(s.paths["typed-note"].covered, 1);
         assert_eq!(s.paths["mail-wake"].covered, 0);
         assert_eq!(s.paths[EVENTS_STREAM].covered, 0);
         assert_eq!(s.uncovered, 2);

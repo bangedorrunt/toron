@@ -601,7 +601,7 @@ pub enum AdminVerb {
     Receipt(ReceiptGet),
     Receipts(ReceiptList),
     ReceiptSet(ReceiptSet),
-    /// Record one receipt (the doorbell's workspace stamps).
+    /// Record one receipt.
     ReceiptUpsert {
         corr: String,
         state: String,

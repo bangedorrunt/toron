@@ -5,11 +5,11 @@
 
 //! SC-13 — Private NIP-29 channel collaboration room (P2 gate).
 //!
-//! Actors: Pi-α, OC-β, Grok-γ in private #auth-refactor; non-member Pi-δ.
+//! Actors: Pi-α, OC-β, Agy-γ in private #auth-refactor; non-member Pi-δ.
 //!
 //! Steps:
 //!   1. operator creates a private channel; members join.
-//!   2. Pi-α posts (kind **9**, ADR-0020); OC-β reacts (kind 7); Grok-γ
+//!   2. Pi-α posts (kind **9**, ADR-0020); OC-β reacts (kind 7); Agy-γ
 //!      @mentions Pi-α.
 //!   3. Pi-δ attempts read/post → DENIED.
 //!
@@ -45,7 +45,7 @@ fn actors() -> (Keys, Keys, Keys, Keys) {
 
 #[tokio::test]
 async fn sc13_private_channel_membership_gate() {
-    let (pi_a, oc_b, grok_g, pi_d) = actors();
+    let (pi_a, oc_b, agy_g, pi_d) = actors();
     let operator = Keys::generate();
 
     let store = ChannelStore::new();
@@ -58,7 +58,7 @@ async fn sc13_private_channel_membership_gate() {
             None,
         )
         .expect("create private channel");
-    for member in [&pi_a, &oc_b, &grok_g] {
+    for member in [&pi_a, &oc_b, &agy_g] {
         store
             .join("auth-refactor", &member.public_key())
             .expect("member join");
@@ -66,7 +66,7 @@ async fn sc13_private_channel_membership_gate() {
 
     assert!(store.is_member("auth-refactor", &pi_a.public_key()));
     assert!(store.is_member("auth-refactor", &oc_b.public_key()));
-    assert!(store.is_member("auth-refactor", &grok_g.public_key()));
+    assert!(store.is_member("auth-refactor", &agy_g.public_key()));
     assert!(!store.is_member("auth-refactor", &pi_d.public_key()));
 
     let post = store
@@ -86,7 +86,7 @@ async fn sc13_private_channel_membership_gate() {
 
     let mention = store
         .post(
-            &grok_g,
+            &agy_g,
             "auth-refactor",
             "@Pi-α: review the argon2 params",
             &[pi_a.public_key()],

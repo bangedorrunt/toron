@@ -350,16 +350,14 @@ pub fn resolved_max_version() -> i64 {
 
 /// Stable machine marker for a store-skew refusal (bd-6as4).
 ///
-/// This refusal crosses a process boundary: the doorbell shells this binary for
-/// every inbox fetch and classifies the failure so `/health` can name it. Until
-/// this token existed, the only way to tell a skew apart from an ordinary fetch
-/// failure was to match the English sentence — so reflowing the prose would
-/// silently downgrade a total outage to a generic fetch error. The token is the
-/// contract; the sentence around it is free to change.
+/// This refusal crosses a process boundary: flywheel shells this binary and
+/// must tell a skew apart from an ordinary failure without matching the
+/// English sentence, so reflowing the prose cannot downgrade a total outage to
+/// a generic error. The token is the contract; the sentence around it is free
+/// to change.
 ///
-/// Consumer: flywheel `doorbell-rt` `file_host::inbox_fail_kind`. It cannot
-/// import this constant across repos, so it matches the literal and its own
-/// test pins the spelling.
+/// Consumer: flywheel `cmd/captain.rs`. It cannot import this constant across
+/// repos, so it matches the literal and its own test pins the spelling.
 pub const STORE_SKEW_MARKER: &str = "toron-error=store_skew";
 
 /// bd-jivw: a store can be AHEAD of the binary that opens it. The shared XDG
@@ -511,8 +509,8 @@ mod tests {
     use super::*;
     use sqlx::Row;
 
-    /// bd-6as4: the skew refusal crosses a process boundary — the doorbell
-    /// shells this binary for every inbox fetch — so a consumer must be able
+    /// bd-6as4: the skew refusal crosses a process boundary — flywheel
+    /// shells this binary — so a consumer must be able
     /// to tell it apart from an ordinary fetch failure WITHOUT matching the
     /// English. The prose is free to change; this token is not.
     #[test]

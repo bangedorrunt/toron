@@ -29,10 +29,9 @@ pub const DEFAULT_ADDR: &str = "127.0.0.1:18080";
 
 /// Default state dir: `$XDG_STATE_HOME/toron` else `~/.local/state/toron`.
 ///
-/// Delegates to [`toron_core::config::state_dir`] — the ONE derivation the
-/// serve-side wake sidecar and every consumer's discovery share (ADR-0036
-/// Spec 2; bd-ewsi). Two sides deriving independently is the disagreement
-/// that starved wake.sock: consumers dialed a path no serve ever bound.
+/// Delegates to [`toron_core::config::state_dir`] — the ONE derivation
+/// serve and every consumer share (ADR-0036 Spec 2; bd-ewsi), so they can
+/// never disagree about the path.
 pub fn default_state_dir() -> PathBuf {
     toron_core::config::state_dir()
 }

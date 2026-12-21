@@ -684,7 +684,7 @@ mod tests {
     }
 
     fn task() -> TaskV1 {
-        task_from_text("Fix the doorbell\nsecret brief body")
+        task_from_text("Fix the wake\nsecret brief body")
     }
 
     fn msg(epoch: u64, seq: u64) -> MsgId {

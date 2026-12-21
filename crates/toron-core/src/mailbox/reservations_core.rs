@@ -573,7 +573,6 @@ mod kernel_tests {
             "tokio",
             "nostr",
             "flywheel",
-            "doorbell",
             "herdr",
             "sqlx",
             "axum",

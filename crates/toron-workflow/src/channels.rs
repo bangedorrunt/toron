@@ -881,7 +881,7 @@ mod tests {
 
     /// bd-kbl1c / bd-join-before-post-axfm: spawn-time channel membership
     /// bootstrap — join-before-post. Membership is the only gate; spawn must
-    /// establish it before first doorbell. The store-level gate is the same
+    /// establish it before the first wake. The store-level gate is the same
     /// as `create_join_post_membership_gate` but this name is the verify
     /// entrypoint (`cargo test --offline join_before_post`).
     #[test]

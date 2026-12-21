@@ -296,7 +296,7 @@ async fn cluster_infra_and_identity() -> anyhow::Result<()> {
             "create_agent_identity",
             serde_json::json!({
                 "project_key": proj,
-                "program": "grok",
+                "program": "opencode",
                 "model": "test",
                 "name_hint": "CedarFern",
             }),

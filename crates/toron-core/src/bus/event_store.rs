@@ -97,7 +97,7 @@ CREATE INDEX IF NOT EXISTS bus_event_tags_kind_value ON bus_event_tags (tag_kind
 /// row per stored event, numbered in commit order. `AUTOINCREMENT` makes the
 /// sequence strictly monotonic and never reused, unlike `rowid`, which an
 /// addressable supersede (delete-then-insert of the newest row) can recycle.
-/// The wake socket's resume cursor is this sequence: `created_at` is protocol
+/// Subscribers resume from this sequence: `created_at` is protocol
 /// metadata (second resolution, randomized for gift wraps) and cannot order
 /// arrivals.
 pub const EVENT_ARRIVAL_DDL: &str = "
@@ -1223,6 +1223,19 @@ mod tests {
     use crate::nostr::kinds::PROJECT_MANIFEST;
     use crate::nostr::{Keys, Tag, Timestamp};
 
+    impl BusEventStore {
+        /// Every stored event, oldest first.
+        async fn all_events(&self) -> anyhow::Result<Vec<Event>> {
+            let rows = sqlx::query("SELECT raw_json FROM bus_events ORDER BY created_at ASC")
+                .fetch_all(&self.pool)
+                .await?;
+            Ok(rows
+                .iter()
+                .filter_map(|row| Event::from_json(sqlx::Row::get::<String, _>(row, 0)).ok())
+                .collect())
+        }
+    }
+
     async fn temp_store() -> (BusEventStore, sqlx::SqlitePool, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("toron-bus-{}.sqlite", uuid::Uuid::new_v4()));
         let pool = crate::index::schema::connect(path.to_str().unwrap())
@@ -1975,9 +1988,9 @@ mod tests {
     /// with a created_at up to 2 days in the past for metadata privacy — under
     /// `created_at ASC` eviction a freshly arrived mail wrap looks like the
     /// oldest row in a full store and is pruned BEFORE ANY READER SEES IT,
-    /// while send already reported success. Live reproduction: the doorbell's
-    /// kind-9 wake flood pins the store at MAX_STORED_EVENTS continuously, so
-    /// the prune tick runs constantly and the eviction window is seconds.
+    /// while send already reported success. Live reproduction: a kind-9 wake
+    /// flood pinned the store at MAX_STORED_EVENTS continuously, so the prune
+    /// tick ran constantly and the eviction window was seconds.
     #[tokio::test]
     async fn test_cap_eviction_is_arrival_fifo_not_created_at() {
         let (store, pool, path) = temp_store().await;

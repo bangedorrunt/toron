@@ -421,7 +421,6 @@ mod kernel_paths_tests {
             "axum",
             "rmcp",
             "flywheel",
-            "doorbell",
             "herdr",
             "resonate",
             "std::time",
