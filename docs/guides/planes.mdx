@@ -19,7 +19,7 @@ One table decides where a message goes. Read the row, send on that plane, never 
 |---|---|
 | A secret, true 1:1, BCC, an ack, a request-release, a non-job grant, operator/xproj private | P (gift wrap: the sealed letter) |
 | Crew-visible coordination | S (kind 9: the room, one line per post) |
-| "something happened in the room" | W (`watch` is the doorbell) |
+| "something happened in the room" | W (`watch`) |
 | Work assignment | J (job 43001, never a DM) |
 | "I am here / working / blocked" | N (presence 20001) |
 | A file-overlap conflict | a reservation, not a message at all |
@@ -29,11 +29,11 @@ Hard rules: do not gift-wrap a room post; do not write kind 42 (ingest only, lik
 
 ## Presence (N)
 
-`presence publish` writes kind 20001 ephemeral events. Presence is trust input for the fleet: an `unknown` agent never gets prompted, and a working agent never gets interrupted without `--force`. Arrival publishes it; the 120-second rule after a `[doorbell]` line is publish `working` or post one kind-9 line.
+`presence publish` writes kind 20001 ephemeral events. Presence is trust input for the fleet: an `unknown` agent never gets prompted, and a working agent never gets interrupted without `--force`. Arrival publishes it; the 120-second rule after a wake note is publish `working` or post one kind-9 line.
 
 ## Watch (W)
 
-`watch` with no flag is a 1-second SQLite snapshot: a debug surface. `watch --live` is a real `subscribe_trusted` subscription and what the doorbell uses. The default watched kinds are `9,7,39002,43001,20001` (a contract test pins this set; if it drifts, the dispatcher goes deaf to crew changes). `watch --once --timeout-ms N` exits on the first match: the crew-steering doorbell. `wait --corr <id>` is subscribe-until-receipt over the same subscription plus the receipt store.
+`watch` with no flag is a 1-second SQLite snapshot: a debug surface. `watch --live` is a real `subscribe_trusted` subscription. The default watched kinds are `9,7,39002,43001,20001` (a contract test pins this set; if it drifts, the dispatcher goes deaf to crew changes). `watch --once --timeout-ms N` exits on the first match. `wait --corr <id>` is subscribe-until-receipt over the same subscription plus the receipt store.
 
 ## Reaction events
 

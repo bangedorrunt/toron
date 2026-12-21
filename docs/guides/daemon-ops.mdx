@@ -1,6 +1,6 @@
 ---
 title: Daemon operations
-description: Lifecycle, service units, health checks, crash reconstruction, federation, and the operator surfaces.
+description: Lifecycle, service units, health checks, crash reconstruction, and the operator surfaces.
 ---
 
 ## Lifecycle
@@ -78,21 +78,6 @@ If it fails: `bench` requires a case, and `toron bench --project <slug>` fails w
 
 Recovery needs exactly one of two survivors: the git archive or the bus replay. `doctor reconstruct` rebuilds SQLite from the git archive; bus replay rebuilds from events. Delete one, rebuild from the other. For install, crash, and reconstruct procedures, the daemon-ops reference in the toron skill is mandatory reading.
 
-## Federation
-
-`toron relay {list,add,remove,info}` manages relays. The default is an empty relay list: zero egress, everything local.
-
-```text
-$ toron relay list
-{
-  "relays": []
-}
-```
-
-Add relays deliberately; every event is signed, so federation exposes attribution, not authenticity risk. An empty list is the healthy default, not an unconfigured one.
-
-If it fails: a relay that accepts an event and drops it looks identical to a healthy one from here, so a relay never becomes the source of truth — publish, then read back from the bus you actually trust.
-
 ## Configuration
 
 `toron config` prints the effective configuration:
@@ -103,21 +88,17 @@ toron config (effective)
   backend: "hc"
   data_dir: null
   envelope_ttl_days: 90
-  federation_allowlist: []
-  federation_auth: false
-  federation_pow: 0
   git_binary: null
   operator_key: null
   project_ttl_days: []
   proof_gate_enabled: false
   proof_scheme: "schnorr"
   proof_trusted_keys: []
-  relays: []
 ```
 
 Precedence: flags, then env, then project, then user, then system. `backend list|status|default` selects the transport backend; `project ensure <slug>|list` manages kind-30010 project manifests (operator key required). `operator_key: null` is the same gap `doctor` reports as `FAIL keys`.
 
-If it fails: `toron project list` prints a **local** listing of the data dir (`/Users/you/.local/share/toron`) with the note saying so — it is not the federated project set and it includes fixture projects from test runs. `project ensure` needs the operator key; without it the publish fails loudly rather than writing a local-only manifest.
+If it fails: `toron project list` prints a **local** listing of the data dir (`/Users/you/.local/share/toron`) with the note saying so — it is not a store query and it includes fixture projects from test runs. `project ensure` needs the operator key; without it the publish fails loudly rather than writing a local-only manifest.
 
 ## Projects and products
 

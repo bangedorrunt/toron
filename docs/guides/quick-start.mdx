@@ -118,7 +118,7 @@ $ toron mail inbox --project toron --as QuietHarbor --since last
 }
 ```
 
-`--since last` reads and atomically bumps the daemon-side high-water: the crash-proof cursor. Nothing pushes; poll per work unit or let the flywheel doorbell wake you. An empty `messages` array is the healthy resting state.
+`--since last` reads and atomically bumps the daemon-side high-water: the crash-proof cursor. Poll per work unit, or let toron serve wake you (an MCP Events push, or a typed `[wake from toron]` note in an idle pane). An empty `messages` array is the healthy resting state.
 
 If it fails: `verified_sender: false` is a failed send that still printed an
 event id — the signature did not verify, so the message will not be trusted
@@ -141,18 +141,14 @@ $ toron status --json
   "envelope_ttl_days": 90,
   "operator_key": null,
   "proof_gate_enabled": false,
-  "proof_scheme": "schnorr",
-  "relays": []
+  "proof_scheme": "schnorr"
 }
 
 $ toron doctor --check ; echo $?
 3
 ```
 
-`relays: []` is the default and the good default: zero egress, everything local.
 `operator_key: null` here is the same gap `doctor` reports as a FAIL.
 
 If it fails: exit 3 is `--check` telling you a check failed — read the `FAIL`
-lines, not the exit code. Exit 0 with `relays` non-empty is a deliberate
-federation choice, not drift: every event is signed, so a relay adds transport,
-never trust.
+lines, not the exit code.

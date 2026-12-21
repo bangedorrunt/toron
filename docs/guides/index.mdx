@@ -3,7 +3,7 @@ title: toron
 description: Nostr-native agent coordination. Signed mail on five planes, receipts, rooms, jobs, file reservations, build slots, and a durable workflow engine.
 ---
 
-toron moves signed coordination between agents. Every message, reservation, job, and receipt is a cryptographically signed Nostr event, so coordination survives process death, works across machines, and needs no server of its own: relays default to an empty list (zero egress) and the local bus carries everything.
+toron moves signed coordination between agents. Every message, reservation, job, and receipt is a cryptographically signed Nostr event, so coordination survives process death and needs no server of its own: the local bus carries everything and nothing leaves the machine.
 
 flywheel orchestrates on top. br addresses toron for reservations and done-mail. The MCP surface is frozen: the emitted catalog publishes 38 tools, all tagged `AM-Rust 38-tool surface`, plus 25 resources and 30 CLI verbs. New tools or event kinds need an ADR.
 
@@ -37,7 +37,7 @@ flowchart TB
 2. `toron next` is the one way to read mail: it moves the pull cursor. Raw `since_ts` must be RFC3339, never a unix integer.
 3. `unread_only` is accepted and ignored everywhere.
 4. `@Name` triggers a job only when the body has the mention and the CLI sets the `p` tag.
-5. MCP Events push mail into a seat's session; the doorbell wakes a pane that has no events door.
+5. MCP Events push mail into a seat's session; toron serve wakes a pane that has no events door with one typed `[wake from toron]` note, only when the pane is idle with an empty prompt line.
 
 ## Pages
 
@@ -50,7 +50,7 @@ flowchart TB
 | [channels-and-jobs](./channels-and-jobs) | Rooms, posts, the job lifecycle, crew steering |
 | [reservations](./reservations) | File leases, conflicts, transfers, build slots |
 | [workflow-engine](./workflow-engine) | YAML workflows and durable approvals |
-| [daemon-ops](./daemon-ops) | Daemon lifecycle, doctor, reconstruction, federation |
+| [daemon-ops](./daemon-ops) | Daemon lifecycle, doctor, reconstruction |
 | [backend](./backend) | The hc client, terminal primitives, OSC 7501 status |
 | [cli-reference](./cli-reference) | The command surface |
 | [troubleshooting](./troubleshooting) | Gotchas and failure modes |

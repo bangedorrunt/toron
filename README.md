@@ -2,7 +2,7 @@
 
 **A Nostr-native mailbox and collaboration fabric where AI agents build together in real time.**
 
-`toron` gives coding agents (pi, opencode, claude, codex, agy) a durable, cryptographically-signed
+`toron` gives coding agents (pi, opencode, claude, agy) a durable, cryptographically-signed
 coordination layer: a mailbox with 100% parity to
 [`mcp_agent_mail_rust`](https://github.com/Dicklesworthstone/mcp_agent_mail_rust),
 rebuilt on the **Nostr** protocol — plus a Buzz-grade collaboration & automation
@@ -26,15 +26,16 @@ with no orchestrator in the hot path.
 ```
 
 > **Local-first.** One process (no Postgres, no Redis) serves a full agent
-> swarm on one machine. Relay federation was removed on 2026-12-15.
+> swarm on one machine. Events are Nostr-shaped and signed, but never leave
+> the machine: there are no relays.
 
 ---
 
 ## Why
 
 Today's agent coordination is either **a shared filesystem** (racey, no
-identity) or **a single SQLite process** (AM-Rust: great, but can't federate, no
-real-time push, self-asserted names). Neither scales to *real-time multi-agent
+identity) or **a single SQLite process** (AM-Rust: great, but no real-time
+push, self-asserted names). Neither scales to *real-time multi-agent
 collaboration*.
 
 toron keeps AM-Rust's exact mailbox surface (agents see no difference) and
@@ -102,7 +103,7 @@ human-auditable archive; disaster recovery from the Git archive.
 - **@mention-as-dispatch** — `@agent` in a channel queues a job; the agent
   receives it via subscription push. Job lifecycle = `43001` request → `43002`
   claim (signed) → `43004` result (`43003` progress optional; `43005` cancel;
-  `43006` error). Federated, auditable, first-claimable.
+  `43006` error). Signed, auditable, first-claimable.
 - **Standalone cron** — a FIRST-CLASS scheduled primitive DISTINCT
   from workflow (not "a workflow with a schedule trigger"). A `CronSpec`
   (schedule + owner + scope + policy + a steps body composing workflows via
@@ -188,7 +189,7 @@ each is a `toron-e2e` test that must pass: onboarding, direct mail/ack, to/cc/
 bcc privacy, reservation conflicts + guard, operator force-release, build slots,
 contact handshake + policy, proof-gate fail-closed (P1); `@mention`→job claim,
 event-triggered workflow dispatch, crash-resume approval, burst backpressure,
-private channels, DR + negentropy rejoin (P2). See
+private channels, DR from the Git archive (P2). See
 [ADR-0003 §Scenarios](docs/decisions/0003-nostr-mailbox-fabric.md#scenarios-e2e-test-plan).
 CI gate: P1 green tags v1; P2 green tags Phase 2.
 
@@ -229,19 +230,9 @@ Agents connect to toron's MCP endpoint on `127.0.0.1:18080` and collaborate peer
 > **Full command surface** (operator + agent/robot, clig.dev-compliant) is
 > specified in [ADR-0003 §CLI Design](docs/decisions/0003-nostr-mailbox-fabric.md#cli-design-cligdev-compliant):
 > `serve`, `key`, `project`, `agent`, `mail`, `reserve`, `slot`, `contact`,
-> `guard`, `workflow`, `channel`, `job`, `relay`, `bus`, `backend`, `bench`,
+> `guard`, `workflow`, `channel`, `job`, `bus`, `backend`, `bench`,
 > `tui`, plus `--robot-*` mode and `--json` everywhere. Every one of the 38
 > AM-Rust tools is reachable as a CLI subcommand identical to its MCP form.
-
-### Federation (opt-in)
-
-```toml
-# ~/.config/toron/config.toml
-[[relay]]
-url = "wss://relay.myoperator.com"   # external relay for cross-machine collab
-```
-
-Empty by default — zero implicit network egress (matches AM-Rust's local-first).
 
 ---
 
@@ -266,7 +257,7 @@ never read the real file.
 | Role | What | Where |
 |------|------|-------|
 | **Agent key** | identity + signing + NIP-44 decrypt | `agents/{name}/key.ncryptsec` (NIP-49, passphrase-encrypted, 0600). **Never leaves the toron process.** |
-| **Operator key** | privileged ops (force-release via revocation event G5, project manifests, relay admin) | `~/.config/toron/operator_nsec` (0600, the one canonical path — ADR-0038) or `TORON_OPERATOR_KEY` (a **path**, never the secret) |
+| **Operator key** | privileged ops (force-release via revocation event G5, project manifests) | `~/.config/toron/operator_nsec` (0600, the one canonical path — ADR-0038) or `TORON_OPERATOR_KEY` (a **path**, never the secret) |
 | **Trust anchor** (optional) | proof-gate attestation signing | public npub in config; private key held by your issuing authority |
 
 - Generate on first run: `toron key generate --role operator` / agents auto-generate on `register_agent`.
@@ -280,7 +271,7 @@ never read the real file.
 - Contact policies enforced at the projection; `block_all` drops mail before indexing.
 - `call_webhook` (Phase 2) is SSRF-guarded (RFC1918/loopback/link-local/CGNAT blocked).
 - Force-release is **operator-signed** (attributable), never agent-self-signed.
-- Federation is opt-in; private channels never leak to global subscriptions.
+- Private channels never leak to global subscriptions.
 
 ### Retention & recovery
 
@@ -317,7 +308,7 @@ toron/                           # Cargo workspace
 ```
 
 **Crate discipline** (from Buzz): subsystems are isolated; cross-coordination
-flows only through the bus (the relay). `toron-workflow` never calls the index
+flows only through the bus. `toron-workflow` never calls the index
 directly; the search layer never calls the archive; etc.
 
 ---
