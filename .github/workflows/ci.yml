@@ -34,16 +34,17 @@ jobs:
           # 2026-09-06; was pinned nightly-2026-08-20 per bd-14ea).
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      # ripgrep: the commit-fence test runs scripts/verify-gates.sh;
       # jq: the behavior matrix below.
-      - name: Install ripgrep and jq
+      - name: Install jq
         run: |
           { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
-          sudo apt-get update && sudo apt-get install -y ripgrep jq
+          sudo apt-get update && sudo apt-get install -y jq
       - name: cargo check --workspace
         run: cargo check --workspace
-      - name: cargo test --workspace
-        run: cargo test --workspace
+      # The ~900 s commit-fence test runs in the nightly batch gate
+      # (batch-gate.yml), not on every push.
+      - name: cargo test --workspace (commit fence in batch gate)
+        run: cargo test --workspace -- --skip toron_commit_fence_refuses_a_warning
       - name: Build toron CLI for behavior matrix
         run: cargo build -p toron-cli --bin toron
       - name: Daemon-free e2e behavior matrix
@@ -76,15 +77,39 @@ jobs:
         run: lake exe proto vectors --check vectors/delivery.jsonl
       - name: log traces are fresh
         run: lake exe proto log-traces --check vectors/log_traces.jsonl
-      - name: Install nightly toolchain (for spock-cli)
-        uses: dtolnay/rust-toolchain@stable
-      - name: Install spock-cli (pinned) and z3 (its prover)
+
+  # bd-82tyn.6: every Spock model under spec/, from a cached spock-cli
+  # (it compiles for ~5 min on a cache miss).
+  spock:
+    name: spock protocol models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore spock-cli 0.18.0
+        id: spock-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.spock
+          key: spock-cli-0.18.0-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.spock-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with: { toolchain: stable }
+      - name: Install spock-cli 0.18.0 (cache miss only)
+        if: steps.spock-cache.outputs.cache-hit != 'true'
+        run: cargo +stable install --locked spock-cli --version 0.18.0 --root ~/.spock
+      - name: Save spock-cli 0.18.0
+        if: steps.spock-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.spock
+          key: ${{ steps.spock-cache.outputs.cache-primary-key }}
+      - name: Put spock on PATH, install z3 (its prover)
         run: |
+          echo "$HOME/.spock/bin" >> "$GITHUB_PATH"
+          "$HOME/.spock/bin/spock" --version
           { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
-          sudo apt-get update && sudo apt-get install -y z3
-          cargo install --locked spock-cli --version 0.18.0
-      - name: spock protocol models (bd-82tyn.6)
-        working-directory: .
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+      - name: spock check spec/ and prove the unbounded models
         run: bash scripts/verify-spock.sh
 
   e2e-p1:
