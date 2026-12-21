@@ -5,8 +5,7 @@ description: Formally verify toron's ADR-0049 wake (one push per mail, the typed
 
 # Verify the wake and the single store writer (`toron`)
 
-Replaces `verify-doorbell-wake`: the doorbell ring it modelled was deleted
-when toron serve became the only wake decider (ADR-0049).
+toron serve is the only wake decider (ADR-0049).
 
 ## Properties
 

@@ -34,7 +34,7 @@ spock check spec/workflow/durable_workflow.spock
 bash scripts/verify-spock.sh        # every spec in toron
 ```
 
-bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/workflow/durable_workflow.spock` is the port. Models: `fixed`, `fixed_liveness`. A `bug_*` model must fail on the invariant its `expect =` line names.
+The model is `spec/workflow/durable_workflow.spock`. Models: `fixed`, `fixed_liveness`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 Run Rust regression tests:
 ```bash

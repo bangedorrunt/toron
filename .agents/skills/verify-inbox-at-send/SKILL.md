@@ -12,7 +12,7 @@ spock check spec/mailbox/inbox_at_send.spock
 bash scripts/verify-spock.sh        # every spec in toron
 ```
 
-bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/mailbox/inbox_at_send.spock` is the port. Models: `fixed`, `bug_publish_first`, `bug_no_rumor_key`. A `bug_*` model must fail on the invariant its `expect =` line names.
+The model is `spec/mailbox/inbox_at_send.spock`. Models: `fixed`, `bug_publish_first`, `bug_no_rumor_key`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 ## Invariants
 

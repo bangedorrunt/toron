@@ -12,7 +12,7 @@ spock check spec/events/events_dispatch.spock
 bash scripts/verify-spock.sh        # every spec in toron
 ```
 
-bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/events/events_dispatch.spock` is the port. Models: `fixed`, `bug_wrong_name`, `bug_wrong_project`, `bug_wrong_importance`, `bug_cross_pin`, `bug_no_pubkey_resolve`. A `bug_*` model must fail on the invariant its `expect =` line names.
+The model is `spec/events/events_dispatch.spock`. Models: `fixed`, `bug_wrong_name`, `bug_wrong_project`, `bug_wrong_importance`, `bug_cross_pin`, `bug_no_pubkey_resolve`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 ## Invariants
 

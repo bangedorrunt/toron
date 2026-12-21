@@ -36,7 +36,7 @@ spock check spec/leases/attempt_token_fencing.spock
 bash scripts/verify-spock.sh        # every spec in toron
 ```
 
-bd-82tyn retired the TLA+ model (and its everystate/statechart runs); `spec/leases/attempt_token_fencing.spock` is the port. Models: `fixed`. A `bug_*` model must fail on the invariant its `expect =` line names.
+The model is `spec/leases/attempt_token_fencing.spock`. Models: `fixed`. A `bug_*` model must fail on the invariant its `expect =` line names.
 
 Run Rust regression tests:
 ```bash

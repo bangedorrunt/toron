@@ -37,7 +37,7 @@ workflows/              product YAML
 | Reservations | `crates/toron-core/src/mailbox/reservations.rs`; CLI `toron reserve …` |
 | Receipts / send tags / identity | `crates/toron-core/src/mailbox/{receipts,send_tags,identity}.rs` |
 | Gift wrap / kinds / identity | `crates/toron-core/src/nostr/` |
-| Bus / federation | `crates/toron-core/src/bus/` |
+| Bus | `crates/toron-core/src/bus/` |
 | OSC 7501 board | `crates/toron-plane/src/osc7501.rs` (`fold` + `FoldPolicy`) |
 | Multiplexer backends | `crates/toron-plane/src/backend/` (`plane.rs` resolves rex first, hc fallback), injected through `toron_core::plane_port::PanePlane` |
 | Workflow engine | `crates/toron-workflow/src/{schema,engine}/`; guide `docs/guides/workflow-engine.mdx` |
@@ -82,7 +82,11 @@ workflows/              product YAML
 - `corr` is minted by the sender; sqlite owns `owed → acked → resulted`.
 - Published MCP strings stay free of `bd-*` ids (`catalog_no_internal_ids`).
 - Beads: `br --json` / `--robot-*`; close through the br skill ceremony.
-- TDD. No benches. Cite a principle with `flywheel principles list`.
+- Spec first. Stateful work (delivery, wake, leases, workflow, store
+  writers): write or extend the Spock model under `spec/` with a `bug_*`
+  fixture per invariant, run `bash scripts/verify-spock.sh` (`spock check`),
+  then write the code with tests and property tests. Plain code: tests. No
+  benches. Cite a principle with `flywheel principles list`.
 
 ## Working in the shared tree
 
@@ -106,6 +110,7 @@ mbx test -p <crate> <filter>
 bash scripts/fence.sh --sha <rev>     # -Dwarnings build, clippy, rustfmt, verify-gates on a clean export
 bash scripts/fence.sh --index         # the pre-commit hook (scripts/hooks/install.sh once per clone)
 bash scripts/verify-gates.sh
+bash scripts/verify-spock.sh          # every Spock model under spec/
 bash scripts/e2e-behavior.sh          # daemon-free channel/job/mail/supervisor matrix
 PATH="$PWD/target/debug:$PATH" toron catalog --json && mbx test catalog_freshness
 mbx test -p toron-e2e --features p1   # also p2, p4
@@ -120,8 +125,8 @@ toron mail queue --json          # CLI-only: pending + terminal-failed sends wit
 
 Binding skill: `~/.agents/skills/effect-oriented/SKILL.md`. A core is
 `tick(&Model, &Msg) -> (Model, Vec<Effect>)` with no clock, env or network.
-Live effects journal before the provider runs. Prove each test can fail: show
-it red on the unfixed code.
+Live effects journal before the provider runs. A test or model that cannot
+fail proves nothing: a `bug_*` fixture or the unfixed code must fail it.
 
 Host code in toron-core and toron-workflow reads time only through an injected
 clock (`index::writer::Clock`, µs; `engine::park::ParkClock`, ms) or a value

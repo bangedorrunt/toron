@@ -45,7 +45,7 @@ This skill verifies the state machine that merges Nostr kind-`30031` coordinate 
 
 ### 1. Model Check the Spock Specification
 
-bd-82tyn retired the TLA+ model; `spec/leases/lease_resolution.spock` is the port.
+The model is `spec/leases/lease_resolution.spock`.
 
 ```bash
 spock check spec/leases/lease_resolution.spock
