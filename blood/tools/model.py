@@ -3,11 +3,12 @@
 hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
 answers with toron's `answer` tool every ask it finds in what it was last handed.
 
-With SCRIPT_LIMIT naming a file, it answers that its allowance is used up while that file exists.
+With SCRIPT_LIMIT naming a file, it answers that its allowance is used up while that file exists, or
+not at all while the file says slow.
 
     tools/model.py PORT [LOG [DIR for whole requests]]
 """
-import json, os, re, sys
+import json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, log = int(sys.argv[1]), open((sys.argv + ["/dev/null"])[2], "a", buffering=1)
@@ -39,6 +40,7 @@ class H(BaseHTTPRequestHandler):
         if path.endswith("/count_tokens"): return self.whole({"input_tokens": 100})
         if not path.endswith(("/messages", "/chat/completions")): self.send_response(404); return self.end_headers()
         count += 1
+        while limit and os.path.exists(limit) and open(limit).read() == "slow": time.sleep(0.1)
         if limit and os.path.exists(limit):
             # Out of allowance for as many seconds as the file says.
             wait = open(limit).read().strip()
@@ -82,4 +84,6 @@ class H(BaseHTTPRequestHandler):
         if not stream: return self.whole(dict(head, object="chat.completion", choices=[{"index": 0, "message": delta, "finish_reason": end}], usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}))
         self.events([(None, dict(head, choices=[{"index": 0, "delta": delta, "finish_reason": None}])), (None, dict(head, choices=[{"index": 0, "delta": {}, "finish_reason": end}], usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})), (None, "[DONE]")])
 
+# Whoever asked may hang up.
+ThreadingHTTPServer.handle_error = lambda *_: None
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

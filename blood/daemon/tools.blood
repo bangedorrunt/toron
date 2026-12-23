@@ -31,8 +31,7 @@ pub fn House.use_tool(mut h: House, now: i64, seat: u64, epoch: u64, name: str, 
     }
 }
 
-/// What a refusal means and what to do instead.
-/// Why toron does not do it, to whoever asked.
+/// What a refusal means, to whoever asked, and what to do instead.
 fn sorry(no: core.No) -> str {
     match no {
         .Stale => "Another session has taken this seat. Stop here."

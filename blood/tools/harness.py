@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs a real harness in a real pane against a scripted model, so that what toron relies on in it
 is tried and not read about: it takes what toron hands it, uses toron's tools, rests, is woken
-without anything being typed, goes on with its session after its process was killed, ends when toron is shut down, and waits when its provider says no.
+without anything being typed, is left alone when somebody at its pane interrupts it, goes on with its session after its process was killed, ends when toron is shut down, and waits when its provider says no.
 
     tools/harness.py claude|opencode|pi path/to/toron [asks]        needs tmux and the harness on PATH
 """
@@ -70,6 +70,19 @@ try:
     for n in range(asks):
         if not ask(f"ask number {n}"): why.append(f"ask {n} was not answered"); break
         if not rests(): why.append(f"it did not come to rest after ask {n}"); break
+        if n == 1:
+            # You stop it in its pane, look, and then tell it to go on. Nobody ends it meanwhile.
+            keys = lambda *k: subprocess.run(["tmux", "send-keys", "-t", f"{os.path.basename(repo)}:ada", *k], env=env)
+            open(f"{top}/limit", "w").write("slow")
+            call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": "while you watch", "after": []}})
+            time.sleep(3); keys("Escape"); time.sleep(0.5); keys("Escape"); time.sleep(3)
+            if json.loads(call("/world"))["seats"][1]["at"] != "Busy" or '"Exit"' in open(f"{top}/house/log").read(): why.append("it was not left alone when it was interrupted"); break
+            os.remove(f"{top}/limit"); keys("go on"); time.sleep(0.5); keys("Enter")
+            for _ in range(200):
+                if json.loads(call("/world"))["asks"][-1]["end"] != "Open": break
+                time.sleep(0.1)
+            else: why.append("it did not go on after it was interrupted"); break
+            rests()
         if n == asks // 2:
             # The harness itself dies. The next ask starts it again, in the same session.
             seats = [p for p in subprocess.run(["pgrep", "-f", "toron[^ ]* seat"], capture_output=True, text=True).stdout.split() if f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read()]
@@ -108,7 +121,7 @@ finally:
         k = next(iter(e["x"])) if isinstance(e["x"], dict) else e["x"]
         if k == "Ask": asked = e["at"]
         if k == "TurnStart" and asked: lag.append(e["at"] - asked); asked = None
-    if count("Called") != asks + 2: why.append(f"{count('Called')} rings for {asks + 1} asks and one cap")
+    if count("Called") != asks + 3: why.append(f"{count('Called')} rings for {asks + 2} asks and one cap")
     raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
     last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
     if count("Exit") != 2 and not why: why.append(f"{count('Exit')} exits for one kill and one shutdown")
@@ -117,7 +130,7 @@ finally:
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
     daemon.terminate(); scripted.terminate(); daemon.wait()
     lag.sort()
-    print(f"{name}: {count('Answer')} of {asks + 1} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    print(f"{name}: {count('Answer')} of {asks + 2} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
     if why: print("  kept", top)
     else: shutil.rmtree(top, ignore_errors=True)
 sys.exit(bool(why))

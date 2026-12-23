@@ -90,6 +90,8 @@ export const Toron = async ({ client }) => {
       }
       if (type === "session.error" && !failed.has(root) && p.sessionID === root) {
         failed.add(root);
+        // Somebody at the pane stopped it, and will say what comes next.
+        if (p.error?.name === "MessageAbortedError") return;
         const d = p.error?.data ?? {}, h = d.responseHeaders ?? {}, after = h["retry-after"];
         const said = [p.error?.name, d.statusCode, d.message, after && `retry-after ${after}`].filter(Boolean).join(" ");
         await say("POST", "/turn/fail", said).catch(() => {});

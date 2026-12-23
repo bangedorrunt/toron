@@ -74,17 +74,20 @@ priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
     let session = std.sys.Env.var("TORON_SESSION_FILE") ?? return
     let mark = "$session.seen"
     let from = std.text.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
-    let bytes = std.bytes.Bytes.new()
-    let n = read_lines(path, from, mut bytes)
-    if n == 0 { return }
-    let out = ""
-    let text = std.bytes.Bytes.into_str_lossy(move bytes)
-    for line in text.split("\n") {
-        let row = std.json.decode<Row>(line) ?? continue
-        for s in row.said() { out.push(std.json.encode(s)); out.push("\n") }
+    loop {
+        let bytes = std.bytes.Bytes.new()
+        let n = read_lines(path, from, mut bytes)
+        if n == 0 { return }
+        let out = ""
+        let text = std.bytes.Bytes.into_str_lossy(move bytes)
+        for line in text.split("\n") {
+            let row = std.json.decode<Row>(line) ?? continue
+            for s in row.said() { out.push(std.json.encode(s)); out.push("\n") }
+        }
+        if out != "" && (try c.call("POST", "/said", out)) is .Err(_) { return }
+        from += n
+        let _ = try std.sys.Fs.write(mark, std.bytes.of_str("$from"))
     }
-    if out != "" && (try c.call("POST", "/said", out)) is .Err(_) { return }
-    let _ = try std.sys.Fs.write(mark, std.bytes.of_str("${from + n}"))
 }
 
 /// One row of the transcript as toron tells it.
