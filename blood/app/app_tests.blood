@@ -35,6 +35,8 @@ test "what you start goes to the captain and shows on the side" {
     assert read_all(view(m)).contains("Make it fast ")
     m.on(.Go(.Ask(0)))
     assert read_all(view(m)).contains("And cheap too.")
+    m.on(.Recall(.Captain))
+    assert m.draft(.Captain) == "Make it fast. And cheap too."
 }
 
 test "a digit answers what needs you here, and only here" {

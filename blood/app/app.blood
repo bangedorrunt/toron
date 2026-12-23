@@ -37,6 +37,8 @@ pub struct Model {
     /// What the clock says.
     pub now: i64 = 0
     at: Place = .Inbox
+    /// What you last sent.
+    last: str = ""
     /// What you are typing, by where it goes.
     drafts: Vec<(To, str)> = []
     /// What the agent on screen has done so far, and whose that is.
@@ -58,6 +60,8 @@ pub struct Model {
 pub enum Msg {
     Go { place: Place }
     Draft { to: To, text: str }
+    /// Puts what you last sent back into an empty field.
+    Recall { to: To }
     /// Sends the draft.
     Send { to: To }
     /// Answers with one of the words the question offered.
@@ -249,10 +253,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
         .Go(place) | .TakeThis(place) => m.go(place)
         .Draft { to, text } => m.set_draft(to, text)
+        .Recall(to) => { let text = m.last.clone(); m.set_draft(to, text) }
         .Send(to) => {
             let text = m.draft(to).trim()
             if text == "" || to is .Name | .Model { return }
             m.set_draft(to, "")
+            m.last = text.clone()
             if to is .Seat(seat) && m.held(seat) { m.tell(.Uncap(seat)) }
             if to is .Line { .. } { m.line = .None }
             m.tell(match to {
