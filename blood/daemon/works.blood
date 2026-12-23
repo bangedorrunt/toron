@@ -390,7 +390,11 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
         note(mut m.seen, key(c, i), mark(c.text(i)))
         if !files.contains(c.items[i].file) { files.push(c.items[i].file) }
     }
-    out.push("\nWhat else is in these files:\n")
+    if files.is_empty() {
+        // The words of the goal are nowhere in the code: then the agent sees at least what there is.
+        let all = lines(git(w.repo, ["ls-tree", "-r", "--name-only", tip.clone()])?)
+        out = "Nothing in the code speaks of what the goal names. These are its files:\n${std.text.join(all[..std.num.min(all.len(), 100)].to_vec(), "\n")}\n${if all.len() > 100 { "and ${all.len() - 100} more\n" } else { "" }}"
+    } else { out.push("\nWhat else is in these files:\n") }
     for f in files[..std.num.min(files.len(), 3)] {
         let names: Vec<str> = []
         for it in c.items { if it.file == f && !it.proves { names.push(it.id()) } }

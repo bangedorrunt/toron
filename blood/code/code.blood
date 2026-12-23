@@ -485,7 +485,8 @@ priv fn Code.added(c: Code, patch: str) -> Vec<Added> {
     for l in patch.split("\n") {
         if l.starts_with("+++ ") {
             file = .None
-            for f in 0..c.files.len() { if l == "+++ b/${c.files[f].path}" { file = .Some(f) } }
+            // After a name with a space in it git puts a tab.
+            for f in 0..c.files.len() { if l.trim_end() == "+++ b/${c.files[f].path}" { file = .Some(f) } }
         } else if l.starts_with("--- ") || l.starts_with("diff ") { continue } else if l.starts_with("@@") {
             let new = l.split("+")
             if new.len() > 1 { at = std.text.parse_u64(new[1].split(" ")[0].split(",")[0]) ?? 1 }
