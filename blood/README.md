@@ -10,12 +10,15 @@ version until that is retired.
     toron join bob crew opencode:MODEL  who writes the code
     toron ask "What you want done"
 
+Work lands on the branch that is open when toron first comes up. Go to another one whenever you like: agents go on
+landing there, and never on yours.
+
 `toron boot on` has your machine start it whenever you sign in. `toron` alone lists the rest. Agents are Claude Code,
 opencode or pi, each in a pane of rex or tmux that you can watch and type into. A file `.toron-check` at the root of
 the repository is what everything has to pass to land. Every change an agent makes runs it, so keep it quick, a minute
 at most; what takes longer belongs into the check of the work that needs it. It runs in folders of toron's own, where
 what git ignores stays from one run to the next: have it fetch what your build needs, as in `[ -d node_modules ] ||
-npm ci; npm test`. `.toron-fix` beside it, a formatter say, is run on every change before that.
+npm ci; npm test` or `git submodule update --init`. `.toron-fix` beside it, a formatter say, is run on every change before that.
 
 ## How it works
 

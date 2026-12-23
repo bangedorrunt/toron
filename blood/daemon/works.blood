@@ -668,7 +668,10 @@ priv fn put_in(dir: str, edits: Vec<Edit>) -> Vec<str> needs { std.sys.Fs } {
         for f in gone { if (try std.sys.Fs.remove("$dir/$f")) is .Err(_) { wrong.push("$f cannot be removed.") } }
         for f in files {
             let at = "$dir/${f.key}"
-            let ok = try { std.sys.Fs.make_dir_all(std.path.parent(at) ?? dir)?; std.sys.Fs.write(at, std.bytes.of_str(f.text))? }
+            // A file with the line ends of Windows keeps them.
+            let windows = ((try std.sys.Fs.read_text(at)).ok() ?? "").split("\n")[0].ends_with("\r")
+            let text = if windows { f.text.replace("\r\n", "\n").replace("\n", "\r\n") } else { f.text.clone() }
+            let ok = try { std.sys.Fs.make_dir_all(std.path.parent(at) ?? dir)?; std.sys.Fs.write(at, std.bytes.of_str(text))? }
             if ok is .Err(_) { wrong.push("${f.key} cannot be written.") }
         }
     }
@@ -802,7 +805,7 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
     w.keep(m)?
     let left: Vec<str> = []
     for d in m.owed { if d.text == "" { left.push(d.key.clone()) } }
-    if !left.is_empty() { fail Refused { why: "say for each of these whether it still does the right thing with what you changed, or mend it first: ${std.text.join(left, ", ")}" } }
+    if !left.is_empty() { fail Refused { why: "say in readers, for each of these, whether it still does the right thing with what you changed, or mend it first: ${std.text.join(left, ", ")}" } }
     if (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])) is .Ok(_) { fail Refused { why: "your last change is not green yet, or somebody joined in between: change it once more, with no edits if there is nothing to mend" } }
     // The tip has to stand on main as it is now.
     let _ = w.tip()?

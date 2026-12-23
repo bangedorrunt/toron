@@ -167,6 +167,9 @@ test "edits go in together or not at all, and a file can go away" {
         // White space alone tells no place apart.
         assert put_in("/r", [Edit { file: "a", find: "two\n  three", replace: "  2\n3" }]).is_empty()
         assert std.sys.Fs.read_text("/r/a")? == "one\n  2\n3\n"
+        std.sys.Fs.write("/r/w", std.bytes.of_str("one\r\ntwo\r\n"))?
+        assert put_in("/r", [Edit { file: "w", find: "one\n", replace: "1\n1\n" }]).is_empty()
+        assert std.sys.Fs.read_text("/r/w")? == "1\r\n1\r\ntwo\r\n"
         assert put_in("/r", move_it).is_empty()
         assert !std.sys.Fs.exists("/r/a")? && std.sys.Fs.read_text("/r/b/c")? == "one\n"
     }

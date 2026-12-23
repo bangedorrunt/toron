@@ -17,19 +17,24 @@ priv fn beside() -> Option<str> needs { std.sys.Process } {
     .Some("${std.path.parent(me) ?? return .None}/web")
 }
 
+/// The repository somebody is in, from its top, wherever in it they are.
+priv fn whole(args: Vec<str>) -> str needs { std.sys.Host } {
+    let here = std.path.resolve(flag(args, "--repo", ".")) ?? "."
+    (try git(here, ["rev-parse", "--show-toplevel"])).ok() ?? here
+}
+
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.is_empty() { return failed(USAGE) }
     if args[0] == "up" {
-        let here = std.path.resolve(".") catch { e => return failed("toron: $e") }
-        let repo = std.path.resolve(flag(args, "--repo", here)) catch { e => return failed("toron: $e") }
+        let repo = whole(args)
         if (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_none() { return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one") }
         let kind: PaneKind = match flag(args, "--panes", "rex") { "tmux" => .Tmux, "none" => .Hidden, _ => .Rex }
         let port = std.text.parse_u64(flag(args, "--port", "0")) ?? return failed(USAGE)
         return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), flag(args, "--web", beside() ?? "$repo/web"), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
     }
-    if args[0] == "doctor" { return doctor(std.path.resolve(flag(args, "--repo", ".")) ?? ".") }
-    if args[0] == "boot" && args.len() >= 2 && ["on", "off"].any({ w => w == args[1] }) { return boot(args[1] == "on", std.path.resolve(flag(args, "--repo", ".")) ?? ".", flag(args, "--panes", "rex")) }
+    if args[0] == "doctor" { return doctor(whole(args)) }
+    if args[0] == "boot" && args.len() >= 2 && ["on", "off"].any({ w => w == args[1] }) { return boot(args[1] == "on", whole(args), flag(args, "--panes", "rex")) }
     if args[0] == "works" && args.len() >= 4 { return works_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1], args[2], args[3]) }
     if owner(args) is .Some(code) { return code }
     let c = Caller.here() ?? return failed(USAGE)
