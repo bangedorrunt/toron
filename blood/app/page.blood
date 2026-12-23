@@ -49,7 +49,7 @@ pub fn watch(handle: u64) -> i32 {
 pub fn needs(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.world.duties(core.YOU).len().to_u32()
+    p.model.waiting().to_u32()
 }
 
 /// Takes one line of what `seat` does. One it cannot read is skipped.
@@ -119,6 +119,23 @@ pub fn got(handle: u64, path: [u8], text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.model.got(std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(text))
+    true
+}
+
+/// What should still be here when the page is opened again, as text for `kept`.
+@export("page_keep")
+pub fn keep(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = std.json.encode(p.model.kept)
+    p.reply.len().to_u32()
+}
+
+@export("page_kept")
+pub fn kept(handle: u64, text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.kept = std.json.decode_bytes<Kept>(text) ?? return false
     true
 }
 

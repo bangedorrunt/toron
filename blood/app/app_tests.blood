@@ -201,3 +201,42 @@ test "an @ names what is picked and leaves you where you were" {
     m.on(.TakeThis(.Ask(0)))
     assert m.at == .Ask(0)
 }
+
+test "what you put off comes back by itself, and leaves the rest alone" {
+    let m = started("Pick a store")?
+    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
+    let epoch = m.world.seats[1].epoch
+    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
+    assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log"] }, text: "Which one?", after: [] } })
+    assert m.waiting() == 1
+    m.on(.Later(1))
+    assert m.waiting() == 0 && m.key("1") is .None
+    assert read_all(view(m)).contains("Nothing needs you Later")
+    // Where it was asked it can still be answered.
+    m.on(.Go(.Ask(1)))
+    assert m.key("1") == .Some(.Say { ask: 1, text: "a log" }) && read_all(view(m)).contains("Back to the inbox now")
+    m.on(.Go(.Inbox))
+    m.now += 3_600_000
+    assert m.waiting() == 1 && read_all(view(m)).contains("One thing needs you")
+}
+
+test "a pinned objective stays on top, and what is yours survives the page" {
+    let m = started("First")?
+    for i in 0..3 { m.on(.Draft { to: .Captain, text: "More $i" }); m.on(.Send(.Captain)) }
+    m.sent(3000)?
+    assert m.objectives() == [3, 2, 1, 0]
+    m.on(.Pin(1))
+    m.on(.Draft { to: .Seat(2), text: "half a th" })
+    let again = Model { world: m.world.clone(), kept: std.json.decode<Kept>(std.json.encode(m.kept))? }
+    assert again.objectives() == [1, 3, 2, 0] && again.draft(.Seat(2)) == "half a th"
+    m.on(.Pin(1))
+    assert m.objectives() == [3, 2, 1, 0]
+}
+
+test "marks show how they will read while you type, plain words do not" {
+    let m = started("x")?
+    m.on(.Draft { to: .Captain, text: "Just words, 1 < 2\n\nand more" })
+    assert !read_all(view(m)).contains("Just words</p>") && !read_all(view(m)).contains("<p>")
+    m.on(.Draft { to: .Captain, text: "Use `serde` and **fast**" })
+    assert read_all(view(m)).contains("Use <code>serde</code> and <strong>fast</strong>")
+}

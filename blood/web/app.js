@@ -67,10 +67,12 @@ export async function open(wasm, root, send) {
     if (now !== needs) { page.needs?.(now, now > needs); needs = now }
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
-  let seat = -1
+  let seat = -1, kept
   const flush = () => {
     for (let n; (n = e.page_take(app));) send(read(n))
     for (let n; (n = e.page_want(app));) page.want?.(read(n))
+    const now = read(e.page_keep(app))
+    if (now !== kept) page.keep?.(kept = now)
     if (e.page_watch(app) !== seat) page.moved?.(seat = e.page_watch(app))
     soon()
   }
@@ -78,6 +80,7 @@ export async function open(wasm, root, send) {
     draw,
     clock: () => { e.page_clock(app, Date.now()); soon() },
     hear(seat, line) { lend([line], (p, n) => e.page_hear(app, seat, p, n)); soon() },
+    kept(text) { lend([text], (p, n) => e.page_kept(app, p, n)); soon() },
     named(name) { lend([name], (p, n) => e.page_name(app, p, n)); soon() },
     got(path, text) { lend([path, text], (...a) => e.page_got(app, ...a)); soon() },
     feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
@@ -206,9 +209,15 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   }
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
   // A question for you shows on the tab, and as a notice when you look elsewhere.
-  let name = 'toron', waits = 0
+  let name, waits = 0
   const title = () => { document.title = waits ? `(${waits}) ${name}` : name }
-  app.called = said => { name = said; app.named(said); title() }
+  // Drafts, pins and what you put off stay in this browser, for each repository, if it lets them.
+  const store = use => { try { return use(localStorage) } catch { return null } }
+  app.called = said => {
+    if (!name) { const was = store(s => s.getItem(`toron ${said}`)); if (was) app.kept(was) }
+    name = said; app.named(said); title()
+  }
+  app.keep = text => { if (name) store(s => s.setItem(`toron ${name}`, text)) }
   app.needs = (n, more) => {
     waits = n; title()
     if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification(`${name} needs you`, { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })

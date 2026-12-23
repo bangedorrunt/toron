@@ -19,13 +19,13 @@ pub fn view(m: Model) -> Node {
 
 priv fn side(m: Model) -> Node {
     let w = m.world
-    let waiting = w.duties(core.YOU).len()
+    let waiting = m.waiting()
     let kids: Vec<Node> = [
         el("div", "brand", [words("span", "name", m.repo), el("button", "seek-key", [text("Find"), words("kbd", "key", "/")]).when("click", .Find)])
         side_row(m, "Inbox", if waiting > 0 { "$waiting" } else { "" }, if waiting > 0 { "you" } else { "idle" }, .Inbox)
         words("div", "heading", "Objectives")
     ]
-    for a in objectives(w) { kids.push(side_row(m, title_of(w.asks[a].text), "", state_color(w, a), .Ask(a))) }
+    for a in m.objectives() { kids.push(side_row(m, title_of(w.asks[a].text), "", state_color(w, a), .Ask(a))) }
     kids.push(el("div", "gap", []))
     kids.push(el("div", "heading", [text("Agents"), words("button", "add", "+").with("aria-label", "Take on an agent").when("click", .Go(.Join))]))
     for s in 1..w.seats.len() {
@@ -66,6 +66,9 @@ priv fn inbox(m: Model) -> Node {
     let kids: Vec<Node> = [words("h1", "title", title)]
     if w.halt != "" { kids.push(el("article", "need", [words("div", "question", w.halt), words("div", "from", "It goes on by itself once that is out of the way.")]).keyed("halt")) }
     for a in wait { kids.push(need(m, a, a == wait[0])) }
+    let later: Vec<u64> = []
+    for a in w.duties(core.YOU) { if m.later(a) { later.push(a) } }
+    if !later.is_empty() { kids.push(section("Later", lines(m, later)).keyed("later")) }
     let run = running(w)
     if !run.is_empty() { kids.push(section("Running", lines(m, run)).keyed("run")) }
     let done = finished(m)
@@ -89,8 +92,9 @@ priv fn need(m: Model, a: u64, first: bool) -> Node {
     let ask = w.asks[a]
     let top = root_of(w, a)
     let at = if ask.parent is .Some(p) && p != top { ", at ${title_of(w.asks[p].text)}" } else { "" }
+    let put_off = words("button", "crumb", if m.later(a) { "Back to the inbox now" } else { "Ask me in an hour" }).when("click", .Later(a))
     let kids: Vec<Node> = [
-        words("div", "from", "${name_of(w, w.asker(a))}$at, for ${title_of(w.asks[top].text)}")
+        el("div", "top", [words("div", "from name", "${name_of(w, w.asker(a))}$at, for ${title_of(w.asks[top].text)}"), put_off])
         html("div", "question words", html_of(ask.text))
     ]
     if ask.kind is .Reply { choices } && !choices.is_empty() {
@@ -114,11 +118,15 @@ fn composer(m: Model, to: To, hint: str, verb: str) -> Node {
     if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to))) }
     let field = El {
         tag: "textarea"
-        attrs: [("class", "field"), ("rows", "1"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft)]
+        attrs: [("class", "field"), ("rows", "1"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft.clone())]
         on
     }
     let attach = words("button", "attach", "+").with("aria-label", "Attach files").with("data-attach", "")
-    el("div", "composer", [attach, .El(field), send]).keyed("composer")
+    let kids: Vec<Node> = [attach, .El(field), send]
+    // How it will read, once there is more to it than words.
+    let shown = html_of(draft)
+    if shown.replace("<p>", "").replace("</p>", "").contains("<") { kids.push(html("div", "preview words", shown)) }
+    el("div", "composer", kids).keyed("composer")
 }
 
 priv fn lines(m: Model, asks: Vec<u64>) -> Vec<Node> {
@@ -175,6 +183,7 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if ask.every > 0 {
         may.push(words("button", "press", "Stop asking this every ${core.period(ask.every)}").when("click", .Every { ask: a, ms: 0 }))
     } else if ask.parent is .None && ask.kind is .Reply { .. } {
+        may.push(words("button", "press", if m.kept.pins.contains(a) { "Unpin" } else { "Pin" }).when("click", .Pin(a)))
         may.push(words("button", "press", "Ask this every day").when("click", .Every { ask: a, ms: 86_400_000 }))
     }
     if !may.is_empty() { kids.push(el("div", "choices", may).keyed("acts")) }

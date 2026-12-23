@@ -14,7 +14,7 @@ pub enum Place {
 }
 
 /// Where words you type go.
-@derive(Eq, Copy)
+@derive(Eq, Copy, std.Json)
 pub enum To {
     /// To the captain, as a new objective.
     Captain
@@ -31,6 +31,26 @@ pub enum To {
     Model
 }
 
+@derive(std.Json)
+pub struct Draft { pub to: To, pub text: str }
+
+@derive(std.Json)
+pub struct Later { pub ask: u64, pub until: i64 }
+
+/// What is yours alone, and stays in your browser when the page is closed.
+@derive(std.Json)
+pub struct Kept {
+    /// What you are typing, by where it goes.
+    pub drafts: Vec<Draft> = []
+    /// Objectives you want on top.
+    pub pins: Vec<u64> = []
+    /// What you put off, and until when.
+    pub later: Vec<Later> = []
+}
+
+/// How long something is put off.
+priv const HOUR: i64 = 3_600_000
+
 pub struct Model {
     /// What the repository is called.
     pub repo: str = "toron"
@@ -43,8 +63,7 @@ pub struct Model {
     at: Place = .Inbox
     /// What you last sent.
     last: str = ""
-    /// What you are typing, by where it goes.
-    drafts: Vec<(To, str)> = []
+    pub kept: Kept = Kept {}
     /// What the agent on screen has done so far, and whose that is.
     pub acts: Vec<Act> = []
     acting: Option<u64> = .None
@@ -78,6 +97,10 @@ pub enum Msg {
     /// Answers with one of the words the question offered.
     Say { ask: u64, text: str }
     Drop { ask: u64 }
+    /// Puts a question off for an hour, or has it back.
+    Later { ask: u64 }
+    /// Keeps an objective on top, or no longer.
+    Pin { ask: u64 }
     /// Has what landed for it taken out again.
     Undo { ask: u64 }
     /// Has it asked again every `ms`, or with 0 no longer.
@@ -158,15 +181,13 @@ pub fn Model.hear(mut m: Model, seat: u64, move s: core.Said) {
 }
 
 fn Model.draft(m: Model, to: To) -> str {
-    for (t, text) in m.drafts { if t == to { return text.clone() } }
+    for d in m.kept.drafts { if d.to == to { return d.text.clone() } }
     ""
 }
 
 fn Model.set_draft(mut m: Model, to: To, move text: str) {
-    for i in 0..m.drafts.len() {
-        if m.drafts[i].0 == to { m.drafts[i].1 = text; return }
-    }
-    m.drafts.push((to, text))
+    m.kept.drafts.retain({ d => d.to != to })
+    if text != "" { m.kept.drafts.push(Draft { to, text }) }
 }
 
 /// Whether you stopped `seat`.
@@ -239,7 +260,7 @@ fn Model.needs(m: Model) -> Vec<u64> {
     let out = []
     for a in m.world.duties(core.YOU) {
         match m.at {
-            .Inbox => out.push(a)
+            .Inbox => if !m.later(a) { out.push(a) }
             .Join | .File(_) => {}
             .Ask(top) => if under(m.world, a, top) { out.push(a) }
             .Seat(s) => if m.world.asker(a) == .Some(s) { out.push(a) }
@@ -248,26 +269,40 @@ fn Model.needs(m: Model) -> Vec<u64> {
     out
 }
 
+/// Whether you put `ask` off, and its time has not come.
+fn Model.later(m: Model, ask: u64) -> bool { m.kept.later.any({ l => l.ask == ask && l.until > m.now }) }
+
+/// How many things wait on you now.
+fn Model.waiting(m: Model) -> u64 {
+    let n: u64 = 0
+    for a in m.world.duties(core.YOU) { if !m.later(a) { n += 1 } }
+    n
+}
+
 /// The places the side shows, from the top.
 fn Model.places(m: Model) -> Vec<Place> {
     let out: Vec<Place> = [.Inbox]
-    for a in objectives(m.world) { out.push(.Ask(a)) }
+    for a in m.objectives() { out.push(.Ask(a)) }
     for s in 1..m.world.seats.len() { if !(m.world.seats[s].at is .Gone) { out.push(.Seat(s)) } }
     out
 }
 
-/// What you asked for, newest first: open ones, then the last few that are done.
-fn objectives(w: core.World) -> Vec<u64> {
+/// What you asked for: what you pinned, then what is open, newest first, then the last few that are
+/// done.
+fn Model.objectives(m: Model) -> Vec<u64> {
+    let w = m.world
+    let pinned: Vec<u64> = []
     let open: Vec<u64> = []
     let past: Vec<u64> = []
     let a = w.asks.len()
     while a > 0 {
         a -= 1
         if !(w.asks[a].parent is .None) || w.asks[a].kind is .Note { continue }
-        if w.open(a) { open.push(a) } else if past.len() < 20u64 { past.push(a) }
+        if m.kept.pins.contains(a) { pinned.push(a) } else if w.open(a) { open.push(a) } else if past.len() < 20u64 { past.push(a) }
     }
-    for a in past { open.push(a) }
-    open
+    for a in open { pinned.push(a) }
+    for a in past { pinned.push(a) }
+    pinned
 }
 
 fn under(w: core.World, a: u64, top: u64) -> bool {
@@ -310,6 +345,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Say { ask, text } => m.tell(.Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
         .Drop(ask) => m.tell(.Drop { by: core.YOU, epoch: 0, ask, why: "you dropped it" })
         .Every { ask, ms } => m.tell(.Every { ask, ms, next: m.now + ms })
+        .Later(ask) => {
+            let was = m.later(ask)
+            m.kept.later.retain({ l => l.ask != ask })
+            if !was { m.kept.later.push(Later { ask, until: m.now + HOUR }) }
+        }
+        .Pin(ask) => if m.kept.pins.contains(ask) { m.kept.pins.retain({ p => p != ask }) } else { m.kept.pins.push(ask) }
         .Undo(ask) => if m.world.undo(ask) is .Some(x) { m.tell(x) }
         .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
         .As(role) => {
