@@ -3,8 +3,8 @@ namespace app
 
 priv fn line(picture: str, name: str, about: str, move msg: Msg) -> Node {
     let said: Vec<Node> = [text(name)]
-    if about != "" { said.push(words("small", "cut", about)) }
-    el("button", "pick", [icon(picture), el("span", "grow cut", said)]).when("click", move msg)
+    if about != "" { said.push(words("small", "", about)) }
+    el("button", "pick", [icon(picture), el("span", "grow", said)]).when("click", move msg)
 }
 
 /// A field that fills the head of a dialog.

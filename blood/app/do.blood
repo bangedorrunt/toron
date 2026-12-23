@@ -149,8 +149,6 @@ fn Model.go(mut m: Model, move place: Place) {
                 m.kept.room = room.clone()
                 m.kept.seat = seat
                 m.keys_of(room)
-                let r = m.room_of(room)
-                m.list(r.hub, harness_of(r.world.seats[seat].model))
             }
         }
         .Fresh(room) => {

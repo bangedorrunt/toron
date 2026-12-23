@@ -146,7 +146,7 @@ fn settings(m: Model, tab: str) -> Vec<Node> {
         }
         _ => {
             kids.push(set_line("Look", "Dark, light or as your machine has it", pills("look", m.kept.look, ["auto", "light", "dark"])))
-            kids.push(set_line("Glass", "How much shows through bars, sheets and menus. It is solid by itself when your machine asks for less transparency", pills("glass", m.kept.glass, ["clear", "frosted", "solid"])))
+            kids.push(set_line("Glass", "How much shows through bars, sheets and menus", pills("glass", m.kept.glass, ["clear", "frosted", "solid"])))
             kids.push(set_line("Tell me when something needs me", "A notice from the browser when you look elsewhere", el("button", if m.kept.tell { "sw on" } else { "sw" }, []).with("role", "switch").with("aria-checked", if m.kept.tell { "true" } else { "false" }).with("aria-label", "Tell me when something needs me").when("click", .Pref { key: "tell", value: if m.kept.tell { "no" } else { "yes" } })))
         }
     }

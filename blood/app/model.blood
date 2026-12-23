@@ -298,6 +298,8 @@ priv fn Model.tidy(mut m: Model, at: i64) {
 
 /// You see what is on the page.
 fn Model.look(mut m: Model) {
+    // Whoever you are about to talk to runs on something that has a name.
+    if m.at is .Home { .. } { let (room, seat) = m.about(); if seat != 0 { let r = m.room_of(room); m.list(r.hub, harness_of(r.world.seats[seat].model)) } }
     let .Thread { room, ask } = m.at.clone() else { return }
     let r = m.room_of(room)
     let .Some(t) = r.thread(ask) else { return }

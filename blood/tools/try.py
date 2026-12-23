@@ -27,7 +27,7 @@ page = f"""<!doctype html>
 <script type="module">
 const bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent), c => c.charCodeAt(0))
 {bare(read("try.js"))}
-const toron = await played(bytes('play')), fetch = toron.fetch
+const toron = await played(bytes('play')).catch(why => {{ document.querySelector('.play span').textContent = `This browser does not run it: ${{why.message}}`; throw why }}), fetch = toron.fetch
 document.getElementById('fill').addEventListener('click', ev => {{ toron.fill(); ev.target.remove() }})
 {bare(read("icons.js"))}
 {bare(read("touch.js"))}
