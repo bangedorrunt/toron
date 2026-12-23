@@ -10,7 +10,8 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str) -> s
     match what {
         "start" => {
             let text = h.world.brief(seat)
-            h.tell(now, .TurnStart { seat, epoch })?
+            // Words typed into a turn that is under way start none.
+            if !(h.world.seats[seat].at is .Busy) { h.tell(now, .TurnStart { seat, epoch })? }
             text
         }
         "tool" => {
@@ -20,9 +21,8 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str) -> s
             text
         }
         "end" => {
-            let text = h.world.brief(seat)
             h.tell(now, .TurnEnd { seat, epoch })?
-            if h.world.seats[seat].at is .Busy { "Not over yet.\n\n$text" } else { "" }
+            if h.world.seats[seat].at is .Busy { "There is more to do. (Without toron's tools: toron call NAME JSON)" } else { "" }
         }
         "cap" => {
             h.tell(now, .Cap { seat, epoch })?

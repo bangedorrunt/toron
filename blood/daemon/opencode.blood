@@ -1,0 +1,74 @@
+/// opencode as a seat. Its plugin talks to toron itself, so nothing is spawned at any boundary.
+namespace toron
+
+priv const PLUGIN: str = r#"// Written by toron at every launch.
+import { writeFileSync } from "node:fs";
+const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
+const say = async (method, path) => { const r = await fetch(at + path, { method, headers }); if (!r.ok) throw r.status; return r.text(); };
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+export const Toron = async ({ client }) => {
+  const children = new Set(), failed = new Set();
+  let root = process.env.TORON_SESSION, turn = {}, resting = false;
+  const wake = (id, text) => client.session.promptAsync({ path: { id }, body: { ...turn, parts: [{ type: "text", text }] } });
+  // The turn is over: go on when something is left, otherwise wait for a ring.
+  const rest = async (id) => {
+    if (resting) return;
+    resting = true;
+    try {
+      const left = await say("POST", "/turn/end");
+      if (left) return await wake(id, left);
+      for (;;) {
+        const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
+        if (rung.endsWith("go")) return await wake(id, "There is news.");
+        if (rung.endsWith("no")) return;
+        await pause(1000);
+      }
+    } catch {} finally { resting = false; }
+  };
+  if (root) setTimeout(() => wake(root, "Go on with what toron hands you."), 0);
+  return {
+    "chat.message": async (input, output) => {
+      if (children.has(input.sessionID)) return;
+      if (root !== input.sessionID) writeFileSync(process.env.TORON_SESSION_FILE, (root = input.sessionID));
+      turn = { agent: input.agent, model: input.model };
+      const text = await say("POST", "/turn/start").catch(() => "");
+      const part = output.parts.find((p) => p.type === "text");
+      if (text && part) part.text += "\n\n" + text;
+    },
+    "tool.execute.after": async (input, output) => {
+      if (input.sessionID !== root) return;
+      const news = await say("POST", "/turn/tool").catch(() => "");
+      if (news) output.output += "\n\n" + news;
+    },
+    event: async ({ event: { type, properties: p } }) => {
+      if (type === "session.created" && p.info.parentID) children.add(p.info.id);
+      if (type === "session.status" && p.status.type === "busy") failed.delete(p.sessionID);
+      if (type === "session.error" && p.sessionID === root) failed.add(root);
+      if (type === "session.idle" && p.sessionID === root && !failed.has(root)) rest(root);
+    },
+  };
+};
+"#
+
+/// `model` as opencode names it, `provider/model`. `session` is the one to go on with.
+pub fn launch_opencode(dir: str, repo: str, port: u16, model: str, session: Option<str>) -> Launch {
+    let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
+    // Nothing in a pane may wait for a person: what a crew does not need is refused, not asked.
+    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[\"$dir/toron.js\"],"
+    config.push(r#""permission":{"*":"deny","bash":"allow","read":"allow","glob":"allow","grep":"allow","list":"allow","task":"allow","todoread":"allow","todowrite":"allow","toron_*":"allow"},"#)
+    config.push("\"instructions\":[\"$dir/rules.md\"],\"mcp\":{\"toron\":{\"type\":\"remote\",\"enabled\":true,\"url\":\"http://localhost:$port/mcp\",\"headers\":{\"Authorization\":\"Bearer {env:TORON_KEY}\"}}}}")
+    let argv: Vec<str> = ["opencode"]
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session"]
+    match session {
+        .Some(id) => {
+            argv.push("--session"); argv.push(id.clone())
+            env.push("TORON_SESSION=$id")
+        }
+        .None => { argv.push("--prompt"); argv.push("Start with what toron hands you.") }
+    }
+    Launch { argv, env, cwd: repo.clone(), files: [
+        File { path: "$dir/toron.js", text: PLUGIN }
+        File { path: "$dir/rules.md", text: RULES }
+    ] }
+}

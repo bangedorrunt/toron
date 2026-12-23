@@ -54,6 +54,8 @@ pub struct Hands {
     since: Vec<(u64, i64)> = []
     /// Seats whose session must stop: their line is told so.
     pub stop: Vec<Life> = []
+    /// Seats started here, by epoch, and when their session asked for its tools.
+    pub green: Vec<(u64, u64, Option<i64>)> = []
 }
 
 /// What to do next.
@@ -63,13 +65,23 @@ pub enum Deed {
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
 
+/// Whether `seat`'s new session has had its tools long enough to have taken them in.
+pub fn Hands.ready(d: Hands, seat: u64, epoch: u64, now: i64) -> bool {
+    for (s, e, at) in d.green { if s == seat && e == epoch { return at is .Some(t) && now - t > 600 } }
+    true
+}
+
 /// Looks at the world once and brings it on: rings, writes off, and answers what to start.
 pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fails { HouseError } {
     let deeds: Vec<Deed> = []
     for s in 1..h.world.seats.len() {
         if h.world.rings(s) {
             h.tell(now, .Called(s))?
-            if !h.hands.alive(s, h.world.seats[s].epoch) { deeds.push(.Launch { seat: s, epoch: h.world.seats[s].epoch }) }
+            if !h.hands.alive(s, h.world.seats[s].epoch) {
+                h.hands.green.retain({ g => g.0 != s })
+                h.hands.green.push((s, h.world.seats[s].epoch, .None))
+                deeds.push(.Launch { seat: s, epoch: h.world.seats[s].epoch })
+            }
         }
         let epoch = h.world.seats[s].epoch
         let limit = match h.world.seats[s].at {

@@ -16,10 +16,10 @@ pub struct Launch {
 @derive(std.Json)
 pub struct File { pub path: str, pub text: str }
 
-priv const RULES: str = "You are a seat in toron. Everything you owe others, and they owe you, is an ask in one tree, and your tools (inbox, ask, answer, send, drop) are the only way to be heard: what you write in this window reaches nobody. Take what your inbox gives you, do it, and end your turn; you are called when there is news, so never wait, poll or sleep. A crew changes code only by sending a program of edits: read the files here, do not write them."
+pub const RULES: str = "You are a seat in toron. Everything you owe others, and they owe you, is an ask in one tree, and your tools (inbox, ask, answer, send, drop) are the only way to be heard: what you write in this window reaches nobody. Take what your inbox gives you, do it, and end your turn; you are called when there is news, so never wait, poll or sleep. A crew changes code only by sending a program of edits: read the files here, do not write them."
 
 /// How to start or go on with `seat`'s session.
-pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch {
+pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { std.sys.Fs } {
     let s = h.world.seats[seat]
     let dir = "${h.dir}/seats/${s.name}"
     let (harness, model) = match (try s.model.find(":")).ok() { .Some(i) => (s.model[..i].clone(), s.model[i + 1..].clone()), .None => (s.model.clone(), "") }
@@ -27,10 +27,15 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch {
     match harness {
         "claude" => {
             let id = h.uuid("${s.name} ${seat}")
-            let argv: Vec<str> = ["claude", if again { "--resume" } else { "--session-id" }, id, "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
+            let argv: Vec<str> = ["claude", if again { "--resume" } else { "--session-id" }, id, "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--allowedTools", "mcp__toron", "--disallowedTools", "Edit,Write,NotebookEdit"]
             if model != "" { argv.push("--model"); argv.push(model) }
+            argv.push("--")
             argv.push("Start with what toron hands you.")
             Launch { argv, cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
+        }
+        "opencode" => {
+            let session: Option<str> = if again { (try std.sys.Fs.read_text("$dir/session")).ok() } else { .None }
+            launch_opencode(dir, h.repo, port, model, session)
         }
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
@@ -38,7 +43,7 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch {
 }
 
 priv fn mcp_config(port: u16) -> str {
-    r#"{"mcpServers":{"toron":{"type":"http","url":"http://localhost:PORT/mcp","headers":{"Authorization":"Bearer ${TORON_KEY}"}}}}"#.replace("PORT", "$port")
+    r#"{"mcpServers":{"toron":{"type":"http","alwaysLoad":true,"url":"http://localhost:PORT/mcp","headers":{"Authorization":"Bearer ${TORON_KEY}"}}}}"#.replace("PORT", "$port")
 }
 
 /// Claude Code runs these commands at its own boundaries. `rest` stays on in the background when a

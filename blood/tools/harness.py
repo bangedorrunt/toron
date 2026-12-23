@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Runs a real harness in a real pane against a scripted model, so that what toron relies on in it
+is tried and not read about: it takes what toron hands it, uses toron's tools, rests, is woken
+without anything being typed, and goes on with its session after its process was killed.
+
+    tools/harness.py claude|opencode path/to/toron [asks]        needs tmux and the harness on PATH
+"""
+import json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.request
+
+name, toron, asks = sys.argv[1], os.path.abspath(sys.argv[2]), int((sys.argv + ["10"])[3])
+here = os.path.dirname(os.path.abspath(__file__))
+top = tempfile.mkdtemp(prefix=f"toron-{name}-")
+port = {"claude": 7750, "opencode": 7760}[name]; model_port = port + 1
+home, repo = f"{top}/home", f"{top}/{name}-repo"
+for d in ("home", "bin", "raw", f"{name}-repo"): os.makedirs(f"{top}/{d}")
+os.symlink(toron, f"{top}/bin/toron")
+subprocess.run(["git", "init", "-q", repo])
+env = {"PATH": f"{top}/bin:{os.environ['PATH']}", "HOME": home, "TERM": "xterm-256color", "LANG": "C.UTF-8", "TMUX_TMPDIR": top}
+env.update({k: v for k, v in os.environ.items() if re.fullmatch(r"(npm_config_)?(https?|no|all)_?proxy|(NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|npm_config_cafile)", k, re.I)})
+if name == "claude":
+    env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{model_port}", ANTHROPIC_API_KEY="script", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": ["script"], "rejected": []},
+               "projects": {repo: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, open(f"{home}/.claude.json", "w"))
+    model = "claude:"
+else:
+    # On its first start opencode fetches packages into its home, for a minute or so: keep that.
+    home = env["HOME"] = f"{tempfile.gettempdir()}/toron-harness-opencode"
+    shutil.rmtree(f"{home}/.local/share", ignore_errors=True)
+    os.makedirs(f"{home}/.config/opencode", exist_ok=True)
+    json.dump({"provider": {"script": {"npm": "@ai-sdk/openai-compatible", "name": "Script", "options": {"baseURL": f"http://127.0.0.1:{model_port}/v1", "apiKey": "x"},
+               "models": {"script": {"name": "Script", "limit": {"context": 200000, "output": 8000}}}}}}, open(f"{home}/.config/opencode/opencode.json", "w"))
+    model = "opencode:script/script"
+
+scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"])
+daemon = subprocess.Popen([toron, "up", "--repo", repo, "--dir", f"{top}/house", "--port", str(port), "--panes", "tmux"], env=env, stderr=subprocess.PIPE, text=True)
+key = daemon.stderr.readline().split("key=")[1].strip()
+
+def call(path, body=None):
+    r = urllib.request.Request(f"http://localhost:{port}{path}", None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {key}"})
+    return urllib.request.urlopen(r, timeout=5).read().decode()
+
+def log(): return [json.loads(l[17:]) for l in open(f"{top}/house/log").read().splitlines()[1:] if l.endswith("}")]
+def ended(n): return json.loads(call("/world"))["asks"][n]["end"] != "Open"
+def ask(text):
+    call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": text, "after": []}})
+    n, t = len(json.loads(call("/world"))["asks"]) - 1, time.time()
+    while not ended(n):
+        if time.time() - t > 25: return False
+        time.sleep(0.05)
+    return True
+
+good, why = True, []
+try:
+    call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": model}})
+    for n in range(asks):
+        if not ask(f"ask number {n}"): why.append(f"ask {n} was not answered"); break
+        # Resting, with its line open: the next ask has to wake it.
+        for _ in range(100):
+            if json.loads(call("/world"))["seats"][1]["ear"]: break
+            time.sleep(0.05)
+        else: why.append(f"it did not come to rest after ask {n}"); break
+        if n == asks // 2:
+            # The harness itself dies. The next ask starts it again, in the same session.
+            seats = [p for p in subprocess.run(["pgrep", "-f", "toron[^ ]* seat"], capture_output=True, text=True).stdout.split() if f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read()]
+            os.kill(int(subprocess.run(["pgrep", "-P", seats[0]], capture_output=True, text=True).stdout.split()[0]), signal.SIGKILL)
+            time.sleep(1)
+finally:
+    rows = log(); at = {}
+    count = lambda k: sum(isinstance(e["x"], dict) and k in e["x"] for e in rows)
+    lag, called = [], None
+    for e in rows:
+        k = next(iter(e["x"])) if isinstance(e["x"], dict) else e["x"]
+        if k == "Ask": asked = e["at"]
+        if k == "TurnStart" and asked: lag.append(e["at"] - asked); asked = None
+    if count("Called") != asks: why.append(f"{count('Called')} rings for {asks} asks")
+    raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
+    last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
+    if count("Exit") != 1: why.append(f"{count('Exit')} exits for one kill")
+    if not why and "ask number 0" not in last: why.append("the session did not go on after the kill")
+    if why: print(subprocess.run(["tmux", "capture-pane", "-p", "-t", f"{os.path.basename(repo)}:"], capture_output=True, text=True, env=env).stdout.strip()[-1500:])
+    subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
+    daemon.terminate(); scripted.terminate(); daemon.wait()
+    lag.sort()
+    print(f"{name}: {count('Answer')} of {asks} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exit; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    if why: print("  kept", top)
+    else: shutil.rmtree(top, ignore_errors=True)
+sys.exit(bool(why))

@@ -36,7 +36,12 @@ pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8]) -> O
             "{\"protocolVersion\":$asked,\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"toron\",\"version\":\"1\"}}"
         }
         "ping" => "{}"
-        "tools/list" => "{\"tools\":$TOOLS}"
+        "tools/list" => {
+            for i in 0..h.hands.green.len() {
+                if h.hands.green[i].0 == seat && h.hands.green[i].1 == epoch && h.hands.green[i].2 is .None { h.hands.green[i].2 = .Some(now) }
+            }
+            "{\"tools\":$TOOLS}"
+        }
         "tools/call" => {
             let name = ""
             let args = "{}"
