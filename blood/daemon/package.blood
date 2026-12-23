@@ -5,4 +5,5 @@ Package {
         Dep { name: "core", source: .Path { path: "../core" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
 }

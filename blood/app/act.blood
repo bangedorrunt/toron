@@ -78,9 +78,17 @@ priv fn verb(name: str) -> str {
 priv fn about(given: str) -> str {
     let v = std.json.Value.parse(given) ?? return first_line(given)
     for key in ["command", "filePath", "file_path", "path", "pattern", "url", "query", "text", "description", "program"] {
-        if v.get_view(key) is .Some(x) && x.as_str() is .Some(s) { return first_line(s) }
+        if v.get_view(key) is .Some(x) && x.as_str() is .Some(s) { return in_folder(first_line(s)) }
     }
     ""
+}
+
+/// `s` with paths into an agent's own folder as they are there.
+priv fn in_folder(s: str) -> str {
+    let at = std.text.find(s, "/desk/") ?? return s.clone()
+    let from = std.text.rfind(s[..at].clone(), " ") ?? 0
+    let head = if from == 0 { "" } else { s[..from + 1].clone() }
+    "$head${in_folder(s[at + 6..].clone())}"
 }
 
 /// What a tool was given, a line for each part and texts as they are.
