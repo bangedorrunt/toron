@@ -146,7 +146,11 @@ i.k { color: var(--key) } i.s { color: var(--string) } i.c { color: var(--dim) }
   .inside .main { flex: 1 }
   .page { padding: 24px 16px 32px; gap: 22px }
   .row { height: 42px }
-  .line .who, .top .who { display: none }
+  .line { flex-wrap: wrap; height: auto; gap: 2px 14px; padding: 10px 16px }
+  .line .name { flex: 1 0 90%; white-space: normal }
+  .line .who { margin-left: 21px }
+  .line .when { min-width: 0 }
+  .top .who { display: none }
   .press { height: 40px }
   .field { font-size: 16px }
 }
