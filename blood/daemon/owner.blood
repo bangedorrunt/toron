@@ -88,6 +88,7 @@ fn status(w: core.World) -> str {
         s.push("Needs you, $a: ${w.asks[a].text}\n")
         if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${i + 1}  ${choices[i]}\n") } }
     }
+    if w.halt != "" { s.push("Landing stands still: ${w.halt}\n") }
     if s != "" { s.push("\n") }
     for i in 1..w.seats.len() {
         let one = w.seats[i]

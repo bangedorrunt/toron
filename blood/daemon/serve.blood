@@ -232,7 +232,7 @@ priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
 }
 
 /// What the tree may say.
-priv fn trees(x: core.In) -> bool { x is .Gate(_) | .Ungate | .Back { .. } | .Landed { .. } }
+priv fn trees(x: core.In) -> bool { x is .Gate(_) | .Ungate | .Back { .. } | .Landed { .. } | .Halt { .. } }
 
 /// Whether a session that is not resting any more was rung, or is in a turn a person started.
 priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .Called { "go" } else { "no" } }

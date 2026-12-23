@@ -64,7 +64,7 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
         let r = std.json.decode<Round>(text) catch { std.json.Bad { .. } => return failed("toron: the daemon and this tree are different versions") }
         try { t.land(r)? } catch {
             Refused { why } => {
-                std.sys.Stdio.eprintln("toron: $why")
+                try { t.halt(why)? } catch { _ => return failed("toron: the daemon is gone") }
                 std.time.sleep(std.time.seconds(5))
             }
             _ => return failed("toron: the daemon is gone")
@@ -107,11 +107,23 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
         t.reset(base)?
         for p in group { t.commit(p)? }
         let v = t.check(group)
+        if machine(v.red) is .Some(why) {
+            // No program did that. The next round tries again.
+            t.tell(.Ungate)?
+            fail Refused { why }
+        }
         if v.red == "" {
             let commit = t.seal(number, v.done)?
-            if !t.move_main(base, commit)? {
-                t.tell(.Ungate)?
-                return
+            loop {
+                let moved = try t.move_main(base, commit)
+                if moved is .Ok(ok) {
+                    if ok { break }
+                    t.tell(.Ungate)?
+                    return
+                }
+                // It is green: it only waits for you.
+                if moved is .Err(Refused { why }) { t.halt(why)? }
+                std.time.sleep(std.time.seconds(2))
             }
             t.tell(.Landed { commit, done: v.done })?
             return
@@ -127,6 +139,24 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
 }
 
 priv fn Tree.tell(t: Tree, x: core.In) needs { std.sys.Net } fails { WireError } { let _ = t.c.call("POST", "/tell", std.json.encode(x))? }
+
+/// Says that nothing can land, and why, once for each reason.
+priv fn Tree.halt(t: Tree, why: str) needs { std.sys.Host } fails { WireError } {
+    std.sys.Stdio.eprintln("toron: $why")
+    t.tell(.Halt(why.clone())) catch {
+        // It is known already.
+        WireError.Status { code: 409, .. } => {}
+        e => fail e
+    }
+}
+
+/// What the machine, and no program, did to a check.
+priv fn machine(red: str) -> Option<str> {
+    for sign in ["No space left on device", "Cannot allocate memory", "Too many open files", "Read-only file system", "Input/output error"] {
+        if red.contains(sign) { return .Some("this machine said \"$sign\" during a check") }
+    }
+    .None
+}
 
 priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Process } fails { Refused } {
     let _ = git(t.dir, ["checkout", "-q", "--detach", "--force", commit.clone()])?

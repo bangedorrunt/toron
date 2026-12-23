@@ -51,6 +51,7 @@ pub fn World.says(w: World, x: In) -> str {
         .Gate(members) => "on the tree: programs ${numbers(members)}"
         .Ungate => "off the tree"
         .Landed { commit, done } => "on main: ${numbers(done)} in ${commit[..std.num.min(commit.len(), 10)]}"
+        .Halt(why) => "landing stands still: ${short_line(why)}"
         .Shown => "you looked"
     }
 }

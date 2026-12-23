@@ -60,8 +60,9 @@ priv fn side_row(m: Model, name: str, tail: str, color: str, place: Place) -> No
 priv fn inbox(m: Model) -> Node {
     let w = m.world
     let wait = m.needs()
-    let title = if wait.is_empty() { "Nothing needs you" } else if wait.len() == 1 { "One thing needs you" } else { "${wait.len()} things need you" }
+    let title = if wait.is_empty() { if w.halt == "" { "Nothing needs you" } else { "Landing stands still" } } else if wait.len() == 1 { "One thing needs you" } else { "${wait.len()} things need you" }
     let kids: Vec<Node> = [words("h1", "title", title)]
+    if w.halt != "" { kids.push(el("article", "need", [words("div", "question", "Nothing can land just now"), words("div", "from", w.halt), words("div", "from", "It goes on by itself once that is out of the way.")]).keyed("halt")) }
     for a in wait { kids.push(need(m, a, a == wait[0])) }
     let run = running(w)
     if !run.is_empty() { kids.push(section("Running", lines(m, run)).keyed("run")) }

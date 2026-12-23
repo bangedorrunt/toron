@@ -24,6 +24,7 @@ pub fn In.word(x: In) -> str {
         .Gate(_) => "gate"
         .Ungate => "ungate"
         .Landed { .. } => "landed"
+        .Halt { .. } => "halt"
         .Shown => "shown"
     }
 }

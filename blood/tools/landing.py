@@ -66,16 +66,26 @@ for c in range(3): call("/tell", {"Join": {"name": f"crew{c}", "role": "Crew", "
 hows = [rnd.choice(["right", "right", "red", "short"]) for _ in range(pieces)]
 for i, how in enumerate(hows):
     call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": None, "kind": {"Work": {"check": f"grep -qx 'line {i} = full' table.txt", "review": False}}, "text": f"fill line {i}, {how}", "after": []}})
-start, kills = time.time(), {"tree": 0, "daemon": 0}
+start, kills, wrong_mine = time.time(), {"tree": 0, "daemon": 0}, False
+# For a while you have changes of your own in the way: nothing may land over them, or be lost.
+at, words = start + (0.5 if os.environ.get("CALM") else 3 + rnd.random() * 5), "my own words\n"
+yours, seen = None, False
 while time.time() - start < 80:
     time.sleep(0.15)
+    if yours is None and time.time() > at: open(f"{repo}/table.txt", "w").write(words); yours = True
+    if yours:
+        seen = seen or bool(world().get("halt"))
+        if open(f"{repo}/table.txt").read() != words: wrong_mine = True; break
+        if time.time() > at + 4: git("checkout", "table.txt"); yours = False
     if all(a["end"] != "Open" for a in world()["asks"]): break
-    if rnd.random() < 0.4 and time.time() - start < 20:
+    if not os.environ.get("CALM") and rnd.random() < 0.4 and time.time() - start < 20:
         tree = [p for p in pids("toron[^ ]* tree ") if mine(p)]
         if rnd.random() < 0.6 and tree: os.kill(rnd.choice(tree), signal.SIGKILL); kills["tree"] += 1
         else: daemon.kill(); daemon.wait(); kills["daemon"] += 1; daemon, key = up()
 took = time.time() - start
-w, wrong = world(), []
+w, wrong = world(), ["your own changes were lost"] if wrong_mine else []
+if yours is False and not seen: print("  (nothing was ready to land while your changes stood in the way)")
+if w.get("halt"): wrong.append(f"landing is said to stand still: {w['halt']}")
 log = git("log", "--format=%H%x00%B%x01", "main").split("\x01")
 table = open(f"{repo}/table.txt").read().splitlines()
 work = [(n, a) for n, a in enumerate(w["asks"]) if "Work" in str(a["kind"])]
@@ -95,5 +105,5 @@ for p in pids(top) + [p for p in pids("toron") if mine(p)]:
 print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {took:.1f} s, {len(wrong)} wrong")
 for x in wrong[:10]: print("  " + x)
 if wrong: print("  kept", top)
-else: shutil.rmtree(top)
+elif not os.environ.get("KEEP"): shutil.rmtree(top)
 sys.exit(bool(wrong))
