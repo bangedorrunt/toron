@@ -38,7 +38,7 @@ jobs:
 
   # The same program on a Mac, with real git, real processes and random kills.
   mac:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     defaults:
       run:
