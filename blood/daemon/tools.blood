@@ -25,10 +25,17 @@ pub struct Said { pub text: str, pub bad: bool = false }
 /// One tool, for `seat`.
 pub fn House.use_tool(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> Said needs { std.sys.Fs } {
     try { Said { text: h.call(now, seat, epoch, name, args)? } } catch {
-        std.json.Bad { .. } => Said { text: "The arguments do not fit $name.", bad: true }
+        std.json.Bad { field, expected, found, .. } => Said { text: unfit(name, field, expected, found is .Missing), bad: true }
         HouseError.No(why) => Said { text: sorry(why), bad: true }
         _ => Said { text: "toron cannot keep this now, try again.", bad: true }
     }
+}
+
+/// Which argument of the tool `name` is wrong, and what it should be.
+fn unfit(name: str, field: Option<str>, expected: str, missing: bool) -> str {
+    let .Some(what) = field else { return "The arguments of $name are not whole JSON." }
+    let kind = match expected { "str" => "text", "bool" => "true or false", "u64" => "a number", _ => "a list" }
+    "The arguments do not fit $name: \"$what\" ${if missing { "is missing, and is" } else { "should be" }} $kind."
 }
 
 /// What a refusal means, to whoever asked, and what to do instead.

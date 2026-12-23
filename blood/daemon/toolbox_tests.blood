@@ -9,3 +9,11 @@ test "every tool is on offer, with what it takes" {
     }
     assert names == " inbox ask answer look change send drop"
 }
+
+test "arguments that do not fit are told which one, and what it should be" {
+    let said: Vec<str> = []
+    for args in ["{\"asks\":[{\"text\":\"x\"}]}", "{\"asks\":7}", "{\"asks"] {
+        let _ = std.json.decode<AskArgs>(args) catch { std.json.Bad { field, expected, found, .. } => { said.push(unfit("ask", field, expected, found is .Missing)); continue } }
+    }
+    assert said == ["The arguments do not fit ask: \"kind\" is missing, and is text.", "The arguments do not fit ask: \"asks\" should be a list.", "The arguments of ask are not whole JSON."]
+}

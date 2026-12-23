@@ -31,7 +31,7 @@ pub fn Works.tool(w: Works, name: str, args: str) -> Option<str> needs { Machine
             _ => .None
         }
     } catch {
-        std.json.Bad { .. } => .Some("The arguments do not fit $name.")
+        std.json.Bad { field, expected, found, .. } => .Some(unfit(name, field, expected, found is .Missing))
         Refused { why } => .Some("Not done: $why.")
     }
 }
@@ -56,7 +56,7 @@ pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs {
     if w.tool(name, args) is .Some(text) { return Said { text: text.clone(), bad: text.starts_with("Not done: ") } }
     let body = args.clone()
     if name == "send" {
-        let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { .. } => return Said { text: "The arguments do not fit send.", bad: true } }
+        let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { field, expected, found, .. } => return Said { text: unfit(name, field, expected, found is .Missing), bad: true } }
         let patch = w.pack(a.readers) catch { Refused { why } => return Said { text: "Not sent: $why.", bad: true } }
         body = "{\"asks\":${std.json.encode(a.asks)},\"patch\":${std.json.encode(patch)}}"
     }
