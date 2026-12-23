@@ -83,13 +83,72 @@ priv struct Open { kind: str, name: str, from: u64, depth: u64, words: Vec<str>,
 
 priv fn Open.new(kind: str, from: u64, depth: u64) -> Open { Open { kind: kind.clone(), name: "", from, depth, words: [], calls: [], fills: [], reads: [] } }
 
-priv const DEFINES: [str; 16] = ["fn", "struct", "enum", "trait", "impl", "const", "static", "type", "mod", "union", "class", "interface", "function", "def", "test", "let"]
+/// The endings of files that are read, and how each is lexed.
+pub const ENDINGS: [(str, str); 33] = [
+    ("rs", "rs"), ("blood", "blood"), ("py", "py"), ("sh", "sh"), ("bash", "sh"), ("sql", "sql")
+    ("ts", "ts"), ("tsx", "ts"), ("mts", "ts"), ("cts", "ts"), ("js", "js"), ("jsx", "js"), ("mjs", "js"), ("cjs", "js")
+    ("c", "c"), ("h", "c"), ("cc", "c"), ("cpp", "c"), ("cxx", "c"), ("hpp", "c"), ("hh", "c"), ("m", "c"), ("mm", "c")
+    // Text between backticks is as long as in a script.
+    ("go", "js")
+    ("java", "c"), ("kt", "c"), ("kts", "c"), ("swift", "c"), ("cs", "c"), ("php", "c"), ("scala", "c"), ("dart", "c"), ("zig", "c")
+]
 
-priv fn defines(ending: str, word: str) -> bool {
-    if (word == "test" && ending != "blood") || (word == "let" && ending == "rs") { return false }
-    for d in DEFINES { if d == word { return true } }
-    false
+/// Whether the file at `path` is read.
+pub fn reads(path: str) -> bool {
+    let parts = path.split(".")
+    parts.len() > 1 && lexed(parts[parts.len() - 1]) != ""
 }
+
+/// How files that end in `ending` are lexed.
+priv fn lexed(ending: str) -> str {
+    for (e, l) in ENDINGS { if e == ending { return l.clone() } }
+    ""
+}
+
+/// What kind of item `word` begins in a file that ends in `ending`; empty for none.
+priv fn kind_of(ending: str, word: str) -> str {
+    let kind = match word {
+        "func" | "fun" => "fn"
+        "namespace" => "mod"
+        "protocol" => "interface"
+        "object" | "record" => "class"
+        "extension" => "impl"
+        "var" | "val" => "const"
+        _ => word.clone()
+    }
+    let known: Vec<str> = match ending {
+        "rs" => ["fn", "struct", "enum", "trait", "impl", "const", "static", "type", "mod", "union"]
+        "blood" => ["fn", "struct", "enum", "trait", "impl", "const", "type", "test"]
+        "py" => ["def", "class"]
+        "sh" | "bash" => ["function"]
+        "go" => ["func", "type", "const", "var"]
+        "kt" | "kts" => ["fun", "class", "interface", "object", "val", "var"]
+        "swift" => ["func", "class", "struct", "enum", "protocol", "extension", "let", "var"]
+        "scala" => ["def", "class", "object", "trait", "val", "type"]
+        "php" => ["function", "class", "interface", "trait", "enum", "const"]
+        "java" | "cs" | "dart" => ["class", "interface", "enum", "record", "struct", "namespace"]
+        "zig" => ["fn", "const", "var", "test"]
+        _ => match lexed(ending) {
+            "ts" | "js" => ["function", "class", "interface", "type", "enum", "const", "let", "var", "namespace"]
+            _ => ["struct", "enum", "union", "class", "namespace"]
+        }
+    }
+    for d in known { if d == word { return kind } }
+    ""
+}
+
+/// Whether what `s` stands in may hold functions that no word announces, such as `int f(int a) {`.
+priv fn Scan.bare(s: Scan, ending: str) -> bool {
+    if ending == "go" || ending == "swift" || ending == "zig" || ending == "scala" { return false }
+    match lexed(ending) {
+        "c" => ending != "kt" && ending != "kts" && ending != "php"
+        "sh" => s.top.is_empty()
+        "ts" | "js" => !s.top.is_empty() && s.top[s.top.len() - 1].kind == "class"
+        _ => false
+    }
+}
+
+priv const CONTROL: [str; 16] = ["if", "for", "while", "switch", "catch", "return", "new", "super", "this", "else", "sizeof", "throw", "await", "using", "lock", "__attribute__"]
 
 /// What holds items and is none itself.
 priv fn Open.holds(o: Open) -> bool { o.kind == "impl" || o.kind == "mod" || o.kind == "trait" || o.kind == "class" || o.kind == "interface" }
@@ -101,7 +160,7 @@ priv struct Scan { file: u64, path: str, top: Vec<Open>, next: std.Option<Open>,
 priv fn scan(f: File, n: u64, mut items: Vec<Item>) {
     let parts = f.path.split(".")
     let ending = parts[parts.len() - 1].clone()
-    let lexer = syntax.start(ending)
+    let lexer = syntax.start(lexed(ending))
     let s = Scan { file: n, path: f.path.clone(), top: [], next: .None, depth: 0, out: [] }
     for li in 0..f.lines.len() {
         let line = f.lines[li]
@@ -111,7 +170,7 @@ priv fn scan(f: File, n: u64, mut items: Vec<Item>) {
         for p in spans { if p.tone != .Space { row.push(Token { text: line[p.start..p.end].clone(), tone: p.tone }) } }
         if ending == "py" { s.dedent(f, li) }
         // Without a closing brace or a semicolon an item ends before the next blank or outer line.
-        if s.next is .Some(o) { if o.from < li && s.depth == o.depth && o.name != "" && (line.trim() == "" || (!row.is_empty() && defines(ending, row[0].text)) || line.starts_with("pub ") || line.starts_with("///")) { s.end(li, f) } }
+        if s.next is .Some(o) { if o.from < li && s.depth == o.depth && o.name != "" && (line.trim() == "" || (!row.is_empty() && kind_of(ending, row[0].text) != "") || line.starts_with("pub ") || line.starts_with("///")) { s.end(li, f) } }
         s.row(ending, row, li, f)
     }
     s.end(f.lines.len(), f)
@@ -149,13 +208,32 @@ priv fn Scan.row(mut s: Scan, ending: str, row: Vec<Token>, li: u64, f: File) {
                 let word = t.text
                 if !named(word) { continue }
                 let inside = !s.top.is_empty() && !s.top[s.top.len() - 1].holds()
-                if defines(ending, word) && s.next.is_none() && !inside {
+                let kind = if inside { "" } else { kind_of(ending, word) }
+                if kind != "" && s.next.is_none() {
                     let depth = if ending == "py" { f.lines[li].len() - f.lines[li].trim_start().len() } else { s.depth }
-                    s.next = .Some(Open.new(word, li, depth))
+                    let o = Open.new(kind, li, depth)
+                    // Go says before the name whose it is: `func (s *Store) Rows()`.
+                    if ending == "go" && k < row.len() && row[k].text.starts_with("(") {
+                        let whose: Vec<str> = []
+                        while k < row.len() && !row[k].text.contains(")") { if named(row[k].text) { whose.push(row[k].text.clone()) }; k += 1 }
+                        k += 1
+                        if whose.len() > 0 { o.name = "${if whose.len() > 1 { whose[1].clone() } else { whose[0].clone() }}." }
+                    }
+                    s.next = .Some(o)
                     continue
                 }
                 let call = k < row.len() && (row[k].text.starts_with("(") || (row[k].text.starts_with("{") && word.byte(0) < 97) || row[k].text.starts_with("!"))
                 let dotted = k < row.len() && row[k].text == "." && k + 1 < row.len()
+                if call && row[k].text.starts_with("(") && !inside && !CONTROL.any({ c => c == word }) && !(k > 1 && row[k - 2].text.ends_with("@")) {
+                    // `struct row f(int a) {` begins with the name of what it answers.
+                    let answers = lexed(ending) == "c" && (s.next.clone() ?? Open.new("", 0, 0)).kind == "struct"
+                    if s.bare(ending) && (s.next.is_none() || answers) {
+                        let o = Open.new("bare", li, s.depth)
+                        o.name = word.clone()
+                        s.next = .Some(o)
+                        continue
+                    }
+                }
                 s.word(word, call, dotted)
             }
         }
@@ -222,7 +300,8 @@ priv fn Scan.tables(mut s: Scan, text: str) {
 
 /// The item without a body that is under way ends before line `to`.
 priv fn Scan.end(mut s: Scan, to: u64, f: File) {
-    if s.next is .Some(o) { let o = o.clone(); s.next = .None; s.add(o, to, f) }
+    // Without a body it was a call, or says only that there is such a function.
+    if s.next is .Some(o) { let o = o.clone(); s.next = .None; if o.kind != "bare" { s.add(o, to, f) } }
 }
 
 priv fn Scan.close(mut s: Scan, to: u64, f: File) { if (try s.top.pop()) is .Ok(o) { s.add(o, to, f) } }
@@ -231,7 +310,7 @@ priv fn Scan.add(mut s: Scan, o: Open, end: u64, f: File) {
     let to = end
     if o.kind == "impl" || o.kind == "mod" || o.name == "" { return }
     let owner = ""
-    let proves = o.kind == "test" || s.path.contains("/tests/") || s.path.ends_with("_tests.blood") || s.path.ends_with("_test.py") || s.path.contains(".test.")
+    let proves = o.kind == "test" || s.path.contains("/tests/") || s.path.ends_with("_tests.blood") || s.path.ends_with("_test.py") || s.path.contains(".test.") || s.path.contains(".spec.") || s.path.contains("/test/") || s.path.ends_with("_test.go") || s.path.contains("Test.") || s.path.contains("Tests.")
     for h in s.top { if h.kind == "mod" { proves = proves || h.name.ends_with("tests") || h.name == "test" } else { owner = h.name.clone() } }
     let name = o.name.clone()
     if (try std.text.rfind(name, ".")) is .Ok(i) { owner = name[0..i].clone(); name = o.name[i + 1..].clone() }
@@ -240,12 +319,12 @@ priv fn Scan.add(mut s: Scan, o: Open, end: u64, f: File) {
     loop {
         if from == 0 { break }
         let up = f.lines[from - 1].trim()
-        if !(up.starts_with("//") || up.starts_with("#[") || up.starts_with("@")) { break }
+        if !(up.starts_with("//") || up.starts_with("#[") || up.starts_with("@") || up.starts_with("/*") || up.starts_with("*")) { break }
         from -= 1
     }
     for l in from..o.from { let up = f.lines[l].trim(); proves = proves || up == "#[test]" || up.ends_with("::test]") || up.starts_with("#[tokio::test(") }
     loop { if to <= o.from + 1 || f.lines[to - 1].trim() != "" { break }; to -= 1 }
-    s.out.push(Item { file: s.file, from, to, name, owner, kind: o.kind.clone(), runs: o.kind == "fn" || o.kind == "def" || o.kind == "function" || o.kind == "test", proves, words: o.words.clone(), calls: o.calls.clone(), fills: o.fills.clone(), reads: o.reads.clone() })
+    s.out.push(Item { file: s.file, from, to, name, owner, kind: o.kind.clone(), runs: o.kind == "fn" || o.kind == "bare" || o.kind == "def" || o.kind == "function" || o.kind == "test", proves, words: o.words.clone(), calls: o.calls.clone(), fills: o.fills.clone(), reads: o.reads.clone() })
 }
 
 /// What item `i` calls and who calls it, by name and place, so that the next question can be exact.

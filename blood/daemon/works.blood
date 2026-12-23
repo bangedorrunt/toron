@@ -299,12 +299,42 @@ priv fn short(s: str, most: u64) -> str {
 
 // ---- reading
 
+/// How many bytes of code are read, and of one file.
+priv const MOST: u64 = 40_000_000
+priv const FILE_MOST: u64 = 1_000_000
+
+/// Files of code at `rev` that are left out: what no person wrote by hand, and in a repository
+/// with more code than can be read at once the biggest ones.
+priv fn too_much(repo: str, rev: str) -> Vec<str> needs { std.sys.Process } fails { Refused } {
+    let all: Vec<(u64, str)> = []
+    let sum: u64 = 0
+    for l in git_any(repo, ["ls-tree", "-r", "-l", rev.clone()])?.said.split("\n") {
+        let at = std.text.find(l, "\t") ?? continue
+        let words = l[..at].clone().split(" ")
+        let path = l[at + 1..].clone()
+        if path.starts_with(".") || !code.reads(path) { continue }
+        let size = std.text.parse_u64(words[words.len() - 1]) ?? continue
+        sum += size
+        all.push((size, path))
+    }
+    let out: Vec<str> = []
+    if sum <= FILE_MOST { return out }
+    all.sort_by_key() { f => 0.0 - f.0.to_f64() }
+    for (size, path) in all {
+        if size <= FILE_MOST && sum <= MOST { break }
+        sum -= size
+        out.push(path.clone())
+    }
+    out
+}
+
 /// Every line of code at `rev`, read by one git command.
 pub fn code_at(repo: str, rev: str) -> code.Code needs { std.sys.Process } fails { Refused } {
     let argv: Vec<str> = ["grep", "-I", "-n", "--heading", "", rev.clone(), "--"]
-    for e in ["rs", "blood", "ts", "tsx", "js", "jsx", "mjs", "py", "c", "h", "cc", "cpp", "hpp", "sh", "sql"] { argv.push("*.$e") }
+    for (e, _) in code.ENDINGS { argv.push("*.$e") }
     // Folders with a dot in front hold tools, not the program.
     argv.push(":(exclude,glob).*/**")
+    for path in too_much(repo, rev)? { argv.push(":(exclude,literal)$path") }
     let files: Vec<code.File> = []
     let path = ""
     let body: Vec<str> = []

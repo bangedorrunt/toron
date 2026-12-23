@@ -72,3 +72,14 @@ test "a goal finds the code it speaks of" {
     for i in first { said.push(c.items[i].id()) }
     assert std.text.join(said, ", ") == "Row, judge"
 }
+
+test "items of other languages are found" {
+    let go = "package x\n\n// Store keeps rows.\ntype Store struct {\n\trows []Row\n}\n\nfunc (s *Store) Rows() []Row {\n\treturn s.rows\n}\n\nfunc main() {\n\tprint(`a {`)\n}\n"
+    let java = "package x;\n\n@Service(\"a\")\npublic class Shop {\n    private final Till till = new Till();\n\n    /** Sells it. */\n    @Get(\"/x\")\n    public int sell(Item item) throws Gone {\n        if (item.gone()) { throw new Gone(); }\n        return till.take(item);\n    }\n}\n"
+    let plain = "#include <x.h>\n\nint add(int a, int b);\n\nstatic int add(int a, int b)\n{\n    return a + b;\n}\n\nstruct row *first(struct all *a) {\n    return a->rows;\n}\n\nstruct row {\n    int n;\n};\n"
+    let kotlin = "data class Item(val name: String)\n\nclass Shop {\n    fun sell(item: Item): Int {\n        return 1\n    }\n}\n\nfun main() = Shop().sell(Item(\"a\"))\n"
+    let typed = "export class Shop {\n  @Input() name: string;\n\n  /** Sells. */\n  async sell(item: Item): Promise<number> {\n    if (item) { return take(item); }\n    return 0;\n  }\n}\n\nsetUp(() => {\n  go();\n});\n"
+    let shell = "set -e\nsay() {\n  echo \"$1\"\n}\nsay \"$(date)\"\n"
+    let c = Code.of([File { path: "a.go", lines: go.split("\n") }, File { path: "A.java", lines: java.split("\n") }, File { path: "a.c", lines: plain.split("\n") }, File { path: "A.kt", lines: kotlin.split("\n") }, File { path: "a.ts", lines: typed.split("\n") }, File { path: "a.sh", lines: shell.split("\n") }])
+    assert std.text.join(named_all(c), ", ") == "Store 3-6, Store.Rows 8-10, main 12-14, Shop.sell 7-12, Shop 3-13, add 5-8, first 10-12, row 14-16, Item 1-1, Shop.sell 4-6, Shop 3-7, main 9-9, Shop.sell 4-8, Shop 1-9, say 2-4"
+}
