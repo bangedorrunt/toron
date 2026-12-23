@@ -1,0 +1,118 @@
+/// What you say from any terminal inside the repository. The app says the same things.
+namespace toron
+
+pub const OWNER_USAGE: str = "toron status                          what is open, and who is at it
+toron ask TEXT [--to NAME]            start something; the captain gets it
+toron answer N TEXT                   answer what was asked of you
+toron drop N [WHY]                    take back what you asked, with all under it
+toron tell NAME TEXT                  a note to one agent; it reads it at its next step
+toron join NAME captain|crew|reviewer HARNESS[:MODEL]
+toron leave NAME                      end a seat for good; its work goes back
+toron log                             what happened, as it happens"
+
+/// The daemon of the repository around the current folder.
+priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
+    // A seat has a voice of its own.
+    if std.sys.Env.var("TORON_KEY") is .Some(_) { return .None }
+    let dir = std.path.resolve(".") ?? return .None
+    loop {
+        let text = std.sys.Fs.read_text("$dir/.toron/door") ?? ""
+        if text != "" {
+            let parts = text.trim().split(" ")
+            if parts.len() == 2 { return .Some(Caller { port: (std.text.parse_u64(parts[0]) ?? 0).to_u16(), key: parts[1].clone() }) }
+        }
+        let up = std.path.parent(dir) ?? return .None
+        if up == dir { return .None }
+        dir = up
+    }
+}
+
+/// Does `args` and answers the exit code; `None` when it is none of these.
+pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
+    if !["status", "ask", "answer", "drop", "tell", "join", "leave", "log"].any({ a => a == args[0] }) { return .None }
+    let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
+    let said = c.owner_says(args) catch {
+        WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
+        WireError.Status { text, .. } => return .Some(failed("toron: $text"))
+    }
+    .Some(match said {
+        .None => failed(OWNER_USAGE)
+        .Some(text) => {
+            if text != "" { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) }
+            0
+        }
+    })
+}
+
+priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.sys.Host } fails { WireError } {
+    if args[0] == "log" { return .Some(c.follow_log()?) }
+    let text = c.call("GET", "/world", "")?
+    let w = std.json.decode<core.World>(text) catch { std.json.Bad { .. } => fail .Status { code: 500, text: "the daemon is of another version" } }
+    let x: core.In = match args[0] {
+        "status" => return .Some(status(w))
+        "ask" if args.len() == 2 || args.len() == 4 && args[2] == "--to" => {
+            let to = if args.len() == 4 { seat_of(w, args[3])? } else { captain_of(w)? }
+            .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: args[1].clone(), after: [] }
+        }
+        "answer" if args.len() == 3 => {
+            let ask = std.text.parse_u64(args[1]) ?? return .None
+            // A number picks one of the answers that were offered.
+            let text = args[2].clone()
+            if ask < w.asks.len() && w.asks[ask].kind is .Reply { choices } && (std.text.parse_u64(text) ?? 0) >= 1 && (std.text.parse_u64(text) ?? 0) <= choices.len() { text = choices[(std.text.parse_u64(text) ?? 1) - 1].clone() }
+            .Answer { by: core.YOU, epoch: 0, ask, ok: true, text }
+        }
+        "drop" if args.len() == 2 || args.len() == 3 => .Drop { by: core.YOU, epoch: 0, ask: std.text.parse_u64(args[1]) ?? return .None, why: if args.len() == 3 { args[2].clone() } else { "you dropped it" } }
+        "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
+        "join" if args.len() == 4 => .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: args[3].clone() }
+        "leave" if args.len() == 2 => .Retire(seat_of(w, args[1])?)
+        _ => return .None
+    }
+    let _ = c.call("POST", "/tell", std.json.encode(x))?
+    .Some("")
+}
+
+priv fn seat_of(w: core.World, name: str) -> u64 fails { WireError } {
+    for s in 1..w.seats.len() { if w.seats[s].name == name && !(w.seats[s].at is .Gone) { return s } }
+    fail .Status { code: 404, text: "nobody here is called $name" }
+}
+
+priv fn captain_of(w: core.World) -> u64 fails { WireError } {
+    for s in 1..w.seats.len() { if w.seats[s].role is .Captain && !(w.seats[s].at is .Gone) { return s } }
+    fail .Status { code: 404, text: "there is no captain yet: toron join NAME captain HARNESS" }
+}
+
+/// What waits on you, who is at work, and the tree of what is open.
+fn status(w: core.World) -> str {
+    let s = ""
+    for a in w.duties(core.YOU) {
+        s.push("Needs you, $a: ${w.asks[a].text}\n")
+        if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${i + 1}  ${choices[i]}\n") } }
+    }
+    if s != "" { s.push("\n") }
+    for i in 1..w.seats.len() {
+        let one = w.seats[i]
+        if one.at is .Gone { continue }
+        s.push("${one.name}  ${core.at_word(one.at)}${if one.why == "" { "" } else { ": ${one.why}" }}\n")
+    }
+    "$s\n${w.show()}"
+}
+
+/// Prints the log as it grows, a line for each thing that happened, until it is cut off.
+priv fn Caller.follow_log(c: Caller) -> str needs { std.sys.Host } fails { WireError } {
+    let fd = c.dial("GET", "/log", "")?
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let w = core.World.new()
+    let rest = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut rest, 65536) catch { std.sys.IoError { .. } => fail .Away }
+        if n == 0 { return "" }
+        let end = std.bytes.rfind_byte(rest.view_of(), '\n') ?? continue
+        let text = std.text.from_utf8_lossy(rest.view_of()[..end])
+        rest.consume(end + 1)
+        for line in text.split("\n") {
+            let e = std.json.decode<core.Entry>(line) ?? continue
+            let _ = w.step(e.x)
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${std.time.format_rfc3339(std.time.Timestamp { ns: e.at * 1_000_000 })[11..19]}  ${w.says(e.x)}\n"))
+        }
+    }
+}

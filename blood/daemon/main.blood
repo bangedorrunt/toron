@@ -1,6 +1,7 @@
 namespace toron
 
-priv const USAGE: str = "toron up [--repo DIR] [--dir DIR] [--port N] [--panes rex|tmux|none] [--web DIR]"
+priv const USAGE: str = "toron up [--repo DIR] [--dir DIR] [--port N] [--panes rex|tmux|none] [--web DIR]
+$OWNER_USAGE"
 
 /// The value after `--name`, or `none`.
 priv fn flag(args: Vec<str>, name: str, none: str) -> str {
@@ -18,7 +19,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let port = std.text.parse_u64(flag(args, "--port", "7717")) ?? return failed(USAGE)
         return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), flag(args, "--web", "$repo/web"), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
     }
-    let c = Caller.here() ?? return failed("toron: this is not a seat's terminal")
+    if owner(args) is .Some(code) { return code }
+    let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => sit(c)
         "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))

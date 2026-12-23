@@ -26,3 +26,52 @@ priv fn World.show_line(w: World, a: u64, depth: u64) -> str {
     let text = if first.len() > 60 { first[..std.text.floor_char_boundary(first, 60)].clone() } else { first }
     if text.is_empty() { "${indent}$a: ${w.kind_word(a)} for $who ($stands)" } else { "${indent}$a: ${w.kind_word(a)} for $who ($stands): $text" }
 }
+
+/// One thing that happened, in a line.
+pub fn World.says(w: World, x: In) -> str {
+    match x {
+        .Join { name, role, model } => "$name joins as ${role_word(role)}, $model"
+        .Take { seat, asks } => "${w.seat_name(seat)} takes ${numbers(asks)}"
+        .Called(seat) => "${w.seat_name(seat)} is called"
+        .TurnStart { seat, .. } => "${w.seat_name(seat)} starts a turn"
+        .TurnEnd { seat, .. } => "${w.seat_name(seat)} ends its turn"
+        .ToolEnd { seat, .. } => "${w.seat_name(seat)} gets news on the way"
+        .Listen { seat, on, .. } => if on { "${w.seat_name(seat)} rests" } else { "${w.seat_name(seat)} hangs up" }
+        .Exit { seat, why, .. } => "${w.seat_name(seat)}'s process ends ${short_line(why)}"
+        .Cap { seat, why, .. } => "${w.seat_name(seat)} is out of allowance: ${short_line(why)}"
+        .Uncap(seat) => "${w.seat_name(seat)} has allowance again"
+        .Release(seat) => "${w.seat_name(seat)}'s waiting work goes to whoever is free"
+        .Retire(seat) => "${w.seat_name(seat)} leaves"
+        .Ask { by, to, text, .. } => "${w.seat_name(by)} to ${if to is .None { "any crew" } else { w.name(to) }}, ${w.kind_word(w.asks.len() - 1)} ${w.asks.len() - 1}: ${short_line(text)}"
+        .Answer { by, ask, ok, text, .. } => "${w.seat_name(by)} on $ask, answered${if ok { "" } else { " with no" }}: ${short_line(text)}"
+        .Drop { by, ask, why, .. } => "${w.seat_name(by)} on $ask, dropped: ${short_line(why)}"
+        .Late(ask) => "$ask waited too long and goes up"
+        .Send { by, asks, .. } => "${w.seat_name(by)} sends program ${w.programs.len() - 1} for ${numbers(asks)}"
+        .Back { program, why, .. } => "program $program comes back: ${short_line(why)}"
+        .Gate(members) => "on the tree: programs ${numbers(members)}"
+        .Ungate => "off the tree"
+        .Landed { commit, done } => "on main: ${numbers(done)} in ${commit[..std.num.min(commit.len(), 10)]}"
+        .Shown => "you looked"
+    }
+}
+
+priv fn numbers(ns: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for n in ns { out.push("$n") }
+    std.text.join(out, ", ")
+}
+
+priv fn World.seat_name(w: World, s: u64) -> str { if s < w.seats.len() { w.seats[s].name.clone() } else { "?" } }
+
+priv fn short_line(s: str) -> str {
+    let l = s.split("\n")[0].clone()
+    if l.len() <= 90 { return l }
+    "${l[..std.text.floor_char_boundary(l, 90)]}..."
+}
+
+pub fn role_word(r: Role) -> str { match r { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer" } }
+
+/// How a seat is, in a word or two.
+pub fn at_word(a: At) -> str {
+    match a { .Busy => "working", .Called => "starting", .Capped => "out of allowance", .Off | .Idle => "resting", .Gone => "gone" }
+}

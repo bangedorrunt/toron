@@ -197,7 +197,7 @@ priv fn branch(w: core.World, mut rows: Vec<Node>, a: u64, depth: u64) {
 priv fn seat_page(m: Model, s: u64) -> Node {
     let w = m.world
     let (_, what) = doing(w, s)
-    let role = match w.seats[s].role { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer" }
+    let role = core.role_word(w.seats[s].role)
     let use_words = used(m)
     let kids: Vec<Node> = [
         words("h1", "title", w.seats[s].name)

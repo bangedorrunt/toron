@@ -88,6 +88,7 @@ priv fn house_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let up = std.path.parent(dir) ?? ""
     if up != "" { std.sys.Fs.make_dir_all(up)? }
     std.sys.Fs.create_dir_mode(dir, 448)?
+    std.sys.Fs.write("$dir/.gitignore", std.bytes.of_str("*\n"))?
 }
 
 /// 32 random bytes, made once.

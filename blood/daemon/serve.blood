@@ -311,6 +311,7 @@ pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs
     defer { let _ = try std.sys.Signals.close(move signals) }
     let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 }) catch { e => return failed("toron: port $port: $e") }
     handle.release()
+    if (try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $dir/door cannot be written: toron status and the like will not find this daemon") }
     std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=$key")
     provide { Door(h, web, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
