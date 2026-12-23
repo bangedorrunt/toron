@@ -463,7 +463,14 @@ priv fn span(q: str) -> (str, u64, u64) {
 // ---- changing
 
 @derive(std.Json)
-pub struct Edit { pub file: str, pub find: str = "", pub replace: str = "", pub all: bool = false }
+pub struct Edit {
+    pub file: str
+    pub find: str = ""
+    pub replace: str = ""
+    pub all: bool = false
+    /// The file goes away.
+    pub remove: bool = false
+}
 
 /// Changes the code: all of `edits` or none. Answers what that causes.
 pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> str needs { Machine } fails { Refused } {
@@ -536,7 +543,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     Outcome { rev: open, patch, runs: ran.ok || !broken(ran.said), said, late }
 }
 
-priv fn broken(said: str) -> bool { said.contains("could not compile") || said.contains("SyntaxError") || said.contains("error TS") || said.contains("refused") }
+priv fn broken(said: str) -> bool { said.contains("could not compile") || said.contains("SyntaxError") || said.contains("error TS") || said.contains("definition(s) refused") }
 
 /// Puts `tree` on the tip as this agent's, unless the tip moved.
 priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool needs { Machine } fails { Refused } {
@@ -556,10 +563,15 @@ priv fn numbers(xs: Vec<u64>) -> str { let out: Vec<str> = []; for x in xs { out
 priv fn put_in(dir: str, edits: Vec<Edit>) -> Vec<str> needs { std.sys.Fs } {
     let wrong: Vec<str> = []
     let files: Vec<Pair> = []
+    let gone: Vec<str> = []
     for n in 0..edits.len() {
         let e = edits[n]
         if e.file == "" || e.file.starts_with("/") || e.file.contains("..") { wrong.push("Edit ${n + 1}: name a file inside the repository."); continue }
         let there: Option<str> = match text_of(files, e.file) { .Some(t) => .Some(t), .None => (try std.sys.Fs.read_text("$dir/${e.file}")).ok() }
+        if e.remove {
+            if there is .None { wrong.push("Edit ${n + 1}: there is no file ${e.file}.") } else { gone.push(e.file.clone()) }
+            continue
+        }
         if e.find == "" {
             note(mut files, e.file, if there is .Some(t) { "${t.trim_end()}\n\n${e.replace.trim_start()}" } else { e.replace.clone() })
             continue
@@ -580,6 +592,7 @@ priv fn put_in(dir: str, edits: Vec<Edit>) -> Vec<str> needs { std.sys.Fs } {
         }
     }
     if wrong.is_empty() {
+        for f in gone { if (try std.sys.Fs.remove("$dir/$f")) is .Err(_) { wrong.push("$f cannot be removed.") } }
         for f in files {
             let at = "$dir/${f.key}"
             let ok = try { std.sys.Fs.make_dir_all(std.path.parent(at) ?? dir)?; std.sys.Fs.write(at, std.bytes.of_str(f.text))? }

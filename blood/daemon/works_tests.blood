@@ -122,3 +122,18 @@ test "the tip is main with every green change on it, whatever happens" {
         }
     }
 }
+
+test "edits go in together or not at all, and a file can go away" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        std.sys.Fs.write("/r/a", std.bytes.of_str("one\n  two\nthree\n"))?
+        let move_it: Vec<Edit> = [Edit { file: "a", remove: true }, Edit { file: "b/c", replace: "one\n" }]
+        assert !put_in("/r", [Edit { file: "a", find: "one", replace: "1" }, Edit { file: "b", remove: true }]).is_empty()
+        assert std.sys.Fs.read_text("/r/a")? == "one\n  two\nthree\n"
+        // White space alone tells no place apart.
+        assert put_in("/r", [Edit { file: "a", find: "two\n  three", replace: "  2\n3" }]).is_empty()
+        assert std.sys.Fs.read_text("/r/a")? == "one\n  2\n3\n"
+        assert put_in("/r", move_it).is_empty()
+        assert !std.sys.Fs.exists("/r/a")? && std.sys.Fs.read_text("/r/b/c")? == "one\n"
+    }
+}
