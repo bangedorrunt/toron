@@ -40,7 +40,7 @@ def fill(i, word):
         if "RED" in said and not "git's marks" in said: return False
 text = toron("turn", "start").stdout
 while True:
-    for n, i, how, rest in re.findall(r"^Ask (\d+), work for you: fill line (\d+), (\w+)\n((?:  .*\n)*)", text, re.M):
+    for n, i, how, rest in re.findall(r"^Ask (\d+), work for \w+: fill line (\d+), (\w+)\n((?:  .*\n)*)", text, re.M):
         if "did not finish it" in rest: how = "right"
         # Red never leaves the bench, so this one mends it at once.
         if how == "red" and fill(i, "broken"): sys.exit("a red change joined")
@@ -52,6 +52,22 @@ while True:
     if r.returncode: sys.exit()
     text = r.stdout
 '''); os.chmod(f"{top}/bin/crew", 0o755)
+# A captain that has part of it filled: it raises what is missing, is called when that has ended, and
+# answers when nothing is missing any more. What it raised it knows from its brief alone.
+open(f"{top}/bin/captain", "w").write(r'''#!/usr/bin/env python3
+import json, re, subprocess, sys
+def toron(*a): return subprocess.run(["toron", *a], capture_output=True, text=True)
+text = toron("turn", "start").stdout
+while True:
+    for n, wanted, rest in re.findall(r"^Ask (\d+), question for you: have these filled: (.*)\n((?:  .*\n)*)", text, re.M):
+        if "You lead" not in text: sys.exit("nobody told it that it leads")
+        left = [w for w in wanted.split("; ") if f": fill line {w} ->" not in rest]
+        if left: toron("call", "ask", json.dumps({"under": int(n), "asks": [{"kind": "work", "text": f"fill line {w}", "check": f"grep -qx 'line {w.split(',')[0]} = full' table.txt"} for w in left]}))
+        else: toron("call", "answer", json.dumps({"ask": int(n), "text": "all filled"}))
+    r = toron("turn", "rest")
+    if r.returncode: sys.exit()
+    text = r.stdout
+'''); os.chmod(f"{top}/bin/captain", 0o755)
 env = dict(os.environ, PATH=f"{top}/bin:" + os.environ["PATH"])
 
 def up():
@@ -72,7 +88,10 @@ def mine(p):
 daemon, key = up()
 for c in range(3): call("/tell", {"Join": {"name": f"crew{c}", "role": "Crew", "model": f"sh:{top}/bin/crew"}})
 hows = [rnd.choice(["right", "right", "red", "short"]) for _ in range(pieces)]
-for i, how in enumerate(hows):
+call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": f"sh:{top}/bin/captain"}})
+led = pieces // 2
+call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 4, "kind": {"Reply": {"choices": []}}, "text": "have these filled: " + "; ".join(f"{i}, {how}" for i, how in enumerate(hows[:led])), "after": []}})
+for i, how in list(enumerate(hows))[led:]:
     call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": None, "kind": {"Work": {"check": f"grep -qx 'line {i} = full' table.txt", "review": False}}, "text": f"fill line {i}, {how}", "after": []}})
 start, kills, wrong_mine = time.time(), {"tree": 0, "daemon": 0}, False
 # For a while you have changes of your own in the way: nothing may land over them, or be lost.
@@ -86,7 +105,7 @@ while time.time() - start < 150:
         if open(f"{repo}/table.txt").read() != words: wrong_mine = True; break
         if time.time() > at + 4: git("checkout", "table.txt"); yours = False
     if all(a["end"] != "Open" for a in world()["asks"]): break
-    if not os.environ.get("CALM") and rnd.random() < 0.4 and time.time() - start < 20:
+    if not os.environ.get("CALM") and rnd.random() < 0.15 and time.time() - start < 40:
         tree = [p for p in pids("toron[^ ]* tree ") if mine(p)]
         if rnd.random() < 0.6 and tree: os.kill(rnd.choice(tree), signal.SIGKILL); kills["tree"] += 1
         else: daemon.kill(); daemon.wait(); kills["daemon"] += 1; daemon, key = up()
@@ -94,9 +113,11 @@ took = time.time() - start
 w, wrong = world(), ["your own changes were lost"] if wrong_mine else []
 if yours is False and not seen: print("  (nothing was ready to land while your changes stood in the way)")
 if w.get("halt"): wrong.append(f"landing is said to stand still: {w['halt']}")
+work = [(n, a) for n, a in enumerate(w["asks"]) if "Work" in str(a["kind"])]
+if "Paid" not in w["asks"][0]["end"]: wrong.append(f"the captain's ask ended as {w['asks'][0]['end']}")
+if len(work) != pieces: wrong.append(f"{len(work)} pieces of work were raised, not {pieces}")
 log = git("log", "--format=%H%x00%B%x01", "main").split("\x01")
 table = open(f"{repo}/table.txt").read().splitlines()
-work = [(n, a) for n, a in enumerate(w["asks"]) if "Work" in str(a["kind"])]
 for n, a in work:
     if a["end"] == "Open": wrong.append(f"ask {n} is still open: {a['text']}")
     elif "Paid" not in a["end"]: wrong.append(f"ask {n} ended as {a['end']}")
