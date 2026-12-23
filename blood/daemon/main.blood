@@ -18,7 +18,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let repo = std.path.resolve(flag(args, "--repo", here)) catch { e => return failed("toron: $e") }
         if (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_none() { return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one") }
         let kind: PaneKind = match flag(args, "--panes", "rex") { "tmux" => .Tmux, "none" => .Hidden, _ => .Rex }
-        let port = std.text.parse_u64(flag(args, "--port", "7717")) ?? return failed(USAGE)
+        let port = std.text.parse_u64(flag(args, "--port", "0")) ?? return failed(USAGE)
         return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), flag(args, "--web", "$repo/web"), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
     }
     if args[0] == "doctor" { return doctor(std.path.resolve(flag(args, "--repo", ".")) ?? ".") }

@@ -312,7 +312,23 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs { std.sys.Host } {
+/// Where toron listens: at `port`, or for 0 where it did last time, or at the first free one, so that
+/// several repositories each have their own.
+priv fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    let last = std.text.parse_u64((std.sys.Fs.read_text("$dir/door") ?? "").split(" ")[0].clone()) ?? 7717
+    let first = if port == 0 { last.to_u16() } else { port }
+    if port == 0 {
+        for p in 7716u16..7737 {
+            let at = if p == 7716 { first } else { p }
+            let (server, handle) = http.BoundServer.bind(.{ port: at, tick_ms: .Some(20), drain_ms: 200 }) catch { _ => continue }
+            return (move server, move handle, at)
+        }
+    }
+    let (server, handle) = http.BoundServer.bind(.{ port: first, tick_ms: .Some(20), drain_ms: 200 })?
+    (move server, move handle, first)
+}
+
+pub fn serve(dir: str, repo: str, want: u16, web: str, panes: Panes) -> u8 needs { std.sys.Host } {
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
     let house = House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch { e => return failed("toron: $e") }
@@ -325,7 +341,7 @@ pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs
     defer h.release_mutex_with({ move h => h.close() })
     let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
-    let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 }) catch { e => return failed("toron: port $port: $e") }
+    let (server, handle, port) = bind(dir, want) catch { e => return failed("toron: ${if want == 0 { "no free port" } else { "port $want" }}: $e") }
     handle.release()
     if (try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $dir/door cannot be written: toron status and the like will not find this daemon") }
     std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=$key")
