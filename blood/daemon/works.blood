@@ -584,7 +584,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     if clash && marked != "" {
         return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed yet: your last change and another agent's met on the same lines, and git's marks (<<<<<<< ||||||| ======= >>>>>>>) stand in ${marked.replace("\n", ", ")}. Look there, and settle all of them in one call, so that both goals hold."] }
     }
-    let open = w.hold(tree.clone(), tip)?
+    let open = w.hold(tree, tip)?
     let patch = git_any(w.repo, ["diff", "-U0", "--no-color", "--no-ext-diff", tip.clone(), open.clone()])?.said
     let said: Vec<str> = []
     let suite = (try std.sys.Fs.read_text("$dir/.toron-check")).ok() ?? ""
@@ -677,8 +677,7 @@ priv fn loose(text: str, find: str) -> Option<(u64, u64)> {
     let hit: Option<(u64, u64)> = .None
     for i in 0..have.len() {
         if i + want.len() > have.len() { break }
-        let same = true
-        for j in 0..want.len() { if have[i + j].trim() != want[j] { same = false; break } }
+        let same = for j in 0..want.len() { if have[i + j].trim() != want[j] { break false } } else { true }
         if !same { continue }
         if hit is .Some(_) { return .None }
         hit = .Some((i, i + want.len()))
@@ -799,7 +798,8 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
     for d in m.owed { if d.text == "" { left.push(d.key.clone()) } }
     if !left.is_empty() { fail Refused { why: "say for each of these whether it still does the right thing with what you changed, or mend it first: ${std.text.join(left, ", ")}" } }
     if (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])) is .Ok(_) { fail Refused { why: "your last change is not green yet, or somebody joined in between: change it once more, with no edits if there is nothing to mend" } }
-    let tip = w.tip()?
+    // The tip has to stand on main as it is now.
+    let _ = w.tip()?
     let main = git(w.repo, ["rev-parse", "HEAD"])?
     let all = w.unlanded(main)?
     // Work that changed hands goes on where it was: a change is for its asks, whoever made it.

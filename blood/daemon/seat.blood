@@ -73,7 +73,7 @@ priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild) -> End needs { std.sys.
 }
 
 /// Whether the harness ended, waiting at most `ms` for it.
-priv fn gone(mut child: std.sys.IoChild, ms: u64) -> bool needs { std.sys.Process } {
+priv fn gone(mut child: std.sys.IoChild, ms: u64) -> bool {
     let end = child.wait_within(ms * 1_000_000) catch { std.sys.IoError { .. } => return true }
     end is .Some(_)
 }
