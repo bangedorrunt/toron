@@ -308,6 +308,8 @@ pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs
     let house = House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch { e => return failed("toron: $e") }
     // What a house that is gone left on the tip belongs to asks nobody knows any more.
     if house.world.asks.is_empty() { forget(repo) }
+    // There from the start, since agents are started in it.
+    let _ = try Works { repo: repo.clone(), house: dir.clone(), name: "" }.relay([])
     let key = house.token(core.YOU, 0)
     let h = std.sync.Shared.new_mutex<House>(move house)
     defer h.release_mutex_with({ move h => h.close() })

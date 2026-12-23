@@ -76,11 +76,18 @@ pub fn Works.relay(w: Works, dead: Vec<u64>) -> str needs { std.sys.Fs, std.sys.
     if take.contains(false) { w.widen(all, mut take)? }
     loop {
         match w.lay(main, all, mut take)? {
-            .On(on) => { let _ = git(w.repo, ["update-ref", TIP, on.clone()])?; return on }
+            .On(on) => { let _ = git(w.repo, ["update-ref", TIP, on.clone()])?; view(w.repo, w.house, on); return on }
             .Stuck(i) => { w.give_back(all[i])?; let _ = try all.remove(i); let _ = try take.remove(i) }
         }
     }
 }
+
+/// Where the tip stands to be read with an agent's own tools; nobody changes anything there.
+pub fn view_dir(house: str) -> str { "$house/view" }
+
+/// Puts `rev` there. Anybody who comes late puts the newest there, so what fails is made good by
+/// the next.
+pub fn view(repo: str, house: str, rev: str) needs { std.sys.Fs, std.sys.Process } { let _ = try lay_out(repo, view_dir(house), rev) }
 
 /// Changes laid on main, or the one that does not go there.
 priv enum Laid { On(str), Stuck(u64) }
@@ -218,7 +225,7 @@ priv fn Works.bench(w: Works, rev: str) -> Bench needs { std.sys.Host } fails { 
         let fd = std.sys.Fs.open("${w.house}/bench$n.lock", .ReadWriteCreate) catch { e => fail Refused { why: "bench$n.lock: $e" } }
         if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
             let b = Bench { dir: "${w.house}/bench$n", lock: move fd }
-            b.lay(w.repo, rev) catch { e => { b.leave(); fail e } }
+            lay_out(w.repo, b.dir, rev) catch { e => { b.leave(); fail e } }
             return b
         }
         std.sys.Fs.close_quiet(move fd)
@@ -232,13 +239,14 @@ priv fn Bench.leave(move b: Bench) needs { std.sys.Fs } {
     std.sys.Fs.close_quiet(move lock)
 }
 
-priv fn Bench.lay(b: Bench, repo: str, rev: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    if !(std.sys.Fs.exists("${b.dir}/.git") ?? false) {
+/// Makes `dir` a folder of `repo` that holds `rev` and nothing else but what git ignores.
+priv fn lay_out(repo: str, dir: str, rev: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if !(std.sys.Fs.exists("$dir/.git") ?? false) {
         let _ = git(repo, ["worktree", "prune"])?
-        let _ = git(repo, ["worktree", "add", "-q", "--force", "--detach", b.dir.clone(), rev.clone()])?
+        let _ = git(repo, ["worktree", "add", "-q", "--force", "--detach", dir.clone(), rev.clone()])?
     }
-    let _ = git(b.dir, ["checkout", "-q", "--force", "--detach", rev.clone()])?
-    let _ = git(b.dir, ["clean", "-fdq"])?
+    let _ = git(dir, ["checkout", "-q", "--force", "--detach", rev.clone()])?
+    let _ = git(dir, ["clean", "-fdq"])?
 }
 
 /// The same where nothing is set up yet, when that says something else: code is written on a machine
@@ -457,6 +465,7 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
     if out.runs { for t in tries { out.said.push(b.shown(t, "")); m.tried.push(t.clone()) } }
     b.leave()
     let c = code_at(w.repo, out.rev)?
+    w.own_eyes(c, mut m)
     if out.runs { w.reach(c, mut m, out.patch, mut out.said) }
     w.news(c, mut m, mut out.said)?
     let owed: u64 = 0
@@ -503,6 +512,7 @@ priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool
     let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: ${if why == "" { "a change" } else { why.split("\n")[0].clone() }}\n\nToron-For: ${numbers(m.asks)}\nToron-Change: ${short_hash(std.bytes.of_str("$tip $tree"))}"])?
     // Git moves it only from where it was.
     if (try git(w.repo, ["update-ref", TIP, c.clone(), tip.clone()])) is .Err(_) { return false }
+    view(w.repo, w.house, c)
     let _ = git(w.repo, ["update-ref", "-d", open_ref(w.name)])?
     // Its own changes are no news to it; what came before them still is.
     if m.at == tip { m.at = c }
@@ -619,6 +629,23 @@ priv fn Works.reach(w: Works, c: code.Code, mut m: Mind, patch: str, mut said: V
         else { room -= size; note(mut m.seen, k, mark(c.text(r.item))); out.push("\n${show(c, r.item)}\n   ${r.why}\n") }
     }
     if out != "" { said.push("THESE READ WHAT YOU CHANGED. Does each still do the right thing with it? Mend the ones that do not.\n$out") }
+}
+
+/// Takes in what the agent read with tools of its own, one `path from to` a line: it has seen that,
+/// though nobody knows how it stood then.
+priv fn Works.own_eyes(w: Works, c: code.Code, mut m: Mind) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(w.file("read")) ?? return
+    let _ = try std.sys.Fs.remove(w.file("read"))
+    for l in text.split("\n") {
+        let parts = l.split("\t")
+        if parts.len() != 3 { continue }
+        let from = std.text.parse_u64(parts[1]) ?? continue
+        let to = std.text.parse_u64(parts[2]) ?? continue
+        for i in 0..c.items.len() {
+            let it = c.items[i]
+            if c.files[it.file].path == parts[0] && it.from < to && it.to >= from && text_of(m.seen, key(c, i)) is .None { note(mut m.seen, key(c, i), "") }
+        }
+    }
 }
 
 /// What others changed meanwhile in code this agent has seen.
