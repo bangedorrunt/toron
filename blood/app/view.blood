@@ -137,7 +137,7 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     let w = m.world
     let ask = w.asks[a]
     let kids: Vec<Node> = [trail(w, a), words("h1", "title", title_of(ask.text))]
-    let facts = "${name_of(w, ask.to)}, ${state_word(w, a)}, ${if w.open(a) { "open for ${span(m.now - m.raised[a])}" } else { "took ${span(m.ended[a] - m.raised[a])}" }}"
+    let facts = "${name_of(w, ask.to)}, ${state_word(w, a)}, ${if w.open(a) { "open for ${span(m.now - m.raised[a])}" } else { "took ${span(m.ended[a] - m.raised[a])}" }}${spent(m, m.raised[a], m.ended[a])}"
     kids.push(words("div", "from", facts))
     let more = below_title(ask.text)
     if more != "" { kids.push(html("div", "words", html_of(more)).keyed("text")) }
