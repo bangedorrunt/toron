@@ -53,7 +53,7 @@ priv fn Works.keep(w: Works, m: Mind) needs { std.sys.Fs } fails { Refused } {
 }
 
 /// Where toron keeps its things on this machine, from what this process was started with.
-priv fn Works.home(w: Works) -> str {
+fn Works.home(w: Works) -> str {
     let home = ""
     for (k, v) in w.vars { if k == "TORON_HOME" { return v.clone() }; if k == "HOME" { home = "$v/.toron" } }
     home

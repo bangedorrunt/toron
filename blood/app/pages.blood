@@ -244,9 +244,17 @@ priv fn project_page(m: Model, r: Room) -> Vec<Node> {
             if group == "project" { kids.push(words("h2", "", "This project")) }
         }
         kids.push(pref_row(m, p, spot))
+        if p.key == "servers" && m.there(r.hub, r.id, "servers") is .Some(_) {
+            kids.push(set_line("Try them", "Starts each one, asks what it can do, and lets it go again.", if m.trying == r.who { words("span", "small mute", "Trying…") } else { btn("Try", "sm", .TryServers(r.who.clone())) }).keyed("try"))
+            if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")) } }
+        }
     }
     kids.push(words("h2", "", "Keys"))
     for k in r.keys { kids.push(set_line(k, "In the environment of what agents run", btn("Let it go", "sm", .DropKey { room: r.who.clone(), name: k.clone() })).keyed("k$k")) }
+    kids.push(el("div", "set tall", [el("span", "grow", [text("Keep another"), words("small", "", "What it is called, and the key itself. It goes straight to this project and is not shown again.")]), el("div", "pair2", [
+        .El(El { tag: "input", attrs: [("class", "inp"), ("placeholder", "API_KEY"), ("aria-label", "What the key is called"), ("spellcheck", "false"), ("autocapitalize", "characters"), ("value", m.key_name.clone())], on: [("input", .NameKey(""))] })
+        .El(El { tag: "input", attrs: [("class", "inp"), ("type", "password"), ("autocomplete", "off"), ("placeholder", "The key"), ("aria-label", "The key itself"), ("value", "")], on: [("change", .AddKey { room: r.who.clone(), value: "" })] })
+    ])]).keyed("newkey${r.keys.len()}"))
     kids.push(words("p", "faint", "A key you kept out of a conversation stays with its project. Commands find it in their environment. toron blanks it out where a command prints it as it is; a command can still send it somewhere or print it changed."))
     kids.push(set_line("Take ${r.name} off the list", "The folder and everything in it stay as they are.", btn("Remove", "sm bad", .Ask { kind: .Sure { title: "Take ${r.name} off the list?", about: "Its agents end. The folder and everything in it stay as they are, and when you add it again its captains and threads are back.", yes: "Remove", does: .Project { room: r.who.clone() } }, hub: "", back: false })))
     kids

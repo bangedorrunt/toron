@@ -133,6 +133,12 @@ pub struct Model {
     /// You just said yes to a question about what is done next.
     sure: bool = false
     /// The command whose new key is waited for.
+    /// The project whose servers are being tried, and what came of the last time.
+    trying: str = ""
+    tried_in: str = ""
+    tried: Vec<core.Tried> = []
+    /// What a key you are typing in is called.
+    key_name: str = ""
     hears: Option<str> = .None
     /// The address phones find this app at, or what it lacks, and the code that lets one in.
     way: Option<Way> = .None
@@ -176,6 +182,7 @@ priv enum About {
     Invite
     /// A key is in its place, and stands in the words by its name.
     Key { room: str }
+    Servers { room: str }
     Any
 }
 
@@ -450,6 +457,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
         .Key(room) => if ok { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room }) }
+        .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
         .Any => {}
     }

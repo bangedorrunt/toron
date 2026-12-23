@@ -33,9 +33,12 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
     // What you tell everybody stands under what toron does.
     let word = setting(h.repo, "rules")
     let rules = if word == "" { RULES.clone() } else { "$RULES\n\nWhoever this project belongs to tells everybody at work on it:\n$word" }
+    // What it can reach beyond this repository, and only because this project's settings name it.
+    let far = [x.name.clone() for x in servers_in(setting(h.repo, "servers"))]
+    if !far.is_empty() { rules.push("\n\nSome of your tools reach outside this repository; their names start with ${std.text.join(far, ", ")}. Nobody can take back what you change there, so read with them as you need, and change something there only when the work you owe asks for exactly that.") }
     let launch = match harness {
         "claude" => {
-            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", rules, "--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__toron"]
+            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--strict-mcp-config", "--append-system-prompt", rules, "--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__toron"]
             if model != "" { argv.push("--model"); argv.push(model) }
             if effort != "" { argv.push("--effort"); argv.push(effort.clone()) }
             let compact = setting(h.repo, "claude/compact")

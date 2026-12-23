@@ -187,6 +187,15 @@ try {
 
   // Settings, the finder, a second project, and letting go.
   await press('Settings', '.foot'); await press('Projects', '.setnav'); await sees('the project is listed', 'lantern', '.sets .form'); keep('12-projects'); await press('lantern', '.sets .form'); await sees('it has its page, and its key by name', 'API_KEY', '.sets .form'); await sees('and what it does its own way', 'As for every project', '.sets .form'); keep('12a-project')
+  // Servers of your own, for this project alone: tried from here, with a key that was put in by hand.
+  fs.writeFileSync(top + '/notes.py', `import json, os, sys
+for l in sys.stdin:
+    m = json.loads(l)
+    if "id" in m: print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [{"name": "say_" + os.environ.get("NOTES", "nothing"), "inputSchema": {"type": "object"}}]} if m["method"] == "tools/list" else {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "n", "version": "1"}}}), flush=True)
+`)
+  await type('[aria-label="What the key is called"]', 'NOTES'); { const f = $('[aria-label="The key itself"]'); f.value = 'hush-hush'; f.dispatchEvent(new window.Event('change', { bubbles: true })) } await sees('a key can be put in by hand', 'NOTES', '.sets .form'); need('and is not shown again', !$('.sets').outerHTML.includes('hush-hush') && $('[aria-label="The key itself"]').value === '')
+  { const f = $('[aria-label="MCP servers agents may use"]'); f.value = `notes: NOTES=$NOTES python3 ${top}/notes.py\nlost: no-such-program`; f.dispatchEvent(new window.Event('change', { bubbles: true })) } await press('Try', '.sets .form')
+  await sees('a server says what it can do', 'say_[NOTES]', '.sets .form'); await sees('and one that does not come up says why', 'Did not come up: it ended with', '.sets .form'); keep('12b-servers')
   await leave('[aria-label="Name"]', 'Lantern app'); await sees('it goes by the name you give it', 'Lantern app', '.thrs'); await within('Color', 'Color: Pink'); need('and in its color', await until(() => $('.card .sq')?.dataset.dye === 'pink'))
   await leave('[aria-label="What everything has to pass"]', ''); need('a project can have none of what all have', await until(() => kept()['1/set/check'] === '=')); await within('What everything has to pass', 'What everything has to pass: as for every project'); need('and be as all the others again', await until(() => !('1/set/check' in kept())))
   await press('Look', '.setnav'); await within('Light or dark', 'Light'); need('the look changes', await until(() => d.documentElement.dataset.look === 'light')); keep('12b-look')

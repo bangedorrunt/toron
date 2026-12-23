@@ -50,6 +50,11 @@ names none. In a terminal it goes behind the model: `claude:opus#high`.
 agents are told, what they may run, what everything has to pass, what is pushed, how many a crew has, and commands of
 yours to run by a press. How the app looks, sounds and answers to keys is kept per device.
 
+Agents may use **MCP servers** of yours, in each project only those its settings name: `notes: npx -y some-server`, or an
+https address and its headers, with `$KEY` where a key of the project belongs. toron starts them, passes their tools on
+and keeps their keys to itself; agents see no server of another project, and none that their harness is set up with
+otherwise. What an agent does through one is beyond what toron can undo.
+
 What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
 
 ## How it works

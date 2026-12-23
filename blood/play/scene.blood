@@ -103,6 +103,7 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
             fine(if body == "." { std.text.join(names, "\n") } else { "# Not part of the example\n" })
         }
         "act" => { if body != "" { s.act = body.clone() }; fine(if s.act == "" { "" } else { "${s.act}\n$$ ${s.act}\nIn this example nothing is run. In the app it runs here, on the code as it is with every green change." }) }
+        "servers" => fine(std.json.encode([core.Tried { name: "nothing", why: "in this example nothing is started" }]))
         "said" => fine(s.spent())
         _ => no("This example has no such thing.")
     }

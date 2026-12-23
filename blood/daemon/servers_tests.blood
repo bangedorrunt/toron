@@ -1,0 +1,26 @@
+namespace toron
+
+test "only whole lines of the setting name a server, each name once" {
+    let all = servers_in("notes: npx -y some-server --at http://x\n\nnonsense\nBad Name: x\n : y\nempty:\nTracker: https://example.com/mcp A: B\nnotes: another")
+    assert all == [Server { name: "notes", how: "npx -y some-server --at http://x" }, Server { name: "tracker", how: "https://example.com/mcp A: B" }]
+}
+
+test "a server gets the keys its line names, and no others" {
+    let all: Vec<str> = ["KEY", "KEY_TWO", "THIRD"]
+    assert keys_in("A=$$KEY_TWO run", all) == ["KEY_TWO"] && keys_in("run --with $${KEY}x", all) == ["KEY"] && keys_in("run KEY THIRD $$THIRDS", all).is_empty()
+    assert unknown_in("A=$$KEY B=$${OTHER} run", all) == .Some("OTHER") && unknown_in("A=$$KEY run $$1 $$(ls)", all) is .None
+}
+
+test "tools of two servers never go by one name, and every name is one that models take" {
+    assert lent_name("notes", "say", []) == "notes_say" && lent_name("a", "b.c d", []) == "a_b_c_d" && lent_name("notes", "say", ["notes_say", "notes_say2"]) == "notes_say3"
+    let long = ""
+    for _ in 0..90 { long.push("x") }
+    assert lent_name("a", long, []).len() == 48
+}
+
+test "an answer is taken only by the question it is for" {
+    assert meant("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"a\":1}}", 3) is .Result(j) && j == "{\"a\":1}"
+    assert meant("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}", 3) is .Other && meant("Listening on 80", 3) is .Other && meant("{\"method\":\"notifications/progress\"}", 3) is .Other
+    assert meant("{\"id\":3,\"error\":{\"code\":1,\"message\":\"no\"}}", 3) is .Wrong(why) && why == "no"
+    assert meant("{\"id\":3,\"method\":\"ping\"}", 3) is .Asks { method, .. } && method == "ping"
+}

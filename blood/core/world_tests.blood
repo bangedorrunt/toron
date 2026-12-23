@@ -516,6 +516,13 @@ test "a captain shows its plan, and nothing starts before your yes" {
     does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 2 } })
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Make it fast", after: [], plan: true })
     assert w.brief(1).contains("wants to see the plan")
+    // A question alone is no plan yet.
+    let asks = w.clone()
+    does(mut asks, .Called(1))
+    does(mut asks, .TurnStart { seat: 1, epoch: 1 })
+    does(mut asks, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .Some(YOU), kind: .Reply { choices: [] }, text: "How fast?", after: [] })
+    does(mut asks, .TurnEnd { seat: 1, epoch: 1 })
+    assert !asks.rings(1) && !asks.planned(0)
     does(mut w, .Called(1))
     does(mut w, .TurnStart { seat: 1, epoch: 1 })
     for n in 1..3 { does(mut w, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }

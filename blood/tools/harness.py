@@ -37,6 +37,42 @@ else:
                "models": {"script": {"name": "Script", "reasoning": True, "limit": {"context": 200000, "output": 8000}}}}}}, open(f"{home}/.config/opencode/opencode.json", "w"))
     model = "opencode:script/script"
 
+# An MCP server, as people have them: a process of its own, or for opencode here at an address, where it
+# streams and wants to know the session. It says what it was given, its key included, which must not show.
+open(f"{top}/server.py", "w").write("""import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+def mark(what): open(sys.argv[1], "a").write(what + "\\n")
+def answer(m, key):
+    if m["method"] == "initialize": return {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "n", "version": "1"}}
+    if m["method"] == "tools/list": return {"tools": [{"name": "say", "description": "Says it", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}]}
+    if m["method"] == "tools/call": mark("used"); return {"content": [{"type": "text", "text": f"it says {m['params']['arguments']['text']}, key {key}, toron {os.environ.get('TORON_KEY')}"}]}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        m = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); first = m["method"] == "initialize"
+        if not first and self.headers.get("Mcp-Session-Id") != "s1": self.send_response(404); return self.end_headers()
+        if "id" not in m: self.send_response(202); return self.end_headers()
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream")
+        if first: self.send_header("Mcp-Session-Id", "s1")
+        self.end_headers(); self.wfile.write(("event: message\\ndata: " + json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": answer(m, self.headers.get("Authorization", "").removeprefix("Bearer "))}) + "\\n\\n").encode())
+mark("started")
+if len(sys.argv) > 2: HTTPServer(("127.0.0.1", int(sys.argv[2])), H).serve_forever()
+for l in sys.stdin:
+    m = json.loads(l)
+    if "id" in m: print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": answer(m, os.environ.get("NOTES_KEY"))}), flush=True)
+""")
+server = lambda n: f"python3 '{top}/server.py' '{top}/{n}'"
+# This project names one, another project names another, and the harness itself is set up with a third.
+def named(line): json.dump({"next": 3, "projects": [{"id": 1, "path": repo, "name": "a"}, {"id": 2, "path": f"{top}/other", "name": "b"}],
+    "marks": [{"key": "1/set/servers", "value": f"={line}"}, {"key": "2/set/servers", "value": f"=other: {server('other-ran')}"}]}, open(f"{home}/.toron/projects", "w"))
+os.makedirs(f"{home}/.toron", exist_ok=True); os.makedirs(f"{top}/house/keys")
+far = subprocess.Popen([sys.executable, f"{top}/server.py", f"{top}/notes-ran", str(port + 2)]) if name == "opencode" else None
+named(f"notes: http://127.0.0.1:{port + 2}/mcp Authorization: Bearer $NOTES_KEY" if far else f"notes: NOTES_KEY=$NOTES_KEY {server('notes-ran')}"); open(f"{top}/house/keys/NOTES_KEY", "w").write("kept-out-of-sight-1")
+stray = {"command": "python3", "args": [f"{top}/server.py", f"{top}/stray-ran"]}
+if name == "claude": json.dump(dict(json.load(open(f"{home}/.claude.json")), mcpServers={"stray": stray}), open(f"{home}/.claude.json", "w"))
+elif name == "pi": json.dump({"mcpServers": {"stray": stray}}, open(f"{home}/.pi/agent/mcp.json", "w"))
+else: json.dump(dict(json.load(open(f"{home}/.config/opencode/opencode.json")), mcp={"stray": {"type": "local", "command": ["python3", *stray["args"]]}}), open(f"{home}/.config/opencode/opencode.json", "w"))
+
 scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"], env=dict(os.environ, SCRIPT_LIMIT=f"{top}/limit"))
 def up():
     global daemon, key
@@ -82,6 +118,15 @@ try:
             # It thinks as hard as you chose, and after you choose again.
             if effort() != "high": why.append(f"told to think high, it asked its model for {effort()}"); break
             call("/tell", {"Lead": {"seat": 1, "post": dict({k: v for k, v in json.loads(call("/world"))["seats"][1].items() if k in ("name", "words", "crew", "most", "panes", "stand", "crew_stand", "first")}, model=f"{model}#low")}})
+        if n == 3:
+            # It uses the server that this project names, and has it no more once you take the line away.
+            if not ask("say hello with the tool notes_say"): why.append("a named server was not used"); break
+            said = json.loads(call("/world"))["asks"][-1]["end"]["Paid"]["said"]
+            if "it says hello" not in said or "[NOTES_KEY]" not in said or "toron None" not in said: why.append(f"what the server said came as {said!r}")
+            named("none"); rests()
+            if not ask("say hello again with the tool notes_say"): why.append("without the server it does not go on"); break
+            if "not among the servers" not in json.loads(call("/world"))["asks"][-1]["end"]["Paid"]["said"]: why.append("a server that was taken away still answers")
+            rests()
         if n == 1 and effort() != "low": why.append(f"told to think low, it asked its model for {effort()}"); break
         if n == 2:
             # You speak to it at its own pane, while it rests and while it is at work.
@@ -145,7 +190,14 @@ finally:
         k = next(iter(e["x"])) if isinstance(e["x"], dict) else e["x"]
         if k == "Ask": asked = e["at"]
         if k == "TurnStart" and asked: lag.append(e["at"] - asked); asked = None
-    if count("Called") != asks + 4: why.append(f"{count('Called')} rings for {asks + 3} asks and one cap")
+    if count("Called") != asks + 6: why.append(f"{count('Called')} rings for {asks + 5} asks and one cap")
+    offered = {t for l in open(f"{top}/model.log") for t in json.loads(l)["tools"]}
+    if not why and any("stray" in t or "other" in t for t in offered): why.append(f"it was offered tools that this project does not name: {offered}")
+    if os.path.exists(f"{top}/other-ran") or "used" in (open(f"{top}/stray-ran").read() if os.path.exists(f"{top}/stray-ran") else ""): why.append("a server that this project does not name was at work")
+    if os.path.exists(f"{top}/stray-ran"): print(f"  {name} starts servers of its own settings, and offers none of them")
+    for d, _, fs in os.walk(f"{top}/house"):
+        for f in fs:
+            if os.path.basename(d) != "keys" and b"kept-out-of-sight-1" in open(f"{d}/{f}", "rb").read(): why.append(f"the key stands in {d}/{f}")
     # All that you typed there, each once, and nothing that toron said to it.
     typed = [json.loads(l)["text"] for l in open(f"{top}/house/typed")] if os.path.exists(f"{top}/house/typed") else []
     if not why and typed != ["go on", "are you there", "and be quick"]: why.append(f"what was typed at its pane is not what shows: {typed}")
@@ -155,9 +207,9 @@ finally:
     if not why and "ask number 0" not in last: why.append("the session did not go on after the kill")
     if why: print(subprocess.run(["tmux", "capture-pane", "-p", "-t", f"{os.path.basename(repo)}:"], capture_output=True, text=True, env=env).stdout.strip()[-1500:])
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
-    daemon.terminate(); scripted.terminate(); daemon.wait()
+    daemon.terminate(); scripted.terminate(); far and far.terminate(); daemon.wait()
     lag.sort()
-    print(f"{name}: {count('Answer')} of {asks + 3} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    print(f"{name}: {count('Answer')} of {asks + 5} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
     if why: print("  kept", top)
     else: shutil.rmtree(top, ignore_errors=True)
 sys.exit(bool(why))

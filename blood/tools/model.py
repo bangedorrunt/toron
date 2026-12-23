@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A model that follows a script, for running real harnesses against toron without paying for one or
 hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
-answers with toron's `answer` tool every ask it finds in what it was last handed.
+answers with toron's `answer` tool every ask it finds in what it was last handed. One that says "with the
+tool NAME" makes it use that first.
 
 With SCRIPT_LIMIT naming a file, it answers that its allowance is used up while that file exists, or
 not at all while the file says slow.
@@ -12,7 +13,7 @@ import json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, log = int(sys.argv[1]), open((sys.argv + ["/dev/null"])[2], "a", buffering=1)
-count, limit = 0, os.environ.get("SCRIPT_LIMIT")
+count, owed, limit = 0, [], os.environ.get("SCRIPT_LIMIT")
 
 def text_of(c):
     if isinstance(c, str): return c
@@ -27,6 +28,11 @@ def plan(messages, tools):
     asked = re.findall(r"\bAsk (\d+), ", "\n".join(tail))
     name = next((t for t in tools if t.endswith("answer")), None)
     log.write(json.dumps({"n": count, "asked": asked, "tools": tools, "tail": "\n".join(tail)[-6000:]}) + "\n")
+    # An ask that wants another tool used first: its answer is then what that said.
+    want = re.search(r"with the tool (\w+)", "\n".join(tail))
+    tool = next((t for t in tools if want and t.endswith(want[1])), None)
+    if asked and tool: owed.append(asked[-1]); return tool, {"text": "hello"}
+    if owed and not asked: return name, {"ask": int(owed.pop()), "ok": True, "text": "\n".join(tail)[:2000]}
     if asked and name: return name, {"ask": int(asked[-1]), "ok": True, "text": f"done {asked[-1]}"}
 
 class H(BaseHTTPRequestHandler):

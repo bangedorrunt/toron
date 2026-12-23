@@ -1,0 +1,347 @@
+/// MCP servers of yours that agents may use: only those the settings of their project name, and none
+/// until then. toron stands between: an agent sees their tools among toron's own, gets no key of
+/// theirs, and has no more of them from the moment you take a line away. What they do elsewhere toron
+/// neither sees nor can take back.
+namespace toron
+
+/// One line of the setting: `NAME: COMMAND`, or `NAME: https://ADDRESS HEADER: VALUE; ...`. A key of the
+/// project stands in it as `$KEY`.
+@derive(Eq)
+pub struct Server { name: str, how: str }
+
+fn servers_in(text: str) -> Vec<Server> {
+    let out: Vec<Server> = []
+    for l in text.split("\n") {
+        let at = std.text.find(l, ":") ?? continue
+        let (name, how) = (std.text.lower(l[..at].trim()), l[at + 1..].trim())
+        let fits = name.len() > 0 && name.len() <= 24 && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' })
+        if fits && how != "" && !out.any({ x => x.name == name }) { out.push(Server { name, how }) }
+    }
+    out
+}
+
+/// The keys that `how` names, out of those the project has.
+fn keys_in(how: str, all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in all {
+        let at: u64 = 0
+        loop {
+            at = std.text.find_from(how, k, at) ?? break
+            let end = at + k.len()
+            let bytes = std.bytes.of_str(how)
+            let whole = end == bytes.len() || !(bytes[end] >= 'A' && bytes[end] <= 'Z' || bytes[end] >= '0' && bytes[end] <= '9' || bytes[end] == '_')
+            if whole && (at >= 1 && bytes[at - 1] == '$' || at >= 2 && bytes[at - 1] == '{' && bytes[at - 2] == '$') { out.push(k.clone()); break }
+            at = end
+        }
+    }
+    out
+}
+
+/// The first `$NAME` in `how` that is no key of the project and nothing in the environment either.
+fn unknown_in(how: str, known: Vec<str>) -> Option<str> {
+    let bytes = std.bytes.of_str(how)
+    for i in 0..bytes.len() {
+        if bytes[i] != '$' { continue }
+        let from = if i + 1 < bytes.len() && bytes[i + 1] == '{' { i + 2 } else { i + 1 }
+        let to = from
+        while to < bytes.len() && (bytes[to] >= 'A' && bytes[to] <= 'Z' || bytes[to] >= '0' && bytes[to] <= '9' || bytes[to] == '_') { to += 1 }
+        let name = how[from..to].clone()
+        if key_name(name) && !known.any({ k => k == name }) { return .Some(name) }
+    }
+    .None
+}
+
+/// A tool as an agent sees it: whose it is, then its own name, and no longer than every model takes.
+fn lent_name(server: str, tool: str, taken: Vec<str>) -> str {
+    let one = "${server}_"
+    for b in std.bytes.of_str(tool) { one.push(if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-' { std.text.from_utf8_slice([b]) ?? "_" } else { "_" }) }
+    one = one[..std.num.min(one.len(), 48)].clone()
+    let n = 2u64
+    let out = one.clone()
+    while taken.any({ t => t == out }) { out = "$one$n"; n += 1 }
+    out
+}
+
+/// A server at work for one agent.
+pub linear struct Held {
+    what: Server
+    /// Its process, when it is one here.
+    child: Vec<std.sys.IoChild>
+    got: std.bytes.Bytes
+    next: u64 = 1
+    /// What a server elsewhere knows this agent by.
+    session: str = ""
+    /// Its tools: as they are called here, and as it calls them.
+    tools: Vec<(str, str)> = []
+}
+
+pub linear struct Lending {
+    ones: Vec<Held>
+    /// What all of them are, once every one of them came up, and their tools: whoever asks again gets the same.
+    whole: Vec<Server> = []
+    tools: Vec<mcp.Tool> = []
+}
+
+priv fn quick(s: i64) -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 + s * 1000 }
+
+/// What is sent, as one line.
+priv fn asked_line(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(method)},\"params\":$params}\n" }
+
+/// What a line from a server is to whoever waits for the answer to `id`.
+enum Reply { Result { json: str }, Wrong { why: str }, Asks { id: str, method: str }, Other }
+
+fn meant(line: str, id: u64) -> Reply {
+    let v = std.json.Value.parse(line) catch { _ => return .Other }
+    let whose = try v.get("id")
+    if (try v.get("method")) is .Ok(m) {
+        if whose is .Ok(x) { return .Asks { id: x.encode(), method: m.as_str() ?? "" } }
+        return .Other
+    }
+    if !(whose is .Ok(x) && x.as_u64() is .Some(n) && n == id) { return .Other }
+    if (try v.get("error")) is .Ok(e) { return .Wrong { why: (try e.get("message")).ok().map({ move m => m.as_str() ?? "" }) ?? "it says no" } }
+    if (try v.get("result")) is .Ok(r) { return .Result { json: r.encode() } }
+    .Other
+}
+
+/// Starts the process of `what`, in the repository, with those of the project's keys that its line
+/// names and nothing that lets it speak to toron as the agent does. One elsewhere has none.
+priv fn started_server(w: Works, what: Server) -> Vec<std.sys.IoChild> needs { Machine } fails { Refused } {
+    if what.how.starts_with("http") { return [] }
+    let env: Vec<str> = ["env", "-i"]
+    for (k, v) in w.vars { if !k.starts_with("TORON_") { env.push("$k=$v") } }
+    for (k, v) in keys_of(w.house, what.how) { env.push("$k=$v") }
+    for x in ["sh", "-c", what.how.clone()] { env.push(x.clone()) }
+    let cmd = std.sys.argv_command(env)
+    cmd.cwd = w.repo.clone()
+    [std.sys.spawn_io(cmd, .{ stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }) catch { e => fail Refused { why: "it does not start: $e" } }]
+}
+
+/// The keys that `how` names, with what they are.
+priv fn keys_of(house: str, how: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for k in keys_in(how, key_names(house)) { let v = std.sys.Fs.read_text("${key_dir(house)}/$k") catch { _ => continue }; out.push((k.clone(), v)) }
+    out
+}
+
+/// One question to a server, and its answer as JSON, with no key in it.
+priv fn Held.ask(mut h: Held, w: Works, method: str, params: str, seconds: i64) -> str needs { Machine } fails { Refused } {
+    masked(h.exchange(w, method, params, seconds) catch { Refused { why } => fail Refused { why: masked(why, "${w.house}/x") } }, "${w.house}/x")
+}
+
+priv fn Held.exchange(mut h: Held, w: Works, method: str, params: str, seconds: i64) -> str needs { Machine } fails { Refused } {
+    let id = h.next
+    h.next += 1
+    if h.what.how.starts_with("http") { return h.post(w, id, asked_line(id, method, params), seconds)? }
+    let until = quick(seconds)
+    if h.child.is_empty() { fail Refused { why: "it is not there" } }
+    h.tell(asked_line(id, method, params))?
+    loop {
+        let text = std.text.from_utf8_lossy(h.got.view_of())
+        let end = std.text.find(text, "\n") ?? text.len()
+        if end < text.len() {
+            let line = text[..end].clone()
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(h.got.view_of()[end + 1..])
+            h.got = rest
+            match meant(line, id) {
+                .Result(json) => return json.clone()
+                .Wrong(why) => fail Refused { why: why.clone() }
+                .Asks { id: its, method: m } => h.tell(if m == "ping" { "{\"jsonrpc\":\"2.0\",\"id\":$its,\"result\":{}}\n" } else { "{\"jsonrpc\":\"2.0\",\"id\":$its,\"error\":{\"code\":-32601,\"message\":\"toron does not do that\"}}\n" })?
+                .Other => {}
+            }
+            continue
+        }
+        if quick(0) > until { fail Refused { why: "it did not answer within $seconds seconds" } }
+        if !h.more()? {
+            fail Refused { why: h.over() }
+        }
+    }
+}
+
+priv fn Held.tell(mut h: Held, text: str) fails { Refused } {
+    if !h.child.is_empty() { h.child[0].write_all(std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail Refused { why: h.over() } } }
+}
+
+/// Why its process is over, in its own last words.
+priv fn Held.over(mut h: Held) -> str {
+    let said = std.bytes.Bytes.new()
+    let _ = try h.child[0].read_stderr_within(mut said, 200_000_000)
+    let last = last_line(std.text.from_utf8_lossy(said.view_of()))
+    if last == "" { "it ended" } else { "it ended with: $last" }
+}
+
+/// Waits a moment for more of what its process says; false when that has ended.
+priv fn Held.more(mut h: Held) -> bool fails { Refused } {
+    let n = h.child[0].read_stdout_within(mut h.got, 200_000_000) catch { std.sys.IoError { kind: .TimedOut, .. } => 0, std.sys.IoError { .. } => return false }
+    n > 0 || (try h.child[0].try_wait()).ok() is .Some(.None)
+}
+
+/// The same to a server elsewhere, over https; without it only to this machine. curl carries it, and
+/// reads the address and the keys where no other user of this machine sees them.
+priv fn Held.post(mut h: Held, w: Works, id: u64, body: str, seconds: i64) -> str needs { Machine } fails { Refused } {
+    let how = h.what.how.clone()
+    for (k, v) in keys_of(w.house, how) { how = how.replace("$${$k}", v).replace("$$$k", v) }
+    let cut = std.text.find(how, " ") ?? how.len()
+    let at = how[..cut].clone()
+    if !(at.starts_with("https://") || at.starts_with("http://localhost:") || at.starts_with("http://127.0.0.1:")) { fail Refused { why: "an address has to start with https" } }
+    let heads: Vec<str> = ["Content-Type: application/json", "Accept: application/json, text/event-stream"]
+    for one in how[cut..].clone().split(";") { if one.trim() != "" { heads.push(one.trim()) } }
+    if h.session != "" { heads.push("Mcp-Session-Id: ${h.session}"); heads.push("MCP-Protocol-Version: $SPOKEN") }
+    let way = "url = ${curl_word(at)}\n"
+    for x in heads { way.push("header = ${curl_word(x)}\n") }
+    let env: Vec<str> = ["env", "WAY=$way", "SAID=$body", "sh", "-c", "printf %s \"$$SAID\" | curl -sS -i -m $seconds -K /dev/fd/3 --data-binary @- 3<<END\n$$WAY\nEND\n"]
+    let said = ran(w.repo, env, (seconds + 5).to_u64())?
+    let code = ""
+    while said.starts_with("HTTP/") {
+        let head = said[..std.text.find(said, "\r\n\r\n") ?? said.len()].clone()
+        code = head.split(" ")[1].clone()
+        for l in head.split("\r\n") { if std.text.lower(l).starts_with("mcp-session-id:") { h.session = l["mcp-session-id:".len()..].trim() } }
+        said = said[std.num.min(head.len() + 4, said.len())..].clone()
+    }
+    if code.starts_with("401") || code.starts_with("403") { fail Refused { why: "it wants to know who asks, and does not take what it is given" } }
+    if !code.starts_with("2") { fail Refused { why: "it answers $code" } }
+    if id == 0 { return "" }
+    for l in said.split("\n") {
+        let line = if l.starts_with("data:") { l["data:".len()..].trim() } else { l.trim() }
+        match meant(line, id) { .Result(json) => return json.clone(), .Wrong(why) => fail Refused { why: why.clone() }, _ => {} }
+    }
+    fail Refused { why: "it gave no answer" }
+}
+
+/// As a file of settings for curl has it.
+priv fn curl_word(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+priv const SPOKEN: str = "2025-06-18"
+
+@derive(std.Json)
+priv struct Listed { tools: Vec<mcp.Tool> = [], nextCursor: Option<str> = .None }
+
+/// Shakes hands and takes in what tools there are.
+priv fn Held.meet(mut h: Held, w: Works, seconds: i64) -> Vec<mcp.Tool> needs { Machine } fails { Refused } {
+    if unknown_in(h.what.how, known_to(w)) is .Some(k) { fail Refused { why: "its line names $k, and no key of that name is kept in this project" } }
+    let _ = h.ask(w, "initialize", "{\"protocolVersion\":\"$SPOKEN\",\"capabilities\":{},\"clientInfo\":{\"name\":\"toron\",\"version\":\"1\"}}", seconds)?
+    let ready = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
+    if !h.child.is_empty() { h.tell(ready)? } else { let _ = h.post(w, 0, ready, 20)? }
+    let out: Vec<mcp.Tool> = []
+    let from = "{}"
+    for _ in 0..20 {
+        let page = std.json.decode<Listed>(h.ask(w, "tools/list", from, seconds)?) catch { std.json.Bad { .. } => fail Refused { why: "what it says of its tools makes no sense" }, _ => ? }
+        for t in page.tools { out.push(t.clone()) }
+        let next = page.nextCursor ?? break
+        from = "{\"cursor\":${std.json.encode(next)}}"
+    }
+    out
+}
+
+priv fn known_to(w: Works) -> Vec<str> needs { std.sys.Fs } {
+    let out = key_names(w.house)
+    for (k, _) in w.vars { out.push(k.clone()) }
+    out
+}
+
+/// What this project's settings name now.
+fn Works.servers(w: Works) -> Vec<Server> needs { std.sys.Fs } { servers_in(set_at(w.home(), w.repo, "servers")) }
+
+/// Lets go of one: its process ends.
+priv fn Held.end(move h: Held) needs { Machine } {
+    let Held { child, .. } = move h
+    for c in move child { c.abort() }
+}
+
+/// Starts what the settings name, all at the same time, and answers their tools as an agent sees
+/// them, and what did not come up. Whoever takes longer than `seconds` is left out this time.
+pub fn Lending.open(mut l: Lending, w: Works, seconds: i64) -> (Vec<mcp.Tool>, Vec<(str, str)>) needs { Machine } {
+    let all = w.servers()
+    if !all.is_empty() && all == l.whole { return (l.tools.clone(), []) }
+    l.shut()
+    let faults: Vec<(str, str)> = []
+    for what in all {
+        let child = started_server(w, what) catch { Refused { why } => { faults.push((what.name.clone(), why)); continue } }
+        l.ones.push(Held { what: what.clone(), child: move child, got: std.bytes.Bytes.new() })
+    }
+    let until = quick(seconds)
+    let out: Vec<mcp.Tool> = []
+    let taken: Vec<str> = []
+    for i in 0..l.ones.len() {
+        let name = l.ones[i].what.name.clone()
+        let found = l.ones[i].meet(w, std.num.max((until - quick(0)) / 1000, 3)) catch { Refused { why } => { faults.push((name, why)); continue } }
+        for t in found {
+            let as_seen = lent_name(name, t.name, taken)
+            taken.push(as_seen.clone())
+            l.ones[i].tools.push((as_seen.clone(), t.name.clone()))
+            out.push(mcp.Tool { name: as_seen, description: .Some("${t.description ?? t.name} (from $name, outside this repository)"), input_schema: t.input_schema.clone() })
+        }
+    }
+    if faults.is_empty() { l.whole = all; l.tools = out.clone() }
+    (out, faults)
+}
+
+/// Uses a tool of one of them, as long as the settings still name it as it was started. `None` for a
+/// tool that is none of theirs.
+pub fn Lending.call(mut l: Lending, w: Works, name: str, args: str) -> Option<mcp.CallToolResult> needs { Machine } {
+    for i in 0..l.ones.len() {
+        let real = ""
+        for (seen, its) in l.ones[i].tools { if seen == name { real = its.clone() } }
+        if real == "" { continue }
+        let what = l.ones[i].what.clone()
+        if !w.servers().any({ x => x == what }) {
+            let gone = l.ones.swap_remove(i) catch { _ => break }
+            gone.end()
+            return .Some(refusal("Not done: ${what.name} is not among the servers of this project any more."))
+        }
+        let said = l.ones[i].ask(w, "tools/call", "{\"name\":${std.json.encode(real)},\"arguments\":$args}", 600) catch { Refused { why } => return .Some(refusal("Not done, as far as toron can tell: ${what.name}: $why.")) }
+        return .Some(std.json.decode<mcp.CallToolResult>(said) ?? refusal("${what.name} said something that makes no sense."))
+    }
+    .None
+}
+
+priv fn refusal(text: str) -> mcp.CallToolResult { mcp.CallToolResult { content: [mcp.text(text)], is_error: .Some(true) } }
+
+pub fn Lending.shut(mut l: Lending) needs { Machine } { l.whole = []; loop { let one = l.ones.pop() catch { _ => break }; one.end() } }
+
+/// Starts what the settings name, to see what comes up, and lets it go again.
+pub fn try_servers(w: Works) -> Vec<core.Tried> needs { Machine } {
+    let l = Lending { ones: [] }
+    let (_, faults) = l.open(w, 25)
+    let out: Vec<core.Tried> = []
+    for h in l.ones { if !faults.any({ f => f.0 == h.what.name }) { out.push(core.Tried { name: h.what.name.clone(), tools: [t.1.clone() for t in h.tools] }) } }
+    for (name, why) in faults { out.push(core.Tried { name: name.clone(), why: why.clone() }) }
+    l.shut()
+    let Lending { ones, .. } = move l
+    for one in move ones { one.end() }
+    out
+}
+
+/// What an agent's tools ask of whoever keeps the servers: a tool to use, or with no name a new start.
+@derive(std.Json)
+priv struct Wanted { name: str = "", args: str = "{}" }
+@derive(std.Json)
+struct Given { tools: Vec<mcp.Tool> = [], faults: Vec<core.Mark> = [], said: Option<mcp.CallToolResult> = .None }
+
+/// Where the task that has an agent's servers is asked, one question at a time.
+fn ask_desk(words: std.sync.Shared<std.sync.Mutex<str>>, asked: std.sync.Shared<std.sync.Semaphore>, given: std.sync.Shared<std.sync.Semaphore>, name: str, args: str) -> Given {
+    words.with_mutex({ mut t => t = std.json.encode(Wanted { name: name.clone(), args: args.clone() }) })
+    asked.with({ s => s.release(1) })
+    given.with({ s => s.acquire(1) })
+    std.json.decode<Given>(words.with_mutex({ mut t => t.clone() })) ?? Given {}
+}
+
+/// The servers of one agent: answers until nobody asks any more, and lets all of them go then.
+pub fn keep_servers(w: Works, words: view std.sync.Shared<std.sync.Mutex<str>>, asked: view std.sync.Shared<std.sync.Semaphore>, given: view std.sync.Shared<std.sync.Semaphore>) needs { Machine } {
+    let l = Lending { ones: [] }
+    loop {
+        asked.with({ s => s.acquire(1) })
+        let want = std.json.decode<Wanted>(words.with_mutex({ mut t => t.clone() })) catch { _ => break }
+        let out = Given {}
+        if want.name == "" {
+            let (tools, faults) = l.open(w, 25)
+            out.tools = tools
+            for (name, why) in faults { out.faults.push(core.Mark { key: name.clone(), value: why.clone() }) }
+        } else { out.said = l.call(w, want.name, want.args) }
+        words.with_mutex({ mut t => t = std.json.encode(out) })
+        given.with({ s => s.release(1) })
+    }
+    l.shut()
+    let Lending { ones, .. } = move l
+    for one in move ones { one.end() }
+}

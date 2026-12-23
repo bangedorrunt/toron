@@ -112,3 +112,7 @@ pub struct Reached { pub label: str, pub stand: Stand }
 /// What an app can let go of. The files stay.
 @derive(std.Json, Eq)
 pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 } }
+
+/// An MCP server of yours as it answered when it was tried: its tools, or why there are none.
+@derive(std.Json, Eq)
+pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "" }

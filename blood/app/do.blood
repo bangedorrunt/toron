@@ -86,6 +86,10 @@ pub enum Msg {
     KeepKey { to: To }
     LeaveKey { to: To }
     DropKey { room: str, name: str }
+    /// A key by hand: what it is called, then what it is, which goes straight to its project.
+    NameKey { name: str }
+    AddKey { room: str, value: str }
+    TryServers { room: str }
     /// Opens this app to your tailnet, or closes it again.
     Way { open: bool }
     /// Opens the finder, or closes it.
@@ -139,6 +143,8 @@ pub struct Form { room: str, seat: Option<u64>, post: core.Post }
 pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
     match move msg {
         .Draft { to, .. } => .Draft { to, text: value.clone() }
+        .NameKey { .. } => .NameKey { name: value.clone() }
+        .AddKey { room, .. } => .AddKey { room, value: value.clone() }
         .Seek { .. } => .Seek { text: value.clone() }
         .Type { .. } => .Type { text: value.clone() }
         .Set { field, .. } => .Set { field, value: value.clone() }
@@ -445,7 +451,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             .Here => { m.kept.set.retain({ s => s.key != key }); if key == "plan" { m.plan = value == "yes" }; m.kept.set.push(core.Mark { key, value }) }
             .Every => for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) }
             .Hub(hub) => { m.put(hub, 0, key, if value == "" { .None } else { .Some(value) }); if key.ends_with("/path") { m.wish(hub, .Have) } }
-            .Project(room) => { let r = m.room_of(room); m.put(r.hub, r.id, key, .Some(value)) }
+            .Project(room) => {
+                let text = value
+                while secret_in(text) is .Some(secret) { text = m.kept_out(room, text, secret) }
+                let r = m.room_of(room)
+                m.put(r.hub, r.id, key, .Some(text))
+            }
         }
         .Unset { spot, key } => match spot {
             .Here => m.kept.set.retain({ s => s.key != key })
@@ -537,15 +548,18 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let text = m.draft(to)
             let key = secret_in(text) ?? return
             let room = m.goes(to)
-            let r = m.room_of(room)
-            let name = key_called(key)
-            let n: u64 = 2
-            while r.keys.contains(name) { name = "${key_called(key)}_$n"; n += 1 }
-            m.set_draft(to, text.replace(key, "$$$name"))
-            for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].keys.push(name.clone()) } }
-            m.send("${r.base()}/key/$name", .Some(key), .Key { room })
+            m.set_draft(to, m.kept_out(room, text, key))
         }
         .LeaveKey(to) => if secret_in(m.draft(to)) is .Some(key) { m.open.push("key $key") }
+        .NameKey(name) => m.key_name = name
+        .AddKey { room, value } => {
+            let name = m.key_name.trim()
+            if value.trim() == "" { return }
+            if name == "" { m.word = "Say first what the key is called, like API_KEY."; return }
+            m.key_name = ""
+            m.send("${m.room_of(room).base()}/key/$name", .Some(value), .Key { room })
+        }
+        .TryServers(room) => { m.trying = room.clone(); m.tried = []; m.send("${m.room_of(room).base()}/servers", .Some(""), .Servers { room }) }
         .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
         .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
@@ -739,6 +753,17 @@ fn secret_in(text: str) -> Option<str> {
 fn Model.key_in(m: Model, text: str) -> Option<str> {
     let key = secret_in(text) ?? return .None
     if m.open.any({ k => k == "key $key" }) { .None } else { .Some(key) }
+}
+
+/// `text` with the name of `key` in its place, and the key with its project.
+fn Model.kept_out(mut m: Model, room: str, text: str, key: str) -> str {
+    let r = m.room_of(room)
+    let name = key_called(key)
+    let n: u64 = 2
+    while r.keys.contains(name) { name = "${key_called(key)}_$n"; n += 1 }
+    for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].keys.push(name.clone()) } }
+    m.send("${r.base()}/key/$name", .Some(key.clone()), .Key { room: room.clone() })
+    text.replace(key, "$$$name")
 }
 
 fn key_called(key: str) -> str {

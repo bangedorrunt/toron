@@ -570,3 +570,27 @@ priv fn Node.counts(n: Node, what: str) -> u64 {
         .El(e) => { let all: u64 = if e.attr("html") is .Some(h) && h.contains(what) { 1 } else { 0 }; for k in e.kids { all += k.counts(what) }; all }
     }
 }
+
+test "a key in the line of a server goes to its project, and only its name stays" {
+    let m = started()?
+    m.on(.Put { spot: .Project("1"), key: "servers", value: "tracker: https://example.com/mcp Authorization: Bearer sk-demo-0123456789abcdefgh" })
+    assert m.out.len() == 2 && m.out[0].path == "p/1/key/API_KEY" && m.out[0].body == .Some("sk-demo-0123456789abcdefgh")
+    assert m.marks()? == core.Mark { key: "1/set/servers", value: "=tracker: https://example.com/mcp Authorization: Bearer $$API_KEY" }
+    // By hand it needs a name first, and what it is stays nowhere on the page.
+    m.out = []
+    m.on(.AddKey { room: "1", value: "abc" })
+    assert m.out.is_empty() && m.word != ""
+    m.on(.NameKey("TRACKER"))
+    m.on(.AddKey { room: "1", value: "abc" })
+    assert m.out[0].path == "p/1/key/TRACKER" && m.key_name == "" && !m.keep().contains("abc")
+    // What came of trying them.
+    let came: Vec<core.Tried> = [core.Tried { name: "notes", tools: ["say"] }, core.Tried { name: "lost", why: "it ended" }]
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/set/servers", value: "=notes: run-it\nlost: gone" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Settings { tab: "project", room: "1" }))
+    m.on(.TryServers("1"))
+    assert m.says("Trying")
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(came))
+    assert !m.says("Trying") && m.says("say") && m.says("Did not come up: it ended") && m.says("undo what an agent does")
+}
