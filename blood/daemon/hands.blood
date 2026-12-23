@@ -11,7 +11,7 @@ pub enum PaneKind { Rex, Tmux, Hidden }
 /// The command that shows `argv` in a pane called `name`.
 pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
     let out: Vec<str> = match p.kind {
-        .Rex => ["rex", "run", "-s", p.session.clone(), "--label", name.clone(), "--keep-open", "--focus=false", "--json", "-c", cwd.clone(), "--"]
+        .Rex => ["rex", "run", "-s", p.session.clone(), "--label", name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
         .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
         // No pane at all, for machines nobody watches.
         .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]
@@ -20,11 +20,11 @@ pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str
     out
 }
 
-/// Opens the pane, and first the session it goes into when there is none. rex and tmux answer in
-/// some ten milliseconds, and a launch is rare.
+/// Opens the pane; the first one makes the session, and the session goes with the last. rex and
+/// tmux answer in some ten milliseconds, and a launch is rare.
 pub fn Panes.show(p: Panes, name: str, cwd: str, argv: Vec<str>) needs { std.sys.Process } {
     if runs(p.open(name, cwd, argv.clone())) { return }
-    if p.make(cwd) is .Some(first) && runs(first) { let _ = runs(p.open(name, cwd, argv.clone())) }
+    if p.make(name, cwd, argv.clone()) is .Some(first) { let _ = runs(first) }
 }
 
 priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
@@ -34,13 +34,15 @@ priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
     out.status is .Code { code: 0 }
 }
 
-/// The command that makes the session panes go into, for when there is none.
-pub fn Panes.make(p: Panes, cwd: str) -> Option<Vec<str>> {
-    match p.kind {
-        .Rex => .Some(["rex", "new", p.session.clone(), "--keep-open", "--json", "-c", cwd.clone(), "--", "true"])
-        .Tmux => .Some(["tmux", "new-session", "-d", "-s", p.session.clone(), "-c", cwd.clone()])
-        .Hidden => .None
+/// The same where there is no session yet.
+pub fn Panes.make(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Option<Vec<str>> {
+    let out: Vec<str> = match p.kind {
+        .Rex => ["rex", "new", p.session.clone(), "--window", name.clone(), "--json", "-c", cwd.clone(), "--"]
+        .Tmux => ["tmux", "new-session", "-d", "-s", p.session.clone(), "-n", name.clone(), "-c", cwd.clone(), "--"]
+        .Hidden => return .None
     }
+    for a in move argv { out.push(a) }
+    .Some(out)
 }
 
 /// How long a session may be without a line before it counts as gone, and how long a launch or
@@ -65,6 +67,8 @@ pub struct Hands {
     pub stop: Vec<Life> = []
     /// Seats started here, by epoch, and when their session asked for its tools.
     pub green: Vec<(u64, u64, Option<i64>)> = []
+    /// You are shutting toron down: sessions end, and go on from there when it is up again.
+    pub closing: bool = false
 }
 
 /// What to do next.
@@ -90,6 +94,14 @@ pub fn Hands.ready(d: Hands, seat: u64, epoch: u64, now: i64) -> bool {
 /// Looks at the world once and brings it on: rings, writes off, and answers what to start.
 pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fails { HouseError } {
     let deeds: Vec<Deed> = []
+    if h.hands.closing {
+        for s in 1..h.world.seats.len() {
+            let seat = h.world.seats[s].clone()
+            if seat.at is .Called | .Busy | .Idle { h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: now, why: "" })? }
+        }
+        for l in h.hands.lives { if l.seat != core.YOU && !h.hands.stop.any({ x => x.seat == l.seat && x.epoch == l.epoch }) { h.hands.stop.push(l) } }
+        return deeds
+    }
     // The tree is watched like a seat: started when there is something to land, and again when it
     // has not come.
     if h.hands.alive(core.YOU, TREE) || h.round() is .None {

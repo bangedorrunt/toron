@@ -18,6 +18,7 @@ priv const SAY: u32 = 13
 priv const SAID: u32 = 14
 priv const WORK: u32 = 15
 priv const TOOLED: u32 = 16
+priv const DOWN: u32 = 17
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -47,6 +48,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Post, "/tell", TELL)?
         b.add(.Post, "/tool/{name}", TOOL)?
         b.add(.Post, "/tools", TOOLED)?
+        b.add(.Post, "/down", DOWN)?
         b.add(.Post, "/turn/{what}", TURN)?
         b.add(.Get, "/life", LIFE)?
         b.add(.Get, "/wait", WAIT)?
@@ -115,6 +117,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 h.with_mutex({ mut h => h.hands.tooled(seat, epoch, now) })
                 .Reply(http.Response.status(200))
             }
+            DOWN if seat == core.YOU && epoch == 0 => {
+                h.with_mutex({ mut h => h.hands.closing = true })
+                .Reply(http.Response.status(200))
+            }
             TURN => {
                 let what = req.param(0) ?? ""
 try {
@@ -131,7 +137,7 @@ try {
             LIFE => {
                 // There is one tree, and one process to a launch.
                 let mine = if seat == core.YOU { epoch == TREE && !h.with_mutex({ mut h => h.hands.alive(seat, epoch) }) } else { h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch }) }
-                if !mine { return .Reply(http.Response.status(409)) }
+                if !mine || h.with_mutex({ mut h => h.hands.closing }) { return .Reply(http.Response.status(409)) }
                 h.with_mutex({ mut h => h.hands.lives.push(Life { request: meta.request_id, seat, epoch }) })
                 stays(open, meta, .Life { seat, epoch })
             }
@@ -296,7 +302,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     }
                 }
             }
-            http.TickAction.Continue
+            if h.hands.closing && !h.hands.lives.any({ l => l.seat != core.YOU }) { http.TickAction.Stop } else { http.TickAction.Continue }
         })
     }
 }

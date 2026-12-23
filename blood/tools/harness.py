@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Runs a real harness in a real pane against a scripted model, so that what toron relies on in it
 is tried and not read about: it takes what toron hands it, uses toron's tools, rests, is woken
-without anything being typed, goes on with its session after its process was killed, and waits when its
-provider says no.
+without anything being typed, goes on with its session after its process was killed, ends when toron is shut down, and waits when its provider says no.
 
     tools/harness.py claude|opencode|pi path/to/toron [asks]        needs tmux and the harness on PATH
 """
@@ -39,8 +38,11 @@ else:
     model = "opencode:script/script"
 
 scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"], env=dict(os.environ, SCRIPT_LIMIT=f"{top}/limit"))
-daemon = subprocess.Popen([toron, "up", "--repo", repo, "--dir", f"{top}/house", "--port", str(port), "--panes", "tmux"], env=env, stderr=subprocess.PIPE, text=True)
-key = daemon.stderr.readline().split("key=")[1].strip()
+def up():
+    global daemon, key
+    daemon = subprocess.Popen([toron, "up", "--repo", repo, "--dir", f"{top}/house", "--port", str(port), "--panes", "tmux"], env=env, stderr=subprocess.PIPE, text=True)
+    key = daemon.stderr.readline().split("key=")[1].strip()
+up()
 
 def call(path, body=None):
     r = urllib.request.Request(f"http://localhost:{port}{path}", None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {key}"})
@@ -73,6 +75,14 @@ try:
             seats = [p for p in subprocess.run(["pgrep", "-f", "toron[^ ]* seat"], capture_output=True, text=True).stdout.split() if f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read()]
             os.kill(int(subprocess.run(["pgrep", "-P", seats[0]], capture_output=True, text=True).stdout.split()[0]), signal.SIGKILL)
             time.sleep(1)
+        if n == asks // 2 + 1:
+            # Shut down on purpose: nothing stays behind, and it goes on when toron is up again.
+            call("/down", {})
+            try: daemon.wait(15)
+            except subprocess.TimeoutExpired: why.append("it does not shut down"); break
+            time.sleep(0.5)
+            if subprocess.run(["tmux", "list-windows"], capture_output=True, env=env).returncode == 0: why.append("a pane stayed behind")
+            up()
         if n == asks - 2:
             # The provider says no for a while. The next ask waits for it and is then answered.
             open(f"{top}/limit", "w").write("70")
@@ -101,13 +111,13 @@ finally:
     if count("Called") != asks + 2: why.append(f"{count('Called')} rings for {asks + 1} asks and one cap")
     raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
     last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
-    if count("Exit") != 1 and not why: why.append(f"{count('Exit')} exits for one kill")
+    if count("Exit") != 2 and not why: why.append(f"{count('Exit')} exits for one kill and one shutdown")
     if not why and "ask number 0" not in last: why.append("the session did not go on after the kill")
     if why: print(subprocess.run(["tmux", "capture-pane", "-p", "-t", f"{os.path.basename(repo)}:"], capture_output=True, text=True, env=env).stdout.strip()[-1500:])
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
     daemon.terminate(); scripted.terminate(); daemon.wait()
     lag.sort()
-    print(f"{name}: {count('Answer')} of {asks + 1} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exit; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    print(f"{name}: {count('Answer')} of {asks + 1} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
     if why: print("  kept", top)
     else: shutil.rmtree(top, ignore_errors=True)
 sys.exit(bool(why))

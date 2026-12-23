@@ -9,7 +9,8 @@ toron tell NAME TEXT                  a note to one agent; it reads it at its ne
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron leave NAME                      end a seat for good; its work goes back
-toron log                             what happened, as it happens"
+toron log                             what happened, as it happens
+toron down                            end it all; toron up goes on from there"
 
 /// The daemon of the repository around the current folder.
 priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
@@ -30,7 +31,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "tell", "join", "stop", "go", "leave", "log"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "answer", "drop", "tell", "join", "stop", "go", "leave", "log", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
@@ -47,6 +48,11 @@ pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
 
 priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.sys.Host } fails { WireError } {
     if args[0] == "log" { return .Some(c.follow_log()?) }
+    if args[0] == "down" {
+        let _ = c.call("POST", "/down", "")?
+        while (try c.call("GET", "/world", "")) is .Ok(_) { std.time.sleep(std.time.millis(100)) }
+        return .Some("")
+    }
     let text = c.call("GET", "/world", "")?
     let w = std.json.decode<core.World>(text) catch { std.json.Bad { .. } => fail .Status { code: 500, text: "the daemon is of another version" } }
     let x: core.In = match args[0] {
