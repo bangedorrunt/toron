@@ -161,7 +161,7 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if w.undo(a) is .Some(_) { may.push(words("button", "press", "Take it back").when("click", .Undo(a))) }
     if ask.every > 0 {
         may.push(words("button", "press", "Stop asking this every ${core.period(ask.every)}").when("click", .Every { ask: a, ms: 0 }))
-    } else if ask.parent is .None && !(ask.kind is .Note) {
+    } else if ask.parent is .None && ask.kind is .Reply { .. } {
         may.push(words("button", "press", "Ask this every day").when("click", .Every { ask: a, ms: 86_400_000 }))
     }
     if !may.is_empty() { kids.push(el("div", "choices", may).keyed("acts")) }
