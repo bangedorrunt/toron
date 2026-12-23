@@ -27,3 +27,31 @@ test "a new build of toron takes over the world as the old one left it" {
         assert again == lines + 1
     }
 }
+
+/// A crew at work on one ask since 1,000, its line open, and a look every half second until `to`,
+/// with `nap` of sleep in the middle. Answers whether it still has the work.
+priv fn works_on(to: i64, nap: i64) -> bool needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open("/nap", "/repo", "x", 1)?
+    defer House.close(move h)
+    h.tell(1, .Join { name: "bob", role: .Crew, model: "x:" })?
+    h.tell(1, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] })?
+    let _ = h.look(500)?
+    let epoch = h.world.seats[1].epoch
+    h.hands.lives.push(Life { request: 1, seat: 1, epoch })
+    h.tell(1_000, .TurnStart { seat: 1, epoch })?
+    h.hands.heard(1, 1_000)
+    let now: i64 = 1_000
+    while now < to {
+        now += 500
+        let _ = h.look(if now > to / 2 { now + nap } else { now })?
+    }
+    h.world.seats[1].epoch == epoch && h.world.seats[1].at is .Busy
+}
+
+test "the time a machine slept is held against nobody" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert works_on(1_200_000, 0)? }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert works_on(1_200_000, 30_000_000)? }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert works_on(1_200_000, -30_000_000)? }
+    // An agent that says nothing for too long while everything runs is given up all the same.
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert !works_on(4_000_000, 30_000_000)? }
+}

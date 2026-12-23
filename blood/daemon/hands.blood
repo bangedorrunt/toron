@@ -54,6 +54,8 @@ priv const SLOW_MS: i64 = 120_000
 priv const SILENT_MS: i64 = 2_700_000
 priv const LATE_MS: i64 = 1_200_000
 priv const MOVE_MS: i64 = 300_000
+/// toron looks many times a second; when it did not for this long, it was not running.
+priv const SLEPT_MS: i64 = 5_000
 
 pub struct Hands {
     pub lives: Vec<Life> = []
@@ -98,7 +100,8 @@ pub fn Hands.ready(d: Hands, seat: u64, epoch: u64, now: i64) -> bool {
 pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fails { HouseError } {
     let deeds: Vec<Deed> = []
     // When nothing has happened, only the clock can call for something, and that can wait a moment.
-    if h.hands.looked == h.log.lines() && now - h.hands.looked_at < 200 { return deeds }
+    if h.hands.looked == h.log.lines() && now >= h.hands.looked_at && now - h.hands.looked_at < 200 { return deeds }
+    h.hands.slept(now)
     h.hands.looked = h.log.lines()
     h.hands.looked_at = now
     if h.hands.closing {
@@ -208,6 +211,16 @@ priv fn Hands.last_word(mut d: Hands, seat: u64, now: i64) -> i64 {
     for x in d.last { if x.0 == seat { return x.1 } }
     d.last.push((seat, now))
     now
+}
+
+/// While the machine slept, or its clock was set, nobody could have said a word: that time counts
+/// against no one.
+priv fn Hands.slept(mut d: Hands, now: i64) {
+    let gap = now - d.looked_at
+    if d.looked_at == 0 || (gap >= 0 && gap < SLEPT_MS) { return }
+    for i in 0..d.since.len() { d.since[i].1 = std.num.min(d.since[i].1 + gap, now) }
+    for i in 0..d.last.len() { d.last[i].1 = std.num.min(d.last[i].1 + gap, now) }
+    for i in 0..d.asked.len() { d.asked[i].2 = std.num.min(d.asked[i].2 + gap, now) }
 }
 
 priv fn Hands.forget(mut d: Hands, seat: u64) { d.since.retain({ x => x.0 != seat }) }
