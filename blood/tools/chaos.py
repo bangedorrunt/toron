@@ -10,7 +10,8 @@ import json, os, random, shutil, signal, subprocess, sys, tempfile, time, urllib
 toron, seconds, seed = os.path.abspath(sys.argv[1]), float((sys.argv + ["30"])[2]), int((sys.argv + ["", "1"])[3])
 rnd, port, seats = random.Random(seed), 7730 + seed % 200, 4
 top = tempfile.mkdtemp(prefix="toron-chaos-")
-os.makedirs(f"{top}/bin"); os.makedirs(f"{top}/repo")
+os.makedirs(f"{top}/bin"); subprocess.run(["git", "init", "-q", "-b", "main", f"{top}/repo"])
+subprocess.run(["git", "-C", f"{top}/repo", "-c", "user.name=chaos", "-c", "user.email=chaos@localhost", "commit", "-q", "--allow-empty", "-m", "start"])
 os.symlink(toron, f"{top}/bin/toron")
 agent = f"{top}/bin/agent"
 open(agent, "w").write(r'''#!/bin/sh
@@ -18,7 +19,7 @@ text=$(toron turn start)
 while :; do
   sleep 0.0$((RANDOM_SEED % 9 + 1))
   n=$(printf '%s\n' "$text" | sed -n 's/^Ask \([0-9]*\),.*/\1/p' | head -1)
-  [ -n "$n" ] && curl -s -X POST -H "Authorization: Bearer $TORON_KEY" localhost:$TORON_PORT/mcp -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"answer\",\"arguments\":{\"ask\":$n,\"text\":\"done $n\"}}}" >/dev/null
+  [ -n "$n" ] && curl -s -X POST -H "Authorization: Bearer $TORON_KEY" localhost:$TORON_PORT/tool/answer -d "{\"ask\":$n,\"text\":\"done $n\"}" >/dev/null
   toron turn tool >/dev/null
   text=$(toron turn rest) || exit
 done
@@ -45,7 +46,7 @@ def tell(x):
     except OSError: return "unsure"
 
 def tool(name, args):
-    return json.loads(post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}))["result"]["content"][0]["text"]
+    return json.loads(post(f"/tool/{name}", args))["text"]
 
 def log(): return [e for e in (json.loads(l[17:]) for l in open(f"{top}/house/log", errors="replace").read().splitlines()[1:] if l[17:].endswith("}")) if "x" in e]
 
