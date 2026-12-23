@@ -286,6 +286,16 @@ test "what neither its crew nor the captain can settle comes to you, and does no
     }
 }
 
+test "a name is one word that nobody here has, and whoever had it before keeps its folder" {
+    let w = World.new()
+    for name in ["", "../up", "a b", "-x", "You", "tree", "a/b", "abcdefghijklmnopqrstuvwxyz"] { assert w.step(.Join { name: name.clone(), role: .Crew, model: "" }) == .Some(.BadName) }
+    does(mut w, .Join { name: "ada", role: .Crew, model: "" })
+    assert w.step(.Join { name: "Ada", role: .Crew, model: "" }) == .Some(.BadName)
+    does(mut w, .Retire(1))
+    does(mut w, .Join { name: "ada", role: .Crew, model: "" })
+    assert w.handle(1) == "ada" && w.handle(2) == "ada-2"
+}
+
 test "what comes back comes once at a time, and what was missed is not made up for" {
     let w = World.new()
     for x in start() { does(mut w, x) }

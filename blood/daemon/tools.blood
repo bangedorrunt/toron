@@ -42,6 +42,7 @@ fn sorry(no: core.No) -> str {
         .OpenWork => "There is open work under it. It ends when that lands or is dropped."
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
         .NotNow => "That cannot be done from where it stands now."
+        .BadName => "A name is one word of letters, digits, - and _ that nobody here has yet."
         .BadOrder => "An ask can only come after others under the same ask."
     }
 }

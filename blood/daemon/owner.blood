@@ -143,7 +143,7 @@ priv fn models(w: core.World, house: str) -> str needs { std.sys.Fs } {
             all.push(Tally { model: w.seats[s].model.clone(), landed, back })
         }
         let last = core.Said { kind: "" }
-        for l in (std.sys.Fs.read_text("$house/seats/${w.seats[s].name}/said") ?? "").split("\n") {
+        for l in (std.sys.Fs.read_text("$house/seats/${w.handle(s)}/said") ?? "").split("\n") {
             let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
             if one.kind != "use" { continue }
             // The same call told again counts once, as told last.

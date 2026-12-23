@@ -4,7 +4,7 @@ namespace toron
 /// The most that is read at a time.
 priv const CHUNK: u64 = 262_144
 
-priv fn House.said_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.seats[seat].name}/said" }
+priv fn House.said_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/said" }
 
 /// Keeps lines of what `seat` does. A line lost here is lost to the eye only.
 pub fn House.show(h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {

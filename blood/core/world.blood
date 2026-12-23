@@ -219,6 +219,8 @@ pub enum No {
     /// Not possible from where things stand.
     NotNow
     BadOrder
+    /// Somebody here has that name, or it is no name for files and git either.
+    BadName
 }
 
 pub fn World.new() -> World {
@@ -226,6 +228,16 @@ pub fn World.new() -> World {
 }
 
 // Reading
+
+/// What `seat` is called in files and git: its name, unless somebody before it had that too.
+pub fn World.handle(w: World, seat: u64) -> str {
+    let name = w.seats[seat].name.clone()
+    for s in 1..seat { if same(w.seats[s].name, name) { return "$name-$seat" } }
+    name
+}
+
+/// Whether two names are one to a file system that does not tell capitals apart, as a Mac's.
+priv fn same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
 
 pub fn World.open(w: World, a: u64) -> bool { w.asks[a].end is .Open }
 
@@ -527,6 +539,8 @@ priv fn World.ungate(mut w: World) {
 pub fn World.step(mut w: World, x: In) -> Option<No> {
     match x {
         .Join { name, role, model } => {
+            let good = name.len() > 0 && name.len() <= 24 && !name.starts_with("-") && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' })
+            if !good || ["you", "tree", "inbox"].any({ n => same(n, name) }) || w.seats.any({ s => same(s.name, name) && !(s.at is .Gone) }) { return .Some(.BadName) }
             w.seats.push(Seat { name: name.clone(), role, model: model.clone() })
         }
         .Take { seat, asks } => {

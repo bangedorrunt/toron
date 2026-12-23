@@ -115,4 +115,4 @@ pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) ne
 }
 
 /// Where the id of `seat`'s session is kept.
-pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.seats[seat].name}/session" }
+pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/session" }
