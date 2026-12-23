@@ -148,7 +148,13 @@ async function watch(app, seat, signal) {
 
 if (typeof document !== 'undefined' && document.currentScript === null && document.body?.dataset.toron !== 'off') {
   const root = document.body.appendChild(document.createElement('div'))
-  const tell = line => fetch('tell', { method: 'POST', body: line })
+  // What toron does not take, or does not hear, is said and not swallowed.
+  const refused = document.body.appendChild(document.createElement('div'))
+  refused.className = 'refused'; refused.setAttribute('role', 'alert')
+  const tell = async line => {
+    const res = await fetch('tell', { method: 'POST', body: line }).catch(() => null)
+    refused.textContent = !res ? 'toron does not answer. It is down, or restarting: try again.' : res.ok ? '' : await res.text() || "toron could not write that down: is the disk full?"
+  }
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
   // A question for you shows on the tab, and as a notice when you look elsewhere.
   app.needs = (n, more) => {

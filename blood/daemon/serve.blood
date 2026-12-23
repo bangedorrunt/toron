@@ -107,7 +107,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
                 if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
                 try { h.with_mutex({ mut h => h.tell(now, x)? }) } catch {
-                    HouseError.No(why) => return .Reply(http.Response.text(409, "$why"))
+                    HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     _ => return .Reply(http.Response.status(503))
                 }
                 .Reply(http.Response.text(200, "ok"))
@@ -132,7 +132,7 @@ try {
                     let said = h.with_mutex({ mut h => h.turn(now, seat, epoch, what, std.text.from_utf8_slice(req.body_bytes()) ?? "")? })
                     .Reply(http.Response.text(200, said))
                 } catch {
-                    HouseError.No(why) => .Reply(http.Response.text(409, "$why"))
+                    HouseError.No(why) => .Reply(http.Response.text(409, sorry(why)))
                     _ => .Reply(http.Response.status(503))
                 }
             }
@@ -272,7 +272,7 @@ priv fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
         _ => return http.Response.status(404)
     }
     let bytes = std.sys.Fs.read("$web/$name") catch { std.sys.IoError { .. } => return http.Response.status(404) }
-    http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache")
+    http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 }
 
 priv fn query_value(query: str, name: str) -> Option<str> {

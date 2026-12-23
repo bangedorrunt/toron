@@ -32,7 +32,8 @@ pub fn House.use_tool(mut h: House, now: i64, seat: u64, epoch: u64, name: str, 
 }
 
 /// What a refusal means and what to do instead.
-priv fn sorry(no: core.No) -> str {
+/// Why toron does not do it, to whoever asked.
+fn sorry(no: core.No) -> str {
     match no {
         .Stale => "Another session has taken this seat. Stop here."
         .Unknown => "There is no such ask or seat."
@@ -40,7 +41,7 @@ priv fn sorry(no: core.No) -> str {
         .Ended => "That is already over."
         .OpenWork => "There is open work under it. It ends when that lands or is dropped."
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
-        .NotNow => "Not possible from where it stands. Read your inbox."
+        .NotNow => "That cannot be done from where it stands now."
         .BadOrder => "An ask can only come after others under the same ask."
     }
 }

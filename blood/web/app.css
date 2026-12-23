@@ -144,3 +144,4 @@ i.k { color: var(--key) } i.s { color: var(--string) } i.c { color: var(--dim) }
   .press { height: 40px }
   .field { font-size: 16px }
 }
+.refused:not(:empty) { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); font-size: 13px }
