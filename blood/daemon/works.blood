@@ -264,7 +264,7 @@ priv fn Works.make_room(w: Works, mine: u64) needs { std.sys.Fs, std.sys.Process
     for i in 0..benches() {
         if i == mine || !(std.sys.Fs.exists("${w.house}/bench$i/.git") ?? false) { continue }
         let fd = std.sys.Fs.open("${w.house}/bench$i.lock", .ReadWriteCreate) catch { std.sys.IoError { .. } => continue }
-        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) { let _ = try git("${w.house}/bench$i", ["clean", "-fdqx"]) }
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) { let _ = try git("${w.house}/bench$i", ["clean", "-ffdqx"]) }
         std.sys.Fs.close_quiet(move fd)
     }
 }
@@ -281,7 +281,7 @@ priv fn lay_out(repo: str, dir: str, rev: str) needs { std.sys.Fs, std.sys.Proce
         let _ = git(repo, ["worktree", "add", "-q", "--force", "--detach", dir.clone(), rev.clone()])?
     }
     let _ = git(dir, ["checkout", "-q", "--force", "--detach", rev.clone()])?
-    let _ = git(dir, ["clean", "-fdq"])?
+    let _ = git(dir, ["clean", "-ffdq"])?
 }
 
 /// The same where nothing is set up yet, when that says something else: code is written on a machine
@@ -617,7 +617,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite) }
     if machine(ran.said) is .Some(_) {
         // A build folder only grows. Emptied once, it is as good as new.
-        let _ = git(dir, ["clean", "-fdqx"])?
+        let _ = git(dir, ["clean", "-ffdqx"])?
         ran = quiet_run(dir, suite)
     }
     said.push(if ran.ok { "GREEN: ${if suite == "" { "there is no .toron-check to run" } else { "the whole of .toron-check passes" }}." } else { "RED:\n${short(ran.said, 7000)}" })
@@ -658,15 +658,15 @@ priv fn put_in(dir: str, edits: Vec<Edit>) -> Vec<str> needs { std.sys.Fs } {
     let gone: Vec<str> = []
     for n in 0..edits.len() {
         let e = edits[n]
-        if e.file == "" || e.file.starts_with("/") || e.file.contains("..") { wrong.push("Edit ${n + 1}: name a file inside the repository."); continue }
-        let there: Option<str> = match text_of(files, e.file) { .Some(t) => .Some(t), .None => (try std.sys.Fs.read_text("$dir/${e.file}")).ok() }
+        if e.file == "" || e.file.starts_with("/") || e.file.split("/").any({ part => part == ".." || part == ".git" }) { wrong.push("Edit ${n + 1}: name a file inside the repository."); continue }
+        let there: Option<str> = match text_of(files, e.file) { .Some(t) => .Some(t), .None => if gone.contains(e.file) { .None } else { (try std.sys.Fs.read_text("$dir/${e.file}")).ok() } }
         if e.remove {
-            if there is .None { wrong.push("Edit ${n + 1}: there is no file ${e.file}.") } else { gone.push(e.file.clone()) }
+            if there is .None { wrong.push("Edit ${n + 1}: there is no file ${e.file}.") } else { files.retain({ f => f.key != e.file }); gone.push(e.file.clone()) }
             continue
         }
-        if there is .None && (std.sys.Fs.exists("$dir/${e.file}") ?? false) { wrong.push("Edit ${n + 1}: ${e.file} is not a file of text; it can only be removed."); continue }
+        if there is .None && !gone.contains(e.file) && (std.sys.Fs.exists("$dir/${e.file}") ?? false) { wrong.push("Edit ${n + 1}: ${e.file} is not a file of text; it can only be removed."); continue }
         if e.find == "" {
-            note(mut files, e.file, if there is .Some(t) { "${t.trim_end()}\n\n${e.replace.trim_start()}" } else { e.replace.clone() })
+            note(mut files, e.file, if there is .Some(t) && t.trim() != "" { "${t.trim_end()}\n\n${e.replace.trim_start()}" } else { e.replace.clone() })
             continue
         }
         let .Some(t) = there else { wrong.push("Edit ${n + 1}: there is no file ${e.file}."); continue }

@@ -227,6 +227,11 @@ test "edits go in together or not at all, and a file can go away" {
         std.sys.Fs.write("/r/w", std.bytes.of_str("one\r\ntwo\r\n"))?
         assert put_in("/r", [Edit { file: "w", find: "one\n", replace: "1\n1\n" }]).is_empty()
         assert std.sys.Fs.read_text("/r/w")? == "1\r\n1\r\ntwo\r\n"
+        // Written anew in one call, under a name with dots in it.
+        assert put_in("/r", [Edit { file: "[...all].ts", replace: "old\n" }]).is_empty()
+        assert put_in("/r", [Edit { file: "[...all].ts", remove: true }, Edit { file: "[...all].ts", replace: "new\n" }]).is_empty()
+        assert std.sys.Fs.read_text("/r/[...all].ts")? == "new\n"
+        assert !put_in("/r", [Edit { file: "b/../../x", replace: "x" }]).is_empty() && !put_in("/r", [Edit { file: ".git", replace: "x" }]).is_empty()
         assert put_in("/r", move_it).is_empty()
         assert !std.sys.Fs.exists("/r/a")? && std.sys.Fs.read_text("/r/b/c")? == "one\n"
     }

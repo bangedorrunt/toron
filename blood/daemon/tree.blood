@@ -175,7 +175,7 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
         let v = t.check(group)
         if machine(v.red) is .Some(_) {
             // A build folder only grows. Emptied once, it is as good as new.
-            let _ = git(t.dir, ["clean", "-fdqx"])?
+            let _ = git(t.dir, ["clean", "-ffdqx"])?
             v = t.check(group)
         }
         if machine(v.red) is .Some(why) {
@@ -234,7 +234,7 @@ priv fn machine(red: str) -> Option<str> {
 priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Process } fails { Refused } {
     let _ = git(t.dir, ["checkout", "-q", "--detach", "--force", commit.clone()])?
     // What git ignores stays: that is the build, and it is what makes the next one quick.
-    let _ = git(t.dir, ["clean", "-fdq"])?
+    let _ = git(t.dir, ["clean", "-ffdq"])?
 }
 
 /// Puts `p` on the tree as one commit.
