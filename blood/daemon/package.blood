@@ -5,6 +5,11 @@ Package {
         Dep { name: "core", source: .Path { path: "../core" } }
         Dep { name: "code", source: .Path { path: "../code" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep {
+            name: "mcp"
+            source: .Git { url: "https://github.com/jamesward/blood-mcp", rev: "c1156f21a7ea6545b9ad6497167c2f9b8931a1b5" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

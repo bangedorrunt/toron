@@ -1,16 +1,6 @@
-/// What agents may do, over MCP. The daemon answers what goes between them; `look` and `change`,
-/// and the code that `send` takes along, are the matter of the agent's own process (toolbox.blood).
+/// What agents may do between them, answered by the daemon. `look` and `change`, and the code that
+/// `send` takes along, are the matter of the agent's own process (toolbox.blood).
 namespace toron
-
-priv const TOOLS: str = r#"
-[{"name":"inbox","description":"What you owe now, why it exists and what is settled around it. Read it when you start and whenever you are told there is news.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer","description":"Only this ask, whoever owes it."}}}},
-{"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."}},"required":["kind","text"]}}},"required":["asks"]}},
-{"name":"answer","description":"Answer a question or give a review's verdict. For a review, ok false sends the program back with your text as the reason.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"text":{"type":"string"},"ok":{"type":"boolean"}},"required":["ask","text"]}},
-{"name":"look","description":"Read code or run something, many at once: ask for all you need in one call. Each entry is the name of a function or type (`Store::results`), a file, `file:10-80`, a pattern (`/regex/`), or `$ command`, run in the repository as it is now with your changes in it.","inputSchema":{"type":"object","properties":{"what":{"type":"array","items":{"type":"string"}}},"required":["what"]}},
-{"name":"change","description":"Change the code: all edits of one call go in together, across files, tests included. The answer is everything the change causes: it is formatted, built and tested for you, your tries are run for real, and you are shown the code that reads what you changed and what other agents changed meanwhile. A green change joins the shared code at once. Make a whole change in one call; small steps cost more.","inputSchema":{"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"find":{"type":"string","description":"Text that stands in the file once, exactly; leave out to add to the end of the file, or to make a new one."},"replace":{"type":"string"},"all":{"type":"boolean"}},"required":["file","replace"]}},"tries":{"type":"array","items":{"type":"string"},"description":"Shell commands that show it working as whoever uses it would run it."},"why":{"type":"string","description":"What this change does, in one line."}},"required":["edits"]}},
-{"name":"send","description":"Your changes finish these asks. For each piece of code you were told reads what you changed, say in one line why it is still right or how you mended it. What you changed lands on main by itself when it is green there; end your turn, you are told if it comes back.","inputSchema":{"type":"object","properties":{"asks":{"type":"array","items":{"type":"integer"}},"readers":{"type":"array","items":{"type":"object","properties":{"reader":{"type":"string"},"word":{"type":"string"}},"required":["reader","word"]}}},"required":["asks"]}},
-{"name":"drop","description":"Take back an ask you raised, and everything under it.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"why":{"type":"string"}},"required":["ask","why"]}}]
-"#
 
 @derive(std.Json)
 priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
@@ -28,44 +18,17 @@ priv struct SendArgs {
 priv struct DropArgs { ask: u64, why: str }
 @derive(std.Json)
 priv struct InboxArgs { ask: Option<u64> }
+/// What a tool said, and whether it is a refusal.
 @derive(std.Json)
-struct Rpc { id: Option<std.json.Value>, method: str, params: Option<std.json.Value> }
+pub struct Said { pub text: str, pub bad: bool = false }
 
-/// Answers one JSON-RPC message from `seat`; `None` for a notification.
-pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8]) -> Option<str> needs { std.sys.Fs } {
-    let req = std.json.decode_bytes<Rpc>(body) catch {
-        std.json.Bad { .. } => return .Some(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"not a request"}}"#)
+/// One tool, for `seat`.
+pub fn House.use_tool(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> Said needs { std.sys.Fs } {
+    try { Said { text: h.call(now, seat, epoch, name, args)? } } catch {
+        std.json.Bad { .. } => Said { text: "The arguments do not fit $name.", bad: true }
+        HouseError.No(why) => Said { text: sorry(why), bad: true }
+        _ => Said { text: "toron cannot keep this now, try again.", bad: true }
     }
-    let .Some(id) = req.id else { return .None }
-    let result = match req.method {
-        "initialize" => {
-            let asked = if req.params is .Some(p) && p.get_view("protocolVersion") is .Some(v) { v.encode() } else { "\"2025-06-18\"" }
-            "{\"protocolVersion\":$asked,\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"toron\",\"version\":\"1\"}}"
-        }
-        "ping" => "{}"
-        "tools/list" => {
-            for i in 0..h.hands.green.len() {
-                if h.hands.green[i].0 == seat && h.hands.green[i].1 == epoch && h.hands.green[i].2 is .None { h.hands.green[i].2 = .Some(now) }
-            }
-            "{\"tools\":$TOOLS}"
-        }
-        "tools/call" => {
-            let name = ""
-            let args = "{}"
-            if req.params is .Some(p) {
-                if p.get_view("name") is .Some(v) { name = v.as_str() ?? "" }
-                if p.get_view("arguments") is .Some(v) { args = v.encode() }
-            }
-            let (text, bad) = try { (h.call(now, seat, epoch, name, args)?, false) } catch {
-                std.json.Bad { .. } => ("The arguments do not fit $name.", true)
-                HouseError.No(why) => (sorry(why), true)
-                e => ("toron cannot keep this now, try again.", true)
-            }
-            "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}"
-        }
-        _ => return .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"no such method\"}}")
-    }
-    .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
 }
 
 /// What a refusal means and what to do instead.
@@ -130,7 +93,7 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
             h.tell(now, .Drop { by: seat, epoch, ask: a.ask, why: a.why })?
             "Dropped."
         }
-        _ => "There is no tool called $name."
+        _ => return "There is no tool called $name."
     }
 }
 

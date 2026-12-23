@@ -2,6 +2,16 @@
 /// here; what is said to others goes on to the daemon.
 namespace toron
 
+priv const TOOLS: str = r#"
+[{"name":"inbox","description":"What you owe now, why it exists and what is settled around it. Read it when you start and whenever you are told there is news.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer","description":"Only this ask, whoever owes it."}}}},
+{"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."}},"required":["kind","text"]}}},"required":["asks"]}},
+{"name":"answer","description":"Answer a question or give a review's verdict. For a review, ok false sends the program back with your text as the reason.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"text":{"type":"string"},"ok":{"type":"boolean"}},"required":["ask","text"]}},
+{"name":"look","description":"Read code or run something, many at once: ask for all you need in one call. Each entry is the name of a function or type (`Store::results`), a file, `file:10-80`, a pattern (`/regex/`), or `$ command`, run in the repository as it is now with your changes in it.","inputSchema":{"type":"object","properties":{"what":{"type":"array","items":{"type":"string"}}},"required":["what"]}},
+{"name":"change","description":"Change the code: all edits of one call go in together, across files, tests included. The answer is everything the change causes: it is formatted, built and tested for you, your tries are run for real, and you are shown the code that reads what you changed and what other agents changed meanwhile. A green change joins the shared code at once. Make a whole change in one call; small steps cost more.","inputSchema":{"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"find":{"type":"string","description":"Text that stands in the file once, exactly; leave out to add to the end of the file, or to make a new one."},"replace":{"type":"string"},"all":{"type":"boolean"}},"required":["file","replace"]}},"tries":{"type":"array","items":{"type":"string"},"description":"Shell commands that show it working as whoever uses it would run it."},"why":{"type":"string","description":"What this change does, in one line."}},"required":["edits"]}},
+{"name":"send","description":"Your changes finish these asks. For each piece of code you were told reads what you changed, say in one line why it is still right or how you mended it. What you changed lands on main by itself when it is green there; end your turn, you are told if it comes back.","inputSchema":{"type":"object","properties":{"asks":{"type":"array","items":{"type":"integer"}},"readers":{"type":"array","items":{"type":"object","properties":{"reader":{"type":"string"},"word":{"type":"string"}},"required":["reader","word"]}}},"required":["asks"]}},
+{"name":"drop","description":"Take back an ask you raised, and everything under it.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"why":{"type":"string"}},"required":["ask","why"]}}]
+"#
+
 @derive(std.Json)
 priv struct LookArgs { what: Vec<str> }
 @derive(std.Json)
@@ -10,7 +20,7 @@ priv struct ChangeArgs { edits: Vec<Edit> = [], tries: Vec<str> = [], why: str =
 priv struct FinishArgs { asks: Vec<u64>, readers: Vec<Word> = [] }
 
 /// One of the tools for code, done here. `None` for a tool that is the daemon's.
-pub fn Works.tool(w: Works, name: str, args: str) -> Option<str> needs { std.sys.Host } {
+pub fn Works.tool(w: Works, name: str, args: str) -> Option<str> needs { Machine } {
     try {
         match name {
             "look" => .Some(w.look(std.json.decode<LookArgs>(args)?.what)?)
@@ -28,59 +38,44 @@ pub fn Works.tool(w: Works, name: str, args: str) -> Option<str> needs { std.sys
 
 /// `toron works look|change|slice JSON` by hand, as the seat NAME.
 pub fn works_word(repo: str, house: str, name: str, tool: str, args: str) -> u8 needs { std.sys.Host } {
-    let w = Works { repo: repo.clone(), house: house.clone(), name: name.clone() }
+    let w = Works { repo: repo.clone(), house: house.clone(), name: name.clone(), vars: std.sys.Env.vars() }
     let _ = try std.sys.Fs.make_dir_all("$house/seats/$name")
     let text = if tool == "slice" { w.begin([1], args, []) catch { Refused { why } => why } } else { w.tool(tool, args) ?? "no such tool" }
     say("$text\n")
     0
 }
 
-/// Serves MCP on this process's own input and output, one message to a line.
-pub fn tools(c: Caller, w: Works) -> u8 needs { std.sys.Host } {
-    let got = std.bytes.Bytes.new()
-    loop {
-        let n = std.sys.Stdio.read_in(mut got) catch { std.sys.IoError { .. } => 0 }
-        if n == 0 { return 0 }
-        let text = std.text.from_utf8_slice(got.view_of()) ?? continue
-        if !text.ends_with("\n") { continue }
-        got = std.bytes.Bytes.new()
-        for line in text.trim().split("\n") {
-            if line == "" { continue }
-            let answer = w.answer(c, line)
-            // A line break in JSON outside a string is only a space.
-            if answer != "" { say("${answer.replace("\n", " ")}\n") }
-        }
+/// Uses a tool, here or at the daemon.
+pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs { Machine } {
+    if w.tool(name, args) is .Some(text) { return Said { text: text.clone(), bad: text.starts_with("Not done: ") } }
+    let body = args.clone()
+    if name == "send" {
+        let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { .. } => return Said { text: "The arguments do not fit send.", bad: true } }
+        let patch = w.pack(a.readers) catch { Refused { why } => return Said { text: "Not sent: $why.", bad: true } }
+        body = "{\"asks\":${std.json.encode(a.asks)},\"patch\":${std.json.encode(patch)}}"
+    }
+    let said = c.call("POST", "/tool/$name", body) catch { _ => return Said { text: "toron does not answer; try again.", bad: true } }
+    std.json.decode<Said>(said) ?? Said { text: said }
+}
+
+/// The tools as MCP has them.
+priv layer Toolbox(c: Caller, w: Works): mcp.Tools needs { Machine } {
+    fn list() -> Vec<mcp.Tool> {
+        // Claude Code takes them in a moment after it asked.
+        let _ = try c.call("POST", "/tools", "")
+        std.json.decode<Vec<mcp.Tool>>(TOOLS) ?? []
+    }
+    fn call(_ctx: mcp.Ctx, name: str, args: std.json.Value) -> mcp.CallToolResult fails { mcp.ToolError, mcp.RpcError } {
+        let said = w.use_tool(c, name, if args.is_null() { "{}" } else { args.encode() })
+        mcp.CallToolResult { content: [mcp.text(said.text)], is_error: .Some(said.bad) }
     }
 }
 
-/// Answers one message, here or by the daemon.
-pub fn Works.answer(w: Works, c: Caller, line: str) -> str needs { std.sys.Host } {
-    let body = line.clone()
-    if called(line) is .Some((id, name, args)) {
-        if w.tool(name, args) is .Some(text) { return reply(id, text, text.starts_with("Not done: ")) }
-        if name == "send" {
-            let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { .. } => return reply(id, "The arguments do not fit send.", true) }
-            let patch = w.pack(a.readers) catch { Refused { why } => return reply(id, "Not sent: $why.", true) }
-            body = "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"method\":\"tools/call\",\"params\":{\"name\":\"send\",\"arguments\":{\"asks\":${std.json.encode(a.asks)},\"patch\":${std.json.encode(patch)}}}}"
-        }
+/// Serves them on this process's own input and output, one call after the other: each leaves what
+/// the next one goes by.
+pub fn tools(c: Caller, w: Works) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    provide { mcp.Sessions.Memory, Toolbox(c.clone(), w.clone()), mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.Events.None, mcp.Webhooks.None } {
+        mcp.serve_stdio(mcp.Server { info: mcp.Implementation { name: "toron", version: "1" } }, 1)
     }
-    c.call("POST", "/mcp", body) catch {
-        // A notification wants no answer.
-        WireError.Status { code: 202, .. } => ""
-        _ => "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"toron does not answer; try again\"}}"
-    }
-}
-
-/// The tool a message calls, with its arguments.
-priv fn called(line: str) -> Option<(std.json.Value, str, str)> {
-    let r = std.json.decode<Rpc>(line) ?? return .None
-    if r.method != "tools/call" { return .None }
-    let p = r.params?
-    let id = r.id?
-    let name = p.get_view("name")?.as_str()?
-    .Some((id.clone(), name.clone(), if p.get_view("arguments") is .Some(a) { a.encode() } else { "{}" }))
-}
-
-pub fn reply(id: std.json.Value, text: str, bad: bool) -> str {
-    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}}"
+    0
 }

@@ -8,11 +8,15 @@
 /// at most the change under way, and the daemon waits for nothing.
 namespace toron
 
-pub struct Works { repo: str, house: str, name: str }
+/// What it takes to change code and to say so: all that may be used by several at once.
+pub bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random }
+
+/// `vars` is the environment that commands run in.
+pub struct Works { repo: str, house: str, name: str, vars: Vec<(str, str)> = [] }
 
 /// As the environment of a seat says.
 pub fn Works.here() -> Works needs { std.sys.Env } {
-    Works { repo: std.sys.Env.var("TORON_REPO") ?? ".", house: std.sys.Env.var("TORON_HOUSE") ?? ".toron", name: std.sys.Env.var("TORON_SEAT") ?? "" }
+    Works { repo: std.sys.Env.var("TORON_REPO") ?? ".", house: std.sys.Env.var("TORON_HOUSE") ?? ".toron", name: std.sys.Env.var("TORON_SEAT") ?? "", vars: std.sys.Env.vars() }
 }
 
 /// What an agent knows and owes, one file in its folder.
@@ -29,6 +33,8 @@ pub struct Mind {
     owed: Vec<Pair> = []
     /// Commands it has seen run.
     tried: Vec<str> = []
+    /// How often it looked since it last changed something.
+    looks: u64 = 0
 }
 @derive(std.Json)
 pub struct Pair { key: str, text: str }
@@ -214,17 +220,17 @@ pub fn forget(repo: str) needs { std.sys.Process } {
 // ---- benches
 
 /// A folder to build and run in, warm from whoever had it last. There are a few, for everybody.
-priv linear struct Bench { dir: str, lock: std.os.Fd }
+priv linear struct Bench { dir: str, vars: Vec<(str, str)>, lock: std.os.Fd }
 
 priv const BENCHES: u64 = 2
 
 /// The next free bench, with `rev` on it. What git ignores stays: that is the build.
-priv fn Works.bench(w: Works, rev: str) -> Bench needs { std.sys.Host } fails { Refused } {
+priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refused } {
     let n: u64 = 0
     loop {
         let fd = std.sys.Fs.open("${w.house}/bench$n.lock", .ReadWriteCreate) catch { e => fail Refused { why: "bench$n.lock: $e" } }
         if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
-            let b = Bench { dir: "${w.house}/bench$n", lock: move fd }
+            let b = Bench { dir: "${w.house}/bench$n", vars: w.vars.clone(), lock: move fd }
             lay_out(w.repo, b.dir, rev) catch { e => { b.leave(); fail e } }
             return b
         }
@@ -251,7 +257,7 @@ priv fn lay_out(repo: str, dir: str, rev: str) needs { std.sys.Fs, std.sys.Proce
 
 /// The same where nothing is set up yet, when that says something else: code is written on a machine
 /// where everything is there, and runs on others too.
-priv fn Bench.twice(b: Bench, line: str) -> str needs { std.sys.Host } {
+priv fn Bench.twice(b: Bench, line: str) -> str needs { Machine } {
     let here = b.shown(line, "")
     let empty = "${b.dir}.empty"
     let _ = try std.sys.Fs.make_dir_all(empty)
@@ -260,14 +266,14 @@ priv fn Bench.twice(b: Bench, line: str) -> str needs { std.sys.Host } {
 }
 
 /// One command as an agent sees it: how it ended, and its two outputs apart, escapes written out.
-priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { std.sys.Host } {
+priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
     let cmd = std.sys.argv_command(["sh", "-c", line.clone()])
     cmd.cwd = b.dir.clone()
     cmd.stdout = .Capture
     cmd.stderr = .Capture
     cmd.timeout_ns = 60_000_000_000
     let env: Vec<str> = []
-    for (k, v) in std.sys.Env.vars() { if k != "TORON_KEY" && !(k == "HOME" && home != "") { env.push("$k=$v") } }
+    for (k, v) in b.vars { if k != "TORON_KEY" && !(k == "HOME" && home != "") { env.push("$k=$v") } }
     if home != "" { env.push("HOME=$home") }
     cmd.env = .Some(env)
     let (end, out, err) = try { let o = std.sys.Process.run_status(cmd)?; ("${o.status}", o.stdout.clone(), o.stderr.clone()) } catch { std.sys.IoError { .. } => ("did not run, or not within a minute", "", "") }
@@ -326,7 +332,7 @@ priv fn mark(text: str) -> str { short_hash(std.bytes.of_str(text)) }
 
 /// Begins on `asks`: what the last work left open goes, and what was made for `dead` ones. Answers
 /// the code the new work most likely needs.
-pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str needs { std.sys.Host } fails { Refused } {
+pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str needs { Machine } fails { Refused } {
     let was = w.mind()
     let same = was.asks.any({ a => asks.contains(a) })
     if !same { let _ = try git(w.repo, ["update-ref", "-d", open_ref(w.name)]) }
@@ -352,7 +358,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     let parts = goal.split("`")
     for i in 0..parts.len() {
         let program = parts[i].split(" ")[0]
-        if i % 2 == 1 && !parts[i].contains("\n") && !parts[i].contains("<") && program != "" && on_path(program) { named.push(parts[i].clone()) }
+        if i % 2 == 1 && !parts[i].contains("\n") && !parts[i].contains("<") && program != "" && w.on_path(program) { named.push(parts[i].clone()) }
     }
     if !named.is_empty() {
         out.push("\nWhat the commands it names really do here:\n")
@@ -384,15 +390,18 @@ priv fn Works.without(w: Works, asks: Vec<u64>, tip: str) -> str needs { std.sys
 }
 
 /// Whether `program` can be run by its name.
-priv fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+priv fn Works.on_path(w: Works, program: str) -> bool needs { std.sys.Fs } {
     if program.contains("/") || program.contains("=") { return false }
-    for dir in (std.sys.Env.var("PATH") ?? "").split(":") { if dir != "" && (std.sys.Fs.exists("$dir/$program") ?? false) { return true } }
+    for (k, v) in w.vars {
+        if k != "PATH" { continue }
+        for dir in v.split(":") { if dir != "" && (std.sys.Fs.exists("$dir/$program") ?? false) { return true } }
+    }
     false
 }
 
 /// Answers many questions about the code at once: an item's name, a file, a part of one, a pattern,
 /// or a command to run there.
-pub fn Works.look(w: Works, what: Vec<str>) -> str needs { std.sys.Host } fails { Refused } {
+pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Refused } {
     let (rev, _) = w.mine()?
     let c = code_at(w.repo, rev)?
     let m = w.mind()
@@ -436,6 +445,8 @@ pub fn Works.look(w: Works, what: Vec<str>) -> str needs { std.sys.Host } fails 
         for h in hits { if shown.len() < 60 { shown.push(if h.len() > 220 { h[..std.text.floor_char_boundary(h, 220)].clone() } else { h.clone() }) } }
         out.push("-- $q: ${if hits[0] == "" { 0 } else { hits.len() }} lines${if hits.len() > 60 { ", the first 60" } else { "" }}\n${std.text.join(shown, "\n")}")
     }
+    m.looks += 1
+    if m.looks > 4 { out.push("You have looked ${m.looks} times without a change. Make it now, as far as you see it: the answer shows what reads it, what it breaks and what it really does, which is what you are looking for, and nobody gets it before it is green.") }
     w.keep(m)?
     std.text.join(out, "\n\n")
 }
@@ -455,12 +466,23 @@ priv fn span(q: str) -> (str, u64, u64) {
 pub struct Edit { pub file: str, pub find: str = "", pub replace: str = "", pub all: bool = false }
 
 /// Changes the code: all of `edits` or none. Answers what that causes.
-pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> str needs { std.sys.Host } fails { Refused } {
+pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> str needs { Machine } fails { Refused } {
     let m = w.mind()
+    m.looks = 0
+    let edits = edits.clone()
     let tip = w.tip()?
     let (rev, clash) = w.mine()?
     let b = w.bench(rev)?
     let r = try w.change_at(b.dir, mut m, tip, rev, clash, edits, why)
+    // Somebody joined in between: the same again on top of theirs.
+    for _ in 0..4 {
+        if !(r is .Ok(Outcome { late: true, .. })) { break }
+        edits = []
+        tip = w.tip() catch { e => { b.leave(); fail e } }
+        let (now, met) = w.mine() catch { e => { b.leave(); fail e } }
+        lay_out(w.repo, b.dir, now) catch { e => { b.leave(); fail e } }
+        r = try w.change_at(b.dir, mut m, tip, now, met, edits, why)
+    }
     let out = match r { .Ok(x) => x, .Err(e) => { b.leave(); fail e } }
     if out.runs { for t in tries { out.said.push(b.shown(t, "")); m.tried.push(t.clone()) } }
     b.leave()
@@ -476,9 +498,9 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
 }
 
 /// What a change came to: the code with it in, its patch over the tip, and what to say.
-priv struct Outcome { rev: str, patch: str, runs: bool, said: Vec<str> }
+priv struct Outcome { rev: str, patch: str, runs: bool, said: Vec<str>, late: bool = false }
 
-priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, clash: bool, edits: Vec<Edit>, why: str) -> Outcome needs { std.sys.Host } fails { Refused } {
+priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, clash: bool, edits: Vec<Edit>, why: str) -> Outcome needs { Machine } fails { Refused } {
     let wrong = put_in(dir, edits)
     if !wrong.is_empty() { return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed: the edits of one call go in together.", std.text.join(wrong, "\n\n")] } }
     let fix = (try std.sys.Fs.read_text("$dir/.toron-fix")).ok() ?? ""
@@ -494,21 +516,30 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     let said: Vec<str> = []
     let suite = (try std.sys.Fs.read_text("$dir/.toron-check")).ok() ?? ""
     let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite) }
+    if machine(ran.said) is .Some(_) {
+        // A build folder only grows. Emptied once, it is as good as new.
+        let _ = git(dir, ["clean", "-fdqx"])?
+        ran = quiet_run(dir, suite)
+    }
     said.push(if ran.ok { "GREEN: ${if suite == "" { "there is no .toron-check to run" } else { "the whole of .toron-check passes" }}." } else { "RED:\n${short(ran.said, 7000)}" })
+    let late = false
     if tree == git(w.repo, ["rev-parse", "$tip^{tree}"])? {
         // Nothing of its own is left over what everybody has.
         let _ = git(w.repo, ["update-ref", "-d", open_ref(w.name)])?
     } else if ran.ok {
-        if w.join(mut m, tree, tip, why)? { said.push("JOINED: everyone builds on it from now on.") } else { said.push("Somebody joined in between. Yours is kept: send any change, or none, to join on top of theirs.") }
+        if w.join(mut m, tree, tip, why)? { said.push("JOINED: everyone builds on it from now on.") } else {
+            said.push("Others keep joining in between. Yours is kept: make a change without edits to join on top of theirs.")
+            late = true
+        }
     }
     // A build that is broken runs nothing.
-    Outcome { rev: open, patch, runs: ran.ok || !broken(ran.said), said }
+    Outcome { rev: open, patch, runs: ran.ok || !broken(ran.said), said, late }
 }
 
 priv fn broken(said: str) -> bool { said.contains("could not compile") || said.contains("SyntaxError") || said.contains("error TS") || said.contains("refused") }
 
 /// Puts `tree` on the tip as this agent's, unless the tip moved.
-priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool needs { std.sys.Host } fails { Refused } {
+priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool needs { Machine } fails { Refused } {
     let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: ${if why == "" { "a change" } else { why.split("\n")[0].clone() }}\n\nToron-For: ${numbers(m.asks)}\nToron-Change: ${short_hash(std.bytes.of_str("$tip $tree"))}"])?
     // Git moves it only from where it was.
     if (try git(w.repo, ["update-ref", TIP, c.clone(), tip.clone()])) is .Err(_) { return false }
@@ -591,7 +622,7 @@ priv fn near_text(text: str, find: str, file: str) -> str {
 }
 
 /// Runs a line for its verdict and keeps the end of what it said.
-priv fn quiet_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
+priv fn quiet_run(dir: str, line: str) -> Ran needs { Machine } {
     let cmd = std.sys.argv_command(["sh", "-c", "exec 2>&1; $line"])
     cmd.cwd = dir.clone()
     cmd.stdout = .Capture
@@ -666,13 +697,15 @@ priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) need
 
 /// Takes the agent's word on the readers it owes one, and answers its changes as one patch on main,
 /// with those words before it.
-pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { std.sys.Host } fails { Refused } {
+pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { Refused } {
     let m = w.mind()
     for one in words {
         let name = one.reader.replace("::", ".")
         for i in 0..m.owed.len() {
-            let k = m.owed[i].key
-            if k == name || k.ends_with("#$name") || k.ends_with(".$name") || name.contains(k) { m.owed[i].text = one.word.clone() }
+            // Named as `path#item`, as it was shown, or by the item alone.
+            let parts = m.owed[i].key.split("#")
+            let item = parts[parts.len() - 1]
+            if m.owed[i].key == name || item.ends_with(".$name") || (name.ends_with(item) && (name.starts_with(parts[0]) || !name.contains("/"))) { m.owed[i].text = one.word.clone() }
         }
     }
     w.keep(m)?

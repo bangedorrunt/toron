@@ -109,6 +109,11 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
         t.reset(base)?
         for p in group { t.commit(p)? }
         let v = t.check(group)
+        if machine(v.red) is .Some(_) {
+            // A build folder only grows. Emptied once, it is as good as new.
+            let _ = git(t.dir, ["clean", "-fdqx"])?
+            v = t.check(group)
+        }
         if machine(v.red) is .Some(why) {
             // No program did that. The next round tries again.
             t.tell(.Ungate)?

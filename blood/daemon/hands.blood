@@ -76,6 +76,11 @@ pub enum Deed {
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
 
+/// `seat`'s session asked for its tools.
+pub fn Hands.tooled(mut d: Hands, seat: u64, epoch: u64, now: i64) {
+    for i in 0..d.green.len() { if d.green[i].0 == seat && d.green[i].1 == epoch && d.green[i].2 is .None { d.green[i].2 = .Some(now) } }
+}
+
 /// Whether `seat`'s new session has had its tools long enough to have taken them in.
 pub fn Hands.ready(d: Hands, seat: u64, epoch: u64, now: i64) -> bool {
     for (s, e, at) in d.green { if s == seat && e == epoch { return at is .Some(t) && now - t > 600 } }

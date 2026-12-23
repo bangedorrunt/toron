@@ -51,16 +51,7 @@ pub fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_
 
 /// `toron call TOOL JSON`: one of toron's tools, for a program that has no MCP.
 pub fn call_tool(c: Caller, tool: str, args: str) -> u8 needs { std.sys.Host } {
-    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${std.json.encode(tool)},\"arguments\":$args}}"
-    let reply = Works.here().answer(c, body)
-    let said = std.json.decode<Reply>(reply) catch { std.json.Bad { .. } => return failed("toron: $args is not JSON, or the daemon is away, or this seat is somebody else's now") }
-    for one in said.result.content { say("${one.text}\n") }
-    if said.result.isError { 1 } else { 0 }
+    let said = Works.here().use_tool(c, tool, args)
+    say("${said.text}\n")
+    if said.bad { 1 } else { 0 }
 }
-
-@derive(std.Json)
-priv struct Reply { result: Said }
-@derive(std.Json)
-priv struct Said { content: Vec<Words>, isError: bool }
-@derive(std.Json)
-priv struct Words { text: str }
