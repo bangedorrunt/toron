@@ -85,6 +85,7 @@ export function listen(root, app) {
 
 // Follows the daemon's log, a line at a time, and starts over where it stopped when it is cut off.
 async function follow(app) {
+  let lost
   for (let next = 0; ;) {
     try {
       const res = await fetch(`log?from=${next}`)
@@ -95,7 +96,13 @@ async function follow(app) {
         if (done) break
         const parts = (rest + value).split('\n')
         rest = parts.pop()
-        for (const line of parts) { if (!app.feed(line)) return location.reload(); next++ }
+        for (const line of parts) {
+          next++
+          // A line this page cannot follow is an older build's, and then the whole world comes
+          // soon after it, or a newer one's, and then there is a newer page.
+          if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
+          else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
+        }
       }
     } catch {}
     await new Promise(go => setTimeout(go, 1000))

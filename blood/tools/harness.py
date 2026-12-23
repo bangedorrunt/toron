@@ -40,7 +40,7 @@ def call(path, body=None):
     r = urllib.request.Request(f"http://localhost:{port}{path}", None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {key}"})
     return urllib.request.urlopen(r, timeout=5).read().decode()
 
-def log(): return [json.loads(l[17:]) for l in open(f"{top}/house/log").read().splitlines()[1:] if l.endswith("}")]
+def log(): return [e for e in (json.loads(l[17:]) for l in open(f"{top}/house/log").read().splitlines()[1:] if l.endswith("}")) if "x" in e]
 def ended(n): return json.loads(call("/world"))["asks"][n]["end"] != "Open"
 def ask(text):
     call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": text, "after": []}})

@@ -18,8 +18,13 @@ pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
 pub fn feed(handle: u64, line: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    let e = std.json.decode_bytes<core.Entry>(line) catch { std.json.Bad { .. } => return false }
-    p.model.fold(e)
+    try {
+        if std.bytes.starts_with(line, std.bytes.of_str(core.SNAPSHOT_MARK)) {
+            p.model.set(std.json.decode_bytes<core.Snapshot>(line)?)
+            return true
+        }
+        p.model.fold(std.json.decode_bytes<core.Entry>(line)?)
+    } catch { std.json.Bad { .. } => false }
 }
 
 /// `event` (such as `click`, or `key` with the key's name as `value`) happened at `place`, a JSON

@@ -9,6 +9,7 @@ pub linear struct House {
     /// The repository everyone works on, and this folder.
     pub repo: str
     pub dir: str
+    by: str
     /// A commit failed, so the world is ahead of the disk: nothing more counts, and the daemon stops.
     /// The next start reads what is true.
     pub failed: bool = false
@@ -35,24 +36,45 @@ impl Show for HouseError {
     }
 }
 
-/// Opens the house kept in `dir` and folds its log.
-pub fn House.open(dir: str, repo: str) -> House needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+/// Opens the house kept in `dir` and folds its log. `by` is this build of toron.
+pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
     house_dir(dir) catch { e => fail .Io("$dir: $e") }
     let key = house_key("$dir/key")?
     let w = core.World.new()
     let bad: Option<HouseError> = .None
+    // Who wrote the lines being read, and how many came since it last wrote down the whole world.
+    let hand = ""
+    let since: u64 = 0
     let (l, _) = log.Log.open("$dir/log") { n, text =>
         if bad is .Some(_) { return }
+        since += 1
         try {
+            if std.bytes.starts_with(text, std.bytes.of_str(core.SNAPSHOT_MARK)) {
+                let s = std.json.decode_bytes<core.Snapshot>(text)?
+                w = s.world
+                hand = s.by
+                since = 0
+                return
+            }
             let e = std.json.decode_bytes<core.Entry>(text)?
-            if w.step(e.x) is .Some(no) { bad = .Some(.Replay { line: n, why: "$no" }) }
+            // Another build may have allowed what this one refuses; its own lines must all fit.
+            if w.step(e.x) is .Some(no) && hand == by { bad = .Some(.Replay { line: n, why: "$no" }) }
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
     } catch { e => fail .Log(e) }
     if bad is .Some(why) {
         l.close()
         fail why
     }
-    House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone() }
+    let h = House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone() }
+    if since > 0 || hand != by {
+        h.snapshot(now) catch { e => { h.close(); fail e } }
+    }
+    h
+}
+
+/// Writes down the whole world.
+priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
+    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone() }))) catch { e => fail .Log(e) }
 }
 
 pub fn House.close(move h: House) needs { std.sys.Fs } {
@@ -63,7 +85,8 @@ pub fn House.close(move h: House) needs { std.sys.Fs } {
 /// Makes `dir`, which only its owner may look into.
 priv fn house_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(dir)? { return }
-    if std.path.parent_view(dir) is .Some(up) { std.sys.Fs.make_dir_all(up)? }
+    let up = std.path.parent(dir) ?? ""
+    if up != "" { std.sys.Fs.make_dir_all(up)? }
     std.sys.Fs.create_dir_mode(dir, 448)?
 }
 
@@ -113,3 +136,6 @@ pub fn House.uuid(h: House, what: str) -> str {
     let s = hex(std.crypto.hmac_sha256(h.key.view_of(), std.bytes.of_str(what))[..])
     "${s[0..8]}-${s[8..12]}-4${s[13..16]}-8${s[17..20]}-${s[20..32]}"
 }
+
+/// Tells one build of toron from another.
+pub fn short_hash(bytes: [u8]) -> str { hex(std.crypto.sha256(bytes)[..8]) }

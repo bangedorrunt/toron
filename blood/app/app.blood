@@ -29,12 +29,23 @@ pub enum Msg {
 /// Folds one line of the log, unless it does not fit.
 pub fn Model.fold(mut m: Model, e: core.Entry) -> bool {
     if m.world.step(e.x) is .Some(_) { return false }
-    m.now = e.at
-    while m.raised.len() < m.world.asks.len() { m.raised.push(e.at); m.ended.push(0) }
-    for a in 0..m.world.asks.len() {
-        if m.ended[a] == 0 && !m.world.open(a) { m.ended[a] = e.at }
-    }
+    m.seen(e.at)
     true
+}
+
+/// The whole world, as a daemon wrote it down.
+pub fn Model.set(mut m: Model, move s: core.Snapshot) {
+    m.world = s.world
+    m.seen(s.at)
+}
+
+/// Notes when asks came and ended.
+priv fn Model.seen(mut m: Model, at: i64) {
+    m.now = at
+    while m.raised.len() < m.world.asks.len() { m.raised.push(at); m.ended.push(0) }
+    for a in 0..m.world.asks.len() {
+        if m.ended[a] == 0 && !m.world.open(a) { m.ended[a] = at }
+    }
 }
 
 fn Model.draft(m: Model, ask: Option<u64>) -> str {

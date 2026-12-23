@@ -173,6 +173,13 @@ pub struct Entry {
     pub x: In
 }
 
+/// The world as it stood, and which build of toron says so. The first line of a log, and written
+/// again whenever a daemon starts: rules may change between builds, and what happened may not.
+@derive(std.Json)
+pub struct Snapshot { pub by: str, pub at: i64, pub world: World }
+
+pub const SNAPSHOT_MARK: str = "{\"by\":"
+
 /// Why something was refused. Nothing changed.
 @derive(Eq, Hash, Show)
 pub enum No {
@@ -659,10 +666,15 @@ priv fn World.gates(w: World, a: u64) -> bool {
 
 /// A seat that can review what `by` wrote: a reviewer on another model, else up the tree.
 priv fn World.reviewer(w: World, by: u64) -> Option<u64> {
-    for s in 0..w.seats.len() {
-        if w.seats[s].role is .Reviewer && !(w.seats[s].at is .Gone) && w.seats[s].model != w.seats[by].model { return .Some(s) }
+    let best = YOU
+    let most: u64 = 0
+    for s in 1..w.seats.len() {
+        if s == by || w.seats[s].at is .Gone { continue }
+        // A reviewer before a captain before another crew, and among those another model first.
+        let rank = (match w.seats[s].role { .Reviewer => 6, .Captain => 4, _ => 2 }) + if w.seats[s].model != w.seats[by].model { 1 } else { 0 }
+        if rank > most { best = s; most = rank }
     }
-    .Some(YOU)
+    .Some(best)
 }
 
 /// One more red answer for `a`; too many and toron asks up the tree.

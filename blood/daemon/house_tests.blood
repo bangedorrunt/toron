@@ -1,0 +1,26 @@
+namespace toron
+
+/// Opens the house as build `by`, says `xs` in it, writes `stray` past the rules, and leaves.
+/// Answers the asks there are and the lines of the log.
+priv fn visit(by: str, xs: Vec<core.In>, stray: Option<core.In>) -> (u64, u64) needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open("/house", "/repo", by, 1)?
+    defer House.close(move h)
+    for x in xs { h.tell(2, x)? }
+    if stray is .Some(x) { h.log.commit(std.bytes.of_str(std.json.encode(core.Entry { at: 4, x: x.clone() }))) catch { e => fail .Log(e) } }
+    (h.world.asks.len(), h.log.lines())
+}
+
+test "a new build of toron takes over the world as the old one left it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let ask = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "well?", after: [] }
+        // The last line is something the old build allowed and this one does not.
+        let _ = visit("old", [.Join { name: "ada", role: .Captain, model: "x:" }, ask], .Some(.Ungate))?
+        // The same build must be able to follow its own lines.
+        assert (try visit("old", [], .None)) is .Err(.Replay { .. })
+        let (asks, lines) = visit("new", [], .None)?
+        assert asks == 1
+        // From here on it reads its own words, and writes the world down no more often than needed.
+        let (asks, again) = visit("new", [], .None)?
+        assert asks == 1 && again == lines
+    }
+}

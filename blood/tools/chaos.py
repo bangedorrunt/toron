@@ -47,7 +47,7 @@ def tell(x):
 def tool(name, args):
     return json.loads(post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}))["result"]["content"][0]["text"]
 
-def log(): return [json.loads(l[17:]) for l in open(f"{top}/house/log", errors="replace").read().splitlines()[1:] if l[17:].endswith("}")]
+def log(): return [e for e in (json.loads(l[17:]) for l in open(f"{top}/house/log", errors="replace").read().splitlines()[1:] if l[17:].endswith("}")) if "x" in e]
 
 def pids(what):
     """Processes of this run only: another may be going on beside it."""
