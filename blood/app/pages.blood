@@ -77,7 +77,8 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
         kids.push(el("div", "btns", [btn(if changed { "Save" } else { "Saved" }, if changed { "main" } else { "" }, .Save), words("span", "faint", "It counts from the next step on.")]))
         kids.push(words("h2", "", "Its threads"))
         let rows: Vec<Node> = []
-        for t in r.threads() { if r.captain_of(t) == .Some(s) { let mark = m.mark(r, t); rows.push(el("button", "row", [icon("message-square"), words("span", "grow cut", title_of(r.world.asks[t[0]].text)), status(m, r, t, r.stands(t), if mark == "" { "seen" } else { mark })]).when("click", .Go(.Thread { room: r.who.clone(), ask: t[0] }))) } }
+        let waits = r.waits()
+        for t in r.threads() { if r.captain_of(t) == .Some(s) { let mark = m.mark(r, t); rows.push(el("button", "row", [icon("message-square"), words("span", "grow cut", title_of(r.world.asks[t[0]].text)), status(m, r, t, r.stands(t, waits), if mark == "" { "seen" } else { mark })]).when("click", .Go(.Thread { room: r.who.clone(), ask: t[0] }))) } }
         if rows.is_empty() { rows.push(words("span", "mute", "None yet")) }
         kids.push(el("div", "", rows))
         kids.push(set_line("Delete ${r.world.seats[s].name}", "Its threads and what it landed stay. What it has open comes back to you.", btn("Delete", "bad", .Ask { kind: .Sure { title: "Delete ${r.world.seats[s].name}?", about: "What it keeps in mind is gone, and its crew goes with it. Its threads and everything it landed stay.", yes: "Delete", does: .Captain { room: r.who.clone(), seat: s } }, hub: "", back: false })))

@@ -62,9 +62,10 @@ export default function (pi) {
 "#
 
 /// `model` as pi names it, `provider/model`.
-pub fn launch_pi(dir: str, repo: str, model: str, session: str, known: bool) -> Launch {
+pub fn launch_pi(dir: str, repo: str, model: str, effort: str, session: str, known: bool) -> Launch {
     let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--no-builtin-tools", "--append-system-prompt", RULES]
     if model != "" { argv.push("--model"); argv.push(model.clone()) }
+    if effort != "" { argv.push("--thinking"); argv.push(effort.clone()) }
     argv.push("--")
     argv.push(if known { "Go on with what toron hands you." } else { "Start with what toron hands you." })
     Launch { argv, env: ["TORON_SESSION_FILE=$dir/session-pi", "TORON_SESSION=$session"], cwd: repo.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }

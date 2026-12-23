@@ -56,21 +56,31 @@ fn sheet(name: str, move kids: Vec<Node>) -> Node {
 
 // The side
 
+/// How many threads the list shows before you ask for the earlier ones.
+priv const RECENTLY: u64 = 40
+
 priv fn side(m: Model) -> Node {
+    let every = m.threads()
     let captains: Vec<Node> = []
-    for r in m.rooms { for s in r.captains() { captains.push(captain_row(m, r, s)) } }
+    for i in 0..m.rooms.len() { for s in m.rooms[i].captains() { captains.push(captain_row(m, i, s, every)) } }
     if captains.is_empty() { captains.push(words("div", "faint none", "None yet")) }
     let open: Vec<Node> = []
     let away: Vec<Node> = []
     let asks: u64 = 0
-    for (i, t, how) in m.threads() {
+    let earlier: u64 = 0
+    let all_shown = m.open.any({ k => k == "earlier" })
+    for (i, t, how) in every {
         let mark = m.mark(m.rooms[i], t)
         if how is .Ask { asks += 1 }
+        // The oldest wait behind a button, so that a long past costs nothing.
+        let here = m.at == .Thread { room: m.rooms[i].who.clone(), ask: t[0] }
+        if how is .Done && open.len() >= RECENTLY && !all_shown && !here { earlier += 1; continue }
         if mark == "away" && how is .Done { away.push(card(m, m.rooms[i], t, how, mark)) } else { open.push(card(m, m.rooms[i], t, how, mark)) }
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
     let threads: Vec<Node> = [words("div", "sec", "Threads")]
     for n in move open { threads.push(n) }
+    if earlier > 0 || all_shown { threads.push(btn(if all_shown { "Show fewer" } else { "Show $earlier earlier" }, "sm ghost", .Fold("earlier")).keyed("earlier")) }
     if !away.is_empty() {
         let shown = m.open.any({ k => k == "away" })
         threads.push(el("button", "sec", [text("Put away"), words("span", "num", "${away.len()}")]).when("click", .Fold("away")).keyed("away"))
@@ -100,10 +110,11 @@ const RING: str = "<svg class=ring viewBox='0 0 24 24' aria-hidden=true><defs><l
 /// The project that came last, for a new captain.
 fn Model.newest(m: Model) -> str { if m.rooms.is_empty() { "" } else { let (room, _) = m.about(); if room != "" { room } else { m.rooms[m.rooms.len() - 1].who.clone() } } }
 
-priv fn captain_row(m: Model, r: Room, s: u64) -> Node {
+priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) -> Node {
+    let r = m.rooms[i]
     let one = r.world.seats[s]
     let doing = "ready"
-    for t in r.threads() { if r.captain_of(t) == .Some(s) { match r.stands(t) { .Ask => { doing = "wait"; break }, .Work => doing = "work", .Done => {} } } }
+    for (k, t, how) in every { if k == i && !(how is .Done) && r.captain_of(t) == .Some(s) { if how is .Ask { doing = "wait"; break } else { doing = "work" } } }
     let on = m.at == .Captain { room: r.who.clone(), seat: s }
     el("button", if on { "row on" } else { "row" }, [face(one.name, "dot $doing"), words("span", "grow cut", one.name), words("span", "faint cut small", r.name)]).keyed("c${r.who}/$s").when("click", .Go(.Captain { room: r.who.clone(), seat: s }))
 }
@@ -225,7 +236,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
         bar.push(el("span", "grow", []))
         bar.push(el("button", "pk wide", [words("span", "cut", m.on_words(r, one.model)), icon("chevron-down")]).with("title", "What ${one.name} runs on").when("click", .Menu(.Model)))
         bar.push(el("button", "pk wide", [icon("users"), text(if one.most == 0 { "no crew" } else { "${one.most} crew" }), icon("chevron-down")]).with("title", "How many work at once").when("click", .Menu(.Crew)))
-        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t) is .Work && draft == "" && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
+        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
     } else { bar.push(el("span", "grow", [])) }
     if !stop { bar.push(el("button", if draft.trim() == "" { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
     // How it will read, once there is more to it than words.
@@ -268,7 +279,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
         }
         .Thread => if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) {
             let last = t[t.len() - 1]
-            let how = r.stands(t)
+            let how = r.stands(t, r.waits())
             let seats = r.seats_of(t)
             if how is .Done { let away = m.mark(r, t) == "away"; rows.push(pick(if away { "Bring back" } else { "Put away" }, "Swipe a thread to the left for this too", false, .Away { room: room.clone(), ask, on: !away })) }
             if r.world.open(last) {

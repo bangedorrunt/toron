@@ -58,7 +58,7 @@ pub enum At {
 pub struct Seat {
     pub name: str
     pub role: Role
-    /// Which harness and model, as `harness:model`.
+    /// Which harness and model, as `harness:model`, and `#effort` behind it if it is to think that hard.
     pub model: str
     pub at: At = .Off
     /// Raised by every launch: words from an older process are refused.
@@ -384,7 +384,7 @@ priv fn World.shut(w: World, model: str) -> bool { w.shut_until(model) is .Some(
 priv fn World.shut_until(w: World, model: str) -> Option<i64> {
     for s in w.seats {
         if s.until == HELD || s.at is .Gone { continue }
-        if s.at is .Capped && (if s.stood { s.stand } else { s.model }) == model || s.stood && s.model == model { return .Some(s.until) }
+        if s.at is .Capped && bare(if s.stood { s.stand } else { s.model }) == bare(model) || s.stood && bare(s.model) == bare(model) { return .Some(s.until) }
     }
     .None
 }

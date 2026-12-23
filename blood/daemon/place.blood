@@ -183,7 +183,7 @@ priv fn models(harness: str) -> Vec<core.Model> needs { std.sys.Host } fails { R
     let all = match harness {
         "claude" => claude_models(ran("/", ["sh", "-c", "echo '{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}' | claude -p --input-format stream-json --output-format stream-json --verbose"], 40)?)
         "opencode" => opencode_models(ran("/", ["opencode", "models", "--verbose"], 40)?)
-        "pi" => pi_models(ran("/", ["pi", "--list-models"], 40)?)
+        "pi" => pi_models(ran("/", ["sh", "-c", "echo '{\"type\":\"get_available_models\"}' | pi --mode rpc --no-session"], 40)?)
         _ => fail Refused { why: "toron does not know $harness" }
     }
     if all.is_empty() { fail Refused { why: "$harness did not say which models it has" } }
@@ -197,22 +197,21 @@ priv struct ClaudeInner { response: ClaudeModels }
 @derive(std.Json)
 priv struct ClaudeModels { models: Vec<ClaudeModel> }
 @derive(std.Json)
-priv struct ClaudeModel { value: str, description: str = "", displayName: str = "" }
+priv struct ClaudeModel { value: str, description: str = "", displayName: str = "", supportedEffortLevels: Vec<str> = [] }
 
 /// `opus` stands for the newest Opus, whichever that is, so a captain moves along with it.
 fn claude_models(said: str) -> Vec<core.Model> {
     let out: Vec<core.Model> = []
     for l in said.split("\n") {
         let one = std.json.decode<ClaudeSaid>(l) catch { std.json.Bad { .. } => continue }
-        for m in one.response.response.models { if m.value != "default" { out.push(core.Model { id: m.value.clone(), name: if m.description.contains(" · ") { m.description.split(" · ")[0].clone() } else { m.displayName.clone() } }) } }
+        for m in one.response.response.models {
+            let own = m.value == "default"
+            let name = if own { "" } else if m.description.contains(" · ") { m.description.split(" · ")[0].clone() } else { m.displayName.clone() }
+            out.push(core.Model { id: if own { "" } else { m.value.clone() }, name, efforts: m.supportedEffortLevels.clone() })
+        }
     }
     out
 }
-
-@derive(std.Json)
-priv struct OpencodeModel { name: str, cost: OpencodeCost = OpencodeCost {} }
-@derive(std.Json)
-priv struct OpencodeCost { input: f64 = 1.0, output: f64 = 1.0 }
 
 /// A line with the name to run it by, and under it what is known of it.
 fn opencode_models(said: str) -> Vec<core.Model> {
@@ -223,19 +222,43 @@ fn opencode_models(said: str) -> Vec<core.Model> {
         if text == "" && !l.starts_with("{") { id = l.trim(); continue }
         text.push(l)
         if l != "}" { continue }
-        if (try std.json.decode<OpencodeModel>(text)) is .Ok(m) { out.push(core.Model { id: id.clone(), name: m.name.clone(), free: m.cost.input == 0.0 && m.cost.output == 0.0 }) }
+        let m = (try std.json.decode<std.json.Value>(text)).ok() ?? std.json.Value.Null
         text = ""
+        let cost = m.get("cost") ?? std.json.Value.Null
+        let efforts: Vec<str> = []
+        if (try m.get("variants")).ok() is .Some(.Object { keys, .. }) { for i in 0..keys.len() { efforts.push(keys[i].clone()) } }
+        let name = (m.get("name") ?? std.json.Value.Null).as_str() ?? continue
+        out.push(core.Model { id: id.clone(), name, free: free_of(cost.get("input") ?? std.json.Value.Null) && free_of(cost.get("output") ?? std.json.Value.Null), efforts, room: count_in((m.get("limit") ?? std.json.Value.Null).get("context") ?? std.json.Value.Null) })
     }
     out
 }
 
-/// A table: provider, model, and what does not matter here.
+priv fn count_in(v: std.json.Value) -> u64 { v.as_u64() ?? 0 }
+priv fn free_of(v: std.json.Value) -> bool { v.as_f64() == .Some(0.0) }
+
+/// Pi says all it knows of each model, and by its own rule a level it says nothing of is there,
+/// but for the two highest.
 fn pi_models(said: str) -> Vec<core.Model> {
     let out: Vec<core.Model> = []
+    let none = std.json.Value.Null
     for l in said.split("\n") {
-        let cells: Vec<str> = []
-        for c in l.split(" ") { if c != "" { cells.push(c.clone()) } }
-        if cells.len() > 2 && cells[0] != "provider" && !cells[0].ends_with(":") { out.push(core.Model { id: "${cells[0]}/${cells[1]}", name: cells[1].clone() }) }
+        let one = std.json.decode<std.json.Value>(l) catch { std.json.Bad { .. } => continue }
+        let all = (one.get("data") ?? none).get("models") ?? continue
+        for i in 0..all.len() {
+            let m = all.at(i) ?? continue
+            let id = (m.get("id") ?? none).as_str() ?? continue
+            let provider = (m.get("provider") ?? none).as_str() ?? continue
+            let map = m.get("thinkingLevelMap") ?? none
+            let efforts: Vec<str> = []
+            if (m.get("reasoning") ?? none).as_bool() == .Some(true) {
+                for e in ["off", "minimal", "low", "medium", "high", "xhigh", "max"] {
+                    let known = (try map.get(e)).ok()
+                    if known == .Some(std.json.Value.Null) || known is .None && (e == "xhigh" || e == "max") { continue }
+                    efforts.push(e.clone())
+                }
+            }
+            out.push(core.Model { id: "$provider/$id", name: (m.get("name") ?? none).as_str() ?? id, efforts, room: count_in(m.get("contextWindow") ?? none) })
+        }
     }
     out
 }

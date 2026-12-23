@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs a real harness in a real pane against a scripted model, so that what toron relies on in it
-is tried and not read about: it takes what toron hands it, uses toron's tools, rests, is woken
+is tried and not read about: it takes what toron hands it, thinks as hard as you chose, uses toron's tools, rests, is woken
 without anything being typed, is left alone when somebody at its pane interrupts it, goes on with its session after its process was killed, ends when toron is shut down, and waits when its provider says no.
 
     tools/harness.py claude|opencode|pi path/to/toron [asks]        needs tmux and the harness on PATH
@@ -22,10 +22,10 @@ if name == "claude":
     env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{model_port}", ANTHROPIC_API_KEY="script", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_MAX_RETRIES="0")
     json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": ["script"], "rejected": []},
                "projects": {repo: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, open(f"{home}/.claude.json", "w"))
-    model = "claude:"
+    model = "claude"
 elif name == "pi":
     os.makedirs(f"{home}/.pi/agent")
-    json.dump({"providers": {"script": {"baseUrl": f"http://127.0.0.1:{model_port}/v1", "api": "openai-completions", "apiKey": "x", "models": [{"id": "script"}]}}}, open(f"{home}/.pi/agent/models.json", "w"))
+    json.dump({"providers": {"script": {"baseUrl": f"http://127.0.0.1:{model_port}/v1", "api": "openai-completions", "apiKey": "x", "models": [{"id": "script", "reasoning": True}]}}}, open(f"{home}/.pi/agent/models.json", "w"))
     env["PI_OFFLINE"] = "1"
     model = "pi:script/script"
 else:
@@ -34,7 +34,7 @@ else:
     shutil.rmtree(f"{home}/.local/share", ignore_errors=True)
     os.makedirs(f"{home}/.config/opencode", exist_ok=True)
     json.dump({"provider": {"script": {"npm": "@ai-sdk/openai-compatible", "name": "Script", "options": {"baseURL": f"http://127.0.0.1:{model_port}/v1", "apiKey": "x"},
-               "models": {"script": {"name": "Script", "limit": {"context": 200000, "output": 8000}}}}}}, open(f"{home}/.config/opencode/opencode.json", "w"))
+               "models": {"script": {"name": "Script", "reasoning": True, "limit": {"context": 200000, "output": 8000}}}}}}, open(f"{home}/.config/opencode/opencode.json", "w"))
     model = "opencode:script/script"
 
 scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"], env=dict(os.environ, SCRIPT_LIMIT=f"{top}/limit"))
@@ -58,6 +58,13 @@ def ask(text):
         time.sleep(0.05)
     return True
 
+def effort():
+    """How hard the harness last told its model to think, on the wire."""
+    raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
+    for f in reversed(raw):
+        x = json.load(open(f"{top}/raw/{f}"))
+        if "ask number" in json.dumps(x) and x.get("tools"): return (x.get("output_config") or {}).get("effort") or x.get("reasoning_effort") or "nothing"
+
 def rests():
     """Resting, with its line open, so that the next ask has to wake it."""
     for _ in range(100):
@@ -66,17 +73,22 @@ def rests():
 
 why = []
 try:
-    call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": model}})
+    call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": f"{model}#high"}})
     for n in range(asks):
         if not ask(f"ask number {n}"): why.append(f"ask {n} was not answered"); break
         if not rests(): why.append(f"it did not come to rest after ask {n}"); break
+        if n == 0:
+            # It thinks as hard as you chose, and after you choose again.
+            if effort() != "high": why.append(f"told to think high, it asked its model for {effort()}"); break
+            call("/tell", {"Lead": {"seat": 1, "post": dict({k: v for k, v in json.loads(call("/world"))["seats"][1].items() if k in ("name", "words", "crew", "most", "panes", "stand", "crew_stand", "first")}, model=f"{model}#low")}})
+        if n == 1 and effort() != "low": why.append(f"told to think low, it asked its model for {effort()}"); break
         if n == 1:
             # You stop it in its pane, look, and then tell it to go on. Nobody ends it meanwhile.
             keys = lambda *k: subprocess.run(["tmux", "send-keys", "-t", f"{os.path.basename(repo)}:ada", *k], env=env)
             open(f"{top}/limit", "w").write("slow")
             call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": "while you watch", "after": []}})
             time.sleep(3); keys("Escape"); time.sleep(0.5); keys("Escape"); time.sleep(3)
-            if json.loads(call("/world"))["seats"][1]["at"] != "Busy" or '"Exit"' in open(f"{top}/house/log").read(): why.append("it was not left alone when it was interrupted"); break
+            if json.loads(call("/world"))["seats"][1]["at"] != "Busy" or open(f"{top}/house/log").read().count('"Exit"') > 1: why.append("it was not left alone when it was interrupted"); break
             os.remove(f"{top}/limit"); keys("go on"); time.sleep(0.5); keys("Enter")
             for _ in range(200):
                 if json.loads(call("/world"))["asks"][-1]["end"] != "Open": break
@@ -124,7 +136,7 @@ finally:
     if count("Called") != asks + 3: why.append(f"{count('Called')} rings for {asks + 2} asks and one cap")
     raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
     last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
-    if count("Exit") != 2 and not why: why.append(f"{count('Exit')} exits for one kill and one shutdown")
+    if count("Exit") != 3 and not why: why.append(f"{count('Exit')} exits for one kill, one shutdown and one new choice")
     if not why and "ask number 0" not in last: why.append("the session did not go on after the kill")
     if why: print(subprocess.run(["tmux", "capture-pane", "-p", "-t", f"{os.path.basename(repo)}:"], capture_output=True, text=True, env=env).stdout.strip()[-1500:])
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)

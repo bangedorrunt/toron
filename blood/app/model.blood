@@ -309,10 +309,11 @@ fn Model.look(mut m: Model) {
     // Whoever you are about to talk to runs on something that has a name.
     if m.at is .Home { .. } { let (room, seat) = m.about(); if seat != 0 { let r = m.room_of(room); m.list(r.hub, harness_of(r.world.seats[seat].model)) } }
     let .Thread { room, ask } = m.at.clone() else { return }
-    let r = m.room_of(room)
-    let .Some(t) = r.thread(ask) else { return }
-    if r.stands(t) != .Done || m.mark(r, t) != "" { return }
-    m.send(hub_path(r.hub, "mark"), .Some(std.json.encode(core.Mark { key: "${r.id}/$ask", value: "seen ${t[t.len() - 1]}" })), .Any)
+    let .Some(i) = m.room(room) else { return }
+    let .Some(t) = m.rooms[i].thread(ask) else { return }
+    if m.rooms[i].stands(t, m.rooms[i].waits()) != .Done || m.mark(m.rooms[i], t) != "" { return }
+    let (hub, id) = (m.rooms[i].hub.clone(), m.rooms[i].id)
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: "$id/$ask", value: "seen ${t[t.len() - 1]}" })), .Any)
 }
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
@@ -372,7 +373,7 @@ pub fn Model.polls(m: Model) -> Vec<str> {
     let r = m.room_of(room)
     let .Some(t) = r.thread(ask) else { return [] }
     let out: Vec<str> = []
-    if r.stands(t) != .Done { out.push("${r.base()}/now") }
+    if r.stands(t, r.waits()) != .Done { out.push("${r.base()}/now") }
     if m.panel && m.tab is .Panes { for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
     out
 }
@@ -539,8 +540,15 @@ fn Room.needs(r: Room, t: Vec<u64>) -> Vec<u64> {
     out
 }
 
-fn Room.stands(r: Room, t: Vec<u64>) -> How {
-    if !r.needs(t).is_empty() { .Ask } else if t.any({ a => r.world.open(a) }) { .Work } else { .Done }
+/// What you asked that waits for you now, for looking at many threads at once.
+fn Room.waits(r: Room) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in r.world.duties(core.YOU) { let top = r.world.root(a); if !out.contains(top) { out.push(top) } }
+    out
+}
+
+fn Room.stands(r: Room, t: Vec<u64>, waits: Vec<u64>) -> How {
+    if t.any({ a => waits.contains(a) || r.world.planned(a) }) { .Ask } else if t.any({ a => r.world.open(a) }) { .Work } else { .Done }
 }
 
 /// When something last happened in it.
@@ -590,8 +598,9 @@ fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
     let out: Vec<(u64, Vec<u64>, How)> = []
     let rank: Vec<i64> = []
     for i in 0..m.rooms.len() {
+        let waits = m.rooms[i].waits()
         for t in m.rooms[i].threads() {
-            let how = m.rooms[i].stands(t)
+            let how = m.rooms[i].stands(t, waits)
             let key = m.rooms[i].moved(t) + match how { .Ask => 2_000_000_000_000_000, .Work => 1_000_000_000_000_000, .Done => 0 }
             let at = out.len()
             while at > 0 && rank[at - 1] < key { at -= 1 }

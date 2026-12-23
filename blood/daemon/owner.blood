@@ -150,7 +150,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
 
 /// `HARNESS[:MODEL]` for a harness that toron can start.
 priv fn known_model(said: str) -> str fails { WireError } {
-    let harness = said.split(":")[0].clone()
+    let harness = core.runs_of(said).harness
     if !["claude", "opencode", "pi", "sh"].any({ x => x == harness }) || said == "sh" { fail .Status { code: 400, text: "I can start claude, opencode, pi, or sh:COMMAND for a program of your own" } }
     said.clone()
 }

@@ -46,9 +46,32 @@ pub enum Done {
 @derive(std.Json, Eq)
 pub struct Spot { pub name: str, pub git: bool = false, pub about: str = "" }
 
-/// A model as a harness names it: what to run it by, and what people call it.
+/// A model as a harness names it: what to run it by, what people call it, how hard it can be told to
+/// think, from least to most, and how much it can keep in mind. An empty `id` is the harness's own choice.
 @derive(std.Json, Eq, Show)
-pub struct Model { pub id: str, pub name: str, pub free: bool = false }
+pub struct Model { pub id: str, pub name: str, pub free: bool = false, pub efforts: Vec<str> = [], pub room: u64 = 0 }
+
+/// What a seat runs on is one word: `harness:model`, and `#effort` behind it when it is to think that
+/// hard. This is where the word is taken apart.
+@derive(Eq, Show)
+pub struct Runs { pub harness: str, pub model: str, pub effort: str }
+
+pub fn runs_of(on: str) -> Runs {
+    let at = std.text.find(on, ":") ?? on.len()
+    let harness = on[..at].clone()
+    let rest = on[at..].clone()
+    // What another program or repository is called is its own business.
+    if harness == "sh" || harness == "toron" { return Runs { harness, model: if rest == "" { "" } else { rest[1..].clone() }, effort: "" } }
+    let whole = if rest == "" { harness.clone() } else { rest.clone() }
+    let cut = std.text.rfind(whole, "#") ?? return Runs { harness, model: if rest == "" { "" } else { rest[1..].clone() }, effort: "" }
+    let effort = whole[cut + 1..].clone()
+    if rest == "" { Runs { harness: whole[..cut].clone(), model: "", effort } } else { Runs { harness, model: whole[1..cut].clone(), effort } }
+}
+
+pub fn Runs.word(r: Runs) -> str { "${r.harness}${if r.model == "" { "" } else { ":${r.model}" }}${if r.effort == "" { "" } else { "#${r.effort}" }}" }
+
+/// The same without how hard it thinks: a limit is the model's, whatever it was told.
+pub fn bare(on: str) -> str { let r = runs_of(on); r.effort = ""; r.word() }
 
 /// How something stands: at work, on its way, or why not.
 @derive(std.Json, Eq)

@@ -57,6 +57,8 @@ export const Toron = async ({ client }) => {
       if (children.has(input.sessionID)) return;
       if (root !== input.sessionID) writeFileSync(process.env.TORON_SESSION_FILE, (root = input.sessionID));
       turn = { agent: input.agent, model: input.model };
+      // opencode keeps the last level anybody picked for a model, and would take that one.
+      if (process.env.TORON_EFFORT) turn.variant = output.message.model.variant = process.env.TORON_EFFORT;
       const text = await start();
       const part = output.parts.find((p) => p.type === "text");
       if (text && part) part.text += "\n\n" + text;
@@ -102,8 +104,9 @@ export const Toron = async ({ client }) => {
 };
 "#
 
-/// `model` as opencode names it, `provider/model`. `session` is the one to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, model: str, session: Option<str>) -> Launch {
+/// `model` as opencode names it, `provider/model`, and `effort` as it names what that model has: 
+/// variant, which goes with a model that is named. `session` is the one to go on with.
+pub fn launch_opencode(dir: str, view: str, me: str, model: str, effort: str, session: Option<str>) -> Launch {
     let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with opencode's own tools, and changes and runs things with toron's.
@@ -112,6 +115,7 @@ pub fn launch_opencode(dir: str, view: str, me: str, model: str, session: Option
     config.push("\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
     let argv: Vec<str> = ["opencode"]
     let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_READ_FILE=$dir/read"]
+    if effort != "" { env.push("TORON_EFFORT=$effort") }
     match session {
         .Some(id) => {
             argv.push("--session"); argv.push(id.clone())

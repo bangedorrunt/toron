@@ -11,7 +11,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     let .Some(t) = r.thread(first) else { return paper(top(m, [text("Thread")], []), [if r.here { words("p", "mute", "This thread is not here any more.") } else { el("div", "who", [icon("loader-circle", "spin"), text("Coming")]) }]) }
     let name = title_of(r.world.asks[t[0]].text)
     let seat = r.captain_of(t)
-    let how = r.stands(t)
+    let how = r.stands(t, r.waits())
     let bits: Vec<Bit> = []
     for a in t { turn(m, r, t, a, mut bits) }
     // In the order of time.
