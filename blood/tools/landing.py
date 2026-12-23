@@ -46,6 +46,8 @@ while True:
         if how == "red" and fill(i, "broken"): sys.exit("a red change joined")
         fill(i, "half" if how == "short" else "full")
         tool("send", asks=[int(n)])
+        # Nobody would ever get this one, unless the work is back already.
+        tool("change", edits=[{"file": f"stray{i}", "replace": "x\n"}])
     r = toron("turn", "rest")
     if r.returncode: sys.exit()
     text = r.stdout
@@ -102,6 +104,7 @@ for n, a in work:
 if table != [f"line {i} = full" for i in range(pieces)]: wrong.append(f"main is not what was asked for: {[l for l in table if 'full' not in l]}")
 landed = sum(p["stage"] == "Landed" for p in w["programs"]); commits = len([c for c in log if c.strip()]) - 1
 if landed != commits: wrong.append(f"{landed} programs are reported as landed, main has {commits} commits")
+if git("rev-parse", "refs/toron/tip^{tree}") != git("rev-parse", "main^{tree}"): wrong.append("the tip holds what nobody will land: " + git("diff", "--stat", "main", "refs/toron/tip"))
 if git("status", "--porcelain"): wrong.append("the checkout is not clean: " + git("status", "--porcelain"))
 back = sum(p["stage"] == "Back" for p in w["programs"])
 daemon.terminate(); daemon.wait(); time.sleep(1.3)

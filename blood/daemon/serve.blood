@@ -217,7 +217,7 @@ try {
 priv fn House.work_of(h: House, seat: u64) -> Work {
     let w = Work {}
     for a in 0..h.world.asks.len() {
-        if h.world.open(a) && h.world.asks[a].to == .Some(seat) && h.world.asks[a].kind is .Work { .. } { w.asks.push(a); w.goal.push("${h.world.asks[a].text}\n") }
+        if h.world.open(a) && !h.world.in_flight(a) && h.world.asks[a].to == .Some(seat) && h.world.asks[a].kind is .Work { .. } { w.asks.push(a); w.goal.push("${h.world.asks[a].text}\n") }
         if h.world.asks[a].end is .Dropped { .. } && h.world.asks[a].kind is .Work { .. } { w.dead.push(a) }
     }
     w

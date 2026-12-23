@@ -381,6 +381,19 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     out
 }
 
+/// What it changes from here on is for `work`, which may have come in the middle of a turn.
+pub fn Works.now_at(w: Works, work: Work) needs { Machine } fails { Refused } {
+    let m = w.mind()
+    if m.asks == work.asks { return }
+    if !m.asks.any({ a => work.asks.contains(a) }) {
+        m.owed = []
+        let _ = try git(w.repo, ["update-ref", "-d", open_ref(w.name)])
+    }
+    m.asks = work.asks.clone()
+    m.goal = work.goal.clone()
+    w.keep(m)?
+}
+
 /// Whether a command can be seen to do nothing but tell something, by its words alone.
 priv fn only_tells(line: str) -> bool {
     if ["|", "&", ";", ">", "<", "$", "(", "*", "~"].any({ c => line.contains(c) }) { return false }

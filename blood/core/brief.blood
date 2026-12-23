@@ -15,8 +15,21 @@ priv fn World.told(w: World, seat: u64, fresh: bool) -> str {
             s.push("Note from ${w.name(w.asker(a))}: ${w.asks[a].text}\n\n")
         }
     }
-    for a in w.duties(seat) { if !fresh || !w.asks[a].told { s.push("${w.brief_of(a)}\n") } }
+    let led = false
+    for a in w.duties(seat) {
+        if fresh && w.asks[a].told { continue }
+        s.push("${w.brief_of(a)}\n")
+        led = led || w.asks[a].parent is .None && w.asks[a].kind is .Reply { .. }
+    }
+    if led && w.seats[seat].role is .Captain { s.push(w.lead(seat)) }
     s
+}
+
+/// How a captain goes about what you asked for, and with whom.
+priv fn World.lead(w: World, seat: u64) -> str {
+    let with: Vec<str> = []
+    for s in 1..w.seats.len() { if s != seat && !(w.seats[s].at is .Gone) { with.push("${w.seats[s].name} (${role_word(w.seats[s].role)}, ${w.seats[s].model})") } }
+    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
 }
 
 /// One ask as its owner reads it.

@@ -152,3 +152,12 @@ test "only what landed can be taken back, and that is work like any other" {
     assert w.step(x) is .None
     assert w.asks[1].to is .None && w.asks[1].text.starts_with("Take back: Speak loudly\n") && w.asks[1].text.contains("git show abc123")
 }
+
+test "a captain is told that it leads and with whom, a crew is not" {
+    let w = World.new()
+    for x in [In.Join { name: "ada", role: .Captain, model: "claude" }, .Join { name: "linus", role: .Crew, model: "opencode:muse" }] { assert w.step(x) is .None }
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "make it fast"))
+    let _ = w.add(ask(.None, .Some(2), .Reply { choices: [] }, "make it fast"))
+    assert w.brief(1).contains("You lead") && w.brief(1).contains("With you: linus (crew, opencode:muse).")
+    assert !w.brief(2).contains("You lead")
+}

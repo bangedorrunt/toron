@@ -47,6 +47,12 @@ pub fn works_word(repo: str, house: str, name: str, tool: str, args: str) -> u8 
 
 /// Uses a tool, here or at the daemon.
 pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs { Machine } {
+    if name == "change" {
+        // A change that is for no open work would stay on the tip for ever and never land.
+        let work = std.json.decode<Work>(c.call("GET", "/work", "") catch { _ => return Said { text: "toron does not answer; try again.", bad: true } }) ?? Work {}
+        if work.asks.is_empty() { return Said { text: "Not done: you owe no work now, so nobody would get what you change. What you sent lands by itself; work for others is raised with ask.", bad: true } }
+        w.now_at(work) catch { Refused { why } => return Said { text: "Not done: $why.", bad: true } }
+    }
     if w.tool(name, args) is .Some(text) { return Said { text: text.clone(), bad: text.starts_with("Not done: ") } }
     let body = args.clone()
     if name == "send" {
