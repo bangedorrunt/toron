@@ -433,13 +433,14 @@ pub const AGAIN: str = "Try again"
 /// the next one up the line. About work toron asks, somebody further up each time: what the captain
 /// could not settle once comes to you. So nothing goes round among agents.
 priv fn World.raise(mut w: World, a: u64, why: str) {
+    let said = "${w.name(w.asks[a].to)} $why"
     if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {
-        w.asks[a].text.push("\n(${w.name(w.asks[a].to)} $why)")
+        w.asks[a].text.push("\n($said)")
         w.asks[a].to = .Some(w.up(a))
         w.news(a)
         return
     }
-    let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: why.clone() })
+    let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: said })
     let line = w.line(n)
     // The line gets shorter when somebody on it is gone.
     let at = std.num.min(w.asks[a].climbs, line.len() - 1)
@@ -802,7 +803,7 @@ priv fn World.red(mut w: World, a: u64) {
     w.asks[a].reds += 1
     if w.asks[a].reds >= w.limits.reds {
         w.asks[a].reds = 0
-        w.raise(a, "came back red ${w.limits.reds} times")
+        w.raise(a, "had it come back red ${w.limits.reds} times")
     }
 }
 
