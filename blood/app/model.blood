@@ -58,6 +58,9 @@ pub enum Place {
     /// Everybody at work in a project.
     Agents { room: str }
     File { room: str, path: str }
+    /// What captains do again and again, of one project or of all; and one of them, or a new one.
+    Routines { room: str }
+    Routine { room: str, id: Option<u64> }
     /// A page of the settings, of one project where it is `project`; without one, on a phone, the list of them.
     Settings { tab: str, room: str = "" }
 }
@@ -125,6 +128,11 @@ pub struct Model {
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
     form: Option<Form> = .None
+    /// The routine that is being made or changed. When a captain of its own does it, that is in `form`.
+    plot: Option<Plot> = .None
+    /// Where you are, as the clocks of the world name it.
+    pub zone: str = ""
+    pub twelve: bool = false
     /// What is being chosen in the menu of models, of which harness, and what is searched for there or
     /// in the settings.
     slot: Option<Slot> = .None
@@ -183,6 +191,9 @@ priv enum About {
     /// A key is in its place, and stands in the words by its name.
     Key { room: str }
     Servers { room: str }
+    /// When something is due next, and whether a routine was taken.
+    Coming { when: str }
+    Plotted { room: str }
     Any
 }
 
@@ -287,7 +298,7 @@ priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
         for r in m.rooms.clone() { if r.hub == hub && r.path == path { m.coming = .None; m.dialog = .None; m.go(if r.captains().is_empty() { .Fresh { room: r.who.clone() } } else { .Home { room: r.who.clone(), seat: r.captains()[0] } }) } }
     }
     // What is on screen may be gone.
-    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } => m.room(room) is .None && m.knows(room) }
+    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Routine { room, .. } => m.room(room) is .None && m.knows(room) }
     if gone { m.at = .Home { room: "", seat: 0 } }
 }
 
@@ -444,6 +455,12 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             for l in text.split("\n") { if l != "" { m.rooms[i].files.push(l.clone()) } }
             if m.find is .Some(f) { let was = f.text.clone(); m.seek(was) }
         }
+        .Coming(when) => if m.plot.clone() is .Some(p) && p.when() == when {
+            m.word = ""
+            if ok { let c = std.json.decode<core.Coming>(text) ?? return; p.times = c.times.clone(); p.why = "" } else { p.times = []; p.why = text.clone() }
+            m.plot = .Some(p)
+        }
+        .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Code { room, path } => if ok && m.at is .File { room: x, path: y } && x == room && y == path { m.body = .Some((path, text.clone())) }
         .Spent(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].costs = []

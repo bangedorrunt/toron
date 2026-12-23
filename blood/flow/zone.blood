@@ -1,0 +1,152 @@
+/// How far the clocks of a place are from the world's, and when that changes: read from the files that
+/// every Mac and Linux keeps for this.
+namespace flow
+
+/// Since when, in seconds, and how many seconds ahead; then what goes on every year after the last.
+@derive(std.Eq, std.Show)
+pub struct Zone { pub turns: Vec<(i64, i64)>, pub first: i64, pub tail: Option<Tail> }
+
+/// The rule for all years to come: hours of winter, and of summer with the days it starts and ends.
+@derive(std.Eq, std.Show, Copy)
+pub struct Tail { pub plain: i64, pub summer: i64, pub from: Turn, pub to: Turn }
+
+/// A day of the year and the second of it: weekday `day` of the week `week` of `month`, 5 for the
+/// last; or with month 0 the day `day` of the year, counted from 0, or with week 1 from 1 and never February 29.
+@derive(std.Eq, std.Show, Copy)
+pub struct Turn { pub month: i64, pub week: i64, pub day: i64, pub at: i64 }
+
+pub fn Zone.utc() -> Zone { Zone { turns: [], first: 0, tail: .None } }
+
+/// What is in a file of that kind, or nothing when it is none.
+pub fn Zone.of(b: [u8]) -> Option<Zone> {
+    if b.len() < 44 || b[0] != 'T' || b[1] != 'Z' || b[2] != 'i' || b[3] != 'f' { return .None }
+    // The second part has the times in full; the first is there for old programs.
+    let skip = 44 + num(b, 32, 4) * 5 + num(b, 36, 4) * 6 + num(b, 40, 4) + num(b, 28, 4) * 8 + num(b, 24, 4) + num(b, 20, 4)
+    let at = skip.to_u64()
+    if b[4] < 50 || b.len() < at + 44 { return .None }
+    let (isut, isstd, leaps, times, types, chars) = (num(b, at + 20, 4), num(b, at + 24, 4), num(b, at + 28, 4), num(b, at + 32, 4), num(b, at + 36, 4), num(b, at + 40, 4))
+    let start = at + 44
+    let kinds = start + (times * 9).to_u64()
+    let end = kinds + (types * 6 + chars + leaps * 12 + isstd + isut).to_u64()
+    if b.len() < end || types == 0 { return .None }
+    let turns: Vec<(i64, i64)> = []
+    for i in 0..times.to_u64() {
+        let kind = b[start + times.to_u64() * 8 + i].to_u64()
+        turns.push((num(b, start + i * 8, 8), num(b, kinds + kind * 6, 4)))
+    }
+    let last = std.text.from_utf8_slice(b[end..]) ?? ""
+    .Some(Zone { turns, first: num(b, kinds, 4), tail: Tail.of(last.trim()) })
+}
+
+/// A whole number of `n` bytes, the biggest first, below nothing where its first bit is set.
+priv fn num(b: [u8], at: u64, n: u64) -> i64 {
+    let v: i64 = if b[at] >= 128 { -1 } else { 0 }
+    for i in 0..n { v = v * 256 + b[at + i].to_i64() }
+    v
+}
+
+/// A line like `CET-1CEST,M3.5.0,M10.5.0/3`.
+pub fn Tail.of(text: str) -> Option<Tail> {
+    let parts = text.split(",")
+    let i = name_end(parts[0], 0)
+    if i == 0 { return .None }
+    let (off, next) = clock(parts[0], i)?
+    let plain = -off
+    let still = Turn { month: 0, week: 0, day: 0, at: 0 }
+    if next == parts[0].len() { return .Some(Tail { plain, summer: plain, from: still, to: still }) }
+    let j = name_end(parts[0], next)
+    let summer = if j < parts[0].len() { let (o, _) = clock(parts[0], j)?; -o } else { plain + 3600 }
+    if parts.len() != 3 { return .None }
+    .Some(Tail { plain, summer, from: Turn.of(parts[1])?, to: Turn.of(parts[2])? })
+}
+
+/// Where the name of a time ends that starts at `at`; it may stand in < and >.
+priv fn name_end(s: str, at: u64) -> u64 {
+    let b = std.bytes.of_str(s)
+    let i = at
+    if i < b.len() && b[i] == '<' { while i < b.len() && b[i] != '>' { i += 1 }; return std.num.min(i + 1, b.len()) }
+    while i < b.len() && (b[i] >= 'a' && b[i] <= 'z' || b[i] >= 'A' && b[i] <= 'Z') { i += 1 }
+    i
+}
+
+/// `-3:30:00` as seconds, and where it ends.
+priv fn clock(s: str, at: u64) -> Option<(i64, u64)> {
+    let b = std.bytes.of_str(s)
+    let i = at
+    let minus = i < b.len() && b[i] == '-'
+    if i < b.len() && (b[i] == '-' || b[i] == '+') { i += 1 }
+    let sum: i64 = 0
+    let unit: i64 = 3600
+    let any = false
+    loop {
+        let n: i64 = 0
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' { n = n * 10 + (b[i] - '0').to_i64(); i += 1; any = true }
+        sum += n * unit
+        if i < b.len() && b[i] == ':' && unit > 1 { i += 1; unit = unit / 60 } else { break }
+    }
+    if any { .Some((if minus { -sum } else { sum }, i)) } else { .None }
+}
+
+priv fn Turn.of(s: str) -> Option<Turn> {
+    let parts = s.split("/")
+    let at: i64 = 7200
+    if parts.len() == 2 { let (t, _) = clock(parts[1], 0)?; at = t }
+    let day = parts[0].clone()
+    if day.starts_with("M") {
+        let n: Vec<i64> = []
+        for x in day[1..].clone().split(".") { n.push((std.text.parse_u64(x) ?? return .None).to_i64()) }
+        if n.len() != 3 || n[0] < 1 || n[0] > 12 { return .None }
+        return .Some(Turn { month: n[0], week: n[1], day: n[2], at })
+    }
+    if day.starts_with("J") { return .Some(Turn { month: 0, week: 1, day: (std.text.parse_u64(day[1..].clone()) ?? return .None).to_i64(), at }) }
+    .Some(Turn { month: 0, week: 0, day: (std.text.parse_u64(day) ?? return .None).to_i64(), at })
+}
+
+/// The second it falls on in `year`, on the wall there.
+priv fn Turn.wall(t: Turn, year: i64) -> i64 {
+    let day = if t.month == 0 {
+        let jan = day_of(year, 1, 1)
+        let leap = day_of(year + 1, 1, 1) - jan == 366
+        if t.week == 1 { jan + t.day - 1 + (if leap && t.day >= 60 { 1 } else { 0 }) } else { jan + t.day }
+    } else {
+        let first = day_of(year, t.month, 1)
+        let (_, _, _, weekday) = date_of(first)
+        let d = first + (t.day - weekday + 7) % 7 + (t.week - 1) * 7
+        let next = if t.month == 12 { day_of(year + 1, 1, 1) } else { day_of(year, t.month + 1, 1) }
+        while d >= next { d -= 7 }
+        d
+    }
+    day * 86_400 + t.at
+}
+
+/// How many seconds the clocks there are ahead at `ms`.
+pub fn Zone.offset(z: Zone, ms: i64) -> i64 {
+    let s = if ms >= 0 { ms / 1000 } else { (ms - 999) / 1000 }
+    if z.tail is .Some(t) && (z.turns.is_empty() || s >= z.turns[z.turns.len() - 1].0) {
+        if t.plain == t.summer { return t.plain }
+        let (year, _, _, _) = date_of((s + t.plain) / 86_400)
+        let (on, off) = (t.from.wall(year) - t.plain, t.to.wall(year) - t.summer)
+        let summer = if on < off { s >= on && s < off } else { s >= on || s < off }
+        return if summer { t.summer } else { t.plain }
+    }
+    let low: u64 = 0
+    let high = z.turns.len()
+    while low < high { let mid = (low + high) / 2; if z.turns[mid].0 <= s { low = mid + 1 } else { high = mid } }
+    if low == 0 { z.first } else { z.turns[low - 1].1 }
+}
+
+/// When the wall there shows minute `m`, in milliseconds: the first time and the last. A minute that
+/// is left out counts as the moment the clocks go forward.
+pub fn Zone.when(z: Zone, m: i64) -> (i64, i64) {
+    let wall = m * 60
+    let (before, after) = (z.offset((wall - 86_400) * 1000), z.offset((wall + 86_400) * 1000))
+    let (a, b) = ((wall - before) * 1000, (wall - after) * 1000)
+    let (is_a, is_b) = (z.offset(a) == before, z.offset(b) == after)
+    if is_a && is_b { return (std.num.min(a, b), std.num.max(a, b)) }
+    if is_a { return (a, a) }
+    if is_b { return (b, b) }
+    // Left out: between the two lies the moment they changed.
+    let (low, high) = (std.num.min(a, b) - 86_400_000, std.num.max(a, b) + 86_400_000)
+    while high - low > 1000 { let mid = low + (high - low) / 2000 * 1000; if mid == low { break }; if z.offset(mid) == before { low = mid } else { high = mid } }
+    (high, high)
+}

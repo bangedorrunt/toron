@@ -1,0 +1,200 @@
+/// When something is due, by the clock on a wall somewhere: cron lines, plain intervals and single
+/// times. It knows no clock itself and does nothing; whoever asks says what time it is.
+///
+/// The cron part is Thanh's `elm-effect-durable` cron, brought over with its tests: five fields, and
+/// after a pause the latest missed time once. What is new here is the time zone.
+namespace flow
+
+pub const MINUTE_MS: i64 = 60_000
+priv const DAY: i64 = 1440
+/// Between two February 29ths lie eight years at most; nothing that ever comes takes longer.
+priv const FAR: i64 = 2935 * 1440
+
+/// Why words are no time to do something at.
+@derive(std.Eq)
+pub struct NoTime { pub why: str }
+
+/// A line of five fields: minute, hour, day of the month, month, day of the week. When both days
+/// are limited either will do, as cron has always had it.
+@derive(std.Eq)
+pub struct Cron { minutes: u64, hours: u64, days: u64, months: u64, weekdays: u64, by_day: bool, by_weekday: bool }
+
+priv struct Field { name: str, low: u64, high: u64, names: str }
+
+priv const MONTHS: str = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC"
+priv const WEEKDAYS: str = "SUN MON TUE WED THU FRI SAT"
+
+pub fn Cron.of(line: str) -> Cron fails { NoTime } {
+    let parts: Vec<str> = []
+    for p in line.replace("\t", " ").split(" ") { if p != "" { parts.push(p.clone()) } }
+    if parts.len() != 5 { fail NoTime { why: "a cron line has 5 fields, and this has ${parts.len()}" } }
+    let (minutes, _) = bits_of(parts[0], Field { name: "minute", low: 0, high: 59, names: "" })?
+    let (hours, _) = bits_of(parts[1], Field { name: "hour", low: 0, high: 23, names: "" })?
+    let (days, by_day) = bits_of(parts[2], Field { name: "day of the month", low: 1, high: 31, names: "" })?
+    let (months, _) = bits_of(parts[3], Field { name: "month", low: 1, high: 12, names: MONTHS })?
+    let (weekdays, by_weekday) = bits_of(parts[4], Field { name: "day of the week", low: 0, high: 7, names: WEEKDAYS })?
+    Cron { minutes, hours, days, months, weekdays, by_day, by_weekday }
+}
+
+/// Which values a field allows, a bit for each, and whether it limits anything.
+priv fn bits_of(text: str, f: Field) -> (u64, bool) fails { NoTime } {
+    let bits: u64 = 0
+    for item in text.split(",") {
+        if item == "" { fail NoTime { why: "the ${f.name} has an empty place in \"$text\"" } }
+        let parts = item.split("/")
+        if parts.len() > 2 { fail NoTime { why: "the ${f.name} has more than one / in \"$text\"" } }
+        let step: u64 = if parts.len() == 2 { std.text.parse_u64(parts[1]) ?? fail NoTime { why: "the ${f.name} takes steps of a number, not \"${parts[1]}\"" } } else { 1 }
+        if step == 0 { fail NoTime { why: "the ${f.name} cannot take steps of 0" } }
+        let ends = parts[0].split("-")
+        let (from, to) = if parts[0] == "*" { (f.low, f.high) } else if ends.len() == 2 { (value_of(ends[0], text, f)?, value_of(ends[1], text, f)?) } else { let one = value_of(parts[0], text, f)?; (one, if step > 1 { f.high } else { one }) }
+        if from > to { fail NoTime { why: "the ${f.name} goes backwards in \"$text\"" } }
+        let v = from
+        while v <= to {
+            // 7 is Sunday too.
+            bits = bits | (1u64 << (if f.high == 7 && v == 7 { 0 } else { v }))
+            if step > f.high { break }
+            v += step
+        }
+    }
+    (bits, text != "*" && !text.starts_with("*/"))
+}
+
+priv fn value_of(word: str, text: str, f: Field) -> u64 fails { NoTime } {
+    if word != "" && std.bytes.of_str(word).all({ b => b >= '0' && b <= '9' }) {
+        let n = std.text.parse_u64(word) ?? f.high + 1
+        if n < f.low || n > f.high { fail NoTime { why: "the ${f.name} goes from ${f.low} to ${f.high}, and \"$text\" does not" } }
+        return n
+    }
+    let n = f.low
+    for name in f.names.split(" ") { if f.names != "" && name == std.text.upper(word) { return n }; n += 1 }
+    fail NoTime { why: "\"$word\" is no ${f.name}" }
+}
+
+priv fn has(bits: u64, at: i64) -> bool { (bits >> at.to_u64()) & 1 == 1 }
+
+/// The month and the day of a day counted from January 1, 1970, and its weekday, 0 for Sunday.
+fn date_of(day: i64) -> (i64, i64, i64, i64) {
+    let z = day + 719_468
+    let era = z / 146_097
+    let doe = z % 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, doy - (153 * mp + 2) / 5 + 1, (day + 4) % 7)
+}
+
+/// The other way round.
+fn day_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+fn Cron.on_day(c: Cron, day: i64) -> bool {
+    let (_, month, date, weekday) = date_of(day)
+    if !has(c.months, month) { return false }
+    let (a, b) = (has(c.days, date), has(c.weekdays, weekday))
+    if c.by_day && c.by_weekday { a || b } else { a && b }
+}
+
+/// The first minute from `from` on, counted on the wall, that the line names.
+fn Cron.wall(c: Cron, from: i64) -> Option<i64> {
+    let m = std.num.max(from, 0)
+    while m <= from + FAR {
+        let day = m / DAY
+        if !c.on_day(day) { m = (day + 1) * DAY; continue }
+        let (hour, minute) = (m % DAY / 60, m % 60)
+        let left = if has(c.hours, hour) { c.minutes >> minute.to_u64() } else { 0 }
+        if left == 0 { m += 60 - minute; continue }
+        while left & 1 == 0 { left = left >> 1; m += 1 }
+        return .Some(m)
+    }
+    .None
+}
+
+/// The first time after `t` that the line names on a wall in `z`, in milliseconds.
+///
+/// Where the clocks go forward, a time that is left out counts at the first moment there is again.
+/// Where they go back, a time that comes twice counts the first time. A line for every hour goes on
+/// through both.
+pub fn Cron.next(c: Cron, z: Zone, t: i64) -> Option<i64> {
+    let each_hour = c.hours == (1u64 << 24) - 1
+    let best: Option<i64> = .None
+    // The wall may have shown a later time already: look from a few hours before.
+    let from = (t + z.offset(t) * 1000) / MINUTE_MS - 180
+    let m = c.wall(from) ?? return .None
+    loop {
+        let (first, again) = z.when(m)
+        for at in [first, if each_hour { again } else { first }] { if at > t && (best is .None || best is .Some(b) && at < b) { best = .Some(at) } }
+        if best is .Some(b) && m > (b + z.offset(b) * 1000) / MINUTE_MS + 180 { return best }
+        m = c.wall(m + 1) ?? return best
+        if best is .Some(b) && m > (b + z.offset(b) * 1000) / MINUTE_MS + 180 { return best }
+    }
+}
+
+// What a schedule is, in one line
+
+/// When something comes up: a cron line, `every 90` minutes, `at 2026-12-24 09:00`, or nothing at all
+/// for what only starts by hand.
+@derive(std.Eq)
+pub enum When { Cron { line: Cron }, Every { minutes: i64 }, At { minute: i64 }, Never }
+
+pub fn When.of(text: str) -> When fails { NoTime } {
+    let t = text.trim()
+    if t == "" { return .Never }
+    if t.starts_with("every ") {
+        let n = std.text.parse_u64(t["every ".len()..].trim()) ?? fail NoTime { why: "every takes a number of minutes" }
+        if n == 0 || n > 527_040 { fail NoTime { why: "every takes from 1 minute to a year" } }
+        return .Every(n.to_i64())
+    }
+    if t.starts_with("at ") { return .At(wall_minute(t["at ".len()..].trim())?) }
+    .Cron(Cron.of(t)?)
+}
+
+/// `2026-12-24 09:00` as minutes on the wall since 1970.
+priv fn wall_minute(text: str) -> i64 fails { NoTime } {
+    let no = NoTime { why: "a single time is written like 2026-12-24 09:00" }
+    let parts: Vec<i64> = []
+    for p in text.replace("T", "-").replace(" ", "-").replace(":", "-").split("-") { parts.push((std.text.parse_u64(p) ?? fail no.clone()).to_i64()) }
+    if parts.len() != 5 || parts[0] < 1970 || parts[0] > 9999 || parts[1] < 1 || parts[1] > 12 || parts[2] < 1 || parts[2] > 31 || parts[3] > 23 || parts[4] > 59 { fail no }
+    let day = day_of(parts[0], parts[1], parts[2])
+    let (_, month, date, _) = date_of(day)
+    if month != parts[1] || date != parts[2] { fail NoTime { why: "there is no such day" } }
+    day * DAY + parts[3] * 60 + parts[4]
+}
+
+/// The first time after `t`, if it ever comes up again.
+pub fn When.next(w: When, z: Zone, t: i64) -> Option<i64> {
+    match w {
+        .Cron(line) => line.next(z, t)
+        .Every(minutes) => .Some(t + minutes * MINUTE_MS)
+        .At(minute) => { let (first, _) = z.when(minute); if first > t { .Some(first) } else { .None } }
+        .Never => .None
+    }
+}
+
+/// What to do at `now` with something that was to come up at `slot`: the latest time that has passed
+/// since, how many passed before that one, and the next to come, 0 for none. Times that were missed
+/// become one, however many they are; counting stops at 99.
+pub fn When.due(w: When, z: Zone, slot: i64, now: i64) -> (i64, u64, i64) {
+    let at = slot
+    let missed: u64 = 0
+    if w is .Every(minutes) {
+        let ms = minutes * MINUTE_MS
+        let n = if now > slot { (now - slot) / ms } else { 0 }
+        return (slot + n * ms, std.num.min(n.to_u64(), 99), slot + (n + 1) * ms)
+    }
+    loop {
+        let next = w.next(z, at) ?? return (at, missed, 0)
+        if next > now { return (at, missed, next) }
+        at = next
+        if missed == 99 { continue }
+        missed += 1
+        if missed < 99 { continue }
+        // After a long time away only the end of it matters.
+        for days in [366i64, 32, 2] { let near = w.next(z, now - days * DAY * MINUTE_MS) ?? 0; if near > at && near <= now { at = near } }
+    }
+}

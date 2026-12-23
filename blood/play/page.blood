@@ -16,6 +16,15 @@ pub fn tick(handle: u64, now: f64) -> u32 {
     h.reply.len().to_u32()
 }
 
+/// Says how far the clocks here are from UTC, in seconds.
+@export("play_clocks")
+pub fn clocks(handle: u64, seconds: f64) -> bool {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return false }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.play.clocks = seconds.to_i64()
+    true
+}
+
 /// What a daemon would answer: its first letter is `y` when it took it, `n` when not.
 @export("play_ask")
 pub fn ask(handle: u64, path: [u8], body: [u8]) -> u32 {

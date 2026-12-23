@@ -28,10 +28,20 @@ function set(el, name, value) {
     if (/<pre/.test(value)) for (const pre of el.querySelectorAll('pre')) pre.append(Object.assign(document.createElement('button'), { className: 'copy', title: 'Copy', ariaLabel: 'Copy this code', innerHTML: `<svg viewBox="0 0 24 24">${ICONS.copy}</svg>` }))
   }
   else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true }
+  // A moment by the clocks here, and the places whose clocks there are.
+  else if (name === 'moment') { el.dataset.at = value ?? ''; el.textContent = moment(+value); el.whole = true }
+  else if (name === 'zones') { for (const zone of Intl.supportedValuesOf?.('timeZone') ?? []) el.append(Object.assign(document.createElement('option'), { value: zone })); el.whole = true }
   else if (name === 'class') el.className = [value ?? '', ...OURS.filter(c => el.classList.contains(c))].join(' ')
   else if (name === 'selected') el.selected = value !== null
   else if (value === null) el.removeAttribute(name)
   else el.setAttribute(name, value)
+}
+
+function moment(at) {
+  const then = new Date(at), day = d => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12) / 864e5), off = day(then) - day(new Date())
+  const time = then.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const name = off === 0 ? 'today' : off === 1 ? 'tomorrow' : off === -1 ? 'yesterday' : off > 1 && off < 7 ? then.toLocaleDateString('en', { weekday: 'long' }) : then.toLocaleDateString([], { day: 'numeric', month: 'short', ...then.getFullYear() !== new Date().getFullYear() && { year: 'numeric' } })
+  return `${name}, ${time}`
 }
 
 // Words that have just been written come in one after the other.
@@ -99,6 +109,7 @@ export async function open(wasm, root, out) {
     due = false
     e.page_clock(app, Date.now())
     const changes = JSON.parse(read(e.page_change(app)))
+    for (const t of root.querySelectorAll('time[data-at]')) { const now = moment(+t.dataset.at); if (t.textContent !== now) t.textContent = now }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
     flush()
     page.drawn?.()
@@ -112,6 +123,8 @@ export async function open(wasm, root, out) {
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
+  const clock = Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions()
+  tell('zone', clock.timeZone ?? '', clock.hour12 ? '12' : '24')
   const page = {
     draw,
     clock: soon,

@@ -14,6 +14,7 @@ export async function played(wasm) {
     try { e.play_read(play, p, n); return dec.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   const ask = (path, body = '') => { const said = read(lend([path, body], (...a) => e.play_ask(play, ...a))); return [said[0] === 'y', said.slice(1)] }
+  e.play_clocks(play, -60 * new Date().getTimezoneOffset())
   let feed, rest = ''
   const tick = now => { const said = read(e.play_tick(play, now)); if (feed) feed(said); else rest += said }
   setInterval(() => tick(Date.now()), 250)
@@ -51,6 +52,11 @@ export async function played(wasm) {
       const rooms = JSON.parse(ask('rooms')[1]), [lantern, quay, tidepool] = ['lantern', 'quay', 'tidepool'].map(n => rooms[n])
       lead(quay, { name: 'june', model: 'opencode:opencode/muse-ember-1.1-free', most: 2 }); lead(lantern, { name: 'ada', model: 'claude:opus', words: 'No new dependencies. Ask me before anything that changes the database.', first: true }); lead(tidepool, { name: 'otto', model: 'claude:opus', most: 2, panes: 'herd-core', crew_stand: 'claude:haiku' })
       want(quay, 'Limit public search to 60 calls a minute'); goes(70, { [quay]: 'Only public ones' })
+      // Done again and again, one after the other in one thread; and one that comes in the morning.
+      const daily = (room, set) => tell(room, { Routine: { does: { Set: { id: null, set: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, to: 1, ...set }, post: null } } } })
+      daily(quay, { name: 'Watch the checks', words: 'See what broke since the last time, and say so only if something did.', when: 'every 15', same: true, most: 40 })
+      daily(lantern, { name: 'Monday dependencies', words: 'Look through the dependencies for known holes and for what is out of date. Bring one change that puts the worst of it right.', when: '30 9 * * 1', plan: true })
+      for (let k = 0; k < 2; k++) { tick(now += 15 * 60_000); goes(8) }
       tick(now = Date.now() - 34_000)
       want(tidepool, 'Move the nightly job off the old queue'); goes(8); want(lantern, 'Queue edits made offline and send them when the connection is back'); goes(24)
     },

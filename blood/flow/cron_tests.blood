@@ -1,0 +1,121 @@
+namespace flow
+
+priv fn ms(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> i64 { ((day_of(year, month, day) * 1440) + hour * 60 + minute) * MINUTE_MS }
+
+/// The wall in UTC.
+priv fn next(line: str, from: i64) -> Option<i64> fails { NoTime } { Cron.of(line)?.next(Zone.utc(), from) }
+
+priv fn zone(line: str) -> Zone { Zone { turns: [], first: 0, tail: Tail.of(line) } }
+priv const BERLIN: str = "CET-1CEST,M3.5.0,M10.5.0/3"
+priv const NEW_YORK: str = "EST5EDT,M3.2.0,M11.1.0"
+
+// Brought over from elm-effect-durable, src/cron.rs and tests/cron.rs
+
+priv fn brute(c: Cron, from: i64) -> Option<i64> {
+    let m = from / MINUTE_MS + 1
+    for _ in 0..1_500_000 {
+        if c.on_day(m / 1440) && has_bit(c.hours, m % 1440 / 60) && has_bit(c.minutes, m % 60) { return .Some(m * MINUTE_MS) }
+        m += 1
+    }
+    .None
+}
+priv fn has_bit(bits: u64, at: i64) -> bool { (bits >> at.to_u64()) & 1 == 1 }
+
+test "the search with jumps finds what a search minute by minute finds" {
+    for (line, base) in [
+        ("* * * * *", ms(2024, 9, 6, 12, 0))
+        ("*/15 * * * *", ms(2024, 9, 6, 12, 7))
+        ("30 3 * * *", ms(2024, 9, 6, 23, 59))
+        ("0 0 13 * FRI", ms(2024, 10, 12, 0, 0))
+        ("59 23 * * *", ms(2024, 9, 6, 0, 0))
+        ("0 0 29 2 *", ms(2024, 2, 28, 0, 0))
+        ("5,35 8-18/2 1-7 */3 mon", ms(2024, 9, 6, 0, 0))
+    ] { assert next(line, base)? == brute(Cron.of(line)?, base) }
+}
+
+test "every minute is strictly after the one it is asked from" {
+    assert next("* * * * *", 0)? == .Some(60_000)
+    assert next("* * * * *", ms(2024, 9, 6, 12, 0) + 30_000)? == .Some(ms(2024, 9, 6, 12, 1))
+}
+
+test "a step over every day leaves the day open, and days that are named do not" {
+    assert next("0 0 */1 * MON", ms(2024, 9, 10, 0, 0))? == .Some(ms(2024, 9, 16, 0, 0))
+    assert next("0 0 13 * FRI", ms(2024, 10, 12, 0, 0))? == .Some(ms(2024, 10, 13, 0, 0))
+}
+
+test "a day that never comes is never found, and the last day of February may take eight years" {
+    assert next("0 0 30 2 *", ms(2024, 1, 1, 0, 0))? is .None
+    assert next("0 0 29 2 *", ms(2096, 3, 1, 0, 0))? == .Some(ms(2104, 2, 29, 0, 0))
+    assert Cron.of("0 0 * * 7")? == Cron.of("0 0 * * SUN")? && Cron.of("0 0 * * 5-7")? == Cron.of("0 0 * * 0,FRI,sat")?
+}
+
+test "what is no cron line says why" {
+    for (line, why) in [("* * * *", "5 fields"), ("60 * * * *", "minute goes from 0 to 59"), ("0 0 0 * *", "day of the month"), ("*/0 * * * *", "steps of 0"), ("5-1 * * * *", "backwards"), ("a * * * *", "is no minute"), ("1,,2 * * * *", "empty place"), ("1/2/3 * * * *", "more than one /"), ("0 0 * FOO *", "is no month")] {
+        assert (try Cron.of(line)) is .Err(e) && e.why.contains(why)
+    }
+}
+
+test "after a pause the latest time comes once, and nothing is made up for" {
+    let w = When.of("0 8 * * *")?
+    let first = ms(2024, 9, 5, 8, 0)
+    assert w.due(Zone.utc(), first, first + 30_000) == (first, 0, ms(2024, 9, 6, 8, 0))
+    assert w.due(Zone.utc(), first, ms(2024, 9, 8, 12, 0)) == (ms(2024, 9, 8, 8, 0), 3, ms(2024, 9, 9, 8, 0))
+    // However long it was, it ends at the latest, and at once.
+    let (at, missed, then) = When.of("* * * * *")?.due(Zone.utc(), first, ms(2027, 1, 1, 0, 0) + 5)
+    assert at == ms(2027, 1, 1, 0, 0) && missed == 99 && then == ms(2027, 1, 1, 0, 1)
+}
+
+// What is new here
+
+test "the hour on the wall stays, whatever the clocks do" {
+    let z = zone(BERLIN)
+    let c = Cron.of("0 9 * * *")?
+    // 9 in the morning is 8 UTC in winter and 7 in summer.
+    assert c.next(z, ms(2026, 3, 28, 9, 0)) == .Some(ms(2026, 3, 29, 7, 0)) && c.next(z, ms(2026, 3, 27, 9, 0)) == .Some(ms(2026, 3, 28, 8, 0))
+    assert c.next(z, ms(2026, 10, 24, 9, 0)) == .Some(ms(2026, 10, 25, 8, 0))
+    assert Cron.of("0 9 * * MON-FRI")?.next(zone(NEW_YORK), ms(2026, 3, 6, 15, 0)) == .Some(ms(2026, 3, 9, 13, 0))
+}
+
+test "a time that is left out comes when the clocks have gone forward, once" {
+    let z = zone(BERLIN)
+    let c = Cron.of("30 2 * * *")?
+    // On March 29 the wall goes from 2:00 to 3:00, at 1:00 UTC.
+    let at = c.next(z, ms(2026, 3, 28, 12, 0)) ?? 0
+    assert at == ms(2026, 3, 29, 1, 0) && c.next(z, at) == .Some(ms(2026, 3, 30, 0, 30))
+}
+
+test "a time that comes twice counts the first time, unless it is for every hour" {
+    let z = zone(BERLIN)
+    let c = Cron.of("30 2 * * *")?
+    // On October 25 the wall shows 2:30 at 0:30 UTC and again at 1:30.
+    let at = c.next(z, ms(2026, 10, 24, 12, 0)) ?? 0
+    assert at == ms(2026, 10, 25, 0, 30) && c.next(z, at) == .Some(ms(2026, 10, 26, 1, 30))
+    let each = Cron.of("*/20 * * * *")?
+    let t = ms(2026, 10, 24, 23, 50)
+    for _ in 0..12 { let n = each.next(z, t) ?? 0; assert n - t <= 1_200_000 && n > t && n % 1_200_000 == 0; t = n }
+}
+
+test "through a whole year every day has its run, and no time has two" {
+    for line in [BERLIN, NEW_YORK, "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0", "IST-1GMT0,M10.5.0,M3.5.0/1", "UTC0"] {
+        for cron in ["30 2 * * *", "0 0 * * *", "59 1 * * *"] {
+            let (z, c) = (zone(line), Cron.of(cron)?)
+            let t = c.next(z, ms(2026, 1, 1, 0, 0)) ?? 0
+            let n: u64 = 1
+            while t < ms(2027, 1, 1, 0, 0) {
+                let at = c.next(z, t) ?? break
+                assert at > t && at - t >= 82_800_000 - 3_600_000 && at - t <= 90_000_000 + 3_600_000
+                t = at
+                n += 1
+            }
+            assert n >= 365 && n <= 366
+        }
+    }
+}
+
+test "a schedule is a cron line, an interval, one time, or none" {
+    let z = zone(BERLIN)
+    assert When.of("every 90")?.next(z, 1000) == .Some(5_401_000) && When.of("every 90")?.due(z, 0, 17_000_000) == (16_200_000, 3, 21_600_000)
+    assert When.of("at 2026-07-01 09:30")?.next(z, 0) == .Some(ms(2026, 7, 1, 7, 30)) && When.of("at 2026-07-01 09:30")?.next(z, ms(2026, 7, 1, 7, 30)) is .None
+    assert When.of("at 2026-07-01 09:30")?.due(z, ms(2026, 7, 1, 7, 30), ms(2026, 8, 1, 0, 0)) == (ms(2026, 7, 1, 7, 30), 0, 0) && When.of(" ")? is .Never
+    for bad in ["at 2026-02-30 09:30", "at noon", "every 0", "every day", "often"] { assert (try When.of(bad)) is .Err(_) }
+}

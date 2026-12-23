@@ -55,6 +55,20 @@ pub fn World.broken(w: World) -> Option<str> {
         }
         if prog.stage is .Gating | .Landed && prog.review is .Some(r) && w.open(r) { return .Some("nothing lands before its review") }
     }
+    for r in w.routines {
+        let open: u64 = 0
+        let last: i64 = -1
+        for x in r.runs {
+            if x.ask is .Some(a) && w.open(a) { open += 1 }
+            if (x.ask is .Some(_)) != (x.why is .Went) { return .Some("only what went has an ask") }
+            if x.hand { continue }
+            if x.at <= last { return .Some("no time comes twice") }
+            last = x.at
+        }
+        if open > 1 { return .Some("a routine has one ask open at a time") }
+        if r.next != 0 && r.next <= last { return .Some("what is due next lies ahead of what was") }
+        if !r.gone && r.on && (r.next == 0) != (r.when == "") { return .Some("a routine that is on knows when it is due") }
+    }
     .None
 }
 
@@ -81,7 +95,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if now.programs[q].stage is .Waiting | .Gating && was.owner(q) == was.owner(p) { return .Some("what holds a program that came back comes back too") }
         }
     }
-    if !(x is .Ask { .. } | .Again { .. }) {
+    if !(x is .Ask { .. }) {
         for a in was.asks.len()..now.asks.len() {
             // A question about a question would go round among agents for ever.
             if now.asks[a].parent is .Some(p) && !(now.asks[p].kind is .Work { .. }) && now.asks[p].parent is .Some(_) { return .Some("toron asks about work and objectives only") }
@@ -103,6 +117,22 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     }
     if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
+    for i in 0..was.routines.len() {
+        let (a, b) = (was.routines[i].clone(), now.routines[i].clone())
+        let ran = x is .Routine(.Due { id, .. }) && id == i || x is .Routine(.Now { id, .. }) && id == i
+        if !ran && a.runs.len() != b.runs.len() { return .Some("only its time and you start a routine") }
+        if x is .Routine(.Due { id, slot, late, .. }) && id == i {
+            if !a.on || a.gone || slot < a.next { return .Some("nothing starts that is off or not due") }
+            if b.next == a.next { return .Some("a time that has come does not come again") }
+            if late && !a.late && now.asks.len() != was.asks.len() { return .Some("what was missed is made up for only if you want that") }
+        }
+        if ran {
+            if b.runs.len() != a.runs.len() + 1 && a.runs.len() < RUNS { return .Some("every time is written down") }
+            let more = now.asks.len() - was.asks.len()
+            if more > 1 || more == 1 && was.at_it(i) { return .Some("one at a time") }
+            if more == 1 && (now.asks[was.asks.len()].held != a.plan || now.asks[was.asks.len()].text != a.words) { return .Some("what starts is what you set") }
+        }
+    }
     match x {
         .TurnStart { seat, .. } | .TurnEnd { seat, .. } | .ToolEnd { seat, .. } | .Exit { seat, .. } | .Cap { seat, .. } => {
             if was.seats[seat].at is .Gone { return .Some("a replaced seat has no say") }

@@ -188,7 +188,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     if now - h.hands.woke > 60_000 && h.world.seats.any({ s => s.at is .Busy }) { h.hands.woke = now; deeds.push(.Awake) }
     for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
-    for a in 0..h.world.asks.len() { if h.world.due(a, now) { h.tell(now, .Again { ask: a, at: now })? } }
+    h.strike(now)
     while h.world.staff() is .Some(x) { h.tell(now, x)?; while h.world.deal() is .Some(take) { h.tell(now, take)? } }
     while h.world.deal() is .Some(take) { h.tell(now, take)? }
     for s in 1..h.world.seats.len() {

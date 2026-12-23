@@ -4,6 +4,6 @@ Package {
     name: "play"
     caps: []
     test_caps: [.Stdio]
-    deps: [Dep { name: "core", source: .Path { path: "../core" } }]
+    deps: [Dep { name: "core", source: .Path { path: "../core" } }, Dep { name: "flow", source: .Path { path: "../flow" } }]
     ffi: Ffi { symbols: ["play_*"] }
 }

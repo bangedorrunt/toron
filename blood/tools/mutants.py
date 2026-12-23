@@ -8,6 +8,7 @@ import concurrent.futures as cf, os, shutil, subprocess, sys, tempfile
 os.environ["PATH"] = f"{os.path.expanduser('~')}/.blood/bin:{os.environ['PATH']}"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = "core/world.blood"
+R = "core/routines.blood"
 BUGS = [
     ("parent ready over an open child", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.in_flight(a) && w.may_start(a)"),
     ("work ready while with the tree", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.has_open_child(a) && w.may_start(a)"),
@@ -56,8 +57,15 @@ BUGS = [
     ("sessions lost never count", W, "w.seats[seat].crashes += 1", "w.seats[seat].crashes = 0"),
     ("a neighbour is given work", W, "            if to is .Some(s) && w.seats[s].role is .Neighbour && !(kind is .Reply { .. }) { return .Some(.Elsewhere) }\n", ""),
     ("a neighbour reviews", W, "w.seats[s].at is .Gone || w.seats[s].role is .Neighbour { continue }", "w.seats[s].at is .Gone { continue }"),
-    ("what is still open comes again", W, "w.asks[a].every > 0 && w.asks[a].end is .Paid { .. } && at", "w.asks[a].every > 0 && at"),
-    ("what was missed is made up for", W, "old.next + ((at - old.next) / old.every + 1) * old.every", "old.next + old.every"),
+    ("a time comes twice", R, "slot < r.next || ", ""),
+    ("a time that has come stays due", R, "    w.routines[id].next = next\n", ""),
+    ("the next one does not wait for the one before", R, "} else if w.at_it(id) { .Busy }", "}"),
+    ("what was missed is made up for unasked", R, "if late && !r.late { Why.Missed } else if", "if"),
+    ("a day holds more than you want", R, "r.most > 0 && day >= r.most", "false"),
+    ("a routine at rest starts", R, "r.gone || !r.on || ", "r.gone || "),
+    ("each time forgets the one before", R, "if r.same && ", "if false && "),
+    ("a plan is not waited for again", R, "held: r.plan", "held: false"),
+    ("its captain stays when it goes", R, "    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Retire(r.to)) }\n", ""),
     ("a plan holds nobody", W, "    if w.asks[a].kind is .Work { .. } && w.asks[w.root(a)].held { return false }\n", ""),
     ("a plan is shown before it is done", W, "    w.asks[a].held && w.open(a) && still && w.open_work_below(a)", "    w.asks[a].held && w.open(a) && still"),
     ("your word on it does not start a plan", W, "            w.asks[ask].held = false\n", ""),
@@ -76,8 +84,8 @@ def run(bug):
     try:
         t = os.path.join(d, "blood")
         # The rules alone: they need nothing else, and the rest may be mid-edit.
-        shutil.copytree(os.path.join(HERE, "core"), os.path.join(t, "core"))
-        open(os.path.join(t, "workspace.blood"), "w").write('Workspace { members: ["core"] }\n')
+        for part in ("flow", "core"): shutil.copytree(os.path.join(HERE, part), os.path.join(t, part))
+        open(os.path.join(t, "workspace.blood"), "w").write('Workspace { members: ["flow", "core"] }\n')
         subprocess.run(["blood", "pkg", "lock"], cwd=t, capture_output=True)
         p = os.path.join(t, path)
         s = open(p).read()

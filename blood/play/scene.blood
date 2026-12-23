@@ -52,6 +52,8 @@ priv fn stories() -> Vec<Story> {
                     doing: [("grep", "from old"), ("read", "old/queue.py"), ("mcp__toron__change", "old/queue.py"), ("bash", "pytest")] }
             ]
         }
+        // What an automation has done over and over.
+        Story { word: "broke", opens: "", asks: "", choices: [], about: "", ends: "Nothing broke since the last time: every check on main is green, and no issue came in.", pieces: [] }
     ]
 }
 
@@ -86,6 +88,7 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
     match parts[0] {
         "tell" => {
             let x = std.json.decode<core.In>(body) ?? return no("not something to say")
+            if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: s.world.timed(now, id, set, s.zone) catch { flow.NoTime { why } => return no(why) }, post: post.clone() }) }
             if s.log(now, x) { fine() } else { no("That is not possible any more.") }
         }
         "world" => fine(std.json.encode(s.world))
@@ -103,7 +106,11 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
             fine(if body == "." { std.text.join(names, "\n") } else { "# Not part of the example\n" })
         }
         "act" => { if body != "" { s.act = body.clone() }; fine(if s.act == "" { "" } else { "${s.act}\n$$ ${s.act}\nIn this example nothing is run. In the app it runs here, on the code as it is with every green change." }) }
-        "servers" => fine(std.json.encode([core.Tried { name: "nothing", why: "in this example nothing is started" }]))
+        "when" => {
+            let one = std.json.decode<core.Coming>(body) ?? return no("when?")
+            fine(std.json.encode(core.Coming { when: one.when.clone(), zone: one.zone.clone(), times: core.coming(now, one.when, s.zone, 3) catch { flow.NoTime { why } => return no(why) } }))
+        }
+        "servers" => { let none: Vec<core.Tried> = [core.Tried { name: "nothing", why: "in this example nothing is started" }]; fine(std.json.encode(none)) }
         "said" => fine(s.spent())
         _ => no("This example has no such thing.")
     }
@@ -136,6 +143,7 @@ priv fn Scene.spent(s: Scene) -> str {
 
 /// Whoever's time has come does the next thing.
 fn Scene.tick(mut s: Scene, now: i64) {
+    for i in 0..s.world.routines.len() { if s.world.ripe(i, now) { if s.world.strikes(i, now, s.zone) is .Some(x) { let _ = s.log(now, x) } } }
     for _ in 0..8 {
         if s.world.staff() is .Some(x) { if s.log(now, x) { continue } }
         if s.world.deal() is .Some(x) { if s.log(now, x) { continue } }
@@ -218,6 +226,12 @@ priv fn Scene.leads(mut s: Scene, now: i64, k: u64, epoch: u64) {
     for a in 0..s.world.asks.len() { if s.world.asks[a].to == .Some(k) && s.world.open(a) && s.world.asks[a].parent is .None && s.world.asks[a].kind is .Reply { .. } { if goal is .None { goal = .Some(a) } } }
     let .Some(g) = goal else { let _ = s.log(now, .TurnEnd { seat: k, epoch }); return }
     let story = story_of(s.world.asks[g].text)
+    if story.pieces.is_empty() {
+        if s.hands[k].step == 0 { s.uses(now, k, "bash", "{\"command\":\"gh run list --status failure\"}", 1800); return }
+        let _ = s.log(now, .Answer { by: k, epoch, ask: g, ok: true, text: story.ends.clone() })
+        s.hands[k].step = 0
+        return
+    }
     let handed: u64 = 0
     let asked: Option<u64> = .None
     for b in 0..s.world.asks.len() { if s.world.asks[b].parent == .Some(g) { if s.world.asks[b].kind is .Work { .. } { handed += 1 } else if s.world.asks[b].to == .Some(core.YOU) { asked = .Some(b) } } }

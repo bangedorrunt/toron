@@ -1,0 +1,30 @@
+/// The clock on the wall: what the times of a routine are here and now.
+namespace toron
+
+/// How the clocks of a place go. Without a name, as this machine's do.
+fn zone_named(name: str) -> flow.Zone needs { std.sys.Fs } fails { Refused } {
+    if name == "UTC" { return flow.Zone.utc() }
+    let fits = std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '/' || b == '_' || b == '-' || b == '+' })
+    if !fits || name.starts_with("/") || name.contains("//") { fail Refused { why: "there is no place called $name" } }
+    let bytes = std.sys.Fs.read(if name == "" { "/etc/localtime" } else { "/usr/share/zoneinfo/$name" }) catch { _ => if name == "" { return flow.Zone.utc() } else { fail Refused { why: "this machine does not know the clocks of $name" } } }
+    flow.Zone.of(bytes) ?? fail Refused { why: "this machine does not know the clocks of $name" }
+}
+
+fn coming(now: i64, when: str, zone: str, most: u64) -> Vec<i64> needs { std.sys.Fs } fails { Refused } {
+    let z = zone_named(zone)?
+    core.coming(now, when, z, most) catch { flow.NoTime { why } => fail Refused { why } }
+}
+
+fn House.timed(h: House, now: i64, id: Option<u64>, set: core.Routine) -> core.Routine needs { std.sys.Fs } fails { Refused } {
+    let z = zone_named(set.zone)?
+    h.world.timed(now, id, set, z) catch { flow.NoTime { why } => fail Refused { why } }
+}
+
+/// Starts what is due. A place this machine has lost the clocks of goes by its own.
+fn House.strike(mut h: House, now: i64) needs { std.sys.Fs } {
+    for i in 0..h.world.routines.len() {
+        if !h.world.ripe(i, now) { continue }
+        let zone = zone_named(h.world.routines[i].zone) ?? zone_named("") ?? flow.Zone.utc()
+        if h.world.strikes(i, now, zone) is .Some(x) { let _ = try h.tell(now, x) }
+    }
+}

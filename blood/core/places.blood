@@ -116,3 +116,7 @@ pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 } }
 /// An MCP server of yours as it answered when it was tried: its tools, or why there are none.
 @derive(std.Json, Eq)
 pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "" }
+
+/// The next times of a schedule, as one asks for them and as they come back.
+@derive(std.Json, Eq)
+pub struct Coming { pub when: str, pub zone: str, pub times: Vec<i64> = [] }

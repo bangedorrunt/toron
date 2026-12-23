@@ -4,5 +4,6 @@ Package {
     name: "core"
     caps: []
     test_caps: [.Stdio]
+    deps: [Dep { name: "flow", source: .Path { path: "../flow" } }]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

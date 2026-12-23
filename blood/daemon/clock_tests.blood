@@ -1,0 +1,36 @@
+namespace toron
+
+test "the files of this machine say when clocks change, and nothing else is read" {
+    provide { std.sys.Host } {
+        let z = zone_named("Europe/Berlin")?
+        // 2026-07-01 and 2026-01-01 at noon, a year long ago, and one far ahead.
+        assert z.offset(1_782_907_200_000) == 7200 && z.offset(1_767_268_800_000) == 3600 && z.offset(200_000_000_000) == 3600 && z.offset(4_086_763_200_000) == 7200
+        assert zone_named("Asia/Kolkata")?.offset(1_782_907_200_000) == 19_800 && zone_named("America/New_York")?.offset(1_782_907_200_000) == -14_400
+        for bad in ["../../etc/passwd", "/etc/passwd", "Nowhere/Town", "a b"] { assert (try zone_named(bad)) is .Err(_) }
+    }
+}
+
+test "a routine is due by the clocks it was given, and one that is changed keeps its turn" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/clock", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        let set = core.Routine { name: "Often", words: "go", when: "every 10", zone: "UTC", to: 1 }
+        let timed = h.timed(1000, .None, set)?
+        assert timed.next == 601_000
+        h.tell(1000, .Routine(.Set { id: .None, set: timed }))?
+        assert h.timed(5000, .Some(0), core.Routine { words: "do", ..set.clone() })?.next == 601_000 && h.timed(5000, .Some(0), core.Routine { when: "every 20", ..set.clone() })?.next == 1_205_000
+        h.strike(600_999)
+        assert h.world.asks.is_empty()
+        h.strike(601_000)
+        h.strike(601_500)
+        assert h.world.asks.len() == 1 && h.world.routines[0].next == 1_201_000
+        // Asleep over many of them: the last one counts, and it comes late.
+        h.tell(700_000, .Drop { by: core.YOU, epoch: 0, ask: 0, why: "" })?
+        h.strike(4_000_000)
+        let ran = h.world.routines[0].runs[1]
+        assert h.world.asks.len() == 2 && ran.at == 3_601_000 && ran.missed == 4 && h.world.routines[0].next == 4_201_000
+        assert (try h.timed(9, .None, core.Routine { when: "at 1970-01-01 00:00", ..set.clone() })) is .Err(Refused { why }) && why == "that time has passed"
+        assert (try h.timed(9, .None, core.Routine { when: "61 * * * *", ..set.clone() })) is .Err(Refused { why: w2 }) && w2.contains("minute goes from 0 to 59")
+    }
+}

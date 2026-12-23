@@ -1,0 +1,353 @@
+/// What captains do again and again: the page of them all, and the one where you set one.
+namespace app
+
+/// A routine as you are setting it: the prompt and the like, and its times the way people say them.
+pub struct Plot {
+    room: str
+    id: Option<u64>
+    set: core.Routine
+    /// `days` at a time, `each` so often, `once`, a cron `line`, or by `hand` only.
+    how: str = "days"
+    time: str = "09:00"
+    /// Which days, Sunday being 0.
+    days: str = "12345"
+    n: str = "2"
+    unit: str = "hours"
+    date: str = ""
+    line: str = ""
+    /// The next times, or what is wrong with it.
+    times: Vec<i64> = []
+    why: str = ""
+}
+
+/// The same as toron writes it down.
+fn Plot.when(p: Plot) -> str {
+    match p.how {
+        "days" => {
+            let t = p.time.split(":")
+            if t.len() < 2 || p.days == "" { return "days" }
+            "${std.text.parse_u64(t[1]) ?? 0} ${std.text.parse_u64(t[0]) ?? 0} * * ${if p.days.len() == 7 { "*" } else { let all: Vec<str> = []; for d in 0..7u64 { if p.days.contains("$d") { all.push("$d") } }; std.text.join(all, ",") }}"
+        }
+        "each" => "every ${(std.text.parse_u64(p.n.trim()) ?? 0) % 100_000 * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
+        "once" => "at ${p.date} ${p.time}"
+        "line" => if p.line.trim() == "" { "line" } else { p.line.trim() }
+        _ => ""
+    }
+}
+
+/// The other way round.
+fn Plot.read(mut p: Plot, when: str) {
+    p.line = when.clone()
+    if when == "" { p.how = "hand"; return }
+    let w = when.split(" ")
+    if w[0] == "every" && w.len() == 2 {
+        let n = std.text.parse_u64(w[1]) ?? 0
+        let (unit, size) = if n % 1440 == 0 { ("days", 1440u64) } else if n % 60 == 0 { ("hours", 60u64) } else { ("minutes", 1u64) }
+        p.how = "each"; p.unit = unit.clone(); p.n = "${n / size}"; p.line = ""
+        return
+    }
+    if w[0] == "at" && w.len() == 3 { p.how = "once"; p.date = w[1].clone(); p.time = w[2].clone(); p.line = ""; return }
+    if on_days(when) is .Some((time, days)) { p.how = "days"; p.time = time; p.days = days; return }
+    p.how = "line"
+}
+
+/// The time and the days of a cron line that says no more than those.
+fn on_days(when: str) -> Option<(str, str)> {
+    let w = when.split(" ")
+    if w.len() != 5 || w[2] != "*" || w[3] != "*" { return .None }
+    let m = std.text.parse_u64(w[0]) ?? return .None
+    let h = std.text.parse_u64(w[1]) ?? return .None
+    let days = if w[4] == "*" { "0123456" } else if w[4] == "1-5" { "12345" } else { w[4].replace(",", "") }
+    if days == "" || !std.bytes.of_str(days).all({ b => b >= '0' && b <= '6' }) || w[4].contains(",") != (days.len() > 1 && days.len() < 7 && w[4] != "1-5") { return .None }
+    .Some(("${two(h)}:${two(m)}", days))
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+/// A time of day the way people with 12 hours on their clocks say it.
+priv fn by_twelve(time: str) -> str {
+    let h = std.text.parse_u64(time[..2]) ?? 0
+    "${if h % 12 == 0 { 12 } else { h % 12 }}${time[2..]} ${if h < 12 { "AM" } else { "PM" }}"
+}
+
+/// When it comes, in words.
+fn when_words(when: str, twelve: bool = false) -> str {
+    let p = Plot { room: "", id: .None, set: core.Routine { name: "", words: "" } }
+    p.read(when)
+    match p.how {
+        "hand" => "Only when you start it"
+        "each" => { let one = p.unit[..p.unit.len() - 1].clone(); if p.n == "1" { "Every $one" } else { "Every ${p.n} ${p.unit}" } }
+        "once" => "Once"
+        "days" => {
+            let some: Vec<str> = []
+            for i in [1u64, 2, 3, 4, 5, 6, 0] { if p.days.contains("$i") { some.push(DAYS[i].clone()) } }
+            let days = if some.len() == 7 { "Every day" } else if some.len() == 5 && !p.days.contains("0") && !p.days.contains("6") { "Every weekday" } else if some.len() == 1 { "Every ${some[0]}" } else { let short: Vec<str> = []; for d in some { short.push(d[..3].clone()) }; std.text.join(short, ", ") }
+            "$days at ${if twelve { by_twelve(p.time) } else { p.time }}"
+        }
+        _ => when.clone()
+    }
+}
+
+// What you do to one
+
+/// Puts routine `id` on the page, or a new one.
+fn Model.plot_of(mut m: Model, room: str, id: Option<u64>) {
+    let r = m.room_of(room)
+    m.keys_of(room)
+    let p = Plot { room: room.clone(), id, set: core.Routine { name: "", words: "", zone: m.zone.clone(), plan: m.yes("plan") } }
+    if id is .Some(i) {
+        if i >= r.world.routines.len() { return }
+        p.set = r.world.routines[i].clone()
+        p.set.runs = []
+        p.read(p.set.when)
+        if p.set.own && !(r.world.seats[p.set.to].at is .Gone) { m.form = .Some(Form { room: room.clone(), seat: .Some(p.set.to), post: post_of(r.world.seats[p.set.to]) }); m.settle() }
+    }
+    if m.form is .None && !(r.captains().contains(p.set.to)) {
+        let (who, seat) = m.chosen(room, 0)
+        if who == room && seat != 0 { p.set.to = seat } else { m.anew(room) }
+    }
+    m.plot = .Some(p)
+    m.foresee()
+}
+
+/// Asks the machine of the project when that would be.
+priv fn Model.foresee(mut m: Model) {
+    let .Some(p) = m.plot else { return }
+    let when = p.when()
+    if when == "" { m.plot = .Some(Plot { times: [], why: "", ..p.clone() }); return }
+    m.send("${m.room_of(p.room).base()}/when", .Some(std.json.encode(core.Coming { when: when.clone(), zone: p.set.zone.clone() })), .Coming(when))
+}
+
+/// Fills in what is known of a new one.
+fn Model.sketch(mut m: Model, to: u64, when: str, words: str) {
+    let .Some(p) = m.plot.clone() else { return }
+    p.set.words = words.clone()
+    if m.room_of(p.room).captains().contains(to) { p.set.to = to; m.form = .None }
+    p.read(when)
+    m.plot = .Some(p)
+    m.foresee()
+}
+
+fn Model.replot(mut m: Model, field: str, value: str) {
+    let .Some(p) = m.plot.clone() else { return }
+    let (was, zone) = (p.when(), p.set.zone.clone())
+    match field {
+        "room" => { m.go(.Routine { room: value.clone(), id: .None }); if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }; m.foresee(); return }
+        "name" => p.set.name = value.clone()
+        "words" => p.set.words = value.clone()
+        "zone" => p.set.zone = value.trim()
+        "plan" => p.set.plan = value == "yes"
+        "same" => p.set.same = value == "yes"
+        "late" => p.set.late = value == "yes"
+        "most" => p.set.most = std.num.min(std.text.parse_u64(value) ?? 0, core.DAILY)
+        "to" => if value == "own" { if m.form is .None { m.anew(p.room) } } else { m.form = .None; p.set.to = std.text.parse_u64(value) ?? 0 }
+        "how" => {
+            // A line starts as what you had, so that you see how it is written.
+            if value == "line" && (p.how == "days" || p.line == "") && !was.starts_with("at ") && was != "" { p.line = was.clone() }
+            p.how = value.clone()
+        }
+        "time" => p.time = value.clone()
+        "date" => p.date = value.clone()
+        "n" => p.n = value.clone()
+        "unit" => p.unit = value.clone()
+        "line" => p.line = value.clone()
+        "day" => { let days = ""; for d in 0..7u64 { if p.days.contains("$d") != (value == "$d") { days.push("$d") } }; p.days = days }
+        _ => {}
+    }
+    let anew = p.when() != was || p.set.zone != zone
+    m.plot = .Some(p)
+    if anew { m.foresee() }
+}
+
+fn Model.plotted(mut m: Model) {
+    let .Some(p) = m.plot.clone() else { return }
+    let r = m.room_of(p.room)
+    p.set.name = p.set.name.trim()
+    p.set.words = p.set.words.trim()
+    if p.set.words == "" { return }
+    while secret_in(p.set.words) is .Some(key) { p.set.words = m.kept_out(p.room, p.set.words, key) }
+    if p.set.name == "" || secret_in(p.set.name) is .Some(_) { p.set.name = title_of(p.set.words) }
+    p.set.when = p.when()
+    p.set.on = if p.id is .Some(i) { r.world.routines[i].on || r.world.routines[i].when != p.set.when && r.world.routines[i].when.starts_with("at ") } else { true }
+    let post: Option<core.Post> = if m.form is .Some(f) { .Some(f.post.clone()) } else { .None }
+    m.send("${r.base()}/tell", .Some(std.json.encode(core.In.Routine(.Set { id: p.id, set: p.set.clone(), post }))), .Plotted(p.room.clone()))
+}
+
+// The pages
+
+/// Whether what stands on the page is not what is kept.
+priv fn Model.differs(m: Model, r: Room, x: core.Routine, p: Plot) -> bool {
+    if x.when != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most { return true }
+    match m.form {
+        .Some(f) => if f.seat is .Some(s) { post_of(r.world.seats[s]) != f.post } else { true }
+        .None => x.own || x.to != p.set.to
+    }
+}
+
+/// Every routine that is still there, the next one to come first.
+fn Model.routines(m: Model, room: str) -> Vec<(u64, u64)> {
+    let all: Vec<(i64, u64, u64)> = []
+    for i in 0..m.rooms.len() {
+        if room != "" && m.rooms[i].who != room { continue }
+        let w = m.rooms[i].world
+        for k in 0..w.routines.len() { let x = w.routines[k]; if !x.gone { all.push((if x.on && x.next > 0 { x.next } else if x.on { 9_000_000_000_000_000 } else { 9_100_000_000_000_000 }, i, k)) } }
+    }
+    all.sort_by_key() { x => x.0 }
+    [(i, k) for (_, i, k) in all]
+}
+
+/// A moment, in the words of whoever has the clocks of this place.
+fn moment(at: i64) -> Node { .El(El { tag: "time", attrs: [("moment", "$at")] }) }
+
+/// The way there from the list at the side.
+fn routines_row(m: Model) -> Node {
+    let on = 0u64
+    for (i, k) in m.routines("") { if m.rooms[i].world.routines[k].on { on += 1 } }
+    let kids: Vec<Node> = [icon("alarm-clock"), words("span", "grow", "Automations")]
+    if on > 0 { kids.push(words("span", "num", "$on")) }
+    el("button", if m.at is .Routines(_) | .Routine { .. } { "row on" } else { "row" }, kids).when("click", .Go(.Routines { room: "" }))
+}
+
+fn routines_page(m: Model, room: str) -> Vec<Node> {
+    let all = m.routines(room)
+    let room_for = if room != "" { room.clone() } else { m.newest() }
+    let kids: Vec<Node> = [words("h1", "", "Automations"), words("p", "mute", "Something a captain does again and again: every morning, every hour, or once at a time you set.")]
+    if m.rooms.len() > 1 && !m.routines("").is_empty() {
+        let tabs: Vec<Node> = [tab("All projects", room == "", .Go(.Routines { room: "" }))]
+        for r in m.rooms { tabs.push(tab(r.name, room == r.who, .Go(.Routines { room: r.who.clone() }))) }
+        kids.push(el("div", "slide pills", tabs))
+    }
+    let fresh = Msg.Go(.Routine { room: room_for.clone(), id: .None })
+    for (i, k) in all { kids.push(routine_line(m, m.rooms[i], k)) }
+    if all.is_empty() {
+        kids.push(el("div", "ideas", [idea(m, room_for, "eye", "0 9 * * 1-5", "See what broke overnight: failed checks, new issues, anything that stopped. Say what is worth doing first."), idea(m, room_for, "key-round", "30 9 * * 1", "Look through the dependencies for known holes and for what is out of date. Bring one change that puts the worst of it right."), idea(m, room_for, "list-checks", "0 18 * * *", "Sum up what landed today and what is still open, in five lines.")]))
+    }
+    kids.push(el("div", "btns more", [btn("New automation", "main", fresh.clone())]))
+    kids.push(words("p", "faint", "They run on the machine that has the project, so they come only while it is awake and toron is up there. What it slept through is made up for once, unless you say otherwise."))
+    paper(top(m, [icon("alarm-clock"), words("span", "cut", "Automations")], [tool("plus", "New automation", fresh)]), kids, "form")
+}
+
+priv fn tab(name: str, on: bool, move msg: Msg) -> Node { words("button", if on { "tab on" } else { "tab" }, name).when("click", msg) }
+
+/// An example to begin with.
+priv fn idea(m: Model, room: str, picture: str, when: str, what: str) -> Node {
+    el("button", "set row-like", [icon(picture, "faint"), el("span", "grow", [text(when_words(when, m.twelve)), words("small", "", what)]), icon("chevron-right", "faint")]).when("click", .Sketch { room: room.clone(), to: 0, when: when.clone(), words: what.clone() })
+}
+
+/// One of them in a list: what, how often, and how it stands.
+priv fn routine_line(m: Model, r: Room, k: u64) -> Node {
+    let x = r.world.routines[k]
+    let who = r.who.clone()
+    let about: Vec<Node> = [text("${when_words(x.when, m.twelve)} · ${r.name}")]
+    if x.on && x.next > 0 { about.push(text(" · next ")); about.push(moment(x.next)) } else if !x.on { about.push(text(if x.when.starts_with("at ") && !x.runs.is_empty() { " · over" } else { " · paused" })) }
+    el("div", if x.on { "set routine" } else { "set routine rests" }, [
+        el("button", "grow", [el("span", "cut", [text(x.name)]), el("small", "", about), last_run(m, r, k)]).when("click", .Go(.Routine { room: who.clone(), id: .Some(k) }))
+        if r.world.at_it(k) { el("span", "tool", [icon("loader-circle", "spin")]) } else { tool("play", "Run ${x.name} now", .Run { room: who.clone(), id: k }) }
+        flip("${x.name} is on", x.on, .Rest { room: who.clone(), id: k, on: !x.on })
+    ]).keyed("r$who/$k")
+}
+
+/// What the last time came to.
+priv fn last_run(m: Model, r: Room, k: u64) -> Node {
+    let runs = r.world.routines[k].runs
+    if runs.is_empty() { return words("small", "faint", "Has not run yet") }
+    let x = runs[runs.len() - 1]
+    el("small", "faint", [text("${came_to(m, r, x)}, "), moment(x.at)])
+}
+
+/// What became of one time, in words.
+priv fn came_to(m: Model, r: Room, x: core.Ran) -> str {
+    match x.why {
+        .Went => {
+            let a = x.ask ?? return "Ran"
+            if r.world.planned(a) { return "Its plan waits for you" }
+            match r.world.asks[a].end { .Open => if r.thread(a) is .Some(t) && !r.needs(t).is_empty() { "Needs you" } else { "At work" }, .Paid { .. } => if x.failed { "Failed" } else { "Done" }, _ => "Taken back" }
+        }
+        .Busy => "Skipped, the one before was still at work"
+        .Enough => "Skipped, that was enough for a day"
+        .Missed => "Missed, toron was not up"
+        .Nobody => "Skipped, there was no captain"
+    }
+}
+
+fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
+    let .Some(p) = m.plot else { return paper(top(m, [text("Automation")], []), [el("div", "who", [icon("loader-circle", "spin"), text("Coming")])]) }
+    let set = p.set
+    let kids: Vec<Node> = []
+    let acts: Vec<Node> = []
+    let there: Option<core.Routine> = if id is .Some(i) && i < r.world.routines.len() && !r.world.routines[i].gone { .Some(r.world.routines[i].clone()) } else { .None }
+    if there is .Some(x) && id is .Some(i) {
+        kids.push(el("div", "set", [el("span", "grow", [text(if !x.on { "Paused" } else if x.next > 0 { "On" } else { "Ready when you are" }), el("small", "", if x.on && x.next > 0 { [text("Next "), moment(x.next)] } else { [text(when_words(x.when, m.twelve))] })]), if r.world.at_it(i) { stood("run", "loader-circle", "At work") } else { btn("Run now", "sm", .Run { room: r.who.clone(), id: i }) }, flip("On", x.on, .Rest { room: r.who.clone(), id: i, on: !x.on })]))
+        acts.push(tool("trash-2", "Delete", .Ask { kind: .Sure { title: "Delete “${x.name}”?", about: "It does not come again. The threads it began stay.${if x.own { " Its own captain leaves with it." } else { "" }}", yes: "Delete", does: .Routine { room: r.who.clone(), id: i } }, hub: "", back: false }))
+    } else {
+        kids.push(words("h1", "", "New automation"))
+        if m.rooms.len() > 1 { let all: Vec<(str, str)> = []; for x in m.rooms { all.push((x.who.clone(), x.name.clone())) }; kids.push(fld("Project", [listed("Project", r.who, all, .Plot { field: "room", value: "" })])) }
+    }
+    kids.push(fld("Name", [say_in("input", "name", set.name, if set.words.trim() == "" { "Morning look" } else { title_of(set.words) }, "Name")]))
+    kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5")]))
+    kids.push(words("h2", "", "When"))
+    kids.push(el("div", "slide pills", [tab(name, p.how == how, .Plot { field: "how", value: how.clone() }) for (how, name) in [("days", "On days"), ("each", "Every so often"), ("once", "Once"), ("line", "Cron line"), ("hand", "By hand")]]))
+    match p.how {
+        "days" => {
+            kids.push(el("div", "days", [words("button", if p.days.contains("$d") { "on" } else { "" }, DAYS[d][..3]).with("aria-label", DAYS[d]).with("aria-pressed", if p.days.contains("$d") { "true" } else { "false" }).when("click", .Plot { field: "day", value: "$d" }) for d in [1u64, 2, 3, 4, 5, 6, 0]]))
+            kids.push(fld("At", [clocked("time", p.time, "Time")]))
+        }
+        "each" => kids.push(el("div", "pair2", [say_in("input", "n", p.n, "2", "How many").with("inputmode", "numeric"), listed("Of what", p.unit, [("minutes", "minutes"), ("hours", "hours"), ("days", "days")], .Plot { field: "unit", value: "" })]))
+        "once" => kids.push(el("div", "pair2", [clocked("date", p.date, "Day"), clocked("time", p.time, "Time")]))
+        "line" => kids.push(fld("Minute, hour, day, month, weekday", [say_in("input", "line", p.line, "0 9 * * 1-5", "Cron line").with("spellcheck", "false").with("autocapitalize", "off")]))
+        _ => kids.push(words("p", "mute", "It comes only when you press Run now."))
+    }
+    if p.how != "hand" {
+        if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
+            let next: Vec<Node> = [text(if p.how == "once" { "It comes " } else { "Next: " })]
+            for i in 0..p.times.len() { if i > 0 { next.push(text(", ")) }; next.push(moment(p.times[i])) }
+            kids.push(el("p", "mute", next))
+        }
+        kids.push(fld("By the clocks of", [say_in("input", "zone", set.zone, "Europe/Berlin", "Place").with("list", "zones").with("spellcheck", "false"), .El(El { tag: "datalist", attrs: [("id", "zones"), ("zones", "")] }), words("small", "", "It stays at that hour there when the clocks change.")]))
+    }
+    kids.push(words("h2", "", "Who and how"))
+    let who: Vec<(str, str)> = [("$s", "${r.world.seats[s].name}, on ${m.on_words(r, r.world.seats[s].model)}") for s in r.captains() if !(m.form is .Some(f) && f.seat == .Some(s))]
+    who.push(("own", "A captain of its own"))
+    kids.push(fld("Who does it", [listed("Who does it", if m.form is .Some(_) { "own" } else { "${set.to}" }, who, .Plot { field: "to", value: "" })]))
+    if m.form is .Some(f) {
+        kids.push(fld("${capital(f.post.name)} runs on", runs_field(m, .Form("model"), "Choose what it runs on")))
+        kids.push(fld("When its limit is reached", runs_field(m, .Form("stand"), "Wait until it opens")))
+    }
+    kids.push(set_line("Each time", if set.same { "Goes on in one thread, so it remembers the time before" } else { "Begins a new thread" }, listed("Each time", if set.same { "yes" } else { "no" }, [("no", "A new thread"), ("yes", "The same thread")], .Plot { field: "same", value: "" })))
+    kids.push(set_line("Plan first", "It shows you what it means to do and waits for your yes, each time", flip("Plan first", set.plan, .Plot { field: "plan", value: if set.plan { "no" } else { "yes" } })))
+    if p.how != "hand" {
+        kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } })))
+        kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" }), words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
+    }
+    let fits = set.words.trim() != "" && (p.how == "hand" || p.why == "" && !p.times.is_empty())
+    let changed = there is .None || there is .Some(x) && m.differs(r, x, p)
+    let save = btn(if there is .None { "Create" } else if changed { "Save" } else { "Saved" }, if changed && fits { "main" } else { "" }, .Plotted)
+    kids.push(el("div", "btns more", [if fits { save } else { save.with("disabled", "") }]))
+    if there is .Some(x) {
+        kids.push(words("h2", "", "History"))
+        if x.runs.is_empty() { kids.push(words("p", "mute", "Has not run yet.")) }
+        for n in 0..x.runs.len() {
+            let ran = x.runs[x.runs.len() - 1 - n]
+            let about: Vec<Node> = [moment(ran.at)]
+            if ran.hand { about.push(text(" · you started it")) }
+            if ran.missed > 0 { about.push(text(" · ${count(ran.missed, "time", "times")} before it missed")) }
+            let line = el("span", "grow", [text(came_to(m, r, ran)), el("small", "", about)])
+            kids.push(if ran.ask is .Some(a) { el("button", "set row-like", [line, icon("chevron-right", "faint")]).when("click", .Go(.Thread { room: r.who.clone(), ask: a })) } else { el("div", "set rests", [line]) })
+        }
+    }
+    paper(top(m, [icon("alarm-clock"), words("span", "cut", if there is .Some(x) { x.name } else { r.name })], acts), kids, "form")
+}
+
+priv fn sentence(s: str) -> str { if s == "" { "" } else { "${capital(s)}${if s.ends_with(".") { "" } else { "." }}" } }
+
+priv fn fld(name: str, move kids: Vec<Node>) -> Node { let all: Vec<Node> = [words("span", "l", name)]; for k in move kids { all.push(k) }; el("div", "fld", all) }
+
+/// A field whose words count as you type them.
+priv fn say_in(tag: str, field: str, now: str, hint: str, name: str) -> Node {
+    .El(El { tag: tag.clone(), attrs: [("class", "inp"), ("placeholder", hint.clone()), ("aria-label", name.clone()), ("value", now.clone())], on: [("input", .Plot { field: field.clone(), value: "" })] })
+}
+
+/// The browser's own way to pick a day or a time.
+priv fn clocked(kind: str, now: str, name: str) -> Node { .El(El { tag: "input", attrs: [("type", kind.clone()), ("class", "inp"), ("aria-label", name.clone()), ("value", now.clone())], on: [("input", .Plot { field: kind.clone(), value: "" })] }) }

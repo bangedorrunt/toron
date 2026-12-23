@@ -1,0 +1,38 @@
+/// The times of routines, worked out by whoever has a clock: what is said to the world is made here,
+/// from the time it is and the clocks of a place, which `zone` finds by its name.
+namespace core
+
+/// The next times of a schedule, as many as are asked for; or in words why there are none.
+pub fn coming(now: i64, when: str, zone: flow.Zone, most: u64) -> Vec<i64> fails { flow.NoTime } {
+    let w = flow.When.of(when)?
+    let out: Vec<i64> = []
+    let t = now
+    for _ in 0..most { t = w.next(zone, t) ?? break; out.push(t) }
+    if out.is_empty() && !(w is .Never) { fail flow.NoTime { why: if w is .At { .. } { "that time has passed" } else { "that never comes" } } }
+    out
+}
+
+/// Routine `id` as you set it, or a new one, with the time it is due next.
+pub fn World.timed(w: World, now: i64, id: Option<u64>, set: Routine, zone: flow.Zone) -> Routine fails { flow.NoTime } {
+    let out = set.clone()
+    out.next = 0
+    // One whose times stay as they were keeps its turn: an interval does not start over.
+    if id is .Some(i) && i < w.routines.len() { let was = w.routines[i]; if was.on && was.when == set.when && was.zone == set.zone && was.next > now { out.next = was.next; return out } }
+    let next = coming(now, set.when, zone, 1) catch { flow.NoTime { why } => if set.on { fail flow.NoTime { why } } else { return out } }
+    if !next.is_empty() { out.next = next[0] }
+    out
+}
+
+/// How long after its time something still counts as on time.
+priv const SOON_MS: i64 = 120_000
+
+/// What to say of routine `id` when its time has come by `now`.
+pub fn World.strikes(w: World, id: u64, now: i64, zone: flow.Zone) -> Option<In> {
+    let r = w.routines[id]
+    let when = flow.When.of(r.when) ?? return .None
+    let (slot, missed, next) = when.due(zone, r.next, now)
+    .Some(.Routine(.Due { id, slot, next, missed, late: now - slot > SOON_MS }))
+}
+
+/// Whether the time of routine `id` has come.
+pub fn World.ripe(w: World, id: u64, now: i64) -> bool { let r = w.routines[id]; !r.gone && r.on && r.next > 0 && r.next <= now }

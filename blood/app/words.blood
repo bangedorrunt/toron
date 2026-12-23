@@ -105,3 +105,6 @@ fn set_line(name: str, about: str, move at_end: Node) -> Node {
 }
 
 fn stood(class: str, picture: str, what: str) -> Node { el("span", "st $class", [icon(picture), text(what)]) }
+
+/// With a capital first letter.
+fn capital(s: str) -> str { let first = std.text.floor_char_boundary(s, 1); "${std.text.upper(s[..first])}${s[first..]}" }

@@ -26,6 +26,7 @@ priv const PANE: u32 = 23
 priv const KEY: u32 = 24
 priv const KEYS: u32 = 25
 priv const ACT: u32 = 26
+priv const WHEN: u32 = 29
 priv const SERVERS: u32 = 28
 priv const ACTED: u32 = 27
 
@@ -76,6 +77,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/key/{name}", KEY)?
         b.add(.Get, "/keys", KEYS)?
         b.add(.Post, "/servers", SERVERS)?
+        b.add(.Post, "/when", WHEN)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -149,6 +151,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let name = (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""
                 .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${panes.screen(act_pane(name)) ?? "It has ended, and its pane is closed."}" }))
             }
+            WHEN if seat == core.YOU => {
+                let set = std.json.decode_bytes<core.Coming>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
+                .Reply(http.Response.text(200, std.json.encode(core.Coming { when: set.when.clone(), zone: set.zone.clone(), times: coming(now, set.when, set.zone, 3) catch { Refused { why } => return .Reply(http.Response.text(409, why)) } })))
+            }
             SERVERS if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 .Reply(http.Response.text(200, std.json.encode(try_servers(Works { repo, house: dir, name: "", vars: std.sys.Env.vars() }))))
@@ -171,6 +177,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
                 if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
+                // When a routine is due only the clocks here can say.
+                if x is .Routine(.Set { id, set, post }) { let timed = try { h.with_mutex({ mut h => h.timed(now, id, set)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)) }; x = .Routine(.Set { id, set: timed, post: post.clone() }) }
+                if x is .Routine(.Now { id, .. }) { x = .Routine(.Now { id, at: now }) }
                 try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     _ => return .Reply(http.Response.status(503))
@@ -329,7 +338,7 @@ priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .C
 priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
-        .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Every { .. } | .Go(_) | .Shown => true
+        .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Go(_) | .Shown => true
         .Cap { until, .. } => until == core.HELD
         _ => false
     }

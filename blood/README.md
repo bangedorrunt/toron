@@ -55,6 +55,13 @@ https address and its headers, with `$KEY` where a key of the project belongs. t
 and keeps their keys to itself; agents see no server of another project, and none that their harness is set up with
 otherwise. What an agent does through one is beyond what toron can undo.
 
+**Automations** have a captain do something again and again: on days at a time, every so often, once, or by a cron line,
+by the clocks of a place you name, also when those change. Each time is an ask like any other, in a new thread or all in
+one, so it can show you its plan first, waits for a limit and never moves to a model you did not name. A time that comes
+while the one before is still at work is skipped, and of those that passed while the machine slept or toron was down one
+is made up for, if you want that. They come only while the machine is awake and toron is up. In a terminal:
+`toron every "0 9 * * 1-5" "See what broke overnight"`.
+
 What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
 
 ## How it works
@@ -81,6 +88,7 @@ program, in the app and in the model checker.
 
 | Folder | What is in it |
 | --- | --- |
+| `flow` | Cron lines, intervals and clocks that change; needs nothing of toron, so anything can use it |
 | `core` | The rules, their laws and models |
 | `code` | Finds names, readers and places in a repository, in any language |
 | `daemon` | The program: log, server, panes, agents' tools (served by blood-mcp), the tip, the tree that lands |
@@ -94,7 +102,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
 
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
-    blood test core code app daemon play --release
+    blood test flow core code app daemon play --release
     JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
     python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
     python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random

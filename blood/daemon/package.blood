@@ -3,6 +3,7 @@ Package {
     entry: "toron.main"
     deps: [
         Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "flow", source: .Path { path: "../flow" } }
         Dep { name: "code", source: .Path { path: "../code" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep {

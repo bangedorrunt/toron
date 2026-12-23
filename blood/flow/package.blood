@@ -1,0 +1,8 @@
+/// When things are due and what comes after what: cron lines, intervals, and the clocks of places where
+/// they change. Pure, and it knows nothing of toron.
+Package {
+    name: "flow"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Stdio]
+}

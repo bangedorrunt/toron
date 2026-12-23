@@ -22,8 +22,10 @@ pub fn In.word(x: In) -> str {
         .Behind { .. } => "behind"
         .Answer { .. } => "answer"
         .Drop { .. } => "drop"
-        .Every { .. } => "every"
-        .Again { .. } => "again"
+        .Routine(.Set { .. }) => "routine"
+        .Routine(.End(_)) => "unroutine"
+        .Routine(.Due { .. }) => "due"
+        .Routine(.Now { .. }) => "by hand"
         .Late(_) => "late"
         .Send { .. } => "send"
         .Back { .. } => "back"
@@ -167,9 +169,16 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     }
     if can.len() > 1 { out.push(.Gate(move can)) }
     if m.again {
-        out.push(.Every { ask: 0, ms: 1, next: 1 })
-        out.push(.Every { ask: 0, ms: 0, next: 0 })
-        if room { for a in 0..w.asks.len() { out.push(.Again { ask: a, at: w.asks[a].next }) } }
+        // The clock goes in whole steps, and whoever has it may say an old one again.
+        for r in 0..w.routines.len() {
+            let at = w.routines[r].next
+            for late in [false, true] { for slot in [at - 1, at, at + 1] { out.push(.Routine(.Due { id: r, slot, next: slot + 1, missed: 0, late })) } }
+            out.push(.Routine(.Due { id: r, slot: at, next: 0, missed: 0, late: false }))
+            out.push(.Routine(.Now { id: r, at }))
+            out.push(.Routine(.Set { id: .Some(r), set: Routine { on: false, ..w.routines[r].clone() } }))
+            out.push(.Routine(.Set { id: .Some(r), set: Routine { on: true, next: 5, late: !w.routines[r].late, ..w.routines[r].clone() } }))
+            out.push(.Routine(.End(r)))
+        }
     }
     if m.halts { out.push(.Halt("stuck")) }
     if m.talk {
@@ -195,7 +204,7 @@ impl verify.Model<World, In> for Small {
         let w = World.new()
         w.limits = Limits { nudges: 0, reds: 1, crashes: 1 }
         let no: Option<No> = .None
-        for x in if m.lead { two() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
+        for x in if m.lead { two() } else if m.again { daily() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
         assert no is .None
         out.push(move w)
     }
@@ -218,6 +227,8 @@ impl verify.Model<World, In> for Small {
         if m.talk && a is .Landed { .. } {
             for p in s.gating { if s.for_you(p) && !s.asks.any({ a => a.kind is .Review(q) && q == p && a.to == .Some(YOU) && a.end is .Paid { .. } }) { now.seats[YOU].name = "what you want to see first lands after you have" } }
         }
+        // The clock starts over at each step, and only what is still open of earlier times matters.
+        for r in 0..now.routines.len() { if now.routines[r].next != 0 { now.routines[r].next = 5 }; now.routines[r].runs = [Ran { at: 1, ..x.clone() } for x in now.routines[r].runs if x.ask is .Some(a) && now.open(a)] }
         // Only a name for commits: no rule reads it, and it would count for ever.
         now.group = 0
         if m.loops { for i in 1..now.seats.len() { if now.seats[i].epoch > 1 { now.seats[i].epoch = 1 } } }
@@ -261,6 +272,13 @@ priv fn start() -> Vec<In> {
         .Join { name: "other", role: .Crew, model: "a:small" }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [] }
     ]
+}
+
+/// The same, and something that is done again and again.
+priv fn daily() -> Vec<In> {
+    let out = start()
+    out.push(.Routine(.Set { id: .None, set: Routine { name: "daily", words: "go", when: "x", to: CAPTAIN, next: 5, plan: true, same: true, most: 1 } }))
+    out
 }
 
 /// You and two captains with an objective each, who hire for themselves.
@@ -441,20 +459,76 @@ test "a captain on a new model is not rung in its old session" {
     }
 }
 
-test "what comes back comes once at a time, and what was missed is not made up for" {
+/// What each time of routine 0 came to.
+priv fn went(w: World) -> str { let out = ""; for x in w.routines[0].runs { out.push(match x.why { .Went => "${x.ask ?? 99} ", .Busy => "busy ", .Enough => "enough ", .Missed => "missed ", .Nobody => "nobody " }) }; out }
+
+/// Routine 0 is due, on time.
+priv fn due(slot: i64, next: i64) -> In { .Routine(.Due { id: 0, slot, next, missed: 0, late: false }) }
+
+test "a routine asks when its time has come, one at a time, and no time twice" {
     let w = World.new()
     for x in start() { does(mut w, x) }
-    does(mut w, .Every { ask: 0, ms: 100, next: 1000 })
-    assert w.step(.Again { ask: 0, at: 1000 }) == .Some(.NotNow)
-    does(mut w, .Answer { by: YOU, epoch: 0, ask: 0, ok: true, text: "yes" })
-    assert w.step(.Again { ask: 0, at: 999 }) == .Some(.NotNow)
-    does(mut w, .Again { ask: 0, at: 1350 })
-    assert w.asks[1].next == 1400 && w.asks[1].to == .Some(CAPTAIN) && w.open(1)
-    assert w.step(.Again { ask: 0, at: 9999 }) == .Some(.NotNow) && w.step(.Again { ask: 1, at: 9999 }) == .Some(.NotNow)
-    does(mut w, .Drop { by: YOU, epoch: 0, ask: 1, why: "enough" })
-    assert w.step(.Again { ask: 1, at: 9999 }) == .Some(.NotNow)
-    for s in ["90m", "24h", "7d"] { assert period(ms_of(s) ?? 0) == if s == "24h" { "1d" } else { s } }
-    assert ms_of("0m") is .None && ms_of("d") is .None && ms_of("5 days") is .None
+    let set = Routine { name: "Morning", words: "Look at what broke", when: "0 9 * * *", zone: "Europe/Berlin", to: CAPTAIN, next: 1000 }
+    does(mut w, .Routine(.Set { id: .None, set: set.clone() }))
+    assert w.step(due(999, 2000)) == .Some(.NotNow)
+    does(mut w, due(1000, 2000))
+    assert w.step(due(1000, 2000)) == .Some(.NotNow) && w.asks[1].to == .Some(CAPTAIN) && w.asks[1].text == "Look at what broke"
+    does(mut w, due(2000, 3000))
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "yes" })
+    does(mut w, .Routine(.Due { id: 0, slot: 4000, next: 5000, missed: 1, late: true }))
+    assert went(w) == "1 busy 2 " && w.routines[0].runs[2].missed == 1 && w.asks[2].after.is_empty()
+    // One after the other in one thread, if you want that, and at rest nothing comes.
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: 2, why: "" })
+    does(mut w, .Routine(.Set { id: .Some(0), set: Routine { same: true, plan: true, next: 5000, ..set.clone() } }))
+    does(mut w, due(5000, 6000))
+    assert w.asks[3].after == [2] && w.asks[3].held
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: 3, why: "" })
+    does(mut w, .Routine(.Set { id: .Some(0), set: Routine { on: false, next: 6000, ..set.clone() } }))
+    assert w.step(due(6000, 7000)) == .Some(.NotNow)
+    does(mut w, .Routine(.Now { id: 0, at: 6500 }))
+    assert went(w) == "1 busy 2 3 4 " && w.step(.Routine(.Now { id: 0, at: 6600 })) == .Some(.NotNow)
+    does(mut w, .Routine(.End(0)))
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 4, ok: false, text: "no way in" })
+    assert w.routines[0].runs[4].failed && !w.routines[0].runs[2].failed
+    assert w.step(.Routine(.Now { id: 0, at: 1 })) == .Some(.Unknown)
+}
+
+test "no more in a day than you want, and what was missed only if you want it" {
+    let w = World.new()
+    for x in start() { does(mut w, x) }
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Often", words: "go", when: "every 60", to: CAPTAIN, next: 1, most: 2, late: false } }))
+    let hour: i64 = 3_600_000
+    for n in 0..26 {
+        let at = 1 + n.to_i64() * hour
+        does(mut w, .Routine(.Due { id: 0, slot: at, next: at + hour, missed: 0, late: n == 1 }))
+        let a = w.asks.len() - 1
+        if w.open(a) && a > 0 { does(mut w, .Drop { by: YOU, epoch: 0, ask: a, why: "" }) }
+    }
+    assert went(w).starts_with("1 missed 2 enough enough ") && went(w).ends_with("enough 3 enough ")
+    // One time only, and then it rests.
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Once", words: "go", when: "at 1", to: CAPTAIN, next: 7 } }))
+    does(mut w, .Routine(.Due { id: 1, slot: 7, next: 0, missed: 0, late: false }))
+    assert !w.routines[1].on && w.step(.Routine(.Due { id: 1, slot: 8, next: 0, missed: 0, late: false })) == .Some(.NotNow)
+}
+
+test "a routine may have a captain of its own, on a model of its own, who leaves with it" {
+    let w = World.new()
+    for x in start() { does(mut w, x) }
+    let post = Post { name: "night", model: "a:small#high" }
+    let set = Routine { name: "Nightly", words: "go", when: "0 3 * * *", next: 9 }
+    does(mut w, .Routine(.Set { id: .None, set: set.clone(), post: .Some(post.clone()) }))
+    let s = w.seats.len() - 1
+    assert w.routines[0].to == s && w.routines[0].own && w.seats[s].model == "a:small#high"
+    assert w.step(.Routine(.Set { id: .None, set: set.clone(), post: .Some(post.clone()) })) == .Some(.BadName) && w.routines.len() == 1
+    does(mut w, .Routine(.Set { id: .Some(0), set: set.clone(), post: .Some(Post { model: "a:big", ..post.clone() }) }))
+    assert w.seats.len() == s + 1 && w.seats[s].model == "a:big"
+    does(mut w, .Routine(.Due { id: 0, slot: 9, next: 10, missed: 0, late: false }))
+    assert w.asks[1].to == .Some(s)
+    // Given to somebody who is here anyway, its own has nothing left to do.
+    does(mut w, .Routine(.Set { id: .Some(0), set: Routine { to: CAPTAIN, next: 10, ..set.clone() } }))
+    assert w.seats[s].at is .Gone && !w.routines[0].own && !(w.asks[1].to == .Some(s))
+    does(mut w, .Routine(.End(0)))
+    assert !(w.seats[CAPTAIN].at is .Gone)
 }
 
 // Bigger worlds than can be walked whole: random runs, shrunk when one fails.
