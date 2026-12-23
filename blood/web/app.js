@@ -61,6 +61,7 @@ export async function open(wasm, root, send) {
   let needs = 0
   const draw = () => {
     due = false
+    e.page_clock(app, Date.now())
     apply(root, JSON.parse(read(e.page_change(app))))
     page.drawn?.()
     const now = e.page_needs(app)
@@ -85,6 +86,7 @@ export async function open(wasm, root, send) {
     got(path, text) { lend([path, text], (...a) => e.page_got(app, ...a)); soon() },
     feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
     event(name, target, value = '') {
+      e.page_clock(app, Date.now())
       const at = target && place(root, target)
       const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
       if (took) flush()

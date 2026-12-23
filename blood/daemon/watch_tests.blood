@@ -25,6 +25,12 @@ test "the terminal inbox shows what needs you, and a key answers it" {
     assert short.split("\n").len() == 8 && short.contains("Which") && short.contains("Your answer") && short.ends_with("> ")
     let page = p.page(5, 80)
     assert page.contains("Needs you") && page.contains("2\u{1b}[0m  right") && !page.contains("[31mw\u{1b}") && page.contains("Which  [31mway?")
+    // Not before you can have read it.
+    p.now = 6
+    p.seen()
+    assert p.key("2") is .None && p.line == ""
+    p.now = 1000
+    p.seen()
     assert p.key("3") is .None && p.key("\u{1b}") is .None
     told(mut p, 6, p.key("2") ?? .Shown)
     assert p.w.asks[1].end == .Paid("right")

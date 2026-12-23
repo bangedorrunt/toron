@@ -17,6 +17,9 @@ priv fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
     m.out = []
 }
 
+/// The page has been on screen for a while.
+priv fn Model.read(mut m: Model) { m.shown(); m.now += 1000 }
+
 /// Every word on the page, a space after each piece.
 priv fn read_all(n: Node) -> str {
     match n {
@@ -45,10 +48,17 @@ test "a digit answers what needs you here, and only here" {
     let epoch = m.world.seats[1].epoch
     assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
     assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log", "a database"] }, text: "Which one?", after: [] } })
+    // Not before you can have read it.
+    m.shown()
+    assert m.key("2") is .None
+    m.read()
     assert m.key("2") == .Some(.Say { ask: 1, text: "a database" })
     m.on(.Go(.Seat(2)))
+    m.read()
     assert m.key("2") is .None
     m.on(.Go(.Ask(0)))
+    assert m.key("2") is .None
+    m.read()
     m.on(m.key("2") ?? .Find)
     m.sent(4000)?
     assert m.world.asks[1].end == .Paid("a database")
@@ -139,6 +149,7 @@ test "work that nobody could finish can be tried again or dropped" {
     for _ in 0..4 { assert m.fold(core.Entry { at: 4000, x: .TurnEnd { seat: 1, epoch } }) }
     let page = read_all(view(m))
     assert page.contains("ended its turn 4 times without finishing this") && page.contains("Drop that")
+    m.read()
     assert m.key("1") == .Some(.Say { ask: 1, text: "Try again" })
 }
 
@@ -210,10 +221,12 @@ test "what you put off comes back by itself, and leaves the rest alone" {
     assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log"] }, text: "Which one?", after: [] } })
     assert m.waiting() == 1
     m.on(.Later(1))
+    m.read()
     assert m.waiting() == 0 && m.key("1") is .None
     assert read_all(view(m)).contains("Nothing needs you Later")
     // Where it was asked it can still be answered.
     m.on(.Go(.Ask(1)))
+    m.read()
     assert m.key("1") == .Some(.Say { ask: 1, text: "a log" }) && read_all(view(m)).contains("Back to the inbox now")
     m.on(.Go(.Inbox))
     m.now += 3_600_000

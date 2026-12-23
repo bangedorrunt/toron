@@ -92,6 +92,7 @@ pub fn change(handle: u64) -> u32 {
     let now = view(p.model)
     p.reply = diff(p.shown, now)
     p.shown = move now
+    p.model.shown()
     p.reply.len().to_u32()
 }
 

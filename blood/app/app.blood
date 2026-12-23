@@ -48,6 +48,10 @@ pub struct Kept {
     pub later: Vec<Later> = []
 }
 
+/// How long a question has to be on top before a key answers it: what you were about to answer may
+/// have gone, and another come in its place.
+priv const SEEN: i64 = 700
+
 /// How long something is put off.
 priv const HOUR: i64 = 3_600_000
 
@@ -61,6 +65,9 @@ pub struct Model {
     /// What the clock says.
     pub now: i64 = 0
     at: Place = .Inbox
+    /// The question a digit answers, and since when it shows.
+    top: Option<u64> = .None
+    top_at: i64 = 0
     /// What you last sent.
     last: str = ""
     pub kept: Kept = Kept {}
@@ -247,12 +254,19 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         return .Some(.Go(.Inbox))
     }
     let wait = m.needs()
-    if !wait.is_empty() && m.world.asks[wait[0]].kind is .Reply { choices } {
+    if !wait.is_empty() && m.top == .Some(wait[0]) && m.now - m.top_at >= SEEN && m.world.asks[wait[0]].kind is .Reply { choices } {
         for i in 0..choices.len() {
             if key == "${i + 1}" { return .Some(.Say { ask: wait[0], text: choices[i].clone() }) }
         }
     }
     .None
+}
+
+/// The page is on screen as it is now.
+pub fn Model.shown(mut m: Model) {
+    let wait = m.needs()
+    let top = if wait.is_empty() { Option<u64>.None } else { Option<u64>.Some(wait[0]) }
+    if top != m.top { m.top = top; m.top_at = m.now }
 }
 
 /// What waits on you, here: everywhere on the inbox, and below it on an ask.

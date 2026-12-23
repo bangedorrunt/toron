@@ -12,6 +12,10 @@ pub struct Watch {
     pub at: u64 = 0
     /// The agent whose pane you want to see now.
     pub go: Option<str> = .None
+    /// The question a digit answers, and since when it shows; and what the clock says.
+    pub top: Option<u64> = .None
+    pub top_at: i64 = 0
+    pub now: i64 = 0
     /// What went wrong last.
     pub word: str = ""
 }
@@ -37,12 +41,24 @@ pub fn Watch.walk(mut p: Watch, down: bool) {
     }
 }
 
+/// How long a question has to be on top before a key answers it: what you were about to answer may
+/// have gone, and another come in its place.
+priv const SEEN: i64 = 700
+
+/// The page is on screen as it is now.
+pub fn Watch.seen(mut p: Watch) {
+    let wait = p.w.duties(core.YOU)
+    let top = if wait.is_empty() { Option<u64>.None } else { Option<u64>.Some(wait[0]) }
+    if top != p.top { p.top = top; p.top_at = p.now }
+}
+
 /// What a key means: something to tell the daemon, or nothing yet.
 pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
     p.word = ""
     let wait = p.w.duties(core.YOU)
     if p.line == "" && !wait.is_empty() && p.w.asks[wait[0]].kind is .Reply { choices } {
         let n = std.text.parse_u64(key) ?? 0
+        if n >= 1 && n <= choices.len() && (p.top != .Some(wait[0]) || p.now - p.top_at < SEEN) { return .None }
         if n >= 1 && n <= choices.len() { return .Some(.Answer { by: core.YOU, epoch: 0, ask: wait[0], ok: true, text: choices[n - 1].clone() }) }
     }
     if key == "\u{7f}" || key == "\u{8}" {
@@ -158,16 +174,19 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
             for line in text.split("\n") { p.fold(line) }
         }
         let size = stty(["size"]).trim().split(" ")
-        let page = p.shown(std.time.wall_ns() / 1_000_000, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
+        p.now = std.time.wall_ns() / 1_000_000
+        let page = p.shown(p.now, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
         // A terminal shows somewhere that a pane rang.
         let needs = p.w.duties(core.YOU).len()
         if needs > rang && drawn != "" { say("\u{7}") }
         rang = needs
         if page != drawn { say("\u{1b}[H\u{1b}[2J${page.replace("\n", "\r\n")}"); drawn = page }
+        p.seen()
         if why != "" { break }
         let got = std.bytes.Bytes.new()
         let _ = try std.sys.Stdio.read_in(mut got)
         let typed = std.text.from_utf8_lossy(got.view_of())
+        p.now = std.time.wall_ns() / 1_000_000
         if typed.contains("\u{3}") || typed.contains("\u{4}") { break }
         // Several keys may come at once.
         while typed.starts_with("\u{1b}[A") || typed.starts_with("\u{1b}[B") || typed.starts_with("\u{1b}OA") || typed.starts_with("\u{1b}OB") {
