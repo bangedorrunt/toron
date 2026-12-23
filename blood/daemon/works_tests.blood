@@ -115,12 +115,46 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
 
 test "the tip is main with every green change on it, whatever happens" {
     provide { std.sys.Host } {
-        verify.property(name: "tip", trials: 3) { mut t =>
+        verify.property(name: "tip", trials: 6) { mut t =>
             let wrong = some_life(mut t) catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
             if wrong != "" { std.sys.Stdio.eprintln(wrong) }
             wrong == ""
         }
     }
+}
+
+priv const YOURS: Vec<(str, str)> = [
+    ("color.ui", "always"), ("color.diff", "always"), ("color.grep", "always"), ("commit.gpgsign", "true"), ("gpg.program", "false"), ("core.hooksPath", "/nowhere"),
+    ("log.showSignature", "true"), ("grep.column", "true"), ("diff.noprefix", "true"), ("diff.external", "false"), ("diff.context", "0"), ("diff.renames", "copies"),
+    ("diff.suppressBlankEmpty", "true"), ("merge.conflictStyle", "zdiff3"), ("status.showUntrackedFiles", "no"), ("rerere.enabled", "true"), ("commit.cleanup", "strip"),
+]
+
+test "however you have set git for yourself, work lands the same" {
+    provide { std.sys.Host } {
+        let wrong = yours_lands() catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
+        assert wrong == ""
+    }
+}
+
+priv fn yours_lands() -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("toron-yours")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    for c in YOURS { let _ = git(repo, ["config", c.0.clone(), c.1.clone()])? }
+    std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("fn one() -> u64 {\n    1\n}\n\nfn two() -> u64 {\n    one() + 1\n}\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    let w = Works { repo: repo.clone(), house, name: "bob" }
+    let _ = w.begin([1], "one is 7", [])?
+    let said = w.change([Edit { file: "a.rs", find: "    1\n", replace: "    7\n" }], [], "there are no tests here")?
+    if !said.contains("fn two") { return "it names no reader: $said" }
+    apply(repo, w.pack([Word { reader: "two", word: "one more is still right" }, Word { reader: "a test", word: "there are none here" }])?)?
+    if git(repo, ["status", "--porcelain"])? != "M  a.rs" || !git(repo, ["show", ":a.rs"])?.contains("    7\n") { return "it did not land" }
+    ""
 }
 
 test "edits go in together or not at all, and a file can go away" {

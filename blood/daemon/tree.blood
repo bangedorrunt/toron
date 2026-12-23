@@ -316,9 +316,21 @@ pub fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails
     r.said.trim()
 }
 
+/// Whatever you have set git to for yourself, toron reads and writes the same: no colors, no signing,
+/// no hooks, patches as `git apply` takes them.
+priv const OWN: Vec<str> = [
+    "user.name=toron", "user.email=toron@localhost", "core.hooksPath=/dev/null", "core.quotePath=false", "core.fsmonitor=false",
+    "color.ui=false", "color.diff=false", "color.grep=false", "color.status=false", "color.showBranch=false", "color.branch=false",
+    "commit.gpgsign=false", "commit.cleanup=whitespace", "log.showSignature=false", "merge.verifySignatures=false", "rerere.enabled=false",
+    "grep.column=false", "grep.fullName=false", "grep.patternType=default", "status.showUntrackedFiles=normal",
+    "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/", "diff.relative=false", "diff.orderFile=/dev/null",
+    "diff.renames=true", "diff.interHunkContext=0", "diff.context=3", "diff.suppressBlankEmpty=false", "diff.submodule=short",
+]
+
 /// The same for a command whose no is an answer too.
 pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } fails { Refused } {
-    let argv: Vec<str> = ["git", "-C", dir.clone(), "-c", "user.name=toron", "-c", "user.email=toron@localhost", "-c", "commit.gpgsign=false", "-c", "core.quotePath=false"]
+    let argv: Vec<str> = ["git", "-C", dir.clone()]
+    for c in OWN { argv.push("-c"); argv.push(c.clone()) }
     for a in move args { argv.push(a) }
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture

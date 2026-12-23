@@ -132,7 +132,7 @@ priv fn Works.widen(w: Works, all: Vec<Joined>, mut take: Vec<bool>) needs { std
 }
 
 priv fn Works.patch(w: Works, c: Joined) -> str needs { std.sys.Process } fails { Refused } {
-    git_any(w.repo, ["show", "--format=", "-U0", "--no-color", c.id.clone()])?.said
+    git_any(w.repo, ["show", "--format=", "-U0", "--no-textconv", "--no-ext-diff", c.id.clone()])?.said
 }
 
 /// Makes `c` its author's open change, with what that author had open before.
@@ -409,7 +409,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     // Work that changed hands: what was made for it is on the tip, and so is what that reaches.
     let rest = w.without(asks, tip)?
     if rest != "" {
-        let patch = git_any(w.repo, ["diff", "-U0", "--no-color", "--no-ext-diff", rest, tip])?.said
+        let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", rest, tip])?.said
         let said: Vec<str> = []
         w.reach(c, mut m, patch, mut said)
         out.push("\nBegun by another agent, green and on the tip already; go on from there, and send when nothing is missing:\n${short(patch, 20_000)}\n${std.text.join(said, "\n")}\n")
@@ -585,7 +585,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
         return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed yet: your last change and another agent's met on the same lines, and git's marks (<<<<<<< ||||||| ======= >>>>>>>) stand in ${marked.replace("\n", ", ")}. Look there, and settle all of them in one call, so that both goals hold."] }
     }
     let open = w.hold(tree, tip)?
-    let patch = git_any(w.repo, ["diff", "-U0", "--no-color", "--no-ext-diff", tip.clone(), open.clone()])?.said
+    let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", tip.clone(), open.clone()])?.said
     let said: Vec<str> = []
     let suite = (try std.sys.Fs.read_text("$dir/.toron-check")).ok() ?? ""
     let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite) }
@@ -770,7 +770,7 @@ priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) need
     if m.at != "" && m.at != tip {
         for g in lines((try git(w.repo, ["rev-list", "--reverse", "--first-parent", "${m.at}..$tip"])).ok() ?? "") {
             if git(w.repo, ["log", "-1", "--format=%s", g.clone()])?.starts_with("${w.name}: ") { continue }
-            let patch = git_any(w.repo, ["show", "--format=", "-U2", "--no-color", g.clone()])?.said
+            let patch = git_any(w.repo, ["show", "--format=", "-U2", "--no-textconv", "--no-ext-diff", g.clone()])?.said
             let hit = c.changed(patch).any({ i => text_of(m.seen, key(c, i)) is .Some(_) })
             if hit { said.push("ANOTHER AGENT CHANGED CODE YOU HAVE SEEN (${git(w.repo, ["log", "-1", "--format=%s", g.clone()])?}):\n${short(patch, 4000)}") }
         }
@@ -812,7 +812,7 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
     let words = ""
     for d in m.owed { words.push("- ${d.key}: ${d.text.replace("\n", " ")}\n") }
     if words != "" { words = "What reads it, looked at:\n$words" }
-    "$words$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-color", main, on])?.said}"
+    "$words$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-textconv", "--no-ext-diff", main, on])?.said}"
 }
 
 /// An agent's word on one reader of what it changed.
