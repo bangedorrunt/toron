@@ -33,7 +33,7 @@ BUGS = [
     ("dropping loses the rest of its program", W, "for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }", ""),
     ("a pull leaves its group open", W, "if w.programs[p].stage is .Gating { w.ungate() }", ""),
     ("an idle seat is never rung", W, "(w.seats[seat].at is .Off | .Idle) && !w", "(w.seats[seat].at is .Off) && !w"),
-    ("a turn starts without its news", W, "            w.seats[seat].at = .Busy\n            let _ = w.hand(seat)\n", "            w.seats[seat].at = .Busy\n"),
+    ("a turn starts without its news", W, "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false\n            let _ = w.hand(seat)", "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false"),
     ("a tool call brings no news", W, "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n"),
     ("a lifted cap forgets the news", W, "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Retire", "            w.seats[seat].at = .Capped\n        }\n        .Retire"),
     ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n                w.asks[a].to"),
