@@ -4,7 +4,7 @@ namespace toron
 priv const PLUGIN: str = r#"// Written by toron at every launch.
 import { writeFileSync } from "node:fs";
 const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
-const say = async (method, path) => { const r = await fetch(at + path, { method, headers }); if (!r.ok) throw r.status; return r.text(); };
+const say = async (method, path, body) => { const r = await fetch(at + path, { method, headers, body }); if (!r.ok) throw r.status; return r.text(); };
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export const Toron = async ({ client }) => {
@@ -44,7 +44,18 @@ export const Toron = async ({ client }) => {
     event: async ({ event: { type, properties: p } }) => {
       if (type === "session.created" && p.info.parentID) children.add(p.info.id);
       if (type === "session.status" && p.status.type === "busy") failed.delete(p.sessionID);
-      if (type === "session.error" && p.sessionID === root) failed.add(root);
+      // opencode tries again by itself, however far off that is: toron can use the time better.
+      if (type === "session.status" && p.sessionID === root && p.status.type === "retry" && p.status.next - Date.now() > 60000) {
+        failed.add(root);
+        await say("POST", "/turn/fail", `rate limit: ${p.status.message} reset=${p.status.next}`).catch(() => {});
+        await client.session.abort({ path: { id: root } });
+      }
+      if (type === "session.error" && !failed.has(root) && p.sessionID === root) {
+        failed.add(root);
+        const d = p.error?.data ?? {}, h = d.responseHeaders ?? {}, after = h["retry-after"];
+        const said = [p.error?.name, d.statusCode, d.message, after && `retry-after ${after}`].filter(Boolean).join(" ");
+        await say("POST", "/turn/fail", said).catch(() => {});
+      }
       if (type === "session.idle" && p.sessionID === root && !failed.has(root)) rest(root);
     },
   };

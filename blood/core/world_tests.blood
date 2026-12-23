@@ -13,6 +13,7 @@ pub fn In.word(x: In) -> str {
         .Exit { .. } => "exit"
         .Cap { .. } => "cap"
         .Uncap(_) => "uncap"
+        .Release(_) => "release"
         .Retire(_) => "retire"
         .Ask { .. } => "ask"
         .Answer { .. } => "answer"
@@ -36,8 +37,8 @@ priv fn ids(xs: Vec<u64>) -> str {
 pub fn In.detail(x: In) -> str {
     match x {
         .Take { seat, asks } => "seat $seat asks ${ids(asks)}"
-        .Called(s) | .Uncap(s) | .Retire(s) => "seat $s"
-        .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch } | .Cap { seat, epoch } => "seat $seat epoch $epoch"
+        .Called(s) | .Uncap(s) | .Release(s) | .Retire(s) => "seat $s"
+        .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch, .. } | .Cap { seat, epoch, .. } => "seat $seat epoch $epoch"
         .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
         .Drop { by, ask, .. } => "by $by ask $ask"
@@ -96,8 +97,8 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             out.push(.ToolEnd { seat: s, epoch: e })
             if m.ears { for on in [true, false] { out.push(.Listen { seat: s, epoch: e, on }) } }
             if m.faults {
-                if !(at is .Off) { out.push(.Exit { seat: s, epoch: e }) }
-                if at is .Busy { out.push(.Cap { seat: s, epoch: e }) }
+                if !(at is .Off) { out.push(.Exit { seat: s, epoch: e, why: "" }) }
+                if at is .Busy { out.push(.Cap { seat: s, epoch: e, until: 0, why: "" }) }
             }
             if !(at is .Busy) && e == epoch { continue }
             for a in 0..w.asks.len() {
@@ -123,7 +124,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             let mine = w.duties(s).filter { a => w.asks[a].kind is .Work { .. } }
             if mine.len() > 1 { out.push(.Send { by: s, epoch, asks: move mine, edits: "" }) }
         }
-        if m.faults { out.push(.Uncap(s)); out.push(.Retire(s)) }
+        if m.faults { out.push(.Uncap(s)); out.push(.Release(s)); out.push(.Retire(s)) }
         // The crews are alike, so the second waits until the first was used.
         if s == OTHER && w.seats[CREW].epoch == 0 { continue }
         out.push(.Take { seat: s, asks: every(w) })

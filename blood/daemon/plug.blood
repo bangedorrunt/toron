@@ -23,20 +23,17 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
     let s = h.world.seats[seat]
     let dir = "${h.dir}/seats/${s.name}"
     let (harness, model) = match (try s.model.find(":")).ok() { .Some(i) => (s.model[..i].clone(), s.model[i + 1..].clone()), .None => (s.model.clone(), "") }
-    let again = s.epoch > 1
+    // A session is known once it has had a turn; until then there is nothing to go on with.
+    let known = (try std.sys.Fs.read_text(h.session_file(seat))).ok()
     match harness {
         "claude" => {
-            let id = h.uuid("${s.name} ${seat}")
-            let argv: Vec<str> = ["claude", if again { "--resume" } else { "--session-id" }, id, "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--allowedTools", "mcp__toron", "--disallowedTools", "Edit,Write,NotebookEdit"]
+            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--allowedTools", "mcp__toron", "--disallowedTools", "Edit,Write,NotebookEdit"]
             if model != "" { argv.push("--model"); argv.push(model) }
             argv.push("--")
             argv.push("Start with what toron hands you.")
-            Launch { argv, cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
+            Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
         }
-        "opencode" => {
-            let session: Option<str> = if again { (try std.sys.Fs.read_text("$dir/session")).ok() } else { .None }
-            launch_opencode(dir, h.repo, port, model, session)
-        }
+        "opencode" => launch_opencode(dir, h.repo, port, model, known)
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
     }

@@ -82,6 +82,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 .Reply(http.Response.text(200, "ok"))
             }
             MCP => {
+                h.with_mutex({ mut h => h.hands.heard(seat, now) })
                 let answer = h.with_mutex({ mut h => h.mcp(now, seat, epoch, req.body_bytes()) })
                 .Reply(match answer {
                     .Some(text) => http.Response.text(200, text).with_content_type("application/json")
@@ -90,7 +91,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             TURN => {
                 let what = req.param(0) ?? ""
-                try { .Reply(http.Response.text(200, h.with_mutex({ mut h => h.turn(now, seat, epoch, what)? }))) } catch {
+                try { .Reply(http.Response.text(200, h.with_mutex({ mut h => h.turn(now, seat, epoch, what, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {
                     HouseError.No(why) => .Reply(http.Response.text(409, "$why"))
                     _ => .Reply(http.Response.status(503))
                 }
@@ -182,7 +183,7 @@ priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
         .Life { seat, epoch } => {
             h.hands.lives.retain({ l => l.request != o.request })
             h.hands.stop.retain({ l => l.seat != seat || l.epoch != epoch })
-            if seat != core.YOU && !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch }) }
+            if seat != core.YOU && !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch, why: "" }) }
         }
         .Wait { seat, epoch } => if h.world.seats[seat].ear { let _ = try h.tell(now, .Listen { seat, epoch, on: false }) }
     }
@@ -198,7 +199,7 @@ priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .C
 priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
-        .Join { .. } | .Retire(_) | .Shown => true
+        .Join { .. } | .Retire(_) | .Uncap(_) | .Shown => true
         _ => false
     }
 }

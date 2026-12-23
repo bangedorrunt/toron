@@ -1,0 +1,28 @@
+namespace toron
+
+test "a harness's own words about a failure are read for what they mean" {
+    // Said by Claude Code, opencode and the providers behind them.
+    let cases: [(str, Trouble); 13] = [
+        ("rate_limit You've hit your limit", .Limit)
+        ("APIError 429 Free usage exceeded", .Limit)
+        ("GoUsageLimitError", .Limit)
+        ("billing_error Your credit balance is too low", .Limit)
+        ("APIError 402", .Limit)
+        ("authentication_failed Not signed in", .Broken)
+        ("ProviderAuthError 401", .Broken)
+        ("model_not_found no such model gpt-4290", .Broken)
+        ("server_error overloaded", .Weather)
+        ("APIError 529", .Weather)
+        ("fetch failed: ECONNRESET", .Weather)
+        ("prompt is too long: 210000 tokens", .Full)
+        ("ContextOverflowError", .Full)
+    ]
+    for (said, want) in cases { assert "$said: ${trouble(said)}" == "$said: $want" }
+}
+
+test "a reset time is taken from what the provider said" {
+    assert resets("x reset=5000", 1000) == .Some(5000)
+    assert resets("x reset=500", 1000) == .None
+    assert resets("APIError 429 Retry-After: 30", 1000) == .Some(31_000)
+    assert resets("later", 1000) == .None
+}

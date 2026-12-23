@@ -50,8 +50,13 @@ def tool(name, args):
 def log(): return [json.loads(l[17:]) for l in open(f"{top}/house/log", errors="replace").read().splitlines()[1:] if l[17:].endswith("}")]
 
 def pids(what):
-    out = subprocess.run(["pgrep", "-f", what], capture_output=True, text=True).stdout.split()
-    return [int(p) for p in out if int(p) != os.getpid()]
+    """Processes of this run only: another may be going on beside it."""
+    out = []
+    for p in subprocess.run(["pgrep", "-f", what], capture_output=True, text=True).stdout.split():
+        try:
+            if f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read(): out.append(int(p))
+        except OSError: pass
+    return out
 
 def answer_mine():
     for l in tool("inbox", {}).splitlines():

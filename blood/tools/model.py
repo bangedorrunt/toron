@@ -3,13 +3,15 @@
 hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
 answers with toron's `answer` tool every ask it finds in what it was last handed.
 
+With SCRIPT_LIMIT naming a file, it answers that its allowance is used up while that file exists.
+
     tools/model.py PORT [LOG [DIR for whole requests]]
 """
-import json, re, sys, threading
+import json, os, re, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, log = int(sys.argv[1]), open((sys.argv + ["/dev/null"])[2], "a", buffering=1)
-count = 0
+count, limit = 0, os.environ.get("SCRIPT_LIMIT")
 
 def text_of(c):
     if isinstance(c, str): return c
@@ -37,6 +39,11 @@ class H(BaseHTTPRequestHandler):
         if path.endswith("/count_tokens"): return self.whole({"input_tokens": 100})
         if not path.endswith(("/messages", "/chat/completions")): self.send_response(404); return self.end_headers()
         count += 1
+        if limit and os.path.exists(limit):
+            # Out of allowance for as many seconds as the file says.
+            wait = open(limit).read().strip()
+            b = json.dumps({"type": "error", "error": {"type": "rate_limit_error", "message": "usage limit reached"}}).encode()
+            self.send_response(429); self.send_header("retry-after", wait); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); return self.wfile.write(b)
         if len(sys.argv) > 3: open(f"{sys.argv[3]}/{count}.json", "w").write(json.dumps(body, indent=1))
         openai = path.endswith("/chat/completions")
         tools = [t["function"]["name"] if openai else t["name"] for t in body.get("tools") or []]

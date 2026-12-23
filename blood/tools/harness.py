@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs a real harness in a real pane against a scripted model, so that what toron relies on in it
 is tried and not read about: it takes what toron hands it, uses toron's tools, rests, is woken
-without anything being typed, and goes on with its session after its process was killed.
+without anything being typed, goes on with its session after its process was killed, and waits when its
+provider says no.
 
     tools/harness.py claude|opencode path/to/toron [asks]        needs tmux and the harness on PATH
 """
@@ -18,7 +19,7 @@ subprocess.run(["git", "init", "-q", repo])
 env = {"PATH": f"{top}/bin:{os.environ['PATH']}", "HOME": home, "TERM": "xterm-256color", "LANG": "C.UTF-8", "TMUX_TMPDIR": top}
 env.update({k: v for k, v in os.environ.items() if re.fullmatch(r"(npm_config_)?(https?|no|all)_?proxy|(NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|npm_config_cafile)", k, re.I)})
 if name == "claude":
-    env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{model_port}", ANTHROPIC_API_KEY="script", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+    env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{model_port}", ANTHROPIC_API_KEY="script", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_MAX_RETRIES="0")
     json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": ["script"], "rejected": []},
                "projects": {repo: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, open(f"{home}/.claude.json", "w"))
     model = "claude:"
@@ -31,7 +32,7 @@ else:
                "models": {"script": {"name": "Script", "limit": {"context": 200000, "output": 8000}}}}}}, open(f"{home}/.config/opencode/opencode.json", "w"))
     model = "opencode:script/script"
 
-scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"])
+scripted = subprocess.Popen([sys.executable, f"{here}/model.py", str(model_port), f"{top}/model.log", f"{top}/raw"], env=dict(os.environ, SCRIPT_LIMIT=f"{top}/limit"))
 daemon = subprocess.Popen([toron, "up", "--repo", repo, "--dir", f"{top}/house", "--port", str(port), "--panes", "tmux"], env=env, stderr=subprocess.PIPE, text=True)
 key = daemon.stderr.readline().split("key=")[1].strip()
 
@@ -49,21 +50,40 @@ def ask(text):
         time.sleep(0.05)
     return True
 
-good, why = True, []
+def rests():
+    """Resting, with its line open, so that the next ask has to wake it."""
+    for _ in range(100):
+        if json.loads(call("/world"))["seats"][1]["ear"]: return True
+        time.sleep(0.05)
+
+why = []
 try:
     call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": model}})
     for n in range(asks):
         if not ask(f"ask number {n}"): why.append(f"ask {n} was not answered"); break
-        # Resting, with its line open: the next ask has to wake it.
-        for _ in range(100):
-            if json.loads(call("/world"))["seats"][1]["ear"]: break
-            time.sleep(0.05)
-        else: why.append(f"it did not come to rest after ask {n}"); break
+        if not rests(): why.append(f"it did not come to rest after ask {n}"); break
         if n == asks // 2:
             # The harness itself dies. The next ask starts it again, in the same session.
             seats = [p for p in subprocess.run(["pgrep", "-f", "toron[^ ]* seat"], capture_output=True, text=True).stdout.split() if f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read()]
             os.kill(int(subprocess.run(["pgrep", "-P", seats[0]], capture_output=True, text=True).stdout.split()[0]), signal.SIGKILL)
             time.sleep(1)
+        if n == asks - 2:
+            # The provider says no for a while. The next ask waits for it and is then answered.
+            open(f"{top}/limit", "w").write("70")
+            call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": "while capped", "after": []}})
+            for _ in range(200):
+                seat = json.loads(call("/world"))["seats"][1]
+                if seat["at"] == "Capped": break
+                time.sleep(0.1)
+            else: why.append("a used up allowance was not noticed"); break
+            if not 30 < seat["until"] / 1000 - time.time() < 700: why.append(f"it waits until {seat['until']}, not as told")
+            os.remove(f"{top}/limit")
+            call("/tell", {"Uncap": {"seat": 1}})
+            for _ in range(300):
+                if json.loads(call("/world"))["asks"][-1]["end"] != "Open": break
+                time.sleep(0.1)
+            else: why.append("it did not go on after the cap"); break
+            rests()
 finally:
     rows = log(); at = {}
     count = lambda k: sum(isinstance(e["x"], dict) and k in e["x"] for e in rows)
@@ -72,16 +92,16 @@ finally:
         k = next(iter(e["x"])) if isinstance(e["x"], dict) else e["x"]
         if k == "Ask": asked = e["at"]
         if k == "TurnStart" and asked: lag.append(e["at"] - asked); asked = None
-    if count("Called") != asks: why.append(f"{count('Called')} rings for {asks} asks")
+    if count("Called") != asks + 2: why.append(f"{count('Called')} rings for {asks + 1} asks and one cap")
     raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
     last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
-    if count("Exit") != 1: why.append(f"{count('Exit')} exits for one kill")
+    if count("Exit") != 1 and not why: why.append(f"{count('Exit')} exits for one kill")
     if not why and "ask number 0" not in last: why.append("the session did not go on after the kill")
     if why: print(subprocess.run(["tmux", "capture-pane", "-p", "-t", f"{os.path.basename(repo)}:"], capture_output=True, text=True, env=env).stdout.strip()[-1500:])
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
     daemon.terminate(); scripted.terminate(); daemon.wait()
     lag.sort()
-    print(f"{name}: {count('Answer')} of {asks} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exit; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    print(f"{name}: {count('Answer')} of {asks + 1} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exit; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
     if why: print("  kept", top)
     else: shutil.rmtree(top, ignore_errors=True)
 sys.exit(bool(why))

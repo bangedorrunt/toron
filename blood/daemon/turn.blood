@@ -6,7 +6,8 @@ namespace toron
 pub struct Life { pub request: u64, pub seat: u64, pub epoch: u64 }
 
 /// `what` just happened in `seat`'s session. Answers the text to hand it, empty for none.
-pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str) -> str needs { std.sys.Fs } fails { HouseError } {
+pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said: str) -> str needs { std.sys.Fs } fails { HouseError } {
+    h.hands.heard(seat, now)
     match what {
         "start" => {
             let text = h.world.brief(seat)
@@ -24,10 +25,94 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str) -> s
             h.tell(now, .TurnEnd { seat, epoch })?
             if h.world.seats[seat].at is .Busy { "There is more to do. (Without toron's tools: toron call NAME JSON)" } else { "" }
         }
-        "cap" => {
-            h.tell(now, .Cap { seat, epoch })?
+        "fail" => {
+            match trouble(said) {
+                .Limit => h.tell(now, .Cap { seat, epoch, until: resets(said, now) ?? now + LIMIT_MS, why: clip(said) })?
+                .Weather => h.tell(now, .Cap { seat, epoch, until: resets(said, now) ?? now + WEATHER_MS, why: clip(said) })?
+                .Full => {
+                    // The next process starts afresh: what it needs to know is in its brief.
+                    let _ = try std.sys.Fs.remove(h.session_file(seat))
+                    h.give_up(now, seat, epoch, "its context was full")?
+                }
+                .Broken => h.give_up(now, seat, epoch, clip(said))?
+            }
             ""
         }
         _ => fail .No(.Unknown)
     }
 }
+
+/// How long to leave a provider alone that says no and not for how long.
+priv const LIMIT_MS: i64 = 600_000
+priv const WEATHER_MS: i64 = 30_000
+
+/// What a harness's own words about a failed turn come down to.
+@derive(Copy, Eq, Show)
+priv enum Trouble {
+    /// Out of allowance, by rate or by money.
+    Limit
+    /// The network or the provider: it passes.
+    Weather
+    /// More context than the model takes.
+    Full
+    /// Anything a new try does not mend by itself: no sign-in, no such model.
+    Broken
+}
+
+priv fn trouble(said: str) -> Trouble {
+    let low = std.text.lower(said)
+    if any(low, ["context length", "context window", "context_length", "contextoverflow", "too many tokens", "prompt is too long"]) { return .Full }
+    if any(low, ["rate limit", "rate_limit", "ratelimit", "too many requests", "usage limit", "usage exceeded", "limit reached", "usagelimit", "quota", "billing", "insufficient", "credit balance", "payment required"]) || code(low, ["429", "402"]) { return .Limit }
+    if any(low, ["unauthorized", "authentication", "api key", "not signed in"]) || code(low, ["401", "403"]) { return .Broken }
+    if any(low, ["econn", "connection", "enotfound", "timeout", "timed out", "fetch failed", "network", "socket", "server_error", "overloaded", "internal server error", "service unavailable", "bad gateway"]) || code(low, ["500", "502", "503", "504", "529"]) { return .Weather }
+    .Broken
+}
+
+priv fn any(text: str, words: [str]) -> bool { words.any({ w => text.contains(w) }) }
+
+/// Whether one of `codes` stands in `text` as a number of its own.
+priv fn code(text: str, codes: [str]) -> bool {
+    let bytes = std.bytes.of_str(text)
+    for k in codes {
+        let from: u64 = 0
+        loop {
+            let at = std.text.find_from(text, k, from) ?? break
+            from = at + k.len()
+            if !(at > 0 && word(bytes[at - 1])) && !(from < bytes.len() && word(bytes[from])) { return true }
+        }
+    }
+    false
+}
+
+priv fn word(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') }
+
+/// When the provider said it will answer again: `reset=` and a time in milliseconds, which is how
+/// toron's own plugins put it, or a `retry-after` in seconds.
+priv fn resets(said: str, now: i64) -> Option<i64> {
+    if number_after(said, "reset=") is .Some(at) && at.to_i64() > now { return .Some(at.to_i64()) }
+    if number_after(std.text.lower(said), "retry-after") is .Some(s) { return .Some(now + s.to_i64() * 1000) }
+    .None
+}
+
+priv fn number_after(text: str, mark: str) -> Option<u64> {
+    let at = text.find(mark) ?? return .None
+    let bytes = std.bytes.of_str(text)
+    let from = at + mark.len()
+    while from < bytes.len() && !digit(bytes[from]) { from += 1 }
+    let to = from
+    while to < bytes.len() && digit(bytes[to]) { to += 1 }
+    .Some(std.text.parse_u64(text[from..to]) ?? return .None)
+}
+
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn clip(said: str) -> str { if said.len() > 300 { said[..std.text.floor_char_boundary(said, 300)].clone() } else { said.clone() } }
+
+/// Ends `seat`'s process: its line is told so, and the seat is free to be started again.
+pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) needs { std.sys.Fs } fails { HouseError } {
+    if h.hands.alive(seat, epoch) { h.hands.stop.push(Life { request: 0, seat, epoch }) }
+    h.tell(now, .Exit { seat, epoch, why: why.clone() })?
+}
+
+/// Where the id of `seat`'s session is kept.
+pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.seats[seat].name}/session" }
