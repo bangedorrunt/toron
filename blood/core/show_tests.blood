@@ -135,3 +135,13 @@ test "show omits empty text" {
     w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "\nsecond"))
     assert w.show() == "0: question for ada (ready)\n1: question for ada (ready)"
 }
+
+test "only what landed can be taken back, and that is work like any other" {
+    let w = base()
+    w.asks.push(ask(.None, .Some(1), .Work { check: "true", review: false }, "Speak loudly\nand often"))
+    assert w.undo(0) is .None && w.undo(1) is .None
+    w.asks[0].end = .Paid("abc123")
+    let x = w.undo(0) ?? .Shown
+    assert w.step(x) is .None
+    assert w.asks[1].to is .None && w.asks[1].text.starts_with("Take back: Speak loudly\n") && w.asks[1].text.contains("git show abc123")
+}

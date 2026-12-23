@@ -62,6 +62,8 @@ test "the doings of one agent never show under another" {
     let page = read_all(view(m))
     assert page.contains("Ran ls -la 2 s") && page.contains("3 files") && m.acts.len() == 2
     assert !page.contains("<script")
+    m.hear(2, core.Said { at: 7700, id: "t2", kind: "tool", name: "toron_change", given: "{\"edits\":[{\"file\":\"a.rs\"},{\"file\":\"b.rs\"},{\"file\":\"a.rs\"}]}" })
+    assert read_all(view(m)).contains("Changed a.rs, b.rs")
     m.on(.Go(.Seat(1)))
     assert !read_all(view(m)).contains("3 files")
 }

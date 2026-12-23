@@ -63,6 +63,10 @@ pub enum Msg {
     /// Answers with one of the words the question offered.
     Say { ask: u64, text: str }
     Drop { ask: u64 }
+    /// Has what landed for it taken out again.
+    Undo { ask: u64 }
+    /// Has it asked again every `ms`, or with 0 no longer.
+    Every { ask: u64, ms: i64 }
     Line { program: u64, row: u64 }
     As { role: core.Role }
     With { harness: str }
@@ -262,6 +266,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Say { ask, text } => m.tell(.Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
         .Drop(ask) => m.tell(.Drop { by: core.YOU, epoch: 0, ask, why: "you dropped it" })
+        .Every { ask, ms } => m.tell(.Every { ask, ms, next: m.now + ms })
+        .Undo(ask) => if m.world.undo(ask) is .Some(x) { m.tell(x) }
         .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
         .As(role) => m.role = role
         .With(harness) => m.harness = harness

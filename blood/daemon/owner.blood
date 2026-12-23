@@ -5,6 +5,8 @@ pub const OWNER_USAGE: str = "toron status                          what is open
 toron ask TEXT [--to NAME]            start something; the captain gets it
 toron answer N TEXT                   answer what was asked of you
 toron drop N [WHY]                    take back what you asked, with all under it
+toron undo N                          have what landed for N taken out again
+toron every 30m|12h|7d N              ask N again and again, or: toron every never N
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
@@ -31,7 +33,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "tell", "join", "stop", "go", "leave", "log", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
@@ -69,6 +71,11 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             .Answer { by: core.YOU, epoch: 0, ask, ok: true, text }
         }
         "drop" if args.len() == 2 || args.len() == 3 => .Drop { by: core.YOU, epoch: 0, ask: std.text.parse_u64(args[1]) ?? return .None, why: if args.len() == 3 { args[2].clone() } else { "you dropped it" } }
+        "undo" if args.len() == 2 => w.undo(std.text.parse_u64(args[1]) ?? return .None) ?? fail .Status { code: 404, text: "nothing landed for ${args[1]}" }
+        "every" if args.len() == 3 => {
+            let ms = if args[1] == "never" { 0 } else { core.ms_of(args[1]) ?? return .None }
+            .Every { ask: std.text.parse_u64(args[2]) ?? return .None, ms, next: std.time.wall_ns() / 1_000_000 + ms }
+        }
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
         "join" if args.len() == 4 => .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: args[3].clone() }
         "stop" if args.len() == 2 => {

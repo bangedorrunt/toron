@@ -18,6 +18,8 @@ pub fn In.word(x: In) -> str {
         .Ask { .. } => "ask"
         .Answer { .. } => "answer"
         .Drop { .. } => "drop"
+        .Every { .. } => "every"
+        .Again { .. } => "again"
         .Late(_) => "late"
         .Send { .. } => "send"
         .Back { .. } => "back"
@@ -69,6 +71,8 @@ priv struct Small {
     ears: bool = false
     /// Whether the tree may say that nothing can land.
     halts: bool = false
+    /// Whether you have something come back.
+    again: bool = false
     /// Whether runs may go on for ever: every launch counts as the first.
     loops: bool = false
 }
@@ -152,6 +156,11 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         out.push(.Ungate)
     }
     if can.len() > 1 { out.push(.Gate(move can)) }
+    if m.again {
+        out.push(.Every { ask: 0, ms: 1, next: 1 })
+        out.push(.Every { ask: 0, ms: 0, next: 0 })
+        if room { for a in 0..w.asks.len() { out.push(.Again { ask: a, at: w.asks[a].next }) } }
+    }
     if m.halts { out.push(.Halt("stuck")) }
     out.push(.Shown)
     out
@@ -239,6 +248,7 @@ test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2
 test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3", Small { asks: 3, epochs: 1, programs: 1 }, 700_000) } }
 test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 700_000) } }
 test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, epochs: 1, programs: 1, notes: true, faults: false }, 700_000) } }
+test "worlds where something comes back" { provide { std.sys.Host } { walk("again", Small { asks: 3, epochs: 1, programs: 1, faults: false, again: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
@@ -257,6 +267,22 @@ test "a question climbs one rung at a time and stops at you" {
         assert w.asks[3].to == .Some(who)
     }
     assert w.step(.Late(3)) == .Some(.NotNow)
+}
+
+test "what comes back comes once at a time, and what was missed is not made up for" {
+    let w = World.new()
+    for x in start() { does(mut w, x) }
+    does(mut w, .Every { ask: 0, ms: 100, next: 1000 })
+    assert w.step(.Again { ask: 0, at: 1000 }) == .Some(.NotNow)
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 0, ok: true, text: "yes" })
+    assert w.step(.Again { ask: 0, at: 999 }) == .Some(.NotNow)
+    does(mut w, .Again { ask: 0, at: 1350 })
+    assert w.asks[1].next == 1400 && w.asks[1].to == .Some(CAPTAIN) && w.open(1)
+    assert w.step(.Again { ask: 0, at: 9999 }) == .Some(.NotNow) && w.step(.Again { ask: 1, at: 9999 }) == .Some(.NotNow)
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: 1, why: "enough" })
+    assert w.step(.Again { ask: 1, at: 9999 }) == .Some(.NotNow)
+    for s in ["90m", "24h", "7d"] { assert period(ms_of(s) ?? 0) == if s == "24h" { "1d" } else { s } }
+    assert ms_of("0m") is .None && ms_of("d") is .None && ms_of("5 days") is .None
 }
 
 // Bigger worlds than can be walked whole: random runs, shrunk when one fails.

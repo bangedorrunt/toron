@@ -252,7 +252,7 @@ priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .C
 priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
-        .Join { .. } | .Retire(_) | .Uncap(_) | .Shown => true
+        .Join { .. } | .Retire(_) | .Uncap(_) | .Every { .. } | .Shown => true
         .Cap { until, .. } => until == core.HELD
         _ => false
     }

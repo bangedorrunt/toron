@@ -155,8 +155,16 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if !w.open(a) && ask.parent is .None { kids.push(composer(m, .After(a), "What comes next?", "Start")) }
     if w.open(a) {
         if ask.to is .Some(s) && s != core.YOU { kids.push(composer(m, .Seat(s), "Tell ${w.seats[s].name} something", "Send")) }
-        kids.push(el("div", "choices", [words("button", "press", "Drop it").when("click", .Drop(a))]).keyed("acts"))
     }
+    let may: Vec<Node> = []
+    if w.open(a) { may.push(words("button", "press", "Drop it").when("click", .Drop(a))) }
+    if w.undo(a) is .Some(_) { may.push(words("button", "press", "Take it back").when("click", .Undo(a))) }
+    if ask.every > 0 {
+        may.push(words("button", "press", "Stop asking this every ${core.period(ask.every)}").when("click", .Every { ask: a, ms: 0 }))
+    } else if ask.parent is .None && !(ask.kind is .Note) {
+        may.push(words("button", "press", "Ask this every day").when("click", .Every { ask: a, ms: 86_400_000 }))
+    }
+    if !may.is_empty() { kids.push(el("div", "choices", may).keyed("acts")) }
     el("div", "page", kids).keyed("ask$a")
 }
 

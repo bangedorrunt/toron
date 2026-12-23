@@ -99,6 +99,9 @@ pub struct Ask {
     pub heard: bool = false
     pub nudges: u8 = 0
     pub reds: u8 = 0
+    /// How often it comes back once it has ended, in milliseconds, 0 for never, and not before when.
+    pub every: i64 = 0
+    pub next: i64 = 0
 }
 
 @derive(Copy, Eq, Hash, Show, std.Json)
@@ -158,6 +161,10 @@ pub enum In {
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64> }
     Answer { by: u64, epoch: u64, ask: u64, ok: bool, text: str }
     Drop { by: u64, epoch: u64, ask: u64, why: str }
+    /// Something you asked comes back every `ms` from `next` on, or with 0 no longer.
+    Every { ask: u64, ms: i64, next: i64 }
+    /// Its time has come again.
+    Again { ask: u64, at: i64 }
     /// Nobody answered in time.
     Late { ask: u64 }
     Send { by: u64, epoch: u64, asks: Vec<u64>, patch: str }
@@ -213,6 +220,17 @@ pub fn World.new() -> World {
 // Reading
 
 pub fn World.open(w: World, a: u64) -> bool { w.asks[a].end is .Open }
+
+/// Whether `a` is to come back now. What is still open does not come a second time, and what you
+/// dropped does not come back.
+pub fn World.due(w: World, a: u64, at: i64) -> bool {
+    a < w.asks.len() && w.asks[a].every > 0 && w.asks[a].end is .Paid { .. } && at >= w.asks[a].next
+}
+
+priv fn World.captain(w: World) -> u64 {
+    for s in 1..w.seats.len() { if w.seats[s].role is .Captain && !(w.seats[s].at is .Gone) { return s } }
+    YOU
+}
 
 /// Who gets the answer to `a`: whoever owes its parent, and you for the roots.
 pub fn World.asker(w: World, a: u64) -> Option<u64> {
@@ -611,6 +629,23 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 w.programs[p].why = "some of its work was dropped"
                 for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }
             }
+        }
+        .Every { ask, ms, next } => {
+            if ask >= w.asks.len() { return .Some(.Unknown) }
+            if w.asks[ask].parent is .Some(_) || w.asks[ask].kind is .Note || ms < 0 || w.asks[ask].every == ms { return .Some(.NotNow) }
+            w.asks[ask].every = ms
+            w.asks[ask].next = next
+        }
+        .Again { ask, at } => {
+            if !w.due(ask, at) { return .Some(.NotNow) }
+            let old = w.asks[ask].clone()
+            w.asks[ask].every = 0
+            // Whoever had it may have left; then it goes to whoever stands in.
+            let to: Option<u64> = if old.to is .Some(s) && old.kind is .Reply { .. } && !(w.seats[s].at is .Gone) { old.to } else { .None }
+            let n = w.asks.len()
+            // Times that were missed are not made up for.
+            w.asks.push(Ask { parent: .None, to, kind: old.kind.clone(), text: old.text.clone(), every: old.every, next: old.next + ((at - old.next) / old.every + 1) * old.every })
+            if to is .None && old.kind is .Reply { .. } { w.asks[n].to = .Some(w.captain()) }
         }
         .Late(ask) => {
             if ask >= w.asks.len() { return .Some(.Unknown) }

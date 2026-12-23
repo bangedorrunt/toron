@@ -97,7 +97,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     if h.hands.closing {
         for s in 1..h.world.seats.len() {
             let seat = h.world.seats[s].clone()
-            if seat.at is .Called | .Busy | .Idle { h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: now, why: "" })? }
+            if seat.at is .Called | .Busy | .Idle { h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: now, why: "toron is shut down" })? }
         }
         for l in h.hands.lives { if l.seat != core.YOU && !h.hands.stop.any({ x => x.seat == l.seat && x.epoch == l.epoch }) { h.hands.stop.push(l) } }
         return deeds
@@ -113,6 +113,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         deeds.push(.Tend)
     }
     h.watch_questions(now)?
+    for a in 0..h.world.asks.len() { if h.world.due(a, now) { h.tell(now, .Again { ask: a, at: now })? } }
     while h.world.deal() is .Some(take) { h.tell(now, take)? }
     for s in 1..h.world.seats.len() {
         let seat = h.world.seats[s].clone()
