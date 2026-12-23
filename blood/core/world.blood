@@ -454,17 +454,19 @@ pub fn World.open_work_below(w: World, a: u64) -> bool {
 /// What you may answer when toron asks about work nobody could finish; the other way out is to drop it.
 pub const AGAIN: str = "Try again"
 
+/// `a` goes to the next one up the line, and says why.
+priv fn World.climb(mut w: World, a: u64, why: str) {
+    w.asks[a].text.push("\n(${w.name(w.asks[a].to)} $why)")
+    w.asks[a].to = .Some(w.up(a))
+    w.news(a)
+}
+
 /// Whoever owes `a` cannot go on with it, `why` in words that follow its name. A question moves on to
 /// the next one up the line. About work toron asks, somebody further up each time: what the captain
 /// could not settle once comes to you. So nothing goes round among agents.
 priv fn World.raise(mut w: World, a: u64, why: str) {
+    if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) { w.climb(a, why); return }
     let said = "${w.name(w.asks[a].to)} $why"
-    if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {
-        w.asks[a].text.push("\n($said)")
-        w.asks[a].to = .Some(w.up(a))
-        w.news(a)
-        return
-    }
     let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: said })
     let line = w.line(n)
     // The line gets shorter when somebody on it is gone.
@@ -731,9 +733,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }
             if w.asks[ask].to is .None | .Some(YOU) || w.asks[ask].kind is .Work { .. } | .Note { return .Some(.NotNow) }
-            let next = w.up(ask)
-            w.asks[ask].to = .Some(next)
-            w.news(ask)
+            w.climb(ask, "did not answer in time")
         }
         .Send { by, epoch, asks, patch } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }

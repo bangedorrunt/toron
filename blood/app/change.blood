@@ -84,7 +84,6 @@ fn changes(m: Model, program: u64) -> Vec<Node> {
     let out: Vec<Node> = []
     let said: Vec<Node> = []
     for (at, word) in words_of(m.world.programs[program].patch) { said.push(el("li", "", [words("code", "", at), words("span", "", word)])) }
-    if !said.is_empty() { out.push(el("div", "readers", [words("div", "what", "What reads this change, and what its author says of it"), el("ul", "", said)])) }
     let row: u64 = 0
     let to = m.heir(m.world.programs[program].asks[0])
     for f in files_of(m.world.programs[program].patch) {
@@ -107,6 +106,8 @@ fn changes(m: Model, program: u64) -> Vec<Node> {
         let file = el("details", "file", [el("summary", "top", top), el("div", "code", rows)])
         out.push(if f.plus + f.minus <= 80 { file.with("open", "") } else { file })
     }
+    let n = said.len()
+    if n > 0 { out.push(el("details", "file", [el("summary", "top", [words("span", "name", "${if n == 1 { "One place reads" } else { "$n places read" }} this change"), words("span", "what", "what its author says of each")]), el("ul", "readers", said)])) }
     out
 }
 

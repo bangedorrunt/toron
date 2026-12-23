@@ -266,7 +266,7 @@ test "a question climbs one rung at a time and stops at you" {
         does(mut w, .Late(3))
         assert w.asks[3].to == .Some(who)
     }
-    assert w.step(.Late(3)) == .Some(.NotNow)
+    assert w.step(.Late(3)) == .Some(.NotNow) && w.asks[3].text.contains("(other did not answer in time)")
 }
 
 test "what neither its crew nor the captain can settle comes to you, and does not go round" {

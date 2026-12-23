@@ -113,8 +113,7 @@ summary::-webkit-details-marker { display: none }
 .gave { color: var(--soft) }
 .earlier { align-self: flex-start; color: var(--busy); font-size: 13px }
 
-.readers { padding: 10px 16px; font-size: 13px }
-.readers ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.readers { margin: 0; padding: 10px 16px; font-size: 13px; list-style: none; display: grid; gap: 6px }
 .readers li { display: flex; gap: 10px; flex-wrap: wrap }
 .readers code { color: var(--soft) }
 .file > .top { gap: 10px; padding: 10px 16px; font-size: 13px }
