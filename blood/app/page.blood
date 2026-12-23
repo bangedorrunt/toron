@@ -35,6 +35,14 @@ pub fn watch(handle: u64) -> i32 {
     match p.model.watched() { .Some(s) => s.to_i32(), .None => -1i32 }
 }
 
+/// How many things wait on you.
+@export("page_needs")
+pub fn needs(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.world.duties(core.YOU).len().to_u32()
+}
+
 /// Takes one line of what `seat` does. One it cannot read is skipped.
 @export("page_hear")
 pub fn hear(handle: u64, seat: u32, line: [u8]) -> bool {

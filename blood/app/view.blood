@@ -6,11 +6,12 @@ pub fn view(m: Model) -> Node {
     let main = match m.at {
         .Ask(a) if a < w.asks.len() => ask_page(m, a)
         .Seat(s) if s < w.seats.len() => seat_page(m, s)
+        .Join => join_page(m)
         _ => inbox(m)
     }
     let kids: Vec<Node> = [side(m), el("main", "main", [main])]
     if m.find is .Some(f) { kids.push(finder(f)) }
-    el("div", "app", kids)
+    el("div", if m.at == .Inbox { "app" } else { "app inside" }, kids)
 }
 
 // The side: where you are, what is going on, who is working
@@ -25,7 +26,7 @@ priv fn side(m: Model) -> Node {
     ]
     for a in objectives(w) { kids.push(side_row(m, title_of(w.asks[a].text), "", state_color(w, a), .Ask(a))) }
     kids.push(el("div", "gap", []))
-    kids.push(words("div", "heading", "Agents"))
+    kids.push(el("div", "heading", [text("Agents"), words("button", "add", "+").with("aria-label", "Take on an agent").when("click", .Go(.Join))]))
     for s in 1..w.seats.len() {
         if w.seats[s].at is .Gone { continue }
         let (color, what) = doing(w, s)
@@ -39,7 +40,7 @@ priv fn doing(w: core.World, s: u64) -> (str, str) {
     match w.seats[s].at {
         .Busy => ("done", "working")
         .Called => ("busy", "starting")
-        .Capped => ("bad", "out of allowance")
+        .Capped => if w.seats[s].until == core.HELD { ("idle", "stopped") } else { ("bad", "out of allowance") }
         .Off | .Idle => ("idle", "resting")
         .Gone => ("idle", "gone")
     }
@@ -50,7 +51,7 @@ priv fn dot(color: str) -> Node { el("span", "dot $color", []) }
 priv fn side_row(m: Model, name: str, tail: str, color: str, place: Place) -> Node {
     let kids: Vec<Node> = [dot(color), words("span", "name", name)]
     if tail != "" { kids.push(words("span", if place == .Inbox { "count" } else { "what" }, tail)) }
-    let key = match place { .Inbox => "inbox", .Ask(a) => "o$a", .Seat(s) => "s$s" }
+    let key = match place { .Inbox => "inbox", .Ask(a) => "o$a", .Seat(s) => "s$s", .Join => "join" }
     let on = m.at == place
     el("button", if on { "row on" } else { "row" }, kids).keyed(key).when("click", .Go(place))
 }
@@ -97,7 +98,7 @@ priv fn need(m: Model, a: u64, first: bool) -> Node {
     el("article", "need", kids).keyed("need$a")
 }
 
-priv fn composer(m: Model, to: To, hint: str, verb: str) -> Node {
+fn composer(m: Model, to: To, hint: str, verb: str) -> Node {
     let draft = m.draft(to)
     let send = words("button", if draft == "" { "press" } else { "press first" }, verb).when("click", .Send(to))
     let field = El {
@@ -147,10 +148,11 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if !rows.is_empty() { kids.push(section("Everything under it", rows).keyed("tree")) }
     if program_of(w, a) is .Some(p) {
         if w.programs[p].why != "" && w.open(a) { kids.push(section("Sent back", [words("pre", "gave inset", w.programs[p].why)]).keyed("back")) }
-        kids.push(section("Changes", changes(w.programs[p].patch)).keyed("changes"))
+        kids.push(section("Changes", changes(m, p)).keyed("changes"))
     }
     let acts = doings(m, m.raised[a], m.ended[a])
     if !acts.is_empty() { kids.push(activity(m, acts)) }
+    if !w.open(a) && ask.parent is .None { kids.push(composer(m, .After(a), "What comes next?", "Start")) }
     if w.open(a) {
         if ask.to is .Some(s) && s != core.YOU { kids.push(composer(m, .Seat(s), "Tell ${w.seats[s].name} something", "Send")) }
         kids.push(el("div", "choices", [words("button", "press", "Drop it").when("click", .Drop(a))]).keyed("acts"))
@@ -193,6 +195,35 @@ priv fn branch(w: core.World, mut rows: Vec<Node>, a: u64, depth: u64) {
     }
 }
 
+// Taking on an agent
+
+priv fn join_page(m: Model) -> Node {
+    let roles: Vec<Node> = []
+    for (role, what) in [(core.Role.Captain, "Captain: plans and hands out"), (core.Role.Crew, "Crew: builds"), (core.Role.Reviewer, "Reviewer: judges before it lands")] {
+        roles.push(words("button", if m.role == role { "press on" } else { "press" }, what).when("click", .As(role)))
+    }
+    let harnesses: Vec<Node> = []
+    for (harness, what) in [("claude", "Claude Code"), ("opencode", "opencode")] {
+        harnesses.push(words("button", if m.harness == harness { "press on" } else { "press" }, what).when("click", .With(harness.clone())))
+    }
+    el("div", "page", [
+        words("h1", "title", "Take on an agent")
+        el("section", "section", [words("h2", "heading", "What it is for"), el("div", "choices", roles)])
+        el("section", "section", [words("h2", "heading", "What it runs in"), el("div", "choices", harnesses)])
+        el("section", "section", [words("h2", "heading", "Model"), entry(m, .Model, if m.harness == "claude" { "Claude Code's own choice, or a name such as sonnet" } else { "opencode's own choice, or provider/model" })])
+        el("section", "section", [words("h2", "heading", "Name"), entry(m, .Name, m.new_name())])
+        el("div", "choices", [words("button", "press first", "Take on").when("click", .Join)])
+    ]).keyed("join")
+}
+
+priv fn entry(m: Model, to: To, hint: str) -> Node {
+    .El(El {
+        tag: "input"
+        attrs: [("class", "field"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", m.draft(to))]
+        on: [("input", .Draft { to, text: "" }), ("Enter", .Join)]
+    })
+}
+
 // One agent: what it is on, and everything it does
 
 priv fn seat_page(m: Model, s: u64) -> Node {
@@ -204,7 +235,14 @@ priv fn seat_page(m: Model, s: u64) -> Node {
         words("h1", "title", w.seats[s].name)
         words("div", "from", if use_words == "" { "$role, $what" } else { "$role, $what, $use_words" })
     ]
-    if w.seats[s].why != "" { kids.push(words("div", "from", w.seats[s].why).keyed("why")) }
+    if w.seats[s].why != "" && w.seats[s].at is .Capped { kids.push(words("div", "from", w.seats[s].why).keyed("why")) }
+    if !(w.seats[s].at is .Gone) {
+        let acts: Vec<Node> = []
+        if m.held(s) { acts.push(words("button", "press first", "Go on").when("click", .Resume(s))) }
+        if w.seats[s].at is .Busy | .Called { acts.push(words("button", "press", "Stop").when("click", .Stop(s))) }
+        if m.held(s) || w.seats[s].at is .Off | .Idle { acts.push(words("button", "press", "Let go").when("click", .Leave(s))) }
+        kids.push(el("div", "choices", acts).keyed("acts"))
+    }
     for b in m.needs() { kids.push(need(m, b, b == m.needs()[0])) }
     let on = []
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].to == .Some(s) && !(w.asks[a].kind is .Note) { on.push(a) } }

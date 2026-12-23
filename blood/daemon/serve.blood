@@ -242,6 +242,7 @@ priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
         .Join { .. } | .Retire(_) | .Uncap(_) | .Shown => true
+        .Cap { until, .. } => until == core.HELD
         _ => false
     }
 }

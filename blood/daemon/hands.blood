@@ -101,7 +101,10 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         let seat = h.world.seats[s].clone()
         if seat.at is .Capped {
             h.hands.forget(s)
-            if now >= seat.until {
+            if seat.until == core.HELD {
+                // You stopped it: its process ends, and its session goes on when you say so.
+                if h.hands.alive(s, seat.epoch) && !h.hands.stop.any({ l => l.seat == s && l.epoch == seat.epoch }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: seat.epoch }) }
+            } else if now >= seat.until {
                 h.tell(now, .Uncap(s))?
             } else if seat.until - now > MOVE_MS && h.others_free(s) && h.world.holds(s) {
                 // Somebody else can do it meanwhile.

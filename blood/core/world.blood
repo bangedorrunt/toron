@@ -11,6 +11,8 @@
 namespace core
 
 pub const YOU: u64 = 0
+/// Until you say otherwise: how long a seat that you stopped stays that way.
+pub const HELD: i64 = 9_000_000_000_000
 /// How much trouble one piece of work may meet before toron asks up the tree.
 @derive(Copy, Eq, Hash, std.Json)
 pub struct Limits {
@@ -508,7 +510,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
             let mid = w.seats[seat].at is .Called | .Busy
-            w.seats[seat].at = .Off
+            // Out of allowance it stays, whatever becomes of the process.
+            if !(w.seats[seat].at is .Capped) { w.seats[seat].at = .Off }
             w.seats[seat].ear = false
             if mid {
                 w.seats[seat].crashes += 1

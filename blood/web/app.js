@@ -58,7 +58,13 @@ export async function open(wasm, root, send) {
     try { e.page_read(app, p, n); return dec.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   let due = false
-  const draw = () => { due = false; apply(root, JSON.parse(read(e.page_change(app)))) }
+  let needs = 0
+  const draw = () => {
+    due = false
+    apply(root, JSON.parse(read(e.page_change(app))))
+    const now = e.page_needs(app)
+    if (now !== needs) { page.needs?.(now, now > needs); needs = now }
+  }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
   let seat = -1
   const flush = () => {
@@ -143,6 +149,12 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   const root = document.body.appendChild(document.createElement('div'))
   const tell = line => fetch('tell', { method: 'POST', body: line })
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
+  // A question for you shows on the tab, and as a notice when you look elsewhere.
+  app.needs = (n, more) => {
+    document.title = n ? `(${n}) toron` : 'toron'
+    if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification('toron needs you', { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })
+  }
+  if (globalThis.Notification?.permission === 'default') addEventListener('click', () => Notification.requestPermission(), { once: true })
   app.clock()
   listen(root, app)
   follow(app)

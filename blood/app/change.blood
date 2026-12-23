@@ -11,12 +11,15 @@ fn program_of(w: core.World, a: u64) -> Option<u64> {
     .None
 }
 
-struct File { path: str, word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<(str, str)> = [] }
+/// `rows` are a kind, a line, and its number in the new text (in the old one for a line that went).
+struct File { path: str, word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<(str, str, u64)> = [] }
 
 /// The files of a patch as git writes it, each with its rows: a kind and a line.
 fn files_of(patch: str) -> Vec<File> {
     let out: Vec<File> = []
     let head = true
+    let old: u64 = 0
+    let new: u64 = 0
     for l in patch.split("\n") {
         if l.starts_with("diff --git ") {
             let i = std.text.find(l, " b/") ?? continue
@@ -27,28 +30,59 @@ fn files_of(patch: str) -> Vec<File> {
         if out.is_empty() { continue }
         let n = out.len() - 1
         if l.starts_with("@@ ") {
-            if !head { out[n].rows.push(("skip", "")) }
+            if !head { out[n].rows.push(("skip", "", 0)) }
             head = false
+            let (a, b) = starts(l)
+            old = a
+            new = b
         } else if head {
             if l.starts_with("new file") { out[n].word = "new" }
             if l.starts_with("deleted file") { out[n].word = "gone" }
             if l == "GIT binary patch" { out[n].word = "not text" }
-        } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(("plus", l[1..].clone())) }
-        else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(("minus", l[1..].clone())) }
-        else if l.starts_with(" ") { out[n].rows.push(("same", l[1..].clone())) }
+        } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(("plus", l[1..].clone(), new)); new += 1 }
+        else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(("minus", l[1..].clone(), old)); old += 1 }
+        else if l.starts_with(" ") { out[n].rows.push(("same", l[1..].clone(), new)); old += 1; new += 1 }
     }
     out
 }
 
-fn changes(patch: str) -> Vec<Node> {
+/// Where a hunk begins on both sides, from its `@@ -a,b +c,d @@`.
+priv fn starts(l: str) -> (u64, u64) {
+    let parts = l.split(" ")
+    if parts.len() < 3 { return (0, 0) }
+    (begin(parts[1]), begin(parts[2]))
+}
+
+priv fn begin(s: str) -> u64 { std.text.parse_u64(s[1..].clone().split(",")[0]) ?? 0 }
+
+/// What `row`, counted over all files, of a program is, for the agent that wrote it.
+fn Model.place_of(m: Model, program: u64, row: u64) -> str {
+    let at = row
+    for f in files_of(m.world.programs[program].patch) {
+        if at < f.rows.len() {
+            let r = f.rows[at]
+            return "About ${f.path} line ${r.2}${if r.0 == "minus" { ", which you took out" } else { "" }} (`${r.1.trim()}`)"
+        }
+        at -= f.rows.len()
+    }
+    "About your change"
+}
+
+fn changes(m: Model, program: u64) -> Vec<Node> {
     let out: Vec<Node> = []
-    for f in files_of(patch) {
+    let row: u64 = 0
+    let to = m.heir(m.world.programs[program].asks[0])
+    for f in files_of(m.world.programs[program].patch) {
         let lines: Vec<str> = []
         for r in f.rows { lines.push(r.1.clone()) }
         let html_lines = colored(f.path, lines)
         let rows: Vec<Node> = []
         for i in 0..f.rows.len() {
-            rows.push(if f.rows[i].0 == "skip" { el("div", "skip", []) } else { html("div", "code-line ${f.rows[i].0}", if html_lines[i] == "" { " " } else { html_lines[i].clone() }) })
+            let r = f.rows[i]
+            if r.0 == "skip" { rows.push(el("div", "skip", [])); row += 1; continue }
+            rows.push(el("div", "code-line ${r.0}", [words("span", "number", "${r.2}"), html("span", "text", if html_lines[i] == "" { " " } else { html_lines[i].clone() })]).when("click", .Line { program, row }))
+            if m.line == .Some((program, row)) && to is .Some(s) { rows.push(el("div", "remark", [composer(m, .Line { program, row }, "Tell ${m.world.seats[s].name} about this line", "Send")]).keyed("remark")) }
+            row += 1
         }
         let top: Vec<Node> = [words("span", "name", f.path)]
         if f.word != "" { top.push(words("span", "what", f.word)) }

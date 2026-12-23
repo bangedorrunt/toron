@@ -7,6 +7,8 @@ pub enum Place {
     Inbox
     Ask { ask: u64 }
     Seat { seat: u64 }
+    /// Taking on an agent.
+    Join
 }
 
 /// Where words you type go.
@@ -18,6 +20,13 @@ pub enum To {
     Answer { ask: u64 }
     /// To the agent that is on it, as news.
     Seat { seat: u64 }
+    /// To the agent that wrote it: about row `row` of the changes in `program`.
+    Line { program: u64, row: u64 }
+    /// To whoever finished `ask`, as what comes after it.
+    After { ask: u64 }
+    /// The name and the model of an agent to take on.
+    Name
+    Model
 }
 
 pub struct Model {
@@ -36,6 +45,11 @@ pub struct Model {
     /// Whether all of it shows, or the newest.
     whole: bool = false
     find: Option<Find> = .None
+    /// The row of a program's changes you are writing about.
+    line: Option<(u64, u64)> = .None
+    /// What an agent to take on would be.
+    role: core.Role = .Crew
+    harness: str = "claude"
     /// Messages for the daemon.
     pub out: Vec<str> = []
 }
@@ -49,6 +63,14 @@ pub enum Msg {
     /// Answers with one of the words the question offered.
     Say { ask: u64, text: str }
     Drop { ask: u64 }
+    Line { program: u64, row: u64 }
+    As { role: core.Role }
+    With { harness: str }
+    Join
+    /// Ends an agent's turn and keeps it still, or lets it go on.
+    Stop { seat: u64 }
+    Resume { seat: u64 }
+    Leave { seat: u64 }
     Whole
     /// Opens the finder, or closes it.
     Find
@@ -84,7 +106,7 @@ priv fn Model.seen(mut m: Model, at: i64) {
 /// The agent whose doings are on screen.
 pub fn Model.watched(m: Model) -> Option<u64> {
     match m.at {
-        .Inbox => .None
+        .Inbox | .Join => .None
         .Seat(s) => if s < m.world.seats.len() { .Some(s) } else { .None }
         .Ask(a) => if a < m.world.asks.len() && m.world.asks[a].to is .Some(s) && s != core.YOU { .Some(s) } else { .None }
     }
@@ -113,6 +135,23 @@ fn Model.set_draft(mut m: Model, to: To, move text: str) {
         if m.drafts[i].0 == to { m.drafts[i].1 = text; return }
     }
     m.drafts.push((to, text))
+}
+
+/// Whether you stopped `seat`.
+fn Model.held(m: Model, seat: u64) -> bool { m.world.seats[seat].at is .Capped && m.world.seats[seat].until == core.HELD }
+
+/// Who goes on with `ask`: whoever had it, or the captain once that one is gone.
+fn Model.heir(m: Model, ask: u64) -> Option<u64> {
+    if m.world.asks[ask].to is .Some(s) && s != core.YOU && !(m.world.seats[s].at is .Gone) { return .Some(s) }
+    m.captain()
+}
+
+/// The first short name nobody has.
+fn Model.new_name(m: Model) -> str {
+    for name in ["ada", "bo", "cy", "dee", "eli", "fay", "gus", "ivy", "jo", "kit", "lou", "mia"] {
+        if !m.world.seats.any({ s => s.name == name }) { return name.clone() }
+    }
+    "agent${m.world.seats.len()}"
 }
 
 fn Model.tell(mut m: Model, x: core.In) { m.out.push(std.json.encode(x)) }
@@ -163,6 +202,7 @@ fn Model.needs(m: Model) -> Vec<u64> {
     for a in m.world.duties(core.YOU) {
         match m.at {
             .Inbox => out.push(a)
+            .Join => {}
             .Ask(top) => if under(m.world, a, top) { out.push(a) }
             .Seat(s) => if m.world.asker(a) == .Some(s) { out.push(a) }
         }
@@ -207,16 +247,35 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Draft { to, text } => m.set_draft(to, text)
         .Send(to) => {
             let text = m.draft(to).trim()
-            if text == "" { return }
+            if text == "" || to is .Name | .Model { return }
             m.set_draft(to, "")
+            if to is .Seat(seat) && m.held(seat) { m.tell(.Uncap(seat)) }
+            if to is .Line { .. } { m.line = .None }
             m.tell(match to {
                 .Captain => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.captain(), kind: .Reply { choices: [] }, text, after: [] }
                 .Answer(ask) => .Answer { by: core.YOU, epoch: 0, ask, ok: true, text }
                 .Seat(seat) => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat), kind: .Note, text, after: [] }
+                .After(ask) => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.heir(ask), kind: .Reply { choices: [] }, text, after: [ask] }
+                .Line { program, row } => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.heir(m.world.programs[program].asks[0]), kind: .Note, text: "${m.place_of(program, row)}: $text", after: [] }
+                .Name | .Model => return
             })
         }
         .Say { ask, text } => m.tell(.Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
         .Drop(ask) => m.tell(.Drop { by: core.YOU, epoch: 0, ask, why: "you dropped it" })
+        .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
+        .As(role) => m.role = role
+        .With(harness) => m.harness = harness
+        .Join => {
+            let name = m.draft(.Name).trim()
+            if name == "" { name = m.new_name() }
+            let model = m.draft(.Model).trim()
+            m.tell(.Join { name, role: m.role, model: if model == "" { m.harness.clone() } else { "${m.harness}:$model" } })
+            m.set_draft(.Name, "")
+            m.go(.Inbox)
+        }
+        .Stop(seat) => m.tell(.Cap { seat, epoch: m.world.seats[seat].epoch, until: core.HELD, why: "you stopped it" })
+        .Resume(seat) => m.tell(.Uncap(seat))
+        .Leave(seat) => { m.tell(.Retire(seat)); m.go(.Inbox) }
         .Whole => m.whole = true
         .Find => m.find = if m.find is .None { .Some(Find.over(m, "")) } else { .None }
         .Seek(text) => m.find = .Some(Find.over(m, text))
@@ -240,5 +299,6 @@ priv fn Model.go(mut m: Model, place: Place) {
     m.at = place
     if m.watched() != was { m.acts = []; m.acting = .None }
     m.find = .None
+    m.line = .None
     m.whole = false
 }

@@ -77,6 +77,6 @@ test "the finder goes where it says" {
 test "a patch reads as its files" {
     let files = files_of("diff --git a/x/a.py b/x/a.py\nindex 1..2 100644\n--- a/x/a.py\n+++ b/x/a.py\n@@ -1,2 +1,2 @@\n one\n--- two\n++two\n@@ -9 +9 @@\n nine\ndiff --git a/new b/new\nnew file mode 100755\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+x\n")
     assert files.len() == 2 && files[0].path == "x/a.py" && files[1].word == "new"
-    assert files[0].rows == [("same", "one"), ("minus", "-- two"), ("plus", "+two"), ("skip", ""), ("same", "nine")]
+    assert files[0].rows == [("same", "one", 1), ("minus", "-- two", 2), ("plus", "+two", 2), ("skip", "", 0), ("same", "nine", 9)]
     assert files[1].plus == 1 && files[1].minus == 0
 }
