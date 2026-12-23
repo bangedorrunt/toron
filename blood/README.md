@@ -1,0 +1,52 @@
+# toron
+
+Several coding agents on one repository, landing on one main. One program, written in Blood; it lives beside the Rust
+version until that is retired.
+
+    cd your-repository
+    toron doctor                        whether everything is here
+    toron up                            open the address it prints
+    toron join ada captain claude       who talks to you and plans
+    toron join bob crew opencode:MODEL  who writes the code
+    toron ask "What you want done"
+
+`toron` alone lists the rest. Agents are Claude Code, opencode or pi, each in a pane of rex or tmux that you can
+watch and type into. A file `.toron-check` at the root of the repository is what everything has to pass to land.
+
+## How it works
+
+**One tree of asks.** Whatever anybody owes anybody is an ask: work, a question, a review, a note. An agent raises asks
+in pursuit of one it owes. Work ends when it is on main and its own check passes there; nobody can say "done". What
+nobody below can settle climbs, and ends with you.
+
+**No folders.** Agents work on one shared tip: main with every green change on it that has not landed yet. `look` reads
+and runs many things at once. `change` hands in edits and answers with everything they cause: the build, the tests,
+what the program really does, the code that reads what was changed, and what others changed meanwhile. `send` lands it,
+and is refused while a reader of the change has no word from its author.
+
+**One log.** What happened is a file that only grows. Everything else is worked out from it, by the same rules in the
+program, in the app and in the model checker.
+
+## Layout
+
+| Folder | What is in it |
+| --- | --- |
+| `core` | The rules, their laws and models |
+| `code` | Finds names, readers and places in a repository, in any language |
+| `daemon` | The program: log, server, panes, agents' tools (served by blood-mcp), the tip, the tree that lands |
+| `app`, `web` | The app, and the page it runs in |
+| `tools` | Building, and the checks below |
+
+## Building and checking
+
+Blood 0.0.19, and Clang 19 or newer for the app.
+
+    BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
+    blood test core code app daemon --release
+    python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
+    python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
+    python3 tools/chaos.py ./toron           the same for asks and wakes
+    python3 tools/harness.py claude ./toron  a real agent program against a scripted model; or opencode, pi
+
+What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,
+and by the random runs above.
