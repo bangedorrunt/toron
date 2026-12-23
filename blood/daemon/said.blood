@@ -11,6 +11,8 @@ pub fn House.show(h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     if lines.len() == 0 { return }
     let path = h.said_file(seat)
     let all = std.bytes.Bytes.new()
+    let owed = h.world.duties(seat)
+    if !owed.is_empty() { all.push_str("${std.json.encode(core.Said { kind: "for", id: "${h.world.root(owed[0])}" })}\n") }
     all.push_bytes(lines)
     if lines[lines.len() - 1] != '\n' { all.push_byte('\n') }
     if add(path, all.view_of()) { return }

@@ -13,6 +13,7 @@ toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron leave NAME                      end a seat for good; its work goes back
 toron models                          what each model landed, and what that took
+toron spent                           what each thing you asked for took
 toron log                             what happened, as it happens
 toron down                            end it all; toron up goes on from there"
 
@@ -38,7 +39,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "models", "watch", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     if args[0] == "watch" { return .Some(watch_page(c)) }
     let said = c.owner_says(args) catch {
@@ -66,7 +67,8 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
     let x: core.In = match args[0] {
         "status" if args.len() == 1 => return .Some(status(w))
         "status" => return .Some(w.story(std.text.parse_u64(args[1]) ?? return .None) ?? fail .Status { code: 404, text: "there is no ask ${args[1]}" })
-        "models" => return .Some(models(w, owner_house() ?? return .None))
+        "models" => return .Some(tallies(w, owner_house() ?? return .None, false))
+        "spent" => return .Some(tallies(w, owner_house() ?? return .None, true))
         "ask" if args.len() == 2 || args.len() == 4 && args[2] == "--to" => {
             let to = if args.len() == 4 { seat_of(w, args[3])? } else { captain_of(w)? }
             .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: args[1].clone(), after: [] }
@@ -129,31 +131,49 @@ fn status(w: core.World) -> str {
     "$s\n${w.show()}"
 }
 
-/// What a model has done here, over all seats that run it.
-priv struct Tally { model: str, landed: u64 = 0, back: u64 = 0, calls: u64 = 0, read: u64 = 0, wrote: u64 = 0 }
+/// What one model did, or what one thing you asked for took.
+priv struct Tally { of: str, landed: u64 = 0, back: u64 = 0, calls: u64 = 0, read: u64 = 0, wrote: u64 = 0 }
 
-/// A line for each model, for who picks one.
-priv fn models(w: core.World, house: str) -> str needs { std.sys.Fs } {
+/// A few lines for each thing you asked for, or for each model, for who picks one.
+priv fn tallies(w: core.World, house: str, by_ask: bool) -> str needs { std.sys.Fs } {
     let all: Vec<Tally> = []
+    if by_ask {
+        for a in 0..w.asks.len() {
+            all.push(Tally { of: "$a" })
+            if w.asks[a].kind is .Work { .. } && w.asks[a].end is .Paid { .. } { all[w.root(a)].landed += 1 }
+        }
+    }
     for s in 1..w.seats.len() {
         let i: u64 = 0
-        while i < all.len() && all[i].model != w.seats[s].model { i += 1 }
-        if i == all.len() {
-            let (landed, back) = w.record(w.seats[s].model)
-            all.push(Tally { model: w.seats[s].model.clone(), landed, back })
+        if !by_ask {
+            while i < all.len() && all[i].of != w.seats[s].model { i += 1 }
+            if i == all.len() {
+                let (landed, back) = w.record(w.seats[s].model)
+                all.push(Tally { of: w.seats[s].model.clone(), landed, back })
+            }
         }
+        let on = !by_ask
         let last = core.Said { kind: "" }
+        let was = i
         for l in (std.sys.Fs.read_text("$house/seats/${w.handle(s)}/said") ?? "").split("\n") {
             let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
-            if one.kind != "use" { continue }
+            if one.kind == "for" && by_ask {
+                i = std.text.parse_u64(one.id) ?? continue
+                on = i < all.len()
+            }
+            if one.kind != "use" || !on { continue }
             // The same call told again counts once, as told last.
-            if one.id != "" && one.id == last.id { all[i].calls -= 1; all[i].read -= last.read; all[i].wrote -= last.wrote }
-            all[i].calls += 1; all[i].read += one.read; all[i].wrote += one.wrote
+            if one.id != "" && one.id == last.id { all[was].calls -= 1; all[was].read -= last.read; all[was].wrote -= last.wrote } else { was = i }
+            all[was].calls += 1; all[was].read += one.read; all[was].wrote += one.wrote
             last = one
         }
     }
     let s = ""
-    for t in all { s.push("${t.model}\n  ${t.landed} landed, ${t.back} came back, ${t.calls} calls, ${t.read / 1000}k tokens read, ${t.wrote / 1000}k written${if t.landed > 0 { ", ${t.calls / t.landed} calls to a piece" } else { "" }}\n") }
+    for t in all {
+        if t.calls == 0 && by_ask { continue }
+        let name = if by_ask { "${t.of}  ${w.asks[std.text.parse_u64(t.of) ?? 0].text.split("\n")[0]}" } else { t.of.clone() }
+        s.push("$name\n  ${t.landed} landed, ${if by_ask { "" } else { "${t.back} came back, " }}${t.calls} calls, ${t.read / 1000}k tokens read, ${t.wrote / 1000}k written${if t.landed > 0 { ", ${t.calls / t.landed} calls to a piece" } else { "" }}\n")
+    }
     s
 }
 

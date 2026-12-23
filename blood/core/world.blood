@@ -289,6 +289,13 @@ pub fn World.duties(w: World, seat: u64) -> Vec<u64> {
     out
 }
 
+/// The ask that all of this began with.
+pub fn World.root(w: World, a: u64) -> u64 {
+    let at = a
+    while w.asks[at].parent is .Some(p) { at = p }
+    at
+}
+
 /// Whether a seat between turns should be launched or rung.
 pub fn World.rings(w: World, seat: u64) -> bool {
     seat != YOU && (w.seats[seat].at is .Off | .Idle) && !w.duties(seat).is_empty()

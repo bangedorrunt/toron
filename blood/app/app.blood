@@ -125,6 +125,7 @@ pub fn Model.watched(m: Model) -> Option<u64> {
 /// One line of what `seat` does. Another agent's line starts over.
 pub fn Model.hear(mut m: Model, seat: u64, move s: core.Said) {
     if m.acting != .Some(seat) { m.acts = []; m.acting = .Some(seat) }
+    if s.kind == "for" { return }
     if s.id != "" {
         let i = m.acts.len()
         while i > 0 {
