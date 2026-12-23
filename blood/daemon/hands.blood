@@ -112,7 +112,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
             }
             continue
         }
-        if h.world.rings(s) {
+        if h.world.rings(s) && !h.world.spent(s) {
             // One process to a session: an older one goes first.
             if h.hands.older(s, seat.epoch) is .Some(old) && !(seat.at is .Idle && seat.ear) {
                 if !h.hands.stop.any({ l => l.seat == s && l.epoch == old }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: old }) }
@@ -162,7 +162,7 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
 
 priv fn House.others_free(h: House, seat: u64) -> bool {
     for s in 1..h.world.seats.len() {
-        if s == seat || !(h.world.seats[s].role is .Crew) || h.world.seats[s].at is .Capped | .Gone { continue }
+        if s == seat || !(h.world.seats[s].role is .Crew) || h.world.seats[s].at is .Capped | .Gone || h.world.spent(s) { continue }
         if !h.world.asks.any({ a => a.to == .Some(s) && a.end is .Open && a.kind is .Work { .. } }) { return true }
     }
     false
