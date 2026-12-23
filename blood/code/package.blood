@@ -1,0 +1,7 @@
+/// What is in a repository's code and what reads what, from its tokens alone.
+Package {
+    name: "code"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "syntax", source: .Blood }]
+}

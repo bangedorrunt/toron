@@ -1,0 +1,14 @@
+namespace toron
+
+test "a version is found however a program puts it" {
+    assert version("git version 2.43.0") == .Some((2, 43))
+    assert version("git version 2.39.5 (Apple Git-154)") == .Some((2, 39))
+    assert version("2.1.356 (Claude Code)") == .Some((2, 1))
+    assert version("tmux next") == .None
+}
+
+test "free space is read from what df prints, long names and all" {
+    assert free_gb("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 264190836 25165824 47185920 35% /") == .Some(45)
+    assert free_gb("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/mapper/a-very-long-name--root 100 90 10 90% /home/some one") == .Some(0)
+    assert free_gb("df: no such file") == .None
+}

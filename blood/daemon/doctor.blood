@@ -1,0 +1,72 @@
+/// What toron needs on this machine, and whether it is there.
+namespace toron
+
+/// `Bad` stops toron from working here; `Aside` is worth knowing.
+@derive(Eq, std.Show)
+enum Health { Good, Aside, Bad }
+
+priv struct Finding { health: Health, text: str }
+
+/// `git merge-tree --write-tree`, which lays an agent's changes over main, came with this one.
+priv const GIT: (u64, u64) = (2, 38)
+
+/// The first version number in what a program says of itself.
+fn version(said: str) -> Option<(u64, u64)> {
+    for word in said.replace("\n", " ").split(" ") {
+        let parts = word.split(".")
+        if parts.len() < 2 { continue }
+        let major = std.text.parse_u64(parts[0]) ?? continue
+        return .Some((major, std.text.parse_u64(parts[1]) ?? continue))
+    }
+    .None
+}
+
+/// Free space in the one line `df -Pk` prints for a folder, in GB.
+fn free_gb(said: str) -> Option<u64> {
+    let lines = said.trim().split("\n")
+    let cells: Vec<str> = []
+    for c in lines[lines.len() - 1].split(" ") { if c != "" { cells.push(c.clone()) } }
+    if lines.len() < 2 || cells.len() < 6 { return .None }
+    .Some((std.text.parse_u64(cells[3]) ?? return .None) / 1048576)
+}
+
+/// What a program says when it runs; `None` when it is not there or says no.
+priv fn says(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return .None, std.sys.Nonzero { .. } => return .None }
+    .Some(if out.stdout.trim() == "" { out.stderr.trim() } else { out.stdout.trim() })
+}
+
+/// `toron doctor`: a line for each finding, and 1 when something is in the way.
+pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
+    let found: Vec<Finding> = []
+    match says(["git", "--version"]) {
+        .None => found.push(Finding { health: .Bad, text: "git is not installed" })
+        .Some(said) => {
+            let v = version(said) ?? (0, 0)
+            let old = v.0 < GIT.0 || (v.0 == GIT.0 && v.1 < GIT.1)
+            found.push(if old { Finding { health: .Bad, text: "$said is too old: toron needs ${GIT.0}.${GIT.1} or later" } } else { Finding { health: .Good, text: said } })
+        }
+    }
+    let begun = (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_some()
+    let branch = (try git(repo, ["symbolic-ref", "--short", "HEAD"])).ok() ?? ""
+    found.push(if !begun { Finding { health: .Bad, text: "$repo is not a git repository with a commit in it" } } else if branch == "" { Finding { health: .Bad, text: "$repo is not on a branch, and work lands on one" } } else { Finding { health: .Good, text: "work lands on $branch in $repo" } })
+    if says(["df", "-Pk", repo.clone()]) is .Some(said) {
+        if free_gb(said) is .Some(gb) { found.push(Finding { health: if gb < 2 { .Bad } else if gb < 10 { .Aside } else { .Good }, text: "$gb GB free for builds" }) }
+    }
+    let panes: u64 = 0
+    for p in ["rex --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: $said" }) } }
+    if panes == 0 { found.push(Finding { health: .Bad, text: "neither rex nor tmux is installed, so agents have no pane to work in" }) }
+    let harnesses: u64 = 0
+    for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"]) is .Some(said) { harnesses += 1; found.push(Finding { health: .Good, text: "agents: $h $said" }) } }
+    if harnesses == 0 { found.push(Finding { health: .Bad, text: "none of claude, opencode and pi is installed" }) }
+    let checked = std.sys.Fs.exists("$repo/.toron-check") ?? false
+    found.push(if checked { Finding { health: .Good, text: "everything that lands passes .toron-check" } } else { Finding { health: .Aside, text: "no .toron-check: work lands on its own check alone" } })
+    let bad: u8 = 0
+    for f in found {
+        if f.health == .Bad { bad = 1 }
+        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${match f.health { .Good => "ok   ", .Aside => "note ", .Bad => "FAIL " }}${f.text}\n"))
+    }
+    bad
+}

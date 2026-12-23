@@ -1,0 +1,454 @@
+/// What is in a repository's code and what reads what: enough to hand an agent the code its goal
+/// needs and, once it has changed some, the code that reads it. It looks at tokens and does not
+/// compile, so that it works in any language it has a lexer for and on code that is broken. It may
+/// name too much, and says why it names each.
+namespace code
+
+pub struct File { pub path: str, pub lines: Vec<str> }
+
+/// A function, a type, a constant: what has a name and can be shown by itself.
+pub struct Item {
+    pub file: u64
+    /// Its lines, from 0; `to` is the first one after it.
+    pub from: u64
+    pub to: u64
+    pub name: str
+    /// What it is in: a type, a trait, a module.
+    pub owner: str
+    /// It runs: a function, not a type or a constant.
+    pub runs: bool
+    /// A test, or something only tests use.
+    pub proves: bool
+    /// Every name in it, as often as it stands there; strings and comments aside.
+    words: Vec<str>
+    /// The names it calls or fills in.
+    calls: Vec<str>
+    /// The database tables its text writes and reads.
+    fills: Vec<str>
+    reads: Vec<str>
+}
+
+pub struct Code { pub files: Vec<File>, pub items: Vec<Item>, named: std.Map<str, Vec<u64>>, users: std.Map<str, Vec<u64>> }
+
+pub fn Code.of(move files: Vec<File>) -> Code {
+    let items: Vec<Item> = []
+    for f in 0..files.len() { scan(files[f], f, mut items) }
+    let named: std.Map<str, Vec<u64>> = std.Map.new()
+    for i in 0..items.len() { put(mut named, items[i].name, i) }
+    let users: std.Map<str, Vec<u64>> = std.Map.new()
+    for i in 0..items.len() {
+        for w in items[i].words {
+            if w == items[i].name || !named.contains(w) { continue }
+            // A type is used where it is named, a function where it is called.
+            let called = false
+            for c in items[i].calls { called = called || c == w }
+            let holds = false
+            if !called { for n in all(named, w) { holds = holds || !items[n].runs } }
+            if called || holds { put(mut users, w, i) }
+        }
+    }
+    Code { files, items, named, users }
+}
+
+priv fn put(mut m: std.Map<str, Vec<u64>>, k: str, i: u64) {
+    if !m.contains(k) { m.insert(k.clone(), []) }
+    let at = all(m, k)
+    if at.is_empty() || at[at.len() - 1] != i { at.push(i); m.insert(k.clone(), at) }
+}
+
+priv fn all(m: std.Map<str, Vec<u64>>, k: str) -> Vec<u64> { m.get_cloned(k) ?? [] }
+
+pub fn Item.id(i: Item) -> str { if i.owner == "" { i.name.clone() } else { "${i.owner}.${i.name}" } }
+
+pub fn Code.text(c: Code, i: u64) -> str {
+    let it = c.items[i]
+    std.text.join(c.files[it.file].lines[it.from..it.to].to_vec(), "\n")
+}
+
+/// The items `name` means: `f`, `Type.f` or `Type::f`.
+pub fn Code.find(c: Code, name: str) -> Vec<u64> {
+    let plain = name.trim().replace("::", ".").replace("()", "")
+    let last = plain.split(".")
+    let out: Vec<u64> = []
+    for i in all(c.named, last[last.len() - 1]) { if last.len() == 1 || c.items[i].id().ends_with(plain) { out.push(i) } }
+    out
+}
+
+// ---- reading a file
+
+/// An item that has begun and not ended.
+priv struct Open { kind: str, name: str, from: u64, depth: u64, words: Vec<str>, calls: Vec<str>, fills: Vec<str>, reads: Vec<str> }
+
+priv fn Open.new(kind: str, from: u64, depth: u64) -> Open { Open { kind: kind.clone(), name: "", from, depth, words: [], calls: [], fills: [], reads: [] } }
+
+priv const DEFINES: [str; 16] = ["fn", "struct", "enum", "trait", "impl", "const", "static", "type", "mod", "union", "class", "interface", "function", "def", "test", "let"]
+
+priv fn defines(ending: str, word: str) -> bool {
+    if (word == "test" && ending != "blood") || (word == "let" && ending == "rs") { return false }
+    for d in DEFINES { if d == word { return true } }
+    false
+}
+
+/// What holds items and is none itself.
+priv fn Open.holds(o: Open) -> bool { o.kind == "impl" || o.kind == "mod" || o.kind == "trait" || o.kind == "class" || o.kind == "interface" }
+
+priv struct Token { text: str, tone: syntax.Tone }
+
+priv struct Scan { file: u64, path: str, top: Vec<Open>, next: std.Option<Open>, depth: u64, out: Vec<Item> }
+
+priv fn scan(f: File, n: u64, mut items: Vec<Item>) {
+    let parts = f.path.split(".")
+    let ending = parts[parts.len() - 1].clone()
+    let lexer = syntax.start(ending)
+    let s = Scan { file: n, path: f.path.clone(), top: [], next: .None, depth: 0, out: [] }
+    for li in 0..f.lines.len() {
+        let line = f.lines[li]
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, line, mut spans)
+        let row: Vec<Token> = []
+        for p in spans { if p.tone != .Space { row.push(Token { text: line[p.start..p.end].clone(), tone: p.tone }) } }
+        if ending == "py" { s.dedent(f, li) }
+        // Without a closing brace or a semicolon an item ends before the next blank or outer line.
+        if s.next is .Some(o) { if o.from < li && s.depth == o.depth && o.name != "" && (line.trim() == "" || (!row.is_empty() && defines(ending, row[0].text)) || line.starts_with("pub ") || line.starts_with("///")) { s.end(li, f) } }
+        s.row(ending, row, li, f)
+    }
+    s.end(f.lines.len(), f)
+    loop {
+        if s.top.is_empty() { break }
+        s.close(f.lines.len(), f)
+    }
+    for i in s.out { items.push(i.clone()) }
+}
+
+/// Python ends a block by where the next line begins.
+priv fn Scan.dedent(mut s: Scan, f: File, li: u64) {
+    let line = f.lines[li]
+    if line.trim() == "" || line.trim().starts_with("#") { return }
+    let at = line.len() - line.trim_start().len()
+    loop {
+        if s.top.is_empty() || s.top[s.top.len() - 1].depth < at { break }
+        let to = li
+        loop { if to == 0 || f.lines[to - 1].trim() != "" { break }; to -= 1 }
+        s.close(to, f)
+    }
+}
+
+priv fn Scan.row(mut s: Scan, ending: str, row: Vec<Token>, li: u64, f: File) {
+    let k: u64 = 0
+    loop {
+        if k >= row.len() { break }
+        let t = row[k]
+        k += 1
+        match t.tone {
+            .Comment => {}
+            .StringLit => s.tables(t.text)
+            .Punctuation | .Operator => for b in t.text.chars() { s.mark(b, li, f) }
+            _ => {
+                let word = t.text
+                if !named(word) { continue }
+                let inside = !s.top.is_empty() && !s.top[s.top.len() - 1].holds()
+                if defines(ending, word) && s.next.is_none() && !inside {
+                    let depth = if ending == "py" { f.lines[li].len() - f.lines[li].trim_start().len() } else { s.depth }
+                    s.next = .Some(Open.new(word, li, depth))
+                    continue
+                }
+                let call = k < row.len() && (row[k].text.starts_with("(") || (row[k].text.starts_with("{") && word.byte(0) < 97) || row[k].text.starts_with("!"))
+                let dotted = k < row.len() && row[k].text == "." && k + 1 < row.len()
+                s.word(word, call, dotted)
+            }
+        }
+    }
+    if ending == "py" {
+        if s.next is .Some(o) { if f.lines[li].trim().ends_with(":") { s.top.push(o.clone()); s.next = .None } else if s.depth == 0 && o.kind != "def" && o.kind != "class" { s.end(li + 1, f) } }
+    }
+}
+
+priv fn named(w: str) -> bool {
+    w != "" && letter(w.byte(0))
+}
+
+priv fn letter(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+/// A name at this point: of the item that begins here, or one that the item around it uses.
+priv fn Scan.word(mut s: Scan, w: str, call: bool, dotted: bool) {
+    if s.next is .Some(o) {
+        let o = o.clone()
+        if o.kind == "impl" {
+            // `impl Trait for Type`: the last name before the brace counts.
+            if w != "where" { o.name = w.clone() }
+        } else if o.name == "" || o.name.ends_with(".") {
+            o.name.push(w)
+            if dotted { o.name.push(".") }
+        } else { o.words.push(w.clone()); if call { o.calls.push(w.clone()) } }
+        s.next = .Some(o)
+        return
+    }
+    if s.top.is_empty() { return }
+    let last = s.top.len() - 1
+    s.top[last].words.push(w.clone())
+    if call { s.top[last].calls.push(w.clone()) }
+}
+
+priv fn Scan.mark(mut s: Scan, c: u32, li: u64, f: File) {
+    if c == '{' || c == '(' || c == '[' {
+        if c == '{' { if s.next is .Some(o) { if o.depth == s.depth { s.top.push(o.clone()); s.next = .None } } }
+        s.depth += 1
+    } else if c == '}' || c == ')' || c == ']' {
+        s.depth = if s.depth == 0 { 0 } else { s.depth - 1 }
+        if c == '}' && !s.top.is_empty() && s.top[s.top.len() - 1].depth == s.depth && !f.path.ends_with(".py") { s.close(li + 1, f) }
+    } else if c == ';' { if s.next is .Some(o) { if o.depth == s.depth { s.end(li + 1, f) } } }
+}
+
+/// What a query in a string writes and reads.
+priv fn Scan.tables(mut s: Scan, text: str) {
+    let words = text.replace("(", " ").replace("\"", " ").replace("\\", " ").replace(",", " ").split(" ")
+    for i in 1..words.len() {
+        let t = lower(words[i].trim())
+        if t == "" || !named(t) { continue }
+        let w = words[i - 1].trim()
+        let fill = w == "INTO" || w == "UPDATE"
+        let read = w == "FROM" || w == "JOIN"
+        if !fill && !read { continue }
+        if s.next is .Some(o) { let o = o.clone(); if fill { o.fills.push(t.clone()) } else { o.reads.push(t.clone()) }; s.next = .Some(o); continue }
+        if s.top.is_empty() { continue }
+        let last = s.top.len() - 1
+        if fill { s.top[last].fills.push(t.clone()) } else { s.top[last].reads.push(t.clone()) }
+    }
+}
+
+/// The item without a body that is under way ends before line `to`.
+priv fn Scan.end(mut s: Scan, to: u64, f: File) {
+    if s.next is .Some(o) { let o = o.clone(); s.next = .None; s.add(o, to, f) }
+}
+
+priv fn Scan.close(mut s: Scan, to: u64, f: File) { if (try s.top.pop()) is .Ok(o) { s.add(o, to, f) } }
+
+priv fn Scan.add(mut s: Scan, o: Open, end: u64, f: File) {
+    let to = end
+    if o.kind == "impl" || o.kind == "mod" || o.name == "" { return }
+    let owner = ""
+    let proves = o.kind == "test" || s.path.contains("/tests/") || s.path.ends_with("_tests.blood") || s.path.ends_with("_test.py") || s.path.contains(".test.")
+    for h in s.top { if h.kind == "mod" { proves = proves || h.name == "tests" } else { owner = h.name.clone() } }
+    let name = o.name.clone()
+    if (try std.text.rfind(name, ".")) is .Ok(i) { owner = name[0..i].clone(); name = o.name[i + 1..].clone() }
+    // What is written right above it belongs to it.
+    let from = o.from
+    loop {
+        if from == 0 { break }
+        let up = f.lines[from - 1].trim()
+        if !(up.starts_with("//") || up.starts_with("#[") || up.starts_with("@")) { break }
+        from -= 1
+    }
+    loop { if to <= o.from + 1 || f.lines[to - 1].trim() != "" { break }; to -= 1 }
+    s.out.push(Item { file: s.file, from, to, name, owner, runs: o.kind == "fn" || o.kind == "def" || o.kind == "function" || o.kind == "test", proves, words: o.words.clone(), calls: o.calls.clone(), fills: o.fills.clone(), reads: o.reads.clone() })
+}
+
+// ---- what a goal needs
+
+/// The parts of a name, small: `print_status` and `printStatus` are both `print` and `status`.
+priv fn parts(word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..word.len() + 1 {
+        let edge = i == word.len() || word.byte(i) == 95 || (upper(word.byte(i)) && !upper(word.byte(i - 1)))
+        if !edge { continue }
+        let p = lower(word[from..i])
+        if p.starts_with("_") { p = p[1..].clone() }
+        if p.len() > 1 { out.push(p) }
+        from = i
+    }
+    out
+}
+
+priv fn upper(b: u8) -> bool { b >= 65 && b <= 90 }
+
+/// The names in plain text.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: std.Option<u64> = .None
+    for i in 0..text.len() + 1 {
+        let on = i < text.len() && (letter(text.byte(i)) || (from.is_some() && text.byte(i) >= 48 && text.byte(i) <= 57))
+        if on && from.is_none() { from = .Some(i) }
+        if !on { if from is .Some(a) { out.push(text[a..i].clone()); from = .None } }
+    }
+    out
+}
+
+/// How much each item has to do with `goal`: what rare words they share, more for what the goal names.
+pub fn Code.near(c: Code, goal: str) -> Vec<f64> {
+    let asked = words(goal)
+    let query: std.Map<str, u64> = std.Map.new()
+    for w in asked { for p in parts(w) { if !query.contains(p) { query.insert(p.clone(), query.len()) } } }
+    let n = c.items.len()
+    let holds: Vec<u64> = std.Vec.filled(query.len(), 0)
+    let counts: Vec<Vec<u64>> = []
+    let sizes: Vec<u64> = []
+    let whole: u64 = 0
+    for it in c.items {
+        let tf: Vec<u64> = std.Vec.filled(query.len(), 0)
+        let size: u64 = 0
+        for w in it.words { for p in parts(w) { size += 1; if query.lookup(p) is .Some(q) { tf[q] += 1 } } }
+        for p in parts(it.name) { size += 1; if query.lookup(p) is .Some(q) { tf[q] += 2 } }
+        for q in 0..tf.len() { if tf[q] > 0 { holds[q] += 1 } }
+        counts.push(tf); sizes.push(size); whole += size
+    }
+    let usual = whole.to_f64() / std.num.max(n, 1).to_f64()
+    let out: Vec<f64> = []
+    for i in 0..n {
+        let it = c.items[i]
+        let s: f64 = 0.0
+        for q in 0..holds.len() {
+            let tf = counts[i][q].to_f64()
+            if tf == 0.0 { continue }
+            let rare = (1.0 + (n.to_f64() - holds[q].to_f64() + 0.5) / (holds[q].to_f64() + 0.5)).ln()
+            s += rare * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * sizes[i].to_f64() / usual))
+        }
+        let own = parts(it.name)
+        let said = false
+        for w in asked { said = said || (w == it.name && w.len() > 3) }
+        if said { s *= 2.0 }
+        if goal.contains(c.files[it.file].path) { s *= 1.4 }
+        let hits: u64 = 0
+        for p in own { if query.lookup(p) is .Some(q) { if holds[q] * 5 < n { hits += 1 } } }
+        s *= 1.0 + 0.35 * hits.to_f64()
+        out.push(s)
+    }
+    out
+}
+
+/// What to show for `goal` in about `room` tokens, in the order of the files.
+pub fn Code.slice(c: Code, goal: str, room: u64) -> Vec<u64> {
+    let near = c.near(goal)
+    let order: Vec<u64> = []
+    for i in 0..near.len() { order.push(i) }
+    order.sort_by_key() { i => 0.0 - near[i] }
+    let left = room
+    let tests: u64 = 0
+    let out: Vec<u64> = []
+    for i in order {
+        if out.len() >= 50 || near[i] == 0.0 { break }
+        let size = c.text(i).len() / 4
+        if size > left || size > room / 2 || (c.items[i].proves && tests == 2) { continue }
+        if c.items[i].proves { tests += 1 }
+        left -= size
+        out.push(i)
+    }
+    out.sort()
+    out
+}
+
+// ---- what a change reaches
+
+/// Code that reads what a change writes, and how it does.
+pub struct Reader { pub item: u64, pub why: str, near: u64 }
+
+/// What a patch adds, on the lines it has once it is in.
+priv struct Added { file: u64, line: u64, text: str }
+
+priv fn Code.added(c: Code, patch: str) -> Vec<Added> {
+    let out: Vec<Added> = []
+    let file: std.Option<u64> = .None
+    let at: u64 = 0
+    for l in patch.split("\n") {
+        if l.starts_with("+++ ") {
+            file = .None
+            for f in 0..c.files.len() { if l == "+++ b/${c.files[f].path}" { file = .Some(f) } }
+        } else if l.starts_with("--- ") || l.starts_with("diff ") { continue } else if l.starts_with("@@") {
+            let new = l.split("+")
+            if new.len() > 1 { at = std.text.parse_u64(new[1].split(" ")[0].split(",")[0]) ?? 1 }
+        } else if l.starts_with("+") {
+            if file is .Some(f) { out.push(Added { file: f, line: std.num.max(at, 1) - 1, text: l[1..].clone() }) }
+            at += 1
+        } else if l.starts_with("-") { if file is .Some(f) { out.push(Added { file: f, line: std.num.max(at, 1) - 1, text: "" }) } } else { at += 1 }
+    }
+    out
+}
+
+/// The items a patch changes or adds; `c` is the code with the patch in it.
+pub fn Code.changed(c: Code, patch: str) -> Vec<u64> {
+    let added = c.added(patch)
+    let out: Vec<u64> = []
+    for i in 0..c.items.len() {
+        let it = c.items[i]
+        for a in added { if a.file == it.file && a.line >= it.from && a.line < it.to { out.push(i); break } }
+    }
+    out
+}
+
+/// Who reads what the patch writes: the users of what it changed, and whoever reads the tables that
+/// its new code fills, one call further than the query itself. Tests are left out, they run anyway.
+pub fn Code.readers(c: Code, patch: str) -> Vec<Reader> {
+    let changed = c.changed(patch)
+    let out: Vec<Reader> = []
+    // Tables come first: no compiler says anything about them.
+    let tables: Vec<str> = []
+    for a in c.added(patch) {
+        let proves = false
+        for i in changed { let it = c.items[i]; proves = proves || (it.proves && it.file == a.file && a.line >= it.from && a.line < it.to) }
+        if proves { continue }
+        for w in words(a.text) {
+            if !a.text.contains("$w(") { continue }
+            let users = all(c.users, w).filter() { u => !c.items[u].proves }
+            if users.len() > 6 { continue }
+            for d in all(c.named, w) { for t in c.items[d].fills { if !has(tables, t) { tables.push(t.clone()) } } }
+        }
+    }
+    for t in tables {
+        for q in 0..c.items.len() {
+            if c.items[q].proves || !c.items[q].runs || !has(c.items[q].reads, t) { continue }
+            let from = c.items[q].name
+            for u in all(c.users, from) {
+                c.reader(mut out, changed, u, "reads the table $t through ${c.items[q].id()}, and new code writes there", 3)
+                for w in c.items[u].calls {
+                    // Only what is handed a row of the same kind reads it too.
+                    for x in all(c.named, w) { if x != q && c.items[x].runs && share(c, q, x) { c.reader(mut out, changed, x, "is handed what ${c.items[u].id()} reads from the table $t, and new code writes there", 2) } }
+                }
+            }
+        }
+    }
+    for i in changed {
+        if c.items[i].proves { continue }
+        let users = all(c.users, c.items[i].name).filter() { u => !c.items[u].proves }
+        if users.len() <= 6 { for u in users { c.reader(mut out, changed, u, "uses ${c.items[i].id()}, which changed", 1) } }
+    }
+    out.sort_by_key() { r => 3 - r.near }
+    out
+}
+
+/// Whether `x` names a type that `q` names as well: a row of the table, most of the time.
+priv fn share(c: Code, q: u64, x: u64) -> bool {
+    let head = c.head(x)
+    for w in words(c.head(q)) { if upper(w.byte(0)) && !all(c.named, w).is_empty() && has(words(head), w) { return true } }
+    false
+}
+
+/// The line or lines an item begins with, up to its body.
+pub fn Code.head(c: Code, i: u64) -> str {
+    let text = c.text(i)
+    let out = ""
+    for l in text.split("\n") {
+        let l = l.trim()
+        if l.starts_with("//") || l.starts_with("#[") || l.starts_with("@") { continue }
+        if out != "" { out.push(" ") }
+        out.push(l.split("{")[0].trim())
+        if l.contains("{") || l.ends_with(";") || out.len() > 300 { break }
+    }
+    out
+}
+
+priv fn has(xs: Vec<str>, x: str) -> bool { for y in xs { if y == x { return true } }; false }
+
+priv fn Code.reader(c: Code, mut out: Vec<Reader>, changed: Vec<u64>, i: u64, why: str, near: u64) {
+    if c.items[i].proves { return }
+    for x in changed { if x == i { return } }
+    for r in out { if r.item == i { return } }
+    out.push(Reader { item: i, why: why.clone(), near })
+}
+
+priv fn lower(s: str) -> str {
+    let out = ""
+    for c in s.chars() { std.text.push_scalar(mut out, if c >= 65 && c <= 90 { c + 32 } else { c }) }
+    out
+}
