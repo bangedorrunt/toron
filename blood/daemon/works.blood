@@ -192,17 +192,18 @@ priv fn lines(s: str) -> Vec<str> { if s == "" { [] } else { s.split("\n") } }
 /// What an agent has changed and not joined yet.
 priv fn open_ref(name: str) -> str { "refs/toron/open/$name" }
 
-/// The code as this agent has it: the tip, with its own open change. Also whether the two clash;
-/// then git's marks stand in it, and the change itself stays as it was made until they are settled.
-pub fn Works.mine(w: Works) -> (str, bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+/// The tip, and the code as this agent has it: that with its own open change. Also whether the two
+/// clash; then git's marks stand in it, and the change itself stays as it was made until they are
+/// settled. The three belong together: asked for one by one, main could move in between.
+pub fn Works.mine(w: Works) -> (str, str, bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let tip = w.tip()?
-    let open = (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])).ok() ?? return (tip, false)
+    let open = (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])).ok() ?? return (tip.clone(), tip, false)
     // An open change is one commit, on the tip it was made on.
     let base = git(w.repo, ["rev-parse", "$open^"])?
-    if base == tip { return (open, false) }
+    if base == tip { return (tip, open, false) }
     let (tree, clash) = w.merge(base, tip, open)?
-    if clash { return (git(w.repo, ["commit-tree", tree, "-p", tip, "-m", "${w.name}: a clash"])?, true) }
-    (w.hold(tree, tip)?, false)
+    let rev = if clash { git(w.repo, ["commit-tree", tree, "-p", tip.clone(), "-m", "${w.name}: a clash"])? } else { w.hold(tree, tip)? }
+    (tip, rev, clash)
 }
 
 /// Keeps `tree` as this agent's open change on `tip`.
@@ -489,7 +490,7 @@ priv fn Works.on_path(w: Works, program: str) -> bool needs { std.sys.Fs } {
 /// Answers many questions about the code at once: an item's name, a file, a part of one, a pattern,
 /// or a command to run there.
 pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Refused } {
-    let (rev, _) = w.mine()?
+    let (_, rev, _) = w.mine()?
     let c = code_at(w.repo, rev)?
     let m = w.mind()
     let out: Vec<str> = []
@@ -568,16 +569,14 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
     let m = w.mind()
     m.looks = 0
     let edits = edits.clone()
-    let tip = w.tip()?
-    let (rev, clash) = w.mine()?
+    let (tip, rev, clash) = w.mine()?
     let b = w.bench(rev)?
     let r = try w.change_at(b.dir, mut m, tip, rev, clash, edits, why)
     // Somebody joined in between: the same again on top of theirs.
     for _ in 0..4 {
         if !(r is .Ok(Outcome { late: true, .. })) { break }
         edits = []
-        tip = w.tip() catch { e => { b.leave(); fail e } }
-        let (now, met) = w.mine() catch { e => { b.leave(); fail e } }
+        let (tip, now, met) = w.mine() catch { e => { b.leave(); fail e } }
         lay_out(w.repo, b.dir, now) catch { e => { b.leave(); fail e } }
         r = try w.change_at(b.dir, mut m, tip, now, met, edits, why)
     }

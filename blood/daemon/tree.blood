@@ -114,6 +114,7 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
         let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
         if machine(r.said) is .Some(why) { return why }
         if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
+        let _ = git(t.dir, ["commit", "-qa", "--amend", "--allow-empty", "--no-verify", "--no-edit"])?
         mine = git(t.dir, ["rev-parse", "HEAD"])?
         if !t.move_main(base, mine)? { return "main moved meanwhile" }
     }
@@ -183,6 +184,8 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
             fail Refused { why }
         }
         if v.red == "" {
+            // What the checks rewrote themselves, a lock file say, is part of what was green.
+            let _ = git(t.dir, ["add", "-u"])?
             let commit = t.seal(r.house, number, v.done)?
             loop {
                 let moved = try t.move_main(base, commit)

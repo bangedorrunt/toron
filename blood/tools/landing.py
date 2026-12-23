@@ -16,7 +16,9 @@ git("init", "-qb", "main"); git("config", "user.name", "you"); git("config", "us
 lines = [f"line {i} = empty" for i in range(pieces)]
 open(f"{repo}/table.txt", "w").write("\n".join(lines) + "\n")
 # The repository's own check: no line may say "broken".
-open(f"{repo}/.toron-check", "w").write("sleep 0.1; ! grep -n broken table.txt\n")
+# It also writes a file that git tracks, as a build writes its lock file.
+open(f"{repo}/lock", "w").write("")
+open(f"{repo}/.toron-check", "w").write("sleep 0.1; ! grep -n broken table.txt && cksum table.txt > lock\n")
 git("add", "-A"); git("commit", "-qm", "start")
 
 # A crew that does its work in one of three ways the first time, and right after it came back.
@@ -161,7 +163,8 @@ for n, a in work:
 if table != [f"line {i} = full" for i in range(pieces)]: wrong.append(f"main is not what was asked for: {[l for l in table if 'full' not in l]}")
 landed = sum(p["stage"] == "Landed" for p in w["programs"]); commits = sum(a.endswith("@toron") for a in git("log", "--format=%ae", "main").split("\n"))
 if landed != commits: wrong.append(f"{landed} programs are reported as landed, main has {commits} commits")
-if git("diff", "--name-only", "main", "refs/toron/tip") not in ["", "theirs"]: wrong.append("the tip holds what nobody will land: " + git("diff", "--stat", "main", "refs/toron/tip"))
+if git("diff", "--name-only", "main", "refs/toron/tip") .replace("lock", "").strip() not in ["", "theirs"]: wrong.append("the tip holds what nobody will land: " + git("diff", "--stat", "main", "refs/toron/tip"))
+if git("show", "main:lock") != subprocess.run(["cksum", "table.txt"], cwd=repo, capture_output=True, text=True).stdout.strip(): wrong.append("the lock file on main is not what the last check wrote")
 if git("status", "--porcelain"): wrong.append("the checkout is not clean: " + git("status", "--porcelain"))
 back = sum(p["stage"] == "Back" for p in w["programs"])
 daemon.terminate(); daemon.wait(); time.sleep(1.3)

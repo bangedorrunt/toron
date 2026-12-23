@@ -60,7 +60,7 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
                     defer left.release_mutex()
                     provide { std.sys.Process = Cut(left) } { let _ = try w.change([edit], [], "x") }
                     // It is as it was, or open, or on the tip; never something else.
-                    let (rev, _) = w.mine()?
+                    let (_, rev, _) = w.mine()?
                     if at(repo, rev)?.contains("${row(i, to)}\n") {
                         if at(repo, w.tip()?)?.contains("${row(i, to)}\n") { tip[i] = to; red[i] = 0 } else { red[i] = to }
                     }
@@ -105,7 +105,7 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
         for j in 1..WHO {
             let sees = tip.clone()
             if red[j] > 0 { sees[j] = red[j] }
-            let (rev, clash) = all[j].mine()?
+            let (_, rev, clash) = all[j].mine()?
             if clash { return "a clash after$did" }
             if at(repo, rev)? != page(sees) { return "a$j sees the wrong code after$did" }
         }
@@ -155,6 +155,62 @@ priv fn yours_lands() -> str needs { std.sys.Host } fails { Refused, std.sys.IoE
     apply(repo, w.pack([Word { reader: "two", word: "one more is still right" }, Word { reader: "a test", word: "there are none here" }])?)?
     if git(repo, ["status", "--porcelain"])? != "M  a.rs" || !git(repo, ["show", ":a.rs"])?.contains("    7\n") { return "it did not land" }
     ""
+}
+
+/// Puts main on `to` just before command number `left`.
+priv layer Meddle(left: std.sync.Shared<std.sync.Mutex<i64>>, repo: str, to: str): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if left.with_mutex({ mut n => n -= 1; n == 0 }) { let _ = try git(repo, ["update-ref", "refs/heads/main", to.clone()]) }
+        std.sys.Process.run_status(cmd)?
+    }
+    ..
+}
+
+/// Somebody else's next line 0, as a commit that main can go to.
+priv fn next_main(repo: str, mut v: Vec<u64>, to: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    v[0] = to
+    std.sys.Fs.write("$repo/page", std.bytes.of_str(page(v)))?
+    let _ = git(repo, ["commit", "-qam", "theirs"])?
+    git(repo, ["rev-parse", "HEAD"])?
+}
+
+priv fn meddled() -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("toron-meddle")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    let v: Vec<u64> = [0, 0, 0, 0]
+    std.sys.Fs.write("$repo/page", std.bytes.of_str(page(v)))?
+    std.sys.Fs.write("$repo/.toron-check", std.bytes.of_str("! grep red page\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    let w = Works { repo: repo.clone(), house, name: "a" }
+    let _ = w.begin([1], "line 1", [])?
+    for n in 1..10u64 {
+        // Main moves during a change that is red, and so stays with its author, and once more after it.
+        let first = next_main(repo, mut v, 4 * n)?
+        let second = next_main(repo, mut v, 4 * n + 2)?
+        let _ = git(repo, ["update-ref", "refs/heads/main", "HEAD~2"])?
+        let left = std.sync.Shared.new_mutex<i64>(n.to_i64())
+        defer left.release_mutex()
+        provide { std.sys.Process = Meddle(left, repo, first) } { let _ = w.change([Edit { file: "page", find: row(1, v[1]), replace: row(1, 2 * n + 1) }], [], "x")? }
+        let _ = git(repo, ["update-ref", "refs/heads/main", second])?
+        let said = w.change([Edit { file: "page", find: row(1, 2 * n + 1), replace: row(1, 2 * n) }], [], "x")?
+        v[1] = 2 * n
+        if at(repo, w.tip()?)? != page(v) { return "main moved before command $n: $said" }
+        let _ = git(repo, ["update-ref", "refs/heads/main", TIP])?
+    }
+    ""
+}
+
+test "whenever main moves during a change, what others did stays theirs" {
+    provide { std.sys.Host } {
+        let wrong = meddled() catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
+        assert wrong == ""
+    }
 }
 
 test "edits go in together or not at all, and a file can go away" {
