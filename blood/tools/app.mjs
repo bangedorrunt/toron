@@ -194,6 +194,15 @@ try {
   const [, jwt, k] = /vapid t=(\S+), k=([\w-]+)/.exec(rang) ?? [], [head, claims, sign] = (jwt ?? '..').split('.'), point = Buffer.from(k ?? '', 'base64url')
   need('signed by the key the phone was told', k === name && point.length === 65 && verify('sha256', Buffer.from(`${head}.${claims}`), { key: createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') } }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sign, 'base64url')) && JSON.parse(Buffer.from(claims, 'base64url')).aud === 'https://web.push.apple.com')
   need('whoever carries it reads nothing of it', !rang.includes('Red')); need('the phone gets the words from here', (await (await its('need')).text()).includes('Red or blue?'))
+  // Another machine's app, with the door to it put where Rex would put it: what it needs rings here too.
+  const far = top + '/far', attic = spawn(top + '/bin/toron', ['app', '--port', port + 1, '--web', here + '/web'], { env: { ...env, TORON_HOME: far }, stdio: 'ignore' })
+  await until(() => fs.existsSync(far + '/door')); await fetch('reach/attic', { method: 'POST', body: '' }); fs.writeFileSync(env.TORON_HOME + '/run/attic', fs.readFileSync(far + '/door'))
+  need('another machine is there', await until(async () => (await fetch('m/attic/ready')).ok)); await wait(1200)
+  const rings = () => fs.readFileSync(top + '/rang', 'utf8').split(bell).length - 1, before = rings()
+  execFile(top + '/bin/toron', ['ring', 'Which attic?'], { env: { ...env, TORON_HOME: far } })
+  need('what needs you there rings your phone as well', await until(() => rings() > before)); await wait(1500); need('once', rings() === before + 1, `${rings() - before}`); need('with its words', (await (await its('need')).text()) === 'Which attic?')
+  await fetch('gone', { method: 'POST', body: '{"Machine":{"label":"attic"}}' }); attic.kill()
+
   await press('Put out', '.page'); await press('Put out', '.dlg .ft'); need('put out, it gets nowhere', await until(async () => (await its('ready')).status === 401)); need('and hears nothing more', await until(() => ended))
   await press('Close', '.page'); await sees('the way closes', 'Closed', '.page')
 

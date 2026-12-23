@@ -65,11 +65,14 @@ priv fn ticket_for(home: str, host: str, now_s: i64) -> str needs { std.sys.Host
     "$said.${url64(sign[..])}"
 }
 
-/// `toron ring WHAT`: keeps the words for whoever asks, and rings everybody who wants that.
-pub fn ring(what: str) -> u8 needs { std.sys.Host } {
+/// `toron ring WHAT`: keeps the words for whoever asks, and rings everybody who wants that. With a
+/// machine the words are the ones of the app there.
+pub fn ring(what: str, from: str) -> u8 needs { std.sys.Host } {
     let home = app_home()
     let c = door_at("$home/door") ?? return 0
-    let _ = try c.call("POST", "/need", what)
+    let words = what.clone()
+    if from != "" { let far = door_at("$home/run/$from") ?? return 1; words = far.call("GET", "/need", "") catch { _ => return 1 } }
+    let _ = try c.call("POST", "/need", words)
     let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") ?? return 1
     let bad: u8 = 0
     for g in shelf.guests {

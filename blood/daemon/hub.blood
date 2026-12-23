@@ -19,12 +19,14 @@ struct Watched {
     /// It was started since it was last there, at `since`.
     started: bool = false
     since: i64 = 0
+    /// When something there last needed somebody, as it says itself.
+    need: str = ""
 }
 struct Asked { line: i32, at: Caller, since: i64 }
 
 /// What a look at something asks for.
 @derive(Copy, Eq)
-enum Need { Nothing, Start, Reason }
+enum Need { Nothing, Start, Reason, Ring }
 
 priv struct Hub {
     home: str
@@ -42,6 +44,7 @@ priv struct Hub {
     invite: Option<Invite> = .None
     /// What needs somebody, last, and the name this app rings phones under; empty when it can't.
     need: str = ""
+    need_at: i64 = 0
     ring: str = ""
     looked: i64 = 0
     down: bool = false
@@ -136,13 +139,14 @@ priv fn hear(line: i32, mut into: std.bytes.Bytes) -> Heard needs { std.sys.Net 
 
 priv fn hang_up(line: i32) needs { std.sys.Net } { let _ = try std.sys.Net.close(std.os.from_raw(line)) }
 
-/// Whether what is behind the door knows the key. `None` when it has not answered yet.
-priv fn answer(line: i32) -> Option<bool> needs { std.sys.Net } {
+/// Whether what is behind the door knows the key, and what it says. `None` when it has not answered yet.
+priv fn answer(line: i32) -> Option<(bool, str)> needs { std.sys.Net } {
     let got = std.bytes.Bytes.new()
     let heard = hear(line, mut got)
     if heard is .Nothing { return .None }
     let text = std.text.from_utf8_slice(got.view_of()) ?? ""
-    .Some(text.len() > 12 && text.starts_with("HTTP/1.") && text[9..12] != "401")
+    let body = std.text.find(text, HEAD_END) ?? text.len()
+    .Some((text.len() > 12 && text.starts_with("HTTP/1.") && text[9..12] != "401", text[std.num.min(body + 4, text.len())..].clone()))
 }
 
 /// Whether somebody is behind this door who knows the key, asked for no longer than `ms`.
@@ -152,7 +156,7 @@ fn Caller.there(c: Caller, ms: i64) -> bool needs { std.sys.Net, std.sys.Clock }
     let said = answer(line)
     while said is .None && now_ms() < until { std.time.sleep(std.time.millis(10)); said = answer(line) }
     hang_up(line)
-    said == .Some(true)
+    said is .Some(s) && s.0
 }
 
 /// How long something may take to come up, and how long until it is tried again.
@@ -167,11 +171,13 @@ fn Watched.look(mut w: Watched, now: i64, door: Option<Caller>) -> Need needs { 
         if said is .None && now - a.since < 5000 { return .Nothing }
         hang_up(a.line)
         w.asked = .None
-        if said == .Some(true) {
+        if said is .Some(s) && s.0 {
+            let was = w.need.clone()
+            w.need = s.1.clone()
             w.stand = .Up
             w.door = .Some(a.at.clone())
             w.started = false
-            return .Nothing
+            return if was != "" && was != w.need { .Ring } else { .Nothing }
         }
     } else if door is .Some(c) {
         if ask(c, "/ready") is .Some(line) { w.asked = .Some(Asked { line, at: c.clone(), since: now }); return .Nothing }
@@ -204,7 +210,7 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         let path = h.shelf.projects[i].path.clone()
         let was = h.projects[i].stand.clone()
         match h.projects[i].look(now, door_of(path)) {
-            .Nothing => {}
+            .Nothing | .Ring => {}
             .Start => start(h.me, path) catch { Refused { why } => h.projects[i].stand = .No(why) }
             .Reason => h.projects[i].stand = .No(last_line(std.sys.Fs.read_text("$path/.toron/up.log") ?? "toron does not come up there"))
         }
@@ -215,6 +221,8 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         let was = h.machines[i].stand.clone()
         match h.machines[i].look(now, door_at(h.run(m))) {
             .Nothing => {}
+            // The phones that came in here hear of it as well.
+            .Ring => { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone()], "/dev/null") }
             .Start => goes_on(h.home, [h.me.clone(), "reach", m.clone()], h.run("$m.log")) catch { Refused { why } => h.machines[i].stand = .No(why) }
             .Reason => h.machines[i].stand = .No(last_line(std.sys.Fs.read_text(h.run("$m.log")) ?? "$m does not answer"))
         }
@@ -424,7 +432,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_)) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
-            H_READY => .Reply(http.Response.status(200))
+            H_READY => .Reply(http.Response.text(200, "${hub.with_mutex({ mut h => h.need_at })}"))
             H_FEED => {
                 let lines: Vec<Line> = []
                 for (who, n) in unspell(query_value(query, "at") ?? "") {
@@ -473,7 +481,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             H_NEED => .Reply(http.Response.text(200, hub.with_mutex({ mut h => h.need.clone() })))
             H_SAID => {
                 let text = std.text.from_utf8_lossy(req.body_bytes())
-                hub.with_mutex({ mut h => h.need = text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))].clone() })
+                hub.with_mutex({ mut h => h.need = text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))].clone(); h.need_at = now_ms() })
                 .Reply(http.Response.status(200))
             }
             // Which key a phone is to be rung with; a page on this machine shows its notices itself.
