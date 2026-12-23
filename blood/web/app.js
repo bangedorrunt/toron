@@ -234,10 +234,11 @@ async function let_in() {
 }
 
 // Follows every log there is through the one feed, and goes on where it stopped when it is cut off.
-async function follow(app, tell) {
+async function follow(app, tell, there) {
   for (let tries = 0, lost; ; await pause(Math.min(5000, 300 * ++tries))) {
     const status = await read('feed?at=' + encodeURIComponent(app.spot()), null, line => {
       if (tries) { tries = 0; tell('') }
+      there?.(); there = null
       // A line this page cannot follow is of another build: then there is another page too.
       if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 1500)
     }).catch(() => 0)
@@ -299,16 +300,33 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   app.needs = (n, more) => {
     document.title = n ? `(${n}) toron` : 'toron'
     navigator.setAppBadge?.(n).catch(() => {})
-    const said = more && document.hidden && globalThis.Notification?.permission === 'granted' && app.call()
+    const said = more && !rung && document.hidden && globalThis.Notification?.permission === 'granted' && app.call()
     if (said) new Notification(said[0], { body: said[1], tag: 'needs' }).onclick = () => focus()
   }
-  // The browser is asked for that once you have sent something, when it is clear what for.
-  addEventListener('click', ev => { if (ev.target.closest?.('.go') && globalThis.Notification?.permission === 'default' && app.call()) Notification.requestPermission() })
+  // The browser is asked for that once you have sent something, when it is clear what for, or on the switch.
+  addEventListener('click', ev => {
+    const wants = ev.target.closest?.('.go') && app.call() || ev.target.closest?.('.sw')
+    if (wants) setTimeout(async () => { if (globalThis.Notification?.permission === 'default' && wish()) await Notification.requestPermission(); rings() }, 0)
+  })
+  const wish = () => { try { return JSON.parse(store(s => s.getItem('toron')) ?? '{}').tell !== false } catch { return true } }
+  // A phone is rung through its maker, also when no page is open there: `sw.js` then says what for.
+  let rung = false
+  const rings = async () => {
+    if (!navigator.serviceWorker || !globalThis.PushManager) return
+    const key = await fetch('alerts').then(r => r.ok ? r.text() : '').catch(() => '')
+    if (!key) return
+    const on = Notification.permission === 'granted' && wish(), at = (await navigator.serviceWorker.register('sw.js'), await navigator.serviceWorker.ready).pushManager
+    let to = await at.getSubscription()
+    if (on && !to) to = await at.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+    if (!on && to) { await to.unsubscribe(); to = null }
+    rung = !!to
+    await fetch('alerts', { method: 'POST', body: JSON.stringify({ at: to?.endpoint ?? '' }) })
+  }
   app.streams = follows(app)
   moves(root, app)
   listen(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
   app.draw()
-  follow(app, tell)
+  follow(app, tell, () => rings().catch(() => {}))
   setInterval(app.clock, 10000)
   ;(async () => {
     for (; ; await pause(2000)) {

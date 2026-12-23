@@ -32,3 +32,15 @@ test "the way in through a tailnet is read from what Tailscale says" {
     let open = way_of(up, "${served[..served.len() - 1]},\"AllowFunnel\":{\"studio.tail1a.ts.net:443\":true}}", 7000)
     assert open.at == "" && open.why.contains("internet")
 }
+
+test "a phone is rung only through its maker" {
+    assert carrier("https://web.push.apple.com/QEx-ample_1") == .Some("web.push.apple.com")
+    assert carrier("https://wns2-par02p.notify.windows.com/w/?token=a%2b") == .Some("wns2-par02p.notify.windows.com")
+    for bad in ["", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.example.com/x", "https://evilfcm.googleapis.com.x/", "https://notfcm.googleapis.com/x\"\nurl = \"https://x.y/", "https://you@example.com/fcm.googleapis.com/"] { assert carrier(bad) is .None }
+}
+
+test "a signature's numbers are 32 bytes each, however short they were written" {
+    let short = two_numbers([0x30, 7, 2, 2, 0, 0x81, 2, 1, 5]) ?? []
+    assert short.len() == 64 && short[31] == 0x81 && short[63] == 5 && short[0] == 0
+    assert two_numbers([0x30, 3, 2, 9, 1]) is .None && two_numbers([]) is .None && two_numbers([0x30, 4, 2, 0, 2, 0, 1]) is .None
+}

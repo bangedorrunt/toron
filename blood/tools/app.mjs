@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
+import { createPublicKey, verify } from 'node:crypto'
 
 const here = path.resolve(import.meta.dirname, '..'), blood = path.resolve(process.argv[2]), out = process.argv[3]
 const { JSDOM, VirtualConsole } = (await import(process.env.JSDOM ? process.env.JSDOM + '/lib/api.js' : 'jsdom')).default
@@ -21,6 +22,8 @@ const LIST = ['muse-ember-1.1-free', 'big'].map(id => `opencode/${id}\n${JSON.st
 program('mine', [`f=${top}/$TORON_SEAT`, 'n=0; while [ -e "$f.env$n" ]; do n=$((n+1)); done', 'toron turn start > "$f.brief$n"', 'env | grep ^TORON_ > "$f.new"', 'mv "$f.new" "$f.env$n"', 'exec sleep 9999'])
 program('opencode', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', `if [ "$1" = models ]; then echo '${LIST}'; exit 0; fi`, 'exec sleep 9999'])
 program('claude', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', 'exec sleep 9999'])
+// What would carry a ring to a phone: it keeps what it was given and says yes.
+program('curl', [`{ cat; printf ' %s' "$@"; echo; } >> ${top}/rang`, 'printf 201'])
 // Tailscale as far as toron asks it: one https address that can be put before a port here.
 program('tailscale', [`w=${top}/way`, 'case "$*" in', `  "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"studio.tail1.ts.net."}}';;`,
   '  "serve status --json") if [ -e "$w" ]; then echo "{\\"TCP\\":{\\"443\\":{\\"HTTPS\\":true}},\\"Web\\":{\\"studio.tail1.ts.net:443\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$(cat "$w")\\"}}}}}"; else echo "{}"; fi;;',
@@ -182,6 +185,15 @@ try {
   need('the phone sees what you see', (await its('ready')).ok && (await its('p/2/world')).ok); need('but lets nobody else in', (await its('pair', { method: 'POST', body: '' })).status === 403 && (await its('gone', { method: 'POST', body: '{"Guest":{"id":1}}' })).status === 403 && (await its('wish', { method: 'POST', body: '{"Way":{"open":true}}' })).status === 403)
   const line = (await its('feed?at=')).body.getReader(); await line.read(); let ended = false; (async () => { try { while (!(await line.read()).done); } catch {} ended = true })()
   need('no key of a phone is kept as it is', !fs.readFileSync(env.TORON_HOME + '/projects', 'utf8').includes(cookie.split('=')[1]))
+  // Ringing it: the way there, the ticket, and what it asks when it was rung.
+  const bell = 'https://web.push.apple.com/QExample', name = await (await its('alerts')).text()
+  need('nothing is rung at an address nobody knows', (await its('alerts', { method: 'POST', body: JSON.stringify({ at: 'https://example.com/x' }) })).status === 400); need('a phone can ask to be rung', (await its('alerts', { method: 'POST', body: JSON.stringify({ at: bell }) })).ok)
+  await tell({ Lead: { seat: null, post: { name: 'mia', model: 'sh:mine', words: '', crew: '', most: 0, panes: 'none', first: false } } }); const at = (await world()).seats.findIndex(s => s.name === 'mia'); await tell({ Ask: { by: 0, epoch: 0, parent: null, to: at, kind: { Reply: { choices: [] } }, text: 'Pick a color', after: [] } })
+  const mia = new Seat('mia'); await mia.start(); await mia.tool('ask', { asks: [{ kind: 'question', text: 'Red or blue?', choices: ['red', 'blue'] }] })
+  need('a question rings it', await until(() => fs.readFileSync(top + '/rang', 'utf8').includes(bell), 20000)); const rang = fs.readFileSync(top + '/rang', 'utf8')
+  const [, jwt, k] = /vapid t=(\S+), k=([\w-]+)/.exec(rang) ?? [], [head, claims, sign] = (jwt ?? '..').split('.'), point = Buffer.from(k ?? '', 'base64url')
+  need('signed by the key the phone was told', k === name && point.length === 65 && verify('sha256', Buffer.from(`${head}.${claims}`), { key: createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') } }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sign, 'base64url')) && JSON.parse(Buffer.from(claims, 'base64url')).aud === 'https://web.push.apple.com')
+  need('whoever carries it reads nothing of it', !rang.includes('Red')); need('the phone gets the words from here', (await (await its('need')).text()).includes('Red or blue?'))
   await press('Put out', '.page'); await press('Put out', '.dlg .ft'); need('put out, it gets nowhere', await until(async () => (await its('ready')).status === 401)); need('and hears nothing more', await until(() => ended))
   await press('Close', '.page'); await sees('the way closes', 'Closed', '.page')
 

@@ -40,6 +40,9 @@ priv struct Hub {
     turn: u64 = 1
     streams: Vec<Stream> = []
     invite: Option<Invite> = .None
+    /// What needs somebody, last, and the name this app rings phones under; empty when it can't.
+    need: str = ""
+    ring: str = ""
     looked: i64 = 0
     down: bool = false
 }
@@ -348,6 +351,10 @@ priv const H_DOWN: u32 = 10
 priv const H_MARK: u32 = 11
 priv const H_PAIR: u32 = 12
 priv const H_ENTER: u32 = 13
+priv const H_NEED: u32 = 14
+priv const H_RING: u32 = 15
+priv const H_SAID: u32 = 114
+priv const H_ALERT: u32 = 115
 /// Somebody at this machine; the others count from 1.
 priv const HOST: u64 = 0
 
@@ -367,6 +374,10 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/mark", H_MARK)?
         b.add(.Post, "/pair", H_PAIR)?
         b.add(.Post, "/enter", H_ENTER)?
+        b.add(.Get, "/need", H_NEED)?
+        b.add(.Post, "/need", H_SAID)?
+        b.add(.Get, "/alerts", H_RING)?
+        b.add(.Post, "/alerts", H_ALERT)?
         b.add(.Get, "/p/{id}/*rest", H_PROJECT)?
         b.add(.Post, "/p/{id}/*rest", H_PROJECT + 100, big)?
         b.add(.Get, "/m/{label}/*rest", H_MACHINE)?
@@ -410,7 +421,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             if by == HOST { return .Reply(http.Response.text(401, "who are you?")) }
         }
         // Who may come in is said at the machine itself.
-        let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_)) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
+        let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_)) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
             H_READY => .Reply(http.Response.status(200))
@@ -458,6 +469,24 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             H_MARK => {
                 let mark = std.json.decode_bytes<core.Mark>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "remember what?"))
                 .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.mark(mark)) is .Ok(_) }) { 200 } else { 503 }))
+            }
+            H_NEED => .Reply(http.Response.text(200, hub.with_mutex({ mut h => h.need.clone() })))
+            H_SAID => {
+                let text = std.text.from_utf8_lossy(req.body_bytes())
+                hub.with_mutex({ mut h => h.need = text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))].clone() })
+                .Reply(http.Response.status(200))
+            }
+            // Which key a phone is to be rung with; a page on this machine shows its notices itself.
+            H_RING => .Reply(http.Response.text(200, if by == HOST { "" } else { hub.with_mutex({ mut h => h.ring.clone() }) }))
+            H_ALERT => {
+                let a = std.json.decode_bytes<Alerts>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "ring where?"))
+                if a.at != "" && carrier(a.at) is .None { return .Reply(http.Response.text(400, "toron does not know who rings there.")) }
+                let who = if by == HOST { a.id } else { by }
+                hub.with_mutex({ mut h =>
+                    for i in 0..h.shelf.guests.len() { if h.shelf.guests[i].id == who { h.shelf.guests[i].ring = a.at.clone() } }
+                    h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
+                    http.Outcome.Reply(http.Response.status(200))
+                })
             }
             H_PAIR => {
                 let code = word_of(std.sys.Random.bytes(64) catch { _ => return .Reply(http.Response.status(503)) }) ?? return .Reply(http.Response.status(503))
@@ -575,7 +604,7 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     defer { let _ = try std.sys.Signals.close(move signals) }
     let (server, handle, port) = bind(home, want) catch { e => return failed("toron: no free port: $e") }
     handle.release()
-    let hub = Hub { home: home.clone(), me, key: key.clone(), name: says(["hostname", "-s"]) ?? "this machine", port, shelf, projects: [], machines: [] }
+    let hub = Hub { home: home.clone(), me, key: key.clone(), name: says(["hostname", "-s"]) ?? "this machine", port, shelf, ring: (try ring_name(home)).ok() ?? "", projects: [], machines: [] }
     for _ in hub.shelf.projects { hub.projects.push(Watched {}) }
     for m in hub.shelf.machines { hub.machines.push(Watched {}); hub.want(m) }
     if (try std.sys.Fs.write_atomic("$home/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $home/door cannot be written, so toron will not find this app again") }
@@ -594,7 +623,7 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
 fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "index.html" => "text/html; charset=utf-8"
-        "app.js" | "touch.js" | "icons.js" => "text/javascript; charset=utf-8"
+        "app.js" | "touch.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
         "app.webmanifest" => "application/manifest+json"
         "icon.svg" => "image/svg+xml"
         "icon.png" => "image/png"

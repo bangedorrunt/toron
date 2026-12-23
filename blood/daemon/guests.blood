@@ -2,9 +2,9 @@
 /// this machine, gets a key of its own, and can be put out again without the others noticing.
 namespace toron
 
-/// One that was let in. Of its key only the hash is kept.
+/// One that was let in, and where it wants to be rung. Of its key only the hash is kept.
 @derive(std.Json)
-pub struct Kin { pub id: u64, pub name: str, pub since: i64, pub seal: str }
+pub struct Kin { pub id: u64, pub name: str, pub since: i64, pub seal: str, pub ring: str = "" }
 
 /// The code that opens the door now: once, for a while, and not to somebody who guesses.
 struct Invite { code: str, until: i64, left: u64 }

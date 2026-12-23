@@ -143,7 +143,7 @@ fn settings(m: Model, tab: str) -> Vec<Node> {
             }
             if m.hubs[0].state is .Some(s) { for g in s.guests { kids.push(set_line(g.name, "let in ${since(m.now, g.since)}", btn("Put out", "sm", .Ask { kind: .Sure { title: "Put ${g.name} out?", about: "It can't open toron any more until you let it in again.", yes: "Put out", does: .Guest { id: g.id } }, hub: "", back: false })).keyed("g${g.id}")) } }
             if open { kids.push(el("div", "btns more", [btn("Add a phone", "main", .Ask { kind: .Phone, hub: "", back: false })])) }
-            kids.push(words("p", "faint", "On the phone, choose Add to Home Screen, and toron opens there like an app. Whoever you let in can do what you can, except let others in."))
+            kids.push(words("p", "faint", "On the phone, choose Add to Home Screen, and toron opens there like an app. Whoever you let in can do what you can, except let others in. It rings there when something needs you. Apple or Google carries the ring, and learns nothing of what it is about."))
         }
         "agents" => for h in m.hubs {
             if m.hubs.len() > 1 { kids.push(words("h2", "", m.machine(h.label))) }

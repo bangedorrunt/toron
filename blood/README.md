@@ -11,7 +11,8 @@ looks after all your projects at once, on a phone too. `toron boot on` starts it
 
 A phone reaches it over Tailscale, your own private network: Settings, Phone opens the app to your devices there and
 shows a code to scan, good once and for five minutes. Every phone gets a key of its own and can be put out again.
-Nothing is open to the internet.
+Nothing is open to the internet. Kept on the home screen it rings when something needs you: Apple, Google, Mozilla or
+Microsoft carries the ring and learns nothing of what it is about (this needs `openssl` and `curl`).
 
 The same from a terminal, for the repository you are in:
 

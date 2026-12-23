@@ -329,6 +329,8 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                         panes.show("tree", h.repo, argv)
                     }
                     .Tell(text) => {
+                        // The app here has phones to ring.
+                        let _ = try goes_on(h.repo, [me.clone(), "ring", text.clone()], "/dev/null")
                         let line = (try git(h.repo, ["config", "toron.notify"])).ok() ?? ""
                         // It goes on by itself, and gets the words as a variable: they are somebody else's.
                         if line != "" { let _ = runs(["env", "TORON_NEED=${text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))]}", "sh", "-c", "( $line\n) </dev/null >/dev/null 2>&1 &"]) }
