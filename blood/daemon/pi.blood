@@ -1,0 +1,68 @@
+/// pi as a seat. An extension talks to toron itself, so nothing is spawned at any boundary.
+namespace toron
+
+priv const EXTENSION: str = r#"// Written by toron at every launch.
+import { writeFileSync } from "node:fs";
+const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
+const say = async (method, path, body) => { const r = await fetch(at + path, { method, headers, body }); if (!r.ok) throw r.status; return r.text(); };
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const words = (content) => typeof content === "string" ? content : (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
+
+export default function (pi) {
+  let resting = false, failed = "";
+  const show = (line) => say("POST", "/said", JSON.stringify({ at: Date.now(), ...line })).catch(() => {});
+  // The turn is over: go on when something is left, otherwise wait for a ring.
+  const rest = async () => {
+    if (resting) return;
+    resting = true;
+    try {
+      const left = await say("POST", "/turn/end");
+      if (left) return pi.sendUserMessage(left);
+      for (;;) {
+        const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
+        if (rung.endsWith("go")) return pi.sendUserMessage("There is news.");
+        if (rung.endsWith("no")) return;
+        await pause(1000);
+      }
+    } catch {} finally { resting = false; }
+  };
+  pi.registerMcpServer("toron", { url: at + "/mcp", headers, exposure: "direct" });
+  pi.on("before_agent_start", async () => {
+    failed = "";
+    writeFileSync(process.env.TORON_SESSION_FILE, process.env.TORON_SESSION);
+    const content = await say("POST", "/turn/start").catch(() => "");
+    if (content) return { message: { customType: "toron", content, display: true } };
+  });
+  pi.on("tool_execution_start", (e) => show({ id: e.toolCallId, kind: "tool", name: e.toolName, given: clip(e.args, 20000) }));
+  pi.on("tool_result", async (e) => {
+    show({ id: e.toolCallId, kind: "tool", name: e.toolName, text: clip(words(e.content), 8000), ms: 1 });
+    const news = await say("POST", "/turn/tool").catch(() => "");
+    if (news) return { content: [...e.content, { type: "text", text: "\n\n" + news }] };
+  });
+  pi.on("message_end", (e) => {
+    const m = e.message;
+    if (m.role !== "assistant") return;
+    for (const c of m.content) {
+      if (c.type === "text" && c.text) show({ kind: "text", text: c.text });
+      if (c.type === "thinking" && c.thinking) show({ kind: "think", text: c.thinking });
+    }
+    show({ kind: "use", read: (m.usage?.input ?? 0) + (m.usage?.cacheRead ?? 0) + (m.usage?.cacheWrite ?? 0), wrote: m.usage?.output ?? 0 });
+    failed = m.stopReason === "error" ? m.errorMessage || "error" : "";
+  });
+  // pi has tried again by itself, as often as it does.
+  pi.on("agent_settled", async (e) => {
+    if (failed) return void say("POST", "/turn/fail", failed).catch(() => {});
+    if (!e.aborted) rest();
+  });
+}
+"#
+
+/// `model` as pi names it, `provider/model`.
+pub fn launch_pi(dir: str, desk: str, model: str, session: str, known: bool) -> Launch {
+    let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--append-system-prompt", RULES]
+    if model != "" { argv.push("--model"); argv.push(model.clone()) }
+    argv.push("--")
+    argv.push(if known { "Go on with what toron hands you." } else { "Start with what toron hands you." })
+    Launch { argv, env: ["TORON_SESSION_FILE=$dir/session", "TORON_SESSION=$session"], cwd: desk.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
+}

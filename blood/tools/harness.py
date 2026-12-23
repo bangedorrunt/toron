@@ -4,18 +4,19 @@ is tried and not read about: it takes what toron hands it, uses toron's tools, r
 without anything being typed, goes on with its session after its process was killed, and waits when its
 provider says no.
 
-    tools/harness.py claude|opencode path/to/toron [asks]        needs tmux and the harness on PATH
+    tools/harness.py claude|opencode|pi path/to/toron [asks]        needs tmux and the harness on PATH
 """
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.request
 
 name, toron, asks = sys.argv[1], os.path.abspath(sys.argv[2]), int((sys.argv + ["10"])[3])
 here = os.path.dirname(os.path.abspath(__file__))
 top = tempfile.mkdtemp(prefix=f"toron-{name}-")
-port = {"claude": 7750, "opencode": 7760}[name]; model_port = port + 1
+port = {"claude": 7750, "opencode": 7760, "pi": 7770}[name]; model_port = port + 1
 home, repo = f"{top}/home", f"{top}/{name}-repo"
 for d in ("home", "bin", "raw", f"{name}-repo"): os.makedirs(f"{top}/{d}")
 os.symlink(toron, f"{top}/bin/toron")
-subprocess.run(["git", "init", "-q", repo])
+subprocess.run(["git", "init", "-q", "-b", "main", repo])
+subprocess.run(["git", "-C", repo, "-c", "user.name=harness", "-c", "user.email=harness@localhost", "commit", "-q", "--allow-empty", "-m", "start"])
 env = {"PATH": f"{top}/bin:{os.environ['PATH']}", "HOME": home, "TERM": "xterm-256color", "LANG": "C.UTF-8", "TMUX_TMPDIR": top}
 env.update({k: v for k, v in os.environ.items() if re.fullmatch(r"(npm_config_)?(https?|no|all)_?proxy|(NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|npm_config_cafile)", k, re.I)})
 if name == "claude":
@@ -23,6 +24,11 @@ if name == "claude":
     json.dump({"hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": ["script"], "rejected": []},
                "projects": {repo: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}, open(f"{home}/.claude.json", "w"))
     model = "claude:"
+elif name == "pi":
+    os.makedirs(f"{home}/.pi/agent")
+    json.dump({"providers": {"script": {"baseUrl": f"http://127.0.0.1:{model_port}/v1", "api": "openai-completions", "apiKey": "x", "models": [{"id": "script"}]}}}, open(f"{home}/.pi/agent/models.json", "w"))
+    env["PI_OFFLINE"] = "1"
+    model = "pi:script/script"
 else:
     # On its first start opencode fetches packages into its home, for a minute or so: keep that.
     home = env["HOME"] = f"{tempfile.gettempdir()}/toron-harness-opencode"

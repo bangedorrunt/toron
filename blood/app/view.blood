@@ -203,14 +203,14 @@ priv fn join_page(m: Model) -> Node {
         roles.push(words("button", if m.role == role { "press on" } else { "press" }, what).when("click", .As(role)))
     }
     let harnesses: Vec<Node> = []
-    for (harness, what) in [("claude", "Claude Code"), ("opencode", "opencode")] {
+    for (harness, what) in [("claude", "Claude Code"), ("opencode", "opencode"), ("pi", "pi")] {
         harnesses.push(words("button", if m.harness == harness { "press on" } else { "press" }, what).when("click", .With(harness.clone())))
     }
     el("div", "page", [
         words("h1", "title", "Take on an agent")
         el("section", "section", [words("h2", "heading", "What it is for"), el("div", "choices", roles)])
         el("section", "section", [words("h2", "heading", "What it runs in"), el("div", "choices", harnesses)])
-        el("section", "section", [words("h2", "heading", "Model"), entry(m, .Model, if m.harness == "claude" { "Claude Code's own choice, or a name such as sonnet" } else { "opencode's own choice, or provider/model" })])
+        el("section", "section", [words("h2", "heading", "Model"), entry(m, .Model, if m.harness == "claude" { "Claude Code's own choice, or a name such as sonnet" } else { "${m.harness}'s own choice, or provider/model" })])
         el("section", "section", [words("h2", "heading", "Name"), entry(m, .Name, m.new_name())])
         el("div", "choices", [words("button", "press first", "Take on").when("click", .Join)])
     ]).keyed("join")

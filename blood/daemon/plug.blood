@@ -33,6 +33,7 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
             argv.push("Start with what toron hands you.")
             Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}"], cwd: h.desk_dir(seat), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
         }
+        "pi" => launch_pi(dir, h.desk_dir(seat), model, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_))
         "opencode" => launch_opencode(dir, h.desk_dir(seat), port, model, known)
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.desk_dir(seat) }
