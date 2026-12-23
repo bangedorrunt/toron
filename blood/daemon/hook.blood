@@ -16,10 +16,15 @@ pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { Wire
         if rung.ends_with("go") { return .Some("There is news.") }
         if rung.ends_with("no") { return .None }
         // With the seat's own process gone there is no session left to wake.
-        let sits = std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0
-        if sits > 0 && (try std.sys.Process.kill(sits, 0)) is .Err(_) { return .None }
+        if unseated() { return .None }
         std.time.sleep(std.time.seconds(1))
     }
+}
+
+/// Whether the seat's own process is gone, the one that watches this program.
+pub fn unseated() -> bool needs { std.sys.Host } {
+    let sits = std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0
+    sits > 0 && (try std.sys.Process.kill(sits, 0)) is .Err(_)
 }
 
 /// A turn starts: what there is to do and, with work that is new to this session, the code it most

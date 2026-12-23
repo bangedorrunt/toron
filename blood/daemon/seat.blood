@@ -30,25 +30,35 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
         }
     }
     let from = std.time.wall_ns()
+    let house = launch.env.find({ e => e.starts_with("TORON_HOUSE=") }).map({ move e => e["TORON_HOUSE=".len()..].clone() }) ?? "/"
     loop {
         // No daemon just now: it is restarting, and wants to hear from this process when it is back.
-        let fd = c.dial("GET", "/life", "") catch { _ => if gone(mut child, 1000) { break } else { continue } }
-        let end = watch(fd, mut child)
-        if end is .Gone && std.time.wall_ns() - from < 5_000_000_000 { let _ = try c.call("POST", "/turn/fail", "its program ended as soon as it was started: does it run in a new terminal here?") }
-        let _ = try std.sys.Net.close(move fd)
-        match end {
-            .Gone => break
-            .Lost => if gone(mut child, 1000) { break }
-            .Stop => {
-                // Time to save its session, and no more than that.
-                let _ = runs(["kill", "-TERM", "${child.pid()}"])
-                if !gone(mut child, 3000) { let _ = runs(["kill", "-KILL", "${child.pid()}"]) }
+        // With all its records deleted, none comes back that knows this seat.
+        let fd = c.dial("GET", "/life", "") catch {
+            _ => {
+                if gone(mut child, 1000) { break }
+                if std.sys.Fs.exists(house) ?? true { continue }
+                end(mut child)
                 break
             }
+        }
+        let how = watch(fd, mut child)
+        if how is .Gone && std.time.wall_ns() - from < 5_000_000_000 { let _ = try c.call("POST", "/turn/fail", "its program ended as soon as it was started: does it run in a new terminal here?") }
+        let _ = try std.sys.Net.close(move fd)
+        match how {
+            .Gone => break
+            .Lost => if gone(mut child, 1000) { break }
+            .Stop => { end(mut child); break }
         }
     }
     let _ = try child.close_exit()
     0
+}
+
+/// Time to save its session, and no more than that.
+priv fn end(mut child: std.sys.IoChild) needs { std.sys.Host } {
+    let _ = runs(["kill", "-TERM", "${child.pid()}"])
+    if !gone(mut child, 3000) { let _ = runs(["kill", "-KILL", "${child.pid()}"]) }
 }
 
 priv enum End {

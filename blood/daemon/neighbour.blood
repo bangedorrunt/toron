@@ -45,7 +45,7 @@ pub fn neighbour(c: Caller, path: str) -> u8 needs { std.sys.Host } {
         // Its own daemon may be starting again. A word it refuses means that somebody else sits here.
         try { let _ = c.call("POST", "/turn/start", "")?; if !c.pass_on(path)? { return 0 }; if c.rest()? is .None { return 0 } } catch {
             WireError.Status { .. } => return 0
-            WireError.Away => std.time.sleep(std.time.seconds(1))
+            WireError.Away => if unseated() { return 0 } else { std.time.sleep(std.time.seconds(1)) }
         }
     }
 }
