@@ -10,7 +10,7 @@ class House:
     def __init__(s, n):
         s.top = tempfile.mkdtemp(prefix=f"toron-scene-"); s.port = 7960 + n; s.R = f"{s.top}/repo"; os.makedirs(s.R); os.makedirs(f"{s.top}/bin"); shutil.copy(blood, f"{s.top}/bin/toron")
         s.env = dict(os.environ, PATH=f"{s.top}/bin:" + os.environ["PATH"])
-        open(f"{s.top}/bin/me", "w").write('#!/bin/sh\nn=$(ls "$1".env* 2>/dev/null | wc -l | tr -d ' ')\ntoron turn start > "$1.brief$n"; env | grep ^TORON_ > "$1.new"; mv "$1.new" "$1.env$n"; exec sleep 9999\n'); os.chmod(f"{s.top}/bin/me", 0o755)
+        open(f"{s.top}/bin/me", "w").write('#!/bin/sh\nn=$(ls "$1".env* 2>/dev/null | wc -l | tr -d " ")\ntoron turn start > "$1.brief$n"; env | grep ^TORON_ > "$1.new"; mv "$1.new" "$1.env$n"; exec sleep 9999\n'); os.chmod(f"{s.top}/bin/me", 0o755)
         s.git("init", "-qb", "main"); open(f"{s.R}/a.py", "w").write("def one():\n    return 1\n\n\ndef two():\n    return 2\n"); open(f"{s.R}/.toron-check", "w").write("python3 -c 'import a'\n"); s.git("add", "-A"); s.git("commit", "-qm", "s"); s.up()
     def git(s, *a, cwd=None): return subprocess.run(["git", "-C", cwd or s.R, "-c", "user.name=y", "-c", "user.email=y@l", *a], capture_output=True, text=True).stdout.strip()
     def up(s): s.d = subprocess.Popen([f"{s.top}/bin/toron", "up", "--port", str(s.port), "--panes", "none"], cwd=s.R, env=s.env, stderr=subprocess.PIPE, text=True); s.key = s.d.stderr.readline().split("key=")[1].strip()
