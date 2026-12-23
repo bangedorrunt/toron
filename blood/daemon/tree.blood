@@ -61,6 +61,7 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
         let _ = git(repo, ["worktree", "add", "--detach", t.dir.clone(), t.main.clone()]) catch { Refused { why } => return failed("toron: no tree: $why") }
     }
     let apart = true
+    let stuck = Pair { key: "", text: "" }
     loop {
         let text = c.call("GET", "/tree", "") catch { _ => return failed("toron: the daemon is gone") }
         if text != "" {
@@ -75,7 +76,7 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
             }
         }
         // No group is open now. What landed goes out at once, and what others did comes in once a minute.
-        let why = t.share() catch { Refused { why } => why }
+        let why = t.share(mut stuck) catch { Refused { why } => why }
         if why != "" || apart { try { t.halt(why)? } catch { _ => return failed("toron: the daemon is gone") } }
         apart = why != ""
     }
@@ -83,8 +84,9 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
 
 /// Keeps main and the same branch of the remote you named with `git config toron.push` one: what
 /// landed here goes there, and what others put there comes here. Nothing without that name. Answers
-/// what is in the way, or nothing.
-fn Tree.share(t: Tree) -> str needs { std.sys.Host } fails { Refused } {
+/// what is in the way, or nothing. `stuck` is what could not go together the last time, and why:
+/// that is not tried again until one of the two has moved.
+fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Refused } {
     let remote = remote(t.repo)
     if remote == "" { return "" }
     let there = "refs/toron/$remote"
@@ -101,14 +103,17 @@ fn Tree.share(t: Tree) -> str needs { std.sys.Host } fails { Refused } {
     let mine = base.clone()
     if both != theirs {
         // Both went on. The two together have to be green like everything else.
+        if stuck.key == "$base $theirs" { return stuck.text.clone() }
         t.reset(base)?
-        if (try git(t.dir, ["merge", "-q", "--no-edit", "--no-verify", "-m", "Merge what is on $remote", theirs])) is .Err(Refused { why }) {
+        if (try git(t.dir, ["merge", "-q", "--no-edit", "--no-verify", "-m", "Merge what is on $remote", theirs.clone()])) is .Err(Refused { why }) {
             let _ = try git(t.dir, ["merge", "--abort"])
-            return "main here and on $remote changed the same lines, and only you can say how they go together: $why"
+            stuck = Pair { key: "$base $theirs", text: "main here and on $remote changed the same lines, and only you can say how they go together: $why" }
+            return stuck.text.clone()
         }
         let suite = (try std.sys.Fs.read_text("${t.dir}/.toron-check")).ok() ?? ""
         let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
-        if !r.ok { return "main here and on $remote are red together: ${r.said}" }
+        if machine(r.said) is .Some(why) { return why }
+        if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
         mine = git(t.dir, ["rev-parse", "HEAD"])?
         if !t.move_main(base, mine)? { return "main moved meanwhile" }
     }
