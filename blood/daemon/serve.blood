@@ -373,12 +373,20 @@ priv fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) 
     (move server, move handle, first)
 }
 
+/// Where work lands is the branch that is open when toron comes up with nothing asked yet. What a
+/// house that is gone left on the tip belongs to asks nobody knows any more.
+priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if new { forget(repo) }
+    if !new && trunk(dir) is .Some(_) { return }
+    let open = git(repo, ["symbolic-ref", "-q", "HEAD"]) catch { _ => fail Refused { why: "$repo has no branch open for work to land on" } }
+    std.sys.Fs.write_atomic("$dir/main", std.bytes.of_str(open)) catch { e => fail Refused { why: "$dir/main: $e" } }
+}
+
 pub fn serve(dir: str, repo: str, want: u16, web: str, panes: Panes) -> u8 needs { std.sys.Host } {
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
     let house = House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch { e => return failed("toron: $e") }
-    // What a house that is gone left on the tip belongs to asks nobody knows any more.
-    if house.world.asks.is_empty() { forget(repo) }
+    if (try settle(repo, dir, house.world.asks.is_empty())) is .Err(Refused { why }) { house.close(); return failed("toron: $why") }
     // There from the start, since agents are started in it.
     let _ = try Works { repo: repo.clone(), house: dir.clone(), name: "" }.relay([])
     let key = house.token(core.YOU, 0)

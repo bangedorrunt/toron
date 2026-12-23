@@ -48,7 +48,7 @@ priv struct Tree { c: Caller, repo: str, dir: str, main: str }
 
 /// `toron tree`: lands what there is to land for as long as the daemon lives.
 pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
-    let main = (try git(repo, ["symbolic-ref", "--short", "HEAD"])).ok() ?? return failed("toron: $repo is not on a branch")
+    let main = trunk(home) ?? return failed("toron: $home/main does not say where to land")
     let t = Tree { c: c.clone(), repo: repo.clone(), dir: "$home/tree", main }
     let line = c.dial("GET", "/life", "") catch { _ => return failed("toron: no daemon on port ${c.port}") }
     defer { let _ = try std.sys.Net.close(move line) }
@@ -239,15 +239,27 @@ priv fn Tree.last_group(t: Tree, house: str) -> (u64, Vec<u64>) needs { std.sys.
     (group, done)
 }
 
-/// Moves main from `base` to `commit`, with the checkout that has it open. False when main moved
-/// meanwhile: then the group is tried again on top of that.
+/// Moves main from `base` to `commit`, with the checkout that has it open, if any. False when main
+/// moved meanwhile: then the group is tried again on top of that.
 priv fn Tree.move_main(t: Tree, base: str, commit: str) -> bool needs { std.sys.Process } fails { Refused } {
     if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
-    if (try git(t.repo, ["merge", "-q", "--ff-only", commit.clone()])) is .Err(Refused { why }) {
+    let at = open_in(t.repo, t.main)?
+    if (try { if at == "" { git(t.repo, ["update-ref", t.main.clone(), commit.clone(), base.clone()])? } else { git(at, ["merge", "-q", "--ff-only", commit.clone()])? } }) is .Err(Refused { why }) {
         if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
-        fail Refused { why: "main cannot move under your changes in ${t.repo}: $why" }
+        fail Refused { why: "main cannot move under your changes in ${if at == "" { t.repo } else { at }}: $why" }
     }
-    true
+    // Another branch may have been opened there at this very moment.
+    git(t.repo, ["rev-parse", t.main.clone()])? == commit
+}
+
+/// The checkout that has `branch` open, if there is one.
+priv fn open_in(repo: str, branch: str) -> str needs { std.sys.Process } fails { Refused } {
+    let at = ""
+    for l in lines(git(repo, ["worktree", "list", "--porcelain"])?) {
+        if l.starts_with("worktree ") { at = l[9..].clone() }
+        if l == "branch $branch" { return at }
+    }
+    ""
 }
 
 /// Leaves out the programs that finish nothing, or else those whose files the errors speak of, or

@@ -63,7 +63,7 @@ priv fn Works.lock(w: Works, what: str) -> std.os.Fd needs { std.sys.Fs } fails 
 
 /// The newest tip, brought up to main when that moved.
 pub fn Works.tip(w: Works) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let main = git(w.repo, ["rev-parse", "HEAD"])?
+    let main = w.base()?
     let was = (try git(w.repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? ""
     if was != "" && git(w.repo, ["merge-base", was.clone(), main.clone()])? == main { return was }
     w.relay([])?
@@ -75,7 +75,7 @@ pub fn Works.tip(w: Works) -> str needs { std.sys.Fs, std.sys.Process } fails { 
 pub fn Works.relay(w: Works, dead: Vec<u64>) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let lock = w.lock("tip")?
     defer std.sys.Fs.close_quiet(move lock)
-    let main = git(w.repo, ["rev-parse", "HEAD"])?
+    let main = w.base()?
     let all = w.unlanded(main)?
     let take: Vec<bool> = []
     for c in all { take.push(!c.gone(dead)) }
@@ -211,6 +211,12 @@ priv fn Works.hold(w: Works, tree: str, tip: str) -> str needs { std.sys.Process
     let _ = git(w.repo, ["update-ref", open_ref(w.name), c.clone()])?
     c
 }
+
+/// Where main is: the branch that agents land on, whichever one you have open.
+priv fn Works.base(w: Works) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } { git(w.repo, ["rev-parse", "--verify", trunk(w.house) ?? "HEAD"])? }
+
+/// The branch that agents land on: the one that was open when toron first came up here.
+pub fn trunk(house: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text("$house/main")).ok() }
 
 /// Forgets every change that did not land.
 pub fn forget(repo: str) needs { std.sys.Process } {
@@ -374,7 +380,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     let same = was.asks.any({ a => asks.contains(a) })
     if !same { let _ = try git(w.repo, ["update-ref", "-d", open_ref(w.name)]) }
     let tip = w.tip()?
-    if w.unlanded(git(w.repo, ["rev-parse", "HEAD"])?)?.any({ c => c.gone(dead) }) { tip = w.relay(dead)? }
+    if w.unlanded(w.base()?)?.any({ c => c.gone(dead) }) { tip = w.relay(dead)? }
     let c = code_at(w.repo, tip)?
     let m = Mind { asks: asks.clone(), goal: goal.clone(), at: tip.clone(), owed: if same { was.owed.clone() } else { [] } }
     let out = "The code that most likely matters, picked by machine; more is one look away.\n"
@@ -441,8 +447,8 @@ priv fn only_tells(line: str) -> bool {
 }
 
 /// The tip without what was changed for `asks`, empty when nothing was.
-priv fn Works.without(w: Works, asks: Vec<u64>, tip: str) -> str needs { std.sys.Process } fails { Refused } {
-    let main = git(w.repo, ["rev-parse", "HEAD"])?
+priv fn Works.without(w: Works, asks: Vec<u64>, tip: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let main = w.base()?
     let all = w.unlanded(main)?
     let take: Vec<bool> = []
     for c in all { take.push(c.asks.any({ a => asks.contains(a) })) }
@@ -800,7 +806,7 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
     if (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])) is .Ok(_) { fail Refused { why: "your last change is not green yet, or somebody joined in between: change it once more, with no edits if there is nothing to mend" } }
     // The tip has to stand on main as it is now.
     let _ = w.tip()?
-    let main = git(w.repo, ["rev-parse", "HEAD"])?
+    let main = w.base()?
     let all = w.unlanded(main)?
     // Work that changed hands goes on where it was: a change is for its asks, whoever made it.
     let take: Vec<bool> = []

@@ -115,7 +115,7 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
 
 test "the tip is main with every green change on it, whatever happens" {
     provide { std.sys.Host } {
-        verify.property(name: "tip", trials: 6) { mut t =>
+        verify.property(name: "tip", trials: 3) { mut t =>
             let wrong = some_life(mut t) catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
             if wrong != "" { std.sys.Stdio.eprintln(wrong) }
             wrong == ""

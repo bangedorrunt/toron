@@ -97,8 +97,15 @@ start, kills, wrong_mine = time.time(), {"tree": 0, "daemon": 0}, False
 # For a while you have changes of your own in the way: nothing may land over them, or be lost.
 at, words = start + (0.5 if os.environ.get("CALM") else 3 + rnd.random() * 5), "my own words\n"
 yours, seen, climbed = None, False, 0
+# Or you open a branch of your own and work there: nothing may land on it, and main goes on without you.
+away = rnd.random() < 0.5
+def open_branch(*a):
+    while subprocess.run(["git", "-C", repo, "checkout", "-q", *a], capture_output=True).returncode: time.sleep(0.02)
 while time.time() - start < 150:
     time.sleep(0.15)
+    if away and yours is None and time.time() > at:
+        open_branch("-b", "mine"); yours = False; own = git("rev-parse", "HEAD")
+        open(f"{repo}/own", "w").write("mine\n"); git("add", "own"); git("commit", "-qm", "my own")
     if yours is None and time.time() > at: open(f"{repo}/table.txt", "w").write(words); yours = True
     if yours:
         seen = seen or bool(world().get("halt"))
@@ -113,8 +120,11 @@ while time.time() - start < 150:
         if rnd.random() < 0.6 and tree: os.kill(rnd.choice(tree), signal.SIGKILL); kills["tree"] += 1
         else: daemon.kill(); daemon.wait(); kills["daemon"] += 1; daemon, key = up()
 took = time.time() - start
-w, wrong = world(), ["your own changes were lost"] if wrong_mine else []
-if yours is False and not seen: print("  (nothing was ready to land while your changes stood in the way)")
+if away and yours is False:
+    if git("log", "--format=%s", f"{own}..mine") != "my own": wrong_mine = True
+    open_branch("main")
+w, wrong = world(), ["your own changes were lost, or not alone on your branch"] if wrong_mine else []
+if yours is False and not seen and not away: print("  (nothing was ready to land while your changes stood in the way)")
 if w.get("halt"): wrong.append(f"landing is said to stand still: {w['halt']}")
 work = [(n, a) for n, a in enumerate(w["asks"]) if "Work" in str(a["kind"])]
 if "Paid" not in w["asks"][0]["end"]: wrong.append(f"the captain's ask ended as {w['asks'][0]['end']}")
@@ -135,7 +145,7 @@ daemon.terminate(); daemon.wait(); time.sleep(1.3)
 for p in pids(top) + [p for p in pids("toron") if mine(p)]:
     try: os.kill(p, signal.SIGKILL)
     except OSError: pass
-print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {climbed} came up to you, {took:.1f} s, {len(wrong)} wrong")
+print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {climbed} came up to you, {'you went to a branch of your own, ' if away else ''}{took:.1f} s, {len(wrong)} wrong")
 for x in wrong[:10]: print("  " + x)
 if wrong: print("  kept", top)
 elif not os.environ.get("KEEP"): shutil.rmtree(top)
