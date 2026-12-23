@@ -73,8 +73,10 @@ def run(bug):
             return name, "PLANT DOES NOT COMPILE\n" + "\n".join(l for l in text.splitlines() if "refused" in l)[:300]
         if out.returncode == 0:
             return name, "SURVIVED"
-        why = next((l.split("BROKEN", 1)[1].strip(" :") for l in text.splitlines() if "BROKEN" in l), "failed")
-        return name, "caught: " + why
+        # A test that only took too long has caught nothing.
+        broke = [l.split("BROKEN", 1)[1].strip(" :") for l in text.splitlines() if "BROKEN" in l]
+        said = [l.split("assert failed in core:core.")[1].split("#")[0] for l in text.splitlines() if "assert failed in core:core." in l]
+        return name, "caught: " + (broke + said)[0] if broke or said else "NOT CAUGHT, only " + text.splitlines()[-1]
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
