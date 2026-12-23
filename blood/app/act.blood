@@ -89,18 +89,17 @@ priv fn about(given: str) -> str {
         for i in 0..all.len() { if all[i].get_view("file") is .Some(f) && f.as_str() is .Some(s) && !files.any({ g => g == s }) { files.push(s) } }
         return std.text.join(files, ", ")
     }
-    for key in ["command", "filePath", "file_path", "path", "pattern", "url", "query", "text", "description", "program"] {
+    for key in ["command", "pattern", "filePath", "file_path", "path", "url", "query", "text", "description", "program"] {
         if v.get_view(key) is .Some(x) && x.as_str() is .Some(s) { return in_folder(first_line(s)) }
     }
     ""
 }
 
-/// `s` with paths into an agent's folder as they are there.
+/// `s` as a path in the repository, when it is one in the folder agents see it in.
 priv fn in_folder(s: str) -> str {
-    let at = std.text.find(s, "/.toron/view/") ?? return s.clone()
-    let from = std.text.rfind(s[..at].clone(), " ") ?? 0
-    let head = if from == 0 { "" } else { s[..from + 1].clone() }
-    "$head${in_folder(s[at + 13..].clone())}"
+    if !s.starts_with("/") || s.contains(" ") { return s.clone() }
+    let at = std.text.find(s, "/view/") ?? return s.clone()
+    s[at + 6..].clone()
 }
 
 /// What a tool was given, a line for each part and texts as they are.
