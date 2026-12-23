@@ -10,11 +10,16 @@ pub linear struct House {
     pub repo: str
     pub dir: str
     by: str
+    /// The lines that hold the whole world.
+    whole: Vec<u64> = []
     /// A commit failed, so the world is ahead of the disk: nothing more counts, and the daemon stops.
     /// The next start reads what is true.
     pub failed: bool = false
     priv key: Vec<u8>
 }
+
+/// How many lines may follow the last whole world, and how many are worth showing to whoever comes new.
+priv const LONG: u64 = 10_000
 
 pub enum HouseError {
     /// The rules refuse it and nothing changed.
@@ -45,6 +50,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
     // Who wrote the lines being read, and how many came since it last wrote down the whole world.
     let hand = ""
     let since: u64 = 0
+    let whole: Vec<u64> = []
     let (l, _) = log.Log.open("$dir/log") { n, text =>
         if bad is .Some(_) { return }
         since += 1
@@ -54,6 +60,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
                 w = s.world
                 hand = s.by
                 since = 0
+                whole.push(n)
                 return
             }
             let e = std.json.decode_bytes<core.Entry>(text)?
@@ -65,8 +72,8 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
         l.close()
         fail why
     }
-    let h = House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone() }
-    if since > 0 || hand != by {
+    let h = House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole }
+    if since > LONG || hand != by {
         h.snapshot(now) catch { e => { h.close(); fail e } }
     }
     h
@@ -74,7 +81,14 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
 
 /// Writes down the whole world.
 priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
+    h.whole.push(h.log.lines())
     h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone() }))) catch { e => fail .Log(e) }
+}
+
+/// The line from which the world can be followed: far enough back to show what was done lately.
+pub fn House.first(h: House) -> u64 {
+    for n in h.whole { if h.log.lines() - n <= LONG { return n } }
+    h.whole[h.whole.len() - 1]
 }
 
 pub fn House.close(move h: House) needs { std.sys.Fs } {

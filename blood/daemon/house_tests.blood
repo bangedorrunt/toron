@@ -22,5 +22,8 @@ test "a new build of toron takes over the world as the old one left it" {
         // From here on it reads its own words, and writes the world down no more often than needed.
         let (asks, again) = visit("new", [], .None)?
         assert asks == 1 && again == lines
+        let _ = visit("new", [.Join { name: "bob", role: .Crew, model: "x:" }], .None)?
+        let (_, again) = visit("new", [], .None)?
+        assert again == lines + 1
     }
 }

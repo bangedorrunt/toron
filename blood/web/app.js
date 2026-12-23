@@ -104,9 +104,10 @@ export function listen(root, app) {
 }
 
 // Reads whole lines from `path` until it ends.
-async function read(path, signal, each) {
+async function read(path, signal, each, start) {
   const res = await fetch(path, { signal })
   if (!res.ok) return res.status
+  start?.(+res.headers.get('toron-from'))
   const lines = res.body.pipeThrough(new TextDecoderStream()).getReader()
   for (let rest = ''; ;) {
     const { value, done } = await lines.read()
@@ -122,14 +123,14 @@ const pause = ms => new Promise(go => setTimeout(go, ms))
 // Follows the daemon's log and starts over where it stopped when it is cut off.
 async function follow(app) {
   let lost
-  for (let next = 0; ; await pause(1000)) {
+  for (let next = ''; ; await pause(1000)) {
     const status = await read(`log?from=${next}`, null, line => {
       next++
       // A line this page cannot follow is an older build's, and then the whole world comes
       // soon after it, or a newer one's, and then there is a newer page.
       if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
       else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
-    }).catch(() => 0)
+    }, from => { next = from }).catch(() => 0)
     if (status === 401) return
   }
 }

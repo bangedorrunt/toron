@@ -78,8 +78,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(token) }) else { return .Reply(http.Response.text(401, "who are you?")) }
         match req.route_id() {
             LOG => {
-                let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
-                stays(open, meta, .Log(from))
+                let from = std.text.parse_u64(query_value(query, "from") ?? "") ?? h.with_mutex({ mut h => h.first() })
+                open.with({ mut all => all.push(Open { request: meta.request_id, what: .Log(from) }) })
+                .Pull { head: http.ResponseHead.ok().with_header("toron-from", "$from") ?? http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
             }
             SAY => {
                 h.with_mutex({ mut h =>
