@@ -152,8 +152,9 @@ priv fn yours_lands() -> str needs { std.sys.Host } fails { Refused, std.sys.IoE
     let _ = w.begin([1], "one is 7", [])?
     let said = w.change([Edit { file: "a.rs", find: "    1\n", replace: "    7\n" }], [], "there are no tests here")?
     if !said.contains("fn two") { return "it names no reader: $said" }
+    if !w.change([Edit { file: "run.sh", replace: "#!/bin/sh\necho it runs\n" }], ["./run.sh"], "")?.contains("stdout:\nit runs") { return "a new script does not run" }
     apply(repo, w.pack([Word { reader: "two", word: "one more is still right" }, Word { reader: "a test", word: "there are none here" }])?)?
-    if git(repo, ["status", "--porcelain"])? != "M  a.rs" || !git(repo, ["show", ":a.rs"])?.contains("    7\n") { return "it did not land" }
+    if git(repo, ["status", "--porcelain"])? != "M  a.rs\nA  run.sh" || !git(repo, ["show", ":a.rs"])?.contains("    7\n") { return "it did not land" }
     ""
 }
 

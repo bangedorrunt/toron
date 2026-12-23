@@ -600,6 +600,8 @@ priv struct Outcome { rev: str, patch: str, runs: bool, said: Vec<str>, late: bo
 priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, clash: bool, edits: Vec<Edit>, why: str) -> Outcome needs { Machine } fails { Refused } {
     let wrong = put_in(dir, edits)
     if !wrong.is_empty() { return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed: the edits of one call go in together.", std.text.join(wrong, "\n\n")] } }
+    // Edits are text alone; a file that names what runs it is there to be run.
+    for e in edits { if e.find == "" && e.replace.starts_with("#!") { let _ = says(["chmod", "+x", "$dir/${e.file}"]) } }
     let fix = (try std.sys.Fs.read_text("$dir/.toron-fix")).ok() ?? ""
     if fix != "" { let _ = quiet_run(dir, fix) }
     let _ = git(dir, ["add", "-A"])?
