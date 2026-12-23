@@ -1,0 +1,49 @@
+/// `toron boot on|off`: the machine starts this repository's toron whenever you sign in. It writes one
+/// small file in your own home and starts nothing now.
+namespace toron
+
+/// What a sign-in starts it with: the program, its words, and where it finds the agents' programs.
+struct Boot { argv: Vec<str>, path: str }
+
+/// The file as launchd on a Mac reads it. A toron that was shut down on purpose stays down.
+fn Boot.plist(b: Boot, name: str) -> str {
+    let argv = ""
+    for a in b.argv { argv.push("<string>${xml(a)}</string>") }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>
+<key>Label</key><string>${xml(name)}</string>
+<key>ProgramArguments</key><array>$argv</array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(b.path)}</string></dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+</dict></plist>\n"
+}
+
+/// The same for systemd.
+fn Boot.unit(b: Boot) -> str {
+    let argv: Vec<str> = []
+    for a in b.argv { argv.push(quoted(a).replace("$$", "$$$$")) }
+    "[Unit]\nDescription=toron\n\n[Service]\nExecStart=${std.text.join(argv, " ")}\nEnvironment=${quoted("PATH=${b.path}")}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+}
+
+priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")}\"" }
+
+pub fn boot(on: bool, repo: str, panes: str) -> u8 needs { std.sys.Host } {
+    let home = std.sys.Env.var("HOME") ?? return failed("toron: there is no HOME to put it in")
+    let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
+    let name = "toron-${short_hash(std.bytes.of_str(repo))}"
+    let b = Boot { argv: [me, "up", "--repo", repo.clone(), "--panes", panes.clone()], path: std.sys.Env.var("PATH") ?? "" }
+    let mac = std.sys.Fs.exists("/bin/launchctl") ?? false
+    let file = if mac { "$home/Library/LaunchAgents/$name.plist" } else { "$home/.config/systemd/user/$name.service" }
+    if on {
+        let _ = try std.sys.Fs.make_dir_all(std.path.parent(file) ?? home)
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(if mac { b.plist(name) } else { b.unit() })) catch { e => return failed("toron: $file: $e") }
+    }
+    // A Mac reads its folder at each sign-in; systemd wants to be told which of its files count.
+    let taken = mac || says(["systemctl", "--user", if on { "enable" } else { "disable" }, "$name.service"]) is .Some(_)
+    if !on || !taken { let _ = try std.sys.Fs.remove(file) }
+    if on && !taken { return failed("toron: systemd does not take it: systemctl --user enable says no") }
+    say(if on { "toron starts for $repo when you sign in. Take it back: toron boot off\n" } else { "toron no longer starts by itself for $repo.\n" })
+    0
+}

@@ -1,0 +1,10 @@
+namespace toron
+
+test "what a sign-in starts is what was asked for, whatever the folder is called" {
+    let b = Boot { argv: ["/opt/toron", "up", "--repo", "/home/me/a & \"b\" 50% $$x"], path: "/bin:/opt/<x>" }
+    let mac = b.plist("toron-a")
+    assert mac.contains("<string>/home/me/a &amp; \"b\" 50% $$x</string></array>") && mac.contains("<string>/bin:/opt/&lt;x&gt;</string>")
+    let linux = b.unit()
+    assert linux.contains("ExecStart=\"/opt/toron\" \"up\" \"--repo\" \"/home/me/a & \\\"b\\\" 50%% $$$$x\"\n")
+    assert linux.contains("Environment=\"PATH=/bin:/opt/<x>\"\n")
+}

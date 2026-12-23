@@ -10,7 +10,7 @@ version until that is retired.
     toron join bob crew opencode:MODEL  who writes the code
     toron ask "What you want done"
 
-`toron` alone lists the rest. Agents are Claude Code, opencode or pi, each in a pane of rex or tmux that you can
+`toron boot on` has your machine start it whenever you sign in. `toron` alone lists the rest. Agents are Claude Code, opencode or pi, each in a pane of rex or tmux that you can
 watch and type into. A file `.toron-check` at the root of the repository is what everything has to pass to land.
 
 ## How it works
@@ -42,6 +42,7 @@ program, in the app and in the model checker.
 Blood 0.0.19, and Clang 19 or newer for the app.
 
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
+    ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
     blood test core code app daemon --release
     python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
     python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random

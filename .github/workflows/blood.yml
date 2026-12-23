@@ -50,3 +50,14 @@ jobs:
       - run: blood test daemon code --release --trials 3 --timeout 600
       - run: python3 tools/chaos.py /tmp/toron 30 1
       - run: python3 tools/landing.py /tmp/toron 8 1
+      - name: Starts when you sign in, and stays down when it was shut down
+        run: |
+          mkdir "$RUNNER_TEMP/a & b" && cd "$RUNNER_TEMP/a & b" && git init -q
+          git -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m start
+          /tmp/toron boot on --panes none
+          file=$(ls ~/Library/LaunchAgents/toron-*.plist) && plutil -lint "$file"
+          launchctl bootstrap "gui/$(id -u)" "$file"
+          for _ in $(seq 50); do /tmp/toron status 2>/dev/null && break; sleep 0.2; done
+          /tmp/toron status && /tmp/toron down && sleep 12
+          ! /tmp/toron status
+          /tmp/toron boot off && test ! -e "$file"
