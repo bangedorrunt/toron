@@ -597,6 +597,7 @@ priv fn put_in(dir: str, edits: Vec<Edit>) -> Vec<str> needs { std.sys.Fs } {
             if there is .None { wrong.push("Edit ${n + 1}: there is no file ${e.file}.") } else { gone.push(e.file.clone()) }
             continue
         }
+        if there is .None && (std.sys.Fs.exists("$dir/${e.file}") ?? false) { wrong.push("Edit ${n + 1}: ${e.file} is not a file of text; it can only be removed."); continue }
         if e.find == "" {
             note(mut files, e.file, if there is .Some(t) { "${t.trim_end()}\n\n${e.replace.trim_start()}" } else { e.replace.clone() })
             continue
@@ -696,6 +697,12 @@ priv fn Works.reach(w: Works, c: code.Code, mut m: Mind, patch: str, mut said: V
         if text_of(m.seen, k) == .Some(mark(c.text(r.item))) { out.push("\n-- $k, which you have seen: ${r.why}\n") }
         else if size > room { out.push("\n-- $k: ${r.why}. Look at it.\n") }
         else { room -= size; note(mut m.seen, k, mark(c.text(r.item))); out.push("\n${show(c, r.item)}\n   ${r.why}\n") }
+    }
+    // Something read by everybody would drown the rest: the nearest get a word each, the others a name.
+    if found.len() > 8 {
+        let names: Vec<str> = []
+        for r in found[8..std.num.min(found.len(), 40)] { names.push(key(c, r.item)) }
+        out.push("\n${found.len() - 8} more read it, farther from your goal; no word is owed on these: ${std.text.join(names, ", ")}\n")
     }
     if out != "" { said.push("THESE READ WHAT YOU CHANGED. Does each still do the right thing with it? Mend the ones that do not.\n$out") }
 }
