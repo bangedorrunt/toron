@@ -8,6 +8,10 @@ pub struct Watch {
     pub ended: Vec<i64> = []
     /// What is being typed.
     pub line: str = ""
+    /// The agent the arrows are on; 0 is none.
+    pub at: u64 = 0
+    /// The agent whose pane you want to see now.
+    pub go: Option<str> = .None
     /// What went wrong last.
     pub word: str = ""
 }
@@ -21,6 +25,15 @@ pub fn Watch.fold(mut p: Watch, line: str) {
         for a in 0..p.w.asks.len() { open.push(p.w.open(a)) }
         let _ = p.w.step(e.x)
         for a in 0..open.len() { if open[a] && !p.w.open(a) { while p.ended.len() <= a { p.ended.push(0) }; p.ended[a] = e.at } }
+    }
+}
+
+/// The arrows go through the agents at work, and past the last one off them again.
+pub fn Watch.walk(mut p: Watch, down: bool) {
+    let n = p.w.seats.len()
+    loop {
+        p.at = if down { (p.at + 1) % n } else { (p.at + n - 1) % n }
+        if p.at == 0 || !(p.w.seats[p.at].at is .Gone) { return }
     }
 }
 
@@ -40,7 +53,10 @@ pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
         p.line = ""
     } else if key == "\n" || key == "\r" {
         let text = p.line.trim()
-        if text == "" { return .None }
+        if text == "" {
+            if p.at > 0 && p.at < p.w.seats.len() { p.go = .Some(p.w.seats[p.at].name.clone()) }
+            return .None
+        }
         p.line = ""
         // What you type answers what needs you, or starts something new.
         if !wait.is_empty() { return .Some(.Answer { by: core.YOU, epoch: 0, ask: wait[0], ok: true, text }) }
@@ -52,6 +68,18 @@ pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
         p.line.push(key)
     }
     .None
+}
+
+/// As much of the page as `height` lines hold: what needs you comes first, where you type is always there.
+pub fn Watch.shown(p: Watch, now: i64, width: u64, height: u64) -> str {
+    let page = p.page(now, width)
+    let lines = page.split("\n")
+    if lines.len() <= height || height < 6 { return page }
+    let s = ""
+    for l in lines[..height - 4] { s.push("$l\n") }
+    s.push("  …")
+    for l in lines[lines.len() - 3..] { s.push("\n$l") }
+    s
 }
 
 /// The page, `width` wide.
@@ -74,7 +102,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         if one.at is .Gone { continue }
         let on = ""
         for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = w.asks[a].text.split("\n")[0].clone() } }
-        s.push("  ${fit("${one.name}  ${if one.why != "" { one.why.clone() } else { core.at_word(one.at) }}  $on", width - 2)}\n")
+        s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${if one.why != "" { one.why.clone() } else { core.at_word(one.at) }}  $on", width - 2)}\n")
         some = true
     }
     if !some { s.push("  no agents yet: toron join NAME captain HARNESS\n") }
@@ -89,7 +117,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         n += 1
     }
     if done != "" { s.push("\n${bold("Done today")}\n$done") }
-    s.push("\n${if p.word != "" { p.word.clone() } else if wait.is_empty() { "What should get done?" } else { "Your answer, or a number" }}\n> ${p.line}")
+    s.push("\n${if p.word != "" { p.word.clone() } else if wait.is_empty() { "What should get done?" } else { "Your answer, or a number" }}${if p.at > 0 && p.line == "" { "  (Enter: see that pane)" } else { "" }}\n> ${p.line}")
     s
 }
 
@@ -129,19 +157,28 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
             for line in text.split("\n") { p.fold(line) }
         }
         let size = stty(["size"]).trim().split(" ")
-        let page = p.page(std.time.wall_ns() / 1_000_000, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80))
+        let page = p.shown(std.time.wall_ns() / 1_000_000, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
         if page != drawn { say("\u{1b}[H\u{1b}[2J${page.replace("\n", "\r\n")}"); drawn = page }
         if why != "" { break }
         let got = std.bytes.Bytes.new()
         let _ = try std.sys.Stdio.read_in(mut got)
         let typed = std.text.from_utf8_lossy(got.view_of())
         if typed.contains("\u{3}") || typed.contains("\u{4}") { break }
-        // An arrow or the like is one key that means nothing here.
+        // Several keys may come at once.
+        while typed.starts_with("\u{1b}[A") || typed.starts_with("\u{1b}[B") || typed.starts_with("\u{1b}OA") || typed.starts_with("\u{1b}OB") {
+            p.walk(typed[2..3] == "B")
+            typed = typed[3..].clone()
+        }
+        // Any other key of more than one letter means nothing here.
         if typed.len() > 1 && typed.starts_with("\u{1b}") { continue }
         for k in typed.chars() {
             let key = ""
             std.text.push_char(mut key, k)
             if p.key(key) is .Some(x) { if (try c.call("POST", "/tell", std.json.encode(x))) is .Err(e) { p.word = if e is .Status { text, .. } { text } else { "toron does not answer" } } }
+        }
+        if p.go.clone() is .Some(name) {
+            p.go = .None
+            if !to_pane(name) { p.word = "the pane of $name is not to be seen from here" }
         }
     }
     let _ = try std.sys.Net.close(move fd)
@@ -149,6 +186,12 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
     let _ = stty(["sane"])
     if why != "" { return failed(why) }
     0
+}
+
+/// Brings the pane of agent `name` to the front, in the rex or tmux this runs in.
+priv fn to_pane(name: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var("TMUX") is .Some(_) { return runs(["tmux", "select-window", "-t", ":$name"]) }
+    runs(["rex", "focus", name.clone()])
 }
 
 /// `stty` on this terminal, and what it says.

@@ -11,7 +11,7 @@ pub enum PaneKind { Rex, Tmux, Hidden }
 /// The command that shows `argv` in a pane called `name`.
 pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
     let out: Vec<str> = match p.kind {
-        .Rex => ["rex", "run", "-s", p.session.clone(), "--label", name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
+        .Rex => ["rex", "window", "new", "-s", p.session.clone(), name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
         .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
         // No pane at all, for machines nobody watches.
         .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]

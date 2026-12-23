@@ -14,6 +14,15 @@ test "the terminal inbox shows what needs you, and a key answers it" {
     told(mut p, 3, .Called { seat: 1 })
     told(mut p, 3, .TurnStart { seat: 1, epoch: 1 })
     told(mut p, 4, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: ["left", "right"] }, text: "Which \u{1b}[31mway?", after: [] })
+    p.walk(true)
+    assert p.at == 1 && p.key("\n") is .None && p.go == .Some("ada") && p.page(5, 80).contains("> ada")
+    p.walk(true)
+    assert p.at == 0
+    p.walk(false)
+    assert p.at == 1
+    p.walk(false)
+    let short = p.shown(5, 80, 8)
+    assert short.split("\n").len() == 8 && short.contains("Which") && short.contains("Your answer") && short.ends_with("> ")
     let page = p.page(5, 80)
     assert page.contains("Needs you") && page.contains("2\u{1b}[0m  right") && !page.contains("[31mw\u{1b}") && page.contains("Which  [31mway?")
     assert p.key("3") is .None && p.key("\u{1b}") is .None
