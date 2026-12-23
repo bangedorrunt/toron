@@ -18,7 +18,7 @@ priv fn watched(up: u64, down: u64, looks: u64) -> str needs { std.sys.Net } {
         match w.look(now, .None) {
             .Start => out.push("start;")
             .Reason => { w.stand = .No("why"); out.push("no;") }
-            .Nothing => {}
+            .Nothing | .Ring => {}
         }
         if i >= up && i < down { w.stand = .Up; w.started = false }
         if w.stand is .Up && was is .Coming { out.push("up;") }
