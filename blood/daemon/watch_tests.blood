@@ -1,0 +1,24 @@
+namespace toron
+
+priv fn told(mut p: Watch, at: i64, x: core.In) { p.fold(std.json.encode(core.Entry { at, x: x.clone() })) }
+
+test "the terminal inbox shows what needs you, and a key answers it" {
+    let p = Watch {}
+    told(mut p, 1, .Join { name: "ada", role: .Captain, model: "claude" })
+    assert p.page(1, 80).contains("Nothing needs you")
+    for k in ["G", "o", "x", "\u{7f}"] { assert p.key(k) is .None }
+    let x = p.key("\n") ?? .Shown
+    assert x is .Ask { .. }
+    told(mut p, 2, x)
+    assert p.w.asks[0].text == "Go" && p.line == ""
+    told(mut p, 3, .Called { seat: 1 })
+    told(mut p, 3, .TurnStart { seat: 1, epoch: 1 })
+    told(mut p, 4, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: ["left", "right"] }, text: "Which \u{1b}[31mway?", after: [] })
+    let page = p.page(5, 80)
+    assert page.contains("Needs you") && page.contains("2\u{1b}[0m  right") && !page.contains("[31mw\u{1b}") && page.contains("Which  [31mway?")
+    assert p.key("3") is .None && p.key("\u{1b}") is .None
+    told(mut p, 6, p.key("2") ?? .Shown)
+    assert p.w.asks[1].end == .Paid("right")
+    told(mut p, 7, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
+    assert p.page(8, 80).contains("Done today") && !p.page(90_000_000, 80).contains("Done today")
+}

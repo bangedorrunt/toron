@@ -3,6 +3,7 @@ namespace toron
 
 pub const OWNER_USAGE: str = "toron status                          what is open, and who is at it
 toron ask TEXT [--to NAME]            start something; the captain gets it
+toron watch                           your inbox in this terminal, answered by key
 toron answer N TEXT                   answer what was asked of you
 toron drop N [WHY]                    take back what you asked, with all under it
 toron undo N                          have what landed for N taken out again
@@ -37,8 +38,9 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "models", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "models", "watch", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
+    if args[0] == "watch" { return .Some(watch_page(c)) }
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
         WireError.Status { text, .. } => return .Some(failed("toron: $text"))
