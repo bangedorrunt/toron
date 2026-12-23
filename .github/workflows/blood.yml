@@ -2,7 +2,7 @@ name: Blood
 
 on:
   push:
-    branches: [main, claude/project-thread-g70933]
+    branches: [main]
     paths: ['blood/**', '.github/workflows/blood.yml']
   pull_request:
     paths: ['blood/**', '.github/workflows/blood.yml']
