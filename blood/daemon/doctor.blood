@@ -31,7 +31,7 @@ fn free_gb(said: str) -> Option<u64> {
 }
 
 /// What a program says when it runs; `None` when it is not there or says no.
-priv fn says(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+fn says(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
     let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return .None, std.sys.Nonzero { .. } => return .None }

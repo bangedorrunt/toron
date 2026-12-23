@@ -219,14 +219,20 @@ pub fn forget(repo: str) needs { std.sys.Process } {
 
 // ---- benches
 
-/// A folder to build and run in, warm from whoever had it last. There are a few, for everybody.
+/// A folder to build and run in, warm from whoever had it last. There are a few, for everybody; the
+/// next one is only made when all others are taken.
 priv linear struct Bench { dir: str, vars: Vec<(str, str)>, lock: std.os.Fd }
 
-priv const BENCHES: u64 = 2
+/// One for every four cores; two at least, so that one long run does not hold up everybody.
+priv fn benches() -> u64 needs { std.sys.Process } {
+    let cores = std.text.parse_u64(says(["getconf", "_NPROCESSORS_ONLN"]) ?? "") ?? 0
+    std.num.min(std.num.max(cores / 4, 2), 8)
+}
 
 /// The next free bench, with `rev` on it. What git ignores stays: that is the build.
 priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refused } {
     let n: u64 = 0
+    let most: u64 = 0
     loop {
         let fd = std.sys.Fs.open("${w.house}/bench$n.lock", .ReadWriteCreate) catch { e => fail Refused { why: "bench$n.lock: $e" } }
         if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
@@ -235,7 +241,8 @@ priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refus
             return b
         }
         std.sys.Fs.close_quiet(move fd)
-        n = (n + 1) % BENCHES
+        if most == 0 { most = benches() }
+        n = (n + 1) % most
         if n == 0 { std.time.sleep(std.time.millis(100)) }
     }
 }
