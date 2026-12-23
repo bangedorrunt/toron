@@ -28,7 +28,11 @@ priv fn World.told(w: World, seat: u64, fresh: bool) -> str {
 /// How a captain goes about what you asked for, and with whom.
 priv fn World.lead(w: World, seat: u64) -> str {
     let with: Vec<str> = []
-    for s in 1..w.seats.len() { if s != seat && !(w.seats[s].at is .Gone) { with.push("${w.seats[s].name} (${role_word(w.seats[s].role)}, ${w.seats[s].model})") } }
+    for s in 1..w.seats.len() {
+        let one = w.seats[s]
+        if s == seat || one.at is .Gone { continue }
+        with.push(if one.role is .Neighbour { "${one.name} (another repository, ${one.model}: ask it for what has to change there)" } else { "${one.name} (${role_word(one.role)}, ${one.model})" })
+    }
     "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
 }
 

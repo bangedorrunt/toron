@@ -286,6 +286,21 @@ test "what neither its crew nor the captain can settle comes to you, and does no
     }
 }
 
+test "a neighbour takes questions, no work and no notes, and reviews nothing" {
+    let w = World.new()
+    does(mut w, .Join { name: "ada", role: .Captain, model: "a" })
+    does(mut w, .Join { name: "lib", role: .Neighbour, model: "toron:/lib" })
+    for kind in [Kind.Work { check: "", review: false }, Kind.Note] {
+        assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2), kind: kind.clone(), text: "x", after: [] }) == .Some(.Elsewhere)
+    }
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "x", after: [] })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "", review: true }, text: "y", after: [] })
+    does(mut w, .Called { seat: 1 })
+    does(mut w, .TurnStart { seat: 1, epoch: 1 })
+    does(mut w, .Send { by: 1, epoch: 1, asks: [1], patch: "p" })
+    assert w.asks[2].kind is .Review { .. } && w.asks[2].to == .Some(YOU)
+}
+
 test "a name is one word that nobody here has, and whoever had it before keeps its folder" {
     let w = World.new()
     for name in ["", "../up", "a b", "-x", "You", "tree", "a/b", "abcdefghijklmnopqrstuvwxyz"] { assert w.step(.Join { name: name.clone(), role: .Crew, model: "" }) == .Some(.BadName) }

@@ -35,6 +35,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => sit(c)
+        "neighbour" if args.len() == 2 => neighbour(c, args[1])
         "tools" => { provide { std.tasks.Tasks = std.tasks.PoolTasks } { tools(c, Works.here()) } }
         "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))
         "hook" if args.len() == 3 && args[1] == "claude" => hook_claude(c, args[2])

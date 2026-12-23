@@ -36,7 +36,11 @@ pub fn Caller.start(c: Caller) -> str needs { std.sys.Host } fails { WireError }
 
 /// The work a seat is at.
 @derive(std.Json)
-pub struct Work { pub asks: Vec<u64> = [], pub goal: str = "", pub dead: Vec<u64> = [] }
+pub struct Work {
+    pub asks: Vec<u64> = [], pub goal: str = "", pub dead: Vec<u64> = []
+    /// What a neighbour owes.
+    pub words: Vec<Owed> = []
+}
 
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and
 /// starts the next.

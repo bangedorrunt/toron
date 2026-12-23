@@ -19,6 +19,7 @@ priv const SAID: u32 = 14
 priv const WORK: u32 = 15
 priv const TOOLED: u32 = 16
 priv const DOWN: u32 = 17
+priv const HAND: u32 = 18
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -59,6 +60,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Get, "/tree", TREE_NEXT)?
         b.add(.Post, "/said", SAY)?
         b.add(.Get, "/said/{seat}", SAID)?
+        b.add(.Post, "/hand", HAND)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -104,7 +106,13 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 stays(open, meta, .Said { seat: who, next: from })
             }
             TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round)
-            WORK => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.work_of(seat) })))
+            WORK => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hands.heard(seat, now); h.work_of(seat) })))
+            HAND if seat == core.YOU && epoch == 0 => {
+                try { .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hand(now, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {
+                    HouseError.No(_) => .Reply(http.Response.text(409, "it has none"))
+                    _ => .Reply(http.Response.status(503))
+                }
+            }
             READY => .Reply(http.Response.status(if h.with_mutex({ mut h => h.hands.ready(seat, epoch, now) }) { 200 } else { 409 }))
             WORLD if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.world.clone() })))
             TELL => {
@@ -227,6 +235,13 @@ priv fn House.work_of(h: House, seat: u64) -> Work {
     for a in 0..h.world.asks.len() {
         if h.world.open(a) && !h.world.in_flight(a) && h.world.asks[a].to == .Some(seat) && h.world.asks[a].kind is .Work { .. } { w.asks.push(a); w.goal.push("${h.world.asks[a].text}\n") }
         if h.world.asks[a].end is .Dropped { .. } && h.world.asks[a].kind is .Work { .. } { w.dead.push(a) }
+    }
+    if h.world.seats[seat].role is .Neighbour {
+        for a in h.world.duties(seat) {
+            let one = h.world.asks[a]
+            let top = h.world.root(a)
+            w.words.push(Owed { ask: a, text: "${one.text}${if top != a { "\n\nWhat it is for: ${h.world.asks[top].text}" } else { "" }}" })
+        }
     }
     w
 }

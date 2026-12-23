@@ -28,6 +28,9 @@ and runs many things at once. `change` hands in edits and answers with everythin
 what the program really does, the code that reads what was changed, and what others changed meanwhile. `send` lands it,
 and is refused while a reader of the change has no word from its author.
 
+**Neighbours.** `toron join lib neighbour ../lib` puts another repository's toron at the table. What is asked of `lib`
+goes to the captain there, and what comes of it is the answer here.
+
 **One log.** What happened is a file that only grows. Everything else is worked out from it, by the same rules in the
 program, in the app and in the model checker.
 
@@ -51,6 +54,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
     python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
     python3 tools/chaos.py ./toron           the same for asks and wakes
+    python3 tools/neighbours.py ./toron      two repositories that ask each other, the same way
     python3 tools/harness.py claude ./toron  a real agent program against a scripted model; or opencode, pi
 
 What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,

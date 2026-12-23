@@ -120,3 +120,20 @@ test "work that nobody could finish can be tried again or dropped" {
     assert page.contains("ended its turn 4 times without finishing this") && page.contains("Drop that")
     assert m.key("1") == .Some(.Say { ask: 1, text: "Try again" })
 }
+
+test "another repository is taken on by its folder, and asked and not told" {
+    let m = started("x")?
+    m.on(.Go(.Join))
+    m.on(.As(.Neighbour))
+    assert read_all(view(m)).contains("Where it works") && !read_all(view(m)).contains("What it runs in")
+    m.on(.Draft { to: .Name, text: "lib" })
+    m.on(.Draft { to: .Model, text: "/src/lib" })
+    m.on(.Join)
+    m.sent(3000)?
+    assert m.world.seats[3].role is .Neighbour && m.world.seats[3].model == "toron:/src/lib"
+    m.on(.Go(.Seat(3)))
+    m.on(.Draft { to: .Seat(3), text: "Is 2.0 out?" })
+    m.on(.Send(.Seat(3)))
+    m.sent(4000)?
+    assert m.world.asks[1].kind is .Reply { .. } && m.world.asks[1].to == .Some(3)
+}

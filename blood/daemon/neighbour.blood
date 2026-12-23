@@ -1,0 +1,88 @@
+/// An agent that is the toron of another repository. What it is asked, the captain there gets as if
+/// you had asked it, and what comes of it there is the answer here. It has no model of its own.
+namespace toron
+
+/// What a neighbour owes here, and what of that is known there.
+@derive(std.Json)
+pub struct Owed { pub ask: u64, pub text: str }
+
+/// How something stands that was handed over.
+@derive(std.Json)
+pub struct Handed { pub ask: u64, pub open: bool, pub said: str = "" }
+
+/// Takes `text` over from another toron, once: the same words again only tell how it stands.
+pub fn House.hand(mut h: House, now: i64, text: str) -> Handed needs { std.sys.Fs } fails { HouseError } {
+    let w = h.world
+    for a in 0..w.asks.len() {
+        if w.asks[a].parent is .Some(_) || w.asks[a].text != text { continue }
+        return match w.asks[a].end {
+            .Open => Handed { ask: a, open: true }
+            .Paid(said) => Handed { ask: a, open: false, said: said.clone() }
+            .Dropped(why) => Handed { ask: a, open: false, said: "It was dropped there: $why" }
+        }
+    }
+    let n = w.asks.len()
+    for s in 1..w.seats.len() {
+        if w.seats[s].role is .Captain && !(w.seats[s].at is .Gone) {
+            h.tell(now, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(s), kind: .Reply { choices: [] }, text: text.clone(), after: [] })?
+            return Handed { ask: n, open: true }
+        }
+    }
+    fail .No(.Unknown)
+}
+
+/// The door of the toron that works on the repository at `path`.
+priv fn door_of(path: str) -> Option<Caller> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$path/.toron/door") ?? return .None
+    let i = std.text.find(text, " ") ?? return .None
+    .Some(Caller { port: (std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), key: text[i + 1..].clone() })
+}
+
+/// The seat's program.
+pub fn neighbour(c: Caller, path: str) -> u8 needs { std.sys.Host } {
+    say("Everything asked of this agent goes to the toron of $path.\n")
+    loop {
+        // Its own daemon may be starting again. A word it refuses means that somebody else sits here.
+        try { let _ = c.call("POST", "/turn/start", "")?; if !c.pass_on(path)? { return 0 }; if c.rest()? is .None { return 0 } } catch {
+            WireError.Status { .. } => return 0
+            WireError.Away => std.time.sleep(std.time.seconds(1))
+        }
+    }
+}
+
+/// Hands over what is owed and brings back what came of it, until nothing is owed any more.
+/// False when there is nobody to hand it to: the daemon starts this again after a while.
+priv fn Caller.pass_on(c: Caller, path: str) -> bool needs { std.sys.Host } fails { WireError } {
+    let from = std.sys.Env.var("TORON_REPO") ?? "another repository"
+    // What is under way there: the ask here, and the ask there.
+    let sent: Vec<(u64, u64)> = []
+    loop {
+        let owed = (std.json.decode<Work>(c.call("GET", "/work", "")?) ?? Work {}).words
+        let there = door_of(path) ?? {
+            let _ = c.call("POST", "/turn/fail", "no connection: no toron is at work in $path")?
+            return false
+        }
+        // What nobody wants here any more is dropped there.
+        for (a, b) in sent {
+            if owed.any({ o => o.ask == a }) { continue }
+            let _ = try there.call("POST", "/tell", std.json.encode(core.In.Drop { by: core.YOU, epoch: 0, ask: b, why: "nobody waits for it any more in $from" }))
+        }
+        sent.retain({ s => owed.any({ o => o.ask == s.0 }) })
+        if owed.is_empty() { return true }
+        for o in owed {
+            let text = "${o.text}\n\nThis comes from the toron of $from, where it is ask ${o.ask}. Your answer goes back there."
+            let how = std.json.decode<Handed>(there.call("POST", "/hand", text) catch {
+                WireError.Status { text, .. } => { let _ = c.call("POST", "/turn/fail", "no connection to a captain in $path: $text")?; return false }
+                WireError.Away => { let _ = c.call("POST", "/turn/fail", "no connection: the toron of $path does not answer")?; return false }
+            }) ?? return false
+            if how.open {
+                if !sent.any({ s => s.0 == o.ask }) { sent.push((o.ask, how.ask)); say("Ask ${o.ask} is ask ${how.ask} there.\n") }
+            } else {
+                let _ = c.call("POST", "/tool/answer", "{\"ask\":${o.ask},\"text\":${std.json.encode(how.said)}}")?
+                sent.retain({ s => s.0 != o.ask })
+                say("Ask ${o.ask} is answered.\n")
+            }
+        }
+        std.time.sleep(std.time.seconds(1))
+    }
+}

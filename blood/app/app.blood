@@ -284,7 +284,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.tell(match to {
                 .Captain => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.captain(), kind: .Reply { choices: [] }, text, after: [] }
                 .Answer(ask) => .Answer { by: core.YOU, epoch: 0, ask, ok: true, text }
-                .Seat(seat) => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat), kind: .Note, text, after: [] }
+                .Seat(seat) => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat), kind: if m.world.seats[seat].role is .Neighbour { core.Kind.Reply { choices: [] } } else { core.Kind.Note }, text, after: [] }
                 .After(ask) => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.heir(ask), kind: .Reply { choices: [] }, text, after: [ask] }
                 .Line { program, row } => .Ask { by: core.YOU, epoch: 0, parent: .None, to: m.heir(m.world.programs[program].asks[0]), kind: .Note, text: "${m.place_of(program, row)}: $text", after: [] }
                 .Name | .Model => return
@@ -295,7 +295,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Every { ask, ms } => m.tell(.Every { ask, ms, next: m.now + ms })
         .Undo(ask) => if m.world.undo(ask) is .Some(x) { m.tell(x) }
         .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
-        .As(role) => m.role = role
+        .As(role) => {
+            m.role = role
+            if role is .Neighbour { m.harness = "toron" } else if m.harness == "toron" { m.harness = "claude" }
+        }
         .With(harness) => m.harness = harness
         .Use(model) => m.set_draft(.Model, model)
         .Join => {

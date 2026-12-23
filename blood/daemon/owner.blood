@@ -10,6 +10,7 @@ toron undo N                          have what landed for N taken out again
 toron every 30m|12h|7d N              ask N again and again, or: toron every never N
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
+toron join NAME neighbour DIR         the toron of the repository in DIR, for asks to go there
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron leave NAME                      end a seat for good; its work goes back
 toron models                          what each model landed, and what that took
@@ -87,6 +88,11 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             .Every { ask: std.text.parse_u64(args[2]) ?? return .None, ms, next: std.time.wall_ns() / 1_000_000 + ms }
         }
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
+        "join" if args.len() == 4 && args[2] == "neighbour" => {
+            let dir = std.path.resolve(args[3]) ?? return .None
+            if !(std.sys.Fs.exists("$dir/.toron/door") ?? false) { fail .Status { code: 400, text: "no toron has been at work in $dir yet: toron up there first" } }
+            .Join { name: args[1].clone(), role: .Neighbour, model: "toron:$dir" }
+        }
         "join" if args.len() == 4 => {
             let harness = args[3].split(":")[0].clone()
             if !["claude", "opencode", "pi", "sh"].any({ x => x == harness }) || args[3] == "sh" { fail .Status { code: 400, text: "I can start claude, opencode, pi, or sh:COMMAND for a program of your own" } }

@@ -106,7 +106,7 @@ priv fn short_line(s: str) -> str {
     "${l[..std.text.floor_char_boundary(l, 90)]}..."
 }
 
-pub fn role_word(r: Role) -> str { match r { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer" } }
+pub fn role_word(r: Role) -> str { match r { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer", .Neighbour => "neighbour" } }
 
 /// How a seat is, in a word or two.
 pub fn at_word(a: At) -> str {

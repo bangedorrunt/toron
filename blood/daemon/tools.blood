@@ -43,6 +43,7 @@ fn sorry(no: core.No) -> str {
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
         .NotNow => "That cannot be done from where it stands now."
         .BadName => "A name is one word of letters, digits, - and _ that nobody here has yet."
+        .Elsewhere => "That agent is another repository: ask it a question, what has to change there included."
         .BadOrder => "An ask can only come after others under the same ask."
     }
 }

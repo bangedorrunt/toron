@@ -218,7 +218,7 @@ priv fn branch(w: core.World, mut rows: Vec<Node>, a: u64, depth: u64) {
 
 priv fn join_page(m: Model) -> Node {
     let roles: Vec<Node> = []
-    for (role, what) in [(core.Role.Captain, "Captain: plans and hands out"), (core.Role.Crew, "Crew: builds"), (core.Role.Reviewer, "Reviewer: judges before it lands")] {
+    for (role, what) in [(core.Role.Captain, "Captain: plans and hands out"), (core.Role.Crew, "Crew: builds"), (core.Role.Reviewer, "Reviewer: judges before it lands"), (core.Role.Neighbour, "Neighbour: another repository's toron")] {
         roles.push(words("button", if m.role == role { "press on" } else { "press" }, what).when("click", .As(role)))
     }
     let harnesses: Vec<Node> = []
@@ -238,8 +238,8 @@ priv fn join_page(m: Model) -> Node {
     el("div", "page", [
         words("h1", "title", "Take on an agent")
         el("section", "section", [words("h2", "heading", "What it is for"), el("div", "choices", roles)])
-        el("section", "section", [words("h2", "heading", "What it runs in"), el("div", "choices", harnesses)])
-        el("section", "section", [words("h2", "heading", "Model"), entry(m, .Model, if m.harness == "claude" { "Claude Code's own choice, or a name such as sonnet" } else { "${m.harness}'s own choice, or provider/model" }), el("div", "choices", known)])
+        if m.role is .Neighbour { el("section", "section", [words("h2", "heading", "Where it works"), entry(m, .Model, "The folder of that repository")]) } else { el("section", "section", [words("h2", "heading", "What it runs in"), el("div", "choices", harnesses)]) }
+        if m.role is .Neighbour { text("") } else { el("section", "section", [words("h2", "heading", "Model"), entry(m, .Model, if m.harness == "claude" { "Claude Code's own choice, or a name such as sonnet" } else { "${m.harness}'s own choice, or provider/model" }), el("div", "choices", known)]) }
         el("section", "section", [words("h2", "heading", "Name"), entry(m, .Name, m.new_name())])
         el("div", "choices", [words("button", "press first", "Take on").when("click", .Join)])
     ]).keyed("join")

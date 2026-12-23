@@ -177,7 +177,8 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
         if !h.world.open(a) || h.world.asks[a].kind is .Work { .. } | .Note { continue }
         let .Some(to) = h.world.asks[a].to else { continue }
         // Its time runs while it could be answered, and yours does not run.
-        if to == core.YOU || !h.world.ready(a) { continue }
+        // Nor does the time of another repository, which has work of its own to do for it.
+        if to == core.YOU || h.world.seats[to].role is .Neighbour || !h.world.ready(a) { continue }
         let at = now
         for x in h.hands.asked { if x.0 == a && x.1 == to { at = x.2 } }
         if now - at > LATE_MS { h.tell(now, .Late(a))? } else { asked.push((a, to, at)) }
