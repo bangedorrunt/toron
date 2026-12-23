@@ -1,0 +1,94 @@
+/// What toron does unasked. Everything here follows from the world as it is, so it can be asked
+/// again and again and a restart loses nothing: whoever has something to do is rung, on the line
+/// its session holds open or by a new process in a pane; whoever's process is gone is written off.
+namespace toron
+
+/// How panes are opened: the command, with the seat's name and its own command put in.
+pub struct Panes { pub kind: PaneKind, pub session: str }
+@derive(Copy, Eq)
+pub enum PaneKind { Rex, Tmux, Hidden }
+
+/// The command that shows `argv` in a pane called `name`.
+pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = match p.kind {
+        .Rex => ["rex", "run", "-s", p.session.clone(), "--label", name.clone(), "--keep-open", "--focus=false", "--json", "-c", cwd.clone(), "--"]
+        .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
+        // No pane at all, for machines nobody watches.
+        .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]
+    }
+    for a in move argv { out.push(a) }
+    out
+}
+
+/// Opens the pane, and first the session it goes into when there is none. rex and tmux answer in
+/// some ten milliseconds, and a launch is rare.
+pub fn Panes.show(p: Panes, name: str, cwd: str, argv: Vec<str>) needs { std.sys.Process } {
+    if runs(p.open(name, cwd, argv.clone())) { return }
+    if p.make(cwd) is .Some(first) && runs(first) { let _ = runs(p.open(name, cwd, argv.clone())) }
+}
+
+priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.argv_command(argv)
+    c.timeout_ns = 5_000_000_000
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
+    out.status is .Code { code: 0 }
+}
+
+/// The command that makes the session panes go into, for when there is none.
+pub fn Panes.make(p: Panes, cwd: str) -> Option<Vec<str>> {
+    match p.kind {
+        .Rex => .Some(["rex", "new", p.session.clone(), "--keep-open", "--json", "-c", cwd.clone(), "--", "true"])
+        .Tmux => .Some(["tmux", "new-session", "-d", "-s", p.session.clone(), "-c", cwd.clone()])
+        .Hidden => .None
+    }
+}
+
+/// How long a session may be without a line before it counts as gone, and how long a launch or
+/// ring may take to become a turn.
+priv const LOST_MS: i64 = 15_000
+priv const SLOW_MS: i64 = 120_000
+
+pub struct Hands {
+    pub lives: Vec<Life> = []
+    /// Since when each seat has been in a state that needs watching: called, or without a line.
+    since: Vec<(u64, i64)> = []
+    /// Seats whose session must stop: their line is told so.
+    pub stop: Vec<Life> = []
+}
+
+/// What to do next.
+pub enum Deed {
+    Launch { seat: u64, epoch: u64 }
+}
+
+pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
+
+/// Looks at the world once and brings it on: rings, writes off, and answers what to start.
+pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fails { HouseError } {
+    let deeds: Vec<Deed> = []
+    for s in 1..h.world.seats.len() {
+        if h.world.rings(s) {
+            h.tell(now, .Called(s))?
+            if !h.hands.alive(s, h.world.seats[s].epoch) { deeds.push(.Launch { seat: s, epoch: h.world.seats[s].epoch }) }
+        }
+        let epoch = h.world.seats[s].epoch
+        let limit = match h.world.seats[s].at {
+            .Called => if h.hands.alive(s, epoch) { SLOW_MS } else { LOST_MS }
+            .Busy | .Idle if !h.hands.alive(s, epoch) => LOST_MS
+            _ => { h.hands.forget(s); continue }
+        }
+        if now - h.hands.first_seen(s, now) < limit { continue }
+        h.hands.forget(s)
+        if h.hands.alive(s, epoch) { h.hands.stop.push(Life { request: 0, seat: s, epoch }) }
+        h.tell(now, .Exit { seat: s, epoch })?
+    }
+    deeds
+}
+
+priv fn Hands.forget(mut d: Hands, seat: u64) { d.since.retain({ x => x.0 != seat }) }
+
+priv fn Hands.first_seen(mut d: Hands, seat: u64, now: i64) -> i64 {
+    for (s, at) in d.since { if s == seat { return at } }
+    d.since.push((seat, now))
+    now
+}

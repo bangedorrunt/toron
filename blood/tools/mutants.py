@@ -37,6 +37,8 @@ BUGS = [
     ("a tool call brings no news", W, "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n"),
     ("a lifted cap forgets the news", W, "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Retire", "            w.seats[seat].at = .Capped\n        }\n        .Retire"),
     ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n                w.asks[a].to"),
+    ("a new process keeps the old number", W, "if w.seats[seat].at is .Idle && w.seats[seat].ear { w", "if w.seats[seat].at is .Idle { w"),
+    ("a line outlives its session", W, "            w.seats[seat].at = .Off\n            w.seats[seat].ear = false\n", "            w.seats[seat].at = .Off\n"),
     ("up skips a rung", W, "if w.asks[a].to == .Some(line[i]) { return line[i + 1] }", "if w.asks[a].to == .Some(line[i]) { return YOU }"),
 ]
 

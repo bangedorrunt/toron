@@ -5,6 +5,10 @@ namespace toron
 pub linear struct House {
     pub world: core.World
     pub log: log.Log
+    pub hands: Hands = Hands {}
+    /// The repository everyone works on, and this folder.
+    pub repo: str
+    pub dir: str
     /// A commit failed, so the world is ahead of the disk: nothing more counts, and the daemon stops.
     /// The next start reads what is true.
     pub failed: bool = false
@@ -32,7 +36,7 @@ impl Show for HouseError {
 }
 
 /// Opens the house kept in `dir` and folds its log.
-pub fn House.open(dir: str) -> House needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+pub fn House.open(dir: str, repo: str) -> House needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
     house_dir(dir) catch { e => fail .Io("$dir: $e") }
     let key = house_key("$dir/key")?
     let w = core.World.new()
@@ -48,7 +52,7 @@ pub fn House.open(dir: str) -> House needs { std.sys.Fs, std.sys.Random } fails 
         l.close()
         fail why
     }
-    House { world: move w, log: move l, key: move key }
+    House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone() }
 }
 
 pub fn House.close(move h: House) needs { std.sys.Fs } {
@@ -102,4 +106,10 @@ priv fn hex(bytes: [u8]) -> str {
     let s = ""
     for b in bytes { std.text.push_hex_u64(mut s, b.to_u64(), 2) }
     s
+}
+
+/// A stable id for `what` in this house, in the form harnesses want theirs.
+pub fn House.uuid(h: House, what: str) -> str {
+    let s = hex(std.crypto.hmac_sha256(h.key.view_of(), std.bytes.of_str(what))[..])
+    "${s[0..8]}-${s[8..12]}-4${s[13..16]}-8${s[17..20]}-${s[20..32]}"
 }

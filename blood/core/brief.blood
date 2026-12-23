@@ -3,14 +3,19 @@
 namespace core
 
 /// Everything `seat` could act on now, and its unread notes. Empty when there is nothing.
-pub fn World.brief(w: World, seat: u64) -> str {
+pub fn World.brief(w: World, seat: u64) -> str { w.told(seat, false) }
+
+/// The part of its brief that `seat` was not handed yet.
+pub fn World.news_for(w: World, seat: u64) -> str { w.told(seat, true) }
+
+priv fn World.told(w: World, seat: u64, fresh: bool) -> str {
     let s = ""
     for a in 0..w.asks.len() {
         if w.asks[a].kind is .Note && w.open(a) && w.asks[a].to == .Some(seat) {
             s.push("Note from ${w.name(w.asker(a))}: ${w.asks[a].text}\n\n")
         }
     }
-    for a in w.duties(seat) { s.push("${w.brief_of(a)}\n") }
+    for a in w.duties(seat) { if !fresh || !w.asks[a].told { s.push("${w.brief_of(a)}\n") } }
     s
 }
 

@@ -1,0 +1,73 @@
+/// The program in a seat's pane. It asks toron what to run, runs it on the same terminal, and holds
+/// one connection open: when that breaks, however it breaks, the process is gone. Nothing polls,
+/// and nothing reads the screen.
+namespace toron
+
+pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
+    let launch = try { std.json.decode<Launch>(c.call("GET", "/launch", "")?)? } catch {
+        WireError.Status { .. } => return failed("toron: this seat is somebody else's now")
+        _ => return failed("toron: no daemon on port ${c.port}")
+    }
+    for f in launch.files {
+        try { std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? ".")?; std.sys.Fs.write_atomic(f.path, std.bytes.of_str(f.text))? } catch {
+            std.sys.IoError { .. } => return failed("toron: cannot write ${f.path}")
+        }
+    }
+    // Ctrl-C belongs to the harness; this process only watches.
+    let signals = std.sys.Signals.open([.Int]) catch { e => return failed("toron: $e") }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let cmd = std.sys.argv_command(launch.argv)
+    cmd.cwd = launch.cwd
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    for e in launch.env { env.push(e.clone()) }
+    cmd.env = .Some(env)
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch {
+        e => return failed("toron: ${launch.argv[0]}: $e")
+    }
+    loop {
+        // No daemon just now: it is restarting, and wants to hear from this process when it is back.
+        let fd = c.dial("GET", "/life", "") catch { _ => if gone(mut child, 1000) { break } else { continue } }
+        let end = watch(fd, mut child)
+        let _ = try std.sys.Net.close(move fd)
+        match end {
+            .Gone => break
+            .Lost => if gone(mut child, 1000) { break }
+            .Stop => {
+                // Time to save its session, and no more than that.
+                let _ = runs(["kill", "-TERM", "${child.pid()}"])
+                if !gone(mut child, 3000) { let _ = runs(["kill", "-KILL", "${child.pid()}"]) }
+                break
+            }
+        }
+    }
+    let _ = try child.close_exit()
+    0
+}
+
+priv enum End {
+    /// The harness ended by itself.
+    Gone
+    /// The daemon went away.
+    Lost
+    /// The seat is somebody else's now.
+    Stop
+}
+
+priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild) -> End needs { std.sys.Net, std.sys.Process } {
+    let _ = try std.sys.Net.set_nonblocking(fd, true)
+    let got = std.bytes.Bytes.new()
+    loop {
+        if gone(mut child, 200) { return .Gone }
+        let n = std.sys.Net.recv_upto(fd, mut got, 4096) catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { continue } else { 0 } }
+        let text = std.text.from_utf8_slice(got.view_of()) ?? ""
+        if text.ends_with("stop") || text.contains(" 409 ") || text.contains(" 401 ") { return .Stop }
+        if n == 0 { return .Lost }
+    }
+}
+
+/// Whether the harness ended, waiting at most `ms` for it.
+priv fn gone(mut child: std.sys.IoChild, ms: u64) -> bool needs { std.sys.Process } {
+    let end = child.wait_within(ms * 1_000_000) catch { std.sys.IoError { .. } => return true }
+    end is .Some(_)
+}

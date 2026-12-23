@@ -1,0 +1,48 @@
+/// What a harness runs at its own boundaries, and any program that wants to be a seat may call.
+namespace toron
+
+/// A turn ended: answers what is still to be done, or waits, for as long as it takes, until there
+/// is something new.
+priv fn Caller.rest(c: Caller) -> str needs { std.sys.Net, std.sys.Clock } fails { WireError } {
+    let left = c.call("POST", "/turn/end", "")?
+    if left != "" { return left }
+    loop {
+        // The daemon going away is no news: the line is made again.
+        let rung = c.call("GET", "/wait", "") catch {
+            WireError.Status { code: 409, .. } => "go"
+            WireError.Status { code: 401, .. } => fail .Status { code: 401, text: "" }
+            _ => ""
+        }
+        if rung.ends_with("go") { return c.call("POST", "/turn/start", "")? }
+        std.time.sleep(std.time.seconds(1))
+    }
+}
+
+/// `toron hook claude WORD`: the answer in the form Claude Code takes from a hook.
+pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
+    match word {
+        "start" => say(c.call("POST", "/turn/start", "") catch { _ => return 0 })
+        "tool" => {
+            let news = c.call("POST", "/turn/tool", "") catch { _ => return 0 }
+            if news != "" { say("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":${std.json.encode(news)}}}") }
+        }
+        "rest" => {
+            std.sys.Stdio.eprintln(c.rest() catch { _ => return 0 })
+            return 2
+        }
+        _ => return failed("toron: no hook $word")
+    }
+    0
+}
+
+/// `toron turn WORD`: the same words for any program, as plain text.
+pub fn turn_word(c: Caller, word: str) -> u8 needs { std.sys.Host } {
+    let text = try { if word == "rest" { c.rest()? } else { c.call("POST", "/turn/$word", "")? } } catch {
+        WireError.Status { text, .. } => return failed("toron: $text")
+        _ => return failed("toron: no daemon on port ${c.port}")
+    }
+    say(text)
+    0
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str(text)) }

@@ -1,0 +1,52 @@
+/// The other side of the door: how toron's own commands talk to the daemon. Loopback only, one
+/// request to a connection.
+namespace toron
+
+pub enum WireError {
+    /// Nobody answers there.
+    Away
+    /// The daemon answered, and not with 200.
+    Status { code: u16, text: str }
+}
+
+/// Where the daemon is and who is calling, from the environment a seat is started with.
+pub struct Caller { pub port: u16, pub key: str }
+
+pub fn Caller.here() -> Option<Caller> needs { std.sys.Env } {
+    let key = std.sys.Env.var("TORON_KEY")?
+    let port = std.text.parse_u64(std.sys.Env.var("TORON_PORT") ?? "7717") ?? return .None
+    .Some(Caller { port: port.to_u16(), key })
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Sends the request and answers the connection. HTTP/1.0, so that the reply simply ends when the
+/// connection does.
+pub fn Caller.dial(c: Caller, method: str, path: str, body: str) -> std.os.Fd needs { std.sys.Net } fails { WireError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(c.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail .Away }
+    let text = "$method $path HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${c.key}\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    std.sys.Net.send(fd, std.bytes.of_str(text)) catch {
+        std.sys.IoError { .. } => {
+            let _ = try std.sys.Net.close(move fd)
+            fail .Away
+        }
+    }
+    fd
+}
+
+/// The whole reply to one request, however long it takes to come.
+pub fn Caller.call(c: Caller, method: str, path: str, body: str) -> str needs { std.sys.Net } fails { WireError } {
+    let fd = c.dial(method, path, body)?
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let all = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail .Away }
+        if n == 0 { break }
+    }
+    let text = std.text.from_utf8_slice(all.view_of()) ?? fail .Away
+    let at = text.find("\r\n\r\n") ?? fail .Away
+    let code = std.text.parse_u64(text[9..12].clone()) ?? fail .Away
+    let rest = text[at + 4..].clone()
+    if code != 200 { fail .Status { code: code.to_u16(), text: rest } }
+    rest
+}

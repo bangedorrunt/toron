@@ -1,0 +1,33 @@
+/// What a seat's own session tells toron, and what it hears back.
+namespace toron
+
+/// A session's process, as long as its line is open.
+@derive(Copy)
+pub struct Life { pub request: u64, pub seat: u64, pub epoch: u64 }
+
+/// `what` just happened in `seat`'s session. Answers the text to hand it, empty for none.
+pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str) -> str needs { std.sys.Fs } fails { HouseError } {
+    match what {
+        "start" => {
+            let text = h.world.brief(seat)
+            h.tell(now, .TurnStart { seat, epoch })?
+            text
+        }
+        "tool" => {
+            // Nothing new is the common case, and leaves no trace.
+            let text = h.world.news_for(seat)
+            if text != "" { h.tell(now, .ToolEnd { seat, epoch })? }
+            text
+        }
+        "end" => {
+            let text = h.world.brief(seat)
+            h.tell(now, .TurnEnd { seat, epoch })?
+            if h.world.seats[seat].at is .Busy { "Not over yet.\n\n$text" } else { "" }
+        }
+        "cap" => {
+            h.tell(now, .Cap { seat, epoch })?
+            ""
+        }
+        _ => fail .No(.Unknown)
+    }
+}

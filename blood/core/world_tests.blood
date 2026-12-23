@@ -9,6 +9,7 @@ pub fn In.word(x: In) -> str {
         .TurnStart { .. } => "turn_start"
         .TurnEnd { .. } => "turn_end"
         .ToolEnd { .. } => "tool_end"
+        .Listen { .. } => "listen"
         .Exit { .. } => "exit"
         .Cap { .. } => "cap"
         .Uncap(_) => "uncap"
@@ -62,13 +63,16 @@ priv struct Small {
     notes: bool = false
     /// Whether a crew may raise work under its own.
     split: bool = false
+    /// Whether resting sessions may hold a line open.
+    ears: bool = false
     /// Whether runs may go on for ever: every launch counts as the first.
     loops: bool = false
 }
 
 priv fn every(w: World) -> Vec<u64> {
+    // The root last: it is never free to take, and all before it must stay as they are.
     let out = []
-    for a in 0..w.asks.len() { out.push(a) }
+    for a in 0..w.asks.len() { out.push(w.asks.len() - 1 - a) }
     out
 }
 
@@ -90,6 +94,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             if !m.loops || at is .Called { out.push(.TurnStart { seat: s, epoch: e }) }
             out.push(.TurnEnd { seat: s, epoch: e })
             out.push(.ToolEnd { seat: s, epoch: e })
+            if m.ears { for on in [true, false] { out.push(.Listen { seat: s, epoch: e, on }) } }
             if m.faults {
                 if !(at is .Off) { out.push(.Exit { seat: s, epoch: e }) }
                 if at is .Busy { out.push(.Cap { seat: s, epoch: e }) }
@@ -170,11 +175,11 @@ impl verify.Model<World, In> for Small {
             now.seats[YOU].name = "a refusal changes nothing"
             return .Some(now)
         }
+        // A broken step law is carried into the state, where `check` sees it.
+        if step_broken(s, a, now) is .Some(why) { now.seats[YOU].name = why }
         // Only a name for commits: no rule reads it, and it would count for ever.
         now.group = 0
         if m.loops { for i in 1..now.seats.len() { if now.seats[i].epoch > 1 { now.seats[i].epoch = 1 } } }
-        // A broken step law is carried into the state, where `check` sees it.
-        if step_broken(s, a, now) is .Some(why) { now.seats[YOU].name = why }
         .Some(now)
     }
     fn check(_m: Self, s: World, mut broken: Vec<verify.FailureId>) {
@@ -229,6 +234,7 @@ test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2
 test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3", Small { asks: 3, epochs: 1, programs: 1 }, 700_000) } }
 test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 700_000) } }
 test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, epochs: 1, programs: 1, notes: true, faults: false }, 700_000) } }
+test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
 /// Steps `w`, which must accept it.
@@ -251,7 +257,7 @@ test "a question climbs one rung at a time and stops at you" {
 // Bigger worlds than can be walked whole: random runs, shrunk when one fails.
 
 test "long random runs" {
-    let sp = verify.spec<Small, World, In>(Small { asks: 9, epochs: 6, programs: 5, review: true, notes: true, split: true })
+    let sp = verify.spec<Small, World, In>(Small { asks: 9, epochs: 6, programs: 5, review: true, notes: true, split: true, ears: true })
     let p = sp.try_campaign(.{ name: "long", trials: 60, max_steps: 150 })
     match p {
         .Violated { id, .. } => std.test.fail_msg(id.text())
@@ -299,5 +305,5 @@ priv fn arrives(name: str, m: Small) needs { std.sys.Stdio, std.test.Asserts } {
     show("$name, news arrives,", sp.try_liveness(found.space, .{ name: name.clone() }))
 }
 
-test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true }) } }
-test "news arrives through faults" { provide { std.sys.Host } { arrives("faulty", Small { asks: 2, epochs: 2, programs: 1, loops: true }) } }
+test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true, ears: true }) } }
+test "news arrives through faults" { provide { std.sys.Host } { arrives("faulty", Small { asks: 2, epochs: 2, programs: 1, loops: true, ears: true }) } }

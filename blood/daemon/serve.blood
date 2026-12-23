@@ -7,11 +7,28 @@ priv const TELL: u32 = 2
 priv const MCP: u32 = 3
 priv const PAGE: u32 = 4
 priv const FILE: u32 = 5
+priv const TURN: u32 = 6
+priv const LIFE: u32 = 7
+priv const WAIT: u32 = 8
+priv const LAUNCH: u32 = 9
+priv const WORLD: u32 = 10
+
+/// A reply that goes on for as long as the other side listens.
+@derive(Copy)
+priv struct Open { request: u64, what: What }
+@derive(Copy)
+priv enum What {
+    /// The log, from line `next` on.
+    Log { next: u64 }
+    /// A seat's process says it is there; it is told when to stop.
+    Life { seat: u64, epoch: u64 }
+    /// A resting session waits to be rung.
+    Wait { seat: u64, epoch: u64 }
+}
 
 /// `web` is the folder the app's files are in.
-priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
-    /// Followers of the log: the request and the next line it needs.
-    let next: std.sync.Mutex<Vec<(u64, u64)>> = std.sync.Mutex.new([])
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: u16, me: str): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
+    let open: std.sync.Mutex<Vec<Open>> = std.sync.Mutex.new([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", PAGE)?
@@ -19,6 +36,11 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str): http.
         b.add(.Get, "/log", LOG)?
         b.add(.Post, "/tell", TELL)?
         b.add(.Post, "/mcp", MCP)?
+        b.add(.Post, "/turn/{what}", TURN)?
+        b.add(.Get, "/life", LIFE)?
+        b.add(.Get, "/wait", WAIT)?
+        b.add(.Get, "/launch", LAUNCH)?
+        b.add(.Get, "/world", WORLD)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -39,9 +61,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str): http.
         match req.route_id() {
             LOG => {
                 let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
-                next.with({ mut n => n.push((meta.request_id, from)) })
-                .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+                stays(open, meta, .Log(from))
             }
+            WORLD if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.world.clone() })))
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
                 if seat != core.YOU || !yours(x) { return .Reply(http.Response.text(403, "not yours to say")) }
@@ -58,28 +80,95 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str): http.
                     .None => http.Response.status(202)
                 })
             }
+            TURN => {
+                let what = req.param(0) ?? ""
+                try { .Reply(http.Response.text(200, h.with_mutex({ mut h => h.turn(now, seat, epoch, what)? }))) } catch {
+                    HouseError.No(why) => .Reply(http.Response.text(409, "$why"))
+                    _ => .Reply(http.Response.status(503))
+                }
+            }
+            LAUNCH => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.launch(seat, port, me) })))
+            LIFE => {
+                if !h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch }) { return .Reply(http.Response.status(409)) }
+                h.with_mutex({ mut h => h.hands.lives.push(Life { request: meta.request_id, seat, epoch }) })
+                stays(open, meta, .Life { seat, epoch })
+            }
+            WAIT => {
+                try { h.with_mutex({ mut h => h.tell(now, .Listen { seat, epoch, on: true })? }) } catch {
+                    // Not resting: there is nothing to wait for.
+                    HouseError.No(_) => return .Reply(http.Response.status(409))
+                    _ => return .Reply(http.Response.status(503))
+                }
+                stays(open, meta, .Wait { seat, epoch })
+            }
             _ => .Reply(http.Response.status(404))
         }
     }
 
     fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
-        next.with({ mut n =>
-            for i in 0..n.len() {
-                if n[i].0 != flight.raw() { continue }
+        open.with({ mut all =>
+            for i in 0..all.len() {
+                if all[i].request != flight.raw() { continue }
                 return h.with_mutex({ mut h =>
-                    if n[i].1 >= h.log.lines() { return http.PullStep.Wait }
-                    h.log.read(n[i].1, mut out) catch { _ => return http.PullStep.Abort }
-                    out.push_byte('\n')
-                    n[i].1 += 1
-                    http.PullStep.More
+                    match all[i].what {
+                        .Log(next) => {
+                            if next >= h.log.lines() { return http.PullStep.Wait }
+                            h.log.read(next, mut out) catch { _ => return http.PullStep.Abort }
+                            out.push_byte('\n')
+                            all[i].what = .Log(next + 1)
+                            http.PullStep.More
+                        }
+                        .Life { seat, epoch } => {
+                            // A newer process has the seat, or this one is given up on.
+                            let over = h.world.seats[seat].epoch != epoch || h.world.seats[seat].at is .Gone || h.hands.stop.any({ l => l.seat == seat && l.epoch == epoch })
+                            if !over { return http.PullStep.Wait }
+                            out.push_str("stop")
+                            http.PullStep.Done
+                        }
+                        .Wait { seat, epoch } => {
+                            if h.world.seats[seat].epoch != epoch { return http.PullStep.Abort }
+                            if h.world.seats[seat].ear { return http.PullStep.Wait }
+                            out.push_str("go")
+                            http.PullStep.Done
+                        }
+                    }
                 })
             }
             http.PullStep.Abort
         })
     }
 
-    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
-        next.with({ mut n => n.retain({ f => f.0 != meta.request_id }) })
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        // The daemon ending says nothing about the sessions: they stay and come back.
+        if reason is .Shutdown { return }
+        let now = std.time.wall_ns() / 1_000_000
+        open.with({ mut all =>
+            for o in all {
+                if o.request != meta.request_id { continue }
+                h.with_mutex({ mut h => h.hung_up(now, o) })
+            }
+            all.retain({ o => o.request != meta.request_id })
+        })
+    }
+}
+
+/// `what` hangs on until either side ends it.
+priv fn stays(open: std.sync.Mutex<Vec<Open>>, meta: http.RequestMeta, what: What) -> http.Outcome {
+    open.with({ mut all => all.push(Open { request: meta.request_id, what }) })
+    .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+}
+
+/// The other side of an open reply is gone. What that means is told to the rules, which know
+/// whether it still matters.
+priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
+    match o.what {
+        .Log(_) => {}
+        .Life { seat, epoch } => {
+            h.hands.lives.retain({ l => l.request != o.request })
+            h.hands.stop.retain({ l => l.seat != seat || l.epoch != epoch })
+            if !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch }) }
+        }
+        .Wait { seat, epoch } => if h.world.seats[seat].ear { let _ = try h.tell(now, .Listen { seat, epoch, on: false }) }
     }
 }
 
@@ -117,10 +206,23 @@ priv fn cookie(header: str, name: str) -> Option<str> {
     .None
 }
 
-/// What toron does unasked, looked at on every turn of the loop.
-priv layer Hands(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Ticker {
+/// Looks after the seats on every turn of the loop.
+priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Ticker needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     fn on_tick(_now_ms: u64) -> http.TickAction {
-        if h.with_mutex({ mut h => h.failed }) { .Stop } else { .Continue }
+        let now = std.time.wall_ns() / 1_000_000
+        h.with_mutex({ mut h =>
+            let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
+            for d in deeds {
+                match d {
+                    .Launch { seat, epoch } => {
+                        let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]
+                        // A pane that does not open shows as a seat that never came.
+                        panes.show(h.world.seats[seat].name, h.repo, argv)
+                    }
+                }
+            }
+            http.TickAction.Continue
+        })
     }
 }
 
@@ -129,16 +231,17 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-pub fn serve(dir: str, port: u16, web: str) -> u8 needs { std.sys.Host } {
-    let house = House.open(dir) catch { e => return failed("toron: $e") }
+pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs { std.sys.Host } {
+    let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
+    let house = House.open(dir, repo) catch { e => return failed("toron: $e") }
     std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=${house.token(core.YOU, 0)}")
     let h = std.sync.Shared.new_mutex<House>(move house)
     defer h.release_mutex_with({ move h => h.close() })
     let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
-    let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20) }) catch { e => return failed("toron: port $port: $e") }
+    let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 }) catch { e => return failed("toron: port $port: $e") }
     handle.release()
-    provide { Door(h, web), http.WorkerLane.None, http.SseHub.None, Hands(h), http.PipeLane.None } {
+    provide { Door(h, web, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
             std.sys.IoError { .. } => return failed("toron: the server stopped")
             _ => return failed("toron: two routes clash")

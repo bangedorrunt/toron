@@ -52,6 +52,8 @@ pub struct Seat {
     /// Raised by every launch: words from an older process are refused.
     pub epoch: u64 = 0
     pub crashes: u8 = 0
+    /// Its session holds a line open to toron, so a ring needs no new process.
+    pub ear: bool = false
 }
 
 @derive(Eq, Hash, std.Json)
@@ -129,6 +131,8 @@ pub enum In {
     TurnEnd { seat: u64, epoch: u64 }
     /// The seat is between two tool calls and can be handed text at no cost.
     ToolEnd { seat: u64, epoch: u64 }
+    /// The resting session holds a line open and can be rung on it, or no longer does.
+    Listen { seat: u64, epoch: u64, on: bool }
     /// The process ended by itself.
     Exit { seat: u64, epoch: u64 }
     Cap { seat: u64, epoch: u64 }
@@ -396,13 +400,14 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         .Called(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
             if !w.rings(seat) { return .Some(.NotNow) }
+            if w.seats[seat].at is .Idle && w.seats[seat].ear { w.seats[seat].ear = false } else { w.seats[seat].epoch += 1 }
             w.seats[seat].at = .Called
-            w.seats[seat].epoch += 1
         }
         .TurnStart { seat, epoch } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if !(w.seats[seat].at is .Called | .Idle) { return .Some(.NotNow) }
             w.seats[seat].at = .Busy
+            w.seats[seat].ear = false
             let _ = w.hand(seat)
         }
         .ToolEnd { seat, epoch } => {
@@ -423,11 +428,17 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             }
             if !w.hand(seat) { w.seats[seat].at = .Idle }
         }
+        .Listen { seat, epoch, on } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if seat == YOU || w.seats[seat].ear == on || on && !(w.seats[seat].at is .Idle) { return .Some(.NotNow) }
+            w.seats[seat].ear = on
+        }
         .Exit { seat, epoch } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
             let mid = w.seats[seat].at is .Called | .Busy
             w.seats[seat].at = .Off
+            w.seats[seat].ear = false
             if mid {
                 w.seats[seat].crashes += 1
                 for a in w.duties(seat) { w.asks[a].told = false }
@@ -441,6 +452,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
             w.seats[seat].at = .Capped
+            w.seats[seat].ear = false
         }
         .Uncap(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
@@ -452,6 +464,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if seat >= w.seats.len() || seat == YOU { return .Some(.Unknown) }
             if w.seats[seat].at is .Gone { return .Some(.Ended) }
             w.seats[seat].at = .Gone
+            w.seats[seat].ear = false
             w.vacate(seat)
         }
         .Ask { by, epoch, parent, to, kind, text, after } => {

@@ -23,6 +23,7 @@ pub fn World.broken(w: World) -> Option<str> {
         if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle | .Off && !w.rings(s) { return .Some("a duty always rings an idle seat") }
     }
     if open && !movable { return .Some("while anything is open, somebody can act") }
+    for s in w.seats { if s.ear && !(s.at is .Idle) { return .Some("only a resting session is rung on its line") } }
     for p in 0..w.programs.len() {
         let prog = w.programs[p]
         let live = prog.stage is .Waiting | .Gating
@@ -64,6 +65,11 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         for a in now.programs[p].asks {
             if now.open(a) && now.asks[a].told { return .Some("what comes back is news") }
         }
+    }
+    for s in 0..was.seats.len() {
+        // A new process gets a new number, and a session keeps its own for as long as it lives.
+        let fresh = x is .Called(c) && c == s && !(was.seats[s].at is .Idle && was.seats[s].ear)
+        if (now.seats[s].epoch != was.seats[s].epoch) != fresh { return .Some("a number is one process") }
     }
     if x is .Called(s) {
         // A ring always brings news: something the seat could do, and it was not busy.
