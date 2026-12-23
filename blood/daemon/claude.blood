@@ -63,17 +63,24 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
 // What it did, for the eye
 
 @derive(std.Json)
-priv struct Row { type: str = "", timestamp: str = "", message: Option<Message> = .None }
+struct Row { type: str = "", timestamp: str = "", message: Option<Message> = .None, promptId: str = "", promptSource: str = "", attachment: Option<Queued> = .None }
+/// Words that were typed while it was at work.
 @derive(std.Json)
-priv struct Message { id: Option<str> = .None, content: Option<std.json.Value> = .None, usage: Option<Usage> = .None }
+struct Queued { type: str = "", prompt: Option<std.json.Value> = .None, commandMode: str = "", origin: Option<Origin> = .None }
 @derive(std.Json)
-priv struct Usage { input_tokens: u64 = 0, cache_read_input_tokens: u64 = 0, cache_creation_input_tokens: u64 = 0, output_tokens: u64 = 0 }
+struct Origin { kind: str = "" }
+@derive(std.Json)
+struct Message { id: Option<str> = .None, content: Option<std.json.Value> = .None, usage: Option<Usage> = .None }
+@derive(std.Json)
+struct Usage { input_tokens: u64 = 0, cache_read_input_tokens: u64 = 0, cache_creation_input_tokens: u64 = 0, output_tokens: u64 = 0 }
 
 /// Tells toron what the transcript at `path` holds since the last time.
 priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
     let session = std.sys.Env.var("TORON_SESSION_FILE") ?? return
     let mark = "$session.seen"
-    let from = std.text.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
+    // How far it got, and in which: a session that was cleared goes on in another file.
+    let was = (std.sys.Fs.read_text(mark) ?? "").trim()
+    let from = if was.ends_with(" $path") { std.text.parse_u64(was.split(" ")[0]) ?? 0 } else { 0 }
     loop {
         let bytes = std.bytes.Bytes.new()
         let n = read_lines(path, from, mut bytes)
@@ -86,15 +93,17 @@ priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
         }
         if out != "" && (try c.call("POST", "/said", out)) is .Err(_) { return }
         from += n
-        let _ = try std.sys.Fs.write(mark, std.bytes.of_str("$from"))
+        let _ = try std.sys.Fs.write(mark, std.bytes.of_str("$from $path"))
     }
 }
 
 /// One row of the transcript as toron tells it.
-priv fn Row.said(r: Row) -> Vec<core.Said> {
+fn Row.said(r: Row) -> Vec<core.Said> {
     let out: Vec<core.Said> = []
-    let .Some(m) = r.message else { return out }
     let at = (std.time.parse_rfc3339(r.timestamp) ?? return out).ns / 1_000_000
+    if r.attachment is .Some(q) && q.type == "queued_command" && q.commandMode == "prompt" && (q.origin ?? Origin { kind: "human" }).kind == "human" && q.prompt is .Some(p) && typed(p) is .Some(text) { out.push(core.Said { at, id: "typed $at", kind: "you", text }) }
+    let .Some(m) = r.message else { return out }
+    if r.type == "user" && r.promptSource == "typed" { if m.content is .Some(p) && typed(p) is .Some(text) { out.push(core.Said { at, id: r.promptId.clone(), kind: "you", text }) }; return out }
     if r.type == "assistant" && m.usage is .Some(u) {
         out.push(core.Said { at, id: (m.id ?? "").clone(), kind: "use", read: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, wrote: u.output_tokens })
     }
@@ -111,6 +120,13 @@ priv fn Row.said(r: Row) -> Vec<core.Said> {
         }
     }
     out
+}
+
+/// What somebody typed at the pane, if it was somebody and not toron, nor a command to Claude Code.
+priv fn typed(p: std.json.Value) -> Option<str> {
+    let text = p.as_str() ?? ""
+    if p.is_array() { for i in 0..p.len() { if p.at_view(i) is .Some(one) && text_at(one, "type") == "text" { text.push(text_at(one, "text")) } } }
+    if text.trim() == "" || text == START || text == GO_ON || text.starts_with("<command-") || text.starts_with("<local-command-") || text.starts_with("/") { .None } else { .Some(text) }
 }
 
 priv fn text_at(v: std.json.Value, key: str) -> str {

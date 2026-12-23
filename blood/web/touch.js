@@ -7,7 +7,7 @@ const phone = () => innerWidth <= 720
 
 let last // The box of the button that was pressed last: menus grow out of it.
 export const move = {
-  calm: () => !calm || calm.matches,
+  calm: () => !calm || calm.matches || document.documentElement.dataset.motion === 'less',
   keys: () => !touch?.matches,
   pressed(el) { if (el && !el.closest('.menu')) last = el.getBoundingClientRect() },
   // What lay over the page goes back the way it came, out of the tree but still in sight.
@@ -43,7 +43,8 @@ export function moves(root, app) {
       const box = $('.page .comp')
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
-      if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
+      if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
+      else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over
@@ -56,7 +57,9 @@ export function moves(root, app) {
     }
   }
   app.drawn = () => {
-    for (const k of ['look', 'glass']) if (document.documentElement.dataset[k] !== root.dataset[k]) document.documentElement.dataset[k] = root.dataset[k] ?? ''
+    // How you like it is said on the page itself, where also what lies outside the app takes it from.
+    const page = document.documentElement
+    for (const k in root.dataset) if (page.dataset[k] !== root.dataset[k]) { page.dataset[k] = root.dataset[k]; if (k === 'vars') page.style.cssText = root.dataset.vars }
     for (const m of $$('.menu')) if (!m.put) grow(m)
     for (const f of $$('.comp textarea')) tall(f)
     slides()
@@ -67,12 +70,14 @@ export function moves(root, app) {
 
   function grow(m) {
     m.put = true
+    const field = m.querySelector('input')
+    if (move.keys()) (field ?? m.querySelector('.pick'))?.focus({ preventScroll: true })
+    if (m.matches('.runs')) { m.querySelector('.pick .i[icon=check]')?.scrollIntoView?.({ block: 'center' }); if (phone()) return }
     const r = last ?? { left: 20, top: 60, bottom: 90, width: 40 }, up = r.top > innerHeight / 2
     const x = Math.max(10, Math.min(r.left, innerWidth - m.offsetWidth - 10))
     m.style.left = x + 'px'
     if (up) m.style.bottom = innerHeight - r.top + 6 + 'px'; else m.style.top = r.bottom + 6 + 'px'
     m.style.setProperty('--ox', r.left + r.width / 2 - x + 'px'); m.style.setProperty('--oy', up ? '100%' : '0')
-    if (move.keys()) m.querySelector('.pick')?.focus({ preventScroll: true })
   }
   function tall(f) {
     if (f.was === f.value + f.offsetWidth) return
@@ -90,6 +95,7 @@ export function moves(root, app) {
   // The arrow keys go through a menu.
   root.addEventListener('keydown', ev => {
     const all = [...$$('.menu .pick')], i = all.indexOf(document.activeElement), by = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
+    if (i < 0 && by === 1 && document.activeElement?.closest?.('.menu') && all.length) { ev.preventDefault(); return all[0].focus() }
     if (i >= 0 && by) { ev.preventDefault(); all[(i + by + all.length) % all.length].focus() }
   })
 

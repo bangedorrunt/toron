@@ -116,7 +116,7 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
             stuck = Pair { key: "$base $theirs", text: "main here and on $remote changed the same lines, and only you can say how they go together: $why" }
             return stuck.text.clone()
         }
-        let suite = (try std.sys.Fs.read_text("${t.dir}/.toron-check")).ok() ?? ""
+        let suite = suite_of(app_home(), t.repo, t.dir, ".toron-check", "check")
         let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
         if machine(r.said) is .Some(why) { return why }
         if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
@@ -129,7 +129,10 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
 }
 
 /// The remote that main is kept one with, empty for none.
-pub fn remote(repo: str) -> str needs { std.sys.Process } { (try git(repo, ["config", "toron.push"])).ok() ?? "" }
+pub fn remote(repo: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let own = setting(repo, "push").trim()
+    if own == "no" { "" } else if own != "" { own } else { (try git(repo, ["config", "toron.push"])).ok() ?? "" }
+}
 
 /// Runs git the way you do, with your own settings, sign-in and hooks; it cannot ask you anything.
 priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
@@ -268,7 +271,7 @@ priv struct Verdict {
 /// Runs the repository's own checks, and when they are green those of each piece of work.
 priv fn Tree.check(t: Tree, group: Vec<Sent>) -> Verdict needs { std.sys.Host } {
     let v = Verdict {}
-    let suite = (try std.sys.Fs.read_text("${t.dir}/.toron-check")).ok() ?? ""
+    let suite = suite_of(app_home(), t.repo, t.dir, ".toron-check", "check")
     if suite != "" {
         let r = watch_run(t.dir, suite)
         if !r.ok { return Verdict { red: r.said } }

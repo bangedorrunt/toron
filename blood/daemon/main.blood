@@ -43,7 +43,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         if (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_none() { return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one") }
         let kind: PaneKind = pane_kind(flag(args, "--panes", "")) ?? return failed(USAGE)
         let port = std.text.parse_u64(flag(args, "--port", "0")) ?? return failed(USAGE)
-        return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
+        return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), Panes { kind, session: panes_under(app_home(), repo) })
     }
     if args.len() == 2 && args[0] == "app" && args[1] == "down" {
         let c = app_door() ?? return failed("toron: the app is not at work")

@@ -63,7 +63,18 @@ pub fn needs(handle: u64) -> u32 {
 
 /// What to call you with, as `[title, words]`; empty when you do not want to be called.
 @export("page_call")
-pub fn call(handle: u64) -> u32 { says(handle, { p => if p.model.kept.tell { std.json.encode(p.model.call()) } else { "" } }) }
+pub fn call(handle: u64) -> u32 { says(handle, { p => if p.model.pref("tell") != "off" { std.json.encode(p.model.call()) } else { "" } }) }
+
+/// How many threads are over, and the words for the last one; empty when you do not want to hear of it.
+@export("page_over")
+pub fn over(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.over().to_u32()
+}
+
+@export("page_ended")
+pub fn ended(handle: u64) -> u32 { says(handle, { p => if p.model.pref("tell") == "all" { std.json.encode(p.model.ended()) } else { "" } }) }
 
 /// Takes one line of what is said at `path`. One it cannot read is skipped.
 @export("page_hear")
@@ -93,7 +104,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
     let msg = p.shown.meant(place.view_of(), name) ?? if name == "key" { p.model.key(value) ?? return false } else { return false }
-    p.model.on(if name == "input" { msg.saying(value) } else { msg })
+    p.model.on(if name == "input" || name == "change" { msg.saying(value) } else { msg })
     true
 }
 

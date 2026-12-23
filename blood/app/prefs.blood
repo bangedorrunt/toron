@@ -1,0 +1,219 @@
+/// Everything that can be set, in one table: the pages of the settings are drawn from it, the finder
+/// looks through it, and what is not set is as `preset` says.
+namespace app
+
+/// Whom a setting is for: you in this browser, every project or one alone, or one project only.
+@derive(Eq, Copy)
+pub enum Reach { Here, Each, Only }
+
+pub enum Kind {
+    Switch
+    Pick { all: Vec<(str, str)> }
+    Number { low: u64, high: u64, by: u64, unit: str }
+    Color
+    Words { hint: str }
+    Long { hint: str }
+    /// A harness, its model and how hard that thinks; `none` is what it says without one.
+    Runs { none: str }
+}
+
+pub struct Pref { page: str, reach: Reach, key: str, name: str, about: str, kind: Kind }
+
+/// What holds until you say otherwise.
+fn preset(key: str) -> str {
+    match key {
+        "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
+        "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "used" => "yes"
+        "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes"
+        "most" => "3", "first" => "no", "tidy" => "0", "resume" => "yes", "awake" => "no", "run" => "any", "pin" => "no"
+        _ => ""
+    }
+}
+
+priv fn a(page: str, reach: Reach, key: str, name: str, about: str, move kind: Kind) -> Pref { Pref { page: page.clone(), reach, key: key.clone(), name: name.clone(), about: about.clone(), kind } }
+
+fn prefs() -> Vec<Pref> {
+    [
+        a("general", .Here, "tell", "Tell me", "A notice when you look elsewhere, on this computer or phone", .Pick { all: [("needs", "When I am needed"), ("all", "Also when work is done"), ("off", "Never")] })
+        a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project")] })
+        a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
+        a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
+        a("general", .Here, "sure_away", "Ask before a thread is put away", "", .Switch)
+        a("general", .Here, "sure_stop", "Ask before agents are stopped", "", .Switch)
+        a("general", .Here, "sure_undo", "Ask before something is undone on main", "", .Switch)
+
+        a("look", .Here, "look", "Light or dark", "", .Pick { all: [("auto", "As this machine"), ("light", "Light"), ("dark", "Dark")] })
+        a("look", .Here, "theme", "Colors", "What pages and cards are made of", .Pick { all: [("toron", "toron"), ("graphite", "Graphite"), ("midnight", "Midnight"), ("paper", "Paper")] })
+        a("look", .Here, "accent", "Accent", "Buttons, switches and what is at work", .Color)
+        a("look", .Here, "glass", "Glass", "How much shows through bars, sheets and menus", .Pick { all: [("clear", "Clear"), ("frosted", "Frosted"), ("solid", "Solid")] })
+        a("look", .Here, "contrast", "More contrast", "Stronger lines and words, and no glass", .Switch)
+        a("look", .Here, "motion", "Motion", "Less keeps things fading where they would travel and spring", .Pick { all: [("full", "Full"), ("less", "Less")] })
+        a("look", .Here, "width", "Width of a conversation", "", .Pick { all: [("narrow", "Narrow"), ("normal", "Normal"), ("wide", "Wide"), ("full", "Full")] })
+        a("look", .Here, "rows", "Threads in the list", "", .Pick { all: [("full", "With project and captain"), ("small", "One line")] })
+        a("look", .Here, "font", "Font", "", .Pick { all: [("system", "System"), ("round", "Rounded"), ("serif", "Serif"), ("mono", "Monospace")] })
+        a("look", .Here, "ui", "Size of everything", "", .Number { low: 85, high: 125, by: 5, unit: "%" })
+        a("look", .Here, "size", "Text in a conversation", "", .Number { low: 12, high: 22, by: 1, unit: "px" })
+        a("look", .Here, "code_size", "Code", "In changes, files, panes and answers", .Number { low: 10, high: 20, by: 1, unit: "px" })
+        a("look", .Here, "code_font", "Font for code", "One that is installed here", .Words { hint: "JetBrains Mono" })
+        a("look", .Here, "effort", "How hard a model thinks", "How it shows beside the model", .Pick { all: [("both", "Word and bars"), ("word", "Word"), ("bars", "Bars"), ("off", "Not at all")] })
+
+        a("write", .Here, "enter", "Send with", "The other one makes a new line. A touch keyboard always makes a new line", .Pick { all: [("enter", "Enter"), ("mod", "Cmd or Ctrl and Enter")] })
+        a("write", .Here, "busy", "What you send while a captain works", "Cmd or Ctrl and Enter does the other one", .Pick { all: [("now", "Reaches it at once"), ("next", "Waits its turn")] })
+        a("write", .Here, "plan", "Plan first", "A new thread starts with a plan that waits for your yes, unless you switch it off there", .Switch)
+        a("write", .Here, "preview", "Show how it will read", "While you write lists, code or links", .Switch)
+        a("write", .Here, "steps", "What a captain does", "Its steps between what you ask and what it answers", .Pick { all: [("folded", "Folded"), ("open", "Open"), ("off", "Left out")] })
+        a("write", .Here, "thoughts", "Show what it thinks", "Where a model lets that be seen", .Switch)
+        a("write", .Here, "used", "Show how full its memory is", "Beside a thread, from the last call it made", .Switch)
+        a("write", .Here, "aloud", "Read answers aloud", "Adds a button that reads with a voice of this device; nothing is sent anywhere", .Switch)
+
+        a("changes", .Here, "diff", "Old and new", "", .Pick { all: [("one", "One below the other"), ("two", "Side by side")] })
+        a("changes", .Here, "diff_colors", "Colors", "Blue and orange are easier to tell apart for many", .Pick { all: [("green", "Green and red"), ("blue", "Blue and orange")] })
+        a("changes", .Here, "diff_wrap", "Break long lines", "", .Switch)
+        a("changes", .Here, "white", "Leave out changes of spaces alone", "", .Switch)
+        a("changes", .Here, "files_open", "Files are open", "Off, and each file waits folded until you press it", .Switch)
+
+        a("fresh", .Each, "captain", "A new captain runs on", "", .Runs { none: "The first that is installed" })
+        a("fresh", .Each, "stand", "When its limit is reached", "Only what you choose here ever stands in", .Runs { none: "Wait until it opens" })
+        a("fresh", .Each, "words", "What a new captain keeps in mind", "It stands in each new captain, where you can change it", .Long { hint: "For example: no new dependencies." })
+        a("fresh", .Each, "most", "Crew at work at once, at most", "", .Number { low: 0, high: core.CREWS, by: 1, unit: "" })
+        a("fresh", .Each, "crew", "Its crew runs on", "", .Runs { none: "A free model of OpenCode, or as the captain" })
+        a("fresh", .Each, "crew_stand", "When the crew’s limit is reached", "", .Runs { none: "Wait until it opens" })
+        a("fresh", .Each, "panes", "They work in panes of", "", .Pick { all: [("", "The first there is"), ("rex", "Rex"), ("herd-core", "herd-core"), ("tmux", "tmux")] })
+        a("fresh", .Each, "first", "Look before anything goes to main", "", .Switch)
+
+        a("work", .Each, "rules", "What every agent is told", "Captains and crews, on top of what a captain keeps in mind. It counts from an agent’s next start", .Long { hint: "For example: write comments in English." })
+        a("work", .Each, "run", "What agents may run", "Reading and changing code always go through toron", .Pick { all: [("any", "Any command"), ("check", "Only the checks")] })
+        a("work", .Each, "check", "What everything has to pass", "A command that runs with every change and before anything lands, on top of the project’s own .toron-check", .Words { hint: "npm test" })
+        a("work", .Each, "fix", "What tidies up a change", "A command that runs on every change before the checks, a formatter say", .Words { hint: "npx prettier --write ." })
+        a("work", .Each, "push", "Push what lands to", "Empty follows git’s own toron.push; a word like origin names the remote, and no keeps it here", .Words { hint: "origin" })
+        a("work", .Each, "notify", "Tell me elsewhere too", "A command that runs when something needs you, with the words in $$TORON_NEED", .Words { hint: "notify-send toron \"$$TORON_NEED\"" })
+        a("work", .Each, "resume", "Go on by itself after a limit", "Off, and an agent waits for your word once its limit opens", .Switch)
+        a("work", .Each, "awake", "Keep the machine awake while agents work", "It may sleep again a minute after the last one rests", .Switch)
+        a("work", .Each, "tidy", "Put finished threads away", "They stay where you can bring them back", .Pick { all: [("0", "Never by itself"), ("1", "After a day"), ("3", "After 3 days"), ("7", "After a week"), ("30", "After a month")] })
+
+        a("project", .Only, "name", "Name", "In this app; the folder keeps its own", .Words { hint: "" })
+        a("project", .Only, "hue", "Color", "", .Color)
+        a("project", .Only, "pin", "Keep its threads on top", "", .Switch)
+        a("project", .Only, "acts", "Things to run", "A line each: a name, a colon and a command. They get a button in every thread and run in a pane of their own, on the code as it is with every green change", .Long { hint: "Start: npm run dev" })
+    ]
+}
+
+/// The pages of the settings: key, picture, name, what is there, and the heading above it if it starts a group.
+fn pages() -> Vec<(str, str, str, str, str)> {
+    [
+        ("general", "settings", "General", "Notices, the list, your editor", "You")
+        ("look", "palette", "Look", "Colors, glass, motion, text", "")
+        ("write", "message-square", "Conversations", "Sending, planning, what shows", "")
+        ("changes", "file-diff", "Changes", "How a diff reads", "")
+        ("keys", "keyboard", "Keys", "Every shortcut, and your own", "")
+        ("agents", "brain", "Agents and models", "Harnesses, models, how they start", "Agents")
+        ("fresh", "user-round", "New captains", "What they start with", "")
+        ("work", "git-commit-horizontal", "Work and landing", "Checks, pushing, limits", "")
+        ("projects", "folder", "Projects", "Each with settings of its own", "Where")
+        ("machines", "server", "Machines", "Other computers, through Rex", "")
+        ("phone", "smartphone", "Phone", "Let one in", "")
+        ("usage", "chart-no-axes-column", "What it took", "Steps and tokens", "More")
+        ("away", "archive", "Put away", "Threads you are done with", "")
+        ("about", "info", "About", "Version, and starting by itself", "")
+    ]
+}
+
+// What is set
+
+/// What you set in this browser, or else what holds without.
+fn Model.pref(m: Model, key: str) -> str { m.own(key) ?? preset(key) }
+fn Model.yes(m: Model, key: str) -> bool { m.pref(key) == "yes" }
+fn Model.own(m: Model, key: str) -> Option<str> {
+    for s in m.kept.set { if s.key == key { return .Some(s.value.clone()) } }
+    .None
+}
+
+/// What is set on the machine `hub`: for project `id`, or with 0 for every one.
+fn Model.there(m: Model, hub: str, id: u64, key: str) -> Option<str> {
+    let .Some(s) = m.hubs[m.hub(hub)].state else { return .None }
+    s.set(id, key)
+}
+
+/// The same for a project, where its own comes first.
+fn Model.ours(m: Model, r: Room, key: str) -> str { m.there(r.hub, r.id, key) ?? m.there(r.hub, 0, key) ?? preset(key) }
+
+/// Sets it there; without a value it is as before anybody set it.
+fn Model.put(mut m: Model, hub: str, id: u64, key: str, value: Option<str>) {
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(id, key), value: if value is .Some(v) { "=$v" } else { "" } })), .Any)
+}
+
+// How it is drawn
+
+/// Where a row of the settings writes to.
+@derive(Eq)
+pub enum Spot { Here, Every, Hub { hub: str }, Project { room: str } }
+
+/// A setting with what sets it.
+fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
+    let own: Option<str> = match spot {
+        .Here => m.own(p.key)
+        .Every => m.there("", 0, p.key)
+        .Hub(hub) => m.there(hub, 0, p.key)
+        .Project(room) => { let r = m.room_of(room); m.there(r.hub, r.id, p.key) }
+    }
+    let above = if spot is .Project(room) && p.reach is .Each { m.there(m.room_of(room).hub, 0, p.key) ?? preset(p.key) } else { preset(p.key) }
+    let now = own.clone() ?? above
+    let inherits = p.reach is .Each && spot is .Project(_)
+    let yours = own is .Some(_)
+    let name: Vec<Node> = [text(p.name)]
+    if yours { name.push(tool("rotate-ccw", if inherits { "${p.name}: as for every project" } else { "${p.name}: as it was" }, .Unset { spot: spot.clone(), key: p.key.clone() }, "undo")) }
+    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
+    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. }
+    kids.push(control(m, p, spot, now))
+    el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
+}
+
+/// How the value `now` of a setting is changed.
+priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
+    let to = Msg.Put { spot: spot.clone(), key: p.key.clone(), value: "" }
+    match p.kind {
+        .Switch => flip(p.name, now == "yes", .Put { spot: spot.clone(), key: p.key.clone(), value: if now == "yes" { "no" } else { "yes" } })
+        .Pick(all) => {
+            let long: u64 = 0
+            for (_, what) in all { long += what.len() }
+            if all.len() > 4 || long > 34 { return listed(p.name, now, all, to) }
+            let kids: Vec<Node> = []
+            for (value, what) in all { kids.push(words("button", if value == now { "tab on" } else { "tab" }, what).with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
+            el("span", "slide pills", kids).with("role", "group").with("aria-label", p.name)
+        }
+        .Number { low, high, by, unit } => {
+            let n = std.text.parse_u64(now) ?? low
+            let less = if n >= low + by { n - by } else { low }
+            let more = std.num.min(n + by, high)
+            el("span", "num3", [
+                words("button", "", "−").with("aria-label", "${p.name}: less").when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: "$less" })
+                words("span", "num", "$n$unit")
+                words("button", "", "+").with("aria-label", "${p.name}: more").when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: "$more" })
+            ])
+        }
+        .Color => {
+            let kids: Vec<Node> = []
+            for (value, what) in [("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("red", "Red"), ("orange", "Orange"), ("green", "Green"), ("grey", "Grey")] { kids.push(el("button", if value == now { "dye on" } else { "dye" }, []).with("data-dye", value).with("title", what).with("aria-label", "${p.name}: $what").with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
+            el("span", "dyes", kids)
+        }
+        .Words(hint) => typed_in("input", now, hint, p.name, to)
+        .Long(hint) => typed_in("textarea", now, hint, p.name, to).with("rows", "3")
+        .Runs(none) => el("div", "", runs_field(m, .Put { spot: spot.clone(), key: p.key.clone() }, none))
+    }
+}
+
+fn flip(name: str, on: bool, move msg: Msg) -> Node { el("button", if on { "sw on" } else { "sw" }, []).with("role", "switch").with("aria-checked", if on { "true" } else { "false" }).with("aria-label", name).when("click", msg) }
+
+/// A list to choose from, as the machine shows one. What it is set to shows, also when nobody lists it.
+fn listed(name: str, now: str, all: Vec<(str, str)>, move msg: Msg) -> Node {
+    let kids: Vec<Node> = []
+    if !all.any({ x => x.0 == now }) { kids.push(words("option", "", now).with("value", now).with("selected", "")) }
+    for (value, what) in all { let n = words("option", "", what).with("value", value); kids.push(if value == now { n.with("selected", "") } else { n }) }
+    .El(El { tag: "select", attrs: [("class", "inp"), ("aria-label", name.clone())], on: [("input", msg)], kids })
+}
+
+/// A field whose words count once you leave it.
+fn typed_in(tag: str, now: str, hint: str, name: str, move msg: Msg) -> Node {
+    .El(El { tag: tag.clone(), attrs: [("class", "inp"), ("placeholder", hint.clone()), ("aria-label", name.clone()), ("spellcheck", "false"), ("value", now.clone())], on: [("change", msg)] })
+}

@@ -12,8 +12,16 @@ pub fn view(m: Model) -> Node {
     if m.menu is .Some(what) { kids.push(menu_of(m, what)) }
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
-    if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Pref { key: "word", value: "" })) }
-    el("div", class, kids).with("data-look", m.kept.look).with("data-glass", m.kept.glass)
+    if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
+    let all = el("div", class, kids).with("data-vars", vars(m))
+    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "land", "enter", "tell"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    all
+}
+
+/// The sizes you chose, as the style sheet takes them.
+priv fn vars(m: Model) -> str {
+    let font = m.pref("code_font").replace("\"", "").replace(";", "").replace("\\", "")
+    "--ui:${m.pref("ui")};--text:${m.pref("size")}px;--code:${m.pref("code_size")}px${if font == "" { "" } else { ";--mono:\"$font\"" }}"
 }
 
 priv fn page_key(at: Place) -> str {
@@ -30,7 +38,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Captain { room, .. } | .Fresh(room) => captain_page(m, m.room_of(room))
         .Agents(room) => agents_page(m, m.room_of(room))
         .File { room, path } => file_page(m, m.room_of(room), path)
-        .Settings(tab) => settings(m, tab)
+        .Settings { tab, room } => settings(m, tab, room)
     }
 }
 
@@ -66,25 +74,32 @@ priv fn side(m: Model) -> Node {
     if captains.is_empty() { captains.push(words("div", "faint none", "None yet")) }
     let open: Vec<Node> = []
     let away: Vec<Node> = []
+    let later: Vec<Node> = []
     let asks: u64 = 0
     let earlier: u64 = 0
     let all_shown = m.open.any({ k => k == "earlier" })
+    let by_project = m.pref("order") == "project"
+    let whose = ""
     for (i, t, how) in every {
-        let mark = m.mark(m.rooms[i], t)
+        let r = m.rooms[i]
+        let mark = m.mark(r, t)
+        let here = m.at == .Thread { room: r.who.clone(), ask: t[0] }
+        if m.is_later(r, t[0]) { later.push(card(m, r, t, how, mark)); continue }
         if how is .Ask { asks += 1 }
         // The oldest wait behind a button, so that a long past costs nothing.
-        let here = m.at == .Thread { room: m.rooms[i].who.clone(), ask: t[0] }
         if how is .Done && open.len() >= RECENTLY && !all_shown && !here { earlier += 1; continue }
-        if mark == "away" && how is .Done { away.push(card(m, m.rooms[i], t, how, mark)) } else { open.push(card(m, m.rooms[i], t, how, mark)) }
+        if m.is_away(r, t, how) { away.push(card(m, r, t, how, "away")); continue }
+        if by_project && whose != r.who && !m.notes(r, t[0]).pin { whose = r.who.clone(); open.push(el("div", "sec", [el("span", "named", [badge(m, r), text(r.name)])]).keyed("of $whose")) }
+        open.push(card(m, r, t, how, mark))
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
     let threads: Vec<Node> = [words("div", "sec", "Threads")]
     for n in move open { threads.push(n) }
     if earlier > 0 || all_shown { threads.push(btn(if all_shown { "Show fewer" } else { "Show $earlier earlier" }, "sm ghost", .Fold("earlier")).keyed("earlier")) }
-    if !away.is_empty() {
-        let shown = m.open.any({ k => k == "away" })
-        threads.push(el("button", "sec", [text("Put away"), words("span", "num", "${away.len()}")]).when("click", .Fold("away")).keyed("away"))
-        if shown { for n in move away { threads.push(n) } }
+    for (key, name, some) in [("later", "Later", later), ("away", "Put away", away)] {
+        if some.is_empty() { continue }
+        threads.push(el("button", "sec", [text(name), words("span", "num", "${some.len()}")]).when("click", .Fold(key.clone())).keyed(key))
+        if m.open.any({ k => k == key }) { for n in some { threads.push(n.clone()) } }
     }
     let all: Vec<Node> = [el("div", "sec", [text("Captains"), tool("plus", "New captain", if m.rooms.is_empty() { .Ask { kind: .Add, hub: "", back: false } } else { .Go(.Fresh { room: m.newest() }) })])]
     for n in move captains { all.push(n) }
@@ -140,9 +155,9 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     el("div", "swipe", [
         el("div", "acts", acts)
         el("button", "card${if on { " on" } else { "" }}${if how is .Done && mark != "" { " done" } else { "" }}", [
-            el("div", "", [square(r.name), words("span", "grow cut", r.name), status(m, r, t, how, mark)])
-            words("div", "t cut", title_of(r.world.asks[first].text))
-            el("div", "", below)
+            el("div", "top-of", [badge(m, r), words("span", "grow cut", r.name), if m.notes(r, first).pin { icon("pin") } else { text("") }, status(m, r, t, how, if mark == "kept" { "seen" } else { mark })])
+            words("div", "t cut", m.title(r, t))
+            el("div", "below", below)
         ]).when("click", .Go(.Thread { room: who.clone(), ask: first }))
     ]).keyed("t$who/$first")
 }
@@ -159,7 +174,7 @@ priv fn home(m: Model, room: str, seat: u64) -> Vec<Node> {
     let r = m.room_of(room)
     let name = r.world.seats[seat].name
     [
-        top(m, [square(r.name), words("span", "cut", r.name)], [])
+        top(m, [badge(m, r), words("span", "cut", r.name)], [])
         el("div", "scroll", [el("div", "hero", [
             el("div", "above", [face(name, "l")])
             words("h1", "", "What should $name do in ${r.name}?")
@@ -218,7 +233,8 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
             btn("Leave it in", "sm", .LeaveKey(to.clone()))
         ]).keyed("key"))
     }
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("Enter", .Send(to.clone())), ("mention", .Mention(to.clone()))]
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("mod+Enter", if m.pref("enter") == "mod" { .Send(to.clone()) } else { .Other(to.clone()) })]
+    if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
     if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to.clone()))) }
     let field: Vec<(str, str)> = [("rows", if big { "3" } else { "1" }), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft.clone())]
     if big { field.push(("autofocus", "")) }
@@ -232,15 +248,21 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
         let name: Vec<Node> = [face(one.name, "s"), words("b", "", one.name)]
         if big { name.push(words("span", "cut", "in ${r.name}")) }
         if big { name.push(icon("chevron-down")); bar.push(el("button", "pk", name).with("title", "Who gets this").when("click", .Menu(.Who))) } else { bar.push(el("span", "pk", name)) }
-        if big { bar.push(el("button", if m.plan { "pk lit-on" } else { "pk" }, [icon("list-checks"), text("Plan first")]).with("aria-pressed", if m.plan { "true" } else { "false" }).with("title", "Nobody starts before you have seen the plan").when("click", .Plan)) }
+        if big { bar.push(el("button", if m.plan { "pk lit-on" } else { "pk" }, [icon("list-checks"), words("span", "wide", "Plan first")]).with("aria-label", "Plan first").with("aria-pressed", if m.plan { "true" } else { "false" }).with("title", "Nobody starts before you have seen the plan").when("click", .Plan)) }
         bar.push(el("span", "grow", []))
-        bar.push(el("button", "pk wide", [words("span", "cut", m.on_words(r, one.model)), icon("chevron-down")]).with("title", "What ${one.name} runs on").when("click", .Menu(.Model)))
-        bar.push(el("button", "pk wide", [icon("users"), text(if one.most == 0 { "no crew" } else { "${one.most} crew" }), icon("chevron-down")]).with("title", "How many work at once").when("click", .Menu(.Crew)))
+        if !m.kept.stash.is_empty() { bar.push(el("button", "pk", [icon("bookmark"), text("${m.kept.stash.len()}")]).with("title", if draft == "" { "Take back what you put by last" } else { "Put this by too" }).with("aria-label", "Put by: ${m.kept.stash.len()}").when("click", .Stash(to.clone()))) }
+        // On a phone the name of the model is enough to get to all of it.
+        let slot = Slot.Seat { room: r.who.clone(), seat, field: "model" }
+        let all = m.efforts(r.hub, one.model)
+        let effort = core.runs_of(one.model).effort
+        bar.push(el("button", "pk model", [words("span", "cut", m.model_words(r.hub, core.bare(one.model))), if all.is_empty() { icon("chevron-down") } else { el("span", "phoneonly", [bars(effort, all)]) }]).with("title", "What ${one.name} runs on").with("aria-haspopup", "dialog").when("click", .Runs(slot)))
+        if !all.is_empty() { bar.push(el("button", "pk wide think", [bars(effort, all), words("span", "lvl", if effort == "" { "Thinks" } else { effort_word(effort) }), icon("chevron-down")]).with("title", "How hard ${one.name} thinks: ${std.text.lower(effort_word(effort))}").when("click", .Menu(.Effort))) }
+        bar.push(el("button", "pk crewed", [icon("users"), words("span", "wide", if one.most == 0 { "no crew" } else { "${one.most} crew" }), words("span", "phoneonly", "${one.most}")]).with("title", "How many work at once").when("click", .Menu(.Crew)))
         if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
     } else { bar.push(el("span", "grow", [])) }
     if !stop { bar.push(el("button", if draft.trim() == "" { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
     // How it will read, once there is more to it than words.
-    let shown = if draft.contains("`") || draft.contains("**") || draft.contains("](") || draft.contains("\n- ") || draft.starts_with("- ") { html_of(draft) } else { "" }
+    let shown = if m.pref("preview") == "yes" && (draft.contains("`") || draft.contains("**") || draft.contains("](") || draft.contains("\n- ") || draft.starts_with("- ")) { html_of(draft) } else { "" }
     if shown != "" { kids.push(html("div", "preview md", shown).keyed("preview")) }
     kids.push(el("div", "bar", bar).keyed("bar"))
     el("div", if big { "comp" } else { "comp g lit" }, kids).keyed("comp")
@@ -261,27 +283,41 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
     let (room, seat) = m.about()
     let r = m.room_of(room)
     let rows: Vec<Node> = []
+    let slot = Slot.Seat { room: room.clone(), seat, field: "model" }
     match what {
+        .Runs => { let at = m.slot.clone() ?? return text(""); return el("div", "float", [el("div", "shade", []).when("click", .Shut), runs_menu(m, at)]).keyed("menu") }
+        .Effort => rows = effort_menu(m, slot)
         .Who => {
             for x in m.rooms { for s in x.captains() { rows.push(pick(x.world.seats[s].name, "captain of ${x.name}", x.who == room && s == seat, .Who { room: x.who.clone(), seat: s })) } }
             rows.push(pick("New captain", "", false, .Go(.Fresh { room: room.clone() })))
             if seat != 0 { rows.push(pick("Settings of ${r.world.seats[seat].name}", "", false, .Go(.Captain { room: room.clone(), seat }))) }
         }
-        .Model => if seat != 0 {
-            let on = r.world.seats[seat].model.clone()
-            let h = harness_of(on)
-            rows.push(pick("Its own choice", harness_name(h), model_of(on) == "", .Turn { room: room.clone(), seat, field: "model", value: "" }))
-            for l in m.hubs[m.hub(r.hub)].lists { if l.harness == h { for one in l.models { rows.push(pick(one.name, if one.free { "free" } else { harness_name(h) }, one.id == model_of(on), .Turn { room: room.clone(), seat, field: "model", value: one.id.clone() })) } } }
-        }
         .Crew => if seat != 0 {
             let one = r.world.seats[seat]
-            if one.crew == "" { rows.push(pick("Give ${one.name} a crew", "in its settings", false, .Go(.Captain { room: room.clone(), seat }))) } else { for n in [1u64, 2, 3, 5, 8] { rows.push(pick("$n crew", if n == 1 { "one after the other" } else { "" }, one.most == n, .Turn { room: room.clone(), seat, field: "most", value: "$n" })) } }
+            if one.crew == "" { rows.push(pick("Give ${one.name} a crew", "in its settings", false, .Go(.Captain { room: room.clone(), seat }))) } else { for n in [1u64, 2, 3, 5, 8] { rows.push(pick("$n crew", if n == 1 { "one after the other" } else { "" }, one.most == n, .Turn { room: room.clone(), seat, field: "most", value: "$n" })) }
+                rows.push(el("hr", "", []))
+                rows.push(pick("On ${m.on_words(r, one.crew)}", "What the crew runs on, and how hard it thinks", false, .Runs(.Seat { room: room.clone(), seat, field: "crew" })))
+            }
+        }
+        .Later => if m.at is .Thread { ask, .. } {
+            rows.push(words("div", "lab", "Show this thread again"))
+            for (name, hours) in [("In an hour", 1i64), ("In 3 hours", 3), ("Tomorrow", 24), ("In 3 days", 72), ("In a week", 168)] { rows.push(pick(name, "", false, .Note { room: room.clone(), ask, key: "later", value: "${m.now + hours * 3_600_000}" })) }
+            rows.push(words("div", "lab", "It waits under Later. Work in it goes on."))
+        }
+        .Acts => {
+            for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
+            rows.push(pick("Change this list", "", false, .Go(.Settings { tab: "project", room: room.clone() })))
         }
         .Thread => if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) {
             let last = t[t.len() - 1]
             let how = r.stands(t, r.waits())
             let seats = r.seats_of(t)
-            if how is .Done { let away = m.mark(r, t) == "away"; rows.push(pick(if away { "Bring back" } else { "Put away" }, "Swipe a thread to the left for this too", false, .Away { room: room.clone(), ask, on: !away })) }
+            let note = m.notes(r, t[0])
+            rows.push(pick("Rename", "", false, .Ask { kind: .Name { room: room.clone(), ask: t[0] }, hub: "", back: false }))
+            rows.push(pick(if note.pin { "No longer on top" } else { "Keep on top" }, "", false, .Note { room: room.clone(), ask: t[0], key: "pin", value: if note.pin { "" } else { "yes" } }))
+            rows.push(if note.later > m.now { pick("Show it now again", "", false, .Note { room: room.clone(), ask: t[0], key: "later", value: "" }) } else { pick("Later", "Out of sight until a time you pick", false, .Menu(.Later)) })
+            if how is .Done { rows.push(pick("Not seen yet", "", false, .Unread { room: room.clone(), ask: t[0] })) }
+            if how is .Done { let away = m.is_away(r, t, how); rows.push(pick(if away { "Bring back" } else { "Put away" }, "Swipe a thread to the left for this too", false, .Away { room: room.clone(), ask, on: !away })) }
             if r.world.open(last) {
                 if seats.any({ s => r.held(s) }) { rows.push(pick("Let it go on", "", false, .Resume { room: room.clone(), seats: seats.clone() })) } else { rows.push(pick("Stop", "What is green so far stays", false, .Stop { room: room.clone(), seats: seats.clone() })) }
                 rows.push(pick("Take it back", "Its open work ends", false, .Ask { kind: .Sure { title: "Take this back?", about: "What is open of it ends. What is on main already stays there.", yes: "Take it back", does: .Thread { room: room.clone(), ask: last } }, hub: "", back: false }))
@@ -293,4 +329,11 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
         }
     }
     el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", rows).when("click", .Stay)]).keyed("menu")
+}
+
+/// What a project has to run by a press, as its settings say: a name and a command to a line.
+fn Room.acts(r: Room, m: Model) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in m.ours(r, "acts").split("\n") { let i = std.text.find(l, ":") ?? continue; if l[..i].trim() != "" && l[i + 1..].trim() != "" { out.push((l[..i].trim(), l[i + 1..].trim())) } }
+    out
 }

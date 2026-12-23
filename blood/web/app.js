@@ -23,7 +23,10 @@ const OURS = ['down', 'held', 'snap', 'out', 'slid']
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
-  else if (name === 'html') { el.innerHTML = value ?? ''; el.whole = true }
+  else if (name === 'html') {
+    el.innerHTML = value ?? ''; el.whole = true
+    if (/<pre/.test(value)) for (const pre of el.querySelectorAll('pre')) pre.append(Object.assign(document.createElement('button'), { className: 'copy', title: 'Copy', ariaLabel: 'Copy this code', innerHTML: `<svg viewBox="0 0 24 24">${ICONS.copy}</svg>` }))
+  }
   else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true }
   else if (name === 'class') el.className = [value ?? '', ...OURS.filter(c => el.classList.contains(c))].join(' ')
   else if (name === 'selected') el.selected = value !== null
@@ -76,7 +79,7 @@ function place(root, node) {
 export async function open(wasm, root, out) {
   const { instance: { exports: e } } = await WebAssembly.instantiate(wasm, {})
   e.__wasm_call_ctors?.()
-  const app = e.page_open()
+  const app = e.page_open(), came = Date.now()
   const lend = (texts, use) => {
     const held = texts.map(t => { const b = enc.encode(t), p = e.blood_alloc(b.length || 1, 16) >>> 0; new Uint8Array(e.memory.buffer, p, b.length).set(b); return [p, b.length] })
     try { return use(...held.flat()) } finally { for (const [p, n] of held) e.blood_free(p, n || 1) }
@@ -86,7 +89,7 @@ export async function open(wasm, root, out) {
     const p = e.blood_alloc(n, 16) >>> 0
     try { e.page_read(app, p, n); return dec.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
-  let due = false, needs = 0, kept
+  let due = false, needs = 0, over = -1, kept
   const flush = () => {
     for (let n; (n = e.page_take(app));) out(JSON.parse(read(n)))
     const now = read(e.page_keep(app))
@@ -102,6 +105,10 @@ export async function open(wasm, root, out) {
     page.streams?.(read(e.page_streams(app)).split('\n').filter(Boolean))
     const now = e.page_needs(app)
     if (now !== needs) { page.needs?.(now, now > needs); needs = now }
+    // What was over when the page came is no news.
+    const done = e.page_over(app)
+    if (over >= 0 && done > over && Date.now() - came > 5000) { const said = read(e.page_ended(app)); if (said) page.ended?.(JSON.parse(said)) }
+    over = done
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
@@ -148,6 +155,26 @@ async function attach(field, files, tell) {
   field.focus()
 }
 
+// A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
+const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+
+// The words an answer or a piece of code is made of go to the clipboard; the button says so for a moment.
+async function copied(b) {
+  const from = b.matches('.copy') ? b.parentNode.querySelector('code') ?? b.parentNode : b.closest('.msg').querySelector('.md')
+  try { await navigator.clipboard.writeText(from.innerText ?? from.textContent) } catch { return }
+  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
+}
+
+// Reads an answer with a voice of the device itself; a second press ends it.
+function read_out(b) {
+  const says = globalThis.speechSynthesis
+  if (!says) return
+  if (says.speaking) return says.cancel()
+  const words = new SpeechSynthesisUtterance(b.closest('.msg').querySelector('.md').innerText), here = says.getVoices().filter(v => v.localService)
+  words.voice = here.find(v => v.default) ?? here.find(v => v.lang.startsWith(navigator.language.slice(0, 2))) ?? here[0] ?? null
+  if (words.voice) says.speak(words)
+}
+
 export function listen(root, app, tell = () => {}) {
   const near = el => el.closest?.('.comp')?.querySelector('textarea')
   root.addEventListener('paste', ev => {
@@ -172,6 +199,9 @@ export function listen(root, app, tell = () => {}) {
       pick.addEventListener('change', () => attach(field, [...pick.files], tell))
       return pick.click()
     }
+    const copy = ev.target.closest('[data-copy], .copy'), aloud = ev.target.closest('[data-aloud]')
+    if (copy) return copied(copy)
+    if (aloud) return read_out(aloud)
     move.pressed(ev.target.closest('button'))
     if (app.event('click', ev.target)) ev.preventDefault()
   })
@@ -181,14 +211,20 @@ export function listen(root, app, tell = () => {}) {
     app.event('input', el, el.value)
     if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
   })
+  // A field of the settings counts once you leave it.
+  root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
+    // A key you are choosing for something is not pressed for anything else.
+    if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
+    const mod = ev.metaKey || ev.ctrlKey
+    if (typing && ev.key === 'Enter' && mod) { if (app.event('mod+Enter', ev.target)) ev.preventDefault(); return }
     if (typing && ev.key.length > 1 && !ev.shiftKey && !line && app.event(ev.key, ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
-    const key = (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + ev.key
+    const key = named(ev)
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
     if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
   })
@@ -305,10 +341,11 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   }
   // The browser is asked for that once you have sent something, when it is clear what for, or on the switch.
   addEventListener('click', ev => {
-    const wants = ev.target.closest?.('.go') && app.call() || ev.target.closest?.('.sw')
+    const wants = ev.target.closest?.('.go') && app.call() || ev.target.closest?.('[aria-label="Tell me"] .tab')
     if (wants) setTimeout(async () => { if (globalThis.Notification?.permission === 'default' && wish()) await Notification.requestPermission(); rings() }, 0)
   })
-  const wish = () => { try { return JSON.parse(store(s => s.getItem('toron')) ?? '{}').tell !== false } catch { return true } }
+  const wish = () => root.dataset.tell !== 'off'
+  app.ended = said => { if (document.hidden && globalThis.Notification?.permission === 'granted') new Notification(said[0], { body: said[1], tag: 'done' }).onclick = () => focus() }
   // A phone is rung through its maker, also when no page is open there: `sw.js` then says what for.
   let rung = false
   const rings = async () => {

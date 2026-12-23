@@ -13,7 +13,7 @@ pub struct Act {
 }
 
 pub fn Act.of(said: core.Said, root: u64, base: str) -> Act {
-    Act { said: said.clone(), root, html: if said.kind == "text" || said.kind == "think" { html_of(said.text, base) } else { "" } }
+    Act { said: said.clone(), root, html: if said.kind == "text" || said.kind == "think" || said.kind == "you" { html_of(said.text, base) } else { "" } }
 }
 
 /// The same act told again, further on.
@@ -38,9 +38,10 @@ fn Model.stream(m: Model, room: str, seat: u64) -> Option<Stream> {
 fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to: i64) -> Vec<Node> {
     let s = m.stream(room, seat) ?? return []
     let shown: Vec<u64> = []
+    let thinks = m.yes("thoughts")
     for i in 0..s.acts.len() {
         let a = s.acts[i]
-        if a.said.kind == "use" || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to { continue }
+        if a.said.kind == "use" || a.said.kind == "think" && !thinks || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to { continue }
         shown.push(i)
     }
     let key = "all ${s.path}"
@@ -54,6 +55,7 @@ fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to
 priv fn Act.node(a: Act) -> Node {
     let s = a.said
     if s.kind == "text" { return html("div", "md", a.html) }
+    if s.kind == "you" { return el("div", "say", [html("div", "md bubble", a.html)]) }
     if s.kind == "think" { return el("details", "act", [el("summary", "", [icon("brain"), words("span", "grow cut", first_line(s.text))]), html("div", "md mute", a.html)]) }
     let took = if s.text == "" && s.ms == 0 { icon("loader-circle", "spin") } else if s.ms >= 1000 { words("span", "num faint", span(s.ms)) } else { text("") }
     let kids: Vec<Node> = [el("summary", "", [icon(picture_of(s.name)), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]

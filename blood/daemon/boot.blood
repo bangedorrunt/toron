@@ -29,6 +29,12 @@ priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replac
 
 priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")}\"" }
 
+/// Whether it is set to start at a sign-in.
+fn boots() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? return false
+    (std.sys.Fs.exists("$home/Library/LaunchAgents/toron-app.plist") ?? false) || (std.sys.Fs.exists("$home/.config/systemd/user/toron-app.service") ?? false)
+}
+
 pub fn boot(on: bool) -> u8 needs { std.sys.Host } {
     let home = std.sys.Env.var("HOME") ?? return failed("toron: there is no HOME to put it in")
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }

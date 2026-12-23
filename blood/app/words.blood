@@ -46,19 +46,19 @@ fn count(n: u64, one: str, more: str) -> str { if n == 1 { "$n $one" } else { "$
 fn harness_name(command: str) -> str {
     match command { "claude" => "Claude Code", "opencode" => "OpenCode", "pi" => "Pi", "toron" => "another repository", "sh" => "a program of yours", _ => command.clone() }
 }
-fn harness_of(on: str) -> str { on.split(":")[0].clone() }
-fn model_of(on: str) -> str { let h = harness_of(on); if on.len() > h.len() { on[h.len() + 1..].clone() } else { "" } }
+fn harness_of(on: str) -> str { core.runs_of(on).harness }
+fn model_of(on: str) -> str { core.runs_of(on).model }
 
 /// The same for where agents work.
 fn panes_name(kind: str) -> str { match kind { "rex" => "Rex", "" => "Rex, herd-core or tmux", _ => kind.clone() } }
 
-/// `harness:model` in words, with the name its harness gives the model where that is known.
-fn Model.on_words(m: Model, r: Room, on: str) -> str {
-    let model = model_of(on)
-    if model == "" { return harness_name(harness_of(on)) }
-    for h in m.hubs { if h.label == r.hub { for l in h.lists { if l.harness == harness_of(on) { for one in l.models { if one.id == model { return one.name.clone() } } } } } }
-    let parts = model.split("/")
-    parts[parts.len() - 1].clone()
+/// What a seat runs on in words, with the name its harness gives the model where that is known.
+fn Model.on_words(m: Model, r: Room, on: str) -> str { m.model_words(r.hub, on) }
+
+fn Model.model_words(m: Model, hub: str, on: str) -> str {
+    let r = core.runs_of(on)
+    let name = if r.model == "" { harness_name(r.harness) } else if m.known(hub, on) is .Some(x) { x.name } else { short_name(r.model) }
+    if r.effort == "" { name } else { "$name, ${std.text.lower(effort_word(r.effort))}" }
 }
 
 // Pictures
@@ -80,7 +80,12 @@ priv fn hue(s: str) -> u64 {
     h
 }
 
-/// A project as a small square with its letters.
+/// A project as a small square with its letters, in the color you gave it or one of its own.
+fn badge(m: Model, r: Room) -> Node {
+    let dye = m.there(r.hub, r.id, "hue") ?? ""
+    if dye == "" { square(r.name) } else { square(r.name).with("data-dye", dye) }
+}
+
 fn square(name: str) -> Node {
     let letters = ""
     for c in std.text.upper(name).chars() { if letters.len() < 2 && (c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') { std.text.push_char(mut letters, c) } }

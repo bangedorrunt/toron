@@ -4,7 +4,7 @@ namespace toron
 /// The most that is read at a time.
 priv const CHUNK: u64 = 262_144
 
-priv fn House.said_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/said" }
+priv fn House.said_file(h: House, seat: u64) -> str { if seat == core.YOU { "${h.dir}/typed" } else { "${h.dir}/seats/${h.world.handle(seat)}/said" } }
 
 /// Keeps lines of what `seat` does. A line lost here is lost to the eye only.
 pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
@@ -14,6 +14,7 @@ pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     // What it is at now, for whoever looks at all of them.
     let last = ""
     for l in (std.text.from_utf8_slice(lines) ?? "").split("\n") { if l.contains("\"kind\":\"tool\"") || l.contains("\"kind\":\"text\"") { last = l.clone() } }
+    h.typed_at(seat, std.text.from_utf8_slice(lines) ?? "")
     if last != "" { h.hands.now.retain({ x => x.0 != seat }); h.hands.now.push((seat, last)) }
     let owed = h.world.duties(seat)
     if !owed.is_empty() { all.push_str("${std.json.encode(core.Said { kind: "for", id: "${h.world.root(owed[0])}" })}\n") }
@@ -22,6 +23,23 @@ pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     if add(path, all.view_of()) { return }
     let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
     let _ = add(path, all.view_of())
+}
+
+/// What you typed at the pane of `seat` is yours: it also goes into a file of its own, with the ask
+/// it belongs to, so that one place has it whoever of the crew you spoke to.
+priv fn House.typed_at(h: House, seat: u64, lines: str) needs { std.sys.Fs } {
+    for l in lines.split("\n") {
+        if !l.contains("\"kind\":\"you\"") { continue }
+        let s = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
+        if s.kind != "you" { continue }
+        let owed = h.world.duties(seat)
+        let about: Option<u64> = if owed.is_empty() { .None } else { .Some(owed[0]) }
+        // Somebody who rests is still in the thread it was last in.
+        if about is .None { for a in 0..h.world.asks.len() { if h.world.asks[a].to == .Some(seat) && !(h.world.asks[a].kind is .Note) { about = .Some(a) } } }
+        s.given = "${h.world.root(about ?? continue)}"
+        s.name = "$seat"
+        let _ = add(h.said_file(core.YOU), std.bytes.of_str("${std.json.encode(s)}\n"))
+    }
 }
 
 /// The last thing each agent said or did, one to a line with whose it is in front.

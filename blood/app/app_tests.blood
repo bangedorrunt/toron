@@ -168,11 +168,10 @@ test "a captain is made from what is there, and nothing that costs by the call i
     for o in asks { if (o.body ?? "").contains("opencode") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opencode/big", name: "Big" }, core.Model { id: "opencode/ember", name: "Ember", free: true }] })) } }
     let post = m.form.clone().map({ move f => f.post }) ?? core.Post { name: "", model: "" }
     assert post.model == "claude" && post.crew == "opencode:opencode/ember" && post.panes == "rex" && post.stand == "" && post.name == "otto"
-    assert m.says("Ember (free)") && m.says("Claude Code") && m.says("Wait until it opens")
-    m.on(.Set { field: "stand", value: "opencode" })
-    m.on(.Set { field: "stand-model", value: "opencode/ember" })
+    assert m.says("Ember") && m.says("Claude Code") && m.says("Wait until it opens")
+    m.on(.Took { slot: .Form("stand"), on: "opencode:opencode/ember" })
     m.on(.Set { field: "first", value: "yes" })
-    m.on(.Set { field: "crew-harness", value: "claude" })
+    m.on(.Took { slot: .Form("crew"), on: "claude" })
     m.out = []
     m.on(.Save)
     m.sent(3000)?
@@ -224,7 +223,7 @@ test "a finished thread is seen once you look, put away by hand, and back with s
 test "the doings of one agent never show under another" {
     let m = started("x")?
     let _ = m.wakes(1)
-    assert m.wants() == ["p/1/said/1"]
+    assert m.wants() == ["p/1/said/typed", "p/1/said/1"]
     m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
     m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
     m.on(.Fold("did 1/0"))
@@ -433,4 +432,141 @@ test "a code for the camera is the one another reader could read" {
     let long = "x"
     for _ in 0..7 { long.push(long.clone()) }
     assert qr(long) is .None
+}
+
+// Settings, models and how hard they think
+
+test "a level is offered only where the harness names one, and goes along to the model that has it too" {
+    let m = started()?
+    m.hubs[0].lists = []
+    m.on(.Go(.Fresh { room: "1" }))
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude"], panes: ["rex"], github: true }))
+    let asks = m.out.clone()
+    for o in asks { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "", name: "", efforts: ["low", "high"] }, core.Model { id: "opus", name: "Opus 9", efforts: ["low", "high", "xhigh"] }, core.Model { id: "sonnet", name: "Sonnet 9", efforts: ["low", "high"] }, core.Model { id: "haiku", name: "Haiku 9" }] })) } }
+    let slot = Slot.Form("model")
+    m.on(.Runs(slot.clone()))
+    assert m.says("Opus 9") && m.says("Haiku 9")
+    m.on(.Took { slot: slot.clone(), on: "claude:opus" })
+    assert m.menu == .Some(.Runs) && m.says("Extra high")
+    m.on(.Took { slot: slot.clone(), on: "claude:opus#high" })
+    assert m.form is .Some(f) && f.post.model == "claude:opus#high"
+    // The menu offers the next one with the same level where that has it.
+    assert m.does_offer("claude:sonnet#high")
+    assert m.does_offer("claude:haiku") && !m.does_offer("claude:haiku#high")
+    m.on(.Took { slot: slot.clone(), on: "claude:haiku" })
+    assert m.menu is .None && !m.says("Extra high")
+    // What stands in at a limit is another model, not the same one thinking less.
+    m.on(.Took { slot: slot.clone(), on: "claude:opus#high" })
+    m.on(.Took { slot: .Form("stand"), on: "claude:opus#low" })
+    assert m.form is .Some(f) && f.post.stand == ""
+}
+
+/// Whether a press somewhere on the page chooses `on`.
+priv fn Model.does_offer(m: Model, on: str) -> bool { view(m).takes(on) }
+priv fn Node.takes(n: Node, on: str) -> bool {
+    let .El(e) = n else { return false }
+    for (_, msg) in e.on { if msg is .Took { on: x, .. } && x == on { return true } }
+    for k in e.kids { if k.takes(on) { return true } }
+    false
+}
+test "a setting holds at once, stays in this browser, and one press takes it back" {
+    let m = started()?
+    m.on(.Put { spot: .Here, key: "theme", value: "paper" })
+    assert m.pref("theme") == "paper" && std.json.decode<Kept>(m.keep())?.set.len() == 1
+    m.on(.Unset { spot: .Here, key: "theme" })
+    assert m.pref("theme") == "toron"
+    for p in prefs() { assert p.kind is .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.key == "panes" || preset(p.key) != "" }
+    // Every page of the settings draws, and the search finds in all of them.
+    for (key, _, _, _, _) in pages() { m.on(.Go(.Settings { tab: key.clone() })); let _ = view(m) }
+    m.on(.Sift("glass"))
+    assert m.says("How much shows through") && !m.says("Order of threads")
+}
+
+test "what is set for every project holds in each that has nothing of its own" {
+    let m = started()?
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "set/most", value: "=5" }, core.Mark { key: "1/set/first", value: "=yes" }, core.Mark { key: "1/set/name", value: "=Lamp" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let r = m.rooms[0].clone()
+    assert r.name == "Lamp" && m.ours(r, "most") == "5" && m.ours(r, "first") == "yes" && m.there("", 0, "first") is .None && m.ours(r, "tidy") == "0"
+    m.out = []
+    m.on(.Put { spot: .Project("1"), key: "check", value: "npm test" })
+    assert m.marks()? == core.Mark { key: "1/set/check", value: "=npm test" }
+    m.on(.Unset { spot: .Project("1"), key: "check" })
+    assert m.marks()? == core.Mark { key: "1/set/check", value: "" }
+    m.on(.Toggle { hub: "", key: "claude/star", one: "opus" })
+    assert m.marks()? == core.Mark { key: "set/claude/star", value: "=opus" }
+}
+
+test "a key does what you bound it to, once, and none that is taken away" {
+    let m = started()?
+    assert m.key("n") == .Some(.New) && m.key("x") is .None
+    m.on(.Hear("new"))
+    m.on(m.key("x") ?? .Stay)
+    assert m.key("x") == .Some(.New) && m.key("n") is .None
+    m.on(.Put { spot: .Here, key: "key/new", value: "none" })
+    assert m.key("x") is .None && m.key("n") is .None
+    m.on(.Hear("new"))
+    m.on(m.key("Escape") ?? .Stay)
+    assert m.key("n") is .None && m.hears is .None
+}
+
+test "words wait their turn when you want that, and may be said at once after all" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    m.on(.Draft { to: to.clone(), text: "And then goodbye" })
+    m.out = []
+    m.on(.Other(to))
+    m.sent(5000)?
+    assert m.w().asks[1].parent is .None && m.w().asks[1].after == [0] && m.says("Waits its turn") && m.rooms[0].threads().len() == 1
+    m.out = []
+    m.on(.Now { room: "1", ask: 1 })
+    m.sent(6000)?
+    assert m.w().asks[1].end is .Dropped(_) && m.w().asks[2].parent == .Some(0) && m.w().asks[2].text == "And then goodbye"
+}
+
+test "a finished thread goes out of the way after as long as you said, unless you brought it back" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.on(.New)
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "set/tidy", value: "=1" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Say hello")
+    m.now = 4000 + 86_400_001
+    assert !m.says("Say hello") && m.says("Put away")
+    s.marks.push(core.Mark { key: "1/0", value: "kept 0" })
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Say hello")
+    s.marks.push(core.Mark { key: "1/0/later", value: "${m.now + 1000}" })
+    assert m.feed("0 ${std.json.encode(s)}") && !m.says("Say hello") && m.says("Later")
+    m.now += 1001
+    assert m.says("Say hello")
+}
+
+test "what you type at an agent's pane shows once in its thread, with whose pane it was" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let epoch = m.wakes(1)
+    let line = core.Said { at: 5000, id: "k1", kind: "you", text: "are you there", name: "1", given: "0" }
+    let _ = m.wants()
+    m.hear("p/1/said/typed", line.clone())
+    m.hear("p/1/said/typed", line)
+    assert m.times_said("are you there") == 1 && m.says("in its pane")
+    // Its answer is in sight, also when nothing is owed any more.
+    m.log("1", 6000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 7000, id: "k2", kind: "you", text: "still?" })
+    m.hear("p/1/said/1", core.Said { at: 7500, kind: "text", text: "Yes, still here." })
+    assert m.says("Yes, still here.")
+}
+
+/// How often the page says `what`.
+priv fn Model.times_said(m: Model, what: str) -> u64 { view(m).counts(what) }
+priv fn Node.counts(n: Node, what: str) -> u64 {
+    match n {
+        .Text(s) => if s.contains(what) { 1 } else { 0 }
+        .El(e) => { let all: u64 = if e.attr("html") is .Some(h) && h.contains(what) { 1 } else { 0 }; for k in e.kids { all += k.counts(what) }; all }
+    }
 }

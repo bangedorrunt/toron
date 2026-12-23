@@ -113,3 +113,22 @@ test "a question does not pass on because its agent waits for a limit to open" {
         assert h.world.asks[0].to == .Some(1) && h.world.asks[0].end is .Open
     }
 }
+
+test "an agent goes on when its limit opens, or waits for your word if you want that" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        for waits in [false, true] {
+            let h = House.open("/opens-$waits", "/repo", "x", 1)?
+            defer House.close(move h)
+            h.hands.waits = waits
+            h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+            h.tell(1, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "do it", after: [] })?
+            let _ = h.look(500)?
+            let epoch = h.world.seats[1].epoch
+            h.tell(1_000, .TurnStart { seat: 1, epoch })?
+            h.tell(1_000, .Cap { seat: 1, epoch, until: 60_000, why: "limit" })?
+            for now in [30_000i64, 61_000, 90_000] { let _ = h.look(now)? }
+            if waits { assert h.world.seats[1].at is .Capped && h.world.seats[1].until == core.HELD; h.tell(91_000, .Uncap(1))?; let _ = h.look(92_000)? }
+            assert !(h.world.seats[1].at is .Capped) && h.world.asks[0].end is .Open
+        }
+    }
+}

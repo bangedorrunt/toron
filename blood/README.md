@@ -43,6 +43,15 @@ conversation, there or with `toron key NAME`, is in the environment of what agen
 prints it as it is. A command can still send it somewhere or print it changed, so give a project only keys that its
 code may have.
 
+Wherever a model is chosen, so is **how hard it thinks**: the levels that its harness names for it, and none where it
+names none. In a terminal it goes behind the model: `claude:opus#high`.
+
+**Settings** hold for every project, and a project can have its own for each of those that concern its work: what
+agents are told, what they may run, what everything has to pass, what is pushed, how many a crew has, and commands of
+yours to run by a press. How the app looks, sounds and answers to keys is kept per device.
+
+What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
+
 ## How it works
 
 **One tree of asks.** Whatever anybody owes anybody is an ask: work, a question, a review, a note. An agent raises asks

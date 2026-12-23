@@ -23,6 +23,8 @@ pub enum Wish {
     Have
     /// The models a harness offers, asked from itself.
     Models { harness: str }
+    /// Has toron start whenever somebody signs in there, or no more.
+    Boot { on: bool }
     /// The address a phone finds this app at: looks, or opens and closes it.
     Way { open: Option<bool> }
 }
@@ -32,8 +34,9 @@ pub enum Wish {
 pub enum Done {
     Place { path: str, name: str }
     Spots { at: str, spots: Vec<Spot> }
-    /// This machine: its name, and which harnesses and panes are ready.
-    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool }
+    /// This machine: its name, which harnesses and panes are ready, what the harnesses say of themselves,
+    /// which toron this is and whether it starts at a sign-in.
+    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<Mark> = [], build: str = "", boot: bool = false }
     Hosts { labels: Vec<str> }
     /// `why` when these are from the last time it answered.
     Models { models: Vec<Model>, why: str = "" }
@@ -80,6 +83,18 @@ pub enum Stand { Up, Coming, No { why: str } }
 /// All that one machine's app looks after.
 @derive(std.Json, Eq)
 pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [] }
+
+/// Where a setting is kept: for project `id`, or with 0 for every one.
+pub fn set_key(id: u64, key: str) -> str { if id == 0 { "set/$key" } else { "$id/set/$key" } }
+
+/// What it is set to there, if it is.
+pub fn State.set(s: State, id: u64, key: str) -> Option<str> { set_of(s.marks, id, key) }
+pub fn set_of(marks: Vec<Mark>, id: u64, key: str) -> Option<str> {
+    let at = set_key(id, key)
+    // A value stands behind a sign of its own, so that nothing is something to be set to.
+    for x in marks { if x.key == at && x.value.starts_with("=") { return .Some(x.value[1..].clone()) } }
+    .None
+}
 /// A phone or another computer that was let in.
 @derive(std.Json, Eq)
 pub struct Guest { pub id: u64, pub name: str, pub since: i64 }

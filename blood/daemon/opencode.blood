@@ -12,9 +12,9 @@ const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn"
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export const Toron = async ({ client }) => {
-  const children = new Set(), failed = new Set(), told = new Set();
+  const children = new Set(), failed = new Set(), told = new Set(), ours = new Set([process.env.TORON_OURS]);
   let root = process.env.TORON_SESSION, turn = {}, resting = false;
-  const wake = (id, text) => client.session.promptAsync({ path: { id }, body: { ...turn, parts: [{ type: "text", text }] } });
+  const wake = (id, text) => ours.add(text) && client.session.promptAsync({ path: { id }, body: { ...turn, parts: [{ type: "text", text }] } });
   // What you see of it in the app.
   const show = (id, line, stage = "") => {
     if (told.has(id + stage)) return;
@@ -59,6 +59,9 @@ export const Toron = async ({ client }) => {
       turn = { agent: input.agent, model: input.model };
       // opencode keeps the last level anybody picked for a model, and would take that one.
       if (process.env.TORON_EFFORT) turn.variant = output.message.model.variant = process.env.TORON_EFFORT;
+      // What somebody types at the pane.
+      const typed = output.parts.filter((p) => p.type === "text" && !p.synthetic && !ours.has(p.text)).map((p) => p.text).join("\n").trim();
+      if (typed) show(output.message.id, { kind: "you", text: typed });
       const text = await start();
       const part = output.parts.find((p) => p.type === "text");
       if (text && part) part.text += "\n\n" + text;
@@ -106,7 +109,7 @@ export const Toron = async ({ client }) => {
 
 /// `model` as opencode names it, `provider/model`, and `effort` as it names what that model has: 
 /// variant, which goes with a model that is named. `session` is the one to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, model: str, effort: str, session: Option<str>) -> Launch {
+pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: Option<str>) -> Launch {
     let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with opencode's own tools, and changes and runs things with toron's.
@@ -114,17 +117,17 @@ pub fn launch_opencode(dir: str, view: str, me: str, model: str, effort: str, se
     config.push(r#""permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow","toron_*":"allow"},"#)
     config.push("\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
     let argv: Vec<str> = ["opencode"]
-    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_READ_FILE=$dir/read"]
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START"]
     if effort != "" { env.push("TORON_EFFORT=$effort") }
     match session {
         .Some(id) => {
             argv.push("--session"); argv.push(id.clone())
             env.push("TORON_SESSION=$id")
         }
-        .None => { argv.push("--prompt"); argv.push("Start with what toron hands you.") }
+        .None => { argv.push("--prompt"); argv.push(START.clone()) }
     }
     Launch { argv, env, cwd: view.clone(), files: [
         File { path: "$dir/toron.js", text: PLUGIN }
-        File { path: "$dir/rules.md", text: RULES }
+        File { path: "$dir/rules.md", text: rules.clone() }
     ] }
 }

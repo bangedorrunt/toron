@@ -1,0 +1,209 @@
+/// Choosing what somebody runs on: the harness, its model and how hard that thinks. The same menu
+/// opens wherever one is chosen.
+namespace app
+
+/// What is being chosen for.
+@derive(Eq)
+pub enum Slot {
+    /// The captain on the page: its `model`, `stand`, `crew` or `crew_stand`.
+    Form { field: str }
+    /// The same of a captain that is at work, from the message box.
+    Seat { room: str, seat: u64, field: str }
+    Put { spot: Spot, key: str }
+}
+
+const HARNESSES: [str; 3] = ["claude", "opencode", "pi"]
+
+/// The machine a slot speaks of, what stands in it now, and what it is for.
+fn Model.slot(m: Model, s: Slot) -> (str, str, str) {
+    match s {
+        .Form(field) => if m.form is .Some(f) { (m.room_of(f.room).hub, on_of(f.post, field), slot_name(field)) } else { ("", "", "") }
+        .Seat { room, seat, field } => { let r = m.room_of(room); if seat < r.world.seats.len() { (r.hub.clone(), on_of(post_of(r.world.seats[seat]), field), slot_name(field)) } else { ("", "", "") } }
+        .Put { spot, key } => match spot {
+            .Project(room) => { let r = m.room_of(room); (r.hub.clone(), m.ours(r, key), slot_name(key)) }
+            .Hub(hub) => (hub.clone(), m.there(hub, 0, key) ?? "", slot_name(key))
+            .Every | .Here => ("", m.there("", 0, key) ?? "", slot_name(key))
+        }
+    }
+}
+
+priv fn on_of(p: core.Post, field: str) -> str { match field { "stand" => p.stand.clone(), "crew" => p.crew.clone(), "crew_stand" => p.crew_stand.clone(), _ => p.model.clone() } }
+priv fn slot_name(field: str) -> str { match field { "stand" => "Stands in at a limit", "crew" => "The crew runs on", "crew_stand" => "Stands in for the crew", _ => "Runs on" } }
+
+// What there is
+
+/// The harnesses to choose from there: what is installed and not switched off.
+fn Model.offered(m: Model, hub: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let have = m.hubs[m.hub(hub)].have.clone()
+    for h in HARNESSES { if (have is .None || have is .Some(x) && x.harnesses.any({ y => y == h })) && m.there(hub, 0, "$h/off") != .Some("yes") { out.push(h.clone()) } }
+    out
+}
+
+/// A list that is kept in one setting.
+fn Model.listing(m: Model, hub: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in (m.there(hub, 0, key) ?? "").split("\n") { if one.trim() != "" { out.push(one.trim()) } }
+    out
+}
+
+/// Every model of a harness there, those you named yourself among them; the hidden ones only with `all`.
+fn Model.models_of(m: Model, hub: str, h: str, all: bool = false) -> Vec<core.Model> {
+    let out: Vec<core.Model> = []
+    let hidden = if all { [] } else { m.listing(hub, "$h/hide") }
+    for l in m.hubs[m.hub(hub)].lists { if l.harness == h { for one in l.models { if one.id != "" && !hidden.contains(one.id) { out.push(one.clone()) } } } }
+    for id in m.listing(hub, "$h/more") { if !out.any({ x => x.id == id }) { out.push(core.Model { id: id.clone(), name: short_name(id) }) } }
+    out
+}
+
+/// What is known of the model `on` speaks of; also of a harness's own choice, where it says so.
+fn Model.known(m: Model, hub: str, on: str) -> Option<core.Model> {
+    let r = core.runs_of(on)
+    for l in m.hubs[m.hub(hub)].lists { if l.harness == r.harness { for one in l.models { if one.id == r.model { return .Some(one.clone()) } } } }
+    .None
+}
+
+fn Model.efforts(m: Model, hub: str, on: str) -> Vec<str> { if m.known(hub, on) is .Some(x) { x.efforts.clone() } else { [] } }
+
+fn short_name(id: str) -> str { let parts = id.split("/"); parts[parts.len() - 1].clone() }
+
+/// A level as people say it.
+fn effort_word(e: str) -> str {
+    match e { "" => "Its own choice", "xhigh" => "Extra high", "none" | "off" => "Off", _ => { let first = std.text.floor_char_boundary(e, 1); "${std.text.upper(e[..first])}${e[first..]}" } }
+}
+
+/// A level as bars out of all the model has. Nothing chosen shows none.
+fn bars(e: str, all: Vec<str>) -> Node {
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == e { at = i + 1 } }
+    let kids: Vec<Node> = []
+    for i in 0..std.num.max(all.len(), 3) { kids.push(el("i", if i < at { "on" } else { "" }, []).with("style", "--k:$i")) }
+    el("span", "bars", kids).with("aria-hidden", "true")
+}
+
+// The field
+
+/// What stands in a slot, as a button that opens the menu, with the levels of that model below it.
+fn runs_field(m: Model, slot: Slot, none: str) -> Vec<Node> {
+    let (hub, on, _) = m.slot(slot)
+    let r = core.runs_of(on)
+    let kids: Vec<Node> = []
+    let face_of: Vec<Node> = if on == "" { [words("span", "grow cut mute", none)] } else { [mark_of(r.harness), el("span", "grow cut", [words("b", "", if r.model == "" { "Its own choice" } else { m.model_words(hub, core.bare(on)) }), words("span", "mute", " ${harness_name(r.harness)}")])] }
+    face_of.push(icon("chevron-down", "faint"))
+    kids.push(el("button", "inp runs-on", face_of).with("aria-haspopup", "dialog").when("click", .Runs(slot.clone())))
+    let all = m.efforts(hub, on)
+    if !all.is_empty() { kids.push(levels(slot, on, all)) }
+    let about = m.of_list(hub, r.harness)
+    if about != "" && on != "" { kids.push(words("small", "", about)) }
+    kids
+}
+
+/// How hard it thinks, side by side from least to most.
+priv fn levels(slot: Slot, on: str, all: Vec<str>) -> Node {
+    let r = core.runs_of(on)
+    let kids: Vec<Node> = []
+    let rows: Vec<str> = [""]
+    for e in all { rows.push(e.clone()) }
+    for e in rows {
+        let next = r.clone()
+        next.effort = e.clone()
+        kids.push(el("button", if e == r.effort { "tab on" } else { "tab" }, if e == "" { [text("Own choice")] } else { [bars(e, all), text(effort_word(e))] }).with("aria-pressed", if e == r.effort { "true" } else { "false" }).when("click", .Took { slot: slot.clone(), on: next.word() }))
+    }
+    el("div", "thinks", [words("span", "small mute", "Thinks"), el("span", "slide pills", kids).with("role", "group").with("aria-label", "How hard it thinks")])
+}
+
+/// Whether the list of `h` is there, and why not.
+fn Model.of_list(m: Model, hub: str, h: str) -> str {
+    for l in m.hubs[m.hub(hub)].lists {
+        if l.harness != h { continue }
+        return if l.asked { "Asking ${harness_name(h)} for its models" } else if l.why != "" && l.models.is_empty() { "${harness_name(h)} could not list its models: ${l.why}. You can type a name." } else if l.why != "" { "This is the last list ${harness_name(h)} gave; now it says: ${l.why}." } else { "" }
+    }
+    ""
+}
+
+/// A harness as a small square of its own.
+fn mark_of(h: str) -> Node { words("span", "mk", match h { "claude" => "CC", "opencode" => "OC", "pi" => "Pi", "toron" => "to", _ => "sh" }).with("data-h", h) }
+
+// The menu
+
+fn runs_menu(m: Model, slot: Slot) -> Node {
+    let (hub, on, title) = m.slot(slot)
+    let now = core.runs_of(on)
+    let q = std.text.lower(m.sift.trim())
+    let offered = m.offered(hub)
+    let rail = if m.rail != "" { m.rail.clone() } else if now.harness != "" { now.harness.clone() } else if offered.is_empty() { "" } else { offered[0].clone() }
+    let side: Vec<Node> = []
+    for h in offered { side.push(el("button", if h == rail && q == "" { "on" } else { "" }, [mark_of(h), words("small", "", harness_name(h))]).with("title", harness_name(h)).with("aria-pressed", if h == rail { "true" } else { "false" }).when("click", .Rail(h.clone()))) }
+    let rows: Vec<Node> = []
+    let first: Option<str> = .None
+    // Starred ones of every harness first, then what the chosen one has.
+    let starred: Vec<Node> = []
+    for h in offered {
+        let stars = m.listing(hub, "$h/star")
+        for one in m.models_of(hub, h) {
+            let star = stars.contains(one.id)
+            let fits = q == "" || std.text.lower("${one.name} ${one.id} ${harness_name(h)}").contains(q)
+            if !fits || q == "" && !star && h != rail { continue }
+            let next = core.Runs { harness: h.clone(), model: one.id.clone(), effort: if one.efforts.contains(now.effort) { now.effort.clone() } else { "" } }
+            let row = model_row(m, slot, hub, h, one, star, now.harness == h && now.model == one.id, next.word(), q != "" || star && h != rail)
+            if star { starred.push(row) } else { rows.push(row) }
+            if first is .None { first = .Some(next.word()) }
+        }
+    }
+    let list: Vec<Node> = []
+    if q == "" && may_be_none(slot) { list.push(el("button", "pick", [el("span", "grow", [text(none_word(slot))]), if on == "" { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: "" })) }
+    if q == "" && rail != "" { let own = core.Runs { harness: rail.clone(), model: "", effort: if m.efforts(hub, rail).contains(now.effort) { now.effort.clone() } else { "" } }; list.push(el("button", "pick", [el("span", "grow", [text("Its own choice"), words("small", "", "What ${harness_name(rail)} is set to on ${m.machine(hub)}")]), if now.harness == rail && now.model == "" { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: own.word() })) }
+    if !starred.is_empty() { list.push(words("div", "lab", "Starred")); for x in move starred { list.push(x) }; if !rows.is_empty() && q == "" { list.push(words("div", "lab", harness_name(rail))) } }
+    for x in move rows { list.push(x) }
+    // A name no list has can still be right.
+    if q != "" && rail != "" { let typed = m.sift.trim(); if first is .None { first = .Some("$rail:$typed") }; list.push(el("button", "pick", [icon("plus"), el("span", "grow", [text("Use “$typed”"), words("small", "", "as ${harness_name(rail)} names it")])]).when("click", .Took { slot: slot.clone(), on: "$rail:$typed" })) }
+    let about = if rail == "" { "None of Claude Code, OpenCode and Pi is ready on ${m.machine(hub)}." } else { m.of_list(hub, rail) }
+    if about != "" { list.push(words("div", "lab", about)) }
+    let field = El { tag: "input", attrs: [("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "Search models"), ("aria-label", "Search models"), ("value", m.sift.clone())], on: [("input", .Sift(""))] }
+    if first is .Some(best) { field.on.push(("Enter", .Took { slot: slot.clone(), on: best })) }
+    let kids: Vec<Node> = [el("div", "grab", []), el("div", "q", [icon("search", "mute"), Node.El(field), words("span", "faint small cut wide", title)]), el("div", "both", [el("div", "rail", side), el("div", "bd", list)])]
+    let all = m.efforts(hub, on)
+    if !all.is_empty() { kids.push(levels(slot, on, all)) }
+    el("div", "menu runs g thick", kids).with("role", "dialog").with("aria-label", title).when("click", .Stay)
+}
+
+priv fn model_row(m: Model, slot: Slot, hub: str, h: str, one: core.Model, star: bool, on: bool, next: str, whose: bool) -> Node {
+    let about: Vec<str> = []
+    if whose { about.push(harness_name(h)) }
+    if one.free { about.push("free") }
+    if one.room > 0 { about.push("keeps ${tokens(one.room)} in mind") }
+    if !one.efforts.is_empty() { about.push(count(one.efforts.len(), "level", "levels")) }
+    el("div", "pair", [
+        el("button", "pick", [if whose { mark_of(h) } else { text("") }, el("span", "grow", [text(one.name), words("small", "", std.text.join(about, " · "))]), if on { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: next.clone() })
+        tool("star", if star { "Take the star from ${one.name}" } else { "Star ${one.name}" }, .Toggle { hub: hub.clone(), key: "$h/star", one: one.id.clone() }, if star { "starred" } else { "" }).with("aria-pressed", if star { "true" } else { "false" })
+    ]).keyed("$h:${one.id}")
+}
+
+/// Whether a slot may stand empty, and what that means there.
+priv fn may_be_none(s: Slot) -> bool { match s { .Form(field) | .Seat { field, .. } => field == "stand" || field == "crew_stand", .Put { .. } => true } }
+priv fn none_word(s: Slot) -> str {
+    match s {
+        .Form { .. } | .Seat { .. } => "Wait until it opens"
+        .Put { spot, key } => if key == "stand" || key == "crew_stand" { "Wait until it opens" } else if spot is .Project(_) { "As for every project" } else { "Let toron choose" }
+    }
+}
+
+/// Tokens, short.
+fn tokens(n: u64) -> str { if n >= 1_000_000 { let tenth = n / 100_000 % 10; "${n / 1_000_000}${if tenth > 0 { ".$tenth" } else { "" }}M" } else if n >= 1000 { "${n / 1000}k" } else { "$n" } }
+
+/// The levels alone, as a menu.
+fn effort_menu(m: Model, slot: Slot) -> Vec<Node> {
+    let (hub, on, _) = m.slot(slot)
+    let r = core.runs_of(on)
+    let all = m.efforts(hub, on)
+    let rows: Vec<Node> = [words("div", "lab", "How hard ${m.model_words(hub, core.bare(on))} thinks")]
+    let every: Vec<str> = [""]
+    for e in all { every.push(e.clone()) }
+    for e in every {
+        let next = r.clone()
+        next.effort = e.clone()
+        rows.push(el("button", "pick", [bars(e, all), words("span", "grow", effort_word(e)), if e == r.effort { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: next.word() }))
+    }
+    rows.push(words("div", "lab", "More thinking takes longer and uses up more. It counts from the next step on."))
+    rows
+}

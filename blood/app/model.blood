@@ -41,7 +41,8 @@ pub struct Hub {
     have: Option<Ready> = .None
     lists: Vec<List> = []
 }
-struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool }
+/// `versions` are what the harnesses say of themselves, by command.
+struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<core.Mark> = [], build: str = "", boot: bool = false }
 /// The models a harness offers there, and why it could not say, if so.
 struct List { harness: str, models: Vec<core.Model> = [], why: str = "", asked: bool = true }
 
@@ -57,7 +58,8 @@ pub enum Place {
     /// Everybody at work in a project.
     Agents { room: str }
     File { room: str, path: str }
-    Settings { tab: str }
+    /// A page of the settings, of one project where it is `project`; without one, on a phone, the list of them.
+    Settings { tab: str, room: str = "" }
 }
 
 @derive(Eq, Copy)
@@ -85,9 +87,10 @@ pub struct Draft { pub to: To, pub text: str }
 pub struct Kept {
     /// What you are typing, by where it goes. Never with a key in it.
     pub drafts: Vec<Draft> = []
-    pub look: str = "auto"
-    pub glass: str = "frosted"
-    pub tell: bool = true
+    /// What you set here, by the names in `prefs`; and your own keys, as `key/COMMAND`.
+    pub set: Vec<core.Mark> = []
+    /// What you wrote and put by, the last on top.
+    pub stash: Vec<str> = []
     /// Whose captain got a new thread last.
     pub room: str = ""
     pub seat: u64 = 0
@@ -122,6 +125,15 @@ pub struct Model {
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
     form: Option<Form> = .None
+    /// What is being chosen in the menu of models, of which harness, and what is searched for there or
+    /// in the settings.
+    slot: Option<Slot> = .None
+    rail: str = ""
+    sift: str = ""
+    /// You just said yes to a question about what is done next.
+    sure: bool = false
+    /// The command whose new key is waited for.
+    hears: Option<str> = .None
     /// The address phones find this app at, or what it lacks, and the code that lets one in.
     way: Option<Way> = .None
     invite: Option<core.Invited> = .None
@@ -256,7 +268,7 @@ priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
     m.rooms.retain({ r => r.hub != label || state.projects.any({ p => p.id == r.id }) })
     for p in state.projects {
         let who = if label == "" { "${p.id}" } else { "$label/${p.id}" }
-        if m.room(who) is .Some(i) { m.rooms[i].stand = p.stand.clone() } else { m.rooms.push(Room { who, hub: label.clone(), id: p.id, name: p.name.clone(), path: p.path.clone(), stand: p.stand.clone() }) }
+        if m.room(who) is .Some(i) { m.rooms[i].stand = p.stand.clone(); m.rooms[i].name = state.set(p.id, "name") ?? p.name } else { m.rooms.push(Room { who, hub: label.clone(), id: p.id, name: state.set(p.id, "name") ?? p.name, path: p.path.clone(), stand: p.stand.clone() }) }
     }
     if label == "" {
         // A machine that was let go takes its projects along.
@@ -349,6 +361,7 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
         .Thread { room, ask } => {
             let r = m.room_of(room)
             if r.thread(ask) is .Some(t) {
+                want.push((room.clone(), core.YOU))
                 if r.world.asks[t[t.len() - 1]].to is .Some(s) && s != core.YOU { want.push((room.clone(), s)) }
                 if m.panel && m.tab is .Crew && m.one is .Some(a) && a < r.world.asks.len() && r.world.asks[a].to is .Some(s) && s != core.YOU { want.push((room, s)) }
             }
@@ -358,7 +371,7 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
     }
     let paths: Vec<str> = []
     for (room, seat) in want {
-        let path = "${m.room_of(room).base()}/said/$seat"
+        let path = "${m.room_of(room).base()}/said/${if seat == core.YOU { "typed" } else { "$seat" }}"
         if paths.contains(path) { continue }
         paths.push(path.clone())
         if !m.streams.any({ s => s.path == path }) { m.streams.push(Stream { path: path.clone(), room: room.clone(), seat }) }
@@ -374,7 +387,7 @@ pub fn Model.polls(m: Model) -> Vec<str> {
     let .Some(t) = r.thread(ask) else { return [] }
     let out: Vec<str> = []
     if r.stands(t, r.waits()) != .Done { out.push("${r.base()}/now") }
-    if m.panel && m.tab is .Panes { for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
+    if m.panel && m.tab is .Panes { if !r.acts(m).is_empty() { out.push("${r.base()}/act") }; for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
     out
 }
 
@@ -454,7 +467,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
         return
     }
     match move done {
-        .Here { harnesses, panes, github, .. } => { m.hubs[h].have = .Some(Ready { harnesses, panes, github }); m.settle() }
+        .Here { harnesses, panes, github, versions, build, boot, .. } => { m.hubs[h].have = .Some(Ready { harnesses, panes, github, versions, build, boot }); m.settle() }
         .Place { path, .. } => {
             m.coming = .Some((hub.clone(), path))
             // It may be there already.
@@ -498,12 +511,14 @@ fn Model.set_draft(mut m: Model, to: To, text: str) {
 pub fn Model.again(mut m: Model, move k: Kept) {
     if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
     m.kept = k
+    m.plan = m.yes("plan")
 }
 
 /// What to remember in this browser, as text: never something that looks like a key.
 pub fn Model.keep(m: Model) -> str {
     let k = m.kept.clone()
     k.drafts.retain({ d => secret_in(d.text) is .None })
+    k.stash.retain({ s => secret_in(s) is .None })
     std.json.encode(k)
 }
 
@@ -593,15 +608,22 @@ fn Room.captains(r: Room) -> Vec<u64> {
 
 fn Room.name_of(r: Room, s: Option<u64>) -> str { match s { .None => "nobody yet", .Some(s) => if s == core.YOU { "you" } else { r.world.seats[s].name.clone() } } }
 
-/// Every thread of every project: what needs you first, then what is at work, then the newest.
+/// Every thread of every project, in the order you want them: by itself what needs you first, then what
+/// is at work, then the newest. What you pinned comes before all that.
 fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
     let out: Vec<(u64, Vec<u64>, How)> = []
     let rank: Vec<i64> = []
+    let order = m.pref("order")
     for i in 0..m.rooms.len() {
         let waits = m.rooms[i].waits()
+        let top = if m.ours(m.rooms[i], "pin") == "yes" { 1 } else { 0 }
         for t in m.rooms[i].threads() {
             let how = m.rooms[i].stands(t, waits)
-            let key = m.rooms[i].moved(t) + match how { .Ask => 2_000_000_000_000_000, .Work => 1_000_000_000_000_000, .Done => 0 }
+            let more = m.notes(m.rooms[i], t[0])
+            let tier: i64 = match order { "new" => 0, "project" => (m.rooms.len() - i).to_i64() * 4, _ => match how { .Ask => 2, .Work => 1, .Done => 0 } }
+            if order != "project" { tier += top * 4 }
+            if more.pin { tier += 4000 }
+            let key = std.num.max(m.rooms[i].moved(t), if more.later <= m.now { more.later } else { 0 }) + tier * 1_000_000_000_000_000
             let at = out.len()
             while at > 0 && rank[at - 1] < key { at -= 1 }
             let _ = try out.insert(at, (i, t.clone(), how))
@@ -611,17 +633,59 @@ fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
     out
 }
 
+/// What you noted on a thread: its name, that it stays on top, and until when you do not want to see it.
+struct Notes { name: str = "", pin: bool = false, later: i64 = 0 }
+
+fn Model.notes(m: Model, r: Room, first: u64) -> Notes {
+    let n = Notes {}
+    let .Some(s) = m.hubs[m.hub(r.hub)].state else { return n }
+    let front = "${r.id}/$first/"
+    for x in s.marks {
+        if !x.key.starts_with(front) { continue }
+        match x.key[front.len()..] { "name" => n.name = x.value.clone(), "pin" => n.pin = true, "later" => n.later = std.text.parse_i64(x.value) ?? 0, _ => {} }
+    }
+    n
+}
+
+fn Model.title(m: Model, r: Room, t: Vec<u64>) -> str { let n = m.notes(r, t[0]).name; if n != "" { n } else { title_of(r.world.asks[t[0]].text) } }
+
+/// Whether a thread is out of the way: you put it away, or it has been over for as long as you said.
+fn Model.is_away(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
+    if !(how is .Done) { return false }
+    let mark = m.mark(r, t)
+    if mark == "away" { return true }
+    let days = std.text.parse_i64(m.ours(r, "tidy")) ?? 0
+    days > 0 && mark != "kept" && m.now - r.moved(t) > days * 86_400_000 && !m.notes(r, t[0]).pin
+}
+
+/// Whether you do not want to see it before some time that has not come.
+fn Model.is_later(m: Model, r: Room, first: u64) -> bool { m.notes(r, first).later > m.now }
+
 /// How many threads wait for you.
 pub fn Model.waiting(m: Model) -> u64 {
     let n: u64 = 0
-    for (_, _, how) in m.threads() { if how is .Ask { n += 1 } }
+    for (i, t, how) in m.threads() { if how is .Ask && !m.is_later(m.rooms[i], t[0]) { n += 1 } }
     n
+}
+
+/// How many threads are over, for telling you when one more is.
+pub fn Model.over(m: Model) -> u64 {
+    let n: u64 = 0
+    for (_, _, how) in m.threads() { if how is .Done { n += 1 } }
+    n
+}
+
+/// The last thing that was finished: where, and what.
+pub fn Model.ended(m: Model) -> Vec<str> {
+    let best: Option<(i64, Vec<str>)> = .None
+    for (i, t, how) in m.threads() { let r = m.rooms[i]; if how is .Done && (best is .None || best is .Some(b) && b.0 < r.moved(t)) { best = .Some((r.moved(t), ["Done in ${r.name}", m.title(r, t)])) } }
+    if best is .Some(b) { b.1.clone() } else { ["toron", ""] }
 }
 
 /// What to call you with: whose word it is, and the newest question.
 pub fn Model.call(m: Model) -> Vec<str> {
     for (i, t, how) in m.threads() {
-        if !(how is .Ask) { continue }
+        if !(how is .Ask) || m.is_later(m.rooms[i], t[0]) { continue }
         let r = m.rooms[i]
         let a = r.needs(t)[0]
         let who = r.name_of(if r.world.planned(a) { r.world.asks[a].to } else { r.world.asker(a) })

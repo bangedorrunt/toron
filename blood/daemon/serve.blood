@@ -25,6 +25,8 @@ priv const NOW: u32 = 22
 priv const PANE: u32 = 23
 priv const KEY: u32 = 24
 priv const KEYS: u32 = 25
+priv const ACT: u32 = 26
+priv const ACTED: u32 = 27
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -43,7 +45,7 @@ priv enum What {
     Wait { seat: u64, epoch: u64 }
 }
 
-priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Exchange needs { std.sys.Host } {
     let open: std.sync.Mutex<Vec<Open>> = std.sync.Mutex.new([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -68,6 +70,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/code", CODE)?
         b.add(.Get, "/now", NOW)?
         b.add(.Get, "/pane/{seat}", PANE)?
+        b.add(.Post, "/act", ACT)?
+        b.add(.Get, "/act", ACTED)?
         b.add(.Post, "/key/{name}", KEY)?
         b.add(.Get, "/keys", KEYS)?
     }
@@ -97,13 +101,15 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.status(204))
             }
             SAID if seat == core.YOU => {
+                let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
+                // All that you typed at any pane.
+                if req.param(0) == .Some("typed") { return stays(open, meta, .Said { seat: core.YOU, next: from }) }
                 let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
                 if who == core.YOU {
                     let (w, dir) = h.with_mutex({ mut h => (h.world.clone(), h.dir.clone()) })
                     return .Reply(http.Response.text(200, spent(w, dir)))
                 }
                 if !h.with_mutex({ mut h => who < h.world.seats.len() }) { return .Reply(http.Response.status(404)) }
-                let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
                 stays(open, meta, .Said { seat: who, next: from })
             }
             TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round { until: now + 60_000 })
@@ -128,6 +134,18 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
                 let (its, name) = h.with_mutex({ mut h => if who > 0 && who < h.world.seats.len() { (panes.of(h.world.seats[who].panes), h.world.seats[who].name.clone()) } else { (Panes { kind: .Hidden, session: "" }, "") } })
                 .Reply(http.Response.text(200, its.screen(name) ?? return .Reply(http.Response.text(404, "there is no such pane now"))))
+            }
+            ACT if seat == core.YOU && epoch == 0 => {
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
+                let name = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let line = act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run."))
+                start_act(panes, repo, dir, name, line) catch { Refused { why } => return .Reply(http.Response.text(409, why)) }
+                .Reply(http.Response.status(204))
+            }
+            ACTED if seat == core.YOU && epoch == 0 => {
+                let dir = h.with_mutex({ mut h => h.dir.clone() })
+                let name = (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""
+                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${panes.screen(act_pane(name)) ?? "It has ended, and its pane is closed."}" }))
             }
             KEY if seat == core.YOU && epoch == 0 => {
                 let name = req.param(0) ?? ""
@@ -317,10 +335,11 @@ fn query_value(query: str, name: str) -> Option<str> {
 }
 
 /// Looks after the seats on every turn of the loop.
-priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Ticker needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Ticker needs { std.sys.Host } {
     fn on_tick(_now_ms: u64) -> http.TickAction {
         let now = std.time.wall_ns() / 1_000_000
         h.with_mutex({ mut h =>
+            if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
             for d in deeds {
                 match d {
@@ -331,9 +350,13 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     .Tell(text) => {
                         // The app here has phones to ring.
                         let _ = try goes_on(h.repo, [me.clone(), "ring", text.clone()], "/dev/null")
-                        let line = (try git(h.repo, ["config", "toron.notify"])).ok() ?? ""
+                        let own = setting(h.repo, "notify")
+                        let line = if own != "" { own } else { (try git(h.repo, ["config", "toron.notify"])).ok() ?? "" }
                         // It goes on by itself, and gets the words as a variable: they are somebody else's.
                         if line != "" { let _ = runs(["env", "TORON_NEED=${text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))]}", "sh", "-c", "( $line\n) </dev/null >/dev/null 2>&1 &"]) }
+                    }
+                    .Awake => if setting(h.repo, "awake") == "yes" {
+                        let _ = try goes_on(h.repo, if std.sys.Fs.exists("/usr/bin/caffeinate") ?? false { ["/usr/bin/caffeinate", "-i", "-t", "90"] } else { ["systemd-inhibit", "--what=idle:sleep", "--who=toron", "--why=agents are at work", "sleep", "90"] }, "/dev/null")
                     }
                     .Launch { seat, epoch } => {
                         let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]

@@ -123,6 +123,11 @@ pub struct Hands {
     pub closing: bool = false
     /// Main is kept one with a remote's, so the tree has something to do even when nothing is to land.
     pub shares: bool = false
+    /// Nobody goes on after a limit until you say so; and when that was looked up last.
+    pub waits: bool = false
+    pub read_at: i64 = 0
+    /// When the machine was last told to stay awake.
+    woke: i64 = 0
     /// What needs you and was said to, or is from before toron came up.
     noted: Option<Vec<str>> = .None
     /// How long the log was at the last look, and when that was.
@@ -137,6 +142,8 @@ pub enum Deed {
     Tend
     /// Something new needs you.
     Tell(str)
+    /// Somebody is at work: the machine should not sleep, if you want it so.
+    Awake
 }
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
@@ -178,6 +185,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         let _ = h.hands.first_seen(core.YOU, now)
         deeds.push(.Tend)
     }
+    if now - h.hands.woke > 60_000 && h.world.seats.any({ s => s.at is .Busy }) { h.hands.woke = now; deeds.push(.Awake) }
     for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
     for a in 0..h.world.asks.len() { if h.world.due(a, now) { h.tell(now, .Again { ask: a, at: now })? } }
@@ -190,6 +198,8 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
             if seat.until == core.HELD {
                 // You stopped it: its process ends, and its session goes on when you say so.
                 if h.hands.alive(s, seat.epoch) && !h.hands.stop.any({ l => l.seat == s && l.epoch == seat.epoch }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: seat.epoch }) }
+            } else if now >= seat.until && h.hands.waits {
+                h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: core.HELD, why: "its limit is open again, and it waits for your word" })?
             } else if now >= seat.until {
                 h.tell(now, .Uncap(s))?
             } else if seat.until - now > MOVE_MS && h.others_free(s) && h.world.holds(s) {

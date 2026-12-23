@@ -1,0 +1,20 @@
+namespace toron
+
+priv fn said_in(line: str) -> Vec<core.Said> fails { std.json.Bad } {
+    let row = std.json.decode<Row>(line)?
+    row.said()
+}
+
+test "what you type at Claude Code's pane is yours, and what toron puts there is nobody's" {
+    let at = "\"timestamp\":\"2026-12-23T20:00:00.000Z\""
+    let one = said_in("{\"type\":\"user\",\"promptSource\":\"typed\",\"promptId\":\"p1\",$at,\"message\":{\"role\":\"user\",\"content\":\"are you there\"}}")?
+    assert one.len() == 1 && one[0].kind == "you" && one[0].text == "are you there" && one[0].id == "p1"
+    let parts = said_in("{\"type\":\"user\",\"promptSource\":\"typed\",\"promptId\":\"p2\",$at,\"message\":{\"content\":[{\"type\":\"image\"},{\"type\":\"text\",\"text\":\"look at this\"}]}}")?
+    assert parts.len() == 1 && parts[0].text == "look at this"
+    let queued = said_in("{\"type\":\"attachment\",$at,\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"prompt\",\"prompt\":\"and be quick\",\"origin\":{\"kind\":\"human\"}}}")?
+    assert queued.len() == 1 && queued[0].kind == "you" && queued[0].text == "and be quick"
+    for (source, text) in [("typed", START), ("typed", "<command-name>/model</command-name>"), ("system", "There is news."), ("typed", " ")] {
+        assert said_in("{\"type\":\"user\",\"promptSource\":\"$source\",\"promptId\":\"p\",$at,\"message\":{\"content\":${std.json.encode(text)}}}")?.is_empty()
+    }
+    assert said_in("{\"type\":\"attachment\",$at,\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"task-notification\",\"prompt\":\"There is news.\"}}")?.is_empty()
+}

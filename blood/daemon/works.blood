@@ -52,6 +52,13 @@ priv fn Works.keep(w: Works, m: Mind) needs { std.sys.Fs } fails { Refused } {
     try { std.sys.Fs.make_dir_all("${w.house}/seats/${w.name}")?; std.sys.Fs.write_atomic(w.file("mind"), std.bytes.of_str(std.json.encode(m)))? } catch { std.sys.IoError { .. } => fail Refused { why: "${w.file("mind")} cannot be written" } }
 }
 
+/// Where toron keeps its things on this machine, from what this process was started with.
+priv fn Works.home(w: Works) -> str {
+    let home = ""
+    for (k, v) in w.vars { if k == "TORON_HOME" { return v.clone() }; if k == "HOME" { home = "$v/.toron" } }
+    home
+}
+
 // ---- the tip
 
 /// One at a time, however many processes want it; the lock goes with its process.
@@ -498,6 +505,7 @@ pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Ref
         let q = q.trim()
         if q.starts_with("$") {
             let line = q[1..].trim().clone()
+            if set_at(w.home(), w.repo, "run") == "check" { out.push("$$ $line\n$ONLY_CHECKS"); continue }
             let b = w.bench(rev)?
             out.push(b.shown(line, ""))
             b.leave()
@@ -564,6 +572,9 @@ pub struct Edit {
     pub remove: bool = false
 }
 
+/// What an agent hears that wants to run something where only the checks may run.
+priv const ONLY_CHECKS: str = "This did not run: in this project agents run no commands of their own. A change runs all of its checks and shows what they say, and landing runs the check of your work."
+
 /// Changes the code: all of `edits` or none. Answers what that causes.
 pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> str needs { Machine } fails { Refused } {
     let m = w.mind()
@@ -581,7 +592,7 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
         r = try w.change_at(b.dir, mut m, tip, now, met, edits, why)
     }
     let out = match r { .Ok(x) => x, .Err(e) => { b.leave(); fail e } }
-    if out.runs { for t in tries { out.said.push(b.shown(t, "")); m.tried.push(t.clone()) } }
+    if out.runs && !tries.is_empty() && set_at(w.home(), w.repo, "run") == "check" { out.said.push(ONLY_CHECKS.clone()) } else if out.runs { for t in tries { out.said.push(b.shown(t, "")); m.tried.push(t.clone()) } }
     b.leave()
     let c = code_at(w.repo, out.rev)?
     w.own_eyes(c, mut m)
@@ -602,7 +613,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     if !wrong.is_empty() { return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed: the edits of one call go in together.", std.text.join(wrong, "\n\n")] } }
     // Edits are text alone; a file that names what runs it is there to be run.
     for e in edits { if e.find == "" && e.replace.starts_with("#!") { let _ = says(["chmod", "+x", "$dir/${e.file}"]) } }
-    let fix = (try std.sys.Fs.read_text("$dir/.toron-fix")).ok() ?? ""
+    let fix = suite_of(w.home(), w.repo, dir, ".toron-fix", "fix")
     if fix != "" { let _ = quiet_run(dir, fix) }
     let _ = git(dir, ["add", "-A"])?
     let tree = git(dir, ["write-tree"])?
@@ -613,14 +624,14 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     let open = w.hold(tree, tip)?
     let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", tip.clone(), open.clone()])?.said
     let said: Vec<str> = []
-    let suite = (try std.sys.Fs.read_text("$dir/.toron-check")).ok() ?? ""
+    let suite = suite_of(w.home(), w.repo, dir, ".toron-check", "check")
     let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite) }
     if machine(ran.said) is .Some(_) {
         // A build folder only grows. Emptied once, it is as good as new.
         let _ = git(dir, ["clean", "-ffdqx"])?
         ran = quiet_run(dir, suite)
     }
-    said.push(if ran.ok { "GREEN: ${if suite == "" { "there is no .toron-check to run" } else { "the whole of .toron-check passes" }}." } else { "RED:\n${short(ran.said, 7000)}" })
+    said.push(if ran.ok { "GREEN: ${if suite == "" { "there is no check to run" } else { "every check of the project passes" }}." } else { "RED:\n${short(ran.said, 7000)}" })
     let late = false
     if tree == git(w.repo, ["rev-parse", "$tip^{tree}"])? {
         // Nothing of its own is left over what everybody has.
@@ -847,3 +858,23 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
 /// An agent's word on one reader of what it changed.
 @derive(std.Json)
 pub struct Word { pub reader: str, pub word: str }
+
+/// The pane of a thing to run by a press.
+fn act_pane(name: str) -> str {
+    let out = "run-"
+    for b in std.bytes.of_str(std.text.lower(name)) { out.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
+    out
+}
+
+/// Runs `line` in a pane of its own, on the code as it is with every green change. The same one from
+/// before ends first. What it said stays to be read for a while after it ended.
+fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { std.sys.Host } fails { Refused } {
+    let pane = act_pane(name)
+    let mark = "$house/$pane.pid"
+    let pid = std.text.parse_u64(((try std.sys.Fs.read_text(mark)).ok() ?? "").trim()) ?? 0
+    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -- -$pid 2>/dev/null || kill -TERM $pid"]) }
+    let dir = "$house/run"
+    lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
+    let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))
+    panes.show(pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
+}

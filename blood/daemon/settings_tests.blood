@@ -1,0 +1,34 @@
+namespace toron
+
+test "a project's own setting comes before the one for all, and nothing is something to be set to" {
+    provide { std.sys.MemFs } {
+        let home = "/t"
+        std.sys.Fs.make_dir_all(home)?
+        let shelf = Shelf { projects: [Kept { id: 3, path: "/p/a", name: "a" }, Kept { id: 4, path: "/p/b", name: "b" }], marks: [core.Mark { key: "set/check", value: "=npm test" }, core.Mark { key: "3/set/check", value: "=" }, core.Mark { key: "4/set/push", value: "=origin" }, core.Mark { key: "3/7", value: "away 7" }] }
+        std.sys.Fs.write("$home/projects", std.bytes.of_str(std.json.encode(shelf)))?
+        assert set_at(home, "/p/a", "check") == "" && set_at(home, "/p/b", "check") == "npm test"
+        assert set_at(home, "/p/b", "push") == "origin" && set_at(home, "/p/a", "push") == ""
+        // A repository the app does not look after goes by its own files alone.
+        assert set_at(home, "/p/c", "check") == "" && set_at("$home/none", "/p/a", "check") == ""
+        std.sys.Fs.write("$home/.toron-check", std.bytes.of_str("test -e x\n"))?
+        assert suite_of(home, "/p/a", home, ".toron-check", "check") == "test -e x\n"
+        assert suite_of(home, "/p/b", home, ".toron-check", "check") == "(\ntest -e x\n\n) && (\nnpm test\n)"
+        assert suite_of(home, "/p/b", "$home/none", ".toron-check", "check") == "npm test"
+    }
+}
+
+test "a command line falls into words, and quotes hold some together" {
+    assert words_in(" --add-dir  \"my docs\" '' x=\"a b\"c ") == ["--add-dir", "my docs", "", "x=a bc"]
+    assert words_in("").is_empty()
+    assert env_lines("A=1\n no line\nB = x=y\n1x=2\n=3") == ["A=1", "B= x=y"]
+}
+
+test "two projects in folders of one name keep their panes apart" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/t")?
+        assert panes_under("/t", "/work/my.app") == "my-app"
+        let shelf = Shelf { projects: [Kept { id: 1, path: "/work/app", name: "a" }, Kept { id: 2, path: "/play/app", name: "b" }] }
+        std.sys.Fs.write("/t/projects", std.bytes.of_str(std.json.encode(shelf)))?
+        assert panes_under("/t", "/work/app") == "app" && panes_under("/t", "/play/app") == "play-app"
+    }
+}

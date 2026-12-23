@@ -14,6 +14,7 @@ struct Scene {
     /// When main takes the next change.
     lands: i64 = 0
     keys: Vec<str> = []
+    act: str = ""
 }
 
 /// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
@@ -26,6 +27,7 @@ pub struct Play {
     machines: Vec<Machine> = [Machine { label: "" }]
     /// Whether phones find it, when one will come, and who came.
     open: bool = false
+    boot: bool = false
     knock: i64 = 0
     guests: Vec<core.Guest> = []
 }
@@ -137,7 +139,8 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
         .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }
         .Hosts => .Hosts { labels: ["studio", "attic"] }
         .Host { label, .. } => .Hosts { labels: ["studio", "attic", label.clone()] }
-        .Have => .Here { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, harnesses: ["claude", "opencode", "pi"], panes: ["rex", "herd-core"], github: true }
+        .Have => .Here { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, harnesses: ["claude", "opencode", "pi"], panes: ["rex", "herd-core"], github: true, versions: [core.Mark { key: "claude", value: "version 2.1.357" }, core.Mark { key: "opencode", value: "version 1.19.6" }, core.Mark { key: "pi", value: "version 1.11.0" }], build: "to play with", boot: p.boot }
+        .Boot(on) => { p.boot = on; return p.wish(i, .Have) }
         .Way(open) => {
             if open is .Some(on) { p.open = on }
             .Way { at: if p.open { "https://studio.example.ts.net" } else { "" }, why: "", ready: true }
@@ -149,14 +152,20 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
 
 /// The lists as the harnesses gave them when this was written.
 priv fn models(harness: str) -> Vec<core.Model> {
-    let all: Vec<(str, str, bool)> = match harness {
-        "claude" => [("opus", "Opus 5.6", false), ("fable", "Fable 5.2", false), ("sonnet", "Sonnet 5.6", false), ("haiku", "Haiku 5.5", false)]
-        "opencode" => [("opencode/muse-ember-1.1-free", "Muse Ember 1.1 Free", true), ("opencode/big-pickle", "Big Pickle", true)]
-        _ => [("pi/default", "The model Pi is set to", false)]
+    let five: Vec<str> = ["low", "medium", "high", "xhigh", "max"]
+    match harness {
+        "claude" => [core.Model { id: "", name: "", efforts: five.clone() }, core.Model { id: "opus", name: "Opus 5.6", efforts: five.clone() }, core.Model { id: "fable", name: "Fable 5.2", efforts: five.clone() }, core.Model { id: "sonnet", name: "Sonnet 5.6", efforts: five.clone() }, core.Model { id: "haiku", name: "Haiku 5.5", efforts: five.clone() }]
+        "opencode" => [
+            core.Model { id: "opencode/muse-ember-1.1-free", name: "Muse Ember 1.1 Free", free: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], room: 1_048_576 }
+            core.Model { id: "opencode/big-pickle", name: "Big Pickle", free: true, room: 200_000 }
+            core.Model { id: "opencode/hy4-flash-free", name: "Hy4 flash Free", free: true, efforts: ["none", "high"], room: 1_048_576 }
+            core.Model { id: "opencode/flint-v1.1-free", name: "Flint 1.1 Free", free: true, room: 262_144 }
+        ]
+        _ => [
+            core.Model { id: "amazon-bedrock/amazon.nova-2-lite-v1:0", name: "Nova 2 Lite", efforts: ["off", "minimal", "low", "medium", "high"], room: 1_000_000 }
+            core.Model { id: "amazon-bedrock/amazon.nova-pro-v1:0", name: "Nova Pro", room: 300_000 }
+        ]
     }
-    let out: Vec<core.Model> = []
-    for (id, name, free) in all { out.push(core.Model { id: id.clone(), name: name.clone(), free }) }
-    out
 }
 
 /// Lets `now` come: everybody whose time has come does the next thing.

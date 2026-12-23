@@ -47,6 +47,6 @@ pub fn Caller.call(c: Caller, method: str, path: str, body: str) -> str needs { 
     let at = text.find("\r\n\r\n") ?? fail .Away
     let code = std.text.parse_u64(text[9..12].clone()) ?? fail .Away
     let rest = text[at + 4..].clone()
-    if code != 200 { fail .Status { code: code.to_u16(), text: rest } }
+    if code / 100 != 2 { fail .Status { code: code.to_u16(), text: rest } }
     rest
 }

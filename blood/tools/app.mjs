@@ -18,17 +18,18 @@ const top = fs.mkdtempSync(path.join(os.tmpdir(), 'toron-app-')), port = 20000 +
 // that takes what it is told and stays until this script speaks for it.
 fs.mkdirSync(top + '/bin'); fs.copyFileSync(blood, top + '/bin/toron'); fs.chmodSync(top + '/bin/toron', 0o755)
 const program = (name, lines) => fs.writeFileSync(`${top}/bin/${name}`, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 })
-const LIST = ['muse-ember-1.1-free', 'big'].map(id => `opencode/${id}\n${JSON.stringify({ id, status: 'active', name: id === 'big' ? 'Big' : 'Muse Ember 1.1 Free', providerID: 'opencode', cost: { input: id === 'big' ? 1 : 0, output: 0 } }, null, 2)}`).join('\n')
+const LIST = ['muse-ember-1.1-free', 'big'].map(id => `opencode/${id}\n${JSON.stringify({ id, status: 'active', name: id === 'big' ? 'Big' : 'Muse Ember 1.1 Free', providerID: 'opencode', limit: { context: 200000 }, variants: id === 'big' ? {} : { low: {}, high: {}, max: {} }, cost: { input: id === 'big' ? 1 : 0, output: 0 } }, null, 2)}`).join('\n')
 program('mine', [`f=${top}/$TORON_SEAT`, 'n=0; while [ -e "$f.env$n" ]; do n=$((n+1)); done', 'toron turn start > "$f.brief$n"', 'env | grep ^TORON_ > "$f.new"', 'mv "$f.new" "$f.env$n"', 'exec sleep 9999'])
-program('opencode', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', `if [ "$1" = models ]; then echo '${LIST}'; exit 0; fi`, 'exec sleep 9999'])
-program('claude', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', 'exec sleep 9999'])
+program('opencode', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', `if [ "$1" = models ]; then echo '${LIST}'; exit 0; fi`, `{ echo "$0"; printf '%s\\n' "$@"; env; } > ${top}/ran.new; mv ${top}/ran.new ${top}/ran`, 'exec sleep 9999'])
+const CLAUDE = JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models: [{ value: 'default', displayName: 'Default', supportedEffortLevels: ['low', 'high'] }, { value: 'opus', displayName: 'Opus', description: 'Opus 9.1 · For complex work', supportedEffortLevels: ['low', 'high', 'xhigh'] }, { value: 'haiku', displayName: 'Haiku', description: 'Haiku 9 · Fast' }] } } })
+program('claude', ['if [ "$1" = --version ]; then echo "9.9 (Claude Code)"; exit 0; fi', `if [ "$1" = -p ]; then cat > /dev/null; echo '${CLAUDE}'; exit 0; fi`, 'exec sleep 9999'])
 // What would carry a ring to a phone: it keeps what it was given and says yes.
 program('curl', [`{ cat; printf ' %s' "$@"; echo; } >> ${top}/rang`, 'printf 201'])
 // Tailscale as far as toron asks it: one https address that can be put before a port here.
 program('tailscale', [`w=${top}/way`, 'case "$*" in', `  "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"studio.tail1.ts.net."}}';;`,
   '  "serve status --json") if [ -e "$w" ]; then echo "{\\"TCP\\":{\\"443\\":{\\"HTTPS\\":true}},\\"Web\\":{\\"studio.tail1.ts.net:443\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$(cat "$w")\\"}}}}}"; else echo "{}"; fi;;',
   '  "serve --bg --https=443 "*) echo "$4" > "$w";;', '  "serve --https=443 off") rm "$w";;', '  *) exit 1;;', 'esac'])
-const env = { PATH: `${top}/bin:/usr/bin:/bin`, HOME: top + '/home', TORON_HOME: top + '/home/.toron' }
+const env = { PATH: `${top}/bin:/usr/bin:/bin`, HOME: top + '/home', TORON_HOME: top + '/home/.toron', TMUX_TMPDIR: top }
 fs.mkdirSync(env.HOME); fs.writeFileSync(env.HOME + '/.gitconfig', '[user]\nname = y\nemail = y@l\n[init]\ndefaultBranch = main\n')
 
 const wait = ms => new Promise(r => setTimeout(r, ms))
@@ -65,6 +66,10 @@ const sees = async (what, t, s, ms) => { const ok = await until(() => has(t, s),
 const find = (t, s = '.app') => { const all = $$(`${s} button, ${s} summary`).filter(b => !b.closest('.out')); return all.find(b => b.getAttribute('aria-label') === t || b.textContent.trim() === t) ?? all.find(b => b.textContent.includes(t)) }
 const press = async (t, s) => { if (!await until(() => find(t, s), 6000)) return need(`there is "${t}" to press`, false, txt(s).slice(0, 900)); find(t, s).dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); await wait(30) }
 const type = async (s, v) => { if (!await until(() => $(s), 4000)) return need(`there is ${s} to type in`, false, txt().slice(0, 300)); const f = $(s); f.value = v; f.dispatchEvent(new window.Event('input', { bubbles: true })); await wait(30) }
+const leave = async (s, v) => { await type(s, v); $(s)?.dispatchEvent(new window.Event('change', { bubbles: true })); await wait(30) }
+const row = name => $$('.sets .set').find(x => x.textContent.startsWith(name)) ?? d.body
+const within = async (name, t) => { await until(() => row(name) !== d.body); const b = [...row(name).querySelectorAll('button')].find(b => b.textContent.trim() === t || b.getAttribute('aria-label') === t); if (!b) return need(`"${name}" has "${t}"`, false, row(name).textContent.slice(0, 200)); b.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); await wait(40) }
+const kept = () => JSON.parse(fs.readFileSync(env.TORON_HOME + '/projects', 'utf8')).marks.reduce((all, m) => ({ ...all, [m.key]: m.value }), {})
 const hit = async (s, name, more = {}) => { ($(s) ?? d.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })); await wait(30) }
 const keep = n => { if (out) { for (const f of $$('textarea')) f.textContent = f.value; for (const f of $$('input')) f.setAttribute('value', f.value); fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(`${out}/${n}.html`, d.documentElement.outerHTML) } }
 
@@ -94,6 +99,12 @@ try {
   await sees('the project gets a captain next', 'Give lantern a captain')
   await sees('its crew is set to a free model by itself', 'Muse Ember 1.1 Free')
   need('a harness has its proper name', has('Claude Code') && has('OpenCode') && !txt('.page').includes('claude'))
+  // What it runs on, and how hard that thinks: only what its harness says it can.
+  await press('Claude Code', '.form'); await sees('the menu has the models of the harness', 'Opus 9.1', '.runs'); need('and every harness there is', has('OpenCode', '.runs .rail')); keep('2a-models')
+  await press('Haiku 9', '.runs'); need('a model without levels offers none', await until(() => !$('.menu') && has('Haiku 9', '.form') && !$('.fld:nth-of-type(3) .thinks')), txt('.form').slice(0, 300))
+  await press('Haiku 9', '.form'); await press('Star Opus 9.1', '.runs'); await sees('a star puts it first', 'Starred', '.runs'); await press('Opus 9.1', '.runs'); await sees('one that has levels shows them', 'Extra high', '.runs .thinks'); await press('High', '.runs .thinks'); await hit('body', 'Escape'); need('the menu closes', await until(() => !$('.menu')))
+  need('the level stands in the form', $$('.form .thinks')[0]?.querySelector('.tab.on')?.textContent === 'High', txt('.form').slice(0, 400)); keep('2b-level')
+  await press('Muse Ember 1.1 Free', '.form'); await type('.runs input', 'muse'); need('a search looks through all of them', await until(() => $$('.runs .bd .pair').length === 1), txt('.runs')); await hit('.runs input', 'Enter'); await press('Max', '.runs .thinks'); await hit('body', 'Escape')
   await type('[aria-label=Name]', 'ada'); await type('textarea.inp', 'No new files without a reason.')
   await press('One more'); await sees('the crew grows by one', '4', '.num3'); await press('One less')
   await press('Ask me first', '.page'); keep('3-captain')
@@ -101,7 +112,15 @@ try {
   await sees('then it asks for the first thing', 'What should ada do in lantern?')
   await sees('the captain stands at the side', 'ada', '.caps')
   let w = await world()
-  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && w.seats[1].crew === 'opencode:opencode/muse-ember-1.1-free' && w.seats[1].most === 3, JSON.stringify(w.seats[1]))
+  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && w.seats[1].crew === 'opencode:opencode/muse-ember-1.1-free#max' && w.seats[1].model === 'claude:opus#high' && w.seats[1].most === 3, JSON.stringify(w.seats[1]))
+  // The box you write in says it too, and changes it.
+  await sees('the box shows model and level', 'Opus 9.1', '.hero .pk.model'); await sees('beside each other', 'High', '.hero .think'); await press('High', '.hero'); await sees('its levels open by themselves', 'How hard Opus 9.1 thinks', '.menu'); keep('3b-effort'); await press('Extra high', '.menu')
+  need('and it reaches the captain', await until(async () => (await world()).seats[1].model === 'claude:opus#xhigh'))
+  await hit('body', 'm'); need('a key opens the models', await until(() => $('.menu.runs'))); await hit('body', 'Escape')
+  // What counts for every project: a check, and no commands of the agents' own.
+  await press('Settings', '.foot'); await press('Work and landing', '.setnav'); keep('3c-work')
+  await leave('[aria-label="What everything has to pass"]', 'test ! -e bad.txt'); need('a setting is kept by the machine', await until(() => kept()['set/check'] === '=test ! -e bad.txt'), JSON.stringify(kept()))
+  await leave('[aria-label="What every agent is told"]', 'Speak plainly.'); await press('New thread', '.side')
   // From here on this script speaks for the agents.
   await tell({ Lead: { seat: 1, post: { name: 'ada', model: 'sh:mine', words: 'No new files without a reason.', crew: 'sh:mine', most: 3, panes: 'none', first: true } } })
 
@@ -125,6 +144,11 @@ try {
   await sees('the crew works', 'Crew', '.box'); need('two came', await until(async () => (await world()).seats.filter(s => s.of === 1).length === 2), JSON.stringify((await world()).seats.map(s => s.name)))
   const crew = []; for (const s of (await world()).seats.filter(s => s.of === 1)) { const c = new Seat(s.name); c.brief = await c.start(); crew.push(c) }
   need('each has its piece', crew.some(c => c.brief.includes('one.py')) && crew.some(c => c.brief.includes('two.py'))); await sees('the thread says it works', 'Working', '.side'); keep('6-work')
+
+  // The settings hold for who is at work.
+  const it = crew[0]; need('the check you added counts for every change', (await it.tool('change', { edits: [{ file: 'bad.txt', find: '', replace: 'x' }], why: 'to see' })).includes('RED')); await it.tool('change', { edits: [{ file: 'bad.txt', remove: true }], why: 'away again' })
+  need('a command runs', (await it.tool('look', { what: ['$ echo here-$((40+2))'] })).includes('here-42'))
+  await fetch('mark', { method: 'POST', body: JSON.stringify({ key: '1/set/run', value: '=check' }) }); need('and not where only checks may', await until(async () => { const said = await it.tool('look', { what: ['$ echo here-$((40+2))'] }); return !said.includes('here-42') && said.includes('did not run') })); await fetch('mark', { method: 'POST', body: JSON.stringify({ key: '1/set/run', value: '' }) })
 
   // A word in between, and the panel.
   await type('.compose textarea', 'Keep the functions small'); await hit('.compose textarea', 'Enter')
@@ -162,16 +186,40 @@ try {
   await press('Stop', '.compose'); await sees('you can stop it', 'is stopped', '.chat'); await press('Let it go on', '.chat'); need('and let it go on', await until(() => !has('is stopped', '.chat')))
 
   // Settings, the finder, a second project, and letting go.
-  await press('Settings', '.foot'); await press('Projects', '.page'); await sees('the project is listed', 'lantern', '.page'); await sees('and its key by name', 'API_KEY', '.page'); keep('12-projects')
-  await press('General', '.page'); await press('light', '.page'); need('the look changes', await until(() => d.documentElement.dataset.look === 'light'))
+  await press('Settings', '.foot'); await press('Projects', '.setnav'); await sees('the project is listed', 'lantern', '.sets .form'); keep('12-projects'); await press('lantern', '.sets .form'); await sees('it has its page, and its key by name', 'API_KEY', '.sets .form'); await sees('and what it does its own way', 'As for every project', '.sets .form'); keep('12a-project')
+  await leave('[aria-label="Name"]', 'Lantern app'); await sees('it goes by the name you give it', 'Lantern app', '.thrs'); await within('Color', 'Color: Pink'); need('and in its color', await until(() => $('.card .sq')?.dataset.dye === 'pink'))
+  await leave('[aria-label="What everything has to pass"]', ''); need('a project can have none of what all have', await until(() => kept()['1/set/check'] === '=')); await within('What everything has to pass', 'What everything has to pass: as for every project'); need('and be as all the others again', await until(() => !('1/set/check' in kept())))
+  await press('Look', '.setnav'); await within('Light or dark', 'Light'); need('the look changes', await until(() => d.documentElement.dataset.look === 'light')); keep('12b-look')
+  await within('Accent', 'Accent: Violet'); await within('Text in a conversation', 'Text in a conversation: more'); await within('Motion', 'Less'); need('color, sizes and motion too', await until(() => { const r = d.documentElement; return r.dataset.accent === 'violet' && r.dataset.motion === 'less' && r.style.getPropertyValue('--text') === '16px' }), d.documentElement.outerHTML.slice(0, 500))
+  need('and stay in this browser', store.toron.includes('violet')); await within('Accent', 'Accent: as it was'); need('one press and it is as it was', await until(() => d.documentElement.dataset.accent === 'blue')); await within('Motion', 'Full')
+  await press('Keys', '.setnav'); await within('Settings', 'Key for Settings: mod+,'); await hit('body', 'g'); need('a key can be another', await until(() => row('Settings').textContent.includes('G'))); keep('12c-keys'); await press('New thread', '.side'); d.activeElement?.blur?.(); await hit('body', 'g'); await sees('and then works', 'Tell me', '.sets')
+  await type('[aria-label="Search the settings"]', 'glass'); await sees('a search finds a setting', 'How much shows through', '.sets .form'); need('and nothing else', !has('Tell me', '.sets .form')); keep('12d-search'); await type('[aria-label="Search the settings"]', '')
+  await press('Agents and models', '.setnav'); await sees('each harness says its version', 'version 9.9', '.sets .form'); await press('OpenCode', '.sets .form .set'); await sees('and shows its models', 'opencode/big', '.inner'); keep('12e-agents')
+  await press('Hide Big', '.inner'); need('a model can be taken out of the menus', await until(() => kept()['set/opencode/hide'] === '=opencode/big')); await leave('[aria-label="Add a model of OpenCode"]', 'me/own-model'); await sees('and one be added by name', 'me/own-model', '.inner')
+  await leave('[aria-label="More words at its start"]', '--log-level "DEBUG"'); await leave('[aria-label="Environment"]', 'WALKED=yes'); await until(() => kept()['set/opencode/env'])
+  await press('New captains', '.setnav'); await press('A free model', '.sets .form'); await press('OpenCode', '.runs .rail'); need('the hidden one is not offered, the added one is', await until(() => has('own-model', '.runs') && !has('Big', '.runs .bd')), txt('.runs')); await hit('body', 'Escape')
+  await press('The first that', '.sets .form'); await press('OpenCode', '.runs .rail'); await press('Muse Ember', '.runs'); await press('Low', '.runs .thinks'); await hit('body', 'Escape'); need('what new captains run on is kept', await until(() => kept()['set/captain'] === '=opencode:opencode/muse-ember-1.1-free#low'), JSON.stringify(kept())); keep('12f-fresh')
   await hit('body', 'k', { metaKey: true }); await type('.dlg input', 'weather'); await sees('the finder finds the thread', 'fetch the weather', '.dlg'); await hit('.dlg input', 'Enter'); await sees('and goes there', 'And on the phone?', '.chat')
   await press('Add project', '.side'); await press('A folder on', '.dlg'); await sees('folders show', 'code', '.dlg'); keep('13-folder'); await hit('.dlg input', 'Escape'); need('escape closes', await until(() => !$('.app .veil')))
   await press('Add project', '.side'); await press('New project', '.dlg'); await type('.dlg input', 'quay'); await hit('.dlg input', 'Enter'); await sees('a second project', 'Give quay a captain'); await type('[aria-label=Name]', 'otto'); await press('Create otto'); await sees('two captains', 'otto', '.caps')
+  need('it starts as you set for new ones', (await world(2)).seats[1].model === 'opencode:opencode/muse-ember-1.1-free#low', JSON.stringify((await world(2)).seats[1]))
+  await type('.hero textarea', 'Say hello'); await hit('.hero textarea', 'Enter'); need('it is started the way you set', await until(() => fs.existsSync(top + '/ran'), 20000)); const ran = fs.readFileSync(top + '/ran', 'utf8').split('\n')
+  need('with your words before toron’s own', ran[1] === '--log-level' && ran[2] === 'DEBUG' && ran.includes('--prompt'), ran.slice(0, 8).join(' ')); need('your environment, and the level', ran.includes('WALKED=yes') && ran.includes('TORON_EFFORT=low'))
+  need('and told what every agent is told', await until(() => fs.readFileSync(`${env.HOME}/code/quay/.toron/seats/otto/rules.md`, 'utf8').includes('Speak plainly.')))
+  // What waits its turn, what is put by, and what is noted on a thread.
+  await sees('the thread is there', 'Say hello', '.chat'); await type('.compose textarea', 'And then goodbye'); await hit('.compose textarea', 'Enter', { metaKey: true }); await sees('words can wait their turn', 'Waits its turn', '.chat'); keep('13a-queue'); need('as the next thing in the thread', await until(async () => { const a = (await world(2)).asks[1]; return a.after[0] === 0 && a.parent === null }))
+  await press('Say it now', '.chat'); need('or be said at once after all', await until(async () => { const w = await world(2); return w.asks[1].end.Dropped && w.asks[2]?.parent === 0 && w.asks[2].text === 'And then goodbye' }), JSON.stringify((await world(2)).asks))
+  await type('.compose textarea', 'A thought for later'); await hit('.compose textarea', 's', { ctrlKey: true }); need('what you write can be put by', await until(() => $('.compose textarea').value === '')); await hit('.compose textarea', 's', { ctrlKey: true }); need('and taken back', await until(() => $('.compose textarea').value === 'A thought for later')); await type('.compose textarea', '')
+  await press('Say hello', '.page .top'); await press('Rename', '.menu'); await type('.dlg input', 'Greetings'); await press('Rename', '.dlg .ft'); await sees('a thread goes by the name you give it', 'Greetings', '.thrs')
+  await press('Greetings', '.page .top'); keep('13b-thread'); await press('Later', '.menu'); await press('Tomorrow', '.menu'); await sees('it can wait out of sight', 'Later', '.thrs'); need('and is not in the list', await until(() => !has('Greetings', '.thrs'))); await press('Later', '.thrs'); await press('Greetings', '.thrs'); await press('Greetings', '.page .top'); await press('Show it now again', '.menu')
+  // Things to run by a press.
+  await fetch('mark', { method: 'POST', body: JSON.stringify({ key: '2/set/acts', value: '=Hello: echo it says $((40+2)); sleep 30' }) }); await press('Run something of this project', '.top'); await press('Hello', '.menu')
+  if (fs.existsSync('/usr/bin/tmux')) await sees('it runs in a pane that shows here', 'it says 42', '.beside', 20000); keep('13c-act'); if ($('.app').classList.contains('panel')) await press('Close', '.beside')
   await press('ada', '.caps'); await sees('a captain has its page', 'Delete ada', '.page'); await type('textarea.inp', 'Small steps.'); await press('Save', '.page'); need('what it keeps in mind changes', await until(async () => (await world()).seats[1].words === 'Small steps.')); keep('14-captain')
   await press('Delete', '.page'); await sees('it asks before', 'Delete ada?', '.dlg'); keep('15-sure'); await press('Delete', '.dlg .ft'); need('the captain is gone', await until(() => !has('ada', '.caps'))); await sees('its thread stays', 'fetch the weather', '.thrs')
 
   // Letting a phone in: it speaks to the app like any device that has no key.
-  await press('Settings', '.foot'); await press('Phone', '.page'); await sees('no phone gets in before you say so', 'Closed', '.page')
+  await press('Settings', '.foot'); await press('Phone', '.setnav'); await sees('no phone gets in before you say so', 'Closed', '.page')
   await press('Open', '.page'); await sees('the app has an address in your tailnet', 'https://studio.tail1.ts.net', '.page'); keep('17-way')
   const site = 'https://studio.tail1.ts.net', guest = (p, o = {}) => real(new URL(p, base), { ...o, headers: { origin: site, 'x-forwarded-proto': 'https', ...o.headers } })
   await press('Add a phone', '.page'); await until(() => $('.told b')); need('a picture to scan and a code show', $('.qr img')?.src.startsWith('data:image/svg')); keep('18-code')
@@ -235,5 +283,6 @@ try {
 for (const p of [1, 2]) await fetch(`p/${p}/down`, { method: 'POST', body: '' }).catch(() => {})
 await fetch('down', { method: 'POST', body: '' }).catch(() => {})
 await Promise.race([new Promise(r => hub.on('exit', r)), wait(4000)])
+execFile('/usr/bin/tmux', ['kill-server'], { env }, () => {}); await wait(300)
 console.log(bad ? `${bad} wrong` : 'all of it works', top)
 process.exit(bad ? 1 : 0)

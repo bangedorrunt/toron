@@ -145,13 +145,23 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             let _ = try std.sys.Fs.write_atomic(last, std.bytes.of_str(std.json.encode(all)))
             .Models { models: all }
         }
+        .Boot(on) => {
+            let me = std.sys.Process.self_path() catch { e => fail Refused { why: "$e" } }
+            let _ = ran("/", [me, "boot", if on { "on" } else { "off" }], 20)?
+            grant(.Have)?
+        }
         .Way(open) => way(open)?
         .Have => {
             let harnesses: Vec<str> = []
-            for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"], 10) is .Some(_) { harnesses.push(h.clone()) } }
+            let versions: Vec<core.Mark> = []
+            for h in ["claude", "opencode", "pi"] {
+                let ask = harness_here(h)
+                ask.push("--version")
+                if says(ask, 10) is .Some(said) { harnesses.push(h.clone()); versions.push(core.Mark { key: h.clone(), value: "version ${last_line(said).split(" ")[0]}" }) }
+            }
             let panes: Vec<str> = []
             for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv, 10) is .Some(_) { panes.push(p.clone()) } }
-            .Here { name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_) }
+            .Here { name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
         }
     }
 }
@@ -177,17 +187,31 @@ pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
     0
 }
 
+/// This very program, short.
+priv fn me_now() -> str needs { std.sys.Host } {
+    let me = std.sys.Process.self_path() catch { _ => return "" }
+    short_hash(std.sys.Fs.read(me) catch { _ => return "" })
+}
+
 /// Asks a harness what it offers. None of them needs a model for that, so it costs nothing, and a new
 /// model shows up as soon as the harness knows it.
 priv fn models(harness: str) -> Vec<core.Model> needs { std.sys.Host } fails { Refused } {
     let all = match harness {
-        "claude" => claude_models(ran("/", ["sh", "-c", "echo '{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}' | claude -p --input-format stream-json --output-format stream-json --verbose"], 40)?)
-        "opencode" => opencode_models(ran("/", ["opencode", "models", "--verbose"], 40)?)
-        "pi" => pi_models(ran("/", ["sh", "-c", "echo '{\"type\":\"get_available_models\"}' | pi --mode rpc --no-session"], 40)?)
+        "claude" => claude_models(asked("{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}", "claude", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])?)
+        "opencode" => opencode_models(asked("", "opencode", ["models", "--verbose"])?)
+        "pi" => pi_models(asked("{\"type\":\"get_available_models\"}", "pi", ["--mode", "rpc", "--no-session"])?)
         _ => fail Refused { why: "toron does not know $harness" }
     }
     if all.is_empty() { fail Refused { why: "$harness did not say which models it has" } }
     all
+}
+
+/// Says `word` to a harness as it is set up here, and answers what it said.
+priv fn asked(word: str, harness: str, args: Vec<str>) -> str needs { std.sys.Host } fails { Refused } {
+    let argv: Vec<str> = ["sh", "-c", "word=$$1; shift; printf '%s\\n' \"$$word\" | \"$$@\"", "sh", word.clone()]
+    for a in harness_here(harness) { argv.push(a.clone()) }
+    for a in args { argv.push(a.clone()) }
+    ran("/", argv, 40)?
 }
 
 @derive(std.Json)

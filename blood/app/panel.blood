@@ -95,6 +95,8 @@ priv fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "let
 /// What the panes of a thread's agents show right now.
 priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let out: Vec<Node> = []
+    // What was started by a press has a pane too.
+    for (path, said) in m.screens { if path == "${r.base()}/act" && said.trim() != "" { let gap = std.text.find(said, "\n") ?? said.len(); out.push(el("div", "head", [icon("play"), words("b", "grow", said[..gap])]).keyed("acth")); out.push(words("pre", "pane", said[gap..].trim()).keyed("act")) } }
     for s in r.seats_of(t) {
         let one = r.world.seats[s]
         let screen = ""

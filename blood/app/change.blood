@@ -79,25 +79,62 @@ fn changes(m: Model, r: Room, program: u64) -> Vec<Node> {
         for l in f.rows { lines.push(l.1.clone()) }
         let html_lines = colored(f.path, lines)
         let rows: Vec<Node> = []
-        for i in 0..f.rows.len() {
-            let l = f.rows[i]
-            if l.0 == "skip" { rows.push(el("div", "skip", [])); row += 1; continue }
-            rows.push(el("div", "l ${match l.0 { "plus" => "a", "minus" => "d", _ => "" }}", [words("span", "", "${l.2}"), html("code", "", if html_lines[i] == "" { " " } else { html_lines[i].clone() })]).when("click", .Line { program, row }))
-            if m.line == .Some((program, row)) { rows.push(el("div", "remark", [composer(m, .Line { room: r.who.clone(), program, row }, "Tell ${r.name_of(r.world.owner(program))} about this line", false)]).keyed("remark")) }
-            row += 1
+        let two = m.pref("diff") == "two"
+        let quiet = m.yes("white")
+        let i: u64 = 0
+        while i < f.rows.len() {
+            if f.rows[i].0 == "skip" { rows.push(el("div", "skip", [])); i += 1; continue }
+            // Lines that went and what came for them, up to the next one that stayed.
+            let gone: Vec<u64> = []
+            let came: Vec<u64> = []
+            while i < f.rows.len() && f.rows[i].0 == "minus" { gone.push(i); i += 1 }
+            while i < f.rows.len() && f.rows[i].0 == "plus" { came.push(i); i += 1 }
+            if gone.is_empty() && came.is_empty() {
+                rows.push(if two { el("div", "l two", [half(f, i, html_lines, program, row + i), half(f, i, html_lines, program, row + i)]) } else { one_line(f, i, html_lines, program, row + i, "") })
+                if m.line == .Some((program, row + i)) { rows.push(remark(m, r, program, row + i)) }
+                i += 1
+                continue
+            }
+            // Only the spaces are different: then nothing is.
+            if quiet && gone.len() == came.len() && same_words(f, gone, came) { for k in came { rows.push(one_line(f, k, html_lines, program, row + k, "")) }; continue }
+            if two {
+                for k in 0..std.num.max(gone.len(), came.len()) { rows.push(el("div", "l two", [if k < gone.len() { half(f, gone[k], html_lines, program, row + gone[k]) } else { el("div", "none", []) }, if k < came.len() { half(f, came[k], html_lines, program, row + came[k]) } else { el("div", "none", []) }])) }
+                for k in gone { if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
+                for k in came { if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
+            } else {
+                for k in gone { rows.push(one_line(f, k, html_lines, program, row + k, "d")); if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
+                for k in came { rows.push(one_line(f, k, html_lines, program, row + k, "a")); if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
+            }
         }
+        row += f.rows.len()
         let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", f.path)]
         if f.word != "" { top.push(words("span", "mute", f.word)) }
         if f.plus > 0 { top.push(words("span", "ok num", "+${f.plus}")) }
         if f.minus > 0 { top.push(words("span", "bad num", "-${f.minus}")) }
         if f.word != "gone" && f.word != "not text" { top.push(tool("external-link", "Open the whole file", .Go(.File { room: r.who.clone(), path: f.path.clone() }))) }
-        out.push(el("details", "diff", [el("summary", "hd", top), el("div", "", rows)]).with("open", "").keyed("f$program ${f.path}"))
+        let whole = el("details", if two { "diff both" } else { "diff" }, [el("summary", "hd", top), el("div", "", rows)]).keyed("f$program ${f.path}")
+        out.push(if m.yes("files_open") { whole.with("open", "") } else { whole })
     }
     let said: Vec<Node> = []
     for (at, word) in words_of(p.patch) { said.push(el("li", "", [words("code", "", at), text(" $word")])) }
     if !said.is_empty() { out.push(el("details", "act", [el("summary", "", [icon("list-checks"), words("span", "grow", "${count(said.len(), "place reads", "places read")} this, and what its author says of each")]), el("ul", "md", said)]).keyed("r$program")) }
     out
 }
+
+priv fn one_line(f: File, i: u64, colors: Vec<str>, program: u64, row: u64, class: str) -> Node {
+    el("div", "l $class", [words("span", "", "${f.rows[i].2}"), html("code", "", if colors[i] == "" { " " } else { colors[i].clone() })]).when("click", .Line { program, row })
+}
+
+/// One side of a line, where both stand beside each other.
+priv fn half(f: File, i: u64, colors: Vec<str>, program: u64, row: u64) -> Node { one_line(f, i, colors, program, row, match f.rows[i].0 { "plus" => "a", "minus" => "d", _ => "" }) }
+
+priv fn remark(m: Model, r: Room, program: u64, row: u64) -> Node { el("div", "remark", [composer(m, .Line { room: r.who.clone(), program, row }, "Tell ${r.name_of(r.world.owner(program))} about this line", false)]).keyed("remark") }
+
+priv fn same_words(f: File, gone: Vec<u64>, came: Vec<u64>) -> bool {
+    for k in 0..gone.len() { if bare_words(f.rows[gone[k]].1) != bare_words(f.rows[came[k]].1) { return false } }
+    true
+}
+priv fn bare_words(s: str) -> str { s.replace(" ", "").replace("\t", "") }
 
 /// The most lines that are shown of one file.
 priv const LINES: u64 = 5000
@@ -115,5 +152,5 @@ fn file_page(m: Model, r: Room, path: str) -> Vec<Node> {
         for n in 0..colors.len() { s.push("<div class=l><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
         kids.push(html("div", "diff", s))
     }
-    paper(top(m, [icon("file-text"), words("span", "cut", path)], []), kids, "file")
+    paper(top(m, [icon("file-text"), words("span", "cut", path)], if m.pref("editor") == "none" || r.hub != "" { [] } else { [opens_in(m, r, path)] }), kids, "file")
 }

@@ -31,6 +31,8 @@ export default function (pi) {
     } catch {} finally { resting = false; }
   };
   pi.registerMcpServer("toron", { command: process.env.TORON_ME, args: ["tools"], timeout: 1800, exposure: "direct" });
+  // What somebody types at the pane.
+  pi.on("input", (e) => { if (e.source === "interactive" && e.text.trim() && !e.text.startsWith("/") && !process.env.TORON_OURS.split("\n").includes(e.text)) show({ id: crypto.randomUUID(), kind: "you", text: e.text }); });
   pi.on("before_agent_start", async () => {
     failed = "";
     writeFileSync(process.env.TORON_SESSION_FILE, process.env.TORON_SESSION);
@@ -62,11 +64,11 @@ export default function (pi) {
 "#
 
 /// `model` as pi names it, `provider/model`.
-pub fn launch_pi(dir: str, repo: str, model: str, effort: str, session: str, known: bool) -> Launch {
-    let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--no-builtin-tools", "--append-system-prompt", RULES]
+pub fn launch_pi(dir: str, repo: str, rules: str, model: str, effort: str, session: str, known: bool) -> Launch {
+    let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--no-builtin-tools", "--append-system-prompt", rules.clone()]
     if model != "" { argv.push("--model"); argv.push(model.clone()) }
     if effort != "" { argv.push("--thinking"); argv.push(effort.clone()) }
     argv.push("--")
-    argv.push(if known { "Go on with what toron hands you." } else { "Start with what toron hands you." })
-    Launch { argv, env: ["TORON_SESSION_FILE=$dir/session-pi", "TORON_SESSION=$session"], cwd: repo.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
+    argv.push(if known { GO_ON.clone() } else { START.clone() })
+    Launch { argv, env: ["TORON_OURS=$START\n$GO_ON", "TORON_SESSION_FILE=$dir/session-pi", "TORON_SESSION=$session"], cwd: repo.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
 }

@@ -9,7 +9,7 @@ priv const END: i64 = 9_000_000_000_000_000
 
 fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     let .Some(t) = r.thread(first) else { return paper(top(m, [text("Thread")], []), [if r.here { words("p", "mute", "This thread is not here any more.") } else { el("div", "who", [icon("loader-circle", "spin"), text("Coming")]) }]) }
-    let name = title_of(r.world.asks[t[0]].text)
+    let name = m.title(r, t)
     let seat = r.captain_of(t)
     let how = r.stands(t, r.waits())
     let bits: Vec<Bit> = []
@@ -33,7 +33,9 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     let who = if r.heir(t) is .Some(s) { r.world.seats[s].name.clone() } else { "" }
     let hint = if !wait.is_empty() && r.world.planned(wait[0]) { "What should be different? Or start it above" } else if !wait.is_empty() && r.world.asks[wait[0]].kind is .Review { .. } { "What should change first? Or put it on main above" } else if how is .Ask { "Answer in your own words, or pick above" } else if how is .Work { "Say something to $who while it works" } else { "What next?" }
     [
-        top(m, [square(r.name), words("span", "mute cut wide", r.name), words("span", "sep wide", "/"), words("span", "cut", name), icon("chevron-down")], [
+        top(m, [badge(m, r), words("span", "mute cut wide", r.name), words("span", "sep wide", "/"), words("span", "cut", name), icon("chevron-down")], [
+            if r.acts(m).is_empty() { text("") } else { tool("play", "Run something of this project", .Menu(.Acts)) }
+            opens_in(m, r, "")
             tool("users", "Crew", .Side(.Crew), "phoneonly")
             tool("file-diff", "Changes", .Side(.Changes), "phoneonly")
             tool("panel-right", "Crew, changes, mail", .Panel, if m.panel { "on wide" } else { "wide" })
@@ -44,6 +46,15 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         el("div", "scroll chat", [el("div", "col", rows)]).keyed("chat")
         if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, .Thread { room: r.who.clone(), ask: t[0] }, hint, false)]).keyed("compose") }
     ]
+}
+
+/// A button that opens the project, or a file of it, in your editor. Only where it can: on the machine
+/// this page comes from.
+fn opens_in(m: Model, r: Room, path: str) -> Node {
+    let to = m.pref("editor")
+    if to == "none" || r.hub != "" { return text("") }
+    let at = std.text.replace("${r.path}${if path == "" { "" } else { "/$path" }}", " ", "%20")
+    el("a", "tool wide", [icon("code-xml")]).with("href", if to == "idea" { "idea://open?file=$at" } else { "$to://file$at" }).with("aria-label", "Open in your editor").with("title", "Open in your editor")
 }
 
 /// What there is to know of a thread at a glance, beside it on a wide screen.
@@ -57,9 +68,20 @@ priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     kids.push(el("button", "row", [icon("file-diff"), words("span", "grow", "Changes"), if plus + minus == 0 { words("span", "mute", "none yet") } else { lines_of(plus, minus) }]).when("click", .Side(.Changes)))
     kids.push(el("button", "row", [icon("mail"), words("span", "grow", "Mail")]).when("click", .Side(.Mail)))
     kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes)))
+    if seat is .Some(s) && m.yes("used") && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
     if took != "" { kids.push(words("div", "faint small none", took)) }
     el("div", "det", kids).keyed("facts")
+}
+
+/// How much an agent had in mind at its last call, and the most its model keeps, 0 when nobody said.
+fn Model.holds(m: Model, r: Room, seat: u64) -> Option<(u64, u64)> {
+    let s = m.stream(r.who, seat) ?? return .None
+    let one = r.world.seats[seat]
+    let most = if m.known(r.hub, if one.runs == "" { one.model } else { one.runs }) is .Some(x) { x.room } else { 0 }
+    let i = s.acts.len()
+    while i > 0 { i -= 1; if s.acts[i].said.kind == "use" && s.acts[i].said.read > 0 { return .Some((s.acts[i].said.read, most)) } }
+    .None
 }
 
 /// How many lines a thread changed.
@@ -86,22 +108,39 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     if w.asks[a].to is .Some(s) && s != core.YOU {
         let did = m.doings(r.who, s, .Some(a), from, to)
         let steps: u64 = 0
+        // What you typed at its pane has its answer in sight as well.
+        let owes = false
         if m.stream(r.who, s) is .Some(st) {
             for i in 0..st.acts.len() {
                 let x = st.acts[i]
                 if x.root != a { continue }
                 if x.said.kind == "tool" { steps += 1 }
-                if open && x.said.kind == "text" { out.push(Bit { at: x.said.at, node: el("div", "msg", [who_line(name, "captain"), flowing(m, x.said.at, html("div", "md", x.html))]).keyed("w$i") }) }
+                if x.said.kind == "you" { owes = true }
+                let after = !open && x.said.at > to
+                if x.said.kind == "text" && (open || owes) {
+                    if !after { owes = false }
+                    out.push(Bit { at: x.said.at, node: el("div", "msg", [who_line(name, "captain"), flowing(m, x.said.at, html("div", "md", x.html))]).keyed("w$i") })
+                }
             }
         }
         let key = "did ${r.who}/$a"
-        let shown = m.open.any({ k => k == key })
-        if steps > 0 || !open {
+        let shown = m.open.any({ k => k == key }) != (m.pref("steps") == "open")
+        if (steps > 0 || !open) && m.pref("steps") != "off" {
             let label = if open { "$name has taken ${count(steps, "step", "steps")}" } else { "Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}" } else { "" }}" }
             out.push(Bit { at: if open { from + 1 } else { to - 1 }, node: el("div", "msg", [
                 el("button", if shown { "fold open" } else { "fold" }, [text(label), icon("chevron-right")]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key))
                 el("div", if shown { "drop open" } else { "drop" }, [el("div", "acts-list", if shown { did } else { [] })])
             ]).keyed("d$a") })
+        }
+    }
+    // What you typed at the panes of its agents.
+    if m.stream(r.who, core.YOU) is .Some(st) {
+        for i in 0..st.acts.len() {
+            let x = st.acts[i]
+            if x.said.given != "$a" { continue }
+            let seat = std.text.parse_u64(x.said.name) ?? 0
+            if seat == 0 || seat >= w.seats.len() { continue }
+            out.push(Bit { at: x.said.at, node: el("div", "msg", [el("div", "say", [html("div", "md bubble", x.html)]), el("div", "when", [icon("square-terminal"), text("to ${w.seats[seat].name}, in its pane${if m.now > x.said.at { ", ${since(m.now, x.said.at)}" } else { "" }}")])]).keyed("y${x.said.id}") })
         }
     }
     // What was asked of you, what you said in between, and what was sent for you to see.
@@ -130,6 +169,10 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
 priv fn flowing(m: Model, at: i64, move n: Node) -> Node { if m.now - at < 4000 { n.with("flow", "") } else { n } }
 
 priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
+    let w = r.world
+    if w.open(a) && w.asks[a].parent is .None && !w.asks[a].after.is_empty() && w.open(w.asks[a].after[0]) {
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.asked[a].text)]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+    }
     el("div", "msg", [el("div", "say", [html("div", "md bubble", r.asked[a].text)]), words("div", "when", { let s = ago(m.now, r.times.raised[a]); if s == "now" { "just now" } else if s == "" { "" } else { "$s ago" } })])
 }
 
@@ -298,7 +341,10 @@ priv fn now_line(m: Model, r: Room, t: Vec<u64>) -> Node {
 
 /// What you have in the end.
 priv fn came_out(m: Model, r: Room, a: u64, name: str) -> Vec<Node> {
-    let out: Vec<Node> = [who_line(name, "captain"), flowing(m, r.times.ended[a], html("div", "md", r.asked[a].end))]
+    let out: Vec<Node> = [who_line(name, "captain"), flowing(m, r.times.ended[a], html("div", "md", r.asked[a].end)).keyed("said")]
+    let under: Vec<Node> = [el("button", "tool", [icon("copy")]).with("data-copy", "").with("aria-label", "Copy the answer").with("title", "Copy the answer")]
+    if m.yes("aloud") { under.push(el("button", "tool", [icon("volume-2")]).with("data-aloud", "").with("aria-label", "Read it aloud").with("title", "Read it aloud")) }
+    out.push(el("div", "under", under).keyed("under"))
     let landed: Vec<u64> = []
     for p in 0..r.world.programs.len() { if r.world.programs[p].stage is .Landed && r.world.root(r.world.programs[p].asks[0]) == a { landed.push(p) } }
     if !landed.is_empty() {

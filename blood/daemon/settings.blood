@@ -1,0 +1,81 @@
+/// What you set in the app, read where it counts. It lies with the list of projects, so that it holds
+/// at once, for the next step of whoever is at work.
+namespace toron
+
+/// What `key` is set to for the project in `repo`: its own, or what holds for every one. Empty when
+/// nobody set it, and for a repository the app does not look after.
+fn setting(repo: str, key: str) -> str needs { std.sys.Fs, std.sys.Env } { set_at(app_home(), repo, key) }
+
+/// The same for who was told where toron keeps its things.
+fn set_at(home: str, repo: str, key: str) -> str needs { std.sys.Fs } {
+    let s = shelf(home) ?? return ""
+    for p in s.projects { if p.path == repo { return core.set_of(s.marks, p.id, key) ?? core.set_of(s.marks, 0, key) ?? "" } }
+    ""
+}
+
+/// The same for the whole machine.
+fn setting_here(key: str) -> str needs { std.sys.Fs, std.sys.Env } { core.set_of((shelf(app_home()) ?? return "").marks, 0, key) ?? "" }
+
+priv fn shelf(home: str) -> Option<Shelf> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$home/projects") catch { _ => return .None }
+    (try std.json.decode<Shelf>(text)).ok()
+}
+
+/// What the panes of the project in `repo` are kept under: the name of its folder, and the folder
+/// around it too when an earlier project has the same one. tmux takes no dot and no colon.
+fn panes_under(home: str, repo: str) -> str needs { std.sys.Fs } {
+    let name = std.path.file_name(repo) ?? "toron"
+    let list = (shelf(home) ?? Shelf {}).projects
+    let twice = false
+    for p in list { if p.path == repo { break }; if (std.path.file_name(p.path) ?? "") == name { twice = true } }
+    let out = if twice { "${std.path.file_name(std.path.parent(repo) ?? "") ?? "other"}-$name" } else { name }
+    std.text.join(std.text.join(out.split("."), "-").split(":"), "-")
+}
+
+/// What everything has to pass: what the repository says itself in `file`, and what you added.
+fn suite_of(home: str, repo: str, dir: str, file: str, key: str) -> str needs { std.sys.Fs } {
+    let own = (try std.sys.Fs.read_text("$dir/$file")).ok() ?? ""
+    let more = set_at(home, repo, key)
+    if own.trim() == "" { more } else if more == "" { own } else { "(\n$own\n) && (\n$more\n)" }
+}
+
+/// The words of a command line, where quotes hold some together.
+fn words_in(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let some = false
+    // The mark that has to come to end a quoted part, or nothing.
+    let quote = ""
+    for c in line.chars() {
+        let one = ""
+        std.text.push_char(mut one, c)
+        if quote != "" { if one == quote { quote = "" } else { word.push(one) }; continue }
+        if one == "\"" || one == "'" { quote = one; some = true; continue }
+        if one == " " || one == "\n" || one == "\t" { if some || word != "" { out.push(word) }; word = ""; some = false; continue }
+        word.push(one)
+    }
+    if some || word != "" { out.push(word) }
+    out
+}
+
+/// `NAME=value` lines, and nothing that is none.
+fn env_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.split("\n") { let at = std.text.find(l, "=") ?? continue; if key_name(l[..at].trim()) { out.push("${l[..at].trim()}=${l[at + 1..]}") } }
+    out
+}
+
+/// How a harness is asked something, as it is set up on this machine.
+fn harness_here(h: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<str> = ["env"]
+    for l in env_lines(setting_here("$h/env")) { out.push(l.clone()) }
+    let at = setting_here("$h/path")
+    out.push(if at == "" { h.clone() } else { at })
+    out
+}
+
+/// Things to run by a press: the command called `name`.
+fn act_of(repo: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for l in setting(repo, "acts").split("\n") { let i = std.text.find(l, ":") ?? continue; if l[..i].trim() == name && l[i + 1..].trim() != "" { return .Some(l[i + 1..].trim()) } }
+    .None
+}

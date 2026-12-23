@@ -71,6 +71,7 @@ def rests():
         if json.loads(call("/world"))["seats"][1]["ear"]: return True
         time.sleep(0.05)
 
+keys = lambda *k: subprocess.run(["tmux", "send-keys", "-t", f"{os.path.basename(repo)}:ada", *k], env=env)
 why = []
 try:
     call("/tell", {"Join": {"name": "ada", "role": "Captain", "model": f"{model}#high"}})
@@ -82,9 +83,20 @@ try:
             if effort() != "high": why.append(f"told to think high, it asked its model for {effort()}"); break
             call("/tell", {"Lead": {"seat": 1, "post": dict({k: v for k, v in json.loads(call("/world"))["seats"][1].items() if k in ("name", "words", "crew", "most", "panes", "stand", "crew_stand", "first")}, model=f"{model}#low")}})
         if n == 1 and effort() != "low": why.append(f"told to think low, it asked its model for {effort()}"); break
+        if n == 2:
+            # You speak to it at its own pane, while it rests and while it is at work.
+            keys("are you there"); time.sleep(0.5); keys("Enter"); time.sleep(4); rests()
+            open(f"{top}/limit", "w").write("slow")
+            call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": "while you type", "after": []}})
+            time.sleep(4); keys("and be quick"); time.sleep(0.5); keys("Enter"); time.sleep(1)
+            os.remove(f"{top}/limit")
+            for _ in range(200):
+                if json.loads(call("/world"))["asks"][-1]["end"] != "Open": break
+                time.sleep(0.1)
+            else: why.append("it did not go on after you typed"); break
+            time.sleep(3); rests()
         if n == 1:
             # You stop it in its pane, look, and then tell it to go on. Nobody ends it meanwhile.
-            keys = lambda *k: subprocess.run(["tmux", "send-keys", "-t", f"{os.path.basename(repo)}:ada", *k], env=env)
             open(f"{top}/limit", "w").write("slow")
             call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 1, "kind": {"Reply": {"choices": []}}, "text": "while you watch", "after": []}})
             time.sleep(3); keys("Escape"); time.sleep(0.5); keys("Escape"); time.sleep(3)
@@ -133,7 +145,10 @@ finally:
         k = next(iter(e["x"])) if isinstance(e["x"], dict) else e["x"]
         if k == "Ask": asked = e["at"]
         if k == "TurnStart" and asked: lag.append(e["at"] - asked); asked = None
-    if count("Called") != asks + 3: why.append(f"{count('Called')} rings for {asks + 2} asks and one cap")
+    if count("Called") != asks + 4: why.append(f"{count('Called')} rings for {asks + 3} asks and one cap")
+    # All that you typed there, each once, and nothing that toron said to it.
+    typed = [json.loads(l)["text"] for l in open(f"{top}/house/typed")] if os.path.exists(f"{top}/house/typed") else []
+    if not why and typed != ["go on", "are you there", "and be quick"]: why.append(f"what was typed at its pane is not what shows: {typed}")
     raw = sorted(os.listdir(f"{top}/raw"), key=lambda f: int(f[:-5]))
     last = open(f"{top}/raw/{raw[-1]}").read() if raw else ""
     if count("Exit") != 3 and not why: why.append(f"{count('Exit')} exits for one kill, one shutdown and one new choice")
@@ -142,7 +157,7 @@ finally:
     subprocess.run(["tmux", "kill-server"], capture_output=True, env=env)
     daemon.terminate(); scripted.terminate(); daemon.wait()
     lag.sort()
-    print(f"{name}: {count('Answer')} of {asks + 2} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
+    print(f"{name}: {count('Answer')} of {asks + 3} asks answered, {count('Called')} rings, {count('TurnStart')} turns, {count('Exit')} exits; ask to turn {lag[len(lag) // 2] if lag else '-'} ms in the middle, {lag[-1] if lag else '-'} at most" + "".join(f"\n  WRONG {w}" for w in why))
     if why: print("  kept", top)
     else: shutil.rmtree(top, ignore_errors=True)
 sys.exit(bool(why))
