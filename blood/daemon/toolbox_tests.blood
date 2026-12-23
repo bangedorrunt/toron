@@ -1,0 +1,11 @@
+/// What agents are offered.
+namespace toron
+
+test "every tool is on offer, with what it takes" {
+    let names = ""
+    for t in tool_list() {
+        names = "$names ${t.name}"
+        assert t.input_schema.contains("\"properties\"")
+    }
+    assert names == " inbox ask answer look change send drop"
+}

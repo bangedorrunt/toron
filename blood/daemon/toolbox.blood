@@ -58,12 +58,14 @@ pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs {
     std.json.decode<Said>(said) ?? Said { text: said }
 }
 
+pub fn tool_list() -> Vec<mcp.Tool> { std.json.decode<Vec<mcp.Tool>>(TOOLS) ?? [] }
+
 /// The tools as MCP has them.
 priv layer Toolbox(c: Caller, w: Works): mcp.Tools needs { Machine } {
     fn list() -> Vec<mcp.Tool> {
         // Claude Code takes them in a moment after it asked.
         let _ = try c.call("POST", "/tools", "")
-        std.json.decode<Vec<mcp.Tool>>(TOOLS) ?? []
+        tool_list()
     }
     fn call(_ctx: mcp.Ctx, name: str, args: std.json.Value) -> mcp.CallToolResult fails { mcp.ToolError, mcp.RpcError } {
         let said = w.use_tool(c, name, if args.is_null() { "{}" } else { args.encode() })
