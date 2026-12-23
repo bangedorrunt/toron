@@ -105,9 +105,9 @@ pub fn launch_opencode(dir: str, view: str, me: str, model: str, session: Option
     let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with opencode's own tools, and changes and runs things with toron's.
-    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[\"$dir/toron.js\"],"
+    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[${std.json.encode("$dir/toron.js")}],"
     config.push(r#""permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow","toron_*":"allow"},"#)
-    config.push("\"instructions\":[\"$dir/rules.md\"],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
+    config.push("\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
     let argv: Vec<str> = ["opencode"]
     let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session", "TORON_READ_FILE=$dir/read"]
     match session {

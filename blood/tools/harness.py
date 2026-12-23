@@ -9,11 +9,11 @@ import json, os, re, shutil, signal, subprocess, sys, tempfile, time, urllib.req
 
 name, toron, asks = sys.argv[1], os.path.abspath(sys.argv[2]), int((sys.argv + ["10"])[3])
 here = os.path.dirname(os.path.abspath(__file__))
-top = tempfile.mkdtemp(prefix=f"toron-{name}-")
+top = tempfile.mkdtemp(prefix=f"toron {name} ")  # a space, as people have in their folders
 port = {"claude": 7750, "opencode": 7760, "pi": 7770}[name]; model_port = port + 1
 home, repo = f"{top}/home", f"{top}/{name}-repo"
 for d in ("home", "bin", "raw", f"{name}-repo"): os.makedirs(f"{top}/{d}")
-os.symlink(toron, f"{top}/bin/toron")
+shutil.copy(toron, f"{top}/bin/toron"); toron = f"{top}/bin/toron"
 subprocess.run(["git", "init", "-q", "-b", "main", repo])
 subprocess.run(["git", "-C", repo, "-c", "user.name=harness", "-c", "user.email=harness@localhost", "commit", "-q", "--allow-empty", "-m", "start"])
 env = {"PATH": f"{top}/bin:{os.environ['PATH']}", "HOME": home, "TERM": "xterm-256color", "LANG": "C.UTF-8", "TMUX_TMPDIR": top}

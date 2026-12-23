@@ -19,7 +19,7 @@ pub fn claude_settings(me: str) -> str {
 }
 
 priv fn hook(me: str, event: str, word: str, extra: str) -> str {
-    "\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$me hook claude $word\"$extra}]}]"
+    "\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode("\"$me\" hook claude $word")}$extra}]}]"
 }
 
 /// What Claude Code says of the moment, as far as toron needs it.
