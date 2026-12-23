@@ -11,29 +11,33 @@ toron tell NAME TEXT                  a note to one agent; it reads it at its ne
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron leave NAME                      end a seat for good; its work goes back
+toron models                          what each model landed, and what that took
 toron log                             what happened, as it happens
 toron down                            end it all; toron up goes on from there"
 
-/// The daemon of the repository around the current folder.
-priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
-    // A seat has a voice of its own.
-    if std.sys.Env.var("TORON_KEY") is .Some(_) { return .None }
+/// The house of the repository around the current folder.
+priv fn owner_house() -> Option<str> needs { std.sys.Host } {
     let dir = std.path.resolve(".") ?? return .None
     loop {
-        let text = std.sys.Fs.read_text("$dir/.toron/door") ?? ""
-        if text != "" {
-            let parts = text.trim().split(" ")
-            if parts.len() == 2 { return .Some(Caller { port: (std.text.parse_u64(parts[0]) ?? 0).to_u16(), key: parts[1].clone() }) }
-        }
+        if std.sys.Fs.exists("$dir/.toron/door") ?? false { return .Some("$dir/.toron") }
         let up = std.path.parent(dir) ?? return .None
         if up == dir { return .None }
         dir = up
     }
 }
 
+/// Its daemon.
+priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
+    // A seat has a voice of its own.
+    if std.sys.Env.var("TORON_KEY") is .Some(_) { return .None }
+    let text = std.sys.Fs.read_text("${owner_house() ?? return .None}/door") ?? return .None
+    let i = std.text.find(text, " ") ?? return .None
+    .Some(Caller { port: (std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), key: text[i + 1..].clone() })
+}
+
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "stop", "go", "leave", "log", "models", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
@@ -59,6 +63,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
     let w = std.json.decode<core.World>(text) catch { std.json.Bad { .. } => fail .Status { code: 500, text: "the daemon is of another version" } }
     let x: core.In = match args[0] {
         "status" => return .Some(status(w))
+        "models" => return .Some(models(w, owner_house() ?? return .None))
         "ask" if args.len() == 2 || args.len() == 4 && args[2] == "--to" => {
             let to = if args.len() == 4 { seat_of(w, args[3])? } else { captain_of(w)? }
             .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: args[1].clone(), after: [] }
@@ -115,6 +120,35 @@ fn status(w: core.World) -> str {
         s.push("${one.name}  ${core.at_word(one.at)}${if one.why == "" { "" } else { ": ${one.why}" }}\n")
     }
     "$s\n${w.show()}"
+}
+
+/// What a model has done here, over all seats that run it.
+priv struct Tally { model: str, landed: u64 = 0, back: u64 = 0, calls: u64 = 0, read: u64 = 0, wrote: u64 = 0 }
+
+/// A line for each model, for who picks one.
+priv fn models(w: core.World, house: str) -> str needs { std.sys.Fs } {
+    let all: Vec<Tally> = []
+    for s in 1..w.seats.len() {
+        let i: u64 = 0
+        while i < all.len() && all[i].model != w.seats[s].model { i += 1 }
+        if i == all.len() { all.push(Tally { model: w.seats[s].model.clone() }) }
+        for p in w.programs {
+            if w.asks[p.asks[0]].to != .Some(s) { continue }
+            if p.stage is .Landed { all[i].landed += p.asks.len() } else if p.stage is .Back { all[i].back += p.asks.len() }
+        }
+        let last = core.Said { kind: "" }
+        for l in (std.sys.Fs.read_text("$house/seats/${w.seats[s].name}/said") ?? "").split("\n") {
+            let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
+            if one.kind != "use" { continue }
+            // The same call told again counts once, as told last.
+            if one.id != "" && one.id == last.id { all[i].calls -= 1; all[i].read -= last.read; all[i].wrote -= last.wrote }
+            all[i].calls += 1; all[i].read += one.read; all[i].wrote += one.wrote
+            last = one
+        }
+    }
+    let s = ""
+    for t in all { s.push("${t.model}\n  ${t.landed} landed, ${t.back} came back, ${t.calls} calls, ${t.read / 1000}k tokens read, ${t.wrote / 1000}k written${if t.landed > 0 { ", ${t.calls / t.landed} calls to a piece" } else { "" }}\n") }
+    s
 }
 
 /// Prints the log as it grows, a line for each thing that happened, until it is cut off.
