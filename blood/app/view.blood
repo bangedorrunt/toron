@@ -275,12 +275,17 @@ pub fn running(w: core.World) -> Vec<u64> {
     out
 }
 
+/// What is done, the newest first.
 pub fn finished(m: Model) -> Vec<u64> {
-    let out = []
-    let a = m.world.asks.len()
-    while a > 0 && out.len() < 12u64 {
-        a -= 1
-        if m.world.asks[a].end is .Paid { .. } && !(m.world.asks[a].kind is .Note) && (m.world.asks[a].kind is .Work { .. } || m.world.asks[a].parent is .None) { out.push(a) }
+    let out: Vec<u64> = []
+    for a in 0..m.world.asks.len() {
+        let ask = m.world.asks[a]
+        if !(ask.end is .Paid { .. }) || ask.kind is .Note || !(ask.kind is .Work { .. }) && ask.parent is .Some(_) { continue }
+        let at = out.len()
+        while at > 0 && m.ended[out[at - 1]] <= m.ended[a] { at -= 1 }
+        if at >= 12 { continue }
+        let _ = try out.insert(at, a)
+        out.truncate(12)
     }
     out
 }
