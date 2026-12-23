@@ -30,10 +30,12 @@ fn free_gb(said: str) -> Option<u64> {
     .Some((std.text.parse_u64(cells[3]) ?? return .None) / 1048576)
 }
 
-/// What a program says when it runs; `None` when it is not there or says no.
-fn says(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+/// What a program says when it runs; `None` when it is not there, says no or, when `seconds` are given,
+/// takes longer.
+fn says(argv: Vec<str>, seconds: u64 = 0) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
+    cmd.timeout_ns = seconds * 1_000_000_000
     let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return .None, std.sys.Nonzero { .. } => return .None }
     .Some(if out.stdout.trim() == "" { out.stderr.trim() } else { out.stdout.trim() })
 }

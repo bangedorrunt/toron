@@ -21,7 +21,8 @@ pub fn World.broken(w: World) -> Option<str> {
         if ask.to is .None && !(ask.kind is .Work { .. }) { return .Some("only work waits for a taker") }
         if ask.kind is .Note { continue }
         open = true
-        if w.ready(a) || w.in_flight(a) { movable = true }
+        if w.ready(a) || w.in_flight(a) || ask.held { movable = true }
+        if ask.held && (ask.parent is .Some(_) || !(ask.kind is .Reply { .. })) { return .Some("only an objective waits with a plan") }
         // An idle seat that has been told of a duty would sit on it for ever.
         if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle | .Off && !w.rings(s) { return .Some("a duty always rings an idle seat") }
     }
@@ -30,11 +31,13 @@ pub fn World.broken(w: World) -> Option<str> {
         if w.seats[s].of is .Some(c) && !(w.seats[s].at is .Gone) && (w.seats[c].at is .Gone || w.seats[s].model != w.seats[c].crew && w.seats[c].crew != "") { return .Some("a crew has a captain, and runs on what that says") }
     }
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
+    for s in w.seats { if s.stood && s.stand == "" { return .Some("only what you named stands in") } }
     for s in w.seats { if s.ear && !(s.at is .Idle) { return .Some("only a resting session is rung on its line") } }
     for p in 0..w.programs.len() {
         let prog = w.programs[p]
         let live = prog.stage is .Waiting | .Gating
         if live != (w.gating.contains(p) || (prog.stage is .Waiting)) { return .Some("a gating program is in the open group") }
+        if live && w.asks[w.root(prog.asks[0])].held { return .Some("nothing is sent before you have seen the plan") }
         for a in prog.asks {
             if !live { break }
             if w.asks[a].to is .None { return .Some("a live program has an owner") }
@@ -90,12 +93,16 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     for s in 0..was.seats.len() {
         // A new process gets a new number, and a session keeps its own for as long as it lives.
         let fresh = x is .Called(c) && c == s && !was.listens(s)
+        // Nothing runs on a model you did not name for it.
+        if now.seats[s].runs != was.seats[s].runs && now.seats[s].runs != was.seats[s].model && (now.seats[s].runs != was.seats[s].stand || was.seats[s].stand == "") { return .Some("a seat runs on what you named for it") }
         if (now.seats[s].epoch != was.seats[s].epoch) != fresh { return .Some("a number is one process") }
     }
     if x is .Called(s) {
         // A ring always brings news: something the seat could do, and it was not busy.
         if was.duties(s).is_empty() || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
     }
+    if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
+    if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
     match x {
         .TurnStart { seat, .. } | .TurnEnd { seat, .. } | .ToolEnd { seat, .. } | .Exit { seat, .. } | .Cap { seat, .. } => {
             if was.seats[seat].at is .Gone { return .Some("a replaced seat has no say") }

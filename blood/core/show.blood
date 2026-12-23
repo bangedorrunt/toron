@@ -43,7 +43,7 @@ priv fn World.show_line(w: World, a: u64, depth: u64) -> str {
 pub fn World.says(w: World, x: In) -> str {
     match x {
         .Join { name, role, model } => "$name joins as ${role_word(role)}, $model"
-        .Lead { seat, name, model, crew, most, .. } => "$name ${if seat is .None { "is a new captain" } else { "is changed" }}: $model${if most > 0 { ", with up to $most crew on $crew" } else { "" }}"
+        .Lead { seat, post } => "${post.name} ${if seat is .None { "is a new captain" } else { "is changed" }}: ${post.model}${if post.most > 0 { ", with up to ${post.most} crew on ${post.crew}" } else { "" }}"
         .Hire { of, name } => "$name comes into the crew of ${w.name(.Some(of))}"
         .Take { seat, asks } => "${w.seat_name(seat)} takes ${numbers(asks)}"
         .Called(seat) => "${w.seat_name(seat)} is called"
@@ -52,8 +52,10 @@ pub fn World.says(w: World, x: In) -> str {
         .ToolEnd { seat, .. } => "${w.seat_name(seat)} gets news on the way"
         .Listen { seat, on, .. } => if on { "${w.seat_name(seat)} rests" } else { "${w.seat_name(seat)} hangs up" }
         .Exit { seat, why, .. } => "${w.seat_name(seat)}'s process ends ${short_line(why)}"
-        .Cap { seat, why, .. } => "${w.seat_name(seat)} stands still: ${short_line(why)}"
+        .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
+        .Go(ask) => "you let the plan for $ask start"
+        .Behind { program, of } => "program $program waits for program $of"
         .Release(seat) => "${w.seat_name(seat)}'s waiting work goes to whoever is free"
         .Retire(seat) => "${w.seat_name(seat)} leaves"
         .Ask { by, to, text, .. } => "${w.seat_name(by)} to ${if to is .None { "any crew" } else { w.name(to) }}, ${w.kind_word(w.asks.len() - 1)} ${w.asks.len() - 1}: ${short_line(text)}"

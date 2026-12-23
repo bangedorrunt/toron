@@ -1,0 +1,247 @@
+/// One project that is played: the agents do the same small piece of work whatever they are asked.
+namespace play
+
+/// What the crew builds, each with the command that shows it, the file, and what is written there.
+priv struct Piece { text: str, check: str, file: str, lines: str, doing: Vec<(str, str)> }
+
+/// A piece of work as it is always played: what the captain says of it, its parts, what it asks you,
+/// and how it ends.
+priv struct Story { word: str, opens: str, pieces: Vec<Piece>, asks: str, choices: Vec<str>, about: str, ends: str }
+
+priv fn stories() -> Vec<Story> {
+    [
+        Story {
+            word: "", opens: "There are three parts to this: keep what is written while there is no connection, send it in order when it is back, and show how much waits."
+            asks: "When the same note was changed here and elsewhere while there was no connection, which one wins?", choices: ["The newer one", "Keep both", "Ask each time"], about: "notes that were changed twice"
+            ends: "Edits made without a connection wait in a queue now and go out in order when it is back; a small badge says how many wait."
+            pieces: [
+                Piece { text: "Keep edits in a queue while there is no connection", check: "npm test -- queue", file: "src/queue.ts"
+                    lines: "+import { open } from './store'\n+\n+/** Edits made without a connection, oldest first. */\n+export async function put(edit: Edit) {\n+  const store = await open('queue')\n+  await store.add({ ...edit, at: Date.now() })\n+}\n"
+                    doing: [("grep", "saveEdit"), ("read", "src/store.ts"), ("mcp__toron__change", "src/queue.ts"), ("bash", "npm test -- queue")] }
+                Piece { text: "Send the queue in order once the connection is back", check: "npm test -- send", file: "src/send.ts"
+                    lines: " import { api } from './api'\n-export const send = (edit: Edit) => api.save(edit)\n+import { all, drop } from './queue'\n+\n+/** Sends what waited, and stops at the first that fails. */\n+export async function flush() {\n+  for (const edit of await all()) {\n+    if (!(await api.save(edit)).ok) return\n+    await drop(edit)\n+  }\n+}\n"
+                    doing: [("read", "src/api.ts"), ("read", "src/queue.ts"), ("mcp__toron__change", "src/send.ts"), ("bash", "npm test -- send")] }
+                Piece { text: "Show how many edits wait", check: "npm test -- badge", file: "src/Badge.tsx"
+                    lines: "+export function Badge({ waiting }: { waiting: number }) {\n+  if (!waiting) return null\n+  return <span className=\"badge\">{waiting} to send</span>\n+}\n"
+                    doing: [("grep", "className=\"bar\""), ("read", "src/Bar.tsx"), ("mcp__toron__change", "src/Badge.tsx"), ("bash", "npm test -- badge")] }
+            ]
+        }
+        Story {
+            word: "search", opens: "Two parts: count the calls of each caller, and answer kindly when there are too many."
+            asks: "Should calls that are signed in count too?", choices: ["Only public ones", "Everybody"], about: "who is counted"
+            ends: "Public search takes 60 calls a minute from one caller now; the next one is told how long to wait."
+            pieces: [
+                Piece { text: "Count the calls of each caller, a minute at a time", check: "cargo test limit", file: "src/limit.rs"
+                    lines: "+/// Calls by caller in this minute.\n+pub struct Limit { seen: HashMap<IpAddr, (u64, u32)> }\n+\n+impl Limit {\n+    pub fn take(&mut self, who: IpAddr, minute: u64) -> bool {\n+        let one = self.seen.entry(who).or_default();\n+        if one.0 != minute { *one = (minute, 0) }\n+        one.1 += 1;\n+        one.1 <= 60\n+    }\n+}\n"
+                    doing: [("grep", "fn search"), ("read", "src/http.rs"), ("mcp__toron__change", "src/limit.rs"), ("bash", "cargo test limit")] }
+                Piece { text: "Say how long to wait when there were too many", check: "cargo test http", file: "src/http.rs"
+                    lines: " pub fn search(call: Call) -> Reply {\n-    Reply::ok(find(&call.query))\n+    if !LIMIT.lock().take(call.from, call.minute()) {\n+        return Reply::too_many(60 - call.second())\n+    }\n+    Reply::ok(find(&call.query))\n }\n"
+                    doing: [("read", "src/http.rs"), ("read", "src/limit.rs"), ("mcp__toron__change", "src/http.rs"), ("bash", "cargo test http")] }
+            ]
+        }
+        Story {
+            word: "nightly", opens: "Two parts: the job reads from the new queue, and the old one goes once nothing uses it."
+            asks: "The old queue still holds 12 jobs of last night. What should happen to them?", choices: ["Run them now", "Drop them"], about: "the 12 old jobs"
+            ends: "The nightly job runs from the new queue, and nothing uses the old one any more."
+            pieces: [
+                Piece { text: "Read the nightly job from the new queue", check: "pytest tests/test_nightly.py", file: "jobs/nightly.py"
+                    lines: " from app import tides\n-from old import queue\n+from app.queue import jobs\n \n def run():\n-    for job in queue.poll():\n+    for job in jobs(\"nightly\"):\n         tides.refresh(job.station)\n+        job.done()\n"
+                    doing: [("grep", "queue.poll"), ("read", "jobs/nightly.py"), ("mcp__toron__change", "jobs/nightly.py"), ("bash", "pytest tests/test_nightly.py")] }
+                Piece { text: "Take the old queue out", check: "pytest", file: "old/queue.py"
+                    lines: "-import redis\n-\n-def poll():\n-    return redis.Redis().lrange(\"jobs\", 0, -1)\n"
+                    doing: [("grep", "from old"), ("read", "old/queue.py"), ("mcp__toron__change", "old/queue.py"), ("bash", "pytest")] }
+            ]
+        }
+    ]
+}
+
+/// The one that `text` speaks of, or the first.
+priv fn story_of(text: str) -> Story { for one in stories() { if one.word != "" && std.text.lower(text).contains(one.word) { return one.clone() } }; stories()[0].clone() }
+
+/// The piece that `text` asks for; any other work is like the first.
+priv fn piece_of(text: str) -> Piece { for s in stories() { for one in s.pieces { if one.text == text { return one.clone() } } }; stories()[0].pieces[2].clone() }
+
+priv fn Piece.patch(p: Piece) -> str {
+    let old = p.lines.starts_with(" ")
+    let kept: u64 = 0
+    let new: u64 = 0
+    for l in p.lines.split("\n") { if l.starts_with(" ") || l.starts_with("-") { kept += 1 }; if l.starts_with(" ") || l.starts_with("+") { new += 1 } }
+    let f = p.file
+    let gone = new == 0
+    "diff --git a/$f b/$f\n${if gone { "deleted file mode 100644\n--- a/$f" } else if old { "--- a/$f" } else { "new file mode 100644\n--- /dev/null" }}\n+++ ${if gone { "/dev/null" } else { "b/$f" }}\n@@ -${if kept > 0 { "1,$kept" } else { "0,0" }} +${if gone { "0,0" } else { "1,$new" }} @@\n${p.lines}"
+}
+
+/// Something that happens, told to the feed when the rules take it.
+fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool {
+    if s.world.step(x) is .Some(_) { return false }
+    s.news.push(std.json.encode(core.Entry { at: now, x: x.clone() }))
+    s.lines += 1
+    while s.hands.len() < s.world.seats.len() { s.hands.push(Hand {}) }
+    true
+}
+
+priv fn Scene.says(mut s: Scene, seat: u64, one: core.Said) { s.hands[seat].said.push("${std.json.encode(one)}\n") }
+
+fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
+    match parts[0] {
+        "tell" => {
+            let x = std.json.decode<core.In>(body) ?? return no("not something to say")
+            if s.log(now, x) { fine() } else { no("That is not possible any more.") }
+        }
+        "world" => fine(std.json.encode(s.world))
+        "keys" => fine(std.text.join(s.keys, "\n"))
+        "key" => { s.keys.retain({ k => k != parts[1] }); if body != "" { s.keys.push(parts[1].clone()) }; fine() }
+        "now" => {
+            let out = ""
+            for k in 1..s.hands.len() { if s.world.seats[k].at is .Busy { let all = s.hands[k].said.trim_end().split("\n"); let i = all.len(); while i > 0 { i -= 1; if all[i].contains("\"kind\":\"tool\"") && !all[i].contains("\"name\":\"\"") { out.push("$k ${all[i]}\n"); break } } } }
+            fine(out)
+        }
+        "pane" => { let k = std.text.parse_u64(parts[1]) ?? 0; fine(if k < s.hands.len() && !(s.world.seats[k].at is .Off) { s.screen(k) } else { "" }) }
+        "code" => {
+            let names: Vec<str> = ["README.md"]
+            for t in stories() { for one in t.pieces { names.push(one.file.clone()); if one.file == body { let out = ""; for l in one.lines.split("\n") { if !l.starts_with("-") && l != "" { out.push("${l[1..]}\n") } }; return fine(out) } } }
+            fine(if body == "." { std.text.join(names, "\n") } else { "# Not part of the example\n" })
+        }
+        "said" => fine(s.spent())
+        _ => no("This example has no such thing.")
+    }
+}
+
+/// What a pane of an agent shows.
+priv fn Scene.screen(s: Scene, k: u64) -> str {
+    let one = s.world.seats[k]
+    let out = "${if one.runs == "" { one.model } else { one.runs }}  ${s.path}\n\n"
+    for l in s.hands[k].said.split("\n") {
+        let x = std.json.decode<core.Said>(l) ?? continue
+        if x.kind == "text" { out.push("${x.text}\n\n") }
+        if x.kind == "tool" && x.name != "" { out.push("> ${x.name.replace("mcp__toron__", "")}  ${x.given}\n") }
+    }
+    out.push(if one.at is .Busy { "\n..." } else { "\n>" })
+    out
+}
+
+/// What each thing asked for took: made up, like everything the agents do here.
+priv fn Scene.spent(s: Scene) -> str {
+    let out = ""
+    for a in 0..s.world.asks.len() {
+        if !(s.world.asks[a].parent is .None) { continue }
+        let n: u64 = 6
+        for b in 0..s.world.asks.len() { if b != a && s.world.root(b) == a { n += 11 } }
+        out.push("${std.json.encode(core.Said { kind: "spent", id: "$a", given: "$n", read: n * 14_200 })}\n")
+    }
+    out
+}
+
+/// Whoever's time has come does the next thing.
+fn Scene.tick(mut s: Scene, now: i64) {
+    for _ in 0..8 {
+        if s.world.staff() is .Some(x) { if s.log(now, x) { continue } }
+        if s.world.deal() is .Some(x) { if s.log(now, x) { continue } }
+        break
+    }
+    // Main takes one change at a time.
+    if s.world.gating.is_empty() {
+        let ready = s.world.gateable()
+        if !ready.is_empty() && s.log(now, .Gate { members: [ready[0]] }) { s.lands = now + 2600 }
+    } else if now >= s.lands {
+        let done: Vec<u64> = []
+        for p in s.world.gating { for a in s.world.programs[p].asks { done.push(a) } }
+        let _ = s.log(now, .Landed { commit: "5e1f${1000 + s.lines}", done })
+    }
+    for k in 1..s.world.seats.len() {
+        if s.world.seats[k].at is .Capped | .Off | .Idle && s.world.seats[k].until != 0 && s.world.seats[k].until != core.HELD && now >= s.world.seats[k].until { let _ = s.log(now, .Uncap(k)) }
+        if s.world.rings(k) && !s.world.spent(k) { if s.log(now, .Called(k)) { s.hands[k].at = now + 700 } }
+        if now < s.hands[k].at { continue }
+        let epoch = s.world.seats[k].epoch
+        if s.world.seats[k].at is .Called {
+            if s.log(now, .TurnStart { seat: k, epoch }) {
+                s.hands[k].step = 0
+                s.hands[k].at = now + 900
+                for a in s.world.duties(k) { s.says(k, core.Said { kind: "for", id: "${s.world.root(a)}" }) }
+            }
+        } else if s.world.seats[k].at is .Busy {
+            // Whatever is new reaches it between two steps.
+            if s.world.news_for(k) != "" { let _ = s.log(now, .ToolEnd { seat: k, epoch }) }
+            if s.world.seats[k].role is .Captain { s.leads(now, k, epoch) } else { s.works(now, k, epoch) }
+        }
+    }
+}
+
+/// Runs a tool that takes `ms`, and is at the next step after it.
+priv fn Scene.uses(mut s: Scene, now: i64, k: u64, name: str, given: str, ms: i64) {
+    let id = "${s.world.seats[k].epoch}.${s.hands[k].step}"
+    s.says(k, core.Said { at: now, id: id.clone(), kind: "tool", name: name.clone(), given: given.clone() })
+    s.says(k, core.Said { at: now + ms, id, kind: "tool", text: "ok", ms })
+    s.hands[k].step += 1
+    s.hands[k].at = now + ms
+}
+
+/// The next step of a crew's turn.
+priv fn Scene.works(mut s: Scene, now: i64, k: u64, epoch: u64) {
+    let work: Option<u64> = .None
+    for a in s.world.duties(k) {
+        if s.world.asks[a].kind is .Work { .. } { if work is .None { work = .Some(a) } } else if s.world.asks[a].kind is .Reply { .. } { let _ = s.log(now, .Answer { by: k, epoch, ask: a, ok: true, text: "Yes, that fits." }) }
+    }
+    let .Some(a) = work else { if s.log(now, .TurnEnd { seat: k, epoch }) { s.hands[k].step = 0 }; return }
+    let one = piece_of(s.world.asks[a].text)
+    let step = s.hands[k].step
+    // A crew that has a model to stand in shows what that is for, once.
+    let seat = s.world.seats[k].clone()
+    if step == 2 && seat.stand != "" && !seat.stood && !s.hands[k].capped {
+        s.hands[k].capped = true
+        let _ = s.log(now, .Cap { seat: k, epoch, until: now + 25_000, why: "This example says that a limit is reached, to show what happens then." })
+        return
+    }
+    if step < one.doing.len() {
+        let (tool, given) = one.doing[step].clone()
+        let key = match tool { "bash" => "command", "grep" => "pattern", "read" => "filePath", _ => "" }
+        s.uses(now, k, tool, if key == "" { "{\"edits\":[{\"file\":\"$given\"}]}" } else { "{\"$key\":${std.json.encode(given)}}" }, 1500 + (step + k).to_i64() % 3 * 700)
+        return
+    }
+    if s.log(now, .Send { by: k, epoch, asks: [a], patch: one.patch() }) { s.hands[k].step = 0; s.hands[k].at = now + 500 } else { let _ = s.log(now, .TurnEnd { seat: k, epoch }); s.hands[k].step = 0 }
+}
+
+/// The next step of a captain's turn.
+priv fn Scene.leads(mut s: Scene, now: i64, k: u64, epoch: u64) {
+    let duty = s.world.duties(k)
+    // What was said meanwhile gets its answer first.
+    for a in duty {
+        if s.world.asks[a].yours {
+            s.hands[k].at = now + 900
+            let _ = s.log(now, .Answer { by: k, epoch, ask: a, ok: true, text: "I have told whom it concerns; nobody loses what is done so far. (In this example the work stays the same.)" })
+            return
+        }
+    }
+    let goal: Option<u64> = .None
+    for a in 0..s.world.asks.len() { if s.world.asks[a].to == .Some(k) && s.world.open(a) && s.world.asks[a].parent is .None && s.world.asks[a].kind is .Reply { .. } { if goal is .None { goal = .Some(a) } } }
+    let .Some(g) = goal else { let _ = s.log(now, .TurnEnd { seat: k, epoch }); return }
+    let story = story_of(s.world.asks[g].text)
+    let handed: u64 = 0
+    let asked: Option<u64> = .None
+    for b in 0..s.world.asks.len() { if s.world.asks[b].parent == .Some(g) { if s.world.asks[b].kind is .Work { .. } { handed += 1 } else if s.world.asks[b].to == .Some(core.YOU) { asked = .Some(b) } } }
+    let held = s.world.asks[g].held
+    let again = !s.world.asks[g].after.is_empty()
+    let crew = s.world.seats[k].crew != "" && s.world.seats[k].most > 0
+    if handed == 0 && crew && !again {
+        if s.hands[k].step == 0 { s.uses(now, k, "mcp__toron__look", "{\"what\":[${std.json.encode(story.pieces[0].file)}]}", 1600); return }
+        if s.hands[k].step == 1 {
+            s.says(k, core.Said { at: now, kind: "text", text: story.opens.clone() })
+            s.hands[k].step = 2
+            s.hands[k].at = now + 1400
+            return
+        }
+        let all = story.pieces.clone()
+        let first = s.world.asks.len()
+        for i in 0..all.len() { let _ = s.log(now, .Ask { by: k, epoch, parent: .Some(g), to: .None, kind: .Work { check: all[i].check.clone(), review: false }, text: all[i].text.clone(), after: if i == 1 { [first] } else { [] } }) }
+        if !held { let _ = s.log(now, .Ask { by: k, epoch, parent: .Some(g), to: .Some(core.YOU), kind: .Reply { choices: story.choices.clone() }, text: story.asks.clone(), after: [] }) }
+        s.hands[k].at = now + 800
+        let _ = s.log(now, .TurnEnd { seat: k, epoch })
+        return
+    }
+    if s.world.has_open_child(g) { let _ = s.log(now, .TurnEnd { seat: k, epoch }); return }
+    if handed > 0 && s.hands[k].step == 0 { s.uses(now, k, "bash", "{\"command\":\"npm test\"}", 1800); return }
+    let word = if asked is .Some(b) && s.world.asks[b].end is .Paid { said } { "\n\nYou said about ${story.about}: *$said*." } else { "" }
+    let text = if handed > 0 { "${story.ends}$word\n\n${if story.word == "" { "That is what this example builds, whatever you ask. " } else { "" }}Your own captain does what you say." } else if crew { "In this example only the first thing you ask in a thread is worked on. Your own captain would go on from here with the same crew, and everything said so far in mind." } else { "I have no crew here, so I only answer: in the app this would be your captain's own words. Give me a crew in my settings and I hand the work out." }
+    let _ = s.log(now, .Answer { by: k, epoch, ask: g, ok: true, text })
+    s.hands[k].step = 0
+}

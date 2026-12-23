@@ -2,7 +2,9 @@
 namespace toron
 
 pub const OWNER_USAGE: str = "toron status [N]                      what is open, and who is at it; or all about ask N
-toron ask TEXT [--to NAME]            start something; the captain gets it
+toron ask TEXT [--to NAME] [--plan]   start something; the captain gets it, and with --plan shows you how first
+toron say N TEXT                      a word on what you asked as N, while it is under way; you get an answer
+toron go N                            let the plan for N start
 toron watch                           your inbox in this terminal, answered by key
 toron answer N TEXT                   answer what was asked of you
 toron drop N [WHY]                    take back what you asked, with all under it
@@ -10,7 +12,10 @@ toron undo N                          have what landed for N taken out again
 toron every 30m|12h|7d N              ask N again and again, or: toron every never N
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
 toron captain NAME HARNESS[:MODEL] [--crew N HARNESS[:MODEL]] [--mind WORDS] [--panes rex|herd-core|tmux]
-                                      take on a captain with a crew of its own, or change one
+              [--stand-in HARNESS:MODEL] [--crew-stand-in HARNESS:MODEL] [--look first|never]
+                                      take on a captain with a crew of its own, or change one; a stand-in goes
+                                      on when a limit is reached; first: you look before a change goes to main
+toron key NAME                        keep the key that comes on standard input, for commands to use as $$NAME
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron join NAME neighbour DIR         the toron of the repository in DIR, for asks to go there
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
@@ -43,7 +48,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "answer", "drop", "undo", "every", "tell", "join", "captain", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "tell", "join", "captain", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     if args[0] == "watch" { return .Some(watch_page(c)) }
     let said = c.owner_says(args) catch {
@@ -61,6 +66,11 @@ pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
 
 priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.sys.Host } fails { WireError } {
     if args[0] == "log" { return .Some(c.follow_log()?) }
+    if args[0] == "key" {
+        if args.len() != 2 { return .None }
+        let _ = c.call("POST", "/key/${args[1]}", std.text.from_utf8_lossy(((try std.sys.Stdio.read_all_bytes(100_000)).ok() ?? std.bytes.Bytes.new()).view_of()))?
+        return .Some("")
+    }
     if args[0] == "down" {
         let _ = c.call("POST", "/down", "")?
         while (try c.call("GET", "/world", "")) is .Ok(_) { std.time.sleep(std.time.millis(100)) }
@@ -73,10 +83,19 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
         "status" => return .Some(w.story(std.text.parse_u64(args[1]) ?? return .None) ?? fail .Status { code: 404, text: "there is no ask ${args[1]}" })
         "models" => return .Some(tallies(w, owner_house() ?? return .None, false))
         "spent" => return .Some(tallies(w, owner_house() ?? return .None, true))
-        "ask" if args.len() == 2 || args.len() == 4 && args[2] == "--to" => {
-            let to = if args.len() == 4 { seat_of(w, args[3])? } else { captain_of(w)? }
-            .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: args[1].clone(), after: [] }
+        "ask" if args.len() >= 2 => {
+            let plan = args[args.len() - 1] == "--plan"
+            let n = args.len() - if plan { 1 } else { 0 }
+            if n != 2 && !(n == 4 && args[2] == "--to") { return .None }
+            let to = if n == 4 { seat_of(w, args[3])? } else { captain_of(w)? }
+            .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: args[1].clone(), after: [], plan }
         }
+        "say" if args.len() == 3 => {
+            let ask = std.text.parse_u64(args[1]) ?? return .None
+            if ask >= w.asks.len() { fail .Status { code: 404, text: "there is no ask ${args[1]}" } }
+            .Ask { by: core.YOU, epoch: 0, parent: .Some(ask), to: w.asks[ask].to, kind: .Reply { choices: [] }, text: args[2].clone(), after: [] }
+        }
+        "go" if args.len() == 2 && args[1][0..1] >= "0" && args[1][0..1] <= "9" => .Go(std.text.parse_u64(args[1]) ?? return .None)
         "answer" if args.len() == 3 => {
             let ask = std.text.parse_u64(args[1]) ?? return .None
             // A number picks one of the answers that were offered.
@@ -110,9 +129,12 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
                 else if args[i] == "--crew" && i + 2 < args.len() { now.most = std.text.parse_u64(args[i + 1]) ?? return .None; now.crew = known_model(args[i + 2])?; i += 3 }
                 else if args[i] == "--mind" && i + 1 < args.len() { now.words = args[i + 1].clone(); i += 2 }
                 else if args[i] == "--panes" && i + 1 < args.len() && pane_kind(args[i + 1]) is .Some(_) { now.panes = args[i + 1].clone(); i += 2 }
+                else if args[i] == "--stand-in" && i + 1 < args.len() { now.stand = if args[i + 1] == "none" { "" } else { known_model(args[i + 1])? }; i += 2 }
+                else if args[i] == "--crew-stand-in" && i + 1 < args.len() { now.crew_stand = if args[i + 1] == "none" { "" } else { known_model(args[i + 1])? }; i += 2 }
+                else if args[i] == "--look" && i + 1 < args.len() && (args[i + 1] == "first" || args[i + 1] == "never") { now.first = args[i + 1] == "first"; i += 2 }
                 else { return .None }
             }
-            .Lead { seat, name: args[1].clone(), model: now.model.clone(), words: now.words.clone(), crew: now.crew.clone(), most: now.most, panes: now.panes.clone() }
+            .Lead { seat, post: core.Post { name: args[1].clone(), model: now.model.clone(), words: now.words.clone(), crew: now.crew.clone(), most: now.most, panes: now.panes.clone(), stand: now.stand.clone(), crew_stand: now.crew_stand.clone(), first: now.first } }
         }
         "stop" if args.len() == 2 => {
             let seat = seat_of(w, args[1])?
@@ -150,6 +172,7 @@ fn status(w: core.World) -> str {
         s.push("Needs you, $a: ${w.asks[a].text}\n")
         if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${i + 1}  ${choices[i]}\n") } }
     }
+    for a in 0..w.asks.len() { if w.planned(a) { s.push("Needs you, $a: the plan for ${w.asks[a].text}\n  toron go $a, or toron say $a WHAT TO CHANGE\n") } }
     if w.halt != "" { s.push("In the way: ${w.halt}\n") }
     if s != "" { s.push("\n") }
     for i in 1..w.seats.len() {

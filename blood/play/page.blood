@@ -1,0 +1,46 @@
+/// What the page calls, as with the app itself.
+namespace play
+
+struct Handle { play: Play, reply: str = "" }
+
+@export("play_open")
+pub fn open() -> u64 { std.hot.box_new<Handle>(Handle { play: Play {} }) }
+
+/// Lets time come, and answers what the feed says since the last time.
+@export("play_tick")
+pub fn tick(handle: u64, now: f64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.play.tick(now.to_i64())
+    h.reply = h.play.feed()
+    h.reply.len().to_u32()
+}
+
+/// What a daemon would answer: its first letter is `y` when it took it, `n` when not.
+@export("play_ask")
+pub fn ask(handle: u64, path: [u8], body: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let said = h.play.ask(std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(body))
+    h.reply = "${if said.ok { "y" } else { "n" }}${said.text}"
+    h.reply.len().to_u32()
+}
+
+/// All that an agent said so far, by the address the app follows it at.
+@export("play_said")
+pub fn said(handle: u64, path: [u8]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    h.reply = h.play.said(std.text.from_utf8_lossy(path))
+    h.reply.len().to_u32()
+}
+
+@export("play_read")
+pub fn read(handle: u64, mut out: [u8]) -> bool {
+    let .Some(h) = std.hot.try_box_take<Handle>(handle) else { return false }
+    defer { std.hot.box_put<Handle>(handle, move h) }
+    let bytes = std.bytes.of_str(h.reply)
+    if bytes.len() != out.len() { return false }
+    let _ = std.slice.copy_from(mut out, bytes)
+    true
+}

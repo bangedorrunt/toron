@@ -1,20 +1,47 @@
 namespace app
 
-/// A world with a captain and a crew, and `text` asked of the captain.
-priv fn started(text: str) -> Model fails { std.json.Bad } {
+/// A page over one project with the captain ada, her crew bo, and whatever `first` was asked of her.
+priv fn started(first: str = "") -> Model fails { std.json.Bad } {
     let m = Model {}
-    assert m.fold(core.Entry { at: 1000, x: .Join { name: "ada", role: .Captain, model: "" } })
-    assert m.fold(core.Entry { at: 1000, x: .Join { name: "bo", role: .Crew, model: "" } })
-    m.on(.Draft { to: .Captain, text: text.clone() })
-    m.on(.Send(.Captain))
-    m.sent(2000)?
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.out = []
+    assert m.feed("1 @0")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
+    m.log("1", 1000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: "opencode:x/y", most: 2 } })
+    m.log("1", 1000, .Join { name: "bo", role: .Crew, model: "pi" })
+    m.on(.New)
+    m.out = []
+    if first != "" { m.types(.New, first); m.sent(2000)? }
     m
 }
 
-/// What the app told the daemon comes back in the log.
+priv fn state(names: Vec<str>) -> core.State {
+    let projects: Vec<core.Project> = []
+    for i in 0..names.len() { projects.push(core.Project { id: i + 1, path: "/src/${names[i]}", name: names[i].clone(), stand: .Up }) }
+    core.State { name: "studio", projects, machines: [] }
+}
+
+/// One more line in the log of `room`.
+priv fn Model.log(mut m: Model, room: str, at: i64, x: core.In) { assert m.feed("$room ${std.json.encode(core.Entry { at, x: x.clone() })}") }
+
+/// What the app told a daemon comes back in its log.
 priv fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
-    for line in m.out.clone() { assert m.fold(core.Entry { at, x: std.json.decode<core.In>(line)? }) }
+    let out = m.out.clone()
     m.out = []
+    for o in out {
+        if o.path.ends_with("/tell") { m.log("1", at, std.json.decode<core.In>(o.body ?? "")?) }
+        m.reply(o.id, true, "")
+    }
+}
+
+priv fn Model.types(mut m: Model, to: To, text: str) { m.on(.Draft { to: to.clone(), text: text.clone() }); m.on(.Send(to.clone())) }
+
+/// Whoever has `seat` is in a turn; answers its epoch.
+priv fn Model.wakes(mut m: Model, seat: u64) -> u64 {
+    m.log("1", 3000, .Called(seat))
+    let epoch = m.rooms[0].world.seats[seat].epoch
+    m.log("1", 3000, .TurnStart { seat, epoch })
+    epoch
 }
 
 /// The page has been on screen for a while.
@@ -31,90 +58,289 @@ priv fn read_all(n: Node) -> str {
         }
     }
 }
+priv fn Model.says(m: Model, what: str) -> bool { read_all(view(m)).contains(what) }
 
-test "what you start goes to the captain and shows on the side" {
+/// The world of the project.
+priv fn Model.w(m: Model) -> core.World { m.rooms[0].world.clone() }
+
+const ASKED: Place = .Thread { room: "1", ask: 0 }
+
+test "what you start goes to the captain, opens, and shows at the side" {
     let m = started("Make it fast. And cheap too.")?
-    assert m.world.asks[0].to == .Some(1)
-    assert read_all(view(m)).contains("Make it fast ")
-    m.on(.Go(.Ask(0)))
-    assert read_all(view(m)).contains("And cheap too.")
-    m.on(.Recall(.Captain))
-    assert m.draft(.Captain) == "Make it fast. And cheap too."
+    assert m.w().asks[0].to == .Some(1) && m.at == ASKED
+    assert m.says("Make it fast ") && m.says("And cheap too.")
+    m.on(.New)
+    m.on(.Recall(.New))
+    assert m.draft(.New) == "Make it fast. And cheap too."
 }
 
-test "a digit answers what needs you here, and only here" {
+test "nothing goes out before the project is there, and what did not arrive comes back" {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.out = []
+    m.types(.New, "Too early")
+    assert m.out.is_empty() && m.draft(.New) == "Too early"
+    m = started()?
+    m.types(.New, "Hello")
+    assert m.draft(.New) == "" && m.out.len() == 1
+    m.reply(m.out[0].id, false, "The disk is full")
+    assert m.draft(.New) == "Hello" && m.says("The disk is full")
+}
+
+test "a digit answers what needs you here, and only once you can have read it" {
     let m = started("Pick a store")?
-    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
-    let epoch = m.world.seats[1].epoch
-    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
-    assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log", "a database"] }, text: "Which one?", after: [] } })
-    // Not before you can have read it.
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log", "a database"] }, text: "Which one?", after: [] })
+    assert m.says("Needs you") && m.waiting() == 1 && m.call()[1] == "Which one?"
     m.shown()
     assert m.key("2") is .None
     m.read()
-    assert m.key("2") == .Some(.Say { ask: 1, text: "a database" })
-    m.on(.Go(.Seat(2)))
+    assert m.key("2") == .Some(.Say { room: "1", ask: 1, text: "a database" })
+    m.on(.New)
     m.read()
     assert m.key("2") is .None
-    m.on(.Go(.Ask(0)))
+    m.on(.Go(ASKED))
     assert m.key("2") is .None
     m.read()
     m.on(m.key("2") ?? .Find)
     m.sent(4000)?
-    assert m.world.asks[1].end == .Paid("a database")
+    assert m.w().asks[1].end == .Paid("a database") && m.waiting() == 0
+}
+
+test "your own words answer what was asked last, or go to the captain while it works, or go on after it" {
+    let m = started("Pick a store")?
+    let here: To = .Thread { room: "1", ask: 0 }
+    m.types(here, "Keep it small")
+    m.sent(2500)?
+    assert m.w().asks[1].yours && m.w().asks[1].parent == .Some(0) && m.says("Keep it small")
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    m.types(here, "a log")
+    m.sent(3500)?
+    assert m.w().asks[2].end == .Paid("a log")
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Yes" })
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "It is a log." })
+    assert m.says("It is a log.") && m.says("Done")
+    m.types(here, "And now?")
+    m.sent(5000)?
+    assert m.w().asks[3].parent is .None && m.w().asks[3].after == [0] && m.rooms[0].threads() == [[0, 1 * 3]]
+}
+
+test "a plan waits for you, and can lose a part before it starts" {
+    let m = started()?
+    m.on(.Plan)
+    m.types(.New, "Queue edits")
+    m.sent(2000)?
+    assert m.w().asks[0].held
+    let epoch = m.wakes(1)
+    let work = core.Kind.Work { check: "make test", review: false }
+    for t in ["Keep edits in a queue", "Paint it blue"] { m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: work.clone(), text: t.clone(), after: [] }) }
+    assert m.says("Still being drawn up")
+    m.log("1", 3100, .TurnEnd { seat: 1, epoch })
+    assert m.says("Start it") && m.says("done when this passes: make test") && m.says("Needs you")
+    m.on(.Drop { room: "1", ask: 2 })
+    m.on(.Start { room: "1", ask: 0 })
+    m.sent(4000)?
+    assert !m.w().asks[0].held && m.w().open(1) && !m.w().open(2) && m.says("0 of 1 done")
+}
+
+test "something like a key stays out: of what is sent, of this browser, and by name in the words" {
+    let m = started()?
+    m.types(.New, "Use sk-demo-0123456789abcdefgh for it")
+    assert m.out.is_empty() && m.says("That looks like a key") && m.says("could still print it") && !m.keep().contains("sk-demo")
+    m.on(.KeepKey(.New))
+    assert m.draft(.New) == "Use $$API_KEY for it" && m.out[0].path == "p/1/key/API_KEY" && m.out[0].body == .Some("sk-demo-0123456789abcdefgh")
+    m.on(.Send(.New))
+    assert m.out[1].body is .Some(b) && b.contains("$$API_KEY") && !b.contains("sk-demo")
+    m = started()?
+    m.on(.Draft { to: .New, text: "The word sk-demo-0123456789abcdefgh is made up" })
+    m.on(.LeaveKey(.New))
+    m.on(.Send(.New))
+    assert m.out.len() == 1
+    assert secret_in("task-force and sk-short and https://x.y/eyJ") is .None && secret_in("(ghp_0123456789abcdefghijABCDEF)") == .Some("ghp_0123456789abcdefghijABCDEF")
+}
+
+test "a captain is made from what is there, and nothing that costs by the call is chosen for you" {
+    let m = started()?
+    m.on(.Go(.Fresh { room: "1" }))
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude", "opencode"], panes: ["rex"], github: true }))
+    let asks = m.out.clone()
+    for o in asks { if (o.body ?? "").contains("opencode") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opencode/big", name: "Big" }, core.Model { id: "opencode/ember", name: "Ember", free: true }] })) } }
+    let post = m.form.clone().map({ move f => f.post }) ?? core.Post { name: "", model: "" }
+    assert post.model == "claude" && post.crew == "opencode:opencode/ember" && post.panes == "rex" && post.stand == "" && post.name == "otto"
+    assert m.says("Ember (free)") && m.says("Claude Code") && m.says("Wait until it opens")
+    m.on(.Set { field: "stand", value: "opencode" })
+    m.on(.Set { field: "stand-model", value: "opencode/ember" })
+    m.on(.Set { field: "first", value: "yes" })
+    m.on(.Set { field: "crew-harness", value: "claude" })
+    m.out = []
+    m.on(.Save)
+    m.sent(3000)?
+    let s = m.w().seats[3].clone()
+    assert s.name == "otto" && s.stand == "opencode:opencode/ember" && s.first && s.crew == "claude" && m.at == .Home { room: "1", seat: 3 }
+}
+
+test "a captain is changed in place, and gone when you say so" {
+    let m = started("x")?
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    m.on(.Set { field: "words", value: "Small steps" })
+    m.out = []
+    m.on(.Save)
+    m.sent(3000)?
+    assert m.w().seats[1].words == "Small steps" && m.w().seats.len() == 3 && m.says("Saved")
+    m.on(.Ask { kind: .Sure { title: "Delete ada?", about: "", yes: "Delete", does: .Captain { room: "1", seat: 1 } }, hub: "", back: false })
+    assert m.out.is_empty()
+    m.on(.Ok)
+    m.sent(4000)?
+    assert m.rooms[0].captains().is_empty() && m.says("None yet") && m.rooms[0].threads().len() == 1
+}
+
+/// The last mark the app sent.
+priv fn Model.marks(m: Model) -> core.Mark fails { std.json.Bad } { std.json.decode<core.Mark>(m.out[m.out.len() - 1].body ?? "")? }
+
+test "a finished thread is seen once you look, put away by hand, and back with something new" {
+    let m = started("Say hello")?
+    m.on(.New)
+    let epoch = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.out = []
+    assert m.says("Done")
+    m.on(.Go(ASKED))
+    assert m.marks()? == core.Mark { key: "1/0", value: "seen 0" }
+    m.on(.Away { room: "1", ask: 0, on: true })
+    let marked = state(["lantern"])
+    marked.marks = [m.marks()?]
+    assert m.feed("0 ${std.json.encode(marked)}")
+    m.on(.New)
+    assert m.says("Put away") && !m.says("Say hello")
+    m.on(.Fold("away"))
+    assert m.says("Say hello")
+    m.on(.Go(ASKED))
+    m.types(.Thread { room: "1", ask: 0 }, "Again")
+    m.sent(5000)?
+    assert !m.says("Put away 1") && m.says("Working")
 }
 
 test "the doings of one agent never show under another" {
     let m = started("x")?
-    m.on(.Go(.Seat(2)))
-    m.hear(2, core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
-    assert read_all(view(m)).contains("Ran ls -la running")
-    m.hear(2, core.Said { at: 7500, id: "t1", kind: "tool", text: "3 files" })
-    m.hear(2, core.Said { at: 7600, kind: "text", text: "Look: <script>alert(1)</script>" })
-    let page = read_all(view(m))
-    assert page.contains("Ran ls -la 2 s") && page.contains("3 files") && m.acts.len() == 2
-    assert !page.contains("<script")
-    m.hear(2, core.Said { at: 7700, id: "t2", kind: "tool", name: "toron_change", given: "{\"edits\":[{\"file\":\"a.rs\"},{\"file\":\"b.rs\"},{\"file\":\"a.rs\"}]}" })
-    assert read_all(view(m)).contains("Changed a.rs, b.rs")
-    m.on(.Go(.Seat(1)))
-    assert !read_all(view(m)).contains("3 files")
+    let _ = m.wakes(1)
+    assert m.wants() == ["p/1/said/1"]
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
+    m.on(.Fold("did 1/0"))
+    assert m.says("Ran  ls -la") && m.says("has taken 1 step")
+    m.hear("p/1/said/1", core.Said { at: 7500, id: "t1", kind: "tool", text: "3 files" })
+    m.hear("p/1/said/1", core.Said { at: 7600, kind: "text", text: "Look: <script>alert(1)</script>" })
+    assert m.says("3 files") && m.says("2 s") && !m.says("<script")
+    m.hear("p/1/said/2", core.Said { at: 7700, kind: "text", text: "not of ada" })
+    assert !m.says("not of ada")
 }
 
-test "an ask shows what it took" {
+test "what a thread took shows" {
     let m = started("x")?
-    m.on(.Go(.Ask(0)))
-    m.hear(core.YOU, core.Said { kind: "spent", id: "0", given: "4", read: 90_000 })
-    m.hear(core.YOU, core.Said { kind: "spent", id: "0", given: "12", read: 1_230_000 })
-    assert read_all(view(m)).contains("12 calls that read 1.2M tokens") && m.acts.is_empty()
-}
-
-test "the finder goes where it says" {
-    let m = started("Make it fast")?
-    m.on(.Find)
-    m.on(.Seek("fast"))
-    m.on(.Take)
-    assert m.at == .Ask(0) && m.find is .None
+    m.on(.Go(.Settings { tab: "usage" }))
+    let id = m.out[m.out.len() - 1].id
+    m.reply(id, true, "${std.json.encode(core.Said { kind: "spent", id: "0", given: "12", read: 1_230_000 })}\n")
+    assert m.says("12 calls, 1.2M tokens read")
 }
 
 priv fn find(mut m: Model, words: str) { m.on(.Find); m.on(.Seek(words.clone())); m.on(.Take) }
 
-test "the finder does what it says, and only then" {
+test "the finder goes where it says, does what it says, and only then" {
     let m = started("Make it fast")?
-    assert m.fold(core.Entry { at: 2000, x: .Called(1) })
-    // Its name alone goes to it, and stops nobody.
+    m.on(.New)
+    find(mut m, "fast")
+    assert m.at == ASKED && m.find is .None
+    m.log("1", 2000, .Called(1))
+    m.out = []
     find(mut m, "ada")
-    assert m.at == .Seat(1) && m.out.is_empty()
+    assert m.at == .Captain { room: "1", seat: 1 } && !m.out.any({ o => o.path.ends_with("/tell") })
+    m.out = []
     find(mut m, "stop ada")
-    assert m.find is .None && m.out.len() == 1 && m.out[0].contains("you stopped it")
+    assert m.find is .None && m.out.any({ o => (o.body ?? "").contains("you stopped it") })
     m.sent(3000)?
-    find(mut m, "go on")
-    assert m.out == ["{\"Uncap\":{\"seat\":1}}"]
-    find(mut m, "take on")
-    assert m.at == .Join
-    // An `@` wants a name, and does nothing.
-    m.on(.Mention(.Captain))
-    m.on(.Seek("stop ada"))
-    assert !read_all(view(m)).contains("Stop ada")
+    find(mut m, "let ada go on")
+    assert m.out.any({ o => o.body == .Some("{\"Uncap\":{\"seat\":1}}") })
+}
+
+test "an @ names what is picked and leaves you where you were" {
+    let m = started("Make it fast")?
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "Look at @" })
+    m.on(.Mention(.New))
+    m.reply(m.out[m.out.len() - 1].id, true, "src/a.rs\nsrc/main.rs")
+    m.on(.Seek("a.rs"))
+    m.on(.Take)
+    assert m.draft(.New) == "Look at src/a.rs " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
+    m.on(.Draft { to: .New, text: "After @" })
+    m.on(.Mention(.New))
+    m.on(.TakeThis(ASKED))
+    assert m.draft(.New) == "After ask 0 "
+}
+
+test "any file can be found and shown" {
+    let m = started("x")?
+    m.on(.Find)
+    m.reply(m.out[m.out.len() - 1].id, true, "src/a.rs\nsrc/main.rs")
+    m.on(.Seek("main"))
+    m.on(.Take)
+    assert m.at == .File { room: "1", path: "src/main.rs" }
+    m.reply(m.out[m.out.len() - 1].id, true, "fn main() { 1 < 2 }\n")
+    assert m.says("src/main.rs") && m.says("1 line,") && m.says("&lt;")
+}
+
+test "a new project goes on to its captain, wherever it is" {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state([]))}") && m.says("What should we work on?")
+    m.on(.Ask { kind: .New, hub: "", back: true })
+    m.on(.Type("lantern"))
+    m.on(.Ok)
+    let wish = m.out[m.out.len() - 1].clone()
+    assert wish.path == "wish" && m.says("Making it")
+    m.reply(wish.id, true, std.json.encode(core.Done.No { why: "there is a folder of that name" }))
+    assert m.says("there is a folder of that name")
+    m.on(.Ok)
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Place { path: "/src/lantern", name: "lantern" }))
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    assert m.at == .Fresh { room: "1" } && m.dialog is .None
+    // The same on another machine, whose feed comes with its name in front.
+    let s = state(["lantern"])
+    s.machines = [core.Reached { label: "far", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.feed("far/0 ${std.json.encode(state([]))}")
+    m.on(.Ask { kind: .Folder, hub: "far", back: true })
+    m.on(.Type("/x/quay"))
+    m.on(.Ok)
+    assert m.out[m.out.len() - 1].path == "m/far/wish"
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Place { path: "/src/quay", name: "quay" }))
+    assert m.feed("far/0 ${std.json.encode(state(["quay"]))}") && m.at == .Fresh { room: "far/1" } && m.room_of("far/1").base() == "m/far/p/1"
+    // Without its machine it is gone from the page.
+    s.machines = []
+    assert m.feed("0 ${std.json.encode(s)}") && m.rooms.len() == 1 && m.at is .Home { .. }
+}
+
+test "the feed goes on where it broke off, and a line of another build is said to be one" {
+    let m = started("x")?
+    assert m.spot() == "1:4"
+    assert m.feed("1 !") && m.spot() == "1:4"
+    assert !m.feed("1 {\"at\":1,\"x\":{\"Nonsense\":{}}}") && m.feed("7 whatever")
+}
+
+test "the thread you were in is there again after the page was closed" {
+    let m = started("Make it fast")?
+    let again = Model {}
+    again.again(std.json.decode<Kept>(m.keep())?)
+    assert again.at == ASKED && again.says("Coming")
+    assert again.feed("0 ${std.json.encode(state(["lantern"]))}") && again.at == ASKED
+    assert again.feed("0 ${std.json.encode(state([]))}") && again.at is .Home { .. }
+}
+
+test "words about a line go to who wrote it" {
+    let m = started("x")?
+    let _ = m.wakes(1)
+    let patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n one\n-two\n+three\n"
+    let r = m.rooms[0].clone()
+    r.world.programs.push(core.Program { asks: [0], patch })
+    assert r.place_of(0, 2) == "About a.py line 2 (`three`)" && r.place_of(0, 1) == "About a.py line 2, which you took out (`two`)"
 }
 
 test "what an author says of a change's readers is kept apart from the change" {
@@ -128,128 +354,25 @@ test "a patch reads as its files" {
     assert files[1].plus == 1 && files[1].minus == 0
 }
 
-test "whoever is missing is asked for, the captain first" {
-    let m = Model {}
-    assert m.fold(core.Entry { at: 1000, x: .Shown })
-    for (role, press) in [(core.Role.Captain, "Take on a captain"), (core.Role.Crew, "Take on a crew")] {
-        assert read_all(view(m)).contains(press) && read_all(view(m)).contains("Start ") == (role is .Crew)
-        m.on(.Go(.Join))
-        assert m.role == role
-        m.on(.Join)
-        m.sent(2000)?
-    }
-    assert !read_all(view(m)).contains("Take on a crew")
-}
-
 test "work that nobody could finish can be tried again or dropped" {
     let m = started("Make it fast")?
-    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
-    let epoch = m.world.seats[1].epoch
-    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
-    for _ in 0..4 { assert m.fold(core.Entry { at: 4000, x: .TurnEnd { seat: 1, epoch } }) }
-    let page = read_all(view(m))
-    assert page.contains("ended its turn 4 times without finishing this") && page.contains("Drop that")
+    let epoch = m.wakes(1)
+    for _ in 0..4 { m.log("1", 4000, .TurnEnd { seat: 1, epoch }) }
+    assert m.says("ended its turn 4 times without finishing this")
     m.read()
-    assert m.key("1") == .Some(.Say { ask: 1, text: "Try again" })
+    assert m.key("1") == .Some(.Say { room: "1", ask: 1, text: "Try again" })
 }
 
-test "another repository is taken on by its folder, and asked and not told" {
-    let m = started("x")?
-    m.on(.Go(.Join))
-    m.on(.As(.Neighbour))
-    assert read_all(view(m)).contains("Where it works") && !read_all(view(m)).contains("What it runs in")
-    m.on(.Draft { to: .Name, text: "lib" })
-    m.on(.Draft { to: .Model, text: "/src/lib" })
-    m.on(.Join)
-    m.sent(3000)?
-    assert m.world.seats[3].role is .Neighbour && m.world.seats[3].model == "toron:/src/lib"
-    m.on(.Go(.Seat(3)))
-    m.on(.Draft { to: .Seat(3), text: "Is 2.0 out?" })
-    m.on(.Send(.Seat(3)))
-    m.sent(4000)?
-    assert m.world.asks[1].kind is .Reply { .. } && m.world.asks[1].to == .Some(3)
-}
-
-test "a file that was handed over shows from the daemon, and by its name" {
-    assert html_of("![a.png](/x y/.toron/files/ab-a.png)").contains("src=\"files/ab-a.png\"") == false
-    assert html_of("![a.png](</x y/.toron/files/ab-a.png>)").contains("src=\"files/ab-a.png\"")
-    assert html_of("[b.txt](/x/.toron/files/cd-b.txt) and [c](/etc/passwd)").contains("href=\"files/cd-b.txt\"")
+test "a file that was handed over shows from its own project, and by its name" {
+    assert html_of("![a.png](</x y/.toron/files/ab-a.png>)", "p/1").contains("src=\"p/1/files/ab-a.png\"")
+    assert html_of("[b.txt](/x/.toron/files/cd-b.txt) and [c](/etc/passwd)", "m/far/p/2").contains("href=\"m/far/p/2/files/cd-b.txt\"")
     assert title_of("![a.png](/x/.toron/files/ab-a.png)\nlike this") == "a.png"
 }
 
-test "any file can be found and shown, and keeps its place when the list changes" {
-    let m = started("x")?
-    m.on(.Find)
-    assert m.wants == ["."]
-    m.got(".", "src/a.rs\nsrc/main.rs")
-    m.on(.Seek("main"))
-    m.on(.Take)
-    assert m.at == .File(1) && m.wants == [".", "src/main.rs"]
-    m.got("src/a.rs", "not this one")
-    assert !read_all(view(m)).contains("not this one")
-    m.got("src/main.rs", "fn main() { 1 < 2 }\n")
-    let page = read_all(view(m))
-    assert page.contains("src/main.rs") && page.contains("1 lines") && page.contains("1 &lt; 2") || page.contains("&lt;")
-    m.got(".", "new.rs\nsrc/a.rs\nsrc/main.rs")
-    assert m.at == .File(2)
-    m.on(.Open("gone.rs"))
-    assert m.at == .File(3) && !read_all(view(m)).contains("&lt;")
-}
-
-test "an @ names what is picked and leaves you where you were" {
-    let m = started("Make it fast")?
-    m.got(".", "src/a.rs")
-    m.on(.Draft { to: .Captain, text: "Look at @" })
-    m.on(.Mention(.Captain))
-    m.on(.Seek("a.rs"))
-    m.on(.Take)
-    assert m.draft(.Captain) == "Look at src/a.rs " && m.at == .Inbox && m.find is .None
-    m.on(.Draft { to: .Captain, text: "After @" })
-    m.on(.Mention(.Captain))
-    m.on(.TakeThis(.Ask(0)))
-    assert m.draft(.Captain) == "After ask 0 "
-    m.on(.Find)
-    m.on(.TakeThis(.Ask(0)))
-    assert m.at == .Ask(0)
-}
-
-test "what you put off comes back by itself, and leaves the rest alone" {
-    let m = started("Pick a store")?
-    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
-    let epoch = m.world.seats[1].epoch
-    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
-    assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log"] }, text: "Which one?", after: [] } })
-    assert m.waiting() == 1
-    m.on(.Later(1))
-    m.read()
-    assert m.waiting() == 0 && m.key("1") is .None
-    assert read_all(view(m)).contains("Nothing needs you Later")
-    // Where it was asked it can still be answered.
-    m.on(.Go(.Ask(1)))
-    m.read()
-    assert m.key("1") == .Some(.Say { ask: 1, text: "a log" }) && read_all(view(m)).contains("Back to the inbox now")
-    m.on(.Go(.Inbox))
-    m.now += 3_600_000
-    assert m.waiting() == 1 && read_all(view(m)).contains("One thing needs you")
-}
-
-test "a pinned objective stays on top, and what is yours survives the page" {
-    let m = started("First")?
-    for i in 0..3 { m.on(.Draft { to: .Captain, text: "More $i" }); m.on(.Send(.Captain)) }
-    m.sent(3000)?
-    assert m.objectives() == [3, 2, 1, 0]
-    m.on(.Pin(1))
-    m.on(.Draft { to: .Seat(2), text: "half a th" })
-    let again = Model { world: m.world.clone(), kept: std.json.decode<Kept>(std.json.encode(m.kept))? }
-    assert again.objectives() == [1, 3, 2, 0] && again.draft(.Seat(2)) == "half a th"
-    m.on(.Pin(1))
-    assert m.objectives() == [3, 2, 1, 0]
-}
-
 test "marks show how they will read while you type, plain words do not" {
-    let m = started("x")?
-    m.on(.Draft { to: .Captain, text: "Just words, 1 < 2\n\nand more" })
-    assert !read_all(view(m)).contains("Just words</p>") && !read_all(view(m)).contains("<p>")
-    m.on(.Draft { to: .Captain, text: "Use `serde` and **fast**" })
-    assert read_all(view(m)).contains("Use <code>serde</code> and <strong>fast</strong>")
+    let m = started()?
+    m.on(.Draft { to: .New, text: "just words" })
+    assert !read_all(view(m)).contains("<p>just words")
+    m.on(.Draft { to: .New, text: "with `code`" })
+    assert m.says("<code>code</code>")
 }

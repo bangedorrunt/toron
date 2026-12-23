@@ -1,0 +1,184 @@
+// How the page moves under a hand: presses give way at once and spring back, lists glide to where
+// they belong, sheets and pages follow the finger, and what leaves gets the time to do so. Nothing
+// here knows what a press means; a drag that ends in one presses the button that is there for it.
+
+const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'), touch = globalThis.matchMedia?.('(hover: none)')
+const phone = () => innerWidth <= 720
+
+let last // The box of the button that was pressed last: menus grow out of it.
+export const move = {
+  calm: () => !calm || calm.matches,
+  keys: () => !touch?.matches,
+  pressed(el) { if (el && !el.closest('.menu')) last = el.getBoundingClientRect() },
+  // What lay over the page goes back the way it came, out of the tree but still in sight.
+  left(n) {
+    if (move.calm() || !n.matches?.('.veil, .float, .word')) return
+    n.inert = true; n.classList.add('out')
+    for (const m of n.querySelectorAll('.menu')) m.classList.add('out')
+    document.body.append(n)
+    setTimeout(() => n.remove(), 450)
+  },
+}
+
+let spring
+function glide(el, from, ms = 500) {
+  if (move.calm() || !el.animate) return
+  spring ??= getComputedStyle(document.documentElement).getPropertyValue('--spring').trim()
+  const go = easing => el.animate([{ transform: from }, { transform: 'none' }], { duration: ms, easing })
+  try { go(spring) } catch { go('cubic-bezier(.32,.72,0,1)') }
+}
+
+export function moves(root, app) {
+  const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
+
+  // ---- around a change of the page
+  let field // Where you were typing before something was laid over it.
+  app.before = () => {
+    const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
+    const comp = $('.page .comp')?.getBoundingClientRect()
+    const chat = $('.chat'), low = chat && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90
+    const veil = $('.veil'), at = document.activeElement
+    return () => {
+      for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
+      const box = $('.page .comp')
+      if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
+      const now = $('.chat')
+      if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
+      const over = $('.veil')
+      if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
+      for (const kid of root.children) kid.inert = !!over && kid !== over
+      // On a phone a field that takes the focus by itself throws the keyboard up; there you tap it.
+      const fresh = [...$$('[autofocus]')].filter(n => !n.met)
+      for (const n of fresh) n.met = true
+      if (fresh.length && move.keys()) fresh[fresh.length - 1].focus({ preventScroll: true })
+      else if (over && !over.contains(document.activeElement)) { over.firstChild.tabIndex = -1; over.firstChild.focus({ preventScroll: true }) }
+      if (!over && veil && field?.isConnected) { field.focus({ preventScroll: true }); field = null }
+    }
+  }
+  app.drawn = () => {
+    for (const k of ['look', 'glass']) if (document.documentElement.dataset[k] !== root.dataset[k]) document.documentElement.dataset[k] = root.dataset[k] ?? ''
+    for (const m of $$('.menu')) if (!m.put) grow(m)
+    for (const f of $$('.comp textarea')) tall(f)
+    slides()
+    trail()
+  }
+  addEventListener('resize', () => slides())
+  globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
+
+  function grow(m) {
+    m.put = true
+    const r = last ?? { left: 20, top: 60, bottom: 90, width: 40 }, up = r.top > innerHeight / 2
+    const x = Math.max(10, Math.min(r.left, innerWidth - m.offsetWidth - 10))
+    m.style.left = x + 'px'
+    if (up) m.style.bottom = innerHeight - r.top + 6 + 'px'; else m.style.top = r.bottom + 6 + 'px'
+    m.style.setProperty('--ox', r.left + r.width / 2 - x + 'px'); m.style.setProperty('--oy', up ? '100%' : '0')
+    if (move.keys()) m.querySelector('.pick')?.focus({ preventScroll: true })
+  }
+  function tall(f) {
+    if (f.was === f.value + f.offsetWidth) return
+    f.was = f.value + f.offsetWidth
+    f.style.height = 'auto'; f.style.height = Math.min(200, f.scrollHeight) + 'px'
+  }
+  root.addEventListener('input', ev => { if (ev.target.matches('.comp textarea')) tall(ev.target) })
+  // The mark behind the chosen one of a few slides over to the next.
+  function slides() {
+    for (const el of $$('.slide')) {
+      const on = el.querySelector(':scope > .on')
+      for (const [k, v] of on ? [['x', on.offsetLeft], ['y', on.offsetTop], ['w', on.offsetWidth], ['h', on.offsetHeight]] : [['w', 0]]) el.style.setProperty('--s' + k, v + 'px')
+    }
+  }
+  // The arrow keys go through a menu.
+  root.addEventListener('keydown', ev => {
+    const all = [...$$('.menu .pick')], i = all.indexOf(document.activeElement), by = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
+    if (i >= 0 && by) { ev.preventDefault(); all[(i + by + all.length) % all.length].focus() }
+  })
+
+  // The way back of the phone itself, by its button or from the edge of the screen, leads back here too.
+  const back = () => root.classList.contains('panel') ? $('.beside .phoneonly .tool') : $('.page .back .tool')
+  let deep = 0
+  function trail() {
+    const now = !phone() || root.classList.contains('bare') ? 0 : (root.classList.contains('in') ? 1 : 0) + (root.classList.contains('panel') ? 1 : 0)
+    // A page inside another page may not be let near the history; then there are the buttons.
+    try {
+      if (now > deep) history.pushState({ deep: now }, '')
+      else if (now < deep && history.state?.deep === deep) { quiet = true; history.go(now - deep) }
+    } catch {}
+    deep = now
+  }
+  let quiet = false
+  addEventListener('popstate', () => { if (quiet) { quiet = false; return } deep = Math.max(0, deep - 1); const b = $('.veil') ? null : back(); if (b) press(b); else if ($('.veil')) press($('.veil')) })
+
+  const press = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+
+  // ---- press: the part gives way at once, and light gathers where it is touched
+  root.addEventListener('pointerdown', ev => {
+    const b = ev.target.closest?.('button'), g = ev.target.closest?.('.lit')
+    if (b && !b.disabled) b.classList.add('down')
+    if (g) { const r = g.getBoundingClientRect(); g.style.setProperty('--x', ev.clientX - r.left + 'px'); g.style.setProperty('--y', ev.clientY - r.top + 'px'); g.classList.add('down') }
+  }, { passive: true })
+  const lift = () => setTimeout(() => $$('.down').forEach(n => n.classList.remove('down')), 60)
+  for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, lift)
+
+  // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
+  // done with it. Each can be caught while it still moves, and speed counts as much as distance.
+  let drag = null, moved = false
+  const shift = el => (getComputedStyle(el).translate || '0').split(' ').map(parseFloat).map(n => n || 0)
+  const soft = (over, room) => over / (1 + Math.abs(over) / room)
+  const open = (row, wide) => { row.classList.toggle('slid', wide > 0); row.classList.add('snap'); row.querySelector('.card').style.translate = -wide + 'px 0'; row.style.setProperty('--shown', wide ? 1 : 0) }
+  const shut = but => $$('.swipe.slid').forEach(r => r !== but && open(r, 0))
+  const KINDS = {
+    sheet: {
+      y: true,
+      start: d => { d.el.classList.add('held'); d.from = shift(d.el)[1] || 0 },
+      move: (d, n) => d.el.style.setProperty('--drag', (n < 0 ? soft(n, 60) : n) + 'px'),
+      end(d, n, speed) { d.el.classList.remove('held'); if (n > 130 || speed > .5) press($('.veil')); else d.el.style.setProperty('--drag', '0px') },
+    },
+    page: {
+      start: d => { d.from = Math.max(0, shift(d.el)[0]); root.classList.add('held') },
+      move: (d, n) => root.style.setProperty('--pull', Math.max(0, n) + 'px'),
+      end(d, n, speed) { root.classList.remove('held'); root.style.setProperty('--pull', '0px'); if (n > innerWidth * .4 || speed > .45) press(back()) },
+    },
+    row: {
+      start: d => { shut(d.row); d.wide = d.row.querySelectorAll('.acts button').length * 60 + 6; d.from = shift(d.el)[0] || 0; d.row.classList.remove('snap') },
+      move(d, n) { const x = n > 0 ? soft(n, 40) : n < -d.wide ? -d.wide + soft(n + d.wide, 50) : n; d.el.style.translate = x + 'px 0'; d.row.style.setProperty('--shown', Math.min(1, Math.max(0, -x / d.wide))) },
+      end(d, n, speed) { open(d.row, speed < -.3 || (n < -d.wide / 2 && speed < .3) ? d.wide : 0) },
+    },
+  }
+  root.addEventListener('pointerdown', ev => {
+    moved = false
+    if (!ev.isPrimary || ev.button || !ev.target.closest) return
+    const at = ev.target, row = at.closest('.swipe'), sheet = phone() && at.closest('.grab, .dlg .q') && at.closest('.dlg')
+    const page = phone() && !root.classList.contains('bare') && !at.closest('.diff, .slide, input, textarea, select, pre, .veil, .float, .md table') && at.closest('.beside, .page')
+    if (!row) shut()
+    drag = sheet ? { kind: 'sheet', el: sheet } : row && ev.pointerType !== 'mouse' ? { kind: 'row', row, el: row.querySelector('.card') } : page ? { kind: 'page', el: page } : null
+    if (drag) Object.assign(drag, { id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false, last: [] })
+  }, { passive: true })
+  addEventListener('pointermove', ev => {
+    const d = drag
+    if (!d || ev.pointerId !== d.id) return
+    const k = KINDS[d.kind], dx = ev.clientX - d.x, dy = ev.clientY - d.y, along = k.y ? dy : dx, across = k.y ? dx : dy
+    if (!d.on) {
+      if (Math.abs(across) > 12 && Math.abs(across) > Math.abs(along)) return drag = null
+      if (Math.abs(along) < 9) return
+      if (d.kind === 'page' && along < 0) return drag = null
+      d.on = moved = true; d.zero = k.y ? ev.clientY : ev.clientX; k.start(d); lift()
+    }
+    const at = k.y ? ev.clientY : ev.clientX
+    d.last.push([at, ev.timeStamp]); if (d.last.length > 5) d.last.shift()
+    d.now = d.from + at - d.zero; k.move(d, d.now)
+  }, { passive: true })
+  const drop = ev => {
+    const d = drag; drag = null
+    if (!d?.on) return
+    const [a, t] = d.last[0], [b, u] = d.last[d.last.length - 1], still = ev.timeStamp - u > 80
+    KINDS[d.kind].end(d, d.now, still || u === t ? 0 : (b - a) / (u - t))
+    setTimeout(() => moved = false, 50)
+  }
+  addEventListener('pointerup', drop); addEventListener('pointercancel', drop)
+  // A drag is no press, and beside an open row a press only closes it.
+  addEventListener('click', ev => { if (ev.isTrusted && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
+
+  // The first page stands there; only what comes later moves in.
+  document.body.classList.add('still')
+  setTimeout(() => document.body.classList.remove('still'), 700)
+}

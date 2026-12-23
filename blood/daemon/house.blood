@@ -4,6 +4,7 @@ namespace toron
 
 pub linear struct House {
     pub world: core.World
+    pub times: core.Times
     pub log: log.Log
     pub hands: Hands = Hands {}
     /// The repository everyone works on, and this folder.
@@ -48,6 +49,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
     house_dir(dir) catch { e => fail .Io("$dir: $e") }
     let key = house_key("$dir/key")?
     let w = core.World.new()
+    let times = core.Times {}
     let bad: Option<HouseError> = .None
     // Who wrote the lines being read, and how many came since it last wrote down the whole world.
     let hand = ""
@@ -62,6 +64,8 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
                 let s = std.json.decode_bytes<core.Snapshot>(text)?
                 w = s.world
                 w.count()
+                times = core.Times.new(s.raised, s.ended)
+                times.see(w, s.at)
                 hand = s.by
                 since = 0
                 whole.push(n)
@@ -71,13 +75,14 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
             if w.step(e.x) is .Some(no) && hand == by { bad = .Some(.Replay { line: n, why: "$no" }) }
+            times.see(w, e.at)
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
     } catch { e => fail .Log(e) }
     if bad is .Some(why) {
         l.close()
         fail why
     }
-    let h = House { world: move w, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, once: move once }
+    let h = House { world: move w, times: move times, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, once: move once }
     if since > LONG || hand != by {
         h.snapshot(now) catch { e => { h.close(); fail e } }
     }
@@ -87,7 +92,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
 /// Writes down the whole world.
 priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
     h.whole.push(h.log.lines())
-    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone() }))) catch { e => fail .Log(e) }
+    h.log.commit(std.bytes.of_str(std.json.encode(core.Snapshot { by: h.by.clone(), at: now, world: h.world.clone(), raised: h.times.raised.clone(), ended: h.times.ended.clone() }))) catch { e => fail .Log(e) }
 }
 
 /// The line from which the world can be followed: far enough back to show what was done lately.
@@ -128,6 +133,7 @@ pub fn House.tell_once(mut h: House, now: i64, x: core.In, once: str) needs { st
     if h.failed { fail .Io("the log failed") }
     if once != "" && h.once.contains(once) { return }
     if h.world.step(x) is .Some(no) { fail .No(no) }
+    h.times.see(h.world, now)
     let text = std.json.encode(core.Entry { at: now, x: x.clone(), once: once.clone() })
     h.failed = true
     h.log.commit(std.bytes.of_str(text)) catch { e => fail .Log(e) }

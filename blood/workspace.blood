@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "code", "daemon", "app"]
+    members: ["core", "code", "daemon", "app", "play"]
     grants: [
         Grant { via: ["mcp", "jose"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Grant { via: ["mcp", "http.tls"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

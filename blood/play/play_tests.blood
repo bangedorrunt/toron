@@ -1,0 +1,70 @@
+namespace play
+
+/// Lets `seconds` go by in steps as the page does it.
+priv fn Play.goes(mut p: Play, seconds: i64) { for _ in 0..seconds * 4 { let now = p.now + 250; p.tick(now) } }
+priv fn Play.tells(mut p: Play, x: core.In) { assert p.ask("p/1/tell", std.json.encode(x)).ok }
+priv fn Play.w(p: Play) -> core.World { p.machines[0].scenes[0].world.clone() }
+
+/// A project with a captain, set up as `post` says.
+priv fn begun(post: core.Post) -> Play {
+    let p = Play { now: 1_000_000 }
+    assert p.ask("wish", "{\"New\":{\"name\":\"lantern\",\"github\":false}}").text.contains("~/code/lantern")
+    p.tells(.Lead { seat: .None, post: post.clone() })
+    p
+}
+const ADA: core.Post = .{ name: "ada", model: "claude:opus", crew: "opencode:x", most: 3, panes: "rex" }
+priv fn goal(text: str, plan: bool = false) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [], plan } }
+
+test "the crew comes, asks you once, lands all of it, and the captain says so" {
+    let p = begun(ADA)
+    p.tells(goal("Make it work offline"))
+    p.goes(12)
+    let mine = p.w().duties(core.YOU)
+    assert mine.len() == 1 && p.w().seats.len() >= 3
+    p.goes(40)
+    assert p.w().open(0)
+    p.tells(.Answer { by: core.YOU, epoch: 0, ask: mine[0], ok: true, text: "Keep both" })
+    p.goes(20)
+    let w = p.w()
+    assert w.asks[0].end is .Paid(said) && said.contains("Keep both") && w.programs.len() == 3 && w.programs.all({ x => x.stage is .Landed })
+    // What the page follows is there: the log, and what the agents did.
+    let feed = p.feed()
+    assert feed.contains("\n1 {\"by\":\"play\"") && feed.contains("1 {\"at\":") && p.said("p/1/said/1").contains("three parts")
+}
+
+test "a plan waits for your word, and a change for your look" {
+    let post = ADA
+    post.first = true
+    let p = begun(post)
+    p.tells(goal("Make it work offline", true))
+    p.goes(20)
+    assert p.w().planned(0) && p.w().seats.len() == 2
+    p.tells(.Drop { by: core.YOU, epoch: 0, ask: 3, why: "" })
+    p.tells(.Go(0))
+    for _ in 0..12 {
+        p.goes(5)
+        for a in p.w().duties(core.YOU) { assert p.w().asks[a].kind is .Review { .. }; p.tells(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "Yes" }) }
+    }
+    assert !p.w().open(0) && p.w().programs.len() == 2
+}
+
+test "a stand-in goes on for a crew that is at its limit, and nobody is stuck" {
+    let post = ADA
+    post.crew_stand = "claude:haiku"
+    let p = begun(post)
+    p.tells(goal("Make it work offline"))
+    p.goes(16)
+    assert p.w().seats.any({ s => s.stood })
+    for a in p.w().duties(core.YOU) { p.tells(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "Keep both" }) }
+    p.goes(80)
+    assert !p.w().open(0) && !p.w().seats.any({ s => s.stood })
+}
+
+test "another machine is there once it is reached, and its projects are its own" {
+    let p = Play {}
+    assert !p.ask("m/studio/wish", "\"Have\"").ok
+    assert p.ask("reach/studio", "").ok && p.ask("m/studio/wish", "{\"Folder\":{\"path\":\"~/code/tidepool\"}}").ok
+    let feed = p.feed()
+    assert feed.contains("studio/1 @0") && feed.contains("\"label\":\"studio\"") && p.machines[0].scenes.is_empty()
+    assert p.ask("m/studio/p/1/keys", "").ok && p.ask("gone", "{\"Machine\":{\"label\":\"studio\"}}").ok && !p.ask("m/studio/p/1/keys", "").ok
+}

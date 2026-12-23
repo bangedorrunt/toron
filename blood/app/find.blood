@@ -16,33 +16,38 @@ pub struct Hit {
     pub name: str
     /// What picking it does, when that is more than to go there.
     pub act: Option<Msg> = .None
+    pub picture: str = "circle-dot"
 }
 
 /// How to speak of the picked thing in what you write.
-fn Hit.called(h: Hit) -> str { match h.place { .Ask(a) => "ask $a", _ => h.name.clone() } }
+fn Hit.called(h: Hit) -> str { match h.place { .Thread { ask, .. } => "ask $ask", _ => h.name.clone() } }
 
 /// Everything there is that `text` fits, best first; the newest first when it is empty. Only a name
-/// is wanted when `naming`.
+/// is wanted when `naming`, and only of the project that is spoken of.
 pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
-    let w = m.world
     let all: Vec<Hit> = []
-    for s in 1..w.seats.len() { if !(w.seats[s].at is .Gone) { all.push(Hit { place: .Seat(s), what: "agent", name: w.seats[s].name.clone() }) } }
-    let a = w.asks.len()
-    while a > 0 {
-        a -= 1
-        if w.asks[a].kind is .Note | .Review { .. } { continue }
-        let what = if w.asks[a].parent is .None { "objective" } else if w.asks[a].kind is .Work { .. } { "work" } else { "question" }
-        all.push(Hit { place: .Ask(a), what, name: title_of(w.asks[a].text) })
+    let (here, _) = m.about()
+    for (i, t, how) in m.threads() {
+        let r = m.rooms[i]
+        if naming && r.who != here { continue }
+        all.push(Hit { place: .Thread { room: r.who.clone(), ask: t[0] }, what: "${r.name}${match how { .Ask => ", needs you", .Work => ", at work", .Done => "" }}", name: title_of(r.world.asks[t[0]].text), picture: "message-square" })
     }
-    if text.trim() != "" && !naming {
-        all.push(Hit { place: .Join, what: "do", name: "Take on an agent" })
-        for s in 1..w.seats.len() {
-            let name = w.seats[s].name
-            if m.held(s) { all.push(Hit { place: .Seat(s), what: "do", name: "Let $name go on", act: .Some(.Resume(s)) }) }
-            if w.seats[s].at is .Busy | .Called { all.push(Hit { place: .Seat(s), what: "do", name: "Stop $name", act: .Some(.Stop(s)) }) }
+    for r in m.rooms {
+        if naming && r.who != here { continue }
+        for s in 1..r.world.seats.len() {
+            let one = r.world.seats[s]
+            if one.at is .Gone { continue }
+            all.push(Hit { place: if one.role is .Captain { .Captain { room: r.who.clone(), seat: s } } else { .Agents { room: r.who.clone() } }, what: "${core.role_word(one.role)}, ${r.name}", name: one.name.clone(), picture: "user-round" })
+            if naming || text.trim() == "" { continue }
+            if r.held(s) { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Let ${one.name} go on", act: .Some(.Resume { room: r.who.clone(), seats: [s] }), picture: "play" }) }
+            if one.at is .Busy | .Called { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Stop ${one.name}", act: .Some(.Stop { room: r.who.clone(), seats: [s] }), picture: "circle-stop" }) }
         }
+        if r.who == here && text.trim() != "" { for f in r.files { all.push(Hit { place: .File { room: r.who.clone(), path: f.clone() }, what: "file", name: f.clone(), picture: "file-text" }) } }
+        if !naming { all.push(Hit { place: .Agents { room: r.who.clone() }, what: "project", name: r.name.clone(), picture: "folder" }) }
     }
-    if text.trim() != "" { for i in 0..m.files.len() { all.push(Hit { place: .File(i), what: "file", name: m.files[i].clone() }) } }
+    if !naming {
+        for (name, picture, act) in [("New thread", "square-pen", Msg.New), ("Add a project", "folder-plus", Msg.Ask { kind: .Add, hub: "", back: false }), ("Settings", "settings", Msg.Go(.Settings { tab: "general" }))] { all.push(Hit { place: .Settings { tab: name.clone() }, what: "", name: name.clone(), act: .Some(act.clone()), picture: picture.clone() }) }
+    }
     let hits: Vec<Hit> = []
     if text.trim() == "" {
         for h in all { if hits.len() < 12u64 { hits.push(h.clone()) } }
@@ -51,23 +56,25 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     let names: Vec<str> = []
     for h in all { names.push(h.name.clone()) }
     let matcher = fuzzy.Matcher.new(.Smart)
-    for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { hits.push(all[r.index].clone()) }
+    // What has just that name comes before anything that only holds it.
+    let whole = std.text.lower(text.trim())
+    for h in all { if std.text.lower(h.name) == whole { hits.push(h.clone()) } }
+    for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { if std.text.lower(all[r.index].name) != whole { hits.push(all[r.index].clone()) } }
     Find { text: text.clone(), hits }
 }
 
 fn finder(f: Find) -> Node {
     let rows: Vec<Node> = []
     for i in 0..f.hits.len() {
-        rows.push(el("button", if i == f.pick { "hit on" } else { "hit" }, [
-            words("span", "name", f.hits[i].name)
-            words("span", "what", f.hits[i].what)
-        ]).when("click", f.hits[i].act.clone() ?? .TakeThis(f.hits[i].place)))
+        let h = f.hits[i]
+        rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", if h.act is .Some(act) { act.clone() } else { .TakeThis(h.place.clone()) }))
     }
-    if rows.is_empty() { rows.push(words("div", "none", "Nothing by that name")) }
+    if rows.is_empty() { rows.push(words("div", "lab", "Nothing by that name")) }
+    let hint = if f.into is .Some(_) { "Name a thread, an agent or a file" } else { "Search threads, captains, files, or say what to do" }
     let field = El {
         tag: "input"
-        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", if f.into is .Some(_) { "Name an objective, an agent, a piece of work or a file" } else { "Go to anything by its name, or say what to do" }), ("aria-label", "Find"), ("value", f.text.clone())]
+        attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("placeholder", hint.clone()), ("aria-label", hint), ("value", f.text.clone())]
         on: [("input", .Seek("")), ("Enter", .Take), ("ArrowDown", .Pick(1)), ("ArrowUp", .Pick(-1)), ("Escape", .Find)]
     }
-    el("div", "veil", [el("div", "finder", [.El(field), el("div", "hits", rows)])]).keyed("find")
+    sheet("find", [el("div", "q", [icon("search", "mute"), .El(field), words("kbd", "", "esc")]), el("div", "bd", rows)])
 }

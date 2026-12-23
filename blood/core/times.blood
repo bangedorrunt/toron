@@ -1,0 +1,25 @@
+/// When things were asked and when they ended. No rule reads a clock, so this lies beside the world.
+namespace core
+
+@derive(Eq)
+pub struct Times {
+    /// In Unix milliseconds, by the number of the ask; an end of 0 is still open.
+    pub raised: Vec<i64> = []
+    pub ended: Vec<i64> = []
+    /// Those that are open, so that nobody has to go through all of them.
+    open: Vec<u64> = []
+}
+
+pub fn Times.new(raised: Vec<i64>, ended: Vec<i64>) -> Times {
+    let t = Times { raised: raised.clone(), ended: ended.clone() }
+    for a in 0..ended.len() { if ended[a] == 0 { t.open.push(a) } }
+    t
+}
+
+/// Takes note of what is new in `w` since the last look.
+pub fn Times.see(mut t: Times, w: World, at: i64) {
+    while t.raised.len() < w.asks.len() { t.open.push(t.raised.len()); t.raised.push(at); t.ended.push(0) }
+    let open: Vec<u64> = []
+    for a in t.open { if w.open(a) { open.push(a) } else { t.ended[a] = at } }
+    t.open = open
+}

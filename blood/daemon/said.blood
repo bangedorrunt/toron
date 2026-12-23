@@ -7,10 +7,14 @@ priv const CHUNK: u64 = 262_144
 priv fn House.said_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/said" }
 
 /// Keeps lines of what `seat` does. A line lost here is lost to the eye only.
-pub fn House.show(h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
+pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     if lines.len() == 0 { return }
     let path = h.said_file(seat)
     let all = std.bytes.Bytes.new()
+    // What it is at now, for whoever looks at all of them.
+    let last = ""
+    for l in (std.text.from_utf8_slice(lines) ?? "").split("\n") { if l.contains("\"kind\":\"tool\"") || l.contains("\"kind\":\"text\"") { last = l.clone() } }
+    if last != "" { h.hands.now.retain({ x => x.0 != seat }); h.hands.now.push((seat, last)) }
     let owed = h.world.duties(seat)
     if !owed.is_empty() { all.push_str("${std.json.encode(core.Said { kind: "for", id: "${h.world.root(owed[0])}" })}\n") }
     all.push_bytes(lines)
@@ -18,6 +22,13 @@ pub fn House.show(h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     if add(path, all.view_of()) { return }
     let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
     let _ = add(path, all.view_of())
+}
+
+/// The last thing each agent said or did, one to a line with whose it is in front.
+fn House.doing(h: House) -> str {
+    let out = ""
+    for (seat, line) in h.hands.now { out.push("$seat $line\n") }
+    out
 }
 
 priv fn add(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {

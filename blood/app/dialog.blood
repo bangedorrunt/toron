@@ -1,0 +1,87 @@
+/// What lies over the page to ask something: where a project is, which machine, whether you are sure.
+namespace app
+
+priv fn line(picture: str, name: str, about: str, move msg: Msg) -> Node {
+    let said: Vec<Node> = [text(name)]
+    if about != "" { said.push(words("small", "cut", about)) }
+    el("button", "pick", [icon(picture), el("span", "grow cut", said)]).when("click", move msg)
+}
+
+/// A field that fills the head of a dialog.
+priv fn head(d: Dialog, hint: str) -> Node {
+    let input = Node.El(El { tag: "input", attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
+    el("div", "q", [if d.back { tool("chevron-left", "Back", .Ask { kind: .Add, hub: d.hub.clone(), back: false }) } else { icon("search", "mute") }, input, words("kbd", "", "esc")])
+}
+
+/// Its feet: the way out, and the one thing it is for.
+priv fn feet(d: Dialog, yes: str, may: bool, bad: bool = false) -> Node {
+    let kids: Vec<Node> = [btn(if yes == "" { "Close" } else { "Cancel" }, "", .Shut)]
+    if yes != "" { let go = btn(yes, if bad { "bad" } else { "main" }, .Ok); kids.push(if may && d.busy == "" { go } else { go.with("disabled", "") }) }
+    el("div", "ft", kids)
+}
+
+/// What goes on, or went wrong, in it.
+priv fn news(d: Dialog) -> Node {
+    if d.why != "" { el("div", "ask small", [text(d.why)]).with("role", "alert") } else if d.busy != "" { el("div", "who", [icon("loader-circle", "spin"), text(d.busy)]) } else { text("") }
+}
+
+fn dialog(m: Model, d: Dialog) -> Node {
+    let q = d.q.trim()
+    match d.kind {
+        .Add | .On => {
+            let rows: Vec<Node> = [words("div", "lab", if d.hub == "" { "Add a project" } else { "What is on ${d.hub}?" })]
+            // A machine shows what is there once it answers.
+            if d.hub != "" && m.hubs[0].state is .Some(s) { for x in s.machines { if x.label == d.hub { match x.stand { .Coming => rows.push(el("div", "who", [icon("loader-circle", "spin"), text("Reaching ${d.hub} through Rex, and putting toron there if it is not")])), .No { why } => rows.push(el("div", "ask small", [text(why)])), .Up => {} } } } }
+            for (kind, picture, name, about) in ways(m, d.hub) { if d.hub != "" && kind is .Far { continue }; rows.push(line(picture, name, about, .Ask { kind: kind.clone(), hub: d.hub.clone(), back: true })) }
+            sheet("Add a project", [el("div", "bd", rows), feet(d, "", true)])
+        }
+        .New => {
+            let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "my-project"), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
+            let rows: Vec<Node> = [el("div", "fld", [words("span", "l", "Name"), input, words("small", "", "A folder of that name where your projects are${if d.hub == "" { "" } else { " on ${d.hub}" }}, with a readme and a first commit.")])]
+            if m.hubs[m.hub(d.hub)].have is .Some(h) && h.github { rows.push(el("button", "pick", [icon("github"), words("span", "grow", "Also make a private repository on GitHub"), if d.github { icon("check") } else { text("") }]).with("aria-pressed", if d.github { "true" } else { "false" }).when("click", .Github)) }
+            rows.push(news(d))
+            sheet("New project", [el("div", "bd", rows), feet(d, "Create project", q != "")])
+        }
+        .Folder => {
+            let rows: Vec<Node> = [words("div", "lab", if d.at == "" { "Folders" } else { "In ${d.at}" }), news(d)]
+            let from = std.text.rfind(q, "/") ?? 0
+            let part = std.text.lower(if from > 0 { q[from + 1..].clone() } else if q.starts_with("~") || q.starts_with("/") { "" } else { q.clone() })
+            for s in d.spots {
+                if part != "" && !std.text.lower(s.name).contains(part) || rows.len() > 60u64 { continue }
+                let path = if d.at.ends_with("/") { "${d.at}${s.name}" } else { "${d.at}/${s.name}" }
+                rows.push(el("div", "pair", [line(if s.git { "folder-git-2" } else { "folder" }, s.name, if s.about != "" { s.about } else if s.git { "a repository" } else { "no git here yet: toron starts one" }, .Spot(path.clone())), tool("chevron-right", "Look into ${s.name}", .Type("$path/"))]))
+            }
+            if q.contains("/") || q.starts_with("~") { rows.push(line("folder-open", q, "Use this folder", .Ok)) }
+            sheet("A folder", [head(d, "Type or paste a path"), el("div", "bd", rows)])
+        }
+        .Github => {
+            let rows: Vec<Node> = [news(d)]
+            if q.contains("/") { rows.push(line("globe", q, "Clone from this address", .Ok)) }
+            if !d.spots.is_empty() { rows.push(words("div", "lab", "Your repositories")) }
+            for s in d.spots { if std.text.lower(s.name).contains(std.text.lower(q)) && rows.len() < 60u64 { rows.push(line("github", s.name, s.about, .Spot(s.name.clone()))) } }
+            sheet("From GitHub", [head(d, "Search yours, or paste an address"), el("div", "bd", rows)])
+        }
+        .Far => {
+            let rows: Vec<Node> = [words("div", "lab", "Which machine?")]
+            if m.hubs[0].state is .Some(s) { for x in s.machines { rows.push(line("monitor", x.label, match x.stand { .Up => "connected", .Coming => "connecting", .No { why } => why.clone() }, .Ask { kind: .On, hub: x.label.clone(), back: true })) } }
+            rows.push(line("plus", "Add a machine", "One that Rex reaches: over ssh, or on your tailnet", .Ask { kind: .Machine, hub: "", back: true }))
+            sheet("On another machine", [el("div", "bd", rows), feet(d, "", true)])
+        }
+        .Machine => {
+            let rows: Vec<Node> = [news(d)]
+            if !d.labels.is_empty() { rows.push(words("div", "lab", "Rex knows these")) }
+            for l in d.labels { if std.text.lower(l).contains(std.text.lower(q)) { rows.push(line("server", l, "", .Spot(l.clone()))) } }
+            if q != "" && !d.labels.any({ l => l == q }) { rows.push(line("plus", q, "Tell Rex of this one", .Ok)) }
+            rows.push(words("div", "lab", "toron uses the link that Rex makes and opens nothing to the internet. toron itself is put there if it is not."))
+            sheet("Add a machine", [head(d, "you@studio, or its name on your tailnet"), el("div", "bd", rows)])
+        }
+        .Join { room, role } => {
+            let r = m.room_of(room)
+            let rows: Vec<Node> = [words("div", "lab", if role is .Neighbour { "Where is it on ${m.machine(r.hub)}?" } else { "What should judge changes in ${r.name}?" })]
+            if role is .Reviewer { if m.hubs[m.hub(r.hub)].have is .Some(h) { for one in h.harnesses { rows.push(line("user-round", harness_name(one), "on its own choice of model", .Spot(one.clone()))) } } }
+            if q != "" { rows.push(line("plus", q, if role is .Neighbour { "Ask the toron of this folder" } else { "Take this one on" }, .Ok)) }
+            sheet("Somebody else", [head(d, if role is .Neighbour { "The folder of the other repository" } else { "A harness, or harness:model" }), el("div", "bd", rows)])
+        }
+        .Sure { title, about, yes, .. } => sheet(title, [el("div", "bd", [el("div", "sure", [words("b", "", title), words("p", "mute", about)])]), feet(d, yes, true, true)])
+    }
+}

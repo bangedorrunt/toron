@@ -2,10 +2,11 @@
 /// links lead only to the web.
 namespace app
 
-fn html_of(markdown: str) -> str { with_files(md.to_html_with(markdown, md.Options.gfm())) }
+/// `base` is where the project is that it was said in.
+fn html_of(markdown: str, base: str = "") -> str { with_files(md.to_html_with(markdown, md.Options.gfm()), base) }
 
 /// Files that were handed over lie in the house; the page gets them from the daemon.
-priv fn with_files(html: str) -> str {
+priv fn with_files(html: str, base: str) -> str {
     if !html.contains("/files/") { return html.clone() }
     let out = ""
     let parts = html.split("=\"/")
@@ -13,7 +14,7 @@ priv fn with_files(html: str) -> str {
     for p in parts[1..] {
         let end = std.text.find(p, "\"") ?? p.len()
         let at = std.text.rfind(p[..end], "/files/") ?? { out.push("=\"/"); out.push(p); continue }
-        out.push("=\""); out.push(p[at + 1..])
+        out.push("=\""); if base != "" { out.push(base); out.push("/") }; out.push(p[at + 1..])
     }
     out
 }

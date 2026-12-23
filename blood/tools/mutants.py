@@ -9,9 +9,9 @@ os.environ["PATH"] = f"{os.path.expanduser('~')}/.blood/bin:{os.environ['PATH']}
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = "core/world.blood"
 BUGS = [
-    ("parent ready over an open child", W, "|| w.has_open_child(a) || w.in_flight(a) { return false }", "|| w.in_flight(a) { return false }"),
-    ("work ready while with the tree", W, "|| w.has_open_child(a) || w.in_flight(a) { return false }", "|| w.has_open_child(a) { return false }"),
-    ("order ignored", W, "    for b in w.asks[a].after {\n        if w.open(b) { return false }\n    }\n    // A child", "    // A child"),
+    ("parent ready over an open child", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.in_flight(a) && w.may_start(a)"),
+    ("work ready while with the tree", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.has_open_child(a) && w.may_start(a)"),
+    ("order ignored", W, "    for b in w.asks[a].after {\n        if w.open(b) { return false }\n    }\n", ""),
     ("order on a later sibling", W, "if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }", "if b >= w.asks.len() { return .Some(.BadOrder) }"),
     ("told work kept after a red", W, "priv fn World.red(mut w: World, a: u64) {\n    w.news(a)", "priv fn World.red(mut w: World, a: u64) {"),
     ("children outlive their parent", W, "    w.end_below(a)\n}\n\n/// Ends", "}\n\n/// Ends"),
@@ -19,7 +19,7 @@ BUGS = [
     ("send over open work", W, "if w.open_work_below(a) { return .Some(.OpenWork) }", ""),
     ("ask under work with the tree", W, "|| w.in_flight(p) { return .Some(.NotNow) }", "{ return .Some(.NotNow) }"),
     ("two programs for one work", W, "if w.in_flight(a) || !w.may_start(a) { return .Some(.NotNow) }", "if !w.may_start(a) { return .Some(.NotNow) }"),
-    ("replaced seat still owes", W, "            w.vacate(seat)\n", ""),
+    ("replaced seat still owes", W, "                w.vacate(s)\n", ""),
     ("replaced seat's program stays", W, "&& w.owner(p) is .None { w.pull(p, .Back) }", "&& false { w.pull(p, .Back) }"),
     ("replaced seat still speaks", W, "if w.seats[seat].at is .Gone || w.seats[seat].epoch != epoch", "if w.seats[seat].epoch != epoch"),
     ("landing closes every work", W, "if done.contains(a) { w.finish", "if true { w.finish"),
@@ -40,8 +40,8 @@ BUGS = [
     ("a tool call brings no news", W, "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n"),
     ("a lifted cap forgets the news", W, "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Release", "            w.seats[seat].at = .Capped\n        }\n        .Release"),
     ("released with the tree still at it", W, "!(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }", "!(w.asks[a].kind is .Work { .. }) { continue }"),
-    ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n                w.asks[a].to"),
-    ("a new process keeps the old number", W, "if w.seats[seat].at is .Idle && w.seats[seat].ear { w", "if w.seats[seat].at is .Idle { w"),
+    ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n                w.asks[a].to"),
+    ("a new process keeps the old number", W, "if w.listens(seat) { w.seats[seat].ear = false }", "if w.seats[seat].at is .Idle { w.seats[seat].ear = false }"),
     ("a line outlives its session", W, "{ w.seats[seat].at = .Off }\n            w.seats[seat].ear = false\n", "{ w.seats[seat].at = .Off }\n"),
     ("up skips a rung", W, "if w.asks[a].to == .Some(line[i]) { return line[i + 1] }", "if w.asks[a].to == .Some(line[i]) { return YOU }"),
     ("a seat's programs land in any order", W, "&& w.owner(q) == w.owner(p) { return true }", "&& false { return true }"),
@@ -58,6 +58,16 @@ BUGS = [
     ("a neighbour reviews", W, "w.seats[s].at is .Gone || w.seats[s].role is .Neighbour { continue }", "w.seats[s].at is .Gone { continue }"),
     ("what is still open comes again", W, "w.asks[a].every > 0 && w.asks[a].end is .Paid { .. } && at", "w.asks[a].every > 0 && at"),
     ("what was missed is made up for", W, "old.next + ((at - old.next) / old.every + 1) * old.every", "old.next + old.every"),
+    ("a plan holds nobody", W, "    if w.asks[a].kind is .Work { .. } && w.asks[w.root(a)].held { return false }\n", ""),
+    ("a plan is shown before it is done", W, "    w.asks[a].held && w.open(a) && still && w.open_work_below(a)", "    w.asks[a].held && w.open(a) && still"),
+    ("your word on it does not start a plan", W, "            w.asks[ask].held = false\n", ""),
+    ("what you said meanwhile is lost", W, "|| w.asks[i].yours || w.open_work_below(i)", "|| w.open_work_below(i)"),
+    ("the answer to it goes to the captain", W, "    if w.asks[a].yours { return .Some(YOU) }\n", ""),
+    ("lands before your look", W, "else if by != YOU && w.for_you(n) { w.review(n, .Some(YOU)) }", ""),
+    ("a reviewer's yes skips your look", W, "else if by != YOU && w.for_you(program) { w.review(program, .Some(YOU)) }", ""),
+    ("a limit with a stand-in still waits", W, "            if own && one.runs != one.stand { w.seats[seat].stood = true }\n", ""),
+    ("a stand-in nobody named", W, "if s.stand != \"\" && (s.stood || w.shut(s.model))", "if s.stood || w.shut(s.model)"),
+    ("a stand-in stays after the limit", W, "            w.seats[seat].stood = false\n", ""),
 ]
 
 def run(bug):

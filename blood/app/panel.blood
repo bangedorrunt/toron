@@ -1,0 +1,107 @@
+/// What stands beside a thread, and on a phone in its place: who works on it, what it changes, the
+/// mail between the agents, and their panes.
+namespace app
+
+fn panel(m: Model) -> Node {
+    let .Thread { room, ask } = m.at else { return text("") }
+    let r = m.room_of(room)
+    let .Some(t) = r.thread(ask) else { return text("") }
+    let tabs: Vec<Node> = []
+    for (tab, picture, name) in [(Tab.Crew, "users", "Crew"), (Tab.Changes, "file-diff", "Changes"), (Tab.Mail, "mail", "Mail"), (Tab.Panes, "square-terminal", "Panes")] {
+        tabs.push(el("button", if m.tab == tab { "tab on" } else { "tab" }, [icon(picture), text(name)]).when("click", .Side(tab)))
+    }
+    let body = match m.tab {
+        .Crew => if m.one is .Some(a) && a < r.world.asks.len() { one_piece(m, r, a) } else { crew(r, t) }
+        .Changes => all_changes(m, r, t)
+        .Mail => mail(r, t)
+        .Panes => panes(m, r, t)
+    }
+    el("div", "pin", [
+        el("div", "tabs", [el("div", "g lit phoneonly", [tool("chevron-left", "Back", .Panel)]), el("div", "slide", tabs), el("span", "grow", []), tool("x", "Close", .Panel, "wide")])
+        el("div", "scroll", [el("div", "in", body).keyed("${m.tab is .Crew}${m.tab is .Changes}${m.tab is .Mail}${m.one ?? 0}")])
+    ])
+}
+
+priv fn crew(r: Room, t: Vec<u64>) -> Vec<Node> {
+    let work = r.work(t)
+    if work.is_empty() { return [words("p", "mute", "No work is handed out yet.")] }
+    let rows: Vec<Node> = []
+    for a in work { rows.push(crew_row(r, a)) }
+    [el("div", "box flat", rows), words("p", "faint small", "Press one to see what it does, send a note or stop it.")]
+}
+
+/// One piece of work: what it is, who has it, and everything that one does for it.
+priv fn one_piece(m: Model, r: Room, a: u64) -> Vec<Node> {
+    let w = r.world
+    let (color, picture, word) = piece(r, a)
+    let kids: Vec<Node> = [btn("All crew", "ghost sm", .One(.None)).keyed("back")]
+    let head: Vec<Node> = [el("span", color, [icon(picture, if picture == "loader-circle" { "spin" } else { "" })]), words("b", "grow", r.name_of(w.asks[a].to))]
+    if w.asks[a].to is .Some(s) && s != core.YOU { let on = if w.seats[s].runs == "" { w.seats[s].model.clone() } else { w.seats[s].runs.clone() }; head.push(words("span", "h", harness_name(harness_of(on)))); if model_of(on) != "" { head.push(words("span", "h cut", m.on_words(r, on))) } }
+    kids.push(el("div", "head", head))
+    kids.push(html("div", "md", r.asked[a].text))
+    if w.asks[a].kind is .Work { check, .. } && check != "" { kids.push(el("p", "mute small", [text("Done when this passes: "), words("code", "", check)])) }
+    if word != "" { kids.push(words("p", "mute", word)) }
+    for i in 0..w.programs.len() { let p = w.programs[w.programs.len() - 1 - i]; if p.asks.contains(a) { if p.why != "" && w.open(a) { kids.push(el("details", "act", [el("summary", "", [icon("rotate-ccw"), words("span", "grow", "It came back")]), words("pre", "gave", p.why)])) }; break } }
+    if w.asks[a].to is .Some(s) && s != core.YOU {
+        let did = m.doings(r.who, s, .None, r.times.raised[a], r.times.ended[a])
+        kids.push(el("div", "acts-list live", if did.is_empty() { [words("p", "faint", "Nothing yet.")] } else { did }).keyed("did"))
+        if w.open(a) && !(w.seats[s].at is .Gone) {
+            kids.push(composer(m, .Seat { room: r.who.clone(), seat: s }, "A note to ${w.seats[s].name}", false))
+            kids.push(el("div", "btns", [if r.held(s) { btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] }) } else { btn("Stop", "sm bad", .Stop { room: r.who.clone(), seats: [s] }) }, btn("Drop this work", "sm", .Drop { room: r.who.clone(), ask: a })]))
+        }
+    }
+    kids
+}
+
+priv fn all_changes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+    let all = r.programs(t)
+    if all.is_empty() { return [words("p", "mute", "Nothing has changed yet.")] }
+    let out: Vec<Node> = []
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let p = r.world.programs[all[i]]
+        let on_main = p.stage is .Landed
+        out.push(el("div", "head", [el("span", if on_main { "ok" } else { "run" }, [icon(if on_main { "git-commit-horizontal" } else { "clock" })]), words("b", "grow", title_of(r.world.asks[p.asks[0]].text)), words("span", "h", if on_main { "on main" } else { "not on main yet" })]).keyed("p${all[i]}"))
+        if p.patch == "" { out.push(el("p", "mute", [text("Long on main. To see it: "), words("code", "", if r.world.asks[p.asks[0]].end is .Paid { said } { "git show $said" } else { "git log" })])) }
+        for n in move changes(m, r, all[i]) { out.push(n) }
+    }
+    out
+}
+
+/// What the agents of a thread wrote each other.
+priv fn mail(r: Room, t: Vec<u64>) -> Vec<Node> {
+    let w = r.world
+    let all: Vec<(i64, Node)> = []
+    for a in 0..w.asks.len() {
+        if !t.contains(w.root(a)) || w.asks[a].parent is .None { continue }
+        all.push((r.times.raised[a], letter(r.name_of(w.asker(a)), if w.asks[a].kind is .Work { .. } && w.asks[a].to is .None { "whoever is free" } else { r.name_of(w.asks[a].to) }, r.asked[a].text, "m$a")))
+        if r.asked[a].end != "" { all.push((r.times.ended[a], letter(r.name_of(w.asks[a].to), r.name_of(w.asker(a)), r.asked[a].end, "n$a"))) }
+    }
+    if all.is_empty() { return [words("p", "mute", "Nobody has written yet.")] }
+    let out: Vec<Node> = []
+    let used: Vec<bool> = []
+    for _ in all { used.push(false) }
+    for _ in 0..all.len() {
+        let best: Option<u64> = .None
+        for i in 0..all.len() { if !used[i] && (best is .None || best is .Some(b) && all[i].0 < all[b].0) { best = .Some(i) } }
+        if best is .Some(b) { used[b] = true; out.push(all[b].1.clone()) }
+    }
+    out
+}
+
+priv fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "letter", [el("div", "", [words("b", "", from), icon("chevron-right"), words("b", "", to)]), html("div", "md", body)]).keyed(key) }
+
+/// What the panes of a thread's agents show right now.
+priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for s in r.seats_of(t) {
+        let one = r.world.seats[s]
+        let screen = ""
+        for (path, said) in m.screens { if path == "${r.base()}/pane/$s" { screen = said.clone() } }
+        out.push(el("div", "head", [words("b", "grow", one.name), words("span", "h", panes_name(one.panes))]).keyed("h$s"))
+        out.push(words("pre", if screen == "" { "pane faint" } else { "pane" }, if screen == "" { if one.at is .Off { "No pane now: ${one.name} rests." } else { "Its pane does not show here." } } else { screen }).keyed("p$s"))
+    }
+    if out.is_empty() { out.push(words("p", "mute", "Nobody is at work in it.")) }
+    out
+}

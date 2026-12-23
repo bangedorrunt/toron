@@ -1,28 +1,42 @@
 # toron
 
-Several coding agents on one repository, landing on one main. One program, written in Blood; it lives beside the Rust
-version until that is retired.
+Captains that you talk to, each with a crew of coding agents, landing on one main. One program, written in Blood; it
+lives beside the Rust version until that is retired.
 
-    cd your-repository
-    toron doctor                        whether everything is here
-    toron up                            open the address it prints
-    toron join ada captain claude       who talks to you and plans
-    toron join bob crew opencode:MODEL  who writes the code
-    toron ask "What you want done"
+    toron app                           open the address it prints
 
-Work lands on the branch that is open when toron first comes up. Go to another one whenever you like: agents go on
-landing there, and never on yours. It stays on this machine until you say `git config toron.push origin`: from then on
-what lands is pushed there, and what others push comes here, checked together.
+There you add a project (a new one, a folder, a clone from GitHub, or one on another machine), give it a captain and
+say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
+looks after all your projects at once, on a phone too. `toron boot on` starts it whenever you sign in.
+
+The same from a terminal, for the repository you are in:
+
+    toron doctor                                        whether everything is here
+    toron up
+    toron captain ada claude --crew 3 opencode:MODEL    who talks to you, and what her crew runs on
+    toron ask "What you want done"                      with --plan, you see how before anybody starts
+    toron status
+
+`toron` alone lists the rest. Agents are Claude Code, OpenCode or Pi, each in a pane of Rex, herd-core or tmux that you
+can watch and type into. Work lands on the branch that is open when toron first comes up. Go to another one whenever
+you like: agents go on landing there, and never on yours. It stays on this machine until you say
+`git config toron.push origin`: from then on what lands is pushed there, and what others push comes here, checked
+together.
 
 What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. To be told elsewhere
 too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`.
 
-`toron boot on` has your machine start it whenever you sign in. `toron` alone lists the rest. Agents are Claude Code,
-opencode or pi, each in a pane of rex or tmux that you can watch and type into. A file `.toron-check` at the root of
-the repository is what everything has to pass to land. Every change an agent makes runs it, so keep it quick, a minute
-at most; what takes longer belongs into the check of the work that needs it. It runs in folders of toron's own, where
-what git ignores stays from one run to the next: have it fetch what your build needs, as in `[ -d node_modules ] ||
-npm ci; npm test` or `git submodule update --init`. `.toron-fix` beside it, a formatter say, is run on every change before that.
+A file `.toron-check` at the root of the repository is what everything has to pass to land. Every change an agent makes
+runs it, so keep it quick, a minute at most; what takes longer belongs into the check of the work that needs it. It
+runs in folders of toron's own, where what git ignores stays from one run to the next: have it fetch what your build
+needs, as in `[ -d node_modules ] || npm ci; npm test` or `git submodule update --init`. `.toron-fix` beside it, a
+formatter say, is run on every change before that.
+
+A captain can have a model that **stands in** while its own is at a limit: only one that you named, and it gives way
+when the limit opens. It can have you **look first** before anything goes to main. And a **key** that you keep out of a
+conversation, there or with `toron key NAME`, is in the environment of what agents run, and blanked out where a command
+prints it as it is. A command can still send it somewhere or print it changed, so give a project only keys that its
+code may have.
 
 ## How it works
 
@@ -34,6 +48,9 @@ nobody below can settle climbs, and ends with you.
 and runs many things at once. `change` hands in edits and answers with everything they cause: the build, the tests,
 what the program really does, the code that reads what was changed, and what others changed meanwhile. `send` lands it,
 and is refused while a reader of the change has no word from its author.
+
+**One app over many logs.** `toron app` keeps no work itself. It follows the log of every project, here and through Rex on
+other machines, and the page works out from them what stands where, by the same rules.
 
 **Neighbours.** `toron join lib neighbour ../lib` puts another repository's toron at the table. What is asked of `lib`
 goes to the captain there, and what comes of it is the answer here.
@@ -49,6 +66,7 @@ program, in the app and in the model checker.
 | `code` | Finds names, readers and places in a repository, in any language |
 | `daemon` | The program: log, server, panes, agents' tools (served by blood-mcp), the tip, the tree that lands |
 | `app`, `web` | The app, and the page it runs in |
+| `play` | Agents that follow a script inside the page, to try the app with nothing installed (`tools/try.py`) |
 | `tools` | Building, and the checks below |
 
 ## Building and checking
@@ -57,7 +75,8 @@ Blood 0.0.19, and Clang 19 or newer for the app.
 
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
-    blood test core code app daemon --release
+    blood test core code app daemon play --release
+    JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
     python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
     python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
     python3 tools/chaos.py ./toron           the same for asks and wakes

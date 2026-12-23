@@ -1,0 +1,9 @@
+/// A toron that only plays: the real rules and the real app, with agents that follow a script instead of
+/// a model. It runs in the page itself, so that somebody can try the app before anything is installed.
+Package {
+    name: "play"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "core", source: .Path { path: "../core" } }]
+    ffi: Ffi { symbols: ["play_*"] }
+}

@@ -1,16 +1,6 @@
 /// What a piece of work changes, file by file.
 namespace app
 
-/// The program `a` came with last.
-fn program_of(w: core.World, a: u64) -> Option<u64> {
-    let i = w.programs.len()
-    while i > 0 {
-        i -= 1
-        if w.programs[i].asks.contains(a) { return .Some(i) }
-    }
-    .None
-}
-
 /// `rows` are a kind, a line, and its number in the new text (in the old one for a line that went).
 struct File { path: str, word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<(str, str, u64)> = [] }
 
@@ -56,12 +46,12 @@ priv fn starts(l: str) -> (u64, u64) {
 priv fn begin(s: str) -> u64 { std.text.parse_u64(s[1..].clone().split(",")[0]) ?? 0 }
 
 /// What `row`, counted over all files, of a program is, for the agent that wrote it.
-fn Model.place_of(m: Model, program: u64, row: u64) -> str {
+fn Room.place_of(r: Room, program: u64, row: u64) -> str {
     let at = row
-    for f in files_of(m.world.programs[program].patch) {
+    for f in files_of(r.world.programs[program].patch) {
         if at < f.rows.len() {
-            let r = f.rows[at]
-            return "About ${f.path} line ${r.2}${if r.0 == "minus" { ", which you took out" } else { "" }} (`${r.1.trim()}`)"
+            let l = f.rows[at]
+            return "About ${f.path} line ${l.2}${if l.0 == "minus" { ", which you took out" } else { "" }} (`${l.1.trim()}`)"
         }
         at -= f.rows.len()
     }
@@ -80,34 +70,32 @@ fn words_of(patch: str) -> Vec<(str, str)> {
     out
 }
 
-fn changes(m: Model, program: u64) -> Vec<Node> {
+fn changes(m: Model, r: Room, program: u64) -> Vec<Node> {
     let out: Vec<Node> = []
-    let said: Vec<Node> = []
-    for (at, word) in words_of(m.world.programs[program].patch) { said.push(el("li", "", [words("code", "", at), words("span", "", word)])) }
+    let p = r.world.programs[program]
     let row: u64 = 0
-    let to = m.heir(m.world.programs[program].asks[0])
-    for f in files_of(m.world.programs[program].patch) {
+    for f in files_of(p.patch) {
         let lines: Vec<str> = []
-        for r in f.rows { lines.push(r.1.clone()) }
+        for l in f.rows { lines.push(l.1.clone()) }
         let html_lines = colored(f.path, lines)
         let rows: Vec<Node> = []
         for i in 0..f.rows.len() {
-            let r = f.rows[i]
-            if r.0 == "skip" { rows.push(el("div", "skip", [])); row += 1; continue }
-            rows.push(el("div", "code-line ${r.0}", [words("span", "number", "${r.2}"), html("span", "text", if html_lines[i] == "" { " " } else { html_lines[i].clone() })]).when("click", .Line { program, row }))
-            if m.line == .Some((program, row)) && to is .Some(s) { rows.push(el("div", "remark", [composer(m, .Line { program, row }, "Tell ${m.world.seats[s].name} about this line", "Send")]).keyed("remark")) }
+            let l = f.rows[i]
+            if l.0 == "skip" { rows.push(el("div", "skip", [])); row += 1; continue }
+            rows.push(el("div", "l ${match l.0 { "plus" => "a", "minus" => "d", _ => "" }}", [words("span", "", "${l.2}"), html("code", "", if html_lines[i] == "" { " " } else { html_lines[i].clone() })]).when("click", .Line { program, row }))
+            if m.line == .Some((program, row)) { rows.push(el("div", "remark", [composer(m, .Line { room: r.who.clone(), program, row }, "Tell ${r.name_of(r.world.owner(program))} about this line", false)]).keyed("remark")) }
             row += 1
         }
-        let top: Vec<Node> = [words("span", "name", f.path)]
-        if f.word != "" { top.push(words("span", "what", f.word)) }
-        if f.word != "gone" && f.word != "not text" { top.push(words("button", "what open", "Open").when("click", .Open(f.path.clone()))) }
-        if f.plus > 0 { top.push(words("span", "plus", "+${f.plus}")) }
-        if f.minus > 0 { top.push(words("span", "minus", "-${f.minus}")) }
-        let file = el("details", "file", [el("summary", "top", top), el("div", "code", rows)])
-        out.push(if f.plus + f.minus <= 80 { file.with("open", "") } else { file })
+        let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", f.path)]
+        if f.word != "" { top.push(words("span", "mute", f.word)) }
+        if f.plus > 0 { top.push(words("span", "ok num", "+${f.plus}")) }
+        if f.minus > 0 { top.push(words("span", "bad num", "-${f.minus}")) }
+        if f.word != "gone" && f.word != "not text" { top.push(tool("external-link", "Open the whole file", .Go(.File { room: r.who.clone(), path: f.path.clone() }))) }
+        out.push(el("details", "diff", [el("summary", "hd", top), el("div", "", rows)]).with("open", "").keyed("f$program ${f.path}"))
     }
-    let n = said.len()
-    if n > 0 { out.push(el("details", "file", [el("summary", "top", [words("span", "name", "${if n == 1 { "One place reads" } else { "$n places read" }} this change"), words("span", "what", "what its author says of each")]), el("ul", "readers", said)])) }
+    let said: Vec<Node> = []
+    for (at, word) in words_of(p.patch) { said.push(el("li", "", [words("code", "", at), text(" $word")])) }
+    if !said.is_empty() { out.push(el("details", "act", [el("summary", "", [icon("list-checks"), words("span", "grow", "${count(said.len(), "place reads", "places read")} this, and what its author says of each")]), el("ul", "md", said)]).keyed("r$program")) }
     out
 }
 
@@ -115,18 +103,17 @@ fn changes(m: Model, program: u64) -> Vec<Node> {
 priv const LINES: u64 = 5000
 
 /// One file as it is now.
-fn file_page(m: Model, i: u64) -> Node {
-    let path = m.files[i]
-    let kids: Vec<Node> = [words("h1", "title path", path)]
-    if m.body is .Some(text) {
+fn file_page(m: Model, r: Room, path: str) -> Vec<Node> {
+    let kids: Vec<Node> = []
+    if m.body is .Some((of, body)) && of == path {
+        let all = body.trim_end().split("\n")
         let lines: Vec<str> = []
-        for l in text.trim_end().split("\n") { if lines.len() < LINES { lines.push(l.clone()) } }
-        let all = text.trim_end().split("\n").len()
-        kids.push(words("div", "from", "$all lines, with every change that is green so far${if all > LINES { "; the first $LINES" } else { "" }}"))
+        for l in all { if lines.len() < LINES { lines.push(l.clone()) } }
+        kids.push(words("p", "mute", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"))
         let s = ""
         let colors = colored(path, lines)
-        for n in 0..colors.len() { s.push("<div class=\"code-line same\"><span class=number>${n + 1}</span><span class=text>${if colors[n] == "" { " " } else { colors[n].clone() }}</span></div>") }
-        kids.push(el("div", "card", [html("div", "code", s)]))
+        for n in 0..colors.len() { s.push("<div class=l><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
+        kids.push(html("div", "diff", s))
     }
-    el("div", "page", kids).keyed("file")
+    paper(top(m, [icon("file-text"), words("span", "cut", path)], []), kids, "file")
 }

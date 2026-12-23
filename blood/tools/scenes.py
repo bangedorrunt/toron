@@ -120,6 +120,34 @@ def _(h):
     b = h.seat("bo"); a = h.ask(1, "Well?"); b.start(); n = 0
     while n < 9 and "Well?" in b.turn("rest", 2): n += 1
     return n == 3 and any(x["parent"] == a and x["to"] == 0 for x in h.asks()), f"told {n} times more"
+@scene("a plan: nobody starts before you say so, and what you leave out never does")
+def _(h):
+    c, b = h.seat("ada", "Captain"), h.seat("bo"); h.cmd("ask", "Queue edits", "--plan"); told = c.start(); c.tool("ask", asks=[{"text": f"{n} is ten", "kind": "work", "check": "true"} for n in ("one", "two")]); c.turn("rest", 1); shown = h.cmd("status").stdout
+    early = h.until(lambda: os.path.exists(f"{h.top}/bo.env0"), 1.5); h.cmd("drop", "2"); h.cmd("go", "0"); first = b.start()
+    return "plan" in told.lower() and "toron go 0" in shown and not early and "one is ten" in first and "Ask 2," not in first, next((l.strip() for l in shown.splitlines() if "toron go" in l), "")
+@scene("a word on what is under way reaches the captain in its turn, and its answer comes back")
+def _(h):
+    c = h.seat("ada", "Captain"); h.cmd("ask", "Queue edits"); c.start(); h.cmd("say", "0", "Only the phone"); heard = c.turn("tool"); a = next(i for i, x in enumerate(h.asks()) if x["text"] == "Only the phone"); early = c.tool("answer", ask=0, text="done"); c.tool("answer", ask=a, text="Right, the phone")
+    return "Only the phone" in heard and h.asks()[a]["parent"] == 0 and not paid(h, 0) and paid(h, a) and "Answered" in c.tool("answer", ask=0, text="done"), early.strip()[:120]
+@scene("a stand-in goes on where a limit stopped a model, and only one that you named")
+def _(h):
+    open(f"{h.top}/bin/other", "w").write(f'#!/bin/sh\nexec me {h.top}/other\n'); os.chmod(f"{h.top}/bin/other", 0o755)
+    h.cmd("captain", "ada", f"sh:me {h.top}/ada", "--stand-in", "sh:other"); h.cmd("captain", "eve", f"sh:me {h.top}/eve"); c, e, o = (Seat(h, f"{h.top}/{n}") for n in ("ada", "eve", "other"))
+    h.ask(1, "Queue edits"); h.ask(2, "Count words"); c.start(); e.start(); limit = "rate_limit You've hit your limit"
+    for s in (c, e): urllib.request.urlopen(urllib.request.Request(f"http://localhost:{h.port}/turn/fail", limit.encode(), {"Authorization": f"Bearer {s.env['TORON_KEY']}"}), timeout=9)
+    text = o.start(); seats = h.world()["seats"]; time.sleep(1.5)
+    return "Queue edits" in text and seats[1]["stood"] and seats[2]["at"] == "Capped" and not os.path.exists(f"{h.top}/other.env1"), f"ada on {seats[1]['runs'] or 'its stand-in'}, eve {seats[2]['at'].lower()}"
+@scene("look first: what is green waits for you, goes back with your words, and lands when you say so")
+def _(h):
+    open(f"{h.top}/bin/mine", "w").write(f'#!/bin/sh\nexec me {h.top}/$TORON_SEAT\n'); os.chmod(f"{h.top}/bin/mine", 0o755)
+    h.cmd("captain", "ada", "sh:mine", "--crew", "1", "sh:mine", "--look", "first"); c = Seat(h, f"{h.top}/ada"); h.ask(1, "goal"); c.start(); c.tool("ask", asks=[{"text": "one is ten", "kind": "work", "check": "grep -q 'return 10' a.py"}])
+    assert h.until(lambda: len(h.world()["seats"]) == 3); b = Seat(h, f"{h.top}/{h.world()['seats'][2]['name']}"); b.start(); a = 1; b.land(a, "return 1\n", "return 10\n"); mine = lambda: [i for i, x in enumerate(h.asks()) if x["to"] == 0 and x["end"] == "Open"]
+    waits = h.until(lambda: len(mine()) == 1); time.sleep(.5); held = not paid(h, a) and "return 10" not in h.git("show", "main:a.py"); h.tell({"Answer": {"by": 0, "epoch": 0, "ask": mine()[0], "ok": False, "text": "Say why"}}); back = b.turn("tool") or b.turn("rest", 5)
+    b.land(a, "return 10\n", "return 10  # as asked\n"); again = h.until(lambda: len(mine()) == 1); h.cmd("answer", str(mine()[0]), "fine"); return waits and held and "Say why" in back and again and h.until(lambda: paid(h, a)) and "as asked" in h.git("show", "main:a.py")
+@scene("a kept key is there for commands, and blanked out where one prints it")
+def _(h):
+    subprocess.run([f"{h.top}/bin/toron", "key", "WEATHER_KEY"], cwd=h.R, env=h.env, input="sk-demo-0123456789abcdef", text=True, capture_output=True); b = h.seat("bo"); h.ask(1, "work"); b.start(); said = b.tool("look", what=["$ echo got $WEATHER_KEY; printf %s $WEATHER_KEY | wc -c"])
+    kept = f"{h.R}/.toron/keys/WEATHER_KEY"; return "24" in said and "[WEATHER_KEY]" in said and "sk-demo" not in said and oct(os.stat(os.path.dirname(kept)).st_mode)[-3:] == "700" and "sk-demo" not in open(f"{h.R}/.toron/log").read(), " ".join(said.split())[:200]
 out = [None] * len(S); gate = threading.Semaphore(4)
 def go(i):
     with gate:

@@ -7,7 +7,7 @@ pub struct Kept { pub id: u64, pub path: str, pub name: str }
 
 /// What is kept in `~/.toron` between runs: the projects, and the machines by the name rex has for them.
 @derive(std.Json)
-pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<str> = [] }
+pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<str> = [], pub marks: Vec<core.Mark> = [] }
 
 /// One project or machine, and the last look at its door.
 struct Watched {
@@ -70,7 +70,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
 fn Hub.state(h: Hub) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [] }
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone() }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { s.machines.push(core.Reached { label: h.shelf.machines[i].clone(), stand: h.machines[i].stand.clone() }) }
     s
@@ -82,6 +82,14 @@ fn Hub.add(mut h: Hub, path: str, name: str) needs { std.sys.Fs } fails { std.sy
     h.shelf.projects.push(Kept { id: h.shelf.next, path: path.clone(), name: name.clone() })
     h.shelf.next += 1
     h.projects.push(Watched {})
+    h.turn += 1
+    h.save()?
+}
+
+/// Remembers something in place of what was there, or with nothing in it forgets it.
+fn Hub.mark(mut h: Hub, m: core.Mark) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.shelf.marks.retain({ x => x.key != m.key })
+    if m.value != "" { h.shelf.marks.push(m.clone()) }
     h.turn += 1
     h.save()?
 }
@@ -335,8 +343,7 @@ priv const H_PROJECT: u32 = 7
 priv const H_MACHINE: u32 = 8
 priv const H_READY: u32 = 9
 priv const H_DOWN: u32 = 10
-priv const H_KEEP: u32 = 11
-priv const H_KEPT: u32 = 12
+priv const H_MARK: u32 = 11
 
 priv fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
 
@@ -351,8 +358,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/reach/{label}", H_REACH)?
         b.add(.Post, "/gone", H_GONE)?
         b.add(.Post, "/down", H_DOWN)?
-        b.add(.Post, "/kept", H_KEEP)?
-        b.add(.Get, "/kept", H_KEPT)?
+        b.add(.Post, "/mark", H_MARK)?
         b.add(.Get, "/p/{id}/*rest", H_PROJECT)?
         b.add(.Post, "/p/{id}/*rest", H_PROJECT + 100, big)?
         b.add(.Get, "/m/{label}/*rest", H_MACHINE)?
@@ -368,10 +374,13 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let (key, port) = hub.with_mutex({ mut h => (h.key.clone(), h.port) })
         if req.route_id() == H_PAGE {
             if given == "" { return .Reply(file(web, "index.html")) }
+            // The key moves from the address into a cookie that no script can read. It is named after the
+            // port, since a browser sends the cookies of one localhost to all of them.
             if !same(key, given) { return .Reply(http.Response.text(401, "this key does not open toron")) }
             return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron$port=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
         }
-        // It has to be our own page; through a tailnet it comes over https.
+        // A page of some other local server could speak with your cookie, so it has to be our own; through a
+        // tailnet it comes over https.
         if req.header("origin") is .Some(from) { if from != "http://$host" && from != "https://$host" { return .Reply(http.Response.text(403, "not from here")) } }
         if !same(key, req.bearer() ?? cookie(req.header("cookie") ?? "", "toron$port") ?? "") { return .Reply(http.Response.text(401, "who are you?")) }
         match req.route_id() {
@@ -417,16 +426,17 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 let part = std.json.decode_bytes<core.Part>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "let what go?"))
                 .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.let_go(part)) is .Ok(_) }) { 200 } else { 503 }))
             }
-            // Drafts and the like, the same on every page of yours.
-            H_KEEP => .Reply(http.Response.status(if (try std.sys.Fs.write_atomic("${hub.with_mutex({ mut h => h.home.clone() })}/kept", req.body_bytes())) is .Ok(_) { 200 } else { 503 }))
-            H_KEPT => .Reply(http.Response.text(200, std.sys.Fs.read_text("${hub.with_mutex({ mut h => h.home.clone() })}/kept") ?? "{}"))
+            H_MARK => {
+                let mark = std.json.decode_bytes<core.Mark>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "remember what?"))
+                .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.mark(mark)) is .Ok(_) }) { 200 } else { 503 }))
+            }
             H_DOWN => {
                 hub.with_mutex({ mut h => h.down = true })
                 .Reply(http.Response.status(200))
             }
             _ => {
                 let whose = req.param(0) ?? ""
-                let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? return .Reply(http.Response.text(503, "$whose is not there right now"))
+                let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? return .Reply(http.Response.text(503, "It is still coming up, or not to be reached. Try again in a moment."))
                 let to = http.ClientRequest.new(req.method(), "http://127.0.0.1:${c.port}/${req.param(1) ?? ""}${if query == "" { "" } else { "?$query" }}")
                 to.headers.set("Authorization", "Bearer ${c.key}") catch { _ => return .Reply(http.Response.status(500)) }
                 if !req.body_bytes().is_empty() { to.body = .Bytes(req.body_bytes().to_vec()) }
@@ -481,6 +491,7 @@ fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net } fai
             if h.projects[i].door is .Some(c) { let _ = try c.call("POST", "/down", "") }
             let _ = try h.shelf.projects.remove(i)
             let _ = try h.projects.remove(i)
+            h.shelf.marks.retain({ m => !m.key.starts_with("$id/") })
             break
         }
         .Machine(label) => for i in 0..h.shelf.machines.len() {
@@ -538,4 +549,27 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
         }
     }
     0
+}
+
+fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
+    let kind = match name {
+        "index.html" => "text/html; charset=utf-8"
+        "app.js" | "touch.js" | "icons.js" => "text/javascript; charset=utf-8"
+        "app.webmanifest" => "application/manifest+json"
+        "icon.svg" => "image/svg+xml"
+        "icon.png" => "image/png"
+        "app.css" => "text/css; charset=utf-8"
+        "app.wasm" => "application/wasm"
+        _ => return http.Response.status(404)
+    }
+    let bytes = std.sys.Fs.read("$web/$name") catch { std.sys.IoError { .. } => return http.Response.status(404) }
+    http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+}
+
+fn cookie(header: str, name: str) -> Option<str> {
+    for pair in header.split(";") { 
+        let pair = pair.trim()
+        if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) }
+    }
+    .None
 }

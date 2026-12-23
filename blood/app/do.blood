@@ -1,0 +1,541 @@
+/// What you can do, and what that changes.
+namespace app
+
+@derive(Eq)
+pub enum Msg {
+    Go { place: Place }
+    /// From a page back to the list, on a phone.
+    Back
+    List { what: str }
+    New
+    /// A press that is taken and does nothing.
+    Stay
+    Shut
+    Draft { to: To, text: str }
+    /// Puts what you last sent back into an empty field.
+    Recall { to: To }
+    Send { to: To }
+    /// Answers with one of the words the question offered.
+    Say { room: str, ask: u64, text: str }
+    /// You looked, and it may go to main.
+    Fine { room: str, ask: u64 }
+    Plan
+    /// Lets a plan start.
+    Start { room: str, ask: u64 }
+    Drop { room: str, ask: u64 }
+    /// Has what landed for it taken out again.
+    Undo { room: str, ask: u64 }
+    /// Has it asked again every `ms`, or with 0 no longer.
+    Every { room: str, ask: u64, ms: i64 }
+    /// Ends the turns of everybody in a thread and keeps them still, or lets them go on.
+    Stop { room: str, seats: Vec<u64> }
+    Resume { room: str, seats: Vec<u64> }
+    Leave { room: str, seat: u64 }
+    /// Puts a thread away, or brings it back.
+    Away { room: str, ask: u64, on: bool }
+    Panel
+    Side { tab: Tab }
+    One { ask: Option<u64> }
+    Fold { key: str }
+    Line { program: u64, row: u64 }
+    Menu { what: Menu }
+    /// Goes on with a captain for a new thread.
+    Who { room: str, seat: u64 }
+    /// Changes the captain that is chosen, without going to its page.
+    Turn { room: str, seat: u64, field: str, value: str }
+    Ask { kind: Asking, hub: str, back: bool }
+    /// What is typed into a dialog.
+    Type { text: str }
+    Github
+    /// Takes one of what a dialog shows.
+    Spot { name: str }
+    Ok
+    Set { field: str, value: str }
+    Crews { by: i64 }
+    Save
+    Pref { key: str, value: str }
+    Remove { room: str }
+    Forget { hub: str }
+    KeepKey { to: To }
+    LeaveKey { to: To }
+    DropKey { room: str, name: str }
+    /// Opens the finder, or closes it.
+    Find
+    Seek { text: str }
+    /// An `@` was typed: whatever is picked next is named there.
+    Mention { to: To }
+    Pick { by: i64 }
+    Take
+    TakeThis { place: Place }
+}
+
+@derive(Eq, Copy)
+pub enum Menu { Thread, Who, Model, Crew }
+
+/// What a dialog is about.
+@derive(Eq)
+pub enum Asking {
+    Add, New, Folder, Github, Far, On, Machine
+    /// Somebody else for a project: who judges, or another repository.
+    Join { room: str, role: core.Role }
+    /// Before something goes that you may want back.
+    Sure { title: str, about: str, yes: str, does: Doom }
+}
+@derive(Eq)
+pub enum Doom { Project { room: str }, Captain { room: str, seat: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 } }
+
+pub struct Dialog {
+    kind: Asking
+    hub: str = ""
+    /// It was opened from another one.
+    back: bool = false
+    q: str = ""
+    github: bool = false
+    at: str = ""
+    spots: Vec<core.Spot> = []
+    labels: Vec<str> = []
+    /// What is going on, and what went wrong.
+    busy: str = ""
+    why: str = ""
+}
+
+/// A captain while you change it.
+pub struct Form { room: str, seat: Option<u64>, post: core.Post }
+
+/// `msg` with what was typed in it, when it wants that.
+pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
+    match move msg {
+        .Draft { to, .. } => .Draft { to, text: value.clone() }
+        .Seek { .. } => .Seek { text: value.clone() }
+        .Type { .. } => .Type { text: value.clone() }
+        .Set { field, .. } => .Set { field, value: value.clone() }
+        other => other
+    }
+}
+
+/// What a key means when nothing under the cursor wants it.
+pub fn Model.key(m: Model, key: str) -> Option<Msg> {
+    if key == "mod+k" { return .Some(.Find) }
+    if key == "Escape" { return if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.panel { .Some(.Panel) } else { .None } }
+    if m.find is .Some(_) || m.dialog is .Some(_) { return .None }
+    if key == "/" { return .Some(.Find) }
+    if key == "n" { return .Some(.New) }
+    if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
+        let r = m.room_of(room)
+        if ask < r.world.asks.len() && r.world.open(ask) && r.world.asks[ask].kind is .Reply { choices } { for i in 0..choices.len() { if key == "${i + 1}" { return .Some(.Say { room: room.clone(), ask, text: choices[i].clone() }) } } }
+    }
+    .None
+}
+
+fn Model.go(mut m: Model, move place: Place) {
+    let same = m.at == place
+    m.at = place
+    m.kept.at = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
+    m.inside = true
+    m.menu = .None
+    m.find = .None
+    m.dialog = .None
+    m.line = .None
+    if same { return }
+    m.word = ""
+    m.one = .None
+    m.body = .None
+    m.form = .None
+    match m.at.clone() {
+        .Home { room, seat } => {
+            let (room, seat) = m.chosen(room, seat)
+            m.at = .Home { room: room.clone(), seat }
+            if seat != 0 {
+                m.kept.room = room.clone()
+                m.kept.seat = seat
+                m.keys_of(room)
+                let r = m.room_of(room)
+                m.list(r.hub, harness_of(r.world.seats[seat].model))
+            }
+        }
+        .Fresh(room) => {
+            let r = m.room_of(room)
+            let name = "ada"
+            for n in ["ada", "otto", "june", "ines", "milo", "vera", "hugo", "nora"] { if !m.rooms.any({ x => x.captains().any({ s => x.world.seats[s].name == n }) }) { name = n.clone(); break } }
+            m.form = .Some(Form { room: room.clone(), seat: .None, post: core.Post { name, model: "", most: 3 } })
+            if m.hubs[m.hub(r.hub)].have is .None { m.wish(r.hub, .Have) }
+            m.settle()
+        }
+        .Captain { room, seat } => {
+            let r = m.room_of(room)
+            if seat < r.world.seats.len() { m.form = .Some(Form { room: room.clone(), seat: .Some(seat), post: post_of(r.world.seats[seat]) }) }
+            m.settle()
+        }
+        .File { room, path } => m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room, path })
+        .Settings(tab) => {
+            if tab == "usage" { for r in m.rooms.clone() { m.send("${r.base()}/said/0", .None, .Spent(r.who.clone())) } }
+            if tab == "projects" { for r in m.rooms.clone() { m.keys_of(r.who) } }
+            if tab == "agents" { for h in m.hubs.clone() { m.wish(h.label, .Have); if h.have is .Some(x) { for one in x.harnesses { m.list(h.label, one) } } } }
+        }
+        .Thread { room, ask } => {
+            m.keys_of(room)
+            // What its agents run on goes by the names that their harnesses give it.
+            let r = m.room_of(room)
+            if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { for on in [r.world.seats[s].model.clone(), r.world.seats[s].crew.clone(), r.world.seats[s].stand.clone()] { if on != "" { m.list(r.hub, harness_of(on)) } } } }
+        }
+        .Agents(_) => {}
+    }
+    m.look()
+}
+
+priv fn Model.keys_of(mut m: Model, room: str) { if m.room(room) is .Some(_) { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room: room.clone() }) } }
+
+/// The captain a new thread goes to: the one asked for, or who had the last one, or anybody.
+fn Model.chosen(m: Model, room: str, seat: u64) -> (str, u64) {
+    for (who, s) in [(room.clone(), seat), (m.kept.room.clone(), m.kept.seat)] {
+        let r = m.room_of(who)
+        if r.captains().contains(s) { return (who.clone(), s) }
+        // Any captain of the project that was asked for.
+        if who != "" && who == room && !r.captains().is_empty() { return (who.clone(), r.captains()[0]) }
+    }
+    for r in m.rooms { if !r.captains().is_empty() { return (r.who.clone(), r.captains()[0]) } }
+    ("", 0)
+}
+
+fn post_of(s: core.Seat) -> core.Post {
+    core.Post { name: s.name.clone(), model: s.model.clone(), words: s.words.clone(), crew: s.crew.clone(), most: s.most, panes: s.panes.clone(), stand: s.stand.clone(), crew_stand: s.crew_stand.clone(), first: s.first }
+}
+
+/// Fills in what a new captain runs on from what is there, and asks for the lists its page shows.
+/// Nothing that costs money by the call is chosen for you: of OpenCode's models only a free one.
+fn Model.settle(mut m: Model) {
+    let .Some(f) = m.form.clone() else { return }
+    let hub = m.room_of(f.room).hub
+    let have = m.hubs[m.hub(hub)].have.clone() ?? return
+    if f.seat is .None {
+        let first = if have.harnesses.is_empty() { "" } else { have.harnesses[0].clone() }
+        if f.post.model == "" && first != "" { f.post.model = first.clone() }
+        if f.post.crew == "" && f.post.most > 0 && first != "" { f.post.crew = if have.harnesses.any({ h => h == "opencode" }) { "opencode" } else { first } }
+        if f.post.panes == "" && !have.panes.is_empty() { f.post.panes = have.panes[0].clone() }
+    }
+    for on in [f.post.model.clone(), f.post.crew.clone(), f.post.stand.clone(), f.post.crew_stand.clone()] { if on != "" { m.list(hub, harness_of(on)) } }
+    if f.seat is .None && f.post.crew == "opencode" {
+        for l in m.hubs[m.hub(hub)].lists { if l.harness == "opencode" && f.post.crew == "opencode" { for one in l.models { if one.free { f.post.crew = "opencode:${one.id}"; break } } } }
+    }
+    m.form = .Some(f)
+}
+
+/// What a field of a captain becomes.
+priv fn refit(mut p: core.Post, field: str, value: str) {
+    match field {
+        "name" => p.name = value.clone()
+        "words" => p.words = value.clone()
+        // Another harness has other models.
+        "harness" => p.model = value.clone()
+        "model" => p.model = if value == "" { harness_of(p.model) } else { "${harness_of(p.model)}:$value" }
+        "crew-harness" => p.crew = value.clone()
+        "crew-model" => p.crew = if value == "" { harness_of(p.crew) } else { "${harness_of(p.crew)}:$value" }
+        "stand" => p.stand = value.clone()
+        "stand-model" => p.stand = if value == "" { harness_of(p.stand) } else { "${harness_of(p.stand)}:$value" }
+        "crew-stand" => p.crew_stand = value.clone()
+        "crew-stand-model" => p.crew_stand = if value == "" { harness_of(p.crew_stand) } else { "${harness_of(p.crew_stand)}:$value" }
+        "panes" => p.panes = value.clone()
+        "first" => p.first = value == "yes"
+        "most" => p.most = std.text.parse_u64(value) ?? p.most
+        _ => {}
+    }
+    if p.stand == p.model { p.stand = "" }
+    if p.crew_stand == p.crew { p.crew_stand = "" }
+}
+
+/// Who goes on in a thread: whoever had it, or a captain that is still here.
+fn Room.heir(r: Room, t: Vec<u64>) -> Option<u64> {
+    if r.captain_of(t) is .Some(s) { return .Some(s) }
+    let all = r.captains()
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+pub fn Model.on(mut m: Model, move msg: Msg) {
+    match move msg {
+        .Stay => {}
+        .Go(place) => m.go(place)
+        .Back => { m.inside = false; m.panel = false; if m.list == "settings" { m.list = "threads" } }
+        .List(what) => { m.list = what.clone(); if what == "settings" { m.go(.Settings { tab: "general" }) } }
+        .New => {
+            let (room, seat) = m.chosen("", 0)
+            if seat == 0 && !m.rooms.is_empty() { m.go(.Fresh { room: m.rooms[m.rooms.len() - 1].who.clone() }) } else { m.go(.Home { room, seat }) }
+        }
+        .Shut => { m.dialog = .None; m.menu = .None; m.find = .None }
+        .Draft { to, text } => m.set_draft(to, text)
+        .Recall(to) => { let text = m.last.clone(); m.set_draft(to, text) }
+        .Send(to) => m.send_words(to)
+        .Say { room, ask, text } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
+        .Fine { room, ask } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text: "You said yes." })
+        .Plan => m.plan = !m.plan
+        .Start { room, ask } => m.tell(room, .Go(ask))
+        .Drop { room, ask } => m.tell(room, .Drop { by: core.YOU, epoch: 0, ask, why: "you took it back" })
+        .Undo { room, ask } => { m.menu = .None; if m.room_of(room).world.undo(ask) is .Some(x) { m.tell(room, x) } }
+        .Every { room, ask, ms } => { m.menu = .None; m.tell(room, .Every { ask, ms, next: m.now + ms }) }
+        .Stop { room, seats } => {
+            m.menu = .None
+            let r = m.room_of(room)
+            for s in seats { if !(r.world.seats[s].at is .Capped | .Gone) || r.world.seats[s].until != core.HELD { m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until: core.HELD, why: "you stopped it" }) } }
+        }
+        .Resume { room, seats } => {
+            m.menu = .None
+            let r = m.room_of(room)
+            for s in seats { if r.held(s) { m.tell(room, .Uncap(s)) } }
+        }
+        .Leave { room, seat } => { m.tell(room, .Retire(seat)); if m.at is .Captain { .. } { m.go(.Home { room: "", seat: 0 }) } }
+        .Away { room, ask, on } => {
+            m.menu = .None
+            let r = m.room_of(room)
+            let t = r.thread(ask) ?? return
+            m.send(hub_path(r.hub, "mark"), .Some(std.json.encode(core.Mark { key: "${r.id}/${t[0]}", value: "${if on { "away" } else { "seen" }} ${t[t.len() - 1]}" })), .Any)
+        }
+        .Panel => m.panel = !m.panel
+        .Side(tab) => { m.tab = tab; m.one = .None; m.panel = true }
+        .One(ask) => { m.one = ask; m.tab = .Crew; m.panel = true }
+        .Fold(key) => if m.open.any({ k => k == key }) { m.open.retain({ k => k != key }) } else { m.open.push(key) }
+        .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
+        .Menu(what) => {
+            m.menu = if m.menu == .Some(what) { .None } else { .Some(what) }
+            if what is .Model { let (room, seat) = m.about(); let r = m.room_of(room); if seat != 0 { m.list(r.hub, harness_of(r.world.seats[seat].model)) } }
+        }
+        .Who { room, seat } => { m.menu = .None; m.kept.room = room.clone(); m.kept.seat = seat; m.at = .Home { room: room.clone(), seat }; m.keys_of(room) }
+        .Turn { room, seat, field, value } => {
+            m.menu = .None
+            let post = post_of(m.room_of(room).world.seats[seat])
+            refit(mut post, field, value)
+            m.tell(room, .Lead { seat: .Some(seat), post })
+        }
+        .Ask { kind, hub, back } => m.ask(kind, hub, back)
+        .Type(text) => if m.dialog.clone() is .Some(d) {
+            d.q = text.clone()
+            d.why = ""
+            m.dialog = .Some(d.clone())
+            // A path is looked into as it is typed.
+            if d.kind is .Folder && (text.ends_with("/") || text == "" || text == "~") { m.wish(d.hub, .Look { at: if text == "" { "~" } else { text } }) }
+        }
+        .Github => if m.dialog.clone() is .Some(d) { d.github = !d.github; m.dialog = .Some(d) }
+        .Spot(name) => if m.dialog.clone() is .Some(d) { d.q = name; m.dialog = .Some(d); m.on(.Ok) }
+        .Ok => m.ok()
+        .Set { field, value } => if m.form.clone() is .Some(f) {
+            refit(mut f.post, field, value)
+            m.form = .Some(f)
+            m.settle()
+        }
+        .Crews(by) => if m.form.clone() is .Some(f) {
+            let n = f.post.most.to_i64() + by
+            if n >= 0 && n <= core.CREWS.to_i64() {
+                f.post.most = n.to_u64()
+                if n == 0 { f.post.crew = ""; f.post.crew_stand = "" } else if f.post.crew == "" { f.post.crew = harness_of(f.post.model) }
+                m.form = .Some(f)
+                m.settle()
+            }
+        }
+        .Save => if m.form.clone() is .Some(f) {
+            f.post.name = f.post.name.trim()
+            f.post.words = f.post.words.trim()
+            if f.post.name == "" || f.post.model == "" { return }
+            m.tell(f.room, .Lead { seat: f.seat, post: f.post.clone() })
+            m.word = ""
+        }
+        .Pref { key, value } => match key { "word" => m.word = "", "look" => m.kept.look = value, "glass" => m.kept.glass = value, _ => m.kept.tell = value == "yes" }
+        .Remove(room) => { let r = m.room_of(room); m.send(hub_path(r.hub, "gone"), .Some(std.json.encode(core.Part.Project { id: r.id })), .Any) }
+        .Forget(hub) => m.send("gone", .Some(std.json.encode(core.Part.Machine { label: hub })), .Any)
+        .KeepKey(to) => {
+            let text = m.draft(to)
+            let key = secret_in(text) ?? return
+            let room = m.goes(to)
+            let r = m.room_of(room)
+            let name = key_called(key)
+            let n: u64 = 2
+            while r.keys.contains(name) { name = "${key_called(key)}_$n"; n += 1 }
+            m.set_draft(to, text.replace(key, "$$$name"))
+            for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].keys.push(name.clone()) } }
+            m.send("${r.base()}/key/$name", .Some(key), .Key { room })
+        }
+        .LeaveKey(to) => if secret_in(m.draft(to)) is .Some(key) { m.open.push("key $key") }
+        .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
+        .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
+        .Seek(text) => m.seek(text)
+        .Mention(to) => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); m.find = .Some(next) }
+        .Pick(by) => if m.find is .Some(f) {
+            let to = f.pick.to_i64() + by
+            if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }
+        }
+        .Take => if m.find is .Some(f) && f.pick < f.hits.len() { let (into, hit) = (f.into.clone(), f.hits[f.pick].clone()); m.take(into, hit) }
+        .TakeThis(place) => {
+            let f = m.find.clone() ?? return
+            for h in f.hits { if h.place == place { m.take(f.into, h); return } }
+        }
+    }
+}
+
+/// The captain that is spoken of on this page.
+fn Model.about(m: Model) -> (str, u64) {
+    match m.at {
+        .Thread { room, ask } => { let r = m.room_of(room); (room.clone(), if r.thread(ask) is .Some(t) { r.heir(t) ?? 0 } else { 0 }) }
+        .Home { room, seat } => m.chosen(room, seat)
+        .Captain { room, seat } => (room.clone(), seat)
+        _ => ("", 0)
+    }
+}
+
+/// The project that words for `to` go to.
+fn Model.goes(m: Model, to: To) -> str {
+    match to {
+        .New => { let (room, _) = m.about(); room }
+        .Thread { room, .. } | .Answer { room, .. } | .Seat { room, .. } | .Line { room, .. } => room.clone()
+    }
+}
+
+/// Sends what you typed to where it belongs.
+priv fn Model.send_words(mut m: Model, to: To) {
+    let text = m.draft(to).trim()
+    if text == "" || m.key_in(text) is .Some(_) { return }
+    let room = m.goes(to)
+    let r = m.room_of(room)
+    if !r.here { return }
+    let was = text.clone()
+    // Whoever reads this finds the key by its name.
+    let named: Vec<str> = []
+    for k in r.keys { if text.contains("$$$k") { named.push("$$$k") } }
+    if !named.is_empty() { text = "$text\n\n(${std.text.join(named, ", ")} ${if named.len() == 1 { "is" } else { "are" }} in the environment of the commands you run. Never print ${if named.len() == 1 { "it" } else { "them" }}.)" }
+    let you = core.YOU
+    let reply = core.Kind.Reply { choices: [] }
+    let x: core.In = match to {
+        .New => {
+            let (_, seat) = m.about()
+            if seat == 0 { return }
+            m.coming_thread = .Some((room.clone(), text.clone()))
+            .Ask { by: you, epoch: 0, parent: .None, to: .Some(seat), kind: reply, text, after: [], plan: m.plan }
+        }
+        .Thread { ask, .. } => {
+            let t = r.thread(ask) ?? return
+            let last = t[t.len() - 1]
+            let wait = r.needs(t)
+            // Words answer what was asked last of you; about a change they say what is to be different.
+            if !wait.is_empty() && r.world.asks[wait[0]].to == .Some(you) {
+                .Answer { by: you, epoch: 0, ask: wait[0], ok: !(r.world.asks[wait[0]].kind is .Review { .. }), text }
+            } else if r.world.open(last) && r.captain_of(t) is .Some(_) {
+                .Ask { by: you, epoch: 0, parent: .Some(last), to: r.world.asks[last].to, kind: reply, text, after: [] }
+            } else {
+                .Ask { by: you, epoch: 0, parent: .None, to: .Some(r.heir(t) ?? return), kind: reply, text, after: [last] }
+            }
+        }
+        .Answer { ask, .. } => .Answer { by: you, epoch: 0, ask, ok: true, text }
+        .Seat { seat, .. } => .Ask { by: you, epoch: 0, parent: .None, to: .Some(seat), kind: if r.world.seats[seat].role is .Neighbour { reply } else { core.Kind.Note }, text, after: [] }
+        .Line { program, row, .. } => {
+            m.line = .None
+            let p = r.world.programs[program]
+            // Before it is on main the change goes back with these words; later they are news.
+            for a in r.world.duties(you) { if r.world.asks[a].kind is .Review(q) && q == program { m.say(room, .Answer { by: you, epoch: 0, ask: a, ok: false, text: "${r.place_of(program, row)}: $text" }, to, was); m.set_draft(to, ""); return } }
+            .Ask { by: you, epoch: 0, parent: .None, to: r.world.asks[p.asks[0]].to, kind: .Note, text: "${r.place_of(program, row)}: $text", after: [] }
+        }
+    }
+    m.last = was.clone()
+    m.set_draft(to, "")
+    if to is .New { m.plan = false }
+    m.say(room, x, to, was)
+}
+
+/// Opens a dialog, and asks for what it shows.
+priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
+    m.menu = .None
+    m.find = .None
+    let d = Dialog { kind: kind.clone(), hub: hub.clone(), back }
+    match kind {
+        .Folder => { d.busy = "Looking"; m.wish(hub, .Look { at: "~" }) }
+        .Github => { d.busy = "Asking GitHub"; m.wish(hub, .Repos) }
+        .Machine => { d.busy = "Asking Rex"; m.wish("", .Hosts) }
+        .Join { room, .. } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
+        _ => {}
+    }
+    m.dialog = .Some(d)
+}
+
+/// What the main button of a dialog does.
+priv fn Model.ok(mut m: Model) {
+    let d = m.dialog.clone() ?? return
+    let q = d.q.trim()
+    match d.kind.clone() {
+        .New => if q != "" { d.busy = "Making it"; m.wish(d.hub, .New { name: q, github: d.github }); m.dialog = .Some(d) }
+        .Folder => if q != "" { d.busy = "Taking it in"; m.wish(d.hub, .Folder { path: q }); m.dialog = .Some(d) }
+        .Github => if q != "" { d.busy = "Cloning it"; m.wish(d.hub, .Clone { from: q }); m.dialog = .Some(d) }
+        .Machine => if q != "" {
+            if d.labels.any({ l => l == q }) { m.reach(q); return }
+            // It gets the name it has in its address.
+            let host = q.split("@")
+            let label = host[host.len() - 1].split(".")[0].split(":")[0].clone()
+            d.busy = "Telling Rex"
+            m.wish("", .Host { label, at: q })
+            m.dialog = .Some(d)
+        }
+        .Join { room, role } => if q != "" {
+            let r = m.room_of(room)
+            let name = if role is .Reviewer { "judge" } else { let parts = q.split("/"); parts[parts.len() - 1].clone() }
+            let n: u64 = 2
+            let base = name.clone()
+            while r.world.seats.any({ s => s.name == name }) { name = "$base$n"; n += 1 }
+            m.tell(room, .Join { name, role, model: if role is .Neighbour { "toron:$q" } else { q } })
+            m.dialog = .None
+        }
+        .Sure { does, .. } => {
+            m.dialog = .None
+            match does {
+                .Project(room) => m.on(.Remove(room))
+                .Captain { room, seat } => m.on(.Leave { room, seat })
+                .Machine(hub) => m.on(.Forget(hub))
+                .Thread { room, ask } => m.on(.Drop { room, ask })
+            }
+        }
+        .Add | .Far | .On => {}
+    }
+}
+
+/// Whether you stopped `seat`.
+fn Room.held(r: Room, seat: u64) -> bool { r.world.seats[seat].at is .Capped && r.world.seats[seat].until == core.HELD }
+
+/// Asks for the names of the files of the project that is on screen.
+priv fn Model.files_of(mut m: Model) {
+    let (room, _) = m.about()
+    if m.room(room) is .None { return }
+    m.send("${m.room_of(room).base()}/code", .Some("."), .Files { room })
+}
+
+fn Model.seek(mut m: Model, text: str) {
+    let next = Find.over(m, text, m.find is .Some(f) && f.into is .Some(_))
+    if m.find is .Some(f) { next.into = f.into.clone() }
+    m.find = .Some(next)
+}
+
+/// Goes to what was found, or names it where the `@` stands.
+priv fn Model.take(mut m: Model, into: Option<To>, h: Hit) {
+    m.find = .None
+    let .Some(to) = into else { if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place.clone()) }; return }
+    let text = m.draft(to)
+    let at = std.text.rfind(text, "@") ?? text.len()
+    m.set_draft(to, "${text[..at]}${h.called()} ${if at < text.len() { text[at + 1..].clone() } else { "" }}")
+}
+
+// Keys
+
+/// A word of `text` that looks like a key somebody would not want in a conversation.
+fn secret_in(text: str) -> Option<str> {
+    let word = ""
+    for c in "$text ".chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' { std.text.push_char(mut word, c); continue }
+        for start in ["sk-", "sk_", "rk_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xapp-", "AKIA", "AIza", "npm_", "hf_", "eyJ"] {
+            if word.starts_with(start) && word.len() >= 20 && std.bytes.of_str(word).any({ b => b >= '0' && b <= '9' }) { return .Some(word) }
+        }
+        word = ""
+    }
+    .None
+}
+
+/// The same, unless you said to leave that one in.
+fn Model.key_in(m: Model, text: str) -> Option<str> {
+    let key = secret_in(text) ?? return .None
+    if m.open.any({ k => k == "key $key" }) { .None } else { .Some(key) }
+}
+
+fn key_called(key: str) -> str {
+    if key.starts_with("sk-ant") { "ANTHROPIC_API_KEY" } else if key.starts_with("gh") { "GITHUB_TOKEN" } else if key.starts_with("glpat") { "GITLAB_TOKEN" } else if key.starts_with("xox") || key.starts_with("xapp") { "SLACK_TOKEN" } else if key.starts_with("AKIA") { "AWS_ACCESS_KEY_ID" } else if key.starts_with("AIza") { "GOOGLE_API_KEY" } else if key.starts_with("npm_") { "NPM_TOKEN" } else if key.starts_with("hf_") { "HF_TOKEN" } else { "API_KEY" }
+}

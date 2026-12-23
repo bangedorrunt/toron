@@ -52,7 +52,10 @@ pub enum Stand { Up, Coming, No { why: str } }
 
 /// All that one machine's app looks after.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached> }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [] }
+/// Something to remember about your things that is no work, the same on every page of yours.
+@derive(std.Json, Eq)
+pub struct Mark { pub key: str, pub value: str }
 @derive(std.Json, Eq)
 pub struct Project { pub id: u64, pub path: str, pub name: str, pub stand: Stand = .Coming }
 @derive(std.Json, Eq)

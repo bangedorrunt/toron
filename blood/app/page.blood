@@ -13,38 +13,47 @@ pub fn open() -> u64 { std.hot.box_new<Page>(Page { model: Model {} }) }
 @export("page_close")
 pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
 
-/// Folds one line of the log. `false` when it does not fit: the page starts over from the first.
+/// Takes one line of the feed. `false` when it does not fit: this page is of another version.
 @export("page_feed")
 pub fn feed(handle: u64, line: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    try {
-        if std.bytes.starts_with(line, std.bytes.of_str(core.SNAPSHOT_MARK)) {
-            p.model.set(std.json.decode_bytes<core.Snapshot>(line)?)
-            return true
-        }
-        p.model.fold(std.json.decode_bytes<core.Entry>(line)?)
-    } catch { std.json.Bad { .. } => false }
+    p.model.feed(std.text.from_utf8_lossy(line))
 }
 
-/// Says what the repository is called.
-@export("page_name")
-pub fn name(handle: u64, name: [u8]) -> bool {
+/// Where the feed goes on after a break.
+@export("page_spot")
+pub fn spot(handle: u64) -> u32 { says(handle, { p => p.model.spot() }) }
+
+/// The streams to follow, an address to a line.
+@export("page_streams")
+pub fn streams(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = std.text.join(p.model.wants(), "\n")
+    p.reply.len().to_u32()
+}
+
+/// What to look at every now and then, an address to a line.
+@export("page_polls")
+pub fn polls(handle: u64) -> u32 { says(handle, { p => std.text.join(p.model.polls(), "\n") }) }
+
+@export("page_polled")
+pub fn polled(handle: u64, path: [u8], text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.repo = std.text.from_utf8_lossy(name)
+    p.model.polled(std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(text))
     true
 }
 
-/// The seat whose doings the page should follow, or -1 for nobody's.
-@export("page_watch")
-pub fn watch(handle: u64) -> i32 {
-    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return -1i32 }
+priv fn says(handle: u64, what: fn(Page) -> str) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    match p.model.watched() { .Some(s) => s.to_i32(), .None => -1i32 }
+    p.reply = what(p)
+    p.reply.len().to_u32()
 }
 
-/// How many things wait on you.
+/// How many threads wait for you.
 @export("page_needs")
 pub fn needs(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
@@ -52,12 +61,16 @@ pub fn needs(handle: u64) -> u32 {
     p.model.waiting().to_u32()
 }
 
-/// Takes one line of what `seat` does. One it cannot read is skipped.
+/// What to call you with, as `[title, words]`; empty when you do not want to be called.
+@export("page_call")
+pub fn call(handle: u64) -> u32 { says(handle, { p => if p.model.kept.tell { std.json.encode(p.model.call()) } else { "" } }) }
+
+/// Takes one line of what is said at `path`. One it cannot read is skipped.
 @export("page_hear")
-pub fn hear(handle: u64, seat: u32, line: [u8]) -> bool {
+pub fn hear(handle: u64, path: [u8], line: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.hear(seat.to_u64(), std.json.decode_bytes<core.Said>(line) ?? return false)
+    p.model.hear(std.text.from_utf8_lossy(path), std.json.decode_bytes<core.Said>(line) ?? return false)
     true
 }
 
@@ -80,7 +93,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
     let msg = p.shown.meant(place.view_of(), name) ?? if name == "key" { p.model.key(value) ?? return false } else { return false }
-    p.model.on(msg.saying(value))
+    p.model.on(if name == "input" { msg.saying(value) } else { msg })
     true
 }
 
@@ -96,30 +109,21 @@ pub fn change(handle: u64) -> u32 {
     p.reply.len().to_u32()
 }
 
-/// Takes the oldest message for the daemon, and answers its length, 0 when there is none.
+/// Takes the oldest thing to ask of a daemon, as JSON, and answers its length, 0 when there is none.
 @export("page_take")
 pub fn take(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.reply = if p.model.out.is_empty() { "" } else { p.model.out.remove(0) ?? "" }
+    p.reply = if p.model.out.is_empty() { "" } else { std.json.encode(p.model.out.remove(0) ?? return 0u32) }
     p.reply.len().to_u32()
 }
 
-/// Takes the oldest thing to ask the daemon for, as `take` does.
-@export("page_want")
-pub fn want(handle: u64) -> u32 {
-    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Page>(handle, move p) }
-    p.reply = if p.model.wants.is_empty() { "" } else { p.model.wants.remove(0) ?? "" }
-    p.reply.len().to_u32()
-}
-
-/// What the daemon answered to a want.
-@export("page_got")
-pub fn got(handle: u64, path: [u8], text: [u8]) -> bool {
+/// What came of it.
+@export("page_reply")
+pub fn reply(handle: u64, id: u32, ok: bool, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.got(std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(text))
+    p.model.reply(id.to_u64(), ok, std.text.from_utf8_lossy(text))
     true
 }
 
@@ -128,7 +132,7 @@ pub fn got(handle: u64, path: [u8], text: [u8]) -> bool {
 pub fn keep(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.reply = std.json.encode(p.model.kept)
+    p.reply = p.model.keep()
     p.reply.len().to_u32()
 }
 
@@ -136,7 +140,7 @@ pub fn keep(handle: u64) -> u32 {
 pub fn kept(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.kept = std.json.decode_bytes<Kept>(text) ?? return false
+    p.model.again(std.json.decode_bytes<Kept>(text) ?? return false)
     true
 }
 

@@ -30,8 +30,8 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       # Only what is ours: blood-mcp also brings programs that toron has no use for and gives no rights to.
-      - run: blood check core code app daemon
-      - run: blood test core code app daemon --timeout 300
+      - run: blood check core code app daemon play
+      - run: blood test core code app daemon play --timeout 300
       - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
       - run: tools/build.sh /tmp/toron
         env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
@@ -58,12 +58,11 @@ jobs:
       - run: python3 tools/landing.py /tmp/toron 8 1
       - name: Starts when you sign in, and stays down when it was shut down
         run: |
-          mkdir "$RUNNER_TEMP/a & b" && cd "$RUNNER_TEMP/a & b" && git init -q
-          git -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -m start
-          /tmp/toron boot on --panes none
+          there() { read -r port key < ~/.toron/door && curl -fs -H "Authorization: Bearer $key" "http://localhost:$port/ready"; }
+          /tmp/toron boot on
           file=$(ls ~/Library/LaunchAgents/toron-*.plist) && plutil -lint "$file"
           launchctl bootstrap "gui/$(id -u)" "$file"
-          for _ in $(seq 50); do /tmp/toron status 2>/dev/null && break; sleep 0.2; done
-          /tmp/toron status && /tmp/toron down && sleep 12
-          ! /tmp/toron status
+          for _ in $(seq 50); do there && break; sleep 0.2; done
+          there && /tmp/toron app down && sleep 12
+          ! there
           /tmp/toron boot off && test ! -e "$file"

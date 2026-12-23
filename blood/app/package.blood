@@ -1,5 +1,5 @@
-/// The app: one inbox over everything. It folds the daemon's log through the daemon's own rules,
-/// so the two cannot disagree, and answers what changed on the page, so the page needs no rules.
+/// The app: every project of every machine on one page. It folds the daemons' logs through their own rules,
+/// so they cannot disagree, and answers what changed on the page, so the page needs no rules.
 Package {
     name: "app"
     caps: []

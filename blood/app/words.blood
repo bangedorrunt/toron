@@ -1,0 +1,100 @@
+/// The world in words and pictures that several screens share.
+namespace app
+
+fn root_of(w: core.World, a: u64) -> u64 { w.root(a) }
+
+/// What to call an ask: its first line, up to a sentence, without marks and not too long.
+fn title_of(s: str) -> str {
+    let line = first_line(s).replace("`", "").replace("**", "")
+    if line.starts_with("#") { line = line.replace("#", "").trim() }
+    // A file stands for itself by its name.
+    if line.starts_with("[") || line.starts_with("![") { let i = std.text.find(line, "](") ?? 0; if i > 0 { line = line[(std.text.find(line, "[") ?? 0) + 1..i].clone() } }
+    let end = std.text.find(line, ". ") ?? line.len()
+    if end > 80 { end = std.text.floor_char_boundary(line, 80) }
+    if end >= line.len() { return line }
+    let head = line[..end].clone()
+    if end < 80 { return head }
+    let last = std.text.rfind(head, " ") ?? end
+    "${head[..last]}..."
+}
+
+fn first_line(s: str) -> str {
+    for line in s.lines() { return line.clone() }
+    ""
+}
+
+/// How long `ms` is, in words.
+fn span(ms: i64) -> str {
+    let s = ms / 1000
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else if s < 86_400 { "${s / 3600} h ${s / 60 % 60} min" } else { "${s / 86_400} days" }
+}
+
+/// How long ago `at` was, short.
+fn ago(now: i64, at: i64) -> str {
+    let s = (now - at) / 1000
+    if at <= 0 { "" } else if s < 60 { "now" } else if s < 3600 { "${s / 60} min" } else if s < 86_400 { "${s / 3600} h" } else { "${s / 86_400} d" }
+}
+
+/// When a limit opens, as somebody waiting for it wants to know it.
+fn opens(now: i64, until: i64) -> str { if until <= now { "any moment now" } else if until - now < 60_000 { "in less than a minute" } else { "in ${span(until - now)}" } }
+
+fn count(n: u64, one: str, more: str) -> str { if n == 1 { "$n $one" } else { "$n $more" } }
+
+/// What people call a harness; toron starts it by its command.
+fn harness_name(command: str) -> str {
+    match command { "claude" => "Claude Code", "opencode" => "OpenCode", "pi" => "Pi", "toron" => "another repository", "sh" => "a program of yours", _ => command.clone() }
+}
+fn harness_of(on: str) -> str { on.split(":")[0].clone() }
+fn model_of(on: str) -> str { let h = harness_of(on); if on.len() > h.len() { on[h.len() + 1..].clone() } else { "" } }
+
+/// The same for where agents work.
+fn panes_name(kind: str) -> str { match kind { "rex" => "Rex", "" => "Rex, herd-core or tmux", _ => kind.clone() } }
+
+/// `harness:model` in words, with the name its harness gives the model where that is known.
+fn Model.on_words(m: Model, r: Room, on: str) -> str {
+    let model = model_of(on)
+    if model == "" { return harness_name(harness_of(on)) }
+    for h in m.hubs { if h.label == r.hub { for l in h.lists { if l.harness == harness_of(on) { for one in l.models { if one.id == model { return one.name.clone() } } } } } }
+    let parts = model.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+// Pictures
+
+/// One of the icons in `icons.js`.
+fn icon(name: str, class: str = "") -> Node { .El(El { tag: "i", attrs: [("class", if class == "" { "i" } else { "i $class" }), ("icon", name.clone()), ("aria-hidden", "true")] }) }
+
+/// A round button that is only an icon.
+fn tool(name: str, what: str, move msg: Msg, class: str = "") -> Node {
+    el("button", if class == "" { "tool" } else { "tool $class" }, [icon(name)]).with("aria-label", what).with("title", what).when("click", move msg)
+}
+
+fn btn(what: str, class: str, move msg: Msg) -> Node { words("button", if class == "" { "btn" } else { "btn $class" }, what).when("click", move msg) }
+
+/// Each name has a color of its own.
+priv fn hue(s: str) -> u64 {
+    let h: u64 = 7
+    for b in std.bytes.of_str(s) { h = (h * 31 + b.to_u64()) % 360 }
+    h
+}
+
+/// A project as a small square with its letters.
+fn square(name: str) -> Node {
+    let letters = ""
+    for c in std.text.upper(name).chars() { if letters.len() < 2 && (c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') { std.text.push_char(mut letters, c) } }
+    words("span", "sq", if letters == "" { "?" } else { letters }).with("style", "--h:${hue(name)}")
+}
+
+/// An agent as a face.
+fn face(name: str, class: str = "") -> Node {
+    let first = ""
+    for c in std.text.upper(name).chars() { if first == "" { std.text.push_char(mut first, c) } }
+    words("span", if class == "" { "face" } else { "face $class" }, if first == "" { "?" } else { first }).with("style", "--h:${hue("${name}x")}")
+}
+
+/// A line that says something of itself and offers something at its end.
+fn set_line(name: str, about: str, move at_end: Node) -> Node {
+    el("div", "set", [el("span", "grow", [text(name), words("small", "", about)]), at_end])
+}
+
+fn stood(class: str, picture: str, what: str) -> Node { el("span", "st $class", [icon(picture), text(what)]) }

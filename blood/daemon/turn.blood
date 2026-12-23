@@ -115,4 +115,7 @@ pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) ne
 }
 
 /// Where the id of `seat`'s session is kept. One harness cannot go on with another's.
-pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/session-${h.world.seats[seat].model.split(":")[0]}" }
+pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/session-${h.runs_on(seat).split(":")[0]}" }
+
+/// What the process of `seat` was started on, as `harness:model`.
+fn House.runs_on(h: House, seat: u64) -> str { let s = h.world.seats[seat]; if s.runs == "" { s.model.clone() } else { s.runs.clone() } }

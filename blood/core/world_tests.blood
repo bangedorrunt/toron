@@ -18,6 +18,8 @@ pub fn In.word(x: In) -> str {
         .Release(_) => "release"
         .Retire(_) => "retire"
         .Ask { .. } => "ask"
+        .Go(_) => "go"
+        .Behind { .. } => "behind"
         .Answer { .. } => "answer"
         .Drop { .. } => "drop"
         .Every { .. } => "every"
@@ -47,7 +49,7 @@ pub fn In.detail(x: In) -> str {
         .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
         .Drop { by, ask, .. } => "by $by ask $ask"
-        .Late(a) => "ask $a"
+        .Late(a) | .Go(a) => "ask $a"
         .Send { by, asks, .. } => "by $by asks ${ids(asks)}"
         .Back { program, .. } => "program $program"
         .Gate(m) => ids(m)
@@ -77,6 +79,10 @@ priv struct Small {
     again: bool = false
     /// Whether there is a second captain, and both are changed and hire their own crew.
     lead: bool = false
+    /// Whether you talk to a captain that is at it, want to see its plan, and look before things land.
+    talk: bool = false
+    /// Whether another model stands in for one that gives nothing.
+    stand: bool = false
     /// Whether runs may go on for ever: every launch counts as the first.
     loops: bool = false
 }
@@ -166,9 +172,17 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         if room { for a in 0..w.asks.len() { out.push(.Again { ask: a, at: w.asks[a].next }) } }
     }
     if m.halts { out.push(.Halt("stuck")) }
+    if m.talk {
+        for a in 0..w.asks.len() {
+            out.push(.Go(a))
+            if room { out.push(.Ask { by: YOU, epoch: 0, parent: .Some(a), to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [] }) }
+            if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: false, text: "no" }) }
+        }
+        for p in 1..w.programs.len() { out.push(.Behind { program: p, of: p - 1 }) }
+    }
     if m.lead {
         // The captains are alike, so one of them is changed.
-        for most in [0u64, 1] { out.push(.Lead { seat: .Some(1), name: "one", model: "b:big", words: "", crew: if most == 0 { "" } else { "b:small" }, most }) }
+        for most in [0u64, 1] { out.push(.Lead { seat: .Some(1), post: Post { name: "one", model: "b:big", crew: if most == 0 { "" } else { "b:small" }, most } }) }
         for c in [1u64, 2] { out.push(.Hire { of: c, name: "new${w.seats.len()}" }) }
         if w.staff() is .Some(x) { out.push(x) }
     }
@@ -181,7 +195,7 @@ impl verify.Model<World, In> for Small {
         let w = World.new()
         w.limits = Limits { nudges: 0, reds: 1, crashes: 1 }
         let no: Option<No> = .None
-        for x in if m.lead { two() } else { start() } { no = w.step(x) }
+        for x in if m.lead { two() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
         assert no is .None
         out.push(move w)
     }
@@ -201,6 +215,9 @@ impl verify.Model<World, In> for Small {
         }
         // A broken step law is carried into the state, where `check` sees it.
         if step_broken(s, a, now) is .Some(why) { now.seats[YOU].name = why }
+        if m.talk && a is .Landed { .. } {
+            for p in s.gating { if s.for_you(p) && !s.asks.any({ a => a.kind is .Review(q) && q == p && a.to == .Some(YOU) && a.end is .Paid { .. } }) { now.seats[YOU].name = "what you want to see first lands after you have" } }
+        }
         // Only a name for commits: no rule reads it, and it would count for ever.
         now.group = 0
         if m.loops { for i in 1..now.seats.len() { if now.seats[i].epoch > 1 { now.seats[i].epoch = 1 } } }
@@ -249,10 +266,21 @@ priv fn start() -> Vec<In> {
 /// You and two captains with an objective each, who hire for themselves.
 priv fn two() -> Vec<In> {
     [
-        .Lead { seat: .None, name: "one", model: "a:big", words: "", crew: "a:small", most: 1 }
-        .Lead { seat: .None, name: "two", model: "a:big", words: "", crew: "a:small", most: 1 }
+        .Lead { seat: .None, post: Post { name: "one", model: "a:big", crew: "a:small", most: 1 } }
+        .Lead { seat: .None, post: Post { name: "two", model: "a:big", crew: "a:small", most: 1 } }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "", after: [] }
+    ]
+}
+
+/// You and a captain of one crew, who shows its plan, whose crew's work you look at, or who has a
+/// model to stand in.
+priv fn shy(m: Small) -> Vec<In> {
+    [
+        .Lead { seat: .None, post: Post { name: "captain", model: "a:big", crew: "a:small", most: 1, stand: if m.stand { "b:big" } else { "" }, crew_stand: if m.stand { "b:small" } else { "" }, first: m.talk } }
+        .Join { name: "crew", role: .Crew, model: "a:small" }
+        .Join { name: "other", role: .Crew, model: "a:small" }
+        .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [], plan: m.talk }
     ]
 }
 
@@ -273,6 +301,9 @@ test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small {
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
 test "captains with a crew of their own" { provide { std.sys.Host } { walk("captains", Small { asks: 3, epochs: 1, programs: 1, faults: false, lead: true }, 700_000) } }
+
+test "a plan you see first, words in between, and a look before main" { provide { std.sys.Host } { walk("talk", Small { asks: 4, epochs: 1, programs: 1, faults: false, talk: true }, 700_000) } }
+test "another model stands in" { provide { std.sys.Host } { walk("stand", Small { asks: 2, epochs: 3, programs: 1, stand: true, ears: true }, 700_000) } }
 
 /// Steps `w`, which must accept it.
 priv fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
@@ -374,7 +405,7 @@ test "a name is one word that nobody here has, and whoever had it before keeps i
 test "a captain hires for its own work alone, side by side, and lets go of whom it no longer may have" {
     let w = World.new()
     for x in two() { does(mut w, x) }
-    does(mut w, .Lead { seat: .Some(1), name: "one", model: "a:big", words: "No new dependencies.", crew: "a:small", most: 3 })
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "one", model: "a:big", words: "No new dependencies.", crew: "a:small", most: 3 } })
     for n in 0..3 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }
     for _ in 0..9 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
     // Three pieces, three crew, one each; the other captain has nothing to hand out and hired nobody.
@@ -382,15 +413,15 @@ test "a captain hires for its own work alone, side by side, and lets go of whom 
     for a in 2..5 { assert w.asks[a].to is .Some(s) && w.seats[s].of == .Some(1) && w.duties(s).len() == 1 }
     assert w.brief(3).contains("Always keep in mind: No new dependencies.") && w.brief(3).contains("work for one")
     // On another model all of them start anew; with fewer, whoever is free goes.
-    does(mut w, .Lead { seat: .Some(1), name: "uno", model: "b:big", words: "", crew: "b:small", most: 1 })
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "uno", model: "b:big", crew: "b:small", most: 1 } })
     for s in w.crew_of(1) { assert w.seats[s].model == "b:small" }
     assert w.staff() is .None && w.handle(1) == "one"
     does(mut w, .Drop { by: YOU, epoch: 0, ask: 0, why: "" })
     for _ in 0..9 { if w.staff() is .Some(x) { does(mut w, x) } }
     assert w.crew_of(1).len() == 1
     does(mut w, .Retire(1))
-    assert w.crew_of(1).is_empty() && w.step(.Lead { seat: .Some(1), name: "one", model: "x", words: "", crew: "", most: 0 }) == .Some(.Ended)
-    assert w.step(.Lead { seat: .Some(2), name: "two", model: "x", words: "", crew: "y", most: 0 }) == .Some(.NotNow)
+    assert w.crew_of(1).is_empty() && w.step(.Lead { seat: .Some(1), post: Post { name: "one", model: "x" } }) == .Some(.Ended)
+    assert w.step(.Lead { seat: .Some(2), post: Post { name: "two", model: "x", crew: "y", most: 0 } }) == .Some(.NotNow)
 }
 
 test "a captain on a new model is not rung in its old session" {
@@ -403,7 +434,7 @@ test "a captain on a new model is not rung in its old session" {
     does(mut w, .Listen { seat: 1, epoch: 1, on: true })
     for epoch in [1u64, 2] {
         let at = w.clone()
-        if epoch == 2 { does(mut at, .Lead { seat: .Some(1), name: "one", model: "b:other", words: "", crew: "", most: 0 }) }
+        if epoch == 2 { does(mut at, .Lead { seat: .Some(1), post: Post { name: "one", model: "b:other" } }) }
         does(mut at, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "more", after: [] })
         does(mut at, .Called(1))
         assert at.seats[1].epoch == epoch
@@ -479,3 +510,81 @@ priv fn arrives(name: str, m: Small) needs { std.sys.Stdio, std.test.Asserts } {
 
 test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true, ears: true }) } }
 test "news arrives through faults" { provide { std.sys.Host } { arrives("faulty", Small { asks: 2, epochs: 2, programs: 1, loops: true, ears: true }) } }
+
+test "a captain shows its plan, and nothing starts before your yes" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 2 } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Make it fast", after: [], plan: true })
+    assert w.brief(1).contains("wants to see the plan")
+    does(mut w, .Called(1))
+    does(mut w, .TurnStart { seat: 1, epoch: 1 })
+    for n in 1..3 { does(mut w, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }
+    assert !w.planned(0)
+    does(mut w, .TurnEnd { seat: 1, epoch: 1 })
+    assert w.planned(0) && w.pool().is_empty() && w.staff() is .None
+    // You leave a part out and want another changed: the captain hears that at once.
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: 2, why: "not now" })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .Some(1), kind: .Reply { choices: [] }, text: "Leave the cache alone", after: [] })
+    assert w.rings(1) && !w.planned(0) && w.asker(3) == .Some(YOU)
+    does(mut w, .Called(1))
+    does(mut w, .TurnStart { seat: 1, epoch: w.seats[1].epoch })
+    does(mut w, .Answer { by: 1, epoch: w.seats[1].epoch, ask: 3, ok: true, text: "It stays as it is." })
+    does(mut w, .TurnEnd { seat: 1, epoch: w.seats[1].epoch })
+    assert w.planned(0)
+    does(mut w, .Go(0))
+    assert w.pool() == [1] && w.staff() is .Some(_) && w.step(.Go(0)) == .Some(.NotNow)
+}
+
+test "a stand-in goes on where a limit stopped the work, and gives way when that opens" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 2, crew_stand: "b:small" } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
+    for n in 0..2 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }
+    for _ in 0..4 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
+    does(mut w, .Called(2))
+    does(mut w, .TurnStart { seat: 2, epoch: 1 })
+    does(mut w, .Cap { seat: 2, epoch: 1, until: 900, why: "limit" })
+    // It keeps its work, and the other one does not even try what is spent.
+    assert w.seats[2].at is .Off && w.rings(2) && w.holds(2) && !w.spent(3) && w.next_model(3) == "b:small"
+    does(mut w, .Called(2))
+    does(mut w, .Called(3))
+    assert w.seats[2].runs == "b:small" && w.seats[2].epoch == 2 && w.seats[3].runs == "b:small" && w.seats[3].until == 900
+    does(mut w, .TurnStart { seat: 2, epoch: 2 })
+    does(mut w, .Send { by: 2, epoch: 2, asks: w.duties(2), patch: "p" })
+    assert w.programs[0].by == "b:small"
+    does(mut w, .Uncap(2))
+    does(mut w, .Uncap(3))
+    assert w.seats[2].at is .Busy && w.next_model(2) == "a:small" && w.step(.Uncap(2)) == .Some(.NotNow)
+    // Spent both, it waits for whichever opens first; without one named it only waits.
+    does(mut w, .Cap { seat: 2, epoch: 2, until: 9000, why: "" })
+    assert w.rings(2) == false && w.next_model(2) == "a:small"
+    for a in 0..2 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2 - a), kind: .Reply { choices: [] }, text: "more", after: [] }) }
+    does(mut w, .Called(2))
+    does(mut w, .Cap { seat: 2, epoch: 3, until: 2000, why: "" })
+    does(mut w, .Called(2))
+    does(mut w, .Cap { seat: 2, epoch: 4, until: 5000, why: "" })
+    assert w.seats[2].at is .Capped && w.seats[2].until == 2000 && w.spent(3)
+    does(mut w, .Called(1))
+    does(mut w, .Cap { seat: 1, epoch: 1, until: 3000, why: "" })
+    assert w.seats[1].at is .Capped && !w.seats[1].stood
+}
+
+test "what you want to see lands after your look, also when an agent judged it before" {
+    for review in [false, true] {
+        let w = World.new()
+        does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 1, first: true } })
+        does(mut w, .Join { name: "rev", role: .Reviewer, model: "b" })
+        does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
+        does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review }, text: "y", after: [] })
+        for _ in 0..2 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
+        does(mut w, .Send { by: 3, epoch: 0, asks: [1], patch: "p" })
+        if review {
+            assert w.asks[2].to == .Some(2)
+            does(mut w, .Answer { by: 2, epoch: 0, ask: 2, ok: true, text: "good" })
+        }
+        let mine = w.asks.len() - 1
+        assert w.asks[mine].to == .Some(YOU) && w.gateable().is_empty() && w.duties(YOU) == [mine]
+        does(mut w, .Answer { by: YOU, epoch: 0, ask: mine, ok: true, text: "yes" })
+        assert w.gateable() == [0]
+    }
+}

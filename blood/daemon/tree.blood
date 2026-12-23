@@ -20,7 +20,11 @@ pub struct Round {
     pub next: u64
 }
 @derive(std.Json)
-pub struct Sent { pub id: u64, pub patch: str, pub by: str, pub asks: Vec<Job> }
+pub struct Sent {
+    /// An older one that is held up and lies on the tip below this one.
+    pub over: Option<u64> = .None
+    pub id: u64, pub patch: str, pub by: str, pub asks: Vec<Job>
+}
 @derive(std.Json)
 pub struct Job { pub id: u64, pub text: str, pub check: str }
 
@@ -37,7 +41,9 @@ pub fn House.round(h: House) -> Option<Round> {
             asks.push(Job { id: a, text: h.world.asks[a].text.clone(), check })
         }
         let by = if h.world.owner(p) is .Some(s) { h.world.seats[s].name.clone() } else { "nobody" }
-        programs.push(Sent { id: p, patch: h.world.programs[p].patch.clone(), by, asks })
+        let over: Option<u64> = .None
+        for q in 0..p { if h.world.programs[q].stage is .Waiting && !ids.contains(q) && h.world.programs[p].behind != .Some(q) { over = .Some(q) } }
+        programs.push(Sent { over, id: p, patch: h.world.programs[p].patch.clone(), by, asks })
     }
     .Some(Round { house: h.uuid("tree"), group: if open { .Some(h.world.group) } else { .None }, programs, next: h.world.group + 1 })
 }
@@ -158,7 +164,7 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
     let group: Vec<Sent> = []
     for p in r.programs {
         if (try t.commit(p)) is .Err(Refused { why }) {
-            if group.is_empty() { t.tell(.Back { program: p.id, why: "it no longer fits main: $why", moved: true })? }
+            if group.is_empty() && p.over is .Some(of) { t.tell(.Behind { program: p.id, of })? } else if group.is_empty() { t.tell(.Back { program: p.id, why: "it no longer fits main: $why", moved: true })? }
             t.reset(git(t.dir, ["rev-parse", "HEAD"])?)?
             continue
         }
@@ -202,7 +208,8 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
             return
         }
         if group.len() == 1 {
-            t.tell(.Back { program: group[0].id, why: v.red, moved: false })?
+            // It may need what an older one brings, which has yet to be judged.
+            if group[0].over is .Some(of) { t.tell(.Ungate)?; t.tell(.Behind { program: group[0].id, of })? } else { t.tell(.Back { program: group[0].id, why: v.red, moved: false })? }
             return
         }
         t.tell(.Ungate)?
@@ -346,7 +353,7 @@ priv fn suspects_out(group: Vec<Sent>, v: Verdict) -> Vec<Sent> {
 
 /// How `line` is run so that what it leaves running, a server for its tests say, ends with it. Only
 /// for a command with a process group of its own, which every one with a time limit has.
-fn alone(line: str) -> Vec<str> { ["sh", "-c", "sh -c \"$$1\"; code=$$?; trap '' TERM; kill -TERM 0; exit $$code", "sh", line.clone()] }
+fn alone(line: str) -> Vec<str> { ["sh", "-c", "${KEYS_OUT}sh -c \"$$1\"; code=$$?; trap '' TERM; kill -TERM 0; exit $$code", "sh", line.clone()] }
 
 /// Runs `line` in a shell, shows what it says as it says it, and keeps the end of that.
 fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
@@ -370,7 +377,7 @@ fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
         }
     }
     child.abort()
-    let said = plain(std.text.from_utf8_lossy(all.view_of()))
+    let said = masked(plain(std.text.from_utf8_lossy(all.view_of())), dir)
     let cut = if said.len() > 4000 { std.text.floor_char_boundary(said, said.len() - 4000) } else { 0 }
     Ran { ok: end is .Some(.Code { code: 0 }), said: "$ $line\n${said[cut..]}${if end is .None { "\nis not over after half an hour" } else { "" }}" }
 }

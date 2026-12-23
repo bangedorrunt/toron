@@ -20,17 +20,32 @@ pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
     }
 }
 
+/// Where a seat works that wants `kind` and no other.
+fn Panes.of(p: Panes, kind: str) -> Panes needs { std.sys.Process } { Panes { kind: if kind == "" { p.kind } else { pane_kind(kind) ?? p.kind }, session: p.session.clone() } }
+
+/// What the pane called `name` shows now.
+fn Panes.screen(p: Panes, name: str) -> Option<str> needs { std.sys.Process } {
+    match p.kind {
+        .Rex => says(["rex", "capture", "-s", rex_session([], p.session) ?? return .None, "-w", name.clone(), "--trim"])
+        .Tmux => says(["tmux", "capture-pane", "-p", "-t", "=${p.session}:$name"])
+        .Herd => says(["hc", "read", herd_name(name, p.session)])
+        .Hidden => .None
+    }
+}
+
+/// Names in herd-core are for all of it, small, and no longer than 32.
+priv fn herd_name(name: str, session: str) -> str {
+    let one = ""
+    for b in std.bytes.of_str(std.text.lower("$name-$session")) { one.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
+    one[..std.num.min(one.len(), 32)].clone()
+}
+
 /// The command that shows `argv` in a pane called `name`.
 pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
     let out: Vec<str> = match p.kind {
         .Rex => ["rex", "window", "new", "-s", p.session.clone(), name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
         .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
-        // Its names are for all of herd-core, small, and no longer than 32.
-        .Herd => {
-            let one = ""
-            for b in std.bytes.of_str(std.text.lower("$name-${p.session}")) { one.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
-            ["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", one[..std.num.min(one.len(), 32)].clone(), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"]
-        }
+        .Herd => ["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", herd_name(name, p.session), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"]
         // No pane at all, for machines nobody watches.
         .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]
     }
@@ -96,6 +111,8 @@ pub struct Hands {
     since: Vec<(u64, i64)> = []
     /// When each seat last said anything.
     last: Vec<(u64, i64)> = []
+    /// What each seat last did, as it told it.
+    now: Vec<(u64, str)> = []
     /// Since when each question has been with whoever has it now: ask, seat, time.
     asked: Vec<(u64, u64, i64)> = []
     /// Seats whose session must stop: their line is told so.
@@ -181,6 +198,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
             }
             continue
         }
+        if seat.stood && now >= seat.until { h.tell(now, .Uncap(s))? }
         if h.world.rings(s) && !h.world.spent(s) {
             // One process to a session: an older one goes first.
             if h.hands.older(s, seat.epoch) is .Some(old) && !h.world.listens(s) {
@@ -219,6 +237,7 @@ priv fn House.news(mut h: House) -> Vec<str> {
     let all: Vec<str> = []
     if h.world.halt != "" { all.push(h.world.halt.clone()) }
     for a in h.world.duties(core.YOU) { all.push(h.world.asks[a].text.clone()) }
+    for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push("The plan is there: ${h.world.asks[a].text}") } }
     let old = h.hands.noted.clone() ?? all.clone()
     let new: Vec<str> = []
     for t in all { if !old.contains(t) { new.push(t.clone()) } }

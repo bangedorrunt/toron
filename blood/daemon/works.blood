@@ -306,7 +306,7 @@ priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
     if home != "" { env.push("HOME=$home") }
     cmd.env = .Some(env)
     let (end, out, err) = try { let o = std.sys.Process.run_status(cmd)?; ("${o.status}", o.stdout.clone(), o.stderr.clone()) } catch { std.sys.IoError { .. } => ("did not run, or not within a minute", "", "") }
-    "$$ $line\n$end\n${if out.trim() == "" { "stdout: nothing\n" } else { "stdout:\n${short(bare(out), 3000)}\n" }}${if err.trim() == "" { "" } else { "stderr:\n${short(bare(err), 3000)}\n" }}"
+    "$$ $line\n$end\n${if out.trim() == "" { "stdout: nothing\n" } else { "stdout:\n${short(bare(masked(out, b.dir)), 3000)}\n" }}${if err.trim() == "" { "" } else { "stderr:\n${short(bare(masked(err, b.dir)), 3000)}\n" }}"
 }
 
 priv fn bare(s: str) -> str { s.trim_end().replace("\u{1B}", "\\e") }
@@ -736,7 +736,7 @@ fn quiet_run(dir: str, line: str) -> Ran needs { Machine } {
     cmd.stdout = .Capture
     cmd.timeout_ns = 1_800_000_000_000
     let o = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return Ran { ok: false, said: "$line did not run" } }
-    Ran { ok: o.status is .Code { code: 0 }, said: plain(o.stdout) }
+    Ran { ok: o.status is .Code { code: 0 }, said: masked(plain(o.stdout), dir) }
 }
 
 // ---- what a change causes

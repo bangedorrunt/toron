@@ -1,7 +1,12 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
-// what happened where, and carries lines between the app and the daemon. It holds no rules.
+// what happened where, and carries lines between the app and the daemons. What anything means is
+// not decided here; how it moves is in `touch.js`.
+import { ICONS } from './icons.js'
+import { move, moves } from './touch.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
+
+// ---- the tree -----------------------------------------------------------------------------------
 
 export function make(node) {
   if (typeof node === 'string') return document.createTextNode(node)
@@ -9,15 +14,35 @@ export function make(node) {
   const el = document.createElement(tag)
   for (const kid of kids) el.append(make(kid))
   for (const name in attrs) set(el, name, attrs[name])
-  if ('autofocus' in attrs) setTimeout(() => el.focus())
+  if ('flow' in attrs) flow(el)
   return el
 }
 
+// Classes that say how something moves right now; the app knows nothing of them.
+const OURS = ['down', 'held', 'snap', 'out', 'slid']
+
 function set(el, name, value) {
-  if (name === 'value') { if (el.value !== value) el.value = value ?? '' }
+  if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
   else if (name === 'html') { el.innerHTML = value ?? ''; el.whole = true }
+  else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true }
+  else if (name === 'class') el.className = [value ?? '', ...OURS.filter(c => el.classList.contains(c))].join(' ')
+  else if (name === 'selected') el.selected = value !== null
   else if (value === null) el.removeAttribute(name)
   else el.setAttribute(name, value)
+}
+
+// Words that have just been written come in one after the other.
+function flow(el) {
+  let n = 0
+  const walk = at => {
+    for (const kid of [...at.childNodes]) {
+      if (kid.nodeType === 1) { if (kid.tagName !== 'PRE' && kid.tagName !== 'TABLE') walk(kid); continue }
+      const parts = kid.data.split(/(\s+)/)
+      if (n > 400 || parts.length < 2 && !kid.data.trim()) continue
+      kid.replaceWith(...parts.map(p => p.trim() ? Object.assign(document.createElement('span'), { className: 'w', textContent: p, style: `--n:${n++}` }) : p))
+    }
+  }
+  if (!move.calm()) walk(el)
 }
 
 export function apply(root, changes) {
@@ -25,11 +50,11 @@ export function apply(root, changes) {
     const at = place.reduce((n, i) => n.childNodes[i], root)
     if (op === 't') at.data = a
     else if (op === 'a') set(at, a, b)
-    else if (op === 'r') at.replaceWith(make(a))
+    else if (op === 'r') { const now = make(a); at.replaceWith(now); move.left(at) }
     else {
       const old = [...at.childNodes], now = a.map(k => typeof k === 'number' ? old[k] : make(k))
       const stay = new Set(now)
-      for (const n of old) if (!stay.has(n)) n.remove()
+      for (const n of old) if (!stay.has(n)) { n.remove(); move.left(n) }
       now.forEach((n, i) => { if (at.childNodes[i] !== n) at.insertBefore(n, at.childNodes[i] ?? null) })
     }
   }
@@ -45,7 +70,10 @@ function place(root, node) {
   return out
 }
 
-export async function open(wasm, root, send) {
+// ---- the app ------------------------------------------------------------------------------------
+
+/// `out` gets what the app asks of a daemon; the other hooks are set on what this gives back.
+export async function open(wasm, root, out) {
   const { instance: { exports: e } } = await WebAssembly.instantiate(wasm, {})
   e.__wasm_call_ctors?.()
   const app = e.page_open()
@@ -54,55 +82,62 @@ export async function open(wasm, root, send) {
     try { return use(...held.flat()) } finally { for (const [p, n] of held) e.blood_free(p, n || 1) }
   }
   const read = n => {
+    if (!n) return ''
     const p = e.blood_alloc(n, 16) >>> 0
     try { e.page_read(app, p, n); return dec.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
-  let due = false
-  let needs = 0
+  let due = false, needs = 0, kept
+  const flush = () => {
+    for (let n; (n = e.page_take(app));) out(JSON.parse(read(n)))
+    const now = read(e.page_keep(app))
+    if (now !== kept) page.keep?.(kept = now)
+  }
   const draw = () => {
     due = false
     e.page_clock(app, Date.now())
-    apply(root, JSON.parse(read(e.page_change(app))))
+    const changes = JSON.parse(read(e.page_change(app)))
+    if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
+    flush()
     page.drawn?.()
+    page.streams?.(read(e.page_streams(app)).split('\n').filter(Boolean))
     const now = e.page_needs(app)
     if (now !== needs) { page.needs?.(now, now > needs); needs = now }
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
-  let seat = -1, kept
-  const flush = () => {
-    for (let n; (n = e.page_take(app));) send(read(n))
-    for (let n; (n = e.page_want(app));) page.want?.(read(n))
-    const now = read(e.page_keep(app))
-    if (now !== kept) page.keep?.(kept = now)
-    if (e.page_watch(app) !== seat) page.moved?.(seat = e.page_watch(app))
-    soon()
-  }
+  const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
   const page = {
     draw,
-    clock: () => { e.page_clock(app, Date.now()); soon() },
-    hear(seat, line) { lend([line], (p, n) => e.page_hear(app, seat, p, n)); soon() },
-    kept(text) { lend([text], (p, n) => e.page_kept(app, p, n)); soon() },
-    named(name) { lend([name], (p, n) => e.page_name(app, p, n)); soon() },
-    got(path, text) { lend([path, text], (...a) => e.page_got(app, ...a)); soon() },
-    feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
+    clock: soon,
+    feed: line => tell('feed', line),
+    hear: (path, line) => tell('hear', path, line),
+    polled: (path, text) => tell('polled', path, text),
+    kept: text => tell('kept', text),
+    reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    spot: () => read(e.page_spot(app)),
+    polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
+    call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
     event(name, target, value = '') {
       e.page_clock(app, Date.now())
       const at = target && place(root, target)
+      if (target && !at) return false
       const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
-      if (took) flush()
+      if (took) { flush(); soon() }
       return took
     },
   }
   return page
 }
 
+// ---- hands on it --------------------------------------------------------------------------------
+
 // Files that are pasted, dropped or picked, and very long text, are kept by the daemon; the field gets
 // the words that speak of them.
 const LONG = 6000
 async function attach(field, files, tell) {
+  const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
   for (const file of files) {
     const name = (file.name || 'file').replace(/[^\w.-]/g, '_')
-    const res = await fetch('files/' + name, { method: 'POST', body: file }).catch(() => null)
+    const res = await fetch(`${to}/files/${name}`, { method: 'POST', body: file }).catch(() => null)
     if (!res?.ok) { tell(!res ? 'toron does not answer. The file is not attached.' : res.status === 413 ? `${file.name} is too big: 20 MB is the most.` : await res.text()); continue }
     const word = await res.text(), at = field.selectionEnd ?? field.value.length, text = field.value
     const put = (at && text[at - 1] !== '\n' ? '\n' : '') + word + '\n'
@@ -114,14 +149,7 @@ async function attach(field, files, tell) {
 }
 
 export function listen(root, app, tell = () => {}) {
-  const near = el => el.closest?.('.composer')?.querySelector('textarea')
-  root.addEventListener('click', ev => {
-    const field = ev.target.closest('[data-attach]') && near(ev.target)
-    if (!field) return
-    const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true })
-    pick.addEventListener('change', () => attach(field, [...pick.files], tell))
-    pick.click()
-  })
+  const near = el => el.closest?.('.comp')?.querySelector('textarea')
   root.addEventListener('paste', ev => {
     const field = near(ev.target), data = ev.clipboardData
     if (!field || !data) return
@@ -138,30 +166,40 @@ export function listen(root, app, tell = () => {}) {
   root.addEventListener('click', ev => {
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
-    if (app.event('click', ev.target)) ev.preventDefault() })
+    const field = ev.target.closest('[data-attach]') && near(ev.target)
+    if (field) {
+      const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true })
+      pick.addEventListener('change', () => attach(field, [...pick.files], tell))
+      return pick.click()
+    }
+    move.pressed(ev.target.closest('button'))
+    if (app.event('click', ev.target)) ev.preventDefault()
+  })
   // An `@` after a space names something: once that is picked, you go on typing where you were.
-  let back
   root.addEventListener('input', ev => {
     const el = ev.target
     app.event('input', el, el.value)
-    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart)) && app.event('mention', el)) back = el
+    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
   })
-  app.drawn = () => { if (back && !root.querySelector('.veil')) { back.focus(); back = null } }
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
-    const typing = /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)
-    if (typing && ev.key.length > 1 && !ev.shiftKey && app.event(ev.key, ev.target)) return ev.preventDefault()
-    if (typing && ev.key === 'Escape') return ev.target.blur()
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
+    // On a touch keyboard Enter is a new line; there is a button to send with.
+    const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
+    if (typing && ev.key.length > 1 && !ev.shiftKey && !line && app.event(ev.key, ev.target)) return ev.preventDefault()
+    if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     const key = (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + ev.key
+    if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
     if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
   })
 }
 
+// ---- the daemons --------------------------------------------------------------------------------
+
 // Reads whole lines from `path` until it ends.
-async function read(path, signal, each, start) {
+async function read(path, signal, each) {
   const res = await fetch(path, { signal })
   if (!res.ok) return res.status
-  start?.(res.headers)
   const lines = res.body.pipeThrough(new TextDecoderStream()).getReader()
   for (let rest = ''; ;) {
     const { value, done } = await lines.read()
@@ -174,71 +212,87 @@ async function read(path, signal, each, start) {
 
 const pause = ms => new Promise(go => setTimeout(go, ms))
 
-// Follows the daemon's log and starts over where it stopped when it is cut off.
-async function follow(app) {
-  let lost
-  for (let next = ''; ; await pause(1000)) {
-    const status = await read(`log?from=${next}`, null, line => {
-      next++
-      // A line this page cannot follow is an older build's, and then the whole world comes
-      // soon after it, or a newer one's, and then there is a newer page.
-      if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
-      else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
-    }, said => { next = +said.get('toron-from'); app.called(decodeURIComponent(said.get('toron-name') ?? 'toron')) }).catch(() => 0)
-    if (status === 401) return
+// Follows every log there is through the one feed, and goes on where it stopped when it is cut off.
+async function follow(app, tell) {
+  for (let tries = 0, lost; ; await pause(Math.min(5000, 300 * ++tries))) {
+    const status = await read('feed?at=' + encodeURIComponent(app.spot()), null, line => {
+      if (tries) { tries = 0; tell('') }
+      // A line this page cannot follow is of another build: then there is another page too.
+      if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 1500)
+    }).catch(() => 0)
+    if (status === 401) return tell('This page has no key to toron here. Run toron app and open the address it prints.')
+    if (tries > 2) tell('toron does not answer. Work goes on without this page; it looks again by itself.')
   }
 }
 
-// Follows what the agent on screen does, for as long as it is on screen.
-async function watch(app, seat, signal) {
-  for (let next = 0; !signal.aborted && seat >= 0; await pause(1000)) {
-    await read(`said/${seat}?from=${next}`, signal, line => {
-      if (signal.aborted) return
-      next += enc.encode(line).length + 1
-      app.hear(seat, line)
-    }).catch(() => {})
+// Follows what the agents on screen do, for as long as they are.
+function follows(app) {
+  const all = new Map()
+  return paths => {
+    for (const [path, stop] of all) if (!paths.includes(path)) { stop.abort(); all.delete(path) }
+    for (const path of paths) {
+      if (all.has(path)) continue
+      const stop = new AbortController(), { signal } = stop
+      all.set(path, stop)
+      ;(async () => {
+        for (let next = 0; !signal.aborted; await pause(1000)) {
+          await read(`${path}?from=${next}`, signal, line => {
+            if (signal.aborted) return
+            next += enc.encode(line).length + 1
+            app.hear(path, line)
+          }).catch(() => {})
+        }
+      })()
+    }
   }
 }
 
-if (typeof document !== 'undefined' && document.currentScript === null && document.body?.dataset.toron !== 'off') {
+// Asks a daemon and brings its answer back. A word may have arrived although the link broke on it, so
+// it goes again under the same name, which counts once.
+async function ask(app, { id, path, body }) {
+  const said = path.endsWith('/tell'), url = said ? `${path}?once=${[...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
+  let res
+  // A project that is just coming up answers 503 until it is there.
+  for (let k = 0; (!res || res.status === 503) && k < (said || body === null ? 8 : 1); k++) {
+    if (k) await pause(250 * k)
+    res = await fetch(url, body === null ? {} : { method: 'POST', body }).catch(() => null)
+  }
+  app.reply(id, !!res?.ok, (await res?.text().catch(() => ''))?.trim() ?? '')
+}
+
+// ---- together -----------------------------------------------------------------------------------
+
+if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const root = document.body.appendChild(document.createElement('div'))
-  // What toron does not take, or does not hear, is said and not swallowed.
-  const refused = document.body.appendChild(document.createElement('div'))
-  refused.className = 'refused'; refused.setAttribute('role', 'alert')
-  const tell = async line => {
-    // The link may break after toron has heard it, so it goes again under the same name.
-    const once = crypto.getRandomValues(new Uint32Array(3)).join('-')
-    let res
-    for (let k = 0; !res && k < 8; k++) { if (k) await pause(250 * k); res = await fetch('tell?once=' + once, { method: 'POST', body: line }).catch(() => null) }
-    refused.textContent = !res ? 'toron does not answer. It is down, or restarting: try again.' : res.ok ? '' : await res.text() || "toron could not write that down: is the disk full?"
-  }
-  const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
-  // A question for you shows on the tab, and as a notice when you look elsewhere.
-  let name, waits = 0
-  const title = () => { document.title = waits ? `(${waits}) ${name}` : name }
-  // Drafts, pins and what you put off stay in this browser, for each repository, if it lets them.
+  const down = document.body.appendChild(document.createElement('div'))
+  down.className = 'off-line'; down.setAttribute('role', 'status')
+  const tell = why => { if (down.textContent !== why) down.textContent = why }
+  let app
+  app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x))
+  // Drafts and how you like it stay in this browser, if it lets them.
   const store = use => { try { return use(localStorage) } catch { return null } }
-  app.called = said => {
-    if (!name) { const was = store(s => s.getItem(`toron ${said}`)); if (was) app.kept(was) }
-    name = said; app.named(said); title()
-  }
-  app.keep = text => { if (name) store(s => s.setItem(`toron ${name}`, text)) }
+  const was = store(s => s.getItem('toron'))
+  if (was) app.kept(was)
+  app.keep = text => store(s => s.setItem('toron', text))
+  // A question for you shows on the tab, and as a notice when you look elsewhere.
   app.needs = (n, more) => {
-    waits = n; title()
-    if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification(`${name} needs you`, { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })
+    document.title = n ? `(${n}) toron` : 'toron'
+    navigator.setAppBadge?.(n).catch(() => {})
+    const said = more && document.hidden && globalThis.Notification?.permission === 'granted' && app.call()
+    if (said) new Notification(said[0], { body: said[1], tag: 'needs' }).onclick = () => focus()
   }
-  if (globalThis.Notification?.permission === 'default') addEventListener('click', () => Notification.requestPermission(), { once: true })
-  app.want = async path => {
-    const res = await fetch('code', { method: 'POST', body: path }).catch(() => null)
-    if (path !== '.' || res?.ok) app.got(path, res ? await res.text() : 'toron does not answer.')
-  }
-  app.clock()
-  listen(root, app, why => { refused.textContent = why })
-  follow(app)
-  let stop = new AbortController()
-  app.moved = seat => { stop.abort(); stop = new AbortController(); watch(app, seat, stop.signal) }
+  // The browser is asked for that once you have sent something, when it is clear what for.
+  addEventListener('click', ev => { if (ev.target.closest?.('.go') && globalThis.Notification?.permission === 'default' && app.call()) Notification.requestPermission() })
+  app.streams = follows(app)
+  moves(root, app)
+  listen(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
+  app.draw()
+  follow(app, tell)
   setInterval(app.clock, 10000)
-  // What everything took, now and then.
-  const spent = () => read('said/0', null, line => app.hear(0, line)).catch(() => {})
-  spent(); setInterval(spent, 60000)
+  ;(async () => {
+    for (; ; await pause(2000)) {
+      if (document.hidden) continue
+      await Promise.all(app.polls().map(async path => { const res = await fetch(path).catch(() => null); if (res?.ok) app.polled(path, await res.text()) }))
+    }
+  })()
 }

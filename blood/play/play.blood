@@ -1,0 +1,170 @@
+/// The machines that are played, and what the page asks of them.
+namespace play
+
+/// One project with its log, and what its agents are at.
+struct Scene {
+    id: u64
+    name: str
+    path: str
+    world: core.World = core.World.new()
+    /// What the feed has not told yet, and how many lines there are.
+    news: Vec<str> = []
+    lines: u64 = 0
+    hands: Vec<Hand> = []
+    /// When main takes the next change.
+    lands: i64 = 0
+    keys: Vec<str> = []
+}
+
+/// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
+struct Hand { step: u64 = 0, at: i64 = 0, said: str = "", capped: bool = false }
+
+struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false }
+
+pub struct Play {
+    now: i64 = 0
+    machines: Vec<Machine> = [Machine { label: "" }]
+}
+
+pub struct Said { pub ok: bool, pub text: str }
+priv fn fine(text: str = "") -> Said { Said { ok: true, text: text.clone() } }
+priv fn no(why: str) -> Said { Said { ok: false, text: why.clone() } }
+
+/// What the feed says since it was last asked.
+pub fn Play.feed(mut p: Play) -> str {
+    let out = ""
+    for i in 0..p.machines.len() {
+        let front = if i == 0 { "" } else { "${p.machines[i].label}/" }
+        if !p.machines[i].told { p.machines[i].told = true; out.push("${front}0 ${std.json.encode(p.state(i))}\n") }
+        for s in 0..p.machines[i].scenes.len() {
+            for l in p.machines[i].scenes[s].news { out.push("$front${p.machines[i].scenes[s].id} $l\n") }
+            p.machines[i].scenes[s].news = []
+        }
+    }
+    out
+}
+
+priv fn Play.state(p: Play, i: u64) -> core.State {
+    let projects: Vec<core.Project> = []
+    for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
+    let machines: Vec<core.Reached> = []
+    if i == 0 { for m in p.machines[1..] { machines.push(core.Reached { label: m.label.clone(), stand: .Up }) } }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone() }
+}
+
+/// What a daemon would answer to `body` at `path`.
+pub fn Play.ask(mut p: Play, path: str, body: str) -> Said {
+    if path.starts_with("m/") {
+        let parts = path.split("/")
+        for i in 1..p.machines.len() { if p.machines[i].label == parts[1] { return p.at(i, path["m/${parts[1]}/".len()..].clone(), body) } }
+        return no("That machine is not there right now.")
+    }
+    p.at(0, path, body)
+}
+
+priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
+    let parts = path.split("/")
+    match parts[0] {
+        "wish" => { let wish = std.json.decode<core.Wish>(body) ?? return no("not something to do"); return p.wish(i, wish) }
+        "reach" => { p.reach(parts[1]); return fine() }
+        // Where each project is, by its name.
+        "rooms" => {
+            let all: Vec<str> = []
+            for k in 0..p.machines.len() { for s in p.machines[k].scenes { all.push("\"${s.name}\":\"${if k == 0 { "" } else { "m/${p.machines[k].label}/" }}p/${s.id}\"") } }
+            return fine("{${std.text.join(all, ",")}}")
+        }
+        "mark" => {
+            let mark = std.json.decode<core.Mark>(body) ?? return no("remember what?")
+            let marks: Vec<core.Mark> = []
+            for m in p.machines[i].marks { if m.key != mark.key { marks.push(m.clone()) } }
+            if mark.value != "" { marks.push(mark) }
+            p.machines[i].marks = marks
+            p.machines[i].told = false
+            return fine()
+        }
+        "gone" => {
+            let part = std.json.decode<core.Part>(body) ?? return no("let what go?")
+            match part {
+                .Project(id) => for k in 0..p.machines[i].scenes.len() { if p.machines[i].scenes[k].id == id { let _ = try p.machines[i].scenes.remove(k); break } }
+                .Machine(label) => p.machines.retain({ m => m.label != label })
+            }
+            for k in 0..p.machines.len() { p.machines[k].told = false }
+            return fine()
+        }
+        _ => {}
+    }
+    if parts.len() < 3 || parts[0] != "p" { return no("not here") }
+    let id = std.text.parse_u64(parts[1]) ?? return no("not here")
+    for k in 0..p.machines[i].scenes.len() { if p.machines[i].scenes[k].id == id { return p.machines[i].scenes[k].ask(p.now, parts[2..].to_vec(), body) } }
+    no("not here")
+}
+
+priv fn spot(name: str, git: bool, about: str) -> core.Spot { core.Spot { name: name.clone(), git, about: about.clone() } }
+
+/// The machine called `label`, which is there from now on.
+priv fn Play.reach(mut p: Play, label: str) {
+    if !p.machines.any({ m => m.label == label }) { p.machines.push(Machine { label: label.clone() }) }
+    p.machines[0].told = false
+}
+
+fn Play.add(mut p: Play, i: u64, name: str, path: str) -> core.Done {
+    if p.machines[i].scenes.any({ s => s.path == path }) { return .Place { path: path.clone(), name: name.clone() } }
+    let s = Scene { id: p.machines[i].next, name: name.clone(), path: path.clone() }
+    p.machines[i].next += 1
+    s.news.push("@0")
+    s.news.push(std.json.encode(core.Snapshot { by: "play", at: p.now, world: core.World.new() }))
+    s.lines = 1
+    s.hands.push(Hand {})
+    p.machines[i].scenes.push(s)
+    p.machines[i].told = false
+    .Place { path: path.clone(), name: name.clone() }
+}
+
+priv fn last_part(s: str) -> str { let parts = s.trim().replace(":", "/").split("/"); let one = parts[parts.len() - 1].replace(".git", ""); if one == "" { "project" } else { one } }
+
+priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
+    let done: core.Done = match wish {
+        .New { name, .. } => if name.contains("/") || name.trim() == "" { .No("A name is one word, like my-project.") } else { p.add(i, name.trim(), "~/code/${name.trim()}") }
+        .Folder(path) => p.add(i, last_part(path), path)
+        .Clone(from) => p.add(i, last_part(from), "~/code/${last_part(from)}")
+        .Look(at) => if at == "~" || at == "~/" { .Spots { at: "~", spots: [spot("code", false, ""), spot("lantern", true, ""), spot("notes", false, "")] } } else if at.ends_with("code") || at.ends_with("code/") { .Spots { at: "~/code", spots: [spot("quay", true, ""), spot("tidepool", true, "")] } } else { .Spots { at: at.clone(), spots: [] } }
+        .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }
+        .Hosts => .Hosts { labels: ["studio", "attic"] }
+        .Host { label, .. } => .Hosts { labels: ["studio", "attic", label.clone()] }
+        .Have => .Here { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, harnesses: ["claude", "opencode", "pi"], panes: ["rex", "herd-core"], github: true }
+        .Models(harness) => .Models { models: models(harness) }
+    }
+    fine(std.json.encode(done))
+}
+
+/// The lists as the harnesses gave them when this was written.
+priv fn models(harness: str) -> Vec<core.Model> {
+    let all: Vec<(str, str, bool)> = match harness {
+        "claude" => [("opus", "Opus 5.6", false), ("fable", "Fable 5.2", false), ("sonnet", "Sonnet 5.6", false), ("haiku", "Haiku 5.5", false)]
+        "opencode" => [("opencode/muse-ember-1.1-free", "Muse Ember 1.1 Free", true), ("opencode/big-pickle", "Big Pickle", true)]
+        _ => [("pi/default", "The model Pi is set to", false)]
+    }
+    let out: Vec<core.Model> = []
+    for (id, name, free) in all { out.push(core.Model { id: id.clone(), name: name.clone(), free }) }
+    out
+}
+
+/// Lets `now` come: everybody whose time has come does the next thing.
+pub fn Play.tick(mut p: Play, now: i64) {
+    p.now = now
+    for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { p.machines[i].scenes[k].tick(now) } }
+}
+
+/// What an agent has said so far, for whoever follows it.
+pub fn Play.said(p: Play, path: str) -> str {
+    let parts = path.split("/")
+    let far = parts[0] == "m"
+    let at: u64 = if far { 2 } else { 0 }
+    if parts.len() != at + 4 { return "" }
+    let k = std.text.parse_u64(parts[at + 3]) ?? return ""
+    for m in p.machines {
+        if m.label != if far { parts[1].clone() } else { "" } { continue }
+        for s in m.scenes { if "${s.id}" == parts[at + 1] && k < s.hands.len() { return s.hands[k].said.clone() } }
+    }
+    ""
+}

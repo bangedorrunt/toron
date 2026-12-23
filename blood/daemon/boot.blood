@@ -1,5 +1,5 @@
-/// `toron boot on|off`: the machine starts this repository's toron whenever you sign in. It writes one
-/// small file in your own home and starts nothing now.
+/// `toron boot on|off`: the machine starts the app, and with it every project it looks after, whenever
+/// you sign in. It writes one small file in your own home and starts nothing now.
 namespace toron
 
 /// What a sign-in starts it with: the program, its words, and where it finds the agents' programs.
@@ -29,11 +29,11 @@ priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replac
 
 priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%")}\"" }
 
-pub fn boot(on: bool, repo: str, panes: str) -> u8 needs { std.sys.Host } {
+pub fn boot(on: bool) -> u8 needs { std.sys.Host } {
     let home = std.sys.Env.var("HOME") ?? return failed("toron: there is no HOME to put it in")
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
-    let name = "toron-${short_hash(std.bytes.of_str(repo))}"
-    let b = Boot { argv: [me, "up", "--repo", repo.clone(), "--panes", panes.clone()], path: std.sys.Env.var("PATH") ?? "" }
+    let name = "toron-app"
+    let b = Boot { argv: [me, "app"], path: std.sys.Env.var("PATH") ?? "" }
     let mac = std.sys.Fs.exists("/bin/launchctl") ?? false
     let file = if mac { "$home/Library/LaunchAgents/$name.plist" } else { "$home/.config/systemd/user/$name.service" }
     if on {
@@ -44,6 +44,6 @@ pub fn boot(on: bool, repo: str, panes: str) -> u8 needs { std.sys.Host } {
     let taken = mac || says(["systemctl", "--user", if on { "enable" } else { "disable" }, "$name.service"]) is .Some(_)
     if !on || !taken { let _ = try std.sys.Fs.remove(file) }
     if on && !taken { return failed("toron: systemd does not take it: systemctl --user enable says no") }
-    say(if on { "toron starts for $repo when you sign in. Take it back: toron boot off\n" } else { "toron no longer starts by itself for $repo.\n" })
+    say(if on { "toron starts when you sign in. Take it back: toron boot off\n" } else { "toron no longer starts by itself.\n" })
     0
 }

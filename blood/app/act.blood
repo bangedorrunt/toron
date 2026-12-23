@@ -2,16 +2,18 @@
 namespace app
 
 /// How many of them show before you ask for all.
-priv const RECENT: u64 = 60
+priv const RECENT: u64 = 40
 
 pub struct Act {
     pub said: core.Said
+    /// The ask that began with you and that it was for.
+    root: u64
     /// Its text as HTML, for words.
     html: str = ""
 }
 
-pub fn Act.of(said: core.Said) -> Act {
-    Act { said: said.clone(), html: if said.kind == "text" || said.kind == "think" { html_of(said.text) } else { "" } }
+pub fn Act.of(said: core.Said, root: u64, base: str) -> Act {
+    Act { said: said.clone(), root, html: if said.kind == "text" || said.kind == "think" { html_of(said.text, base) } else { "" } }
 }
 
 /// The same act told again, further on.
@@ -27,32 +29,44 @@ fn Act.more(mut a: Act, s: core.Said) {
     }
 }
 
-/// The doings from `from` to `to`, in Unix milliseconds; 0 is still going on.
-fn doings(m: Model, from: i64, to: i64) -> Vec<Node> {
-    if m.acting != m.watched() { return [] }
-    let rows: Vec<Node> = []
+fn Model.stream(m: Model, room: str, seat: u64) -> Option<Stream> {
+    for s in m.streams { if s.room == room && s.seat == seat { return .Some(s.clone()) } }
+    .None
+}
+
+/// What an agent did for `root`, or in all, as a list; the oldest only when you ask for them.
+fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to: i64) -> Vec<Node> {
+    let s = m.stream(room, seat) ?? return []
     let shown: Vec<u64> = []
-    for i in 0..m.acts.len() {
-        let s = m.acts[i].said
-        if s.kind != "use" && s.at >= from && (to == 0 || s.at <= to) { shown.push(i) }
+    for i in 0..s.acts.len() {
+        let a = s.acts[i]
+        if a.said.kind == "use" || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to { continue }
+        shown.push(i)
     }
-    let start = if m.whole || shown.len() <= RECENT { 0 } else { shown.len() - RECENT }
-    if start > 0 { rows.push(words("button", "earlier", "Show $start earlier").when("click", .Whole).keyed("earlier")) }
-    for i in shown[start..] { rows.push(m.acts[i].node().keyed("act$i")) }
+    let key = "all ${s.path}"
+    let start = if m.open.any({ k => k == key }) || shown.len() <= RECENT { 0 } else { shown.len() - RECENT }
+    let rows: Vec<Node> = []
+    if start > 0 { rows.push(btn("Show $start earlier", "sm ghost", .Fold(key)).keyed("earlier")) }
+    for i in shown[start..] { rows.push(s.acts[i].node().keyed("act$i")) }
     rows
 }
 
 priv fn Act.node(a: Act) -> Node {
     let s = a.said
-    if s.kind == "text" { return html("div", "words", a.html) }
-    if s.kind == "think" {
-        return el("details", "act", [el("summary", "top", [words("span", "verb", "Thought"), words("span", "name", first_line(s.text))]), html("div", "words soft", a.html)])
-    }
-    let took = if s.text == "" && s.ms == 0 { "running" } else if s.ms >= 1000 { span(s.ms) } else { "" }
-    let kids: Vec<Node> = [el("summary", "top", [words("span", "verb", verb(s.name)), words("span", "name", about(s.given)), words("span", "what", took)])]
-    if s.given != "" { kids.push(words("pre", "given", laid_out(s.given))) }
+    if s.kind == "text" { return html("div", "md", a.html) }
+    if s.kind == "think" { return el("details", "act", [el("summary", "", [icon("brain"), words("span", "grow cut", first_line(s.text))]), html("div", "md mute", a.html)]) }
+    let took = if s.text == "" && s.ms == 0 { icon("loader-circle", "spin") } else if s.ms >= 1000 { words("span", "num faint", span(s.ms)) } else { text("") }
+    let kids: Vec<Node> = [el("summary", "", [icon(picture_of(s.name)), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]
+    if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
     if s.text != "" { kids.push(words("pre", "gave", s.text)) }
     el("details", "act", kids)
+}
+
+/// What somebody does, in a line.
+fn doing_line(s: core.Said) -> str { if s.kind == "text" { first_line(s.text) } else { "${verb(s.name)} ${about(s.given)}" } }
+
+priv fn picture_of(name: str) -> str {
+    match verb(name) { "Ran" => "square-terminal", "Read" | "Looked at" => "file-text", "Edited" | "Changed" => "square-pen", "Searched" | "Looked up" => "search", "Asked" | "Answered" | "Handed out" => "mail", "Sent code" => "arrow-up", _ => "circle-dot" }
 }
 
 /// A tool's name in plain words.
@@ -117,33 +131,14 @@ priv fn laid_out(given: str) -> str {
     out
 }
 
-/// What the agent has read into its last turn and written in all, in words; empty when unknown.
-fn used(m: Model) -> str {
-    if m.acting != m.watched() { return "" }
-    let wrote: u64 = 0
-    let last: u64 = 0
-    for a in m.acts { if a.said.kind == "use" { wrote += a.said.wrote; if a.said.read > 0 { last = a.said.read } } }
-    if last == 0 { return "" }
-    "${short(last)} tokens in mind, ${short(wrote)} written"
-}
-
-/// What ask `a` took, with all under it where it began with you, in words; empty when unknown.
-fn spent(m: Model, a: u64) -> str {
-    for (of, calls, read) in m.costs { if of == a { return ", $calls calls that read ${short(read)} tokens" } }
-    let from = m.raised[a]
-    let to = m.ended[a]
+/// What ask `a` took with all under it, in words; empty when nobody has counted.
+fn Room.spent(r: Room, t: Vec<u64>) -> str {
     let calls: u64 = 0
     let read: u64 = 0
-    for a in m.acts { if a.said.kind == "use" && a.said.at >= from && (to == 0 || a.said.at <= to) { calls += 1; read += a.said.read } }
-    if calls == 0 { "" } else { ", $calls calls that read ${short(read)} tokens" }
+    for (a, c, n) in r.costs { if t.contains(a) { calls += c; read += n } }
+    if calls == 0 { "" } else { "${count(calls, "call", "calls")}, ${short(read)} tokens read" }
 }
 
 priv fn short(n: u64) -> str {
     if n < 1000 { "$n" } else if n < 1_000_000 { "${n / 1000}k" } else { "${n / 1_000_000}.${n / 100_000 % 10}M" }
-}
-
-/// How long `ms` is, in words.
-fn span(ms: i64) -> str {
-    let s = ms / 1000
-    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else if s < 86_400 { "${s / 3600} h ${s / 60 % 60} min" } else { "${s / 86_400} days" }
 }

@@ -23,7 +23,7 @@ pub struct Watch {
 /// Folds one line of the log.
 pub fn Watch.fold(mut p: Watch, line: str) {
     if line.starts_with(core.SNAPSHOT_MARK) {
-        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.ended = [] }
+        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.ended = s.ended }
     } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) {
         let open: Vec<bool> = []
         for a in 0..p.w.asks.len() { open.push(p.w.open(a)) }
