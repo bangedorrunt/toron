@@ -74,6 +74,8 @@ pub enum Msg {
     Line { program: u64, row: u64 }
     As { role: core.Role }
     With { harness: str }
+    /// Fills in the model.
+    Use { model: str }
     Join
     /// Ends an agent's turn and keeps it still, or lets it go on.
     Stop { seat: u64 }
@@ -277,6 +279,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
         .As(role) => m.role = role
         .With(harness) => m.harness = harness
+        .Use(model) => m.set_draft(.Model, model)
         .Join => {
             let name = m.draft(.Name).trim()
             if name == "" { name = m.new_name() }

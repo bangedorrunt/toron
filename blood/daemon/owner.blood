@@ -137,10 +137,9 @@ priv fn models(w: core.World, house: str) -> str needs { std.sys.Fs } {
     for s in 1..w.seats.len() {
         let i: u64 = 0
         while i < all.len() && all[i].model != w.seats[s].model { i += 1 }
-        if i == all.len() { all.push(Tally { model: w.seats[s].model.clone() }) }
-        for p in w.programs {
-            if w.asks[p.asks[0]].to != .Some(s) { continue }
-            if p.stage is .Landed { all[i].landed += p.asks.len() } else if p.stage is .Back { all[i].back += p.asks.len() }
+        if i == all.len() {
+            let (landed, back) = w.record(w.seats[s].model)
+            all.push(Tally { model: w.seats[s].model.clone(), landed, back })
         }
         let last = core.Said { kind: "" }
         for l in (std.sys.Fs.read_text("$house/seats/${w.seats[s].name}/said") ?? "").split("\n") {

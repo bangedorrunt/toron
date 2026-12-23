@@ -385,6 +385,18 @@ priv fn World.close(mut w: World, a: u64, move end: End) {
     if w.asks[a].parent is .Some(p) && !(w.asks[a].kind is .Note) { w.asks[p].below -= 1 }
 }
 
+/// How many pieces of work seats on `model` have landed, and how often one came back.
+pub fn World.record(w: World, model: str) -> (u64, u64) {
+    let landed: u64 = 0
+    let back: u64 = 0
+    for p in w.programs {
+        let .Some(s) = w.asks[p.asks[0]].to else { continue }
+        if w.seats[s].model != model { continue }
+        if p.stage is .Landed { landed += p.asks.len() } else if p.stage is .Back { back += p.asks.len() }
+    }
+    (landed, back)
+}
+
 /// Works out again what is worked out: for a world that came from elsewhere.
 pub fn World.count(mut w: World) {
     for a in 0..w.asks.len() { w.asks[a].below = 0; w.asks[a].flying = false }
