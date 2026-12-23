@@ -1,0 +1,608 @@
+/// toron's rules, all of them, as one state machine.
+///
+/// Everything one agent owes another is an **ask**: a task, a question, a review, a choice. Asks
+/// form a tree. A child is raised in pursuit of its parent by whoever owes the parent, and that is
+/// also who gets its answer. An ask closes only with the receipt its kind demands, and never over
+/// open work below it.
+///
+/// `World.step` is the only thing that changes a world. The daemon folds its log through it, the
+/// app folds the same log through it, and the model checker explores it directly, so there is no
+/// second copy of the rules to drift.
+namespace core
+
+pub const YOU: u64 = 0
+/// How much trouble one piece of work may meet before toron asks up the tree.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct Limits {
+    /// Turns ended with the work still owed.
+    pub nudges: u8 = 3
+    /// Red answers.
+    pub reds: u8 = 3
+    /// Sessions that died on it.
+    pub crashes: u8 = 3
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Role { You, Captain, Crew, Reviewer }
+
+/// Where a seat's harness session stands.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum At {
+    /// No process. A seat with something to do is launched.
+    Off
+    /// A launch or a ring is on its way and no turn has started yet.
+    Called
+    /// In a turn. Text reaches it only at a tool call or at the turn's end.
+    Busy
+    /// Between turns, with nothing it could do.
+    Idle
+    /// Out of allowance until the provider says otherwise.
+    Capped
+    /// Replaced. It owes nothing and nothing it says counts.
+    Gone
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Seat {
+    pub name: str
+    pub role: Role
+    /// Which harness and model, as `harness:model`.
+    pub model: str
+    pub at: At = .Off
+    /// Raised by every launch: words from an older process are refused.
+    pub epoch: u64 = 0
+    pub crashes: u8 = 0
+}
+
+@derive(Eq, Hash, std.Json)
+pub enum Kind {
+    /// Code on main, with its own `check` green there.
+    Work { check: str, review: bool }
+    /// Words from whoever owes it.
+    Reply
+    /// A verdict on exactly the program numbered `program`.
+    Review { program: u64 }
+    /// Something to know. It asks for nothing and closes when it is handed over.
+    Note
+}
+
+@derive(Eq, Hash, std.Json)
+pub enum End {
+    Open
+    /// Closed by its receipt. `said` is the answer, or the commit for work.
+    Paid { said: str }
+    Dropped { why: str }
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Ask {
+    pub parent: Option<u64>
+    /// Earlier children of the same parent that must end first.
+    pub after: Vec<u64> = []
+    /// Who owes it. `None` is work waiting for a crew.
+    pub to: Option<u64>
+    pub kind: Kind
+    pub text: str
+    pub end: End = .Open
+    /// Whoever owes it has been handed it as it now stands.
+    pub told: bool = false
+    /// Whoever asked has been handed how it ended.
+    pub heard: bool = false
+    pub nudges: u8 = 0
+    pub reds: u8 = 0
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Stage { Waiting, Gating, Back, Landed }
+
+/// A program of edits, sent for one or more pieces of work.
+@derive(Eq, Hash, std.Json)
+pub struct Program {
+    pub asks: Vec<u64>
+    pub edits: str
+    pub stage: Stage = .Waiting
+    pub review: Option<u64> = .None
+    /// Why it came back, for whoever sent it.
+    pub why: str = ""
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct World {
+    pub seats: Vec<Seat>
+    pub asks: Vec<Ask>
+    pub programs: Vec<Program>
+    /// The group on the build tree, and how many groups were ever opened.
+    pub gating: Vec<u64> = []
+    pub group: u64 = 0
+    pub limits: Limits = Limits {}
+}
+
+/// What can happen. The log is a list of these; `epoch` proves which process speaks.
+@derive(Eq, Hash, std.Json)
+pub enum In {
+    Join { name: str, role: Role, model: str }
+    /// A crew takes work that waits for one.
+    Take { seat: u64, asks: Vec<u64> }
+    /// A launch or ring went out to the seat.
+    Called { seat: u64 }
+    TurnStart { seat: u64, epoch: u64 }
+    TurnEnd { seat: u64, epoch: u64 }
+    /// The seat is between two tool calls and can be handed text at no cost.
+    ToolEnd { seat: u64, epoch: u64 }
+    /// The process ended by itself.
+    Exit { seat: u64, epoch: u64 }
+    Cap { seat: u64, epoch: u64 }
+    Uncap { seat: u64 }
+    /// The seat is replaced for good.
+    Retire { seat: u64 }
+    /// `by` raises an ask in pursuit of `parent`, which it owes. `to` `None`: up the tree, or for
+    /// work, whichever crew takes it.
+    Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64> }
+    Answer { by: u64, epoch: u64, ask: u64, ok: bool, text: str }
+    Drop { by: u64, epoch: u64, ask: u64, why: str }
+    /// Nobody answered in time.
+    Late { ask: u64 }
+    Send { by: u64, epoch: u64, asks: Vec<u64>, edits: str }
+    /// The program does not fit main, or is red as the only change on it.
+    Back { program: u64, why: str }
+    Gate { members: Vec<u64> }
+    /// A red group leaves the tree; its programs wait again.
+    Ungate
+    /// Main is the open group now. `done` are the asks whose own check is green on it.
+    Landed { commit: str, done: Vec<u64> }
+    /// You have been shown what you owe.
+    Shown
+}
+
+/// Why something was refused. Nothing changed.
+@derive(Eq, Hash, Show)
+pub enum No {
+    /// Said by a process that has been replaced.
+    Stale
+    Unknown
+    /// This seat does not owe it (or, for a drop, did not ask it).
+    NotYours
+    Ended
+    /// There is open work below it: that lands or is dropped first.
+    OpenWork
+    /// Its receipt is not words: work closes by landing.
+    NeedsLanding
+    /// Not possible from where things stand.
+    NotNow
+    BadOrder
+}
+
+pub fn World.new() -> World {
+    World { seats: [Seat { name: "you", role: .You, model: "", at: .Idle }], asks: [], programs: [] }
+}
+
+// Reading
+
+pub fn World.open(w: World, a: u64) -> bool { w.asks[a].end is .Open }
+
+/// Who gets the answer to `a`: whoever owes its parent, and you for the roots.
+pub fn World.asker(w: World, a: u64) -> Option<u64> {
+    if w.asks[a].parent is .Some(p) { w.asks[p].to } else { .Some(YOU) }
+}
+
+pub fn World.has_open_child(w: World, a: u64) -> bool {
+    for i in (a + 1)..w.asks.len() {
+        if w.open(i) && w.asks[i].parent == .Some(a) && !(w.asks[i].kind is .Note) { return true }
+    }
+    false
+}
+
+/// Whether a program for `a` is with the tree.
+pub fn World.in_flight(w: World, a: u64) -> bool {
+    for p in w.programs {
+        if (p.stage is .Waiting | .Gating) && p.asks.contains(a) { return true }
+    }
+    false
+}
+
+/// Whether somebody could act on `a` now: it is open, nothing below it is, what it comes after has
+/// ended, and it is not with the tree.
+pub fn World.ready(w: World, a: u64) -> bool {
+    if !w.open(a) || w.has_open_child(a) || w.in_flight(a) { return false }
+    for b in w.asks[a].after {
+        if w.open(b) { return false }
+    }
+    // A child cannot start before its parent may.
+    if w.asks[a].parent is .Some(p) { w.may_start(p) } else { true }
+}
+
+priv fn World.may_start(w: World, a: u64) -> bool {
+    for b in w.asks[a].after {
+        if w.open(b) { return false }
+    }
+    if w.asks[a].parent is .Some(p) { w.may_start(p) } else { true }
+}
+
+/// What `seat` could act on now, notes left out.
+pub fn World.duties(w: World, seat: u64) -> Vec<u64> {
+    let out = []
+    for a in 0..w.asks.len() {
+        if w.asks[a].to == .Some(seat) && !(w.asks[a].kind is .Note) && w.ready(a) { out.push(a) }
+    }
+    out
+}
+
+/// Whether a seat between turns should be launched or rung.
+pub fn World.rings(w: World, seat: u64) -> bool {
+    seat != YOU && (w.seats[seat].at is .Off | .Idle) && !w.duties(seat).is_empty()
+}
+
+/// Work that waits for a crew and could start now.
+pub fn World.pool(w: World) -> Vec<u64> {
+    let out = []
+    for a in 0..w.asks.len() {
+        if w.asks[a].to is .None && w.ready(a) { out.push(a) }
+    }
+    out
+}
+
+/// Programs that could go on the tree now: waiting, with no review still open.
+pub fn World.gateable(w: World) -> Vec<u64> {
+    let out = []
+    for p in 0..w.programs.len() {
+        if !(w.programs[p].stage is .Waiting) { continue }
+        let held = false
+        for a in w.programs[p].asks { held = held || w.has_open_child(a) }
+        if !held { out.push(p) }
+    }
+    out
+}
+
+/// Everyone who wanted the work `a` is for, nearest first, ending with you. Whoever asked `a`
+/// itself is left out: it cannot answer its own question.
+pub fn World.line(w: World, a: u64) -> Vec<u64> {
+    let out = []
+    let at = w.asks[a].parent
+    while at is .Some(p) {
+        if w.asker(p) is .Some(s) && w.asker(a) != .Some(s) && !out.contains(s) { out.push(s) }
+        at = w.asks[p].parent
+    }
+    if !out.contains(YOU) { out.push(YOU) }
+    out
+}
+
+/// Who is asked next when whoever owes `a` cannot answer: one further up the line.
+pub fn World.up(w: World, a: u64) -> u64 {
+    let line = w.line(a)
+    for i in 0..(line.len() - 1) {
+        if w.asks[a].to == .Some(line[i]) { return line[i + 1] }
+    }
+    if w.asks[a].to == .Some(YOU) { YOU } else { line[0] }
+}
+
+// Changing
+
+/// `a` has news for whoever owes it.
+priv fn World.news(mut w: World, a: u64) {
+    w.asks[a].told = false
+    w.asks[a].nudges = 0
+}
+
+priv fn World.finish(mut w: World, a: u64, move end: End) {
+    w.asks[a].end = end
+    if w.asks[a].parent is .Some(p) { w.news(p) }
+    w.end_below(a)
+}
+
+/// Ends the questions below `a`: nobody is left who needs the answers.
+priv fn World.end_below(mut w: World, a: u64) {
+    for i in (a + 1)..w.asks.len() {
+        if w.open(i) && w.asks[i].parent == .Some(a) { w.finish(i, .Dropped("no longer needed")) }
+    }
+}
+
+pub fn World.open_work_below(w: World, a: u64) -> bool {
+    for i in (a + 1)..w.asks.len() {
+        if w.open(i) && w.asks[i].parent == .Some(a) && (w.asks[i].kind is .Work { .. } || w.open_work_below(i)) { return true }
+    }
+    false
+}
+
+/// toron itself asks up the tree about work that cannot go on.
+priv fn World.raise(mut w: World, a: u64, text: str) {
+    let n = w.asks.len()
+    w.asks.push(Ask { parent: .Some(a), to: .None, kind: .Reply, text: text.clone() })
+    w.asks[n].to = .Some(w.up(n))
+}
+
+/// Hands `seat` everything it could act on, and its notes. Whether there was any duty.
+priv fn World.hand(mut w: World, seat: u64) -> bool {
+    let duties = w.duties(seat)
+    for a in duties {
+        w.asks[a].told = true
+    }
+    for a in 0..w.asks.len() {
+        if w.asks[a].to == .Some(seat) && w.open(a) && w.asks[a].kind is .Note {
+            w.asks[a].told = true
+            w.asks[a].end = .Paid("read")
+        }
+        if !w.open(a) && !w.asks[a].heard && w.asker(a) == .Some(seat) && w.asks[a].parent is .Some(p) && duties.contains(p) {
+            w.asks[a].heard = true
+        }
+    }
+    !duties.is_empty()
+}
+
+priv fn World.live(w: World, seat: u64, epoch: u64) -> Option<No> {
+    if seat >= w.seats.len() { return .Some(.Unknown) }
+    if seat == YOU { return .None }
+    if w.seats[seat].at is .Gone || w.seats[seat].epoch != epoch { return .Some(.Stale) }
+    .None
+}
+
+/// Work goes back to the pool and questions go up when `seat` can no longer answer.
+priv fn World.vacate(mut w: World, seat: u64) {
+    for a in 0..w.asks.len() {
+        if w.asks[a].to != .Some(seat) || !w.open(a) { continue }
+        w.news(a)
+        w.asks[a].to = match w.asks[a].kind {
+            .Work { .. } => .None
+            _ => .Some(w.up(a))
+        }
+    }
+    // A replaced crew's program goes with it.
+    for p in 0..w.programs.len() {
+        if w.programs[p].stage is .Waiting | .Gating && w.owner(p) is .None { w.pull(p, .Back) }
+    }
+}
+
+/// Who sent `p`: a program's asks all belong to one seat, and all are open while it is live.
+pub fn World.owner(w: World, p: u64) -> Option<u64> { w.asks[w.programs[p].asks[0]].to }
+
+/// Takes `p` off the tree; what gated beside it waits again.
+priv fn World.pull(mut w: World, p: u64, stage: Stage) {
+    if w.programs[p].stage is .Gating { w.ungate() }
+    w.programs[p].stage = stage
+    if w.programs[p].review is .Some(r) && w.open(r) { w.asks[r].end = .Dropped("the program is gone") }
+}
+
+priv fn World.ungate(mut w: World) {
+    for p in w.gating {
+        if w.programs[p].stage is .Gating { w.programs[p].stage = .Waiting }
+    }
+    w.gating = []
+}
+
+/// Changes the world by one thing that happened, or refuses it and changes nothing.
+pub fn World.step(mut w: World, x: In) -> Option<No> {
+    match x {
+        .Join { name, role, model } => {
+            w.seats.push(Seat { name: name.clone(), role, model: model.clone() })
+        }
+        .Take { seat, asks } => {
+            if seat >= w.seats.len() || asks.is_empty() { return .Some(.Unknown) }
+            if !(w.seats[seat].role is .Crew) || w.seats[seat].at is .Gone { return .Some(.NotNow) }
+            for a in asks {
+                if a >= w.asks.len() { return .Some(.Unknown) }
+                if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }
+            }
+            for a in asks {
+                w.asks[a].to = .Some(seat)
+                w.news(a)
+            }
+        }
+        .Called(seat) => {
+            if seat >= w.seats.len() { return .Some(.Unknown) }
+            if !w.rings(seat) { return .Some(.NotNow) }
+            w.seats[seat].at = .Called
+            w.seats[seat].epoch += 1
+        }
+        .TurnStart { seat, epoch } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if !(w.seats[seat].at is .Called | .Idle) { return .Some(.NotNow) }
+            w.seats[seat].at = .Busy
+            let _ = w.hand(seat)
+        }
+        .ToolEnd { seat, epoch } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }
+            let _ = w.hand(seat)
+        }
+        .TurnEnd { seat, epoch } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }
+            for a in w.duties(seat) {
+                if !w.asks[a].told { continue }
+                w.asks[a].nudges += 1
+                if w.asks[a].nudges > w.limits.nudges {
+                    w.asks[a].nudges = 0
+                    w.raise(a, "ended its turn ${w.limits.nudges + 1} times without finishing this")
+                }
+            }
+            if !w.hand(seat) { w.seats[seat].at = .Idle }
+        }
+        .Exit { seat, epoch } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if seat == YOU { return .Some(.NotNow) }
+            let mid = w.seats[seat].at is .Called | .Busy
+            w.seats[seat].at = .Off
+            if mid {
+                w.seats[seat].crashes += 1
+                for a in w.duties(seat) { w.asks[a].told = false }
+                if w.seats[seat].crashes >= w.limits.crashes {
+                    w.seats[seat].crashes = 0
+                    for a in w.duties(seat) { w.raise(a, "its session died ${w.limits.crashes} times") }
+                }
+            }
+        }
+        .Cap { seat, epoch } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if seat == YOU { return .Some(.NotNow) }
+            w.seats[seat].at = .Capped
+        }
+        .Uncap(seat) => {
+            if seat >= w.seats.len() { return .Some(.Unknown) }
+            if !(w.seats[seat].at is .Capped) { return .Some(.NotNow) }
+            w.seats[seat].at = .Off
+            for a in w.duties(seat) { w.asks[a].told = false }
+        }
+        .Retire(seat) => {
+            if seat >= w.seats.len() || seat == YOU { return .Some(.Unknown) }
+            if w.seats[seat].at is .Gone { return .Some(.Ended) }
+            w.seats[seat].at = .Gone
+            w.vacate(seat)
+        }
+        .Ask { by, epoch, parent, to, kind, text, after } => {
+            if w.live(by, epoch) is .Some(no) { return .Some(no) }
+            if parent is .Some(p) {
+                if p >= w.asks.len() { return .Some(.Unknown) }
+                if !w.open(p) { return .Some(.Ended) }
+                if w.asks[p].to != .Some(by) && by != YOU { return .Some(.NotYours) }
+                if w.asks[p].kind is .Note | .Review { .. } || w.in_flight(p) { return .Some(.NotNow) }
+            } else if by != YOU {
+                return .Some(.NotYours)
+            }
+            if to is .Some(s) && (s >= w.seats.len() || w.seats[s].at is .Gone) { return .Some(.Unknown) }
+            if kind is .Review { .. } { return .Some(.NotNow) }
+            for b in after {
+                if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }
+            }
+            let n = w.asks.len()
+            w.asks.push(Ask { parent, after: after.clone(), to, kind: kind.clone(), text: text.clone() })
+            if to is .None && !(kind is .Work { .. }) { w.asks[n].to = .Some(w.up(n)) }
+        }
+        .Answer { by, epoch, ask, ok, text } => {
+            if w.live(by, epoch) is .Some(no) { return .Some(no) }
+            if ask >= w.asks.len() { return .Some(.Unknown) }
+            if !w.open(ask) { return .Some(.Ended) }
+            if w.asks[ask].to != .Some(by) && by != YOU { return .Some(.NotYours) }
+            match w.asks[ask].kind {
+                .Work { .. } => return .Some(.NeedsLanding)
+                .Note => return .Some(.NotNow)
+                .Reply => {
+                    if w.open_work_below(ask) { return .Some(.OpenWork) }
+                    w.finish(ask, .Paid(text.clone()))
+                }
+                .Review(program) => {
+                    w.finish(ask, .Paid(text.clone()))
+                    if !ok { w.back(program, text) }
+                }
+            }
+        }
+        .Drop { by, epoch, ask, why } => {
+            if w.live(by, epoch) is .Some(no) { return .Some(no) }
+            if ask >= w.asks.len() { return .Some(.Unknown) }
+            if !w.open(ask) { return .Some(.Ended) }
+            if w.asker(ask) != .Some(by) && by != YOU { return .Some(.NotYours) }
+            if w.asks[ask].kind is .Review { .. } { return .Some(.NotNow) }
+            w.finish(ask, .Dropped(why.clone()))
+            // What was dropped does not land: its program goes back, for the rest to be sent again.
+            for p in 0..w.programs.len() {
+                if !(w.programs[p].stage is .Waiting | .Gating) || w.all_open(w.programs[p].asks) { continue }
+                w.pull(p, .Back)
+                w.programs[p].why = "some of its work was dropped"
+                for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }
+            }
+        }
+        .Late(ask) => {
+            if ask >= w.asks.len() { return .Some(.Unknown) }
+            if !w.open(ask) { return .Some(.Ended) }
+            if w.asks[ask].to is .None | .Some(YOU) || w.asks[ask].kind is .Work { .. } | .Note { return .Some(.NotNow) }
+            let next = w.up(ask)
+            w.asks[ask].to = .Some(next)
+            w.news(ask)
+        }
+        .Send { by, epoch, asks, edits } => {
+            if w.live(by, epoch) is .Some(no) { return .Some(no) }
+            if asks.is_empty() { return .Some(.Unknown) }
+            let review = false
+            for a in asks {
+                if a >= w.asks.len() { return .Some(.Unknown) }
+                if !w.open(a) { return .Some(.Ended) }
+                if w.asks[a].to != .Some(by) { return .Some(.NotYours) }
+                if w.in_flight(a) || !w.may_start(a) { return .Some(.NotNow) }
+                if w.open_work_below(a) { return .Some(.OpenWork) }
+                match w.asks[a].kind {
+                    .Work { review: r, .. } => { review = review || r }
+                    _ => return .Some(.NotNow)
+                }
+            }
+            for a in asks { w.end_below(a) }
+            let n = w.programs.len()
+            w.programs.push(Program { asks: asks.clone(), edits: edits.clone() })
+            if review {
+                w.programs[n].review = .Some(w.asks.len())
+                w.asks.push(Ask { parent: .Some(asks[0]), to: w.reviewer(by), kind: .Review(n), text: "Review program $n." })
+            }
+        }
+        .Back { program, why } => {
+            if program >= w.programs.len() { return .Some(.Unknown) }
+            if !(w.programs[program].stage is .Waiting | .Gating) { return .Some(.Ended) }
+            w.back(program, why)
+        }
+        .Gate(members) => {
+            if !w.gating.is_empty() || members.is_empty() { return .Some(.NotNow) }
+            let can = w.gateable()
+            for i in 0..members.len() {
+                if !can.contains(members[i]) { return .Some(.NotNow) }
+                for j in 0..i { if members[j] == members[i] { return .Some(.NotNow) } }
+            }
+            for p in members { w.programs[p].stage = .Gating }
+            w.gating = members.clone()
+            w.group += 1
+        }
+        .Ungate => {
+            if w.gating.is_empty() { return .Some(.NotNow) }
+            w.ungate()
+        }
+        .Landed { commit, done } => {
+            if w.gating.is_empty() { return .Some(.NotNow) }
+            for a in done { if !w.gates(a) { return .Some(.Unknown) } }
+            let group = std.mem.take(mut w.gating)
+            for p in group {
+                w.programs[p].stage = .Landed
+                if w.programs[p].asks.any({ a => !done.contains(a) }) { w.programs[p].why = "it is on main, but the check of this work is not green there" }
+                for a in w.programs[p].asks.clone() {
+                    if done.contains(a) { w.finish(a, .Paid(commit.clone())) } else { w.red(a) }
+                }
+            }
+        }
+        .Shown => {
+            for a in 0..w.asks.len() {
+                if w.asks[a].to == .Some(YOU) && w.ready(a) { w.asks[a].told = true }
+                if w.asks[a].kind is .Note && w.asks[a].to == .Some(YOU) && w.open(a) { w.asks[a].end = .Paid("read") }
+            }
+        }
+    }
+    .None
+}
+
+pub fn World.all_open(w: World, asks: Vec<u64>) -> bool {
+    for a in asks { if !w.open(a) { return false } }
+    true
+}
+
+/// Whether a program on the tree is for `a`.
+priv fn World.gates(w: World, a: u64) -> bool {
+    for p in w.gating { if w.programs[p].asks.contains(a) { return true } }
+    false
+}
+
+/// A seat that can review what `by` wrote: a reviewer on another model, else up the tree.
+priv fn World.reviewer(w: World, by: u64) -> Option<u64> {
+    for s in 0..w.seats.len() {
+        if w.seats[s].role is .Reviewer && !(w.seats[s].at is .Gone) && w.seats[s].model != w.seats[by].model { return .Some(s) }
+    }
+    .Some(YOU)
+}
+
+/// One more red answer for `a`; too many and toron asks up the tree.
+priv fn World.red(mut w: World, a: u64) {
+    w.news(a)
+    w.asks[a].reds += 1
+    if w.asks[a].reds >= w.limits.reds {
+        w.asks[a].reds = 0
+        w.raise(a, "came back red ${w.limits.reds} times")
+    }
+}
+
+priv fn World.back(mut w: World, p: u64, why: str) {
+    w.pull(p, .Back)
+    w.programs[p].why = why.clone()
+    for a in w.programs[p].asks.clone() { w.red(a) }
+}

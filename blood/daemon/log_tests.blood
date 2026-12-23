@@ -1,0 +1,82 @@
+namespace toron.log
+
+priv const PATH: str = "/log"
+
+priv fn text_of(b: [u8]) -> str { std.bytes.to_str(b) ?? "?" }
+
+/// Everything in the log, joined with commas.
+priv fn contents() -> str needs { std.sys.Fs } fails { Error } {
+    let all = ""
+    let (l, _) = Log.open(PATH) { _, line => { all.push(text_of(line)); all.push(",") } }?
+    l.close()
+    all
+}
+
+priv fn add(items: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    let (l, _) = Log.open(PATH) { _, _ => {} }?
+    defer Log.close(move l)
+    for x in items { l.commit(x)? }
+}
+
+test "what was committed is read back in order, across reopens" {
+    provide { std.sys.MemFs } {
+        add(["a", "b"])?
+        add(["c"])?
+        assert contents()? == "a,b,c,"
+    }
+}
+
+/// Commits three lines after one that was there, and keeps count of what was acknowledged in a
+/// second durable file, so `verify` can tell a lost commit from one never promised.
+priv layer Commits: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        add(["old"]) catch { _ => fail std.sys.io(.Invalid, PATH) }
+        std.sys.Fs.write_durable("/acked", std.bytes.of_str("old,"), .Stable)?
+    }
+    fn run() fails { std.sys.IoError } {
+        let acked = "old,"
+        for x in ["a", "bb", "ccc"] {
+            add([x.clone()]) catch { _ => fail std.sys.io(.Invalid, PATH) }
+            acked.push(x)
+            acked.push(",")
+            std.sys.Fs.write_durable("/acked", std.bytes.of_str(acked), .Stable)?
+        }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let acked = std.sys.Fs.read_text("/acked") ?? "missing"
+        let got = contents() ?? "refused"
+        // Nothing acknowledged is lost, and nothing beyond the next commit appears.
+        let kept = got.starts_with(acked) && "old,a,bb,ccc,".starts_with(got)
+        // The recovered log takes the next commit.
+        add(["next"]) catch { _ => return false }
+        kept && (contents() ?? "refused") == "${got}next,"
+    }
+}
+
+test "power loss at every write and sync keeps every acknowledged commit" {
+    provide { std.sim.SimDisk(), std.sys.SimFs, Commits } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.passed()
+        assert sweep.edges() > 8
+    }
+}
+
+test "a damaged line with a good one after it is refused, untouched" {
+    provide { std.sys.MemFs } {
+        add(["one", "two", "three"])?
+        let raw = std.sys.Fs.read_text(PATH)?
+        std.sys.write_text(PATH, raw.replace("two", "tvo"))?
+        assert (try contents()) is .Err(Error.Damaged(1))
+        assert std.sys.Fs.read_text(PATH)? == raw.replace("two", "tvo")
+    }
+}
+
+test "a repeated or missing line is refused" {
+    provide { std.sys.MemFs } {
+        add(["one", "two", "three", "four"])?
+        let raw = std.sys.Fs.read_text(PATH)?
+        let l = raw.lines()
+        std.sys.write_text(PATH, "${l[0]}\n${l[0]}\n${l[2]}\n${l[3]}\n")?
+        assert (try contents()) is .Err(Error.Damaged(1))
+    }
+}

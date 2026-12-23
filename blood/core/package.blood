@@ -1,0 +1,8 @@
+/// The rules of toron: pure, with no clock, disk, network or randomness (`caps: []` makes the
+/// compiler refuse any).
+Package {
+    name: "core"
+    caps: []
+    test_caps: [.Stdio]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

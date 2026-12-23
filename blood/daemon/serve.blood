@@ -1,0 +1,92 @@
+/// The daemon: one thread, one house. Requests, the log's followers and the clock take turns on one
+/// loop, so nothing here needs a lock order.
+namespace toron
+
+priv const LOG: u32 = 1
+priv const TELL: u32 = 2
+priv const MCP: u32 = 3
+
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
+    let next: std.sync.Mutex<Vec<(u64, u64)>> = std.sync.Mutex.new([])
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/log", LOG)?
+        b.add(.Post, "/tell", TELL)?
+        b.add(.Post, "/mcp", MCP)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        let token = req.bearer() ?? ""
+        let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(token) }) else { return .Reply(http.Response.text(401, "who are you?")) }
+        match req.route_id() {
+            LOG => {
+                let from = req.param(0) ?? "0"
+                let at = std.text.parse_u64(from) ?? 0
+                next.with({ mut n => n.push((meta.request_id, at)) })
+                .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+            }
+            TELL => {
+                let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
+                let _ = (seat, epoch)
+                let now = std.time.wall_ns() / 1_000_000
+                try { h.with_mutex({ mut h => h.tell(now, x)? }) } catch {
+                    HouseError.No(why) => return .Reply(http.Response.text(409, "$why"))
+                    _ => return .Reply(http.Response.status(503))
+                }
+                .Reply(http.Response.text(200, "ok"))
+            }
+            _ => .Reply(http.Response.status(404))
+        }
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        next.with({ mut n =>
+            for i in 0..n.len() {
+                if n[i].0 != flight.raw() { continue }
+                return h.with_mutex({ mut h =>
+                    if n[i].1 >= h.log.lines() { return http.PullStep.Wait }
+                    h.log.read(n[i].1, mut out) catch { _ => return http.PullStep.Abort }
+                    out.push_byte('\n')
+                    n[i].1 += 1
+                    http.PullStep.More
+                })
+            }
+            http.PullStep.Abort
+        })
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        next.with({ mut n => n.retain({ f => f.0 != meta.request_id }) })
+    }
+}
+
+/// What toron does unasked, looked at on every turn of the loop.
+priv layer Hands(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Ticker {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        if h.with_mutex({ mut h => h.failed }) { .Stop } else { .Continue }
+    }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+pub fn serve(dir: str, port: u16) -> u8 needs { std.sys.Host } {
+    let house = House.open(dir) catch { e => return failed("toron: $e") }
+    std.sys.Stdio.eprintln("captain token ${house.token(0, 0)}")
+    let h = std.sync.Shared.new_mutex<House>(move house)
+    defer h.release_mutex_with({ move h => h.close() })
+    let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20) }) catch { e => return failed("toron: port $port: $e") }
+    handle.release()
+    provide { Door(h), http.WorkerLane.None, http.SseHub.None, Hands(h), http.PipeLane.None } {
+        try { server.run_on_signals(signals)? } catch {
+            std.sys.IoError { .. } => return failed("toron: the server stopped")
+            _ => return failed("toron: two routes clash")
+        }
+    }
+    0
+}

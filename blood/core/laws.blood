@@ -1,0 +1,101 @@
+/// What always holds. The model checker checks these in every state it can reach, the simulator
+/// after every step of the running daemon, and `toron audit` over a real log.
+namespace core
+
+/// The first law `w` breaks.
+pub fn World.broken(w: World) -> Option<str> {
+    let open = false
+    let movable = false
+    for a in 0..w.asks.len() {
+        let ask = w.asks[a]
+        if ask.parent is .Some(p) && w.open(a) && !w.open(p) && !(ask.kind is .Note) { return .Some("no orphan: an open ask's parent is open") }
+        for b in ask.after {
+            if b >= a || w.asks[b].parent != ask.parent { return .Some("an ask comes after earlier siblings only") }
+        }
+        if ask.kind is .Work { .. } && ask.end is .Paid { .. } && !w.landed(a) { return .Some("work closes only by landing") }
+        if !w.open(a) { continue }
+        if ask.to is .Some(s) && w.seats[s].at is .Gone && !(ask.kind is .Note) { return .Some("nobody gone owes anything") }
+        if ask.to is .None && !(ask.kind is .Work { .. }) { return .Some("only work waits for a taker") }
+        if ask.kind is .Note { continue }
+        open = true
+        if w.ready(a) || w.in_flight(a) { movable = true }
+        // An idle seat that has been told of a duty would sit on it for ever.
+        if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle | .Off && !w.rings(s) { return .Some("a duty always rings an idle seat") }
+    }
+    if open && !movable { return .Some("while anything is open, somebody can act") }
+    for p in 0..w.programs.len() {
+        let prog = w.programs[p]
+        let live = prog.stage is .Waiting | .Gating
+        if live != (w.gating.contains(p) || (prog.stage is .Waiting)) { return .Some("a gating program is in the open group") }
+        for a in prog.asks {
+            if !live { break }
+            if w.asks[a].to is .None { return .Some("a live program has an owner") }
+            for i in (a + 1)..w.asks.len() {
+                let kid = w.asks[i]
+                if w.open(i) && kid.parent == .Some(a) && !(kid.kind is .Note | .Review { .. }) { return .Some("nothing but its review is open below a live program") }
+            }
+        }
+        if live && !w.all_open(prog.asks) { return .Some("a live program is for open work only") }
+        for q in 0..p {
+            if !live || !(w.programs[q].stage is .Waiting | .Gating) { continue }
+            for a in prog.asks { if w.programs[q].asks.contains(a) { return .Some("one live program per piece of work") } }
+        }
+        if prog.stage is .Gating | .Landed && prog.review is .Some(r) && w.open(r) { return .Some("nothing lands before its review") }
+    }
+    .None
+}
+
+pub fn World.landed(w: World, a: u64) -> bool {
+    for p in w.programs { if p.stage is .Landed && p.asks.contains(a) { return true } }
+    false
+}
+
+/// The first law a step breaks. `x` was accepted.
+pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
+    for a in 0..was.asks.len() {
+        if !was.open(a) && was.asks[a].end != now.asks[a].end { return .Some("what ended stays as it ended") }
+        if was.open(a) && !now.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Paid { .. } && was.open_work_below(a) { return .Some("nothing closes over open work") }
+        if was.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Dropped { .. } && !(x is .Drop { .. }) { return .Some("work is only ever dropped by somebody") }
+        if !was.asks[a].told && now.asks[a].told && now.idle_hand(a) { return .Some("what is handed over can be worked on") }
+        if was.open(a) && was.asks[a].to == .Some(YOU) && now.asks[a].to != .Some(YOU) { return .Some("what is yours stays yours") }
+    }
+    for p in 0..was.programs.len() {
+        if !(was.programs[p].stage is .Waiting | .Gating) || !(now.programs[p].stage is .Back) { continue }
+        for a in now.programs[p].asks {
+            if now.open(a) && now.asks[a].told { return .Some("what comes back is news") }
+        }
+    }
+    if x is .Called(s) {
+        // A ring always brings news: something the seat could do, and it was not busy.
+        if was.duties(s).is_empty() || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
+    }
+    match x {
+        .TurnStart { seat, .. } | .TurnEnd { seat, .. } | .ToolEnd { seat, .. } | .Exit { seat, .. } | .Cap { seat, .. } => {
+            if was.seats[seat].at is .Gone { return .Some("a replaced seat has no say") }
+        }
+        .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } | .Send { by, .. } => {
+            if was.seats[by].at is .Gone { return .Some("a replaced seat has no say") }
+        }
+        .Late(a) => if was.asks[a].to == now.asks[a].to { return .Some("late moves an ask on") }
+        .Landed { done, .. } => for a in 0..was.asks.len() {
+            if was.open(a) && now.asks[a].end is .Paid { .. } && !done.contains(a) { return .Some("only work whose own check is green closes") }
+        }
+        _ => {}
+    }
+    if x is .TurnEnd { seat, .. } && now.seats[seat].at is .Idle && !now.duties(seat).is_empty() { return .Some("no seat goes idle over a duty") }
+    .None
+}
+
+/// Whether handing `a` over was idle talk: something below it, before it, or on the tree must end
+/// first. Written out again on purpose, so a mistake in `World.ready` shows.
+priv fn World.idle_hand(w: World, a: u64) -> bool {
+    if w.asks[a].kind is .Note { return false }
+    for i in 0..w.asks.len() {
+        if !(w.asks[i].end is .Open) || w.asks[i].kind is .Note { continue }
+        if w.asks[i].parent == .Some(a) || w.asks[a].after.contains(i) { return true }
+    }
+    for p in w.programs {
+        if p.stage is .Waiting | .Gating && p.asks.contains(a) { return true }
+    }
+    false
+}

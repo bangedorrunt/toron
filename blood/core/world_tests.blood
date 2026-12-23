@@ -1,0 +1,303 @@
+/// The rules, explored: every state of small worlds, stepped by the code that runs.
+namespace core
+
+pub fn In.word(x: In) -> str {
+    match x {
+        .Join { .. } => "join"
+        .Take { .. } => "take"
+        .Called(_) => "called"
+        .TurnStart { .. } => "turn_start"
+        .TurnEnd { .. } => "turn_end"
+        .ToolEnd { .. } => "tool_end"
+        .Exit { .. } => "exit"
+        .Cap { .. } => "cap"
+        .Uncap(_) => "uncap"
+        .Retire(_) => "retire"
+        .Ask { .. } => "ask"
+        .Answer { .. } => "answer"
+        .Drop { .. } => "drop"
+        .Late(_) => "late"
+        .Send { .. } => "send"
+        .Back { .. } => "back"
+        .Gate(_) => "gate"
+        .Ungate => "ungate"
+        .Landed { .. } => "landed"
+        .Shown => "shown"
+    }
+}
+
+priv fn ids(xs: Vec<u64>) -> str {
+    let t = ""
+    for x in xs { t.push("$x ") }
+    t
+}
+
+pub fn In.detail(x: In) -> str {
+    match x {
+        .Take { seat, asks } => "seat $seat asks ${ids(asks)}"
+        .Called(s) | .Uncap(s) | .Retire(s) => "seat $s"
+        .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch } | .Cap { seat, epoch } => "seat $seat epoch $epoch"
+        .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
+        .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
+        .Drop { by, ask, .. } => "by $by ask $ask"
+        .Late(a) => "ask $a"
+        .Send { by, asks, .. } => "by $by asks ${ids(asks)}"
+        .Back { program, .. } => "program $program"
+        .Gate(m) => ids(m)
+        .Landed { done, .. } => "done ${ids(done)}"
+        _ => ""
+    }
+}
+
+/// How small a world is.
+@derive(Copy)
+priv struct Small {
+    /// Most asks, launches of one seat, and programs.
+    asks: u64
+    epochs: u64
+    programs: u64
+    /// Whether work is reviewed, and whether seats may fail (exit, cap, be replaced).
+    review: bool = false
+    faults: bool = true
+    notes: bool = false
+    /// Whether a crew may raise work under its own.
+    split: bool = false
+    /// Whether runs may go on for ever: every launch counts as the first.
+    loops: bool = false
+}
+
+priv fn every(w: World) -> Vec<u64> {
+    let out = []
+    for a in 0..w.asks.len() { out.push(a) }
+    out
+}
+
+priv const CAPTAIN: u64 = 1
+priv const CREW: u64 = 2
+priv const OTHER: u64 = 3
+
+priv fn Small.moves(m: Small, w: World) -> Vec<In> {
+    let out: Vec<In> = []
+    let room = w.asks.len() < m.asks
+    for s in 1..w.seats.len() {
+        let at = w.seats[s].at
+        let epoch = w.seats[s].epoch
+        if epoch < m.epochs { out.push(.Called(s)) }
+        // An older process may still speak.
+        for e in 0..=epoch {
+            if e == 0 || (e < epoch && !m.faults) { continue }
+            // Nobody can count on a turn that starts without a ring.
+            if !m.loops || at is .Called { out.push(.TurnStart { seat: s, epoch: e }) }
+            out.push(.TurnEnd { seat: s, epoch: e })
+            out.push(.ToolEnd { seat: s, epoch: e })
+            if m.faults {
+                if !(at is .Off) { out.push(.Exit { seat: s, epoch: e }) }
+                if at is .Busy { out.push(.Cap { seat: s, epoch: e }) }
+            }
+            if !(at is .Busy) && e == epoch { continue }
+            for a in 0..w.asks.len() {
+                out.push(.Answer { by: s, epoch: e, ask: a, ok: true, text: "yes" })
+                if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: s, epoch: e, ask: a, ok: false, text: "no" }) }
+                out.push(.Drop { by: s, epoch: e, ask: a, why: "not needed" })
+                if w.programs.len() < m.programs { out.push(.Send { by: s, epoch: e, asks: [a], edits: "" }) }
+                if !room { continue }
+                if s == CAPTAIN {
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [] })
+                    for b in 0..w.asks.len() {
+                        out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [b] })
+                    }
+                } else {
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Reply, text: "", after: [] })
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CREW + OTHER - s), kind: .Reply, text: "", after: [] })
+                    if m.split { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] }) }
+                    if m.notes { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CAPTAIN), kind: .Note, text: "", after: [] }) }
+                }
+            }
+        }
+        if at is .Busy && w.programs.len() < m.programs {
+            let mine = w.duties(s).filter { a => w.asks[a].kind is .Work { .. } }
+            if mine.len() > 1 { out.push(.Send { by: s, epoch, asks: move mine, edits: "" }) }
+        }
+        if m.faults { out.push(.Uncap(s)); out.push(.Retire(s)) }
+        // The crews are alike, so the second waits until the first was used.
+        if s == OTHER && w.seats[CREW].epoch == 0 { continue }
+        out.push(.Take { seat: s, asks: every(w) })
+        let pool = w.pool()
+        for a in pool { out.push(.Take { seat: s, asks: [a] }) }
+        if pool.len() > 1 { out.push(.Take { seat: s, asks: move pool }) }
+    }
+    for a in 0..w.asks.len() {
+        out.push(.Late(a))
+        if w.asks[a].to == .Some(YOU) {
+            out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: true, text: "you" })
+        }
+    }
+    let can = w.gateable()
+    for p in can { out.push(.Gate([p])) }
+    for p in 0..w.programs.len() { out.push(.Back { program: p, why: "red" }) }
+    if !w.gating.is_empty() {
+        let done: Vec<u64> = []
+        out.push(.Landed { commit: "c", done: [] })
+        for p in w.gating { for a in w.programs[p].asks { done.push(a) } }
+        out.push(.Landed { commit: "c", done: move done })
+        out.push(.Ungate)
+    }
+    if can.len() > 1 { out.push(.Gate(move can)) }
+    out.push(.Shown)
+    out
+}
+
+impl verify.Model<World, In> for Small {
+    fn init(_m: Self, mut out: Vec<World>) {
+        let w = World.new()
+        w.limits = Limits { nudges: 0, reds: 1, crashes: 1 }
+        let no: Option<No> = .None
+        for x in start() { no = w.step(x) }
+        assert no is .None
+        out.push(move w)
+    }
+    fn actions(m: Self, s: World, mut out: Vec<In>) {
+        for x in m.moves(s) {
+            let now = s.clone()
+            let no = now.step(x)
+            if no is .Some(_) && now != s || no is .None && now.asks.len() <= m.asks { out.push(x.clone()) }
+        }
+    }
+    fn step(m: Self, s: World, a: In) -> Option<World> {
+        let now = s.clone()
+        if now.step(a) is .Some(_) {
+            if now == s { return .None }
+            now.seats[YOU].name = "a refusal changes nothing"
+            return .Some(now)
+        }
+        // Only a name for commits: no rule reads it, and it would count for ever.
+        now.group = 0
+        if m.loops { for i in 1..now.seats.len() { if now.seats[i].epoch > 1 { now.seats[i].epoch = 1 } } }
+        // A broken step law is carried into the state, where `check` sees it.
+        if step_broken(s, a, now) is .Some(why) { now.seats[YOU].name = why }
+        .Some(now)
+    }
+    fn check(_m: Self, s: World, mut broken: Vec<verify.FailureId>) {
+        if s.broken() is .Some(why) { broken.push(verify.FailureId.invariant("world", .Custom(why))) }
+        if s.seats[YOU].name != "you" { broken.push(verify.FailureId.invariant("step", .Custom(s.seats[YOU].name.clone()))) }
+    }
+}
+
+impl verify.Named<In> for Small {
+    fn action_name(_m: Self, a: In) -> str { a.word() }
+}
+
+priv fn short(p: verify.Proof<In>) -> str {
+    match p {
+        .Proved { stats: .Graph { states, edges, depth, .. } } => "proved: $states states, $edges steps, depth $depth"
+        .Bounded { states, edges, depth, .. } => "no failure in the first $states states, $edges steps, depth $depth"
+        .Violated { id, witness, .. } => {
+            let t = "BROKEN ${id.text()}:"
+            if witness is .Trace { steps, .. } { for s in steps { t.push("\n  ${s.word()} ${s.detail()}") } }
+            t
+        }
+        _ => "unknown"
+    }
+}
+
+/// Prints what the walk found; fails unless nothing broke.
+priv fn show(name: str, p: verify.Proof<In>) needs { std.sys.Stdio, std.test.Asserts } {
+    let line = short(p)
+    std.sys.Stdio.eprintln("$name $line")
+    if p is .Violated { .. } | .Unknown { .. } { std.test.fail_msg("$name broke") }
+}
+
+/// You, a captain that owes you an objective, and two crews.
+priv fn start() -> Vec<In> {
+    [
+        .Join { name: "captain", role: .Captain, model: "a:big" }
+        .Join { name: "crew", role: .Crew, model: "a:small" }
+        .Join { name: "other", role: .Crew, model: "a:small" }
+        .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply, text: "", after: [] }
+    ]
+}
+
+/// Walks every state of the worlds `m` allows, or the first `most` of them.
+priv fn walk(name: str, m: Small, most: u64) needs { std.sys.Stdio, std.test.Asserts } {
+    let sp = verify.spec<Small, World, In>(m)
+    show(name, sp.try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict)
+}
+
+test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false }, 700_000) } }
+test "two programs" { provide { std.sys.Host } { walk("two programs", Small { asks: 3, epochs: 1, programs: 2, faults: false }, 700_000) } }
+test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2, epochs: 3, programs: 1 }, 700_000) } }
+test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3", Small { asks: 3, epochs: 1, programs: 1 }, 700_000) } }
+test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 700_000) } }
+test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, epochs: 1, programs: 1, notes: true, faults: false }, 700_000) } }
+test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
+
+/// Steps `w`, which must accept it.
+priv fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
+
+test "a question climbs one rung at a time and stops at you" {
+    let w = World.new()
+    for name in ["captain", "lead", "crew", "other"] { does(mut w, .Join { name: name.clone(), role: .Crew, model: "" }) }
+    for by in 0..4 {
+        let parent: Option<u64> = if by == YOU { .None } else { .Some(by - 1) }
+        does(mut w, .Ask { by, epoch: 0, parent, to: .Some(by + 1), kind: .Reply, text: "", after: [] })
+    }
+    for who in [2u64, 1, YOU] {
+        does(mut w, .Late(3))
+        assert w.asks[3].to == .Some(who)
+    }
+    assert w.step(.Late(3)) == .Some(.NotNow)
+}
+
+// Bigger worlds than can be walked whole: random runs, shrunk when one fails.
+
+test "long random runs" {
+    let sp = verify.spec<Small, World, In>(Small { asks: 9, epochs: 6, programs: 5, review: true, notes: true, split: true })
+    let p = sp.try_campaign(.{ name: "long", trials: 60, max_steps: 150 })
+    match p {
+        .Violated { id, .. } => std.test.fail_msg(id.text())
+        .Unknown { .. } => std.test.fail_msg("unknown")
+        _ => {}
+    }
+}
+
+// News always arrives: whatever else happens, a seat with something it could do is told of it.
+
+@derive(Copy, Eq)
+priv enum Pred { Told { seat: u64 } }
+@derive(Copy, Eq)
+priv enum Law { Call { seat: u64 }, Start { seat: u64 }, Tool { seat: u64 }, Uncap { seat: u64 } }
+
+impl verify.Temporal<World, In, Pred, Law> for Small {
+    fn holds(_m: Self, p: Pred, s: World) -> bool {
+        match p { .Told(seat) => s.duties(seat).all { a => s.asks[a].told } }
+    }
+    fn law(_m: Self, a: In) -> Option<Law> {
+        match a {
+            .Called(seat) => .Some(.Call(seat))
+            .TurnStart { seat, .. } => .Some(.Start(seat))
+            .ToolEnd { seat, .. } => .Some(.Tool(seat))
+            .Uncap(seat) => .Some(.Uncap(seat))
+            _ => .None
+        }
+    }
+    fn law_bit(_m: Self, law: Law) -> u8 {
+        let bit = match law { .Call(s) => s, .Start(s) => 4 + s, .Tool(s) => 8 + s, .Uncap(s) => 12 + s }
+        bit.to_u8()
+    }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Pred>>, mut fair: Vec<verify.Fairness<Law>>) {
+        for seat in 1..4 {
+            props.push(.AlwaysEventually { pred: .Told(seat) })
+            for law in [Law.Call(seat), Law.Start(seat), Law.Tool(seat), Law.Uncap(seat)] { fair.push(.Weak { law }) }
+        }
+    }
+}
+
+priv fn arrives(name: str, m: Small) needs { std.sys.Stdio, std.test.Asserts } {
+    let sp = verify.spec<Small, World, In>(m)
+    let found = sp.try_explore(.{ name: name.clone(), max_states: .Some(400_000) })
+    show("$name, walked,", found.verdict.clone())
+    show("$name, news arrives,", sp.try_liveness(found.space, .{ name: name.clone() }))
+}
+
+test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true }) } }
+test "news arrives through faults" { provide { std.sys.Host } { arrives("faulty", Small { asks: 2, epochs: 2, programs: 1, loops: true }) } }

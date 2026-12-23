@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Plants one bug at a time in a copy of the rules and expects the tests to fail.
+
+usage: mutants.py [only-name-substring]
+"""
+import concurrent.futures as cf, os, shutil, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+W = "core/world.blood"
+BUGS = [
+    ("parent ready over an open child", W, "|| w.has_open_child(a) || w.in_flight(a) { return false }", "|| w.in_flight(a) { return false }"),
+    ("work ready while with the tree", W, "|| w.has_open_child(a) || w.in_flight(a) { return false }", "|| w.has_open_child(a) { return false }"),
+    ("order ignored", W, "    for b in w.asks[a].after {\n        if w.open(b) { return false }\n    }\n    // A child", "    // A child"),
+    ("order on a later sibling", W, "if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }", "if b >= w.asks.len() { return .Some(.BadOrder) }"),
+    ("told work kept after a red", W, "priv fn World.red(mut w: World, a: u64) {\n    w.news(a)", "priv fn World.red(mut w: World, a: u64) {"),
+    ("children outlive their parent", W, "    w.end_below(a)\n}\n\n/// Ends", "}\n\n/// Ends"),
+    ("answer over open work", W, "if w.open_work_below(ask) { return .Some(.OpenWork) }", ""),
+    ("send over open work", W, "if w.open_work_below(a) { return .Some(.OpenWork) }", ""),
+    ("ask under work with the tree", W, "|| w.in_flight(p) { return .Some(.NotNow) }", "{ return .Some(.NotNow) }"),
+    ("two programs for one work", W, "if w.in_flight(a) || !w.may_start(a) { return .Some(.NotNow) }", "if !w.may_start(a) { return .Some(.NotNow) }"),
+    ("replaced seat still owes", W, "            w.vacate(seat)\n", ""),
+    ("replaced seat's program stays", W, "&& w.owner(p) is .None { w.pull(p, .Back) }", "&& false { w.pull(p, .Back) }"),
+    ("replaced seat still speaks", W, "if w.seats[seat].at is .Gone || w.seats[seat].epoch != epoch", "if w.seats[seat].epoch != epoch"),
+    ("landing closes every work", W, "if done.contains(a) { w.finish", "if true { w.finish"),
+    ("dropped work keeps its program", W, "|| w.all_open(w.programs[p].asks) { continue }", "|| true { continue }"),
+    ("lands before its review", W, "for a in w.programs[p].asks { held = held || w.has_open_child(a) }", ""),
+    ("idle over a duty", W, "if !w.hand(seat) { w.seats[seat].at = .Idle }", "w.seats[seat].at = .Idle"),
+    ("rings a busy seat", W, "seat != YOU && (w.seats[seat].at is .Off | .Idle)", "seat != YOU && (w.seats[seat].at is .Off | .Idle | .Busy)"),
+    ("rings for nothing", W, "&& !w.duties(seat).is_empty()\n}", "\n}"),
+    ("late takes it from you", W, "if w.asks[ask].to is .None | .Some(YOU) ||", "if w.asks[ask].to is .None ||"),
+    ("questions fall to the pool", W, "            _ => .Some(w.up(a))\n", "            _ => .None\n"),
+    ("words close work", W, ".Work { .. } => return .Some(.NeedsLanding)", ".Work { .. } => w.finish(ask, .Paid(text.clone()))"),
+    ("dropping loses the rest of its program", W, "for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }", ""),
+    ("a pull leaves its group open", W, "if w.programs[p].stage is .Gating { w.ungate() }", ""),
+    ("an idle seat is never rung", W, "(w.seats[seat].at is .Off | .Idle) && !w", "(w.seats[seat].at is .Off) && !w"),
+    ("a turn starts without its news", W, "            w.seats[seat].at = .Busy\n            let _ = w.hand(seat)\n", "            w.seats[seat].at = .Busy\n"),
+    ("a tool call brings no news", W, "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n"),
+    ("a lifted cap forgets the news", W, "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Retire", "            w.seats[seat].at = .Capped\n        }\n        .Retire"),
+    ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n                w.asks[a].to"),
+    ("up skips a rung", W, "if w.asks[a].to == .Some(line[i]) { return line[i + 1] }", "if w.asks[a].to == .Some(line[i]) { return YOU }"),
+]
+
+def run(bug):
+    name, path, old, new = bug
+    d = tempfile.mkdtemp(prefix="mut-")
+    try:
+        t = os.path.join(d, "blood")
+        shutil.copytree(HERE, t, ignore=shutil.ignore_patterns(".blood"))
+        p = os.path.join(t, path)
+        s = open(p).read()
+        if s.count(old) != 1:
+            return name, f"PLANT FAILED: found {s.count(old)} times"
+        open(p, "w").write(s.replace(old, new))
+        out = subprocess.run(["blood", "test", "--release", "--show-output", "--timeout", "100", "core/"], cwd=t, capture_output=True, text=True)
+        text = out.stdout + out.stderr
+        if "refused=0" not in text:
+            return name, "PLANT DOES NOT COMPILE\n" + "\n".join(l for l in text.splitlines() if "refused" in l)[:300]
+        if out.returncode == 0:
+            return name, "SURVIVED"
+        why = next((l.split("BROKEN", 1)[1].strip(" :") for l in text.splitlines() if "BROKEN" in l), "failed")
+        return name, "caught: " + why
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+if __name__ == "__main__":
+    want = sys.argv[1:]
+    bugs = [b for b in BUGS if not want or any(w in b[0] for w in want)]
+    bad = 0
+    with cf.ThreadPoolExecutor(3) as ex:
+        for name, res in ex.map(run, bugs):
+            bad += not res.startswith("caught")
+            print(f"{name:36} {res}", flush=True)
+    print(f"{len(bugs) - bad}/{len(bugs)} caught")
+    sys.exit(bad > 0)

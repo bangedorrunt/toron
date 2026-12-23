@@ -1,0 +1,119 @@
+/// The one durable store: an append-only text file, one line per commit.
+///
+/// A line is the XXH64 of its payload in hex, a space, the payload, a newline. The hash is seeded
+/// with the line's number, so a line that moved, repeated or went missing fails. One commit is one
+/// line and the next starts only after the last was synced, so a crash can tear only the last line:
+/// a bad line with a good one after it is damage, and `open` refuses the file untouched.
+namespace toron.log
+
+pub enum Error {
+    /// The line at `line` is damaged and later ones are not: nothing was changed.
+    Damaged { line: u64 }
+    /// Another process has the file open.
+    Busy
+    Io { why: str }
+}
+
+impl Show for Error {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Damaged(line) => s.push("line $line of the log is damaged")
+            .Busy => s.push("another toron has this log open")
+            .Io(why) => s.push(why)
+        }
+    }
+}
+
+priv fn io(e: std.sys.IoError) -> Error { .Io("$e") }
+
+pub linear struct Log {
+    priv fd: std.os.Fd
+    /// Where each line starts, and where the next one will.
+    priv at: Vec<u64>
+    priv buf: std.bytes.Bytes
+    /// Set once a write or sync fails: what reached the disk is unknown until the file is read again.
+    priv broken: bool
+}
+
+const HEAD: u64 = 17
+
+/// The payload of `line` when its hash fits line number `n`.
+priv fn payload(line: [u8], n: u64) -> Option<(u64, u64)> {
+    if line.len() < HEAD || line[HEAD - 1] != ' ' { return .None }
+    let want = std.text.fmt_hex_u64(std.hash.xxh64(line[HEAD..], n), 16)
+    if std.bytes.eq(line[..HEAD - 1], std.bytes.of_str(want)) { .Some((HEAD, line.len())) } else { .None }
+}
+
+/// Opens or creates the log at `path`, takes it for this process, hands every payload to `each` in
+/// order, and cuts a torn last line. Answers the log and how many torn bytes were cut.
+pub fn Log.open(path: str, each: (u64, [u8]) -> ()) -> (Log, u64) needs { std.sys.Fs } fails { Error } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreate) catch { e => fail io(e) }
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking) catch {
+        e => if e.kind is .WouldBlock { fail .Busy } else { fail io(e) }
+    }
+    let all = std.bytes.Bytes.new()
+    let size = std.sys.Fs.size(fd) catch { e => fail io(e) }
+    std.sys.Fs.read_at(fd, 0, size, mut all) catch { e => fail io(e) }
+    let data: [u8] = all.view_of()
+    let at: u64 = 0
+    let n: u64 = 0
+    let starts: Vec<u64> = [0]
+    while at < data.len() {
+        let end = std.bytes.find_byte(data, at, data.len(), '\n')
+        if end == data.len() { break }
+        let line = data[at..end]
+        let .Some((from, to)) = payload(line, n) else { break }
+        each(n, line[from..to])
+        n += 1
+        at = end + 1
+        starts.push(at)
+    }
+    // Anything after a bad line that still checks out means damage, not a torn tail.
+    let probe = at
+    let k = n
+    while probe < data.len() {
+        let end = std.bytes.find_byte(data, probe, data.len(), '\n')
+        if end == data.len() { break }
+        if payload(data[probe..end], k) is .Some(_) { fail .Damaged(n) }
+        probe = end + 1
+        k += 1
+    }
+    let torn = data.len() - at
+    if torn > 0 {
+        std.sys.Fs.truncate(fd, at) catch { e => fail io(e) }
+        std.sys.Fs.sync(fd, .Stable) catch { e => fail io(e) }
+    }
+    (Log { fd, at: move starts, buf: std.bytes.Bytes.new(), broken: false }, torn)
+}
+
+/// How many commits the log holds.
+pub fn Log.lines(l: Log) -> u64 { l.at.len() - 1 }
+
+/// Appends `text` as one commit and returns once it is on the disk. After a failure the log takes
+/// no more: reopen it to learn whether the commit landed.
+pub fn Log.commit(mut l: Log, text: [u8]) needs { std.sys.Fs } fails { Error } {
+    assert std.bytes.find_byte(text, 0, text.len(), '\n') == text.len()
+    if l.broken { fail .Io("the log failed earlier and must be reopened") }
+    l.buf.clear()
+    l.buf.push_str(std.text.fmt_hex_u64(std.hash.xxh64(text, l.lines()), 16))
+    l.buf.push_byte(' ')
+    l.buf.push_bytes(text)
+    l.buf.push_byte('\n')
+    l.broken = true
+    std.sys.Fs.write_at(l.fd, l.at[l.lines()], l.buf.view_of()) catch { e => fail io(e) }
+    std.sys.Fs.sync(l.fd, .Stable) catch { e => fail io(e) }
+    l.broken = false
+    l.at.push(l.at[l.lines()] + l.buf.len())
+}
+
+/// Adds the payload of commit `n` to `out`.
+pub fn Log.read(l: Log, n: u64, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { Error } {
+    let from = l.at[n] + HEAD
+    let _ = std.sys.Fs.read_at(l.fd, from, l.at[n + 1] - 1 - from, mut out) catch { e => fail io(e) }
+}
+
+pub fn Log.close(move l: Log) needs { std.sys.Fs } {
+    let Log { fd, .. } = move l
+    std.sys.Fs.close_quiet(move fd)
+}
