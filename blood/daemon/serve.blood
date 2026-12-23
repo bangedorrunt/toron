@@ -340,6 +340,11 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                         let argv: Vec<str> = ["env", "TORON_KEY=${h.token(core.YOU, TREE)}", "TORON_PORT=$port", me.clone(), "tree", "--repo", h.repo.clone(), "--dir", h.dir.clone()]
                         panes.show("tree", h.repo, argv)
                     }
+                    .Tell(text) => {
+                        let line = (try git(h.repo, ["config", "toron.notify"])).ok() ?? ""
+                        // It goes on by itself, and gets the words as a variable: they are somebody else's.
+                        if line != "" { let _ = runs(["env", "TORON_NEED=${text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))]}", "sh", "-c", "( $line\n) </dev/null >/dev/null 2>&1 &"]) }
+                    }
                     .Launch { seat, epoch } => {
                         let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]
                         // A pane that does not open shows as a seat that never came.

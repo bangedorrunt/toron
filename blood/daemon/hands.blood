@@ -27,7 +27,7 @@ pub fn Panes.show(p: Panes, name: str, cwd: str, argv: Vec<str>) needs { std.sys
     if p.make(name, cwd, argv.clone()) is .Some(first) { let _ = runs(first) }
 }
 
-priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
+fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
     let c = std.sys.argv_command(argv)
     c.timeout_ns = 5_000_000_000
     let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
@@ -73,6 +73,8 @@ pub struct Hands {
     pub closing: bool = false
     /// Main is kept one with a remote's, so the tree has something to do even when nothing is to land.
     pub shares: bool = false
+    /// What needs you and was said to, or is from before toron came up.
+    noted: Option<Vec<str>> = .None
     /// How long the log was at the last look, and when that was.
     looked: u64 = 0
     looked_at: i64 = 0
@@ -83,6 +85,8 @@ pub enum Deed {
     Launch { seat: u64, epoch: u64 }
     /// Start the process that lands programs.
     Tend
+    /// Something new needs you.
+    Tell(str)
 }
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
@@ -124,6 +128,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         let _ = h.hands.first_seen(core.YOU, now)
         deeds.push(.Tend)
     }
+    for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
     for a in 0..h.world.asks.len() { if h.world.due(a, now) { h.tell(now, .Again { ask: a, at: now })? } }
     while h.world.deal() is .Some(take) { h.tell(now, take)? }
@@ -173,6 +178,18 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         h.give_up(now, s, epoch, why)?
     }
     deeds
+}
+
+/// What needs you now and did not a moment ago.
+priv fn House.news(mut h: House) -> Vec<str> {
+    let all: Vec<str> = []
+    if h.world.halt != "" { all.push(h.world.halt.clone()) }
+    for a in h.world.duties(core.YOU) { all.push(h.world.asks[a].text.clone()) }
+    let old = h.hands.noted.clone() ?? all.clone()
+    let new: Vec<str> = []
+    for t in all { if !old.contains(t) { new.push(t.clone()) } }
+    h.hands.noted = .Some(all)
+    new
 }
 
 /// Passes on the questions that have lain with one agent for too long.

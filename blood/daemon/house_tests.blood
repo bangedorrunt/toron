@@ -55,3 +55,25 @@ test "the time a machine slept is held against nobody" {
     // An agent that says nothing for too long while everything runs is given up all the same.
     provide { std.sys.MemFs, std.sys.Random.Fixed } { assert !works_on(4_000_000, 30_000_000)? }
 }
+
+/// Says `xs` one after the other, with a look after each, and answers what you were told.
+priv fn heard_of(now: i64, xs: Vec<core.In>) -> str needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open("/told", "/repo", "x", 1)?
+    defer House.close(move h)
+    let out = ""
+    let _ = h.look(now)?
+    for x in xs {
+        h.tell(now, x)?
+        for d in h.look(now + 1_000)? { if d is .Tell(text) { out.push("$text;") } }
+    }
+    out
+}
+
+test "you are told of what needs you once, and not again after a restart" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let what = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "do it", after: [] }
+        let well = core.In.Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: [] }, text: "well?", after: [] }
+        assert heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, what, .TurnStart { seat: 1, epoch: 1 }, well, .Halt("no room"), .Join { name: "bob", role: .Crew, model: "x:" }])? == "well?;no room;"
+        assert heard_of(90_000, [.Join { name: "eve", role: .Crew, model: "x:" }])? == ""
+    }
+}

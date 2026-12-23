@@ -244,12 +244,27 @@ priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refus
         if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
             let b = Bench { dir: "${w.house}/bench$n", vars: w.vars.clone(), lock: move fd }
             lay_out(w.repo, b.dir, rev) catch { e => { b.leave(); fail e } }
+            if tight(w.house) { w.make_room(n) }
             return b
         }
         std.sys.Fs.close_quiet(move fd)
         if most == 0 { most = benches() }
         n = (n + 1) % most
         if n == 0 { std.time.sleep(std.time.millis(100)) }
+    }
+}
+
+/// Whether the disk is about to fill up.
+priv fn tight(dir: str) -> bool needs { std.sys.Process } { (free_gb(says(["df", "-Pk", dir.clone()]) ?? "") ?? TIGHT_GB) < TIGHT_GB }
+priv const TIGHT_GB: u64 = 5
+
+/// Empties the benches nobody is at but `mine`: what was built there is quickly built again.
+priv fn Works.make_room(w: Works, mine: u64) needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..benches() {
+        if i == mine || !(std.sys.Fs.exists("${w.house}/bench$i/.git") ?? false) { continue }
+        let fd = std.sys.Fs.open("${w.house}/bench$i.lock", .ReadWriteCreate) catch { std.sys.IoError { .. } => continue }
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) { let _ = try git("${w.house}/bench$i", ["clean", "-fdqx"]) }
+        std.sys.Fs.close_quiet(move fd)
     }
 }
 

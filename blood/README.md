@@ -14,6 +14,9 @@ Work lands on the branch that is open when toron first comes up. Go to another o
 landing there, and never on yours. It stays on this machine until you say `git config toron.push origin`: from then on
 what lands is pushed there, and what others push comes here, checked together.
 
+What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. To be told elsewhere
+too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`.
+
 `toron boot on` has your machine start it whenever you sign in. `toron` alone lists the rest. Agents are Claude Code,
 opencode or pi, each in a pane of rex or tmux that you can watch and type into. A file `.toron-check` at the root of
 the repository is what everything has to pass to land. Every change an agent makes runs it, so keep it quick, a minute

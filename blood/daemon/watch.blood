@@ -144,6 +144,7 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
     let p = Watch {}
     let rest = std.bytes.Bytes.new()
     let drawn = ""
+    let rang: u64 = 0
     let why = ""
     loop {
         let more = true
@@ -158,6 +159,10 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
         }
         let size = stty(["size"]).trim().split(" ")
         let page = p.shown(std.time.wall_ns() / 1_000_000, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
+        // A terminal shows somewhere that a pane rang.
+        let needs = p.w.duties(core.YOU).len()
+        if needs > rang && drawn != "" { say("\u{7}") }
+        rang = needs
         if page != drawn { say("\u{1b}[H\u{1b}[2J${page.replace("\n", "\r\n")}"); drawn = page }
         if why != "" { break }
         let got = std.bytes.Bytes.new()
