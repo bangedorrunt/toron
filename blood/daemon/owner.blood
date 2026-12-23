@@ -1,7 +1,7 @@
 /// What you say from any terminal inside the repository. The app says the same things.
 namespace toron
 
-pub const OWNER_USAGE: str = "toron status                          what is open, and who is at it
+pub const OWNER_USAGE: str = "toron status [N]                      what is open, and who is at it; or all about ask N
 toron ask TEXT [--to NAME]            start something; the captain gets it
 toron watch                           your inbox in this terminal, answered by key
 toron answer N TEXT                   answer what was asked of you
@@ -64,7 +64,8 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
     let text = c.call("GET", "/world", "")?
     let w = std.json.decode<core.World>(text) catch { std.json.Bad { .. } => fail .Status { code: 500, text: "the daemon is of another version" } }
     let x: core.In = match args[0] {
-        "status" => return .Some(status(w))
+        "status" if args.len() == 1 => return .Some(status(w))
+        "status" => return .Some(w.story(std.text.parse_u64(args[1]) ?? return .None) ?? fail .Status { code: 404, text: "there is no ask ${args[1]}" })
         "models" => return .Some(models(w, owner_house() ?? return .None))
         "ask" if args.len() == 2 || args.len() == 4 && args[2] == "--to" => {
             let to = if args.len() == 4 { seat_of(w, args[3])? } else { captain_of(w)? }

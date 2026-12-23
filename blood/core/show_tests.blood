@@ -161,3 +161,13 @@ test "a captain is told that it leads and with whom, a crew is not" {
     assert w.brief(1).contains("You lead") && w.brief(1).contains("With you: linus (crew, opencode:muse).")
     assert !w.brief(2).contains("You lead")
 }
+
+test "the story of an ask tells what came of it" {
+    let w = base()
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "make it fast"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Work { check: "true", review: false }, "drop the loop"))
+    assert (w.story(0) ?? "").contains("  1: work for bob (ready): drop the loop") && w.story(2) is .None
+    w.asks[1].end = .Paid("abc")
+    w.asks[0].end = .Paid("it is fast now")
+    assert (w.story(0) ?? "").contains("settled, ask 1: drop the loop -> on main in abc") && (w.story(0) ?? "").ends_with("Answer: it is fast now")
+}

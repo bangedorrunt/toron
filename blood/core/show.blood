@@ -6,6 +6,18 @@ pub fn World.show(w: World) -> str {
     if lines.is_empty() { "Nothing is open." } else { std.text.join(lines, "\n") }
 }
 
+/// Ask `a` with why it exists, what came of it, and what is open below it.
+pub fn World.story(w: World, a: u64) -> Option<str> {
+    if a >= w.asks.len() { return .None }
+    let s = w.brief_of(a)
+    match w.asks[a].end {
+        .Paid(said) => s.push(if w.asks[a].kind is .Work { .. } { "On main in $said\n" } else { "Answer: $said\n" })
+        .Dropped(why) => s.push("Dropped: $why\n")
+        .Open => for l in w.open_lines(.Some(a), 1) { s.push("$l\n") }
+    }
+    .Some(s.trim_end())
+}
+
 priv fn World.open_lines(w: World, parent: Option<u64>, depth: u64) -> Vec<str> {
     let out: Vec<str> = []
     for a in 0..w.asks.len() {
