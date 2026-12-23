@@ -353,12 +353,14 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
         for it in c.items { if it.file == f && !it.proves { names.push(it.id()) } }
         out.push("${c.files[f].path}: ${std.text.join(names, ", ")}\n")
     }
-    // What it speaks of outside the code is shown as it really is.
+    // What it speaks of outside the code is shown as it really is. Nobody has thought about these
+    // commands yet, so only those that can do nothing but tell are run; the others are the agent's to run.
     let named: Vec<str> = []
+    let others: Vec<str> = []
     let parts = goal.split("`")
     for i in 0..parts.len() {
         let program = parts[i].split(" ")[0]
-        if i % 2 == 1 && !parts[i].contains("\n") && !parts[i].contains("<") && program != "" && w.on_path(program) { named.push(parts[i].clone()) }
+        if i % 2 == 1 && !parts[i].contains("\n") && !parts[i].contains("<") && program != "" && w.on_path(program) { if only_tells(parts[i]) { named.push(parts[i].clone()) } else { others.push("`${parts[i]}`") } }
     }
     if !named.is_empty() {
         out.push("\nWhat the commands it names really do here:\n")
@@ -366,6 +368,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
         for line in named { out.push("${b.twice(line)}\n"); m.tried.push(line.clone()) }
         b.leave()
     }
+    if !others.is_empty() { out.push("\nIt also names ${std.text.join(others, ", ")}: look runs them, if that is safe here, and shows what they really do.\n") }
     // Work that changed hands: what was made for it is on the tip, and so is what that reaches.
     let rest = w.without(asks, tip)?
     if rest != "" {
@@ -376,6 +379,15 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     }
     w.keep(m)?
     out
+}
+
+/// Whether a command can be seen to do nothing but tell something, by its words alone.
+priv fn only_tells(line: str) -> bool {
+    if ["|", "&", ";", ">", "<", "$", "(", "*", "~"].any({ c => line.contains(c) }) { return false }
+    let words = line.split(" ")
+    if ["df", "du", "ls", "ps", "date", "uname", "which", "wc", "whoami", "id"].any({ p => p == words[0] }) { return true }
+    // The last word says it: a program with anything after that is not known well enough.
+    words.len() <= 3 && ["--version", "-V", "version", "--help", "help", "status", "list"].any({ x => x == words[words.len() - 1] })
 }
 
 /// The tip without what was changed for `asks`, empty when nothing was.

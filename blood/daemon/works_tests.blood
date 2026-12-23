@@ -137,3 +137,8 @@ test "edits go in together or not at all, and a file can go away" {
         assert !std.sys.Fs.exists("/r/a")? && std.sys.Fs.read_text("/r/b/c")? == "one\n"
     }
 }
+
+test "only a command that can do nothing but tell is run unasked" {
+    for line in ["git --version", "df -Pk /", "opencode auth list", "git status"] { assert only_tells(line) }
+    for line in ["rm -rf build", "git push --force", "git --version; rm x", "df > /etc/x", "docker system prune", "fw stop", "git", "git branch -D list extra words"] { assert !only_tells(line) }
+}
