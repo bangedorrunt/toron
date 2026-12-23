@@ -26,7 +26,7 @@ pub fn World.brief_of(w: World, a: u64) -> str {
     match ask.kind {
         .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
         .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
-        .Review(p) => s.push("  The program:\n${w.programs[p].edits}\n")
+        .Review(p) => s.push("  It is on main in your folder, to read and to run. The change itself:\n${w.programs[p].patch}\n")
         .Note => {}
     }
     // Why it exists, nearest first.

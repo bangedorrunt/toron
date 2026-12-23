@@ -18,7 +18,7 @@ pub struct Round {
     pub next: u64
 }
 @derive(std.Json)
-pub struct Sent { pub id: u64, pub edits: str, pub by: str, pub asks: Vec<Job> }
+pub struct Sent { pub id: u64, pub patch: str, pub by: str, pub asks: Vec<Job> }
 @derive(std.Json)
 pub struct Job { pub id: u64, pub text: str, pub check: str }
 
@@ -35,7 +35,7 @@ pub fn House.round(h: House) -> Option<Round> {
             asks.push(Job { id: a, text: h.world.asks[a].text.clone(), check })
         }
         let by = if h.world.owner(p) is .Some(s) { h.world.seats[s].name.clone() } else { "nobody" }
-        programs.push(Sent { id: p, edits: h.world.programs[p].edits.clone(), by, asks })
+        programs.push(Sent { id: p, patch: h.world.programs[p].patch.clone(), by, asks })
     }
     .Some(Round { group: if open { .Some(h.world.group) } else { .None }, programs, next: h.world.group + 1 })
 }
@@ -76,7 +76,7 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
 pub struct Refused { pub why: str }
 
 /// One command's end: whether it was green, and the last of what it said.
-priv struct Ran { ok: bool, said: str }
+pub struct Ran { ok: bool, said: str }
 
 /// Settles the open group, or takes what waits as far as main or back.
 priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, WireError } {
@@ -90,18 +90,12 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
     t.reset(base)?
     // What does not fit main goes back now. What fits main but not beside the others waits.
     let group: Vec<Sent> = []
-    let files: std.Map<str, Option<str>> = std.Map.new()
     for p in r.programs {
-        let alone: std.Map<str, Option<str>> = std.Map.new()
-        try { t.compose(p, mut alone)? } catch {
-            core.Misfit { why } => {
-                t.tell(.Back { program: p.id, why })?
-                continue
-            }
+        if (try t.commit(p)) is .Err(Refused { why }) {
+            if group.is_empty() { t.tell(.Back { program: p.id, why: "it no longer fits main: $why", moved: true })? }
+            t.reset(git(t.dir, ["rev-parse", "HEAD"])?)?
+            continue
         }
-        let beside = files.clone()
-        try { t.compose(p, mut beside)? } catch { core.Misfit { .. } => continue }
-        files = beside
         group.push(p.clone())
     }
     // Red together, it shrinks until one is green or one alone is red.
@@ -123,7 +117,7 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
             return
         }
         if group.len() == 1 {
-            t.tell(.Back { program: group[0].id, why: v.red })?
+            t.tell(.Back { program: group[0].id, why: v.red, moved: false })?
             return
         }
         t.tell(.Ungate)?
@@ -140,30 +134,11 @@ priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Process } fails { Refus
     let _ = git(t.dir, ["clean", "-fdq"])?
 }
 
-/// Works `p` into `files`, the texts as they would be on the tree.
-priv fn Tree.compose(t: Tree, p: Sent, mut files: std.Map<str, Option<str>>) needs { std.sys.Fs } fails { core.Misfit } {
-    for e in core.parse_edits(p.edits)? {
-        let path = e.path()
-        let now = if files.contains_str(path) { files.get_cloned_str(path) ?? .None } else { (try std.sys.Fs.read_text("${t.dir}/$path")).ok() }
-        files.insert(path, e.apply(now)?)
-    }
-}
-
 /// Puts `p` on the tree as one commit.
 priv fn Tree.commit(t: Tree, p: Sent) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let files: std.Map<str, Option<str>> = std.Map.new()
-    t.compose(p, mut files) catch { core.Misfit { why } => fail Refused { why } }
-    for path in files.keys() {
-        let full = "${t.dir}/$path"
-        let end = match files.get_cloned_str(path) ?? .None {
-            .Some(text) => try { std.sys.Fs.make_dir_all(std.path.parent(full) ?? t.dir)?; std.sys.Fs.write(full, std.bytes.of_str(text))? }
-            .None => try { std.sys.Fs.remove(full)? }
-        }
-        if end is .Err(e) { fail Refused { why: "$path: $e" } }
-    }
-    let _ = git(t.dir, ["add", "-A"])?
+    apply(t.dir, p.patch)?
     let title = p.asks[0].text.split("\n")[0].clone()
-    let body = "${core.clip(title)}\n"
+    let body = "${title[..std.text.floor_char_boundary(title, std.num.min(title.len(), 70))]}\n"
     for a in p.asks { body.push("\nAsk ${a.id}: ${a.text}\n") }
     let _ = git(t.dir, ["commit", "-q", "--allow-empty", "--no-verify", "-m", body, "--author", "${p.by} <${p.by}@toron>"])?
 }
@@ -242,8 +217,7 @@ priv fn suspects_out(group: Vec<Sent>, v: Verdict) -> Vec<Sent> {
     let clean: Vec<Sent> = []
     for p in group {
         let bad = if v.bad.is_empty() {
-            let edits = core.parse_edits(p.edits) catch { core.Misfit { .. } => continue }
-            edits.any({ e => v.red.contains(e.path()) })
+            touched(p.patch).any({ f => v.red.contains(f) })
         } else { v.bad.contains(p.id) }
         if !bad { clean.push(p.clone()) }
     }
@@ -270,19 +244,48 @@ priv fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
         let _ = try std.sys.Stdio.write_out(all.view_of()[from..])
     }
     let end = child.close_exit() catch { e => return Ran { ok: false, said: "$line: $e" } }
-    let said = std.text.from_utf8_lossy(all.view_of())
+    let said = plain(std.text.from_utf8_lossy(all.view_of()))
     let cut = if said.len() > 4000 { std.text.floor_char_boundary(said, said.len() - 4000) } else { 0 }
     Ran { ok: end is .Code { code: 0 }, said: "$ $line\n${said[cut..]}" }
 }
 
-priv fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
-    let argv: Vec<str> = ["git", "-C", dir.clone(), "-c", "user.name=toron", "-c", "user.email=toron@localhost", "-c", "commit.gpgsign=false"]
+/// `s` without the marks that color a terminal.
+fn plain(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let bytes = std.bytes.of_str(s)
+    loop {
+        let at = std.text.find_from(s, "\u{1B}", from) ?? break
+        out.push(s[from..at])
+        let i = at + 1
+        if i < bytes.len() && bytes[i] >= 128 { i -= 1 }
+        else if i < bytes.len() && (bytes[i] == '[' || bytes[i] == ']') {
+            let link = bytes[i] == ']'
+            i += 1
+            while i < bytes.len() && !(if link { bytes[i] == 7 || bytes[i] == '\\' } else { bytes[i] >= '@' && bytes[i] <= '~' }) { i += 1 }
+        }
+        from = std.num.min(i + 1, s.len())
+    }
+    out.push(s[from..])
+    out
+}
+
+/// Runs git in `dir` and answers what it says; `Refused` when it says no.
+pub fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let r = git_any(dir, args)?
+    if !r.ok { fail Refused { why: r.said.trim() } }
+    r.said.trim()
+}
+
+/// The same for a command whose no is an answer too.
+pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } fails { Refused } {
+    let argv: Vec<str> = ["git", "-C", dir.clone(), "-c", "user.name=toron", "-c", "user.email=toron@localhost", "-c", "commit.gpgsign=false", "-c", "core.quotePath=false"]
     for a in move args { argv.push(a) }
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
     let out = std.sys.Process.run(cmd) catch {
         std.sys.IoError { .. } => fail Refused { why: "git does not run" }
-        std.sys.Nonzero { output } => fail Refused { why: output.stderr.trim() }
+        std.sys.Nonzero { output } => return Ran { ok: false, said: if output.stdout == "" { output.stderr } else { output.stdout } }
     }
-    out.stdout.trim()
+    Ran { ok: true, said: out.stdout }
 }

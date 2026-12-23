@@ -82,11 +82,11 @@ export const Toron = async ({ client }) => {
 "#
 
 /// `model` as opencode names it, `provider/model`. `session` is the one to go on with.
-pub fn launch_opencode(dir: str, repo: str, port: u16, model: str, session: Option<str>) -> Launch {
+pub fn launch_opencode(dir: str, desk: str, port: u16, model: str, session: Option<str>) -> Launch {
     let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
     // Nothing in a pane may wait for a person: what a crew does not need is refused, not asked.
     let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[\"$dir/toron.js\"],"
-    config.push(r#""permission":{"*":"deny","bash":"allow","read":"allow","glob":"allow","grep":"allow","list":"allow","task":"allow","todoread":"allow","todowrite":"allow","toron_*":"allow"},"#)
+    config.push(r#""permission":{"*":"deny","bash":"allow","edit":"allow","read":"allow","glob":"allow","grep":"allow","list":"allow","task":"allow","todoread":"allow","todowrite":"allow","toron_*":"allow"},"#)
     config.push("\"instructions\":[\"$dir/rules.md\"],\"mcp\":{\"toron\":{\"type\":\"remote\",\"enabled\":true,\"url\":\"http://localhost:$port/mcp\",\"headers\":{\"Authorization\":\"Bearer {env:TORON_KEY}\"}}}}")
     let argv: Vec<str> = ["opencode"]
     let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session"]
@@ -97,7 +97,7 @@ pub fn launch_opencode(dir: str, repo: str, port: u16, model: str, session: Opti
         }
         .None => { argv.push("--prompt"); argv.push("Start with what toron hands you.") }
     }
-    Launch { argv, env, cwd: repo.clone(), files: [
+    Launch { argv, env, cwd: desk.clone(), files: [
         File { path: "$dir/toron.js", text: PLUGIN }
         File { path: "$dir/rules.md", text: RULES }
     ] }

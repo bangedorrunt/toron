@@ -105,7 +105,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
                 out.push(.Answer { by: s, epoch: e, ask: a, ok: true, text: "yes" })
                 if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: s, epoch: e, ask: a, ok: false, text: "no" }) }
                 out.push(.Drop { by: s, epoch: e, ask: a, why: "not needed" })
-                if w.programs.len() < m.programs { out.push(.Send { by: s, epoch: e, asks: [a], edits: "" }) }
+                if w.programs.len() < m.programs { out.push(.Send { by: s, epoch: e, asks: [a], patch: "" }) }
                 if !room { continue }
                 if s == CAPTAIN {
                     out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [] })
@@ -122,7 +122,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         }
         if at is .Busy && w.programs.len() < m.programs {
             let mine = w.duties(s).filter { a => w.asks[a].kind is .Work { .. } }
-            if mine.len() > 1 { out.push(.Send { by: s, epoch, asks: move mine, edits: "" }) }
+            if mine.len() > 1 { out.push(.Send { by: s, epoch, asks: move mine, patch: "" }) }
         }
         if m.faults { out.push(.Uncap(s)); out.push(.Release(s)); out.push(.Retire(s)) }
         // The crews are alike, so the second waits until the first was used.
@@ -140,7 +140,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     }
     let can = w.gateable()
     for p in can { out.push(.Gate([p])) }
-    for p in 0..w.programs.len() { out.push(.Back { program: p, why: "red" }) }
+    for p in 0..w.programs.len() { for moved in [false, true] { out.push(.Back { program: p, why: "red", moved }) } }
     if !w.gating.is_empty() {
         let done: Vec<u64> = []
         out.push(.Landed { commit: "c", done: [] })

@@ -19,19 +19,27 @@ open(f"{repo}/table.txt", "w").write("\n".join(lines) + "\n")
 open(f"{repo}/.toron-check", "w").write("sleep 0.1; ! grep -n broken table.txt\n")
 git("add", "-A"); git("commit", "-qm", "start")
 
-# A crew that does its work in one of four ways the first time, and right after it came back.
+# A crew that does its work in one of three ways the first time, and right after it came back.
 open(f"{top}/bin/crew", "w").write(r'''#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 def toron(*a): return subprocess.run(["toron", *a], capture_output=True, text=True)
-def send(n, edits): return toron("call", "send", json.dumps({"asks": [n], "edits": edits})).stdout
+def send(n): return toron("call", "send", json.dumps({"asks": [n]})).stdout
+def fill(i, word):
+    """Sets line i, and settles what git could not: of two versions of a line, the one that changed."""
+    table = open("table.txt").read()
+    def both(m): return "".join(a if b == was else b for a, was, b in zip(*(m[k].splitlines(True) for k in (1, 2, 3))))
+    table = re.sub(r"<<<<<<<[^\n]*\n(.*?)\|\|\|\|\|\|\|[^\n]*\n(.*?)=======\n(.*?)>>>>>>>[^\n]*\n", both, table, flags=re.S)
+    # In one step: a crew can be killed at any moment too.
+    open(".table", "w").write(re.sub(rf"^line {i} = .*$", f"line {i} = {word}", table, flags=re.M))
+    os.replace(".table", "table.txt")
 text = toron("turn", "start").stdout
 while True:
     for n, i, how, rest in re.findall(r"^Ask (\d+), work for you: fill line (\d+), (\w+)\n((?:  .*\n)*)", text, re.M):
-        old = re.search(rf"^line {i} = .*$", open("table.txt").read(), re.M).group(0)
         if "did not finish it" in rest: how = "right"
-        new = {"right": f"line {i} = full", "red": f"line {i} = broken", "short": f"line {i} = half", "misfit": f"line {i} = full"}[how]
-        if how == "misfit": old = f"line {i} = something else"
-        send(int(n), f"@@ table.txt\n<<<<\n{old}\n====\n{new}\n>>>>\n")
+        for k in re.findall(r"line (\d+) = broken", rest): fill(k, "full")
+        for _ in range(5):
+            fill(i, {"right": "full", "red": "broken", "short": "half"}[how])
+            if "git's marks" not in send(int(n)): break
     r = toron("turn", "rest")
     if r.returncode: sys.exit()
     text = r.stdout
@@ -55,7 +63,7 @@ def mine(p):
 
 daemon, key = up()
 for c in range(3): call("/tell", {"Join": {"name": f"crew{c}", "role": "Crew", "model": f"sh:{top}/bin/crew"}})
-hows = [rnd.choice(["right", "right", "red", "short", "misfit"]) for _ in range(pieces)]
+hows = [rnd.choice(["right", "right", "red", "short"]) for _ in range(pieces)]
 for i, how in enumerate(hows):
     call("/tell", {"Ask": {"by": 0, "epoch": 0, "parent": None, "to": None, "kind": {"Work": {"check": f"grep -qx 'line {i} = full' table.txt", "review": False}}, "text": f"fill line {i}, {how}", "after": []}})
 start, kills = time.time(), {"tree": 0, "daemon": 0}

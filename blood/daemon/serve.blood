@@ -35,7 +35,7 @@ priv enum What {
 }
 
 /// `web` is the folder the app's files are in.
-priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: u16, me: str): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: u16, me: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let open: std.sync.Mutex<Vec<Open>> = std.sync.Mutex.new([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -102,7 +102,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             MCP => {
                 h.with_mutex({ mut h => h.hands.heard(seat, now) })
-                let answer = h.with_mutex({ mut h => h.mcp(now, seat, epoch, req.body_bytes()) })
+                // Git works outside the lock: nobody else waits for it.
+                let pack: Option<Packed> = if seat != core.YOU && sends(req.body_bytes()) { .Some(h.with_mutex({ mut h => h.desk(seat) }).packed()) } else { .None }
+                let answer = h.with_mutex({ mut h => h.mcp(now, seat, epoch, req.body_bytes(), pack) })
                 .Reply(match answer {
                     .Some(text) => http.Response.text(200, text).with_content_type("application/json")
                     .None => http.Response.status(202)
@@ -110,12 +112,19 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             TURN => {
                 let what = req.param(0) ?? ""
-                try { .Reply(http.Response.text(200, h.with_mutex({ mut h => h.turn(now, seat, epoch, what, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {
+                let marks = if what == "start" && seat != core.YOU { laid_out(h, seat, epoch) } else { "" }
+                try { 
+                    let said = h.with_mutex({ mut h => h.turn(now, seat, epoch, what, std.text.from_utf8_slice(req.body_bytes()) ?? "")? })
+                    .Reply(http.Response.text(200, "$marks$said"))
+                } catch {
                     HouseError.No(why) => .Reply(http.Response.text(409, "$why"))
                     _ => .Reply(http.Response.status(503))
                 }
             }
-            LAUNCH => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.launch(seat, port, me) })))
+            LAUNCH => {
+                let _ = laid_out(h, seat, epoch)
+                .Reply(http.Response.json(200, h.with_mutex({ mut h => h.launch(seat, port, me) })))
+            }
             LIFE => {
                 // There is one tree, and one process to a launch.
                 let mine = if seat == core.YOU { epoch == TREE && !h.with_mutex({ mut h => h.hands.alive(seat, epoch) }) } else { h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch }) }
@@ -192,6 +201,14 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             all.retain({ o => o.request != meta.request_id })
         })
     }
+}
+
+/// Brings a resting seat's desk up to date, and answers what it has to know of that.
+priv fn laid_out(h: std.sync.Shared<std.sync.Mutex<House>>, seat: u64, epoch: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let desk: Option<Desk> = h.with_mutex({ mut h => if h.world.seats[seat].epoch == epoch && !(h.world.seats[seat].at is .Busy) { .Some(h.desk(seat)) } else { .None } })
+    let .Some(d) = desk else { return "" }
+    let both = d.sync() catch { Refused { why } => return "toron could not bring main into your folder: $why\n\n" }
+    if both.is_empty() { "" } else { "Main has changed the same lines as you in ${std.text.join(both, ", ")}: both versions stand there between git's marks. Settle them first.\n\n" }
 }
 
 /// `what` hangs on until either side ends it.

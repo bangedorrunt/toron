@@ -146,7 +146,7 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if !rows.is_empty() { kids.push(section("Everything under it", rows).keyed("tree")) }
     if program_of(w, a) is .Some(p) {
         if w.programs[p].why != "" && w.open(a) { kids.push(section("Sent back", [words("pre", "gave inset", w.programs[p].why)]).keyed("back")) }
-        kids.push(section("Changes", changes(w.programs[p].edits)).keyed("changes"))
+        kids.push(section("Changes", changes(w.programs[p].patch)).keyed("changes"))
     }
     let acts = doings(m, m.raised[a], m.ended[a])
     if !acts.is_empty() { kids.push(activity(m, acts)) }

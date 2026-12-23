@@ -11,76 +11,51 @@ fn program_of(w: core.World, a: u64) -> Option<u64> {
     .None
 }
 
-fn changes(program: str) -> Vec<Node> {
-    let edits = core.parse_edits(program) catch { core.Misfit { why } => return [words("div", "none", why)] }
-    let out: Vec<Node> = []
-    let i = 0
-    while i < edits.len() {
-        let path = edits[i].path()
-        let rows: Vec<Node> = []
-        let plus: u64 = 0
-        let minus: u64 = 0
-        let word = ""
-        while i < edits.len() && edits[i].path() == path {
-            match edits[i] {
-                .Remove { .. } => word = "gone"
-                .Make { text, .. } => {
-                    word = "new"
-                    plus += text.len()
-                    for line in colored(path, text) { rows.push(row("plus", line)) }
-                }
-                .Change { old, new, .. } => {
-                    if !rows.is_empty() { rows.push(words("div", "skip", "")) }
-                    let (was, now) = (colored(path, old), colored(path, new))
-                    for (side, k) in lined_up(old, new) {
-                        match side {
-                            .Same => rows.push(row("same", now[k]))
-                            .Old => { minus += 1; rows.push(row("minus", was[k])) }
-                            .New => { plus += 1; rows.push(row("plus", now[k])) }
-                        }
-                    }
-                }
-            }
-            i += 1
+struct File { path: str, word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<(str, str)> = [] }
+
+/// The files of a patch as git writes it, each with its rows: a kind and a line.
+fn files_of(patch: str) -> Vec<File> {
+    let out: Vec<File> = []
+    let head = true
+    for l in patch.split("\n") {
+        if l.starts_with("diff --git ") {
+            let i = std.text.find(l, " b/") ?? continue
+            out.push(File { path: l[i + 3..].clone() })
+            head = true
+            continue
         }
-        let top: Vec<Node> = [words("span", "name", path)]
-        if word != "" { top.push(words("span", "what", word)) }
-        if plus > 0 { top.push(words("span", "plus", "+$plus")) }
-        if minus > 0 { top.push(words("span", "minus", "-$minus")) }
-        let file = el("details", "file", [el("summary", "top", top), el("div", "code", rows)])
-        out.push(if plus + minus <= 80 { file.with("open", "") } else { file })
+        if out.is_empty() { continue }
+        let n = out.len() - 1
+        if l.starts_with("@@ ") {
+            if !head { out[n].rows.push(("skip", "")) }
+            head = false
+        } else if head {
+            if l.starts_with("new file") { out[n].word = "new" }
+            if l.starts_with("deleted file") { out[n].word = "gone" }
+            if l == "GIT binary patch" { out[n].word = "not text" }
+        } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(("plus", l[1..].clone())) }
+        else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(("minus", l[1..].clone())) }
+        else if l.starts_with(" ") { out[n].rows.push(("same", l[1..].clone())) }
     }
     out
 }
 
-priv fn row(kind: str, line: str) -> Node { html("div", "code-line $kind", if line == "" { " " } else { line }) }
-
-@derive(Eq, Copy, Show)
-enum Side { Same, Old, New }
-
-/// The lines of `old` and `new` in the order one becomes the other, with as many the same as can be.
-/// `Same` and `New` name a line of `new`, `Old` one of `old`.
-fn lined_up(old: Vec<str>, new: Vec<str>) -> Vec<(Side, u64)> {
-    // `same[i][j]` is how many lines `old[i..]` and `new[j..]` can share.
-    let wide = new.len() + 1
-    let same: Vec<u64> = []
-    for _ in 0..(old.len() + 1) * wide { same.push(0) }
-    let i = old.len()
-    while i > 0 {
-        i -= 1
-        let j = new.len()
-        while j > 0 {
-            j -= 1
-            same[i * wide + j] = if old[i] == new[j] { same[(i + 1) * wide + j + 1] + 1 } else { std.num.max(same[(i + 1) * wide + j], same[i * wide + j + 1]) }
+fn changes(patch: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for f in files_of(patch) {
+        let lines: Vec<str> = []
+        for r in f.rows { lines.push(r.1.clone()) }
+        let html_lines = colored(f.path, lines)
+        let rows: Vec<Node> = []
+        for i in 0..f.rows.len() {
+            rows.push(if f.rows[i].0 == "skip" { el("div", "skip", []) } else { html("div", "code-line ${f.rows[i].0}", if html_lines[i] == "" { " " } else { html_lines[i].clone() }) })
         }
-    }
-    let out: Vec<(Side, u64)> = []
-    let i: u64 = 0
-    let j: u64 = 0
-    while i < old.len() || j < new.len() {
-        if i < old.len() && j < new.len() && old[i] == new[j] { out.push((.Same, j)); i += 1; j += 1 }
-        else if j == new.len() || i < old.len() && same[(i + 1) * wide + j] >= same[i * wide + j + 1] { out.push((.Old, i)); i += 1 }
-        else { out.push((.New, j)); j += 1 }
+        let top: Vec<Node> = [words("span", "name", f.path)]
+        if f.word != "" { top.push(words("span", "what", f.word)) }
+        if f.plus > 0 { top.push(words("span", "plus", "+${f.plus}")) }
+        if f.minus > 0 { top.push(words("span", "minus", "-${f.minus}")) }
+        let file = el("details", "file", [el("summary", "top", top), el("div", "code", rows)])
+        out.push(if f.plus + f.minus <= 80 { file.with("open", "") } else { file })
     }
     out
 }

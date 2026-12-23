@@ -40,6 +40,8 @@ pub fn World.broken(w: World) -> Option<str> {
         for q in 0..p {
             if !live || !(w.programs[q].stage is .Waiting | .Gating) { continue }
             for a in prog.asks { if w.programs[q].asks.contains(a) { return .Some("one live program per piece of work") } }
+            // The later one holds the earlier one, which may be waiting for a review.
+            if prog.stage is .Gating && w.owner(q) == w.owner(p) { return .Some("a seat's programs land in order") }
         }
         if prog.stage is .Gating | .Landed && prog.review is .Some(r) && w.open(r) { return .Some("nothing lands before its review") }
     }
@@ -64,6 +66,9 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if !(was.programs[p].stage is .Waiting | .Gating) || !(now.programs[p].stage is .Back) { continue }
         for a in now.programs[p].asks {
             if now.open(a) && now.asks[a].told { return .Some("what comes back is news") }
+        }
+        for q in (p + 1)..was.programs.len() {
+            if now.programs[q].stage is .Waiting | .Gating && was.owner(q) == was.owner(p) { return .Some("what holds a program that came back comes back too") }
         }
     }
     for s in 0..was.seats.len() {

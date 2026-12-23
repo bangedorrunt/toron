@@ -102,11 +102,12 @@ pub struct Ask {
 @derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Stage { Waiting, Gating, Back, Landed }
 
-/// A program of edits, sent for one or more pieces of work.
+/// A change to main, sent for one or more pieces of work.
 @derive(Eq, Hash, std.Json)
 pub struct Program {
     pub asks: Vec<u64>
-    pub edits: str
+    /// As git writes it.
+    pub patch: str
     pub stage: Stage = .Waiting
     pub review: Option<u64> = .None
     /// Why it came back, for whoever sent it.
@@ -154,9 +155,9 @@ pub enum In {
     Drop { by: u64, epoch: u64, ask: u64, why: str }
     /// Nobody answered in time.
     Late { ask: u64 }
-    Send { by: u64, epoch: u64, asks: Vec<u64>, edits: str }
-    /// The program does not fit main, or is red as the only change on it.
-    Back { program: u64, why: str }
+    Send { by: u64, epoch: u64, asks: Vec<u64>, patch: str }
+    /// The program is red as the only change on main, or main `moved` so that it does not fit.
+    Back { program: u64, why: str, moved: bool }
     Gate { members: Vec<u64> }
     /// A red group leaves the tree; its programs wait again.
     Ungate
@@ -306,7 +307,8 @@ pub fn World.gateable(w: World) -> Vec<u64> {
     let out = []
     for p in 0..w.programs.len() {
         if !(w.programs[p].stage is .Waiting) { continue }
-        let held = false
+        // It also holds what its author sent before, which goes first.
+        let held = w.earlier(p)
         for a in w.programs[p].asks { held = held || w.has_open_child(a) }
         if !held { out.push(p) }
     }
@@ -414,11 +416,25 @@ priv fn World.vacate(mut w: World, seat: u64) {
 /// Who sent `p`: a program's asks all belong to one seat, and all are open while it is live.
 pub fn World.owner(w: World, p: u64) -> Option<u64> { w.asks[w.programs[p].asks[0]].to }
 
+/// Whether the author of `p` has something older with the tree.
+priv fn World.earlier(w: World, p: u64) -> bool {
+    for q in 0..p { if (w.programs[q].stage is .Waiting | .Gating) && w.owner(q) == w.owner(p) { return true } }
+    false
+}
+
 /// Takes `p` off the tree; what gated beside it waits again.
 priv fn World.pull(mut w: World, p: u64, stage: Stage) {
     if w.programs[p].stage is .Gating { w.ungate() }
     w.programs[p].stage = stage
     if w.programs[p].review is .Some(r) && w.open(r) { w.asks[r].end = .Dropped("the program is gone") }
+    // What its author sent since holds it.
+    for q in (p + 1)..w.programs.len() {
+        if !(w.programs[q].stage is .Waiting | .Gating) || w.owner(q) != w.owner(p) { continue }
+        w.pull(q, .Back)
+        w.programs[q].why = "it holds program $p, which did not land"
+        for a in w.programs[q].asks.clone() { w.news(a) }
+        return
+    }
 }
 
 priv fn World.ungate(mut w: World) {
@@ -561,7 +577,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 }
                 .Review(program) => {
                     w.finish(ask, .Paid(text.clone()))
-                    if !ok { w.back(program, text) }
+                    if !ok { w.back(program, text, false) }
                 }
             }
         }
@@ -588,7 +604,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             w.asks[ask].to = .Some(next)
             w.news(ask)
         }
-        .Send { by, epoch, asks, edits } => {
+        .Send { by, epoch, asks, patch } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }
             if asks.is_empty() { return .Some(.Unknown) }
             let review = false
@@ -605,16 +621,16 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             }
             for a in asks { w.end_below(a) }
             let n = w.programs.len()
-            w.programs.push(Program { asks: asks.clone(), edits: edits.clone() })
+            w.programs.push(Program { asks: asks.clone(), patch: patch.clone() })
             if review {
                 w.programs[n].review = .Some(w.asks.len())
                 w.asks.push(Ask { parent: .Some(asks[0]), to: w.reviewer(by), kind: .Review(n), text: "Review program $n." })
             }
         }
-        .Back { program, why } => {
+        .Back { program, why, moved } => {
             if program >= w.programs.len() { return .Some(.Unknown) }
             if !(w.programs[program].stage is .Waiting | .Gating) { return .Some(.Ended) }
-            w.back(program, why)
+            w.back(program, why, moved)
         }
         .Gate(members) => {
             if !w.gating.is_empty() || members.is_empty() { return .Some(.NotNow) }
@@ -687,8 +703,9 @@ priv fn World.red(mut w: World, a: u64) {
     }
 }
 
-priv fn World.back(mut w: World, p: u64, why: str) {
+priv fn World.back(mut w: World, p: u64, why: str, moved: bool) {
     w.pull(p, .Back)
     w.programs[p].why = why.clone()
-    for a in w.programs[p].asks.clone() { w.red(a) }
+    // That others were quicker is nobody's failure.
+    for a in w.programs[p].asks.clone() { if moved { w.news(a) } else { w.red(a) } }
 }

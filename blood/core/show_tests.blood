@@ -87,7 +87,7 @@ test "show is on the tree when its program waits, even with a review open" {
     let w = base()
     w.asks.push(ask(.None, .Some(1), .Work { check: "", review: true }, "build it"))
     w.asks.push(ask(.Some(0), .Some(2), .Review(0), "Review program 0."))
-    w.programs.push(Program { asks: [0], edits: "x" })
+    w.programs.push(Program { asks: [0], patch: "x" })
     assert w.show() == "0: work for ada (on the tree): build it\n  1: review for bob (ready): Review program 0."
 }
 

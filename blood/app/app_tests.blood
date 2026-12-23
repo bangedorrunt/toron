@@ -74,20 +74,9 @@ test "the finder goes where it says" {
     assert m.at == .Ask(0) && m.find is .None
 }
 
-test "a line diff makes the new text out of the old one" {
-    verify.property(name: "lines", trials: 2000) { mut t =>
-        let old: Vec<str> = []
-        let new: Vec<str> = []
-        for _ in 0..t.pick(8) { old.push("l${t.pick(4)}") }
-        for _ in 0..t.pick(8) { new.push("l${t.pick(4)}") }
-        let (was, now): (Vec<str>, Vec<str>) = ([], [])
-        for (side, k) in lined_up(old, new) {
-            match side {
-                .Same => { was.push(new[k].clone()); now.push(new[k].clone()) }
-                .Old => was.push(old[k].clone())
-                .New => now.push(new[k].clone())
-            }
-        }
-        was == old && now == new
-    }
+test "a patch reads as its files" {
+    let files = files_of("diff --git a/x/a.py b/x/a.py\nindex 1..2 100644\n--- a/x/a.py\n+++ b/x/a.py\n@@ -1,2 +1,2 @@\n one\n--- two\n++two\n@@ -9 +9 @@\n nine\ndiff --git a/new b/new\nnew file mode 100755\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+x\n")
+    assert files.len() == 2 && files[0].path == "x/a.py" && files[1].word == "new"
+    assert files[0].rows == [("same", "one"), ("minus", "-- two"), ("plus", "+two"), ("skip", ""), ("same", "nine")]
+    assert files[1].plus == 1 && files[1].minus == 0
 }

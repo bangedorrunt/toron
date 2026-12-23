@@ -16,7 +16,7 @@ pub struct Launch {
 @derive(std.Json)
 pub struct File { pub path: str, pub text: str }
 
-pub const RULES: str = "You are a seat in toron. Everything you owe others, and they owe you, is an ask in one tree, and your tools (inbox, ask, answer, send, drop) are the only way to be heard: what you write in this window reaches nobody. Take what your inbox gives you, do it, and end your turn; you are called when there is news, so never wait, poll or sleep. A crew changes code only by sending a program of edits: read the files here, do not write them."
+pub const RULES: str = "You are a seat in toron. Everything you owe others, and they owe you, is an ask in one tree, and your tools (inbox, ask, answer, send, drop) are the only way to be heard: what you write in this window reaches nobody. Take what your inbox gives you, do it, and end your turn; you are called when there is news, so never wait, poll or sleep. Your folder is your own copy of main, kept up to date between your turns. For work, change the code there, run its check, then send: toron takes every change in the folder that is not on main yet. Commit nothing, and leave no scratch files. Without work of your own the folder is wiped at each turn."
 
 /// How to start or go on with `seat`'s session.
 pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { std.sys.Fs } {
@@ -27,14 +27,14 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
     let known = (try std.sys.Fs.read_text(h.session_file(seat))).ok()
     match harness {
         "claude" => {
-            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--allowedTools", "mcp__toron", "--disallowedTools", "Edit,Write,NotebookEdit"]
+            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--append-system-prompt", RULES, "--permission-mode", "dontAsk", "--allowedTools", "mcp__toron,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,TodoWrite,Task"]
             if model != "" { argv.push("--model"); argv.push(model) }
             argv.push("--")
             argv.push("Start with what toron hands you.")
-            Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
+            Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}"], cwd: h.desk_dir(seat), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(port) }] }
         }
-        "opencode" => launch_opencode(dir, h.repo, port, model, known)
+        "opencode" => launch_opencode(dir, h.desk_dir(seat), port, model, known)
         // Any program that speaks the same few words: `toron hook` and `toron call`.
-        _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
+        _ => Launch { argv: ["sh", "-c", model], cwd: h.desk_dir(seat) }
     }
 }
