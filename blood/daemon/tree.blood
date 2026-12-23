@@ -1,0 +1,288 @@
+/// The one tree: the only folder where programs are put together, built and tried, and the only
+/// thing that moves main. It is a process of its own in a pane, so what it runs can be watched and
+/// nothing it does holds up the daemon.
+///
+/// Killed at any moment it loses nothing: main moves in one step, and the commit that moved it
+/// says which group it was.
+namespace toron
+
+/// The number under which the tree speaks for you: for landings only.
+pub const TREE: u64 = 1
+
+@derive(std.Json)
+pub struct Round {
+    /// The open group, when there is one, and what could go on the tree when there is none.
+    pub group: Option<u64>
+    pub programs: Vec<Sent>
+    /// Landed groups are counted from here.
+    pub next: u64
+}
+@derive(std.Json)
+pub struct Sent { pub id: u64, pub edits: str, pub by: str, pub asks: Vec<Job> }
+@derive(std.Json)
+pub struct Job { pub id: u64, pub text: str, pub check: str }
+
+/// What the tree has to do, `None` for nothing.
+pub fn House.round(h: House) -> Option<Round> {
+    let open = !h.world.gating.is_empty()
+    let ids = if open { h.world.gating.clone() } else { h.world.gateable() }
+    if ids.is_empty() { return .None }
+    let programs: Vec<Sent> = []
+    for p in ids {
+        let asks: Vec<Job> = []
+        for a in h.world.programs[p].asks {
+            let check = if h.world.asks[a].kind is .Work { check, .. } { check.clone() } else { "" }
+            asks.push(Job { id: a, text: h.world.asks[a].text.clone(), check })
+        }
+        let by = if h.world.owner(p) is .Some(s) { h.world.seats[s].name.clone() } else { "nobody" }
+        programs.push(Sent { id: p, edits: h.world.programs[p].edits.clone(), by, asks })
+    }
+    .Some(Round { group: if open { .Some(h.world.group) } else { .None }, programs, next: h.world.group + 1 })
+}
+
+// The process
+
+priv struct Tree { c: Caller, repo: str, dir: str, main: str }
+
+/// `toron tree`: lands what there is to land for as long as the daemon lives.
+pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
+    let main = (try git(repo, ["symbolic-ref", "--short", "HEAD"])).ok() ?? return failed("toron: $repo is not on a branch")
+    let t = Tree { c: c.clone(), repo: repo.clone(), dir: "$home/tree", main }
+    let line = c.dial("GET", "/life", "") catch { _ => return failed("toron: no daemon on port ${c.port}") }
+    defer { let _ = try std.sys.Net.close(move line) }
+    // A tree from before a restart may still be at a check: it finishes first.
+    let lock = std.sys.Fs.open("$home/tree.lock", .ReadWriteCreate) catch { e => return failed("toron: $e") }
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive) catch { e => return failed("toron: $e") }
+    if !(std.sys.Fs.exists("${t.dir}/.git") ?? false) {
+        let _ = try git(repo, ["worktree", "prune"])
+        let _ = git(repo, ["worktree", "add", "--detach", t.dir.clone(), t.main.clone()]) catch { Refused { why } => return failed("toron: no tree: $why") }
+    }
+    loop {
+        let text = c.call("GET", "/tree", "") catch { _ => return failed("toron: the daemon is gone") }
+        if text == "" { continue }
+        let r = std.json.decode<Round>(text) catch { std.json.Bad { .. } => return failed("toron: the daemon and this tree are different versions") }
+        try { t.land(r)? } catch {
+            Refused { why } => {
+                std.sys.Stdio.eprintln("toron: $why")
+                std.time.sleep(std.time.seconds(5))
+            }
+            _ => return failed("toron: the daemon is gone")
+        }
+    }
+}
+
+/// A step that did not work, and what it said.
+pub struct Refused { pub why: str }
+
+/// One command's end: whether it was green, and the last of what it said.
+priv struct Ran { ok: bool, said: str }
+
+/// Settles the open group, or takes what waits as far as main or back.
+priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, WireError } {
+    if r.group is .Some(n) {
+        // This process is new. Whether the last one finished is written on main.
+        let (group, done) = t.last_group()?
+        if group == n { t.tell(.Landed { commit: git(t.repo, ["rev-parse", t.main.clone()])?, done })? } else { t.tell(.Ungate)? }
+        return
+    }
+    let base = git(t.repo, ["rev-parse", t.main.clone()])?
+    t.reset(base)?
+    // What does not fit main goes back now. What fits main but not beside the others waits.
+    let group: Vec<Sent> = []
+    let files: std.Map<str, Option<str>> = std.Map.new()
+    for p in r.programs {
+        let alone: std.Map<str, Option<str>> = std.Map.new()
+        try { t.compose(p, mut alone)? } catch {
+            core.Misfit { why } => {
+                t.tell(.Back { program: p.id, why })?
+                continue
+            }
+        }
+        let beside = files.clone()
+        try { t.compose(p, mut beside)? } catch { core.Misfit { .. } => continue }
+        files = beside
+        group.push(p.clone())
+    }
+    // Red together, it shrinks until one is green or one alone is red.
+    let number = r.next
+    while !group.is_empty() {
+        let members: Vec<u64> = []
+        for p in group { members.push(p.id) }
+        t.tell(.Gate(members))?
+        t.reset(base)?
+        for p in group { t.commit(p)? }
+        let v = t.check(group)
+        if v.red == "" {
+            let commit = t.seal(number, v.done)?
+            if !t.move_main(base, commit)? {
+                t.tell(.Ungate)?
+                return
+            }
+            t.tell(.Landed { commit, done: v.done })?
+            return
+        }
+        if group.len() == 1 {
+            t.tell(.Back { program: group[0].id, why: v.red })?
+            return
+        }
+        t.tell(.Ungate)?
+        group = suspects_out(group, v)
+        number += 1
+    }
+}
+
+priv fn Tree.tell(t: Tree, x: core.In) needs { std.sys.Net } fails { WireError } { let _ = t.c.call("POST", "/tell", std.json.encode(x))? }
+
+priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Process } fails { Refused } {
+    let _ = git(t.dir, ["checkout", "-q", "--detach", "--force", commit.clone()])?
+    // What git ignores stays: that is the build, and it is what makes the next one quick.
+    let _ = git(t.dir, ["clean", "-fdq"])?
+}
+
+/// Works `p` into `files`, the texts as they would be on the tree.
+priv fn Tree.compose(t: Tree, p: Sent, mut files: std.Map<str, Option<str>>) needs { std.sys.Fs } fails { core.Misfit } {
+    for e in core.parse_edits(p.edits)? {
+        let path = e.path()
+        let now = if files.contains_str(path) { files.get_cloned_str(path) ?? .None } else { (try std.sys.Fs.read_text("${t.dir}/$path")).ok() }
+        files.insert(path, e.apply(now)?)
+    }
+}
+
+/// Puts `p` on the tree as one commit.
+priv fn Tree.commit(t: Tree, p: Sent) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let files: std.Map<str, Option<str>> = std.Map.new()
+    t.compose(p, mut files) catch { core.Misfit { why } => fail Refused { why } }
+    for path in files.keys() {
+        let full = "${t.dir}/$path"
+        let end = match files.get_cloned_str(path) ?? .None {
+            .Some(text) => try { std.sys.Fs.make_dir_all(std.path.parent(full) ?? t.dir)?; std.sys.Fs.write(full, std.bytes.of_str(text))? }
+            .None => try { std.sys.Fs.remove(full)? }
+        }
+        if end is .Err(e) { fail Refused { why: "$path: $e" } }
+    }
+    let _ = git(t.dir, ["add", "-A"])?
+    let title = p.asks[0].text.split("\n")[0].clone()
+    let body = "${core.clip(title)}\n"
+    for a in p.asks { body.push("\nAsk ${a.id}: ${a.text}\n") }
+    let _ = git(t.dir, ["commit", "-q", "--allow-empty", "--no-verify", "-m", body, "--author", "${p.by} <${p.by}@toron>"])?
+}
+
+/// What a group on the tree came to.
+priv struct Verdict {
+    /// What was red, empty for a green group.
+    red: str = ""
+    /// Work whose own check is green.
+    done: Vec<u64> = []
+    /// Programs that finish nothing they were sent for.
+    bad: Vec<u64> = []
+}
+
+/// Runs the repository's own checks, and when they are green those of each piece of work.
+priv fn Tree.check(t: Tree, group: Vec<Sent>) -> Verdict needs { std.sys.Host } {
+    let v = Verdict {}
+    let suite = (try std.sys.Fs.read_text("${t.dir}/.toron-check")).ok() ?? ""
+    if suite != "" {
+        let r = watch_run(t.dir, suite)
+        if !r.ok { return Verdict { red: r.said } }
+    }
+    let seen: std.Map<str, bool> = std.Map.new()
+    for p in group {
+        let red = ""
+        let any = false
+        for a in p.asks {
+            if !seen.contains_str(a.check) {
+                let r = watch_run(t.dir, a.check)
+                seen.insert(a.check.clone(), r.ok)
+                if !r.ok { red = r.said }
+            }
+            if seen.get_cloned_str(a.check) ?? false { v.done.push(a.id); any = true } else if red == "" { red = "$$ ${a.check}\nis red" }
+        }
+        if any { continue }
+        v.bad.push(p.id)
+        if v.red == "" { v.red = red }
+    }
+    v
+}
+
+/// Marks the last commit as the group it completes.
+priv fn Tree.seal(t: Tree, group: u64, done: Vec<u64>) -> str needs { std.sys.Process } fails { Refused } {
+    let body = git(t.dir, ["log", "-1", "--format=%B"])?
+    let ids: Vec<str> = []
+    for a in done { ids.push("$a") }
+    let _ = git(t.dir, ["commit", "-q", "--amend", "--allow-empty", "--no-verify", "-m", "$body\n\nToron-Group: $group\nToron-Done: ${std.text.join(ids, " ")}"])?
+    git(t.dir, ["rev-parse", "HEAD"])?
+}
+
+/// The group main's last commit completed, and what it finished.
+priv fn Tree.last_group(t: Tree) -> (u64, Vec<u64>) needs { std.sys.Process } fails { Refused } {
+    let group: u64 = 0
+    let done: Vec<u64> = []
+    for l in git(t.repo, ["log", "-1", "--format=%B", t.main.clone()])?.split("\n") {
+        if l.starts_with("Toron-Group: ") { group = std.text.parse_u64(l[13..]) ?? 0 }
+        if l.starts_with("Toron-Done: ") { for one in l[12..].clone().split(" ") { done.push(std.text.parse_u64(one) ?? continue) } }
+    }
+    (group, done)
+}
+
+/// Moves main from `base` to `commit`, with the checkout that has it open. False when main moved
+/// meanwhile: then the group is tried again on top of that.
+priv fn Tree.move_main(t: Tree, base: str, commit: str) -> bool needs { std.sys.Process } fails { Refused } {
+    if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
+    if (try git(t.repo, ["merge", "-q", "--ff-only", commit.clone()])) is .Err(Refused { why }) {
+        if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
+        fail Refused { why: "main cannot move under your changes in ${t.repo}: $why" }
+    }
+    true
+}
+
+/// Leaves out the programs that finish nothing, or else those whose files the errors speak of, or
+/// else the later half. Never all of them, and never none.
+priv fn suspects_out(group: Vec<Sent>, v: Verdict) -> Vec<Sent> {
+    let clean: Vec<Sent> = []
+    for p in group {
+        let bad = if v.bad.is_empty() {
+            let edits = core.parse_edits(p.edits) catch { core.Misfit { .. } => continue }
+            edits.any({ e => v.red.contains(e.path()) })
+        } else { v.bad.contains(p.id) }
+        if !bad { clean.push(p.clone()) }
+    }
+    if !clean.is_empty() && clean.len() < group.len() { return clean }
+    let half: Vec<Sent> = []
+    for i in 0..(group.len() / 2) { half.push(group[i].clone()) }
+    half
+}
+
+/// Runs `line` in a shell, shows what it says as it says it, and keeps the end of that.
+priv fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
+    std.sys.Stdio.eprintln("\n$ $line")
+    let cmd = std.sys.argv_command(["sh", "-c", line.clone()])
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = 1_800_000_000_000
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }) catch {
+        e => return Ran { ok: false, said: "$line: $e" }
+    }
+    let all = std.bytes.Bytes.new()
+    loop {
+        let from = all.len()
+        let n = child.read_stdout_some(mut all) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+        let _ = try std.sys.Stdio.write_out(all.view_of()[from..])
+    }
+    let end = child.close_exit() catch { e => return Ran { ok: false, said: "$line: $e" } }
+    let said = std.text.from_utf8_lossy(all.view_of())
+    let cut = if said.len() > 4000 { std.text.floor_char_boundary(said, said.len() - 4000) } else { 0 }
+    Ran { ok: end is .Code { code: 0 }, said: "$ $line\n${said[cut..]}" }
+}
+
+priv fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let argv: Vec<str> = ["git", "-C", dir.clone(), "-c", "user.name=toron", "-c", "user.email=toron@localhost", "-c", "commit.gpgsign=false"]
+    for a in move args { argv.push(a) }
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => fail Refused { why: "git does not run" }
+        std.sys.Nonzero { output } => fail Refused { why: output.stderr.trim() }
+    }
+    out.stdout.trim()
+}

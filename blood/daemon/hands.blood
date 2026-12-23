@@ -61,6 +61,8 @@ pub struct Hands {
 /// What to do next.
 pub enum Deed {
     Launch { seat: u64, epoch: u64 }
+    /// Start the process that lands programs.
+    Tend
 }
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
@@ -74,6 +76,17 @@ pub fn Hands.ready(d: Hands, seat: u64, epoch: u64, now: i64) -> bool {
 /// Looks at the world once and brings it on: rings, writes off, and answers what to start.
 pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fails { HouseError } {
     let deeds: Vec<Deed> = []
+    // The tree is watched like a seat: started when there is something to land, and again when it
+    // has not come.
+    if h.hands.alive(core.YOU, TREE) || h.round() is .None {
+        h.hands.forget(core.YOU)
+    } else if h.hands.since.any({ x => x.0 == core.YOU }) {
+        if now - h.hands.first_seen(core.YOU, now) > LOST_MS { h.hands.forget(core.YOU) }
+    } else {
+        let _ = h.hands.first_seen(core.YOU, now)
+        deeds.push(.Tend)
+    }
+    while h.world.deal() is .Some(take) { h.tell(now, take)? }
     for s in 1..h.world.seats.len() {
         if h.world.rings(s) {
             h.tell(now, .Called(s))?

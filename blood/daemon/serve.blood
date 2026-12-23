@@ -13,6 +13,7 @@ priv const WAIT: u32 = 8
 priv const LAUNCH: u32 = 9
 priv const WORLD: u32 = 10
 priv const READY: u32 = 11
+priv const TREE_NEXT: u32 = 12
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -23,6 +24,8 @@ priv enum What {
     Log { next: u64 }
     /// A seat's process says it is there; it is told when to stop.
     Life { seat: u64, epoch: u64 }
+    /// The tree waits for something to land.
+    Round
     /// A resting session waits to be rung.
     Wait { seat: u64, epoch: u64 }
 }
@@ -43,6 +46,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Get, "/launch", LAUNCH)?
         b.add(.Get, "/world", WORLD)?
         b.add(.Get, "/ready", READY)?
+        b.add(.Get, "/tree", TREE_NEXT)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -65,11 +69,12 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
                 stays(open, meta, .Log(from))
             }
+            TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round)
             READY => .Reply(http.Response.status(if h.with_mutex({ mut h => h.hands.ready(seat, epoch, now) }) { 200 } else { 409 }))
             WORLD if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.world.clone() })))
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
-                if seat != core.YOU || !yours(x) { return .Reply(http.Response.text(403, "not yours to say")) }
+                if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
                 try { h.with_mutex({ mut h => h.tell(now, x)? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, "$why"))
                     _ => return .Reply(http.Response.status(503))
@@ -92,7 +97,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             LAUNCH => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.launch(seat, port, me) })))
             LIFE => {
-                if !h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch }) { return .Reply(http.Response.status(409)) }
+                // There is one tree, and one process to a launch.
+                let mine = if seat == core.YOU { epoch == TREE && !h.with_mutex({ mut h => h.hands.alive(seat, epoch) }) } else { h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch }) }
+                if !mine { return .Reply(http.Response.status(409)) }
                 h.with_mutex({ mut h => h.hands.lives.push(Life { request: meta.request_id, seat, epoch }) })
                 stays(open, meta, .Life { seat, epoch })
             }
@@ -120,7 +127,14 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                             all[i].what = .Log(next + 1)
                             http.PullStep.More
                         }
+                        .Round => {
+                            let .Some(r) = h.round() else { return http.PullStep.Wait }
+                            out.push_str(std.json.encode(r))
+                            http.PullStep.Done
+                        }
                         .Life { seat, epoch } => {
+                            // The tree stays for as long as the daemon does.
+                            if seat == core.YOU { return http.PullStep.Wait }
                             // A newer process has the seat, or this one is given up on.
                             let over = h.world.seats[seat].epoch != epoch || h.world.seats[seat].at is .Gone || h.hands.stop.any({ l => l.seat == seat && l.epoch == epoch })
                             if !over { return http.PullStep.Wait }
@@ -164,15 +178,18 @@ priv fn stays(open: std.sync.Mutex<Vec<Open>>, meta: http.RequestMeta, what: Wha
 /// whether it still matters.
 priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
     match o.what {
-        .Log(_) => {}
+        .Log(_) | .Round => {}
         .Life { seat, epoch } => {
             h.hands.lives.retain({ l => l.request != o.request })
             h.hands.stop.retain({ l => l.seat != seat || l.epoch != epoch })
-            if !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch }) }
+            if seat != core.YOU && !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch }) }
         }
         .Wait { seat, epoch } => if h.world.seats[seat].ear { let _ = try h.tell(now, .Listen { seat, epoch, on: false }) }
     }
 }
+
+/// What the tree may say.
+priv fn trees(x: core.In) -> bool { x is .Gate(_) | .Ungate | .Back { .. } | .Landed { .. } }
 
 /// Whether a session that is not resting any more was rung, or is in a turn a person started.
 priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .Called { "go" } else { "no" } }
@@ -219,6 +236,10 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
             for d in deeds {
                 match d {
+                    .Tend => {
+                        let argv: Vec<str> = ["env", "TORON_KEY=${h.token(core.YOU, TREE)}", "TORON_PORT=$port", me.clone(), "tree", "--repo", h.repo.clone(), "--dir", h.dir.clone()]
+                        panes.show("tree", h.repo, argv)
+                    }
                     .Launch { seat, epoch } => {
                         let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]
                         // A pane that does not open shows as a seat that never came.
@@ -239,13 +260,14 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
 pub fn serve(dir: str, repo: str, port: u16, web: str, panes: Panes) -> u8 needs { std.sys.Host } {
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let house = House.open(dir, repo) catch { e => return failed("toron: $e") }
-    std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=${house.token(core.YOU, 0)}")
+    let key = house.token(core.YOU, 0)
     let h = std.sync.Shared.new_mutex<House>(move house)
     defer h.release_mutex_with({ move h => h.close() })
     let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
     let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 }) catch { e => return failed("toron: port $port: $e") }
     handle.release()
+    std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=$key")
     provide { Door(h, web, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
             std.sys.IoError { .. } => return failed("toron: the server stopped")

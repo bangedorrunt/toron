@@ -20,6 +20,8 @@ pub struct Limits {
     pub reds: u8 = 3
     /// Sessions that died on it.
     pub crashes: u8 = 3
+    /// Pieces of work one crew takes at a time.
+    pub pack: u64 = 4
 }
 
 @derive(Copy, Eq, Hash, Show, std.Json)
@@ -250,6 +252,32 @@ pub fn World.pool(w: World) -> Vec<u64> {
         if w.asks[a].to is .None && w.ready(a) { out.push(a) }
     }
     out
+}
+
+/// Who should take which waiting work next. One session takes up to `pack` pieces under one parent,
+/// because reading the code costs more than writing it, and goes to the crew that has worked under
+/// that parent before, which has it in mind already.
+pub fn World.deal(w: World) -> Option<In> {
+    let pool = w.pool()
+    if pool.is_empty() { return .None }
+    let under = w.asks[pool[0]].parent
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for s in 1..w.seats.len() {
+        if !(w.seats[s].role is .Crew) || w.seats[s].at is .Gone | .Capped { continue }
+        let known: u64 = 0
+        let free = true
+        for a in w.asks {
+            if a.to != .Some(s) || !(a.kind is .Work { .. }) { continue }
+            if a.end is .Open { free = false }
+            if a.parent == under { known += 1 }
+        }
+        if free && (best is .None || known > most) { best = .Some(s); most = known }
+    }
+    let seat = best?
+    let asks: Vec<u64> = []
+    for a in pool { if w.asks[a].parent == under && asks.len() < w.limits.pack { asks.push(a) } }
+    .Some(.Take { seat, asks })
 }
 
 /// Programs that could go on the tree now: waiting, with no review still open.

@@ -21,6 +21,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let c = Caller.here() ?? return failed("toron: this is not a seat's terminal")
     match args[0] {
         "seat" => sit(c)
+        "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))
         "hook" if args.len() == 3 && args[1] == "claude" => hook_claude(c, args[2])
         "call" if args.len() == 3 => call_tool(c, args[1], args[2])
         "turn" if args.len() == 2 => turn_word(c, args[1])
