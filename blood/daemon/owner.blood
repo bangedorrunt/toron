@@ -84,7 +84,11 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             .Every { ask: std.text.parse_u64(args[2]) ?? return .None, ms, next: std.time.wall_ns() / 1_000_000 + ms }
         }
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
-        "join" if args.len() == 4 => .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: args[3].clone() }
+        "join" if args.len() == 4 => {
+            let harness = args[3].split(":")[0].clone()
+            if !["claude", "opencode", "pi", "sh"].any({ x => x == harness }) || args[3] == "sh" { fail .Status { code: 400, text: "I can start claude, opencode, pi, or sh:COMMAND for a program of your own" } }
+            .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: args[3].clone() }
+        }
         "stop" if args.len() == 2 => {
             let seat = seat_of(w, args[1])?
             .Cap { seat, epoch: w.seats[seat].epoch, until: core.HELD, why: "you stopped it" }

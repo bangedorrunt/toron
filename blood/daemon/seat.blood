@@ -23,12 +23,17 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
     for e in launch.env { env.push(e.clone()) }
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch {
-        e => return failed("toron: ${launch.argv[0]}: $e")
+        e => {
+            let _ = try c.call("POST", "/turn/fail", "${launch.argv[0]} does not start: is it installed, and found in a new terminal here?")
+            return failed("toron: ${launch.argv[0]}: $e")
+        }
     }
+    let from = std.time.wall_ns()
     loop {
         // No daemon just now: it is restarting, and wants to hear from this process when it is back.
         let fd = c.dial("GET", "/life", "") catch { _ => if gone(mut child, 1000) { break } else { continue } }
         let end = watch(fd, mut child)
+        if end is .Gone && std.time.wall_ns() - from < 5_000_000_000 { let _ = try c.call("POST", "/turn/fail", "its program ended as soon as it was started: does it run in a new terminal here?") }
         let _ = try std.sys.Net.close(move fd)
         match end {
             .Gone => break
