@@ -78,6 +78,7 @@ export async function open(wasm, root, send) {
     draw,
     clock: () => { e.page_clock(app, Date.now()); soon() },
     hear(seat, line) { lend([line], (p, n) => e.page_hear(app, seat, p, n)); soon() },
+    named(name) { lend([name], (p, n) => e.page_name(app, p, n)); soon() },
     got(path, text) { lend([path, text], (...a) => e.page_got(app, ...a)); soon() },
     feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
     event(name, target, value = '') {
@@ -155,7 +156,7 @@ export function listen(root, app, tell = () => {}) {
 async function read(path, signal, each, start) {
   const res = await fetch(path, { signal })
   if (!res.ok) return res.status
-  start?.(+res.headers.get('toron-from'))
+  start?.(res.headers)
   const lines = res.body.pipeThrough(new TextDecoderStream()).getReader()
   for (let rest = ''; ;) {
     const { value, done } = await lines.read()
@@ -178,7 +179,7 @@ async function follow(app) {
       // soon after it, or a newer one's, and then there is a newer page.
       if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
       else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
-    }, from => { next = from }).catch(() => 0)
+    }, said => { next = +said.get('toron-from'); app.called(decodeURIComponent(said.get('toron-name') ?? 'toron')) }).catch(() => 0)
     if (status === 401) return
   }
 }
@@ -205,9 +206,12 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   }
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
   // A question for you shows on the tab, and as a notice when you look elsewhere.
+  let name = 'toron', waits = 0
+  const title = () => { document.title = waits ? `(${waits}) ${name}` : name }
+  app.called = said => { name = said; app.named(said); title() }
   app.needs = (n, more) => {
-    document.title = n ? `(${n}) toron` : 'toron'
-    if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification('toron needs you', { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })
+    waits = n; title()
+    if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification(`${name} needs you`, { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })
   }
   if (globalThis.Notification?.permission === 'default') addEventListener('click', () => Notification.requestPermission(), { once: true })
   app.want = async path => {

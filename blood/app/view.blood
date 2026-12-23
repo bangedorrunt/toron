@@ -21,7 +21,7 @@ priv fn side(m: Model) -> Node {
     let w = m.world
     let waiting = w.duties(core.YOU).len()
     let kids: Vec<Node> = [
-        el("div", "brand", [words("span", "name", "toron"), el("button", "seek-key", [text("Find"), words("kbd", "key", "/")]).when("click", .Find)])
+        el("div", "brand", [words("span", "name", m.repo), el("button", "seek-key", [text("Find"), words("kbd", "key", "/")]).when("click", .Find)])
         side_row(m, "Inbox", if waiting > 0 { "$waiting" } else { "" }, if waiting > 0 { "you" } else { "idle" }, .Inbox)
         words("div", "heading", "Objectives")
     ]

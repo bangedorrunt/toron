@@ -32,6 +32,8 @@ pub enum To {
 }
 
 pub struct Model {
+    /// What the repository is called.
+    pub repo: str = "toron"
     pub world: core.World = core.World.new()
     /// When each ask was raised and when it ended, in Unix milliseconds.
     raised: Vec<i64> = []

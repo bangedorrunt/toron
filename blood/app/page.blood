@@ -27,6 +27,15 @@ pub fn feed(handle: u64, line: [u8]) -> bool {
     } catch { std.json.Bad { .. } => false }
 }
 
+/// Says what the repository is called.
+@export("page_name")
+pub fn name(handle: u64, name: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.repo = std.text.from_utf8_lossy(name)
+    true
+}
+
 /// The seat whose doings the page should follow, or -1 for nobody's.
 @export("page_watch")
 pub fn watch(handle: u64) -> i32 {
