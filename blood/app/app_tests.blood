@@ -88,3 +88,16 @@ test "a patch reads as its files" {
     assert files[0].rows == [("same", "one", 1), ("minus", "-- two", 2), ("plus", "+two", 2), ("skip", "", 0), ("same", "nine", 9)]
     assert files[1].plus == 1 && files[1].minus == 0
 }
+
+test "whoever is missing is asked for, the captain first" {
+    let m = Model {}
+    assert m.fold(core.Entry { at: 1000, x: .Shown })
+    for (role, press) in [(core.Role.Captain, "Take on a captain"), (core.Role.Crew, "Take on a crew")] {
+        assert read_all(view(m)).contains(press) && read_all(view(m)).contains("Start ") == (role is .Crew)
+        m.on(.Go(.Join))
+        assert m.role == role
+        m.on(.Join)
+        m.sent(2000)?
+    }
+    assert !read_all(view(m)).contains("Take on a crew")
+}

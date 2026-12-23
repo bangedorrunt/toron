@@ -166,6 +166,12 @@ fn Model.new_name(m: Model) -> str {
 
 fn Model.tell(mut m: Model, x: core.In) { m.out.push(std.json.encode(x)) }
 
+/// Who has to be taken on before anything gets done here.
+fn Model.missing(m: Model) -> Option<core.Role> {
+    if m.captain() is .None { return .Some(.Captain) }
+    if m.world.seats.any({ s => s.role is .Crew && !(s.at is .Gone) }) { .None } else { .Some(.Crew) }
+}
+
 /// The captain new objectives go to: the first one still here.
 fn Model.captain(m: Model) -> Option<u64> {
     for s in 0..m.world.seats.len() {
@@ -253,7 +259,10 @@ fn under(w: core.World, a: u64, top: u64) -> bool {
 
 pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
-        .Go(place) | .TakeThis(place) => m.go(place)
+        .Go(place) | .TakeThis(place) => {
+            if place is .Join { m.role = m.missing() ?? .Crew }
+            m.go(place)
+        }
         .Draft { to, text } => m.set_draft(to, text)
         .Recall(to) => { let text = m.last.clone(); m.set_draft(to, text) }
         .Send(to) => {

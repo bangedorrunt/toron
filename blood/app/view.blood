@@ -61,7 +61,7 @@ priv fn side_row(m: Model, name: str, tail: str, color: str, place: Place) -> No
 priv fn inbox(m: Model) -> Node {
     let w = m.world
     let wait = m.needs()
-    let title = if wait.is_empty() { if w.halt == "" { "Nothing needs you" } else { "Landing stands still" } } else if wait.len() == 1 { "One thing needs you" } else { "${wait.len()} things need you" }
+    let title = if m.missing() is .Some(.Captain) { "Take on a captain" } else if wait.is_empty() { if w.halt == "" { "Nothing needs you" } else { "Landing stands still" } } else if wait.len() == 1 { "One thing needs you" } else { "${wait.len()} things need you" }
     let kids: Vec<Node> = [words("h1", "title", title)]
     if w.halt != "" { kids.push(el("article", "need", [words("div", "question", "Nothing can land just now"), words("div", "from", w.halt), words("div", "from", "It goes on by itself once that is out of the way.")]).keyed("halt")) }
     for a in wait { kids.push(need(m, a, a == wait[0])) }
@@ -69,7 +69,12 @@ priv fn inbox(m: Model) -> Node {
     if !run.is_empty() { kids.push(section("Running", lines(m, run)).keyed("run")) }
     let done = finished(m)
     if !done.is_empty() { kids.push(section("Done", lines(m, done)).keyed("done")) }
-    kids.push(composer(m, .Captain, "What should get done?", "Start"))
+    if m.missing() is .Some(role) {
+        let (what, press) = if role is .Captain { ("You tell the captain what you want. It plans, hands the work out, and comes to you only with what it cannot settle.", "Take on a captain") } else { ("Your captain has nobody to hand work to yet. Crews write the code; a second one lets work go side by side.", "Take on a crew") }
+        kids.push(el("article", "need", [words("div", "from", what), el("div", "choices", [words("button", "press first", press).when("click", .Go(.Join))])]).keyed("missing"))
+    }
+    // With no captain there is nobody to tell.
+    if m.captain() is .Some(_) { kids.push(composer(m, .Captain, "What should get done?", "Start")) }
     el("div", "page", kids).keyed("inbox")
 }
 
