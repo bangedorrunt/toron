@@ -1,0 +1,44 @@
+/// Words and code as HTML. What agents write is not to be trusted: tags in it come out as text, and
+/// links lead only to the web.
+namespace app
+
+fn html_of(markdown: str) -> str { md.to_html_with(markdown, md.Options.gfm()) }
+
+/// An element that holds `inner` as it is. Only what this file makes goes in.
+fn html(tag: str, class: str, inner: str) -> Node {
+    .El(El { tag: tag.clone(), attrs: [("class", class.clone()), ("html", inner.clone())] })
+}
+
+/// `lines` of the file `path`, each as HTML with its words colored.
+fn colored(path: str, lines: Vec<str>) -> Vec<str> {
+    let parts = path.split(".")
+    let ending = parts[parts.len() - 1]
+    let lexer = syntax.start(ending)
+    let out: Vec<str> = []
+    for line in lines {
+        let spans: Vec<syntax.Span> = []
+        syntax.lex_line(mut lexer, line, mut spans)
+        let s = ""
+        for p in spans {
+            let class = match p.tone {
+                .Keyword => "k"
+                .StringLit => "s"
+                .Comment => "c"
+                .Number | .Constant => "n"
+                .Type => "t"
+                .Function => "f"
+                _ => ""
+            }
+            let part = plain(line, p.start, p.end)
+            if class == "" { s.push(part) } else { s.push("<i class=$class>"); s.push(part); s.push("</i>") }
+        }
+        out.push(s)
+    }
+    out
+}
+
+/// A part of `s` as text in HTML.
+fn plain(s: str, from: u64, to: u64) -> str {
+    let part = s[from..to].clone()
+    part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}

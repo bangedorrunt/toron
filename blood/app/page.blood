@@ -27,6 +27,32 @@ pub fn feed(handle: u64, line: [u8]) -> bool {
     } catch { std.json.Bad { .. } => false }
 }
 
+/// The seat whose doings the page should follow, or -1 for nobody's.
+@export("page_watch")
+pub fn watch(handle: u64) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return -1i32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    match p.model.watched() { .Some(s) => s.to_i32(), .None => -1i32 }
+}
+
+/// Takes one line of what `seat` does. One it cannot read is skipped.
+@export("page_hear")
+pub fn hear(handle: u64, seat: u32, line: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.hear(seat.to_u64(), std.json.decode_bytes<core.Said>(line) ?? return false)
+    true
+}
+
+/// Says what time it is, in Unix milliseconds.
+@export("page_clock")
+pub fn clock(handle: u64, now: f64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.now = now.to_i64()
+    true
+}
+
 /// `event` (such as `click`, or `key` with the key's name as `value`) happened at `place`, a JSON
 /// list of child numbers. Whether the app took it, so that the browser should not.
 @export("page_event")

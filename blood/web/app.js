@@ -9,11 +9,13 @@ export function make(node) {
   const el = document.createElement(tag)
   for (const kid of kids) el.append(make(kid))
   for (const name in attrs) set(el, name, attrs[name])
+  if ('autofocus' in attrs) setTimeout(() => el.focus())
   return el
 }
 
 function set(el, name, value) {
   if (name === 'value') { if (el.value !== value) el.value = value ?? '' }
+  else if (name === 'html') { el.innerHTML = value ?? ''; el.whole = true }
   else if (value === null) el.removeAttribute(name)
   else el.setAttribute(name, value)
 }
@@ -37,6 +39,7 @@ function place(root, node) {
   const out = []
   for (let n = node; n !== root; n = n.parentNode) {
     if (!n) return null
+    if (n.whole) out.length = 0
     out.unshift([...n.parentNode.childNodes].indexOf(n))
   }
   return out
@@ -57,55 +60,82 @@ export async function open(wasm, root, send) {
   let due = false
   const draw = () => { due = false; apply(root, JSON.parse(read(e.page_change(app)))) }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
-  const said = () => { for (let n; (n = e.page_take(app));) send(read(n)); soon() }
-  return {
+  let seat = -1
+  const flush = () => {
+    for (let n; (n = e.page_take(app));) send(read(n))
+    if (e.page_watch(app) !== seat) page.moved?.(seat = e.page_watch(app))
+    soon()
+  }
+  const page = {
     draw,
+    clock: () => { e.page_clock(app, Date.now()); soon() },
+    hear(seat, line) { lend([line], (p, n) => e.page_hear(app, seat, p, n)); soon() },
     feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
     event(name, target, value = '') {
       const at = target && place(root, target)
       const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
-      if (took) said()
+      if (took) flush()
       return took
     },
   }
+  return page
 }
 
 export function listen(root, app) {
-  root.addEventListener('click', ev => { if (app.event('click', ev.target)) ev.preventDefault() })
+  root.addEventListener('click', ev => {
+    const link = ev.target.closest('a[href]')
+    if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
+    if (app.event('click', ev.target)) ev.preventDefault() })
   root.addEventListener('input', ev => { app.event('input', ev.target, ev.target.value) })
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
     const typing = /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)
-    if (typing && ev.key === 'Enter' && !ev.shiftKey && app.event('enter', ev.target)) return ev.preventDefault()
+    if (typing && ev.key.length > 1 && !ev.shiftKey && app.event(ev.key, ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') return ev.target.blur()
     const key = (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + ev.key
     if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
   })
 }
 
-// Follows the daemon's log, a line at a time, and starts over where it stopped when it is cut off.
+// Reads whole lines from `path` until it ends.
+async function read(path, signal, each) {
+  const res = await fetch(path, { signal })
+  if (!res.ok) return res.status
+  const lines = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  for (let rest = ''; ;) {
+    const { value, done } = await lines.read()
+    if (done) return 200
+    const parts = (rest + value).split('\n')
+    rest = parts.pop()
+    parts.forEach(each)
+  }
+}
+
+const pause = ms => new Promise(go => setTimeout(go, ms))
+
+// Follows the daemon's log and starts over where it stopped when it is cut off.
 async function follow(app) {
   let lost
-  for (let next = 0; ;) {
-    try {
-      const res = await fetch(`log?from=${next}`)
-      if (res.status === 401) return
-      const lines = res.body.pipeThrough(new TextDecoderStream()).getReader()
-      for (let rest = ''; ;) {
-        const { value, done } = await lines.read()
-        if (done) break
-        const parts = (rest + value).split('\n')
-        rest = parts.pop()
-        for (const line of parts) {
-          next++
-          // A line this page cannot follow is an older build's, and then the whole world comes
-          // soon after it, or a newer one's, and then there is a newer page.
-          if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
-          else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
-        }
-      }
-    } catch {}
-    await new Promise(go => setTimeout(go, 1000))
+  for (let next = 0; ; await pause(1000)) {
+    const status = await read(`log?from=${next}`, null, line => {
+      next++
+      // A line this page cannot follow is an older build's, and then the whole world comes
+      // soon after it, or a newer one's, and then there is a newer page.
+      if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 5000)
+      else if (line.startsWith('{"by":')) lost = clearTimeout(lost)
+    }).catch(() => 0)
+    if (status === 401) return
+  }
+}
+
+// Follows what the agent on screen does, for as long as it is on screen.
+async function watch(app, seat, signal) {
+  for (let next = 0; !signal.aborted && seat >= 0; await pause(1000)) {
+    await read(`said/${seat}?from=${next}`, signal, line => {
+      if (signal.aborted) return
+      next += enc.encode(line).length + 1
+      app.hear(seat, line)
+    }).catch(() => {})
   }
 }
 
@@ -113,7 +143,10 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   const root = document.body.appendChild(document.createElement('div'))
   const tell = line => fetch('tell', { method: 'POST', body: line })
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)
-  app.draw()
+  app.clock()
   listen(root, app)
   follow(app)
+  let stop = new AbortController()
+  app.moved = seat => { stop.abort(); stop = new AbortController(); watch(app, seat, stop.signal) }
+  setInterval(app.clock, 10000)
 }

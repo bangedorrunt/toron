@@ -1,0 +1,119 @@
+/// What an agent does, as it does it.
+namespace app
+
+/// How many of them show before you ask for all.
+priv const RECENT: u64 = 60
+
+pub struct Act {
+    pub said: core.Said
+    /// Its text as HTML, for words.
+    html: str = ""
+}
+
+pub fn Act.of(said: core.Said) -> Act {
+    Act { said: said.clone(), html: if said.kind == "text" || said.kind == "think" { html_of(said.text) } else { "" } }
+}
+
+/// The same act told again, further on.
+fn Act.more(mut a: Act, s: core.Said) {
+    let was = a.said.clone()
+    a.said = core.Said {
+        id: was.id, at: was.at, kind: was.kind
+        text: if s.text != "" { s.text.clone() } else { was.text }
+        name: if s.name != "" { s.name.clone() } else { was.name }
+        given: if s.given != "" { s.given.clone() } else { was.given }
+        ms: if s.ms > 0 { s.ms } else if s.at > was.at { s.at - was.at } else { 0 }
+        read: s.read, wrote: s.wrote
+    }
+}
+
+/// The doings from `from` to `to`, in Unix milliseconds; 0 is still going on.
+fn doings(m: Model, from: i64, to: i64) -> Vec<Node> {
+    if m.acting != m.watched() { return [] }
+    let rows: Vec<Node> = []
+    let shown: Vec<u64> = []
+    for i in 0..m.acts.len() {
+        let s = m.acts[i].said
+        if s.kind != "use" && s.at >= from && (to == 0 || s.at <= to) { shown.push(i) }
+    }
+    let start = if m.whole || shown.len() <= RECENT { 0 } else { shown.len() - RECENT }
+    if start > 0 { rows.push(words("button", "earlier", "Show $start earlier").when("click", .Whole).keyed("earlier")) }
+    for i in shown[start..] { rows.push(m.acts[i].node().keyed("act$i")) }
+    rows
+}
+
+priv fn Act.node(a: Act) -> Node {
+    let s = a.said
+    if s.kind == "text" { return html("div", "words", a.html) }
+    if s.kind == "think" {
+        return el("details", "act", [el("summary", "top", [words("span", "verb", "Thought"), words("span", "name", first_line(s.text))]), html("div", "words soft", a.html)])
+    }
+    let took = if s.text == "" && s.ms == 0 { "running" } else if s.ms >= 1000 { span(s.ms) } else { "" }
+    let kids: Vec<Node> = [el("summary", "top", [words("span", "verb", verb(s.name)), words("span", "name", about(s.given)), words("span", "what", took)])]
+    if s.given != "" { kids.push(words("pre", "given", laid_out(s.given))) }
+    if s.text != "" { kids.push(words("pre", "gave", s.text)) }
+    el("details", "act", kids)
+}
+
+/// A tool's name in plain words.
+priv fn verb(name: str) -> str {
+    match std.text.lower(name) {
+        "bash" | "shell" => "Ran"
+        "read" => "Read"
+        "edit" | "write" | "multiedit" | "patch" => "Edited"
+        "grep" | "glob" | "list" | "ls" => "Searched"
+        "webfetch" | "websearch" => "Looked up"
+        "task" => "Handed out"
+        "todowrite" | "todoread" => "Planned"
+        "mcp__toron__inbox" | "toron_inbox" => "Read its asks"
+        "mcp__toron__ask" | "toron_ask" => "Asked"
+        "mcp__toron__answer" | "toron_answer" => "Answered"
+        "mcp__toron__send" | "toron_send" => "Sent code"
+        "mcp__toron__drop" | "toron_drop" => "Dropped"
+        _ => name.clone()
+    }
+}
+
+/// The one thing to know of what a tool was given.
+priv fn about(given: str) -> str {
+    let v = std.json.Value.parse(given) ?? return first_line(given)
+    for key in ["command", "filePath", "file_path", "path", "pattern", "url", "query", "text", "description", "program"] {
+        if v.get_view(key) is .Some(x) && x.as_str() is .Some(s) { return first_line(s) }
+    }
+    ""
+}
+
+/// What a tool was given, a line for each part and texts as they are.
+priv fn laid_out(given: str) -> str {
+    let v = std.json.Value.parse(given) ?? return given.clone()
+    let .Object { keys, values } = v else { return given.clone() }
+    if keys.len() == 1 && values[0].as_str() is .Some(s) { return s }
+    let out = ""
+    for i in 0..keys.len() {
+        if i > 0 { out.push("\n") }
+        out.push(keys[i])
+        out.push(": ")
+        out.push(values[i].as_str() ?? values[i].encode())
+    }
+    out
+}
+
+/// What the agent has read into its last turn and written in all, in words; empty when unknown.
+fn used(m: Model) -> str {
+    if m.acting != m.watched() { return "" }
+    let wrote: u64 = 0
+    let last: u64 = 0
+    for a in m.acts { if a.said.kind == "use" { wrote += a.said.wrote; if a.said.read > 0 { last = a.said.read } } }
+    if last == 0 { return "" }
+    "${short(last)} tokens in mind, ${short(wrote)} written"
+}
+
+priv fn short(n: u64) -> str {
+    if n < 1000 { "$n" } else if n < 1_000_000 { "${n / 1000}k" } else { "${n / 1_000_000}.${n / 100_000 % 10}M" }
+}
+
+/// How long `ms` is, in words.
+fn span(ms: i64) -> str {
+    let s = ms / 1000
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else if s < 86_400 { "${s / 3600} h ${s / 60 % 60} min" } else { "${s / 86_400} days" }
+}

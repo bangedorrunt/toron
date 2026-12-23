@@ -38,24 +38,3 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
     }
 }
-
-priv fn mcp_config(port: u16) -> str {
-    r#"{"mcpServers":{"toron":{"type":"http","alwaysLoad":true,"url":"http://localhost:PORT/mcp","headers":{"Authorization":"Bearer ${TORON_KEY}"}}}}"#.replace("PORT", "$port")
-}
-
-/// Claude Code runs these commands at its own boundaries. `rest` stays on in the background when a
-/// turn ends and holds the line open: when it is rung it ends with 2, and Claude Code starts a turn
-/// with what it printed.
-priv fn claude_settings(me: str) -> str {
-    let all: [str; 4] = [
-        hook(me, "UserPromptSubmit", "start", ""),
-        hook(me, "PostToolUse", "tool", ""),
-        hook(me, "Stop", "rest", ",\"asyncRewake\":true,\"timeout\":86400"),
-        hook(me, "StopFailure", "fail", ""),
-    ]
-    "{\"hooks\":{${all[0]},${all[1]},${all[2]},${all[3]}}}"
-}
-
-priv fn hook(me: str, event: str, word: str, extra: str) -> str {
-    "\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$me hook claude $word\"$extra}]}]"
-}

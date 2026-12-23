@@ -1,0 +1,93 @@
+namespace app
+
+/// A world with a captain and a crew, and `text` asked of the captain.
+priv fn started(text: str) -> Model fails { std.json.Bad } {
+    let m = Model {}
+    assert m.fold(core.Entry { at: 1000, x: .Join { name: "ada", role: .Captain, model: "" } })
+    assert m.fold(core.Entry { at: 1000, x: .Join { name: "bo", role: .Crew, model: "" } })
+    m.on(.Draft { to: .Captain, text: text.clone() })
+    m.on(.Send(.Captain))
+    m.sent(2000)?
+    m
+}
+
+/// What the app told the daemon comes back in the log.
+priv fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
+    for line in m.out.clone() { assert m.fold(core.Entry { at, x: std.json.decode<core.In>(line)? }) }
+    m.out = []
+}
+
+/// Every word on the page, a space after each piece.
+priv fn read_all(n: Node) -> str {
+    match n {
+        .Text(s) => "$s "
+        .El(e) => {
+            let out = if e.attr("html") is .Some(h) { "$h " } else { "" }
+            for k in e.kids { out.push(read_all(k)) }
+            out
+        }
+    }
+}
+
+test "what you start goes to the captain and shows on the side" {
+    let m = started("Make it fast. And cheap too.")?
+    assert m.world.asks[0].to == .Some(1)
+    assert read_all(view(m)).contains("Make it fast ")
+    m.on(.Go(.Ask(0)))
+    assert read_all(view(m)).contains("And cheap too.")
+}
+
+test "a digit answers what needs you here, and only here" {
+    let m = started("Pick a store")?
+    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
+    let epoch = m.world.seats[1].epoch
+    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
+    assert m.fold(core.Entry { at: 3000, x: .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["a log", "a database"] }, text: "Which one?", after: [] } })
+    assert m.key("2") == .Some(.Say { ask: 1, text: "a database" })
+    m.on(.Go(.Seat(2)))
+    assert m.key("2") is .None
+    m.on(.Go(.Ask(0)))
+    m.on(m.key("2") ?? .Find)
+    m.sent(4000)?
+    assert m.world.asks[1].end == .Paid("a database")
+}
+
+test "the doings of one agent never show under another" {
+    let m = started("x")?
+    m.on(.Go(.Seat(2)))
+    m.hear(2, core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
+    assert read_all(view(m)).contains("Ran ls -la running")
+    m.hear(2, core.Said { at: 7500, id: "t1", kind: "tool", text: "3 files" })
+    m.hear(2, core.Said { at: 7600, kind: "text", text: "Look: <script>alert(1)</script>" })
+    let page = read_all(view(m))
+    assert page.contains("Ran ls -la 2 s") && page.contains("3 files") && m.acts.len() == 2
+    assert !page.contains("<script")
+    m.on(.Go(.Seat(1)))
+    assert !read_all(view(m)).contains("3 files")
+}
+
+test "the finder goes where it says" {
+    let m = started("Make it fast")?
+    m.on(.Find)
+    m.on(.Seek("fast"))
+    m.on(.Take)
+    assert m.at == .Ask(0) && m.find is .None
+}
+
+test "a line diff makes the new text out of the old one" {
+    verify.property(name: "lines", trials: 2000) { mut t =>
+        let old: Vec<str> = []
+        let new: Vec<str> = []
+        for _ in 0..t.pick(8) { old.push("l${t.pick(4)}") }
+        for _ in 0..t.pick(8) { new.push("l${t.pick(4)}") }
+        let (was, now): (Vec<str>, Vec<str>) = ([], [])
+        for (side, k) in lined_up(old, new) {
+            match side {
+                .Same => { was.push(new[k].clone()); now.push(new[k].clone()) }
+                .Old => was.push(old[k].clone())
+                .New => now.push(new[k].clone())
+            }
+        }
+        was == old && now == new
+    }
+}

@@ -1,0 +1,20 @@
+/// What a session does, as you watch it: apart from the log, because nothing follows from it.
+namespace core
+
+/// One thing a session said or did.
+@derive(std.Json, Eq)
+pub struct Said {
+    pub at: i64 = 0
+    /// The same thing told again, further on: a tool that has ended by now.
+    pub id: str = ""
+    /// `text` it wrote, `think` it thought, `tool` it ran, `use` it cost.
+    pub kind: str
+    pub text: str = ""
+    /// The tool, what it was given, and how long it took.
+    pub name: str = ""
+    pub given: str = ""
+    pub ms: i64 = 0
+    /// Tokens read and written, for `use`.
+    pub read: u64 = 0
+    pub wrote: u64 = 0
+}

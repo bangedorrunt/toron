@@ -14,6 +14,8 @@ priv const LAUNCH: u32 = 9
 priv const WORLD: u32 = 10
 priv const READY: u32 = 11
 priv const TREE_NEXT: u32 = 12
+priv const SAY: u32 = 13
+priv const SAID: u32 = 14
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -22,6 +24,8 @@ priv struct Open { request: u64, what: What }
 priv enum What {
     /// The log, from line `next` on.
     Log { next: u64 }
+    /// What a session said, from byte `next` of its file on.
+    Said { seat: u64, next: u64 }
     /// A seat's process says it is there; it is told when to stop.
     Life { seat: u64, epoch: u64 }
     /// The tree waits for something to land.
@@ -47,6 +51,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Get, "/world", WORLD)?
         b.add(.Get, "/ready", READY)?
         b.add(.Get, "/tree", TREE_NEXT)?
+        b.add(.Post, "/said", SAY)?
+        b.add(.Get, "/said/{seat}", SAID)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -68,6 +74,19 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             LOG => {
                 let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
                 stays(open, meta, .Log(from))
+            }
+            SAY => {
+                h.with_mutex({ mut h =>
+                    h.hands.heard(seat, now)
+                    if seat != core.YOU && h.world.seats[seat].epoch == epoch { h.show(seat, req.body_bytes()) }
+                })
+                .Reply(http.Response.status(204))
+            }
+            SAID if seat == core.YOU => {
+                let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
+                if who == core.YOU || !h.with_mutex({ mut h => who < h.world.seats.len() }) { return .Reply(http.Response.status(404)) }
+                let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
+                stays(open, meta, .Said { seat: who, next: from })
             }
             TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round)
             READY => .Reply(http.Response.status(if h.with_mutex({ mut h => h.hands.ready(seat, epoch, now) }) { 200 } else { 409 }))
@@ -128,6 +147,12 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                             all[i].what = .Log(next + 1)
                             http.PullStep.More
                         }
+                        .Said { seat, next } => {
+                            let n = h.shown(seat, next, mut out)
+                            if n == 0 { return http.PullStep.Wait }
+                            all[i].what = .Said { seat, next: next + n }
+                            http.PullStep.More
+                        }
                         .Round => {
                             let .Some(r) = h.round() else { return http.PullStep.Wait }
                             out.push_str(std.json.encode(r))
@@ -179,7 +204,7 @@ priv fn stays(open: std.sync.Mutex<Vec<Open>>, meta: http.RequestMeta, what: Wha
 /// whether it still matters.
 priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
     match o.what {
-        .Log(_) | .Round => {}
+        .Log(_) | .Round | .Said { .. } => {}
         .Life { seat, epoch } => {
             h.hands.lives.retain({ l => l.request != o.request })
             h.hands.stop.retain({ l => l.seat != seat || l.epoch != epoch })

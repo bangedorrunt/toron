@@ -4,7 +4,7 @@ namespace toron
 /// A turn ended: answers at once when something is left to do, and otherwise waits, for as long as
 /// it takes, until there is news. What it is comes with the turn that starts. `None`: a turn is
 /// already under way, or the seat is somebody else's now.
-priv fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock } fails { WireError } {
+pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock } fails { WireError } {
     let left = c.call("POST", "/turn/end", "")?
     if left != "" { return .Some(left) }
     loop {
@@ -19,43 +19,6 @@ priv fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock
     }
 }
 
-/// What Claude Code says of the moment, as far as toron needs it.
-@derive(std.Json)
-priv struct Told { session_id: Option<str> = .None, error: Option<str> = .None, error_details: Option<str> = .None, last_assistant_message: Option<str> = .None }
-
-/// `toron hook claude WORD`: the answer in the form Claude Code takes from a hook.
-pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
-    let input = (try std.sys.Stdio.read_all_bytes(4_000_000)).ok() ?? std.bytes.Bytes.new()
-    let input = std.json.decode_bytes<Told>(input.view_of()) ?? Told {}
-    match word {
-        "start" => {
-            if std.sys.Env.var("TORON_SESSION_FILE") is .Some(path) && input.session_id is .Some(id) {
-                if (try std.sys.Fs.read_text(path)).ok() != .Some(id.clone()) { let _ = try std.sys.Fs.write(path, std.bytes.of_str(id)) }
-            }
-            // A turn that starts before Claude Code has taken in the tools never sees them, and
-            // neither does any turn it starts from a hook.
-            for _ in 0..200 {
-                if (try c.call("GET", "/ready", "")) is .Ok(_) { break }
-                std.time.sleep(std.time.millis(25))
-            }
-            say(c.call("POST", "/turn/start", "") catch { _ => return 0 })
-        }
-        "tool" => {
-            let news = c.call("POST", "/turn/tool", "") catch { _ => return 0 }
-            if news != "" { say("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":${std.json.encode(news)}}}") }
-        }
-        "rest" => {
-            if (c.rest() catch { _ => return 0 }) is .Some(why) {
-                std.sys.Stdio.eprintln(why)
-                return 2
-            }
-        }
-        "fail" => { let _ = try c.call("POST", "/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }
-        _ => return failed("toron: no hook $word")
-    }
-    0
-}
-
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and
 /// starts the next.
 pub fn turn_word(c: Caller, word: str) -> u8 needs { std.sys.Host } {
@@ -68,7 +31,7 @@ pub fn turn_word(c: Caller, word: str) -> u8 needs { std.sys.Host } {
     0
 }
 
-priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str(text)) }
+pub fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str(text)) }
 
 /// `toron call TOOL JSON`: one of toron's tools, for a program that has no MCP.
 pub fn call_tool(c: Caller, tool: str, args: str) -> u8 needs { std.sys.Host } {

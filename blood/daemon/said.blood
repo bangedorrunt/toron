@@ -1,0 +1,47 @@
+/// What sessions say and do, kept in a file each and never read back by the rules.
+namespace toron
+
+/// The most that is read at a time.
+priv const CHUNK: u64 = 262_144
+
+priv fn House.said_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.seats[seat].name}/said" }
+
+/// Keeps lines of what `seat` does. A line lost here is lost to the eye only.
+pub fn House.show(h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
+    if lines.len() == 0 { return }
+    let path = h.said_file(seat)
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(lines)
+    if lines[lines.len() - 1] != '\n' { all.push_byte('\n') }
+    if add(path, all.view_of()) { return }
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
+    let _ = add(path, all.view_of())
+}
+
+priv fn add(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Append) catch { _ => return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    (try std.sys.Fs.write_all(fd, bytes)) is .Ok(_)
+}
+
+/// Puts whole lines of what `seat` said, from byte `from` on, into `out`, and answers how many
+/// bytes that was.
+pub fn House.shown(h: House, seat: u64, from: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } {
+    read_lines(h.said_file(seat), from, mut out)
+}
+
+/// Whole lines of the file at `path` from byte `from` on.
+pub fn read_lines(path: str, from: u64, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return 0 }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) ?? return 0
+    if size <= from { return 0 }
+    let start = out.len()
+    let _ = std.sys.Fs.read_at(fd, from, std.num.min(size - from, CHUNK), mut out) catch { _ => { out.truncate(start); return 0 } }
+    let end = out.len()
+    while end > start && out.view_of()[end - 1] != '\n' { end -= 1 }
+    // A line longer than a chunk would hold up everything after it.
+    if end == start && out.len() - start == CHUNK { return CHUNK }
+    out.truncate(end)
+    end - start
+}

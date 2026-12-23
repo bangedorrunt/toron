@@ -1,0 +1,28 @@
+namespace core
+
+/// The asks still open, as an indented tree.
+pub fn World.show(w: World) -> str {
+    let lines = w.open_lines(.None, 0)
+    if lines.is_empty() { "Nothing is open." } else { std.text.join(lines, "\n") }
+}
+
+priv fn World.open_lines(w: World, parent: Option<u64>, depth: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in 0..w.asks.len() {
+        if w.asks[a].parent != parent { continue }
+        if w.open(a) { out.push(w.show_line(a, depth)) }
+        for l in w.open_lines(.Some(a), depth + 1) { out.push(l.clone()) }
+    }
+    out
+}
+
+priv fn World.show_line(w: World, a: u64, depth: u64) -> str {
+    let indent = ""
+    for _ in 0..depth { indent.push("  ") }
+    let who = match w.asks[a].to { .Some(s) => w.seats[s].name.clone(), .None => "any crew" }
+    let stands = if w.in_flight(a) { "on the tree" } else if w.ready(a) { "ready" } else if w.has_open_child(a) { "waiting on children" } else { "waiting on earlier work" }
+    let parts = w.asks[a].text.split("\n")
+    let first = parts[0].clone()
+    let text = if first.len() > 60 { first[..std.text.floor_char_boundary(first, 60)].clone() } else { first }
+    if text.is_empty() { "${indent}$a: ${w.kind_word(a)} for $who ($stands)" } else { "${indent}$a: ${w.kind_word(a)} for $who ($stands): $text" }
+}

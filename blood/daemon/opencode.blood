@@ -8,9 +8,16 @@ const say = async (method, path, body) => { const r = await fetch(at + path, { m
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export const Toron = async ({ client }) => {
-  const children = new Set(), failed = new Set();
+  const children = new Set(), failed = new Set(), told = new Set();
   let root = process.env.TORON_SESSION, turn = {}, resting = false;
   const wake = (id, text) => client.session.promptAsync({ path: { id }, body: { ...turn, parts: [{ type: "text", text }] } });
+  // What you see of it in the app.
+  const show = (id, line, stage = "") => {
+    if (told.has(id + stage)) return;
+    told.add(id + stage);
+    say("POST", "/said", JSON.stringify({ id, at: Date.now(), ...line })).catch(() => {});
+  };
+  const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
   // The turn is over: go on when something is left, otherwise wait for a ring.
   const rest = async (id) => {
     if (resting) return;
@@ -42,6 +49,18 @@ export const Toron = async ({ client }) => {
       if (news) output.output += "\n\n" + news;
     },
     event: async ({ event: { type, properties: p } }) => {
+      if (type === "message.part.updated" && p.part.sessionID === root) {
+        const { id, type: kind, text, time, tool, state } = p.part;
+        if (kind === "text" && time?.end) show(id, { kind: "text", text });
+        if (kind === "reasoning" && time?.end && text) show(id, { kind: "think", text });
+        if (kind === "tool" && state.status === "running") show(id, { kind: "tool", name: tool, given: clip(state.input, 20000) }, " runs");
+        if (kind === "tool" && (state.status === "completed" || state.status === "error"))
+          show(id, { kind: "tool", name: tool, given: clip(state.input, 20000), text: clip(state.output ?? state.error, 8000), ms: state.time.end - state.time.start });
+      }
+      if (type === "message.updated" && p.info.role === "assistant" && p.info.sessionID === root && p.info.time?.completed) {
+        const t = p.info.tokens ?? {};
+        show(p.info.id, { kind: "use", read: (t.input ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0), wrote: (t.output ?? 0) + (t.reasoning ?? 0) });
+      }
       if (type === "session.created" && p.info.parentID) children.add(p.info.id);
       if (type === "session.status" && p.status.type === "busy") failed.delete(p.sessionID);
       // opencode tries again by itself, however far off that is: toron can use the time better.

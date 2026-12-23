@@ -1,0 +1,131 @@
+/// Claude Code as a seat: its settings, its hooks, and its transcript as toron shows it.
+namespace toron
+
+pub fn mcp_config(port: u16) -> str {
+    r#"{"mcpServers":{"toron":{"type":"http","alwaysLoad":true,"url":"http://localhost:PORT/mcp","headers":{"Authorization":"Bearer ${TORON_KEY}"}}}}"#.replace("PORT", "$port")
+}
+
+/// Claude Code runs these commands at its own boundaries. `rest` stays on in the background when a
+/// turn ends and holds the line open: when it is rung it ends with 2, and Claude Code starts a turn
+/// with what it printed.
+pub fn claude_settings(me: str) -> str {
+    let all: [str; 4] = [
+        hook(me, "UserPromptSubmit", "start", ""),
+        hook(me, "PostToolUse", "tool", ""),
+        hook(me, "Stop", "rest", ",\"asyncRewake\":true,\"timeout\":86400"),
+        hook(me, "StopFailure", "fail", ""),
+    ]
+    "{\"hooks\":{${all[0]},${all[1]},${all[2]},${all[3]}}}"
+}
+
+priv fn hook(me: str, event: str, word: str, extra: str) -> str {
+    "\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$me hook claude $word\"$extra}]}]"
+}
+
+/// What Claude Code says of the moment, as far as toron needs it.
+@derive(std.Json)
+priv struct Told { session_id: Option<str> = .None, error: Option<str> = .None, error_details: Option<str> = .None, last_assistant_message: Option<str> = .None, transcript_path: Option<str> = .None }
+
+/// `toron hook claude WORD`: the answer in the form Claude Code takes from a hook.
+pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
+    let input = (try std.sys.Stdio.read_all_bytes(4_000_000)).ok() ?? std.bytes.Bytes.new()
+    let input = std.json.decode_bytes<Told>(input.view_of()) ?? Told {}
+    if input.transcript_path is .Some(path) { c.mirror(path) }
+    match word {
+        "start" => {
+            if std.sys.Env.var("TORON_SESSION_FILE") is .Some(path) && input.session_id is .Some(id) {
+                if (try std.sys.Fs.read_text(path)).ok() != .Some(id.clone()) { let _ = try std.sys.Fs.write(path, std.bytes.of_str(id)) }
+            }
+            // A turn that starts before Claude Code has taken in the tools never sees them, and
+            // neither does any turn it starts from a hook.
+            for _ in 0..200 {
+                if (try c.call("GET", "/ready", "")) is .Ok(_) { break }
+                std.time.sleep(std.time.millis(25))
+            }
+            say(c.call("POST", "/turn/start", "") catch { _ => return 0 })
+        }
+        "tool" => {
+            let news = c.call("POST", "/turn/tool", "") catch { _ => return 0 }
+            if news != "" { say("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":${std.json.encode(news)}}}") }
+        }
+        "rest" => {
+            if (c.rest() catch { _ => return 0 }) is .Some(why) {
+                std.sys.Stdio.eprintln(why)
+                return 2
+            }
+        }
+        "fail" => { let _ = try c.call("POST", "/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }
+        _ => return failed("toron: no hook $word")
+    }
+    0
+}
+
+// What it did, for the eye
+
+@derive(std.Json)
+priv struct Row { type: str = "", timestamp: str = "", message: Option<Message> = .None }
+@derive(std.Json)
+priv struct Message { id: Option<str> = .None, content: Option<std.json.Value> = .None, usage: Option<Usage> = .None }
+@derive(std.Json)
+priv struct Usage { input_tokens: u64 = 0, cache_read_input_tokens: u64 = 0, cache_creation_input_tokens: u64 = 0, output_tokens: u64 = 0 }
+
+/// Tells toron what the transcript at `path` holds since the last time.
+priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
+    let session = std.sys.Env.var("TORON_SESSION_FILE") ?? return
+    let mark = "$session.seen"
+    let from = std.text.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
+    let bytes = std.bytes.Bytes.new()
+    let n = read_lines(path, from, mut bytes)
+    if n == 0 { return }
+    let out = ""
+    let text = std.bytes.Bytes.into_str_lossy(move bytes)
+    for line in text.split("\n") {
+        let row = std.json.decode<Row>(line) ?? continue
+        for s in row.said() { out.push(std.json.encode(s)); out.push("\n") }
+    }
+    if out != "" && (try c.call("POST", "/said", out)) is .Err(_) { return }
+    let _ = try std.sys.Fs.write(mark, std.bytes.of_str("${from + n}"))
+}
+
+/// One row of the transcript as toron tells it.
+priv fn Row.said(r: Row) -> Vec<core.Said> {
+    let out: Vec<core.Said> = []
+    let .Some(m) = r.message else { return out }
+    let at = (std.time.parse_rfc3339(r.timestamp) ?? return out).ns / 1_000_000
+    if r.type == "assistant" && m.usage is .Some(u) {
+        out.push(core.Said { at, id: (m.id ?? "").clone(), kind: "use", read: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, wrote: u.output_tokens })
+    }
+    let .Some(content) = m.content else { return out }
+    if !content.is_array() { return out }
+    for i in 0..content.len() {
+        let .Some(part) = content.at_view(i) else { continue }
+        match text_at(part, "type") {
+            "text" if r.type == "assistant" => out.push(core.Said { at, kind: "text", text: text_at(part, "text") })
+            "thinking" => if text_at(part, "thinking") != "" { out.push(core.Said { at, kind: "think", text: text_at(part, "thinking") }) }
+            "tool_use" => out.push(core.Said { at, id: text_at(part, "id"), kind: "tool", name: text_at(part, "name"), given: cut(text_at(part, "input"), 20_000) })
+            "tool_result" => out.push(core.Said { at, id: text_at(part, "tool_use_id"), kind: "tool", text: cut(result_text(part), 8_000) })
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? x.encode()
+}
+
+priv fn result_text(part: std.json.Value) -> str {
+    let .Some(x) = part.get_view("content") else { return "" }
+    if x.as_str() is .Some(s) { return s }
+    let all = ""
+    for i in 0..x.len() { if x.at_view(i) is .Some(one) { all.push(text_at(one, "text")) } }
+    all
+}
+
+priv fn cut(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let end = std.text.floor_char_boundary(s, most)
+    let head = s[..end]
+    "$head ..."
+}

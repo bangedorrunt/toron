@@ -1,0 +1,56 @@
+/// The finder: type a few letters of anything, and go there.
+namespace app
+
+pub struct Find {
+    pub text: str
+    pub hits: Vec<Hit>
+    pub pick: u64 = 0
+}
+
+pub struct Hit {
+    pub place: Place
+    /// Objective, agent, work, question.
+    pub what: str
+    pub name: str
+}
+
+/// Everything there is that `text` fits, best first; the newest first when it is empty.
+pub fn Find.over(m: Model, text: str) -> Find {
+    let w = m.world
+    let all: Vec<Hit> = []
+    for s in 1..w.seats.len() { if !(w.seats[s].at is .Gone) { all.push(Hit { place: .Seat(s), what: "agent", name: w.seats[s].name.clone() }) } }
+    let a = w.asks.len()
+    while a > 0 {
+        a -= 1
+        if w.asks[a].kind is .Note | .Review { .. } { continue }
+        let what = if w.asks[a].parent is .None { "objective" } else if w.asks[a].kind is .Work { .. } { "work" } else { "question" }
+        all.push(Hit { place: .Ask(a), what, name: title_of(w.asks[a].text) })
+    }
+    let hits: Vec<Hit> = []
+    if text.trim() == "" {
+        for h in all { if hits.len() < 12u64 { hits.push(h.clone()) } }
+        return Find { text: text.clone(), hits }
+    }
+    let names: Vec<str> = []
+    for h in all { names.push(h.name.clone()) }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { hits.push(all[r.index].clone()) }
+    Find { text: text.clone(), hits }
+}
+
+fn finder(f: Find) -> Node {
+    let rows: Vec<Node> = []
+    for i in 0..f.hits.len() {
+        rows.push(el("button", if i == f.pick { "hit on" } else { "hit" }, [
+            words("span", "name", f.hits[i].name)
+            words("span", "what", f.hits[i].what)
+        ]).when("click", .TakeThis(f.hits[i].place)))
+    }
+    if rows.is_empty() { rows.push(words("div", "none", "Nothing by that name")) }
+    let field = El {
+        tag: "input"
+        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", "Go to an objective, an agent, or any piece of work"), ("aria-label", "Find"), ("value", f.text.clone())]
+        on: [("input", .Seek("")), ("Enter", .Take), ("ArrowDown", .Pick(1)), ("ArrowUp", .Pick(-1)), ("Escape", .Find)]
+    }
+    el("div", "veil", [el("div", "finder", [.El(field), el("div", "hits", rows)])]).keyed("find")
+}
