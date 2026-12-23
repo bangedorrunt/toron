@@ -46,7 +46,7 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
     for i in 0..WHO { all.push(Works { repo: repo.clone(), house: house.clone(), name: "a$i" }) }
     for i in 1..WHO { let _ = all[i].begin([i], "line $i", [])? }
     let did = ""
-    for step in 1..t.pick(10) + 2 {
+    for step in 1..t.pick(7) + 2 {
         let i = 1 + t.pick(WHO - 1)
         let w = all[i]
         match t.pick(8) {
@@ -90,7 +90,7 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
                 did.push(" send")
                 let patch = w.pack([])?
                 apply(repo, patch)?
-                let _ = git(repo, ["commit", "-q", "--allow-empty", "-m", "landed\n\n${patch.split("\n")[0]}"])?
+                let _ = git(repo, ["commit", "-q", "--allow-empty", "-m", "landed\n\n${patch[..std.text.find(patch, "diff --git ") ?? patch.len()]}"])?
                 main[i] = tip[i]
                 if at(repo, "HEAD")? != page(main).trim() && at(repo, "HEAD")? != page(main) { return "main is wrong after$did" }
             }

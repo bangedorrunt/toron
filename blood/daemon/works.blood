@@ -140,7 +140,7 @@ priv struct Joined { id: str, change: str, by: str, asks: Vec<u64>, text: str }
 /// Whether it was only for asks in `dead`.
 priv fn Joined.gone(c: Joined, dead: Vec<u64>) -> bool { !c.asks.is_empty() && c.asks.all({ a => dead.contains(a) }) }
 
-/// The first line of a patch that is made of such changes.
+/// Begins the last line before a patch that is made of such changes.
 pub const TOOK: str = "Toron-Took: "
 
 /// What follows `name` in the lines of `text` that begin with it, word by word.
@@ -197,6 +197,11 @@ priv fn Works.hold(w: Works, tree: str, tip: str) -> str needs { std.sys.Process
     let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: open"])?
     let _ = git(w.repo, ["update-ref", open_ref(w.name), c.clone()])?
     c
+}
+
+/// Forgets every change that did not land.
+pub fn forget(repo: str) needs { std.sys.Process } {
+    for r in lines((try git(repo, ["for-each-ref", "--format=%(refname)", "refs/toron/"])).ok() ?? "") { let _ = try git(repo, ["update-ref", "-d", r.clone()]) }
 }
 
 // ---- benches
@@ -587,10 +592,18 @@ priv fn quiet_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
 
 // ---- what a change causes
 
+/// What it owes a word on when it changed code and no test.
+priv const TEST: str = "a test"
+
 /// Names the code that reads what `patch` writes, shows what is new to the agent, and has it owe a
 /// word on each.
 priv fn Works.reach(w: Works, c: code.Code, mut m: Mind, patch: str, mut said: Vec<str>) {
-    for i in c.changed(patch) { note(mut m.seen, key(c, i), mark(c.text(i))) }
+    let mine = c.changed(patch)
+    for i in mine { note(mut m.seen, key(c, i), mark(c.text(i))) }
+    if mine.any({ i => c.items[i].proves }) { m.owed.retain({ d => d.key != TEST }) } else if !mine.is_empty() && text_of(m.owed, TEST) is .None {
+        note(mut m.owed, TEST, "")
+        said.push("NO TEST is new or different, so nothing shows that this works. Add one that fails without it, or say of \"$TEST\" when you send why none is needed.")
+    }
     let near = c.near(m.goal)
     // A word stands until its reader changes.
     let found = c.readers(patch).filter({ r => text_of(m.owed, key(c, r.item)) is .None || text_of(m.seen, key(c, r.item)) != .Some(mark(c.text(r.item))) })
@@ -624,7 +637,8 @@ priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) need
 
 // ---- sending
 
-/// Takes the agent's word on the readers it owes one, and answers its changes as one patch on main.
+/// Takes the agent's word on the readers it owes one, and answers its changes as one patch on main,
+/// with those words before it.
 pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { std.sys.Host } fails { Refused } {
     let m = w.mind()
     for one in words {
@@ -649,7 +663,10 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { std.sys.Host } fail
     let .On(on) = w.lay(main, all, mut take)? else { fail Refused { why: "it does not fit main any more: change it once more, with no edits, and see what the answer says" } }
     let took: Vec<str> = []
     for i in 0..all.len() { if take[i] { took.push(all[i].change.clone()) } }
-    "$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-color", main, on])?.said}"
+    let words = ""
+    for d in m.owed { words.push("- ${d.key}: ${d.text.replace("\n", " ")}\n") }
+    if words != "" { words = "What reads it, looked at:\n$words" }
+    "$words$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-color", main, on])?.said}"
 }
 
 /// An agent's word on one reader of what it changed.

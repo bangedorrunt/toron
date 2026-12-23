@@ -74,6 +74,10 @@ test "the finder goes where it says" {
     assert m.at == .Ask(0) && m.find is .None
 }
 
+test "what an author says of a change's readers is kept apart from the change" {
+    assert words_of("What reads it, looked at:\n- a/b.rs#S.f: still right: it only counts\nToron-Took: x\ndiff --git a/x b/x\n- y: z\n") == [("a/b.rs S.f", "still right: it only counts")]
+}
+
 test "a patch reads as its files" {
     let files = files_of("diff --git a/x/a.py b/x/a.py\nindex 1..2 100644\n--- a/x/a.py\n+++ b/x/a.py\n@@ -1,2 +1,2 @@\n one\n--- two\n++two\n@@ -9 +9 @@\n nine\ndiff --git a/new b/new\nnew file mode 100755\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+x\n")
     assert files.len() == 2 && files[0].path == "x/a.py" && files[1].word == "new"

@@ -68,8 +68,23 @@ fn Model.place_of(m: Model, program: u64, row: u64) -> str {
     "About your change"
 }
 
+/// What the author says of the code that reads its change: where that is, and its word on it.
+fn words_of(patch: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in patch.split("\n") {
+        if l.starts_with("diff --git ") { break }
+        if !l.starts_with("- ") { continue }
+        let i = std.text.find(l, ": ") ?? continue
+        out.push((l[2..i].clone().replace("#", " "), l[i + 2..].clone()))
+    }
+    out
+}
+
 fn changes(m: Model, program: u64) -> Vec<Node> {
     let out: Vec<Node> = []
+    let said: Vec<Node> = []
+    for (at, word) in words_of(m.world.programs[program].patch) { said.push(el("li", "", [words("code", "", at), words("span", "", word)])) }
+    if !said.is_empty() { out.push(el("div", "readers", [words("div", "what", "What reads this change, and what its author says of it"), el("ul", "", said)])) }
     let row: u64 = 0
     let to = m.heir(m.world.programs[program].asks[0])
     for f in files_of(m.world.programs[program].patch) {
