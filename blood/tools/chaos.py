@@ -84,11 +84,14 @@ while time.time() < end:
 
 def world(): return json.loads(urllib.request.urlopen(urllib.request.Request(f"http://localhost:{port}/world", headers={"Authorization": f"Bearer {key}"}), timeout=5).read())
 
-quiet = time.time()
+# As long as it gets on with it, it is given time.
+calm = quiet = time.time(); left = None
 while time.time() - quiet < 60:
     time.sleep(0.2); answer_mine()
-    if all(a["end"] != "Open" for a in world()["asks"]): break
-settle = time.time() - quiet
+    now = sum(a["end"] == "Open" for a in world()["asks"])
+    if now != left: left, quiet = now, time.time()
+    if not now: break
+settle = time.time() - calm
 rows, bad = log(), []
 said, rings, turns, exits = {}, 0, 0, 0
 for e in rows:
