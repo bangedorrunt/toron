@@ -3,12 +3,12 @@
 with them, and the daemon itself, always with SIGKILL. Then it lets everything settle and reads the
 log and the world: each ask must have ended, and none may have been answered twice.
 
-    tools/chaos.py path/to/toron [seconds] [seed]
+    tools/chaos.py path/to/toron [seconds] [seed] [seconds between two kills]
 """
 import json, os, random, shutil, signal, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 toron, seconds, seed = os.path.abspath(sys.argv[1]), float((sys.argv + ["30"])[2]), int((sys.argv + ["", "1"])[3])
-rnd, port, seats = random.Random(seed), 7730 + seed % 200, 4
+rnd, port, seats, between = random.Random(seed), 7730 + seed % 200, 4, float(sys.argv[4]) if len(sys.argv) > 4 else 0.3
 top = tempfile.mkdtemp(prefix="toron-chaos-")
 os.makedirs(f"{top}/bin"); subprocess.run(["git", "init", "-q", "-b", "main", f"{top}/repo"])
 subprocess.run(["git", "-C", f"{top}/repo", "-c", "user.name=chaos", "-c", "user.email=chaos@localhost", "commit", "-q", "--allow-empty", "-m", "start"])
@@ -70,7 +70,7 @@ end = time.time() + seconds
 while time.time() < end:
     time.sleep(rnd.uniform(0.01, 0.12))
     tell({"Ask": {"by": 0, "epoch": 0, "parent": None, "to": rnd.randint(1, seats), "kind": {"Reply": {"choices": []}}, "text": "say when", "after": []}})
-    if rnd.random() < 0.2:
+    if rnd.random() < 0.065 / between:
         what = rnd.choice(["agent", "agent", "seat", "seat", "daemon"])
         if what == "daemon":
             daemon.kill(); daemon.wait(); daemon = up()

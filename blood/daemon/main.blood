@@ -20,7 +20,17 @@ priv fn beside() -> Option<str> needs { std.sys.Process } {
 /// The repository somebody is in, from its top, wherever in it they are.
 priv fn whole(args: Vec<str>) -> str needs { std.sys.Host } {
     let here = std.path.resolve(flag(args, "--repo", ".")) ?? "."
-    (try git(here, ["rev-parse", "--show-toplevel"])).ok() ?? here
+    let top = (try git(here, ["rev-parse", "--show-toplevel"])).ok() ?? here
+    at_work(top) ?? top
+}
+
+/// Which of a repository's worktrees toron is at work in: `dir` itself before any other. They share
+/// their branches, so there is one toron for all of them.
+fn at_work(dir: str) -> Option<str> needs { std.sys.Host } {
+    let all: Vec<str> = [dir.clone()]
+    for l in (try git(dir, ["worktree", "list", "--porcelain"])).ok()?.split("\n") { if l.starts_with("worktree ") { all.push(l["worktree ".len()..].clone()) } }
+    for one in all { if std.sys.Fs.exists("$one/.toron/door") ?? false { return .Some(one.clone()) } }
+    .None
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {

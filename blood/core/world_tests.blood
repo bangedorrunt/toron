@@ -309,6 +309,21 @@ test "sessions lost with work done in between are never held against an agent, t
     }
 }
 
+test "an agent that gets one thing done each turn keeps all it owes, however much that is" {
+    for sends in [false, true] {
+        let w = World.new()
+        does(mut w, .Join { name: "bob", role: .Crew, model: "a" })
+        for n in 0..9 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: if sends { .Work { check: "$n", review: false } } else { .Reply { choices: [] } }, text: "$n", after: [] }) }
+        does(mut w, .Called(1))
+        does(mut w, .TurnStart { seat: 1, epoch: 1 })
+        for n in 0..9 {
+            does(mut w, if sends { .Send { by: 1, epoch: 1, asks: [n], patch: "p" } } else { .Answer { by: 1, epoch: 1, ask: n, ok: true, text: "" } })
+            does(mut w, .TurnEnd { seat: 1, epoch: 1 })
+        }
+        assert w.asks.len() == 9
+    }
+}
+
 test "a neighbour takes questions, no work and no notes, and reviews nothing" {
     let w = World.new()
     does(mut w, .Join { name: "ada", role: .Captain, model: "a" })

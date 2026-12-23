@@ -18,15 +18,16 @@ toron spent                           what each thing you asked for took
 toron log                             what happened, as it happens
 toron down                            end it all; toron up goes on from there"
 
-/// The house of the repository around the current folder.
+/// The house of the repository around the current folder, which may be another worktree of it.
 priv fn owner_house() -> Option<str> needs { std.sys.Host } {
     let dir = std.path.resolve(".") ?? return .None
     loop {
         if std.sys.Fs.exists("$dir/.toron/door") ?? false { return .Some("$dir/.toron") }
-        let up = std.path.parent(dir) ?? return .None
-        if up == dir { return .None }
+        let up = std.path.parent(dir) ?? break
+        if up == dir { break }
         dir = up
     }
+    .Some("${at_work(".")?}/.toron")
 }
 
 /// Its daemon.

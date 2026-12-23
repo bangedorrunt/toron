@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""What toron has to do for the people and agents who use it, a small scene for each, played with a real daemon and real
+agent processes that this script speaks for. The SC numbers are those of the release scenarios of the Rust toron.
+
+    tools/scenes.py path/to/toron [only the scenes with this in their name]
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback, urllib.error, urllib.request
+blood, only = os.path.abspath(sys.argv[1]), (sys.argv + [""])[2]
+class House:
+    def __init__(s, n):
+        s.top = tempfile.mkdtemp(prefix=f"toron-scene-"); s.port = 7960 + n; s.R = f"{s.top}/repo"; os.makedirs(s.R); os.makedirs(f"{s.top}/bin"); shutil.copy(blood, f"{s.top}/bin/toron")
+        s.env = dict(os.environ, PATH=f"{s.top}/bin:" + os.environ["PATH"])
+        open(f"{s.top}/bin/me", "w").write('#!/bin/sh\nn=$(ls "$1".env* 2>/dev/null | wc -l)\ntoron turn start > "$1.brief$n"; env | grep ^TORON_ > "$1.new"; mv "$1.new" "$1.env$n"; exec sleep 9999\n'); os.chmod(f"{s.top}/bin/me", 0o755)
+        s.git("init", "-qb", "main"); open(f"{s.R}/a.py", "w").write("def one():\n    return 1\n\n\ndef two():\n    return 2\n"); open(f"{s.R}/.toron-check", "w").write("python3 -c 'import a'\n"); s.git("add", "-A"); s.git("commit", "-qm", "s"); s.up()
+    def git(s, *a, cwd=None): return subprocess.run(["git", "-C", cwd or s.R, "-c", "user.name=y", "-c", "user.email=y@l", *a], capture_output=True, text=True).stdout.strip()
+    def up(s): s.d = subprocess.Popen([f"{s.top}/bin/toron", "up", "--port", str(s.port), "--panes", "none"], cwd=s.R, env=s.env, stderr=subprocess.PIPE, text=True); s.key = s.d.stderr.readline().split("key=")[1].strip()
+    def kill(s): s.d.kill(); s.d.wait()
+    def call(s, p, b=None, key=None): return urllib.request.urlopen(urllib.request.Request(f"http://localhost:{s.port}{p}", None if b is None else json.dumps(b).encode(), {"Authorization": f"Bearer {key or s.key}"}), timeout=9).read().decode()
+    def world(s): return json.loads(s.call("/world"))
+    def asks(s): return s.world()["asks"]
+    def tell(s, x): return s.call("/tell", x)
+    def ask(s, to, text, kind=None, after=(), parent=None): s.tell({"Ask": {"by": 0, "epoch": 0, "parent": parent, "to": to, "kind": kind or {"Reply": {"choices": []}}, "text": text, "after": list(after)}}); return len(s.asks()) - 1
+    def cmd(s, *a, cwd=None): return subprocess.run([f"{s.top}/bin/toron", *a], cwd=cwd or s.R, env=s.env, capture_output=True, text=True, timeout=20)
+    def seat(s, name, role="Crew", model=None): f = f"{s.top}/{name}"; s.tell({"Join": {"name": name, "role": role, "model": model or f"sh:me '{f}'"}}); return Seat(s, f)
+    def until(s, f, sec=20):
+        t = time.time()
+        while time.time() - t < sec:
+            if f(): return True
+            time.sleep(.05)
+        return False
+    def end(s): s.cmd("down"); s.d.wait(timeout=20); shutil.rmtree(s.top, ignore_errors=True)
+class Seat:
+    def __init__(s, h, f): s.h, s.f, s.n = h, f, 0
+    def start(s):
+        "Its next process and what that was handed."
+        assert s.h.until(lambda: os.path.exists(f"{s.f}.env{s.n}")), "its process never came"
+        s.env = dict(s.h.env, **dict(l.split("=", 1) for l in open(f"{s.f}.env{s.n}").read().splitlines())); b = open(f"{s.f}.brief{s.n}").read(); s.n += 1; return b
+    def tool(s, name, **a): return subprocess.run(["toron", "call", name, json.dumps(a)], env=s.env, cwd=s.h.R, capture_output=True, text=True).stdout
+    def turn(s, what, sec=20):
+        try: return subprocess.run(["toron", "turn", what], env=s.env, cwd=s.h.R, capture_output=True, text=True, timeout=sec).stdout
+        except subprocess.TimeoutExpired: return ""
+    def land(s, a, find, new): s.tool("change", edits=[{"file": "a.py", "find": find, "replace": new}], why="a number"); return s.tool("send", asks=[a], readers=[{"reader": "a test", "word": "a number only"}])
+WORK = lambda check, review=False: {"Work": {"check": check, "review": review}}
+paid = lambda h, a: isinstance(h.asks()[a]["end"], dict) and "Paid" in h.asks()[a]["end"]
+S = []
+def scene(what): return lambda f: S.append((what, f))
+
+@scene("SC-1 a new agent is taken on and knows at once what it owes")
+def _(h): b = h.seat("bo"); h.ask(1, "Say hello"); return "Say hello" in b.start()
+@scene("SC-5 you take work away from its holder, and another gets it")
+def _(h):
+    b = h.seat("bo"); a = h.ask(None, "one is ten", WORK("grep -q 'return 10' a.py")); b.start(); c = h.seat("cy"); held = h.asks()[a]["to"] == 1; h.cmd("leave", "bo")
+    return held and "one is ten" in c.start() and h.asks()[a]["to"] == 2
+@scene("SC-6 two builds at once do not disturb each other")
+def _(h):
+    b, c = h.seat("bo"), h.seat("cy"); x = [h.ask(1, "one", WORK("sleep 1; grep -q 'return 10' a.py")), h.ask(2, "two", WORK("sleep 1; grep -q 'return 20' a.py"))]; b.start(); c.start()
+    t = [threading.Thread(target=b.land, args=(x[0], "return 1\n", "return 10\n")), threading.Thread(target=c.land, args=(x[1], "return 2\n", "return 20\n"))]; [i.start() for i in t]; [i.join() for i in t]
+    return h.until(lambda: all(paid(h, i) for i in x)) and "return 10\n" in h.git("show", "main:a.py") and "return 20" in h.git("show", "main:a.py")
+@scene("SC-8 without its proof nothing lands")
+def _(h):
+    b = h.seat("bo"); a = h.ask(1, "one is ten", WORK("grep -q 'return 10' a.py")); b.start(); was = h.git("rev-parse", "main"); said = b.land(a, "return 1\n", "return 11\n"); time.sleep(2)
+    return h.git("rev-parse", "main") == was and not paid(h, a), said.strip().splitlines()[0][:110] if said.strip() else ""
+@scene("SC-10, SC-17 work in an order: a, then b and c, then d")
+def _(h):
+    s = [h.seat(n) for n in ("bo", "cy")]; a = h.ask(0, "all of it"); p = h.ask(1, "goal"); s[0].start(); ids = []
+    s[0].tool("ask", asks=[{"kind": "question", "text": t, "to": "cy", "after": af} for t, af in (("a", []), ("b", [p + 1]), ("c", [p + 1]), ("d", [p + 2, p + 3]))]); order = []; text = s[1].start(); s[0].turn("rest", 1)
+    for _ in range(4):
+        now = [h.asks()[int(m)]["text"] for m in re.findall(r"(?m)^Ask (\d+),", text)]; order.append("".join(now)); n = int(re.search(r"(?m)^Ask (\d+),", text).group(1)); s[1].tool("answer", ask=n, text="done"); text = s[1].turn("rest", 3)
+        if not text: break
+    return order in (["a", "bc", "c", "d"],), f"it was given {order}"
+@scene("SC-11 a question to you waits through kill -9 and goes on with your answer")
+def _(h):
+    b = h.seat("bo"); h.ask(1, "Ship it when I say so"); b.start(); b.tool("ask", asks=[{"kind": "question", "text": "Ship now?", "choices": ["Yes", "No"]}]); h.kill(); h.up(); st = h.cmd("status").stdout; n = re.search(r"Needs you, (\d+): Ship now", st).group(1)
+    r = []; t = threading.Thread(target=lambda: r.append(b.turn("rest"))); t.start(); time.sleep(1.5); h.cmd("answer", n, "1"); t.join(); return "Yes" in r[0]
+@scene("SC-12 a burst of 1,000 asks: none lost, none twice")
+def _(h):
+    t = time.time(); [h.tell({"Ask": {"by": 0, "epoch": 0, "parent": None, "to": 0, "kind": {"Reply": {"choices": []}}, "text": f"n{i}", "after": []}}) for i in range(1000)]; took = time.time() - t; h.kill(); h.up(); return sorted(a["text"] for a in h.asks()) == sorted(f"n{i}" for i in range(1000)), f"{1000 / took:.0f} a second, then kill -9"
+@scene("SC-15, SC-31, SC-32 who is at work, in one command")
+def _(h): b = h.seat("bo"); h.seat("cy"); h.ask(1, "work"); b.start(); st = h.cmd("status").stdout; return bool(re.search(r"(?m)^bo  (?!off)", st)) and "cy  " in st, " / ".join(l for l in st.splitlines() if l[:2] in ("bo", "cy"))
+@scene("SC-18 an agent that never comes up is reported")
+def _(h): h.seat("bo", model="sh:exit 3"); a = h.ask(1, "work"); return h.until(lambda: any(x["parent"] == a and x["to"] == 0 for x in h.asks()), 45), next((x["text"][:120] for x in h.asks() if x["parent"] == a), "")
+@scene("SC-19 who hands work out rests, and is called when it is done")
+def _(h):
+    c, b = h.seat("ada", "Captain"), h.seat("bo"); h.ask(1, "goal"); c.start(); c.tool("ask", asks=[{"text": "one is ten", "kind": "work", "check": "grep -q 'return 10' a.py"}]); r = []; t = threading.Thread(target=lambda: r.append(c.turn("rest"))); t.start(); b.start(); time.sleep(.5); early = bool(r); b.land(2 - 1, "return 1\n", "return 10\n"); t.join()
+    return not early and "one is ten" in r[0]
+@scene("SC-20 and is called too when nobody can do it")
+def _(h):
+    c = h.seat("ada", "Captain"); h.seat("bo", model="sh:exit 3"); h.ask(1, "goal"); c.start(); c.tool("ask", asks=[{"text": "one is ten", "kind": "work", "check": "false"}]); text = c.turn("rest", 45); return "lost its session" in text or "one is ten" in text, next((l[:120] for l in text.splitlines() if "lost" in l), "")
+@scene("SC-24 what comes back by the clock and was missed comes once")
+def _(h):
+    a = h.ask(0, "Read the news"); h.tell({"Every": {"ask": a, "ms": 700, "next": int(time.time() * 1000) + 700}}); h.cmd("answer", str(a), "ok"); h.kill(); time.sleep(3); h.up(); time.sleep(1); return len(h.asks()) == 2
+@scene("SC-25 one toron for a repository, from a folder in it and from a linked worktree")
+def _(h):
+    a = h.ask(0, "Which is it?"); os.makedirs(f"{h.R}/deep/er"); h.git("worktree", "add", "-q", f"{h.top}/wt", "-b", "x"); h.cmd("down"); h.d.wait(); h.d = subprocess.Popen([f"{h.top}/bin/toron", "up", "--port", str(h.port), "--panes", "none"], cwd=f"{h.top}/wt", env=h.env, stderr=subprocess.PIPE, text=True); h.key = h.d.stderr.readline().split("key=")[1].strip(); return all("Which is it?" in h.cmd("status", cwd=d).stdout for d in (f"{h.R}/deep/er", f"{h.top}/wt"))
+@scene("SC-26 a name is one word that nobody else has")
+def _(h): h.seat("bo"); return all(h.cmd("join", n, "crew", "sh:me x").returncode for n in ("bo", "Bo", "a b", "you", "../x")) and h.cmd("join", "cy", "crew", "sh:me x").returncode == 0
+@scene("SC-27 a word of yours reaches an agent in the middle of its turn")
+def _(h): b = h.seat("bo"); h.ask(1, "work"); b.start(); h.cmd("tell", "bo", "Mind the gap"); return "Mind the gap" in b.turn("tool") and "Mind the gap" not in b.turn("tool")
+@scene("SC-29 a stranger, and an agent that was replaced, are not heard")
+def _(h):
+    b = h.seat("bo"); a = h.ask(1, "work"); b.start()
+    try: h.call("/world", key="0" * 64); return False
+    except urllib.error.HTTPError as e: code = e.code
+    h.cmd("leave", "bo"); return code == 401 and "Answered" not in b.tool("answer", ask=a, text="late") and not paid(h, a), str(code)
+@scene("SC-30 one need of yours runs your own command once")
+def _(h): h.git("config", "toron.notify", f'echo "$TORON_NEED" >> {h.top}/rang'); time.sleep(.5); h.ask(0, "Ring me"); h.until(lambda: os.path.exists(f"{h.top}/rang"), 5); time.sleep(1.5); return open(f"{h.top}/rang").read().count("Ring me") == 1
+@scene("SC-V10 nobody reviews their own work, and it waits for the review")
+def _(h):
+    b, c = h.seat("bo"), h.seat("cy", "Reviewer"); a = h.ask(1, "one is ten", WORK("grep -q 'return 10' a.py", True)); b.start(); b.land(a, "return 1\n", "return 10\n"); text = c.start(); held = not paid(h, a); own = b.tool("answer", ask=a + 1, text="fine", ok=True); c.tool("answer", ask=a + 1, text="fine", ok=True)
+    return held and "return 10" in text and "Answered" not in own and h.until(lambda: paid(h, a))
+@scene("ack-sla: an agent that rests over a question is told again, then you are")
+def _(h):
+    b = h.seat("bo"); a = h.ask(1, "Well?"); b.start(); n = 0
+    while n < 9 and "Well?" in b.turn("rest", 2): n += 1
+    return n == 3 and any(x["parent"] == a and x["to"] == 0 for x in h.asks()), f"told {n} times more"
+out = [None] * len(S); gate = threading.Semaphore(4)
+def go(i):
+    with gate:
+        t = time.time(); h = None
+        try: h = House(i); r = S[i][1](h); ok, note = r if isinstance(r, tuple) else (r, "")
+        except Exception as e: ok, note = False, traceback.format_exc()[-400:]
+        out[i] = (S[i][0], bool(ok), note, round(time.time() - t, 1))
+        try: h and h.end()
+        except Exception as e: out[i] = (*out[i][:2], f"{note} [end: {e!r}]"[:300], out[i][3])
+ts = [threading.Thread(target=go, args=(i,)) for i in range(len(S)) if only in S[i][0]]; [t.start() for t in ts]; [t.join() for t in ts]
+for o in out:
+    if o: print("ok " if o[1] else "NOT", "|", o[0], "|", o[2], "|", o[3], "s")
+sys.exit(any(o and not o[1] for o in out))

@@ -61,6 +61,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
     python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
     python3 tools/chaos.py ./toron           the same for asks and wakes
+    python3 tools/scenes.py ./toron          what toron has to do for people and agents, scene by scene
     python3 tools/neighbours.py ./toron      two repositories that ask each other, the same way
     python3 tools/harness.py claude ./toron  a real agent program against a scripted model; or opencode, pi
 

@@ -54,6 +54,7 @@ jobs:
       - run: blood build daemon -o /tmp/toron
       - run: blood test daemon code --release --trials 3 --timeout 600
       - run: python3 tools/chaos.py /tmp/toron 30 1
+      - run: python3 tools/scenes.py /tmp/toron
       - run: python3 tools/landing.py /tmp/toron 8 1
       - name: Starts when you sign in, and stays down when it was shut down
         run: |

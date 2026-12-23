@@ -499,6 +499,12 @@ priv fn World.live(w: World, seat: u64, epoch: u64) -> Option<No> {
     .None
 }
 
+/// `seat` got something done: neither lost sessions nor what else it still owes count against it.
+priv fn World.did(mut w: World, seat: u64) {
+    w.seats[seat].crashes = 0
+    for a in w.duties(seat) { w.asks[a].nudges = 0 }
+}
+
 /// Work goes back to the pool and questions go up when `seat` can no longer answer.
 priv fn World.vacate(mut w: World, seat: u64) {
     for a in 0..w.asks.len() {
@@ -688,7 +694,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     if !ok { w.back(program, text, false) }
                 }
             }
-            w.seats[by].crashes = 0
+            w.did(by)
         }
         .Drop { by, epoch, ask, why } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }
@@ -744,7 +750,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     _ => return .Some(.NotNow)
                 }
             }
-            w.seats[by].crashes = 0
+            w.did(by)
             for a in asks { w.end_below(a) }
             let n = w.programs.len()
             w.programs.push(Program { asks: asks.clone(), patch: patch.clone() })
