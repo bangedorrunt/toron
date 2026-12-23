@@ -1,0 +1,73 @@
+/// Main kept one with a remote: what goes there, what comes here, and what is left to you.
+namespace toron
+
+/// Your repository, its tree, and the clone of somebody else, all of one bare remote.
+priv struct Shared { top: str, tree: Tree }
+
+priv fn Shared.new(top: str) -> Shared needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let repo = "$top/repo"
+    std.sys.Fs.make_dir_all(repo)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    let s = Shared { top: top.clone(), tree: Tree { c: Caller { port: 1, key: "" }, repo: repo.clone(), dir: "$top/tree", main: "refs/heads/main" } }
+    s.commit("repo", "page", "one\n")?
+    let _ = git(top, ["clone", "-q", "--bare", repo.clone(), "$top/origin"])?
+    let _ = git(top, ["clone", "-q", "$top/origin", "$top/other"])?
+    let _ = git(repo, ["remote", "add", "origin", "$top/origin"])?
+    let _ = git(repo, ["worktree", "add", "-q", "--detach", "$top/tree"])?
+    s
+}
+
+priv fn Shared.commit(s: Shared, who: str, file: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    std.sys.Fs.write("${s.top}/$who/$file", std.bytes.of_str(text))?
+    let _ = git("${s.top}/$who", ["add", "-A"])?
+    let _ = git("${s.top}/$who", ["commit", "-qm", "$who writes $file"])?
+}
+
+priv fn Shared.head(s: Shared, who: str) -> str needs { std.sys.Process } fails { Refused } { git("${s.top}/$who", ["rev-parse", "main"])? }
+
+priv fn sharing() -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("toron-share")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let s = Shared.new(std.r#test.TempDir.join(td, "x")?)?
+    s.commit("repo", "mine", "1\n")?
+    if s.tree.share()? != "" || s.head("origin")? == s.head("repo")? { return "it goes nowhere before you say so" }
+    let _ = git("${s.top}/repo", ["config", "toron.push", "origin"])?
+    if s.tree.share()? != "" || s.head("origin")? != s.head("repo")? { return "what landed goes there" }
+    let _ = git("${s.top}/other", ["pull", "-q"])?
+    s.commit("other", "theirs", "1\n")?
+    let _ = git("${s.top}/other", ["push", "-q"])?
+    if s.tree.share()? != "" || s.head("repo")? != s.head("other")? { return "what others did comes here" }
+    // Both go on, apart from each other, and then on the same line.
+    s.commit("other", "theirs", "2\n")?
+    let _ = git("${s.top}/other", ["push", "-q"])?
+    s.commit("repo", "mine", "2\n")?
+    if s.tree.share()? != "" || s.head("origin")? != s.head("repo")? || git("${s.top}/repo", ["show", "main:theirs"])? != "2" || git("${s.top}/repo", ["show", "main:mine"])? != "2" { return "both are in it" }
+    let _ = git("${s.top}/other", ["pull", "-q"])?
+    s.commit("other", "page", "two\n")?
+    let _ = git("${s.top}/other", ["push", "-q"])?
+    s.commit("repo", "page", "three\n")?
+    let was = s.head("repo")?
+    if !s.tree.share()?.contains("same lines") || s.head("repo")? != was || s.head("origin")? != s.head("other")? { return "what does not go together is left to you" }
+    // You settle it, and it goes on by itself.
+    let _ = try git("${s.top}/repo", ["pull", "-q", "--no-rebase", "origin", "main"])
+    s.commit("repo", "page", "two and three\n")?
+    if s.tree.share()? != "" || s.head("origin")? != s.head("repo")? { return "it goes on once you settled it" }
+    // Together they are red.
+    let _ = git("${s.top}/other", ["pull", "-q"])?
+    s.commit("repo", ".toron-check", "! test -e bad || ! test -e worse\n")?
+    s.commit("repo", "bad", "")?
+    s.commit("other", "worse", "")?
+    let _ = git("${s.top}/other", ["push", "-q"])?
+    let was = s.head("repo")?
+    if !s.tree.share()?.contains("red together") || s.head("repo")? != was { return "what is red together does not land" }
+    let _ = git("${s.top}/repo", ["remote", "set-url", "origin", "${s.top}/nowhere"])?
+    if !s.tree.share()?.contains("cannot be reached") { return "a remote that is away is said to be" }
+    ""
+}
+
+test "main is kept one with the remote you name, and what cannot go together is left to you" {
+    provide { std.sys.Host } {
+        let wrong = sharing() catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
+        assert wrong == ""
+    }
+}

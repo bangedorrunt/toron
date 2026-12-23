@@ -71,6 +71,8 @@ pub struct Hands {
     pub green: Vec<(u64, u64, Option<i64>)> = []
     /// You are shutting toron down: sessions end, and go on from there when it is up again.
     pub closing: bool = false
+    /// Main is kept one with a remote's, so the tree has something to do even when nothing is to land.
+    pub shares: bool = false
     /// How long the log was at the last look, and when that was.
     looked: u64 = 0
     looked_at: i64 = 0
@@ -114,7 +116,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     }
     // The tree is watched like a seat: started when there is something to land, and again when it
     // has not come.
-    if h.hands.alive(core.YOU, TREE) || h.round() is .None {
+    if h.hands.alive(core.YOU, TREE) || (!h.hands.shares && h.round() is .None) {
         h.hands.forget(core.YOU)
     } else if h.hands.since.any({ x => x.0 == core.YOU }) {
         if now - h.hands.first_seen(core.YOU, now) > LOST_MS { h.hands.forget(core.YOU) }

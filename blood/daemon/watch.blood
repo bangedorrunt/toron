@@ -94,7 +94,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         for l in w.asks[a].text.split("\n") { s.push("  ${fit(l, width - 2)}\n") }
         if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(choices[i], width - 5)}\n") } }
     }
-    if w.halt != "" { s.push("\n${bold("Landing stands still")}\n  ${fit(w.halt, width - 2)}\n") }
+    if w.halt != "" { s.push("\n${bold("Something is in the way")}\n  ${fit(w.halt, width - 2)}\n") }
     s.push("\n${bold("Running")}\n")
     let some = false
     for i in 1..w.seats.len() {

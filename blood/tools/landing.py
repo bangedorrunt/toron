@@ -85,6 +85,20 @@ def mine(p):
     try: return f"TORON_PORT={port}\0" in open(f"/proc/{p}/environ").read()
     except OSError: return False
 
+# Half of the time main is shared: somebody else pushes to it too.
+shared, other, pushed = rnd.random() < 0.5, f"{top}/other", 0
+if shared:
+    subprocess.run(["git", "clone", "-q", "--bare", repo, f"{top}/origin"], check=True); git("remote", "add", "origin", f"{top}/origin"); git("config", "toron.push", "origin")
+    subprocess.run(["git", "clone", "-q", f"{top}/origin", other], check=True)
+def push():
+    """Somebody else's commit, as they would make it."""
+    global pushed
+    do = lambda *a: subprocess.run(["git", "-C", other, "-c", "user.name=eve", "-c", "user.email=eve@localhost", *a], capture_output=True).returncode == 0
+    open(f"{other}/theirs", "a").write(f"{pushed}\n"); do("add", "-A"); do("commit", "-qm", f"theirs {pushed}"); pushed += 1
+    for _ in range(20):
+        if do("pull", "-q", "--rebase") and do("push", "-q"): return
+    sys.exit("nobody else could push any more")
+
 daemon, key = up()
 for c in range(3): call("/tell", {"Join": {"name": f"crew{c}", "role": "Crew", "model": f"sh:{top}/bin/crew"}})
 hows = [rnd.choice(["right", "right", "red", "short"]) for _ in range(pieces)]
@@ -111,6 +125,7 @@ while time.time() - start < 150:
         seen = seen or bool(world().get("halt"))
         if open(f"{repo}/table.txt").read() != words: wrong_mine = True; break
         if time.time() > at + 4: git("checkout", "table.txt"); yours = False
+    if shared and pushed < 6 and rnd.random() < 0.05: push()
     now = world()["asks"]
     for n, a in enumerate(now):
         if a["to"] == 0 and a["end"] == "Open": call("/tell", {"Answer": {"by": 0, "epoch": 0, "ask": n, "ok": True, "text": "try again"}}); climbed += 1
@@ -120,6 +135,12 @@ while time.time() - start < 150:
         if rnd.random() < 0.6 and tree: os.kill(rnd.choice(tree), signal.SIGKILL); kills["tree"] += 1
         else: daemon.kill(); daemon.wait(); kills["daemon"] += 1; daemon, key = up()
 took = time.time() - start
+if shared:
+    push()
+    # Whatever others did in between comes in within a minute.
+    for _ in range(90):
+        if git("rev-parse", "main") == subprocess.run(["git", "-C", f"{top}/origin", "rev-parse", "main"], capture_output=True, text=True).stdout.strip(): break
+        time.sleep(1)
 if away and yours is False:
     if git("log", "--format=%s", f"{own}..mine") != "my own": wrong_mine = True
     open_branch("main")
@@ -129,23 +150,25 @@ if w.get("halt"): wrong.append(f"landing is said to stand still: {w['halt']}")
 work = [(n, a) for n, a in enumerate(w["asks"]) if "Work" in str(a["kind"])]
 if "Paid" not in w["asks"][0]["end"]: wrong.append(f"the captain's ask ended as {w['asks'][0]['end']}")
 if len(work) != pieces: wrong.append(f"{len(work)} pieces of work were raised, not {pieces}")
-log = git("log", "--format=%H%x00%B%x01", "main").split("\x01")
+if shared:
+    if git("rev-parse", "main") != subprocess.run(["git", "-C", f"{top}/origin", "rev-parse", "main"], capture_output=True, text=True).stdout.strip(): wrong.append("main here and there are not one")
+    if git("show", "main:theirs").split() != [str(i) for i in range(pushed)]: wrong.append("what others pushed is not all here")
 table = open(f"{repo}/table.txt").read().splitlines()
 for n, a in work:
     if a["end"] == "Open": wrong.append(f"ask {n} is still open: {a['text']}")
     elif "Paid" not in a["end"]: wrong.append(f"ask {n} ended as {a['end']}")
     elif git("branch", "--contains", next(iter(a["end"]["Paid"].values()))) == "": wrong.append(f"ask {n} names a commit that is not on main")
 if table != [f"line {i} = full" for i in range(pieces)]: wrong.append(f"main is not what was asked for: {[l for l in table if 'full' not in l]}")
-landed = sum(p["stage"] == "Landed" for p in w["programs"]); commits = len([c for c in log if c.strip()]) - 1
+landed = sum(p["stage"] == "Landed" for p in w["programs"]); commits = sum(a.endswith("@toron") for a in git("log", "--format=%ae", "main").split("\n"))
 if landed != commits: wrong.append(f"{landed} programs are reported as landed, main has {commits} commits")
-if git("rev-parse", "refs/toron/tip^{tree}") != git("rev-parse", "main^{tree}"): wrong.append("the tip holds what nobody will land: " + git("diff", "--stat", "main", "refs/toron/tip"))
+if git("diff", "--name-only", "main", "refs/toron/tip") not in ["", "theirs"]: wrong.append("the tip holds what nobody will land: " + git("diff", "--stat", "main", "refs/toron/tip"))
 if git("status", "--porcelain"): wrong.append("the checkout is not clean: " + git("status", "--porcelain"))
 back = sum(p["stage"] == "Back" for p in w["programs"])
 daemon.terminate(); daemon.wait(); time.sleep(1.3)
 for p in pids(top) + [p for p in pids("toron") if mine(p)]:
     try: os.kill(p, signal.SIGKILL)
     except OSError: pass
-print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {climbed} came up to you, {'you went to a branch of your own, ' if away else ''}{took:.1f} s, {len(wrong)} wrong")
+print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {climbed} came up to you, {'you went to a branch of your own, ' if away else ''}{f'others pushed {pushed} times, ' if shared else ''}{took:.1f} s, {len(wrong)} wrong")
 for x in wrong[:10]: print("  " + x)
 if wrong: print("  kept", top)
 elif not os.environ.get("KEEP"): shutil.rmtree(top)

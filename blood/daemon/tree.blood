@@ -44,7 +44,7 @@ pub fn House.round(h: House) -> Option<Round> {
 
 // The process
 
-priv struct Tree { c: Caller, repo: str, dir: str, main: str }
+struct Tree { c: Caller, repo: str, dir: str, main: str }
 
 /// `toron tree`: lands what there is to land for as long as the daemon lives.
 pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
@@ -60,18 +60,76 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
         let _ = try git(repo, ["worktree", "prune"])
         let _ = git(repo, ["worktree", "add", "--detach", t.dir.clone(), t.main.clone()]) catch { Refused { why } => return failed("toron: no tree: $why") }
     }
+    let apart = true
     loop {
         let text = c.call("GET", "/tree", "") catch { _ => return failed("toron: the daemon is gone") }
-        if text == "" { continue }
-        let r = std.json.decode<Round>(text) catch { std.json.Bad { .. } => return failed("toron: the daemon and this tree are different versions") }
-        try { t.land(r)? } catch {
-            Refused { why } => {
-                try { t.halt(why)? } catch { _ => return failed("toron: the daemon is gone") }
-                std.time.sleep(std.time.seconds(5))
+        if text != "" {
+            let r = std.json.decode<Round>(text) catch { std.json.Bad { .. } => return failed("toron: the daemon and this tree are different versions") }
+            try { t.land(r)? } catch {
+                Refused { why } => {
+                    try { t.halt(why)? } catch { _ => return failed("toron: the daemon is gone") }
+                    std.time.sleep(std.time.seconds(5))
+                    continue
+                }
+                _ => return failed("toron: the daemon is gone")
             }
-            _ => return failed("toron: the daemon is gone")
         }
+        // No group is open now. What landed goes out at once, and what others did comes in once a minute.
+        let why = t.share() catch { Refused { why } => why }
+        if why != "" || apart { try { t.halt(why)? } catch { _ => return failed("toron: the daemon is gone") } }
+        apart = why != ""
     }
+}
+
+/// Keeps main and the same branch of the remote you named with `git config toron.push` one: what
+/// landed here goes there, and what others put there comes here. Nothing without that name. Answers
+/// what is in the way, or nothing.
+fn Tree.share(t: Tree) -> str needs { std.sys.Host } fails { Refused } {
+    let remote = remote(t.repo)
+    if remote == "" { return "" }
+    let there = "refs/toron/$remote"
+    let base = git(t.repo, ["rev-parse", t.main.clone()])?
+    let is_new = false
+    if (try as_you(t.repo, ["fetch", "-q", remote.clone(), "+${t.main}:$there"])) is .Err(Refused { why }) {
+        if !why.contains("find remote ref") { return "$remote cannot be reached: $why" }
+        is_new = true
+    }
+    let theirs = if is_new { "" } else { git(t.repo, ["rev-parse", there])? }
+    if theirs == base { return "" }
+    let both = if is_new { "" } else { (try git(t.repo, ["merge-base", base.clone(), theirs.clone()])).ok() ?? return "main here and on $remote have nothing in common" }
+    if both == base && !is_new { return if t.move_main(base, theirs)? { "" } else { "main moved meanwhile" } }
+    let mine = base.clone()
+    if both != theirs {
+        // Both went on. The two together have to be green like everything else.
+        t.reset(base)?
+        if (try git(t.dir, ["merge", "-q", "--no-edit", "--no-verify", "-m", "Merge what is on $remote", theirs])) is .Err(Refused { why }) {
+            let _ = try git(t.dir, ["merge", "--abort"])
+            return "main here and on $remote changed the same lines, and only you can say how they go together: $why"
+        }
+        let suite = (try std.sys.Fs.read_text("${t.dir}/.toron-check")).ok() ?? ""
+        let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
+        if !r.ok { return "main here and on $remote are red together: ${r.said}" }
+        mine = git(t.dir, ["rev-parse", "HEAD"])?
+        if !t.move_main(base, mine)? { return "main moved meanwhile" }
+    }
+    if (try as_you(t.repo, ["push", "-q", remote.clone(), "$mine:${t.main}"])) is .Err(Refused { why }) { return "$remote does not take what landed: $why" }
+    ""
+}
+
+/// The remote that main is kept one with, empty for none.
+pub fn remote(repo: str) -> str needs { std.sys.Process } { (try git(repo, ["config", "toron.push"])).ok() ?? "" }
+
+/// Runs git the way you do, with your own settings, sign-in and hooks; it cannot ask you anything.
+priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let argv: Vec<str> = ["env", "GIT_TERMINAL_PROMPT=0", "git", "-C", repo.clone()]
+    for a in move args { argv.push(a) }
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    cmd.timeout_ns = 120_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail Refused { why: "no answer in two minutes" } }
+    if !(out.status is .Code { code: 0 }) { fail Refused { why: out.stderr.trim() } }
+    out.stdout.trim()
 }
 
 /// A step that did not work, and what it said.

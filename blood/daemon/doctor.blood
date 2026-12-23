@@ -52,6 +52,8 @@ pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
     let begun = (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_some()
     let branch = trunk("$repo/.toron") ?? (try git(repo, ["symbolic-ref", "-q", "HEAD"])).ok() ?? ""
     found.push(if !begun { Finding { health: .Bad, text: "$repo is not a git repository with a commit in it" } } else if branch == "" { Finding { health: .Bad, text: "$repo is not on a branch, and work lands on one" } } else { Finding { health: .Good, text: "work lands on ${branch.replace("refs/heads/", "")} in $repo" } })
+    let there = remote(repo)
+    found.push(if there != "" { Finding { health: .Good, text: "what lands is pushed to $there" } } else { Finding { health: .Aside, text: "what lands stays on this machine; `git config toron.push origin` has it pushed" } })
     if says(["df", "-Pk", repo.clone()]) is .Some(said) {
         if free_gb(said) is .Some(gb) { found.push(Finding { health: if gb < 2 { .Bad } else if gb < 10 { .Aside } else { .Good }, text: "$gb GB free for builds" }) }
     }
