@@ -4,6 +4,9 @@ namespace core
 
 /// The first law `w` breaks.
 pub fn World.broken(w: World) -> Option<str> {
+    let fresh = w.clone()
+    fresh.count()
+    if fresh != w { return .Some("what is worked out along the way is what one would work out now") }
     let open = false
     let movable = false
     for a in 0..w.asks.len() {

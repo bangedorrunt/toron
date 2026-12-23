@@ -150,7 +150,8 @@ priv fn ask_page(m: Model, a: u64) -> Node {
     if !rows.is_empty() { kids.push(section("Everything under it", rows).keyed("tree")) }
     if program_of(w, a) is .Some(p) {
         if w.programs[p].why != "" && w.open(a) { kids.push(section("Sent back", [words("pre", "gave inset", w.programs[p].why)]).keyed("back")) }
-        kids.push(section("Changes", changes(m, p)).keyed("changes"))
+        let rows: Vec<Node> = if w.programs[p].patch == "" && ask.end is .Paid { said } { [el("div", "from inset", [text("Long on main. To see it: "), words("code", "mono", "git show $said")])] } else { changes(m, p) }
+        kids.push(section("Changes", rows).keyed("changes"))
     }
     let acts = doings(m, m.raised[a], m.ended[a])
     if !acts.is_empty() { kids.push(activity(m, acts)) }

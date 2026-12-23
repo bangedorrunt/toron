@@ -58,6 +58,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             if std.bytes.starts_with(text, std.bytes.of_str(core.SNAPSHOT_MARK)) {
                 let s = std.json.decode_bytes<core.Snapshot>(text)?
                 w = s.world
+                w.count()
                 hand = s.by
                 since = 0
                 whole.push(n)

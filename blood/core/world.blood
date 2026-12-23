@@ -13,6 +13,8 @@ namespace core
 pub const YOU: u64 = 0
 /// Until you say otherwise: how long a seat that you stopped stays that way.
 pub const HELD: i64 = 9_000_000_000_000
+/// Of how many programs the newest ones are kept whole.
+const KEPT: u64 = 200
 /// How much trouble one piece of work may meet before toron asks up the tree.
 @derive(Copy, Eq, Hash, std.Json)
 pub struct Limits {
@@ -102,6 +104,10 @@ pub struct Ask {
     /// How often it comes back once it has ended, in milliseconds, 0 for never, and not before when.
     pub every: i64 = 0
     pub next: i64 = 0
+    /// Worked out from the rest, so that nobody has to walk all asks to know it: how many open asks
+    /// hang below it, notes left out, and whether a program for it is with the tree.
+    pub below: u64 = 0
+    pub flying: bool = false
 }
 
 @derive(Copy, Eq, Hash, Show, std.Json)
@@ -237,20 +243,10 @@ pub fn World.asker(w: World, a: u64) -> Option<u64> {
     if w.asks[a].parent is .Some(p) { w.asks[p].to } else { .Some(YOU) }
 }
 
-pub fn World.has_open_child(w: World, a: u64) -> bool {
-    for i in (a + 1)..w.asks.len() {
-        if w.open(i) && w.asks[i].parent == .Some(a) && !(w.asks[i].kind is .Note) { return true }
-    }
-    false
-}
+pub fn World.has_open_child(w: World, a: u64) -> bool { w.asks[a].below > 0 }
 
 /// Whether a program for `a` is with the tree.
-pub fn World.in_flight(w: World, a: u64) -> bool {
-    for p in w.programs {
-        if (p.stage is .Waiting | .Gating) && p.asks.contains(a) { return true }
-    }
-    false
-}
+pub fn World.in_flight(w: World, a: u64) -> bool { w.asks[a].flying }
 
 /// Whether somebody could act on `a` now: it is open, nothing below it is, what it comes after has
 /// ended, and it is not with the tree.
@@ -377,8 +373,27 @@ priv fn World.news(mut w: World, a: u64) {
     w.asks[a].nudges = 0
 }
 
-priv fn World.finish(mut w: World, a: u64, move end: End) {
+/// Adds an ask, and answers its number.
+pub fn World.add(mut w: World, move ask: Ask) -> u64 {
+    if ask.parent is .Some(p) && !(ask.kind is .Note) { w.asks[p].below += 1 }
+    w.asks.push(ask)
+    w.asks.len() - 1
+}
+
+priv fn World.close(mut w: World, a: u64, move end: End) {
     w.asks[a].end = end
+    if w.asks[a].parent is .Some(p) && !(w.asks[a].kind is .Note) { w.asks[p].below -= 1 }
+}
+
+/// Works out again what is worked out: for a world that came from elsewhere.
+pub fn World.count(mut w: World) {
+    for a in 0..w.asks.len() { w.asks[a].below = 0; w.asks[a].flying = false }
+    for a in 0..w.asks.len() { if w.open(a) && !(w.asks[a].kind is .Note) && w.asks[a].parent is .Some(p) { w.asks[p].below += 1 } }
+    for p in 0..w.programs.len() { if w.programs[p].stage is .Waiting | .Gating { for a in w.programs[p].asks.clone() { w.asks[a].flying = true } } }
+}
+
+priv fn World.finish(mut w: World, a: u64, move end: End) {
+    w.close(a, end)
     if w.asks[a].parent is .Some(p) { w.news(p) }
     w.end_below(a)
 }
@@ -399,8 +414,7 @@ pub fn World.open_work_below(w: World, a: u64) -> bool {
 
 /// toron itself asks up the tree about work that cannot go on.
 priv fn World.raise(mut w: World, a: u64, text: str) {
-    let n = w.asks.len()
-    w.asks.push(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: text.clone() })
+    let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: text.clone() })
     w.asks[n].to = .Some(w.up(n))
 }
 
@@ -458,8 +472,9 @@ priv fn World.earlier(w: World, p: u64) -> bool {
 priv fn World.pull(mut w: World, p: u64, stage: Stage) {
     if w.programs[p].stage is .Gating { w.ungate() }
     w.programs[p].stage = stage
+    for a in w.programs[p].asks.clone() { w.asks[a].flying = false }
     w.halt = ""
-    if w.programs[p].review is .Some(r) && w.open(r) { w.asks[r].end = .Dropped("the program is gone") }
+    if w.programs[p].review is .Some(r) && w.open(r) { w.close(r, .Dropped("the program is gone")) }
     // What its author sent since holds it.
     for q in (p + 1)..w.programs.len() {
         if !(w.programs[q].stage is .Waiting | .Gating) || w.owner(q) != w.owner(p) { continue }
@@ -593,8 +608,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             for b in after {
                 if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }
             }
-            let n = w.asks.len()
-            w.asks.push(Ask { parent, after: after.clone(), to, kind: kind.clone(), text: text.clone() })
+            let n = w.add(Ask { parent, after: after.clone(), to, kind: kind.clone(), text: text.clone() })
             if to is .None && !(kind is .Work { .. }) { w.asks[n].to = .Some(w.up(n)) }
         }
         .Answer { by, epoch, ask, ok, text } => {
@@ -642,9 +656,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             w.asks[ask].every = 0
             // Whoever had it may have left; then it goes to whoever stands in.
             let to: Option<u64> = if old.to is .Some(s) && old.kind is .Reply { .. } && !(w.seats[s].at is .Gone) { old.to } else { .None }
-            let n = w.asks.len()
             // Times that were missed are not made up for.
-            w.asks.push(Ask { parent: .None, to, kind: old.kind.clone(), text: old.text.clone(), every: old.every, next: old.next + ((at - old.next) / old.every + 1) * old.every })
+            let n = w.add(Ask { parent: .None, to, kind: old.kind.clone(), text: old.text.clone(), every: old.every, next: old.next + ((at - old.next) / old.every + 1) * old.every })
             if to is .None && old.kind is .Reply { .. } { w.asks[n].to = .Some(w.captain()) }
         }
         .Late(ask) => {
@@ -673,9 +686,12 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             for a in asks { w.end_below(a) }
             let n = w.programs.len()
             w.programs.push(Program { asks: asks.clone(), patch: patch.clone() })
+            for a in asks { w.asks[a].flying = true }
+            // What landed long ago is in git, and not carried along for ever.
+            if n >= KEPT && !(w.programs[n - KEPT].stage is .Waiting | .Gating) { w.programs[n - KEPT].patch = "" }
             if review {
                 w.programs[n].review = .Some(w.asks.len())
-                w.asks.push(Ask { parent: .Some(asks[0]), to: w.reviewer(by), kind: .Review(n), text: "Review program $n." })
+                let _ = w.add(Ask { parent: .Some(asks[0]), to: w.reviewer(by), kind: .Review(n), text: "Review program $n." })
             }
         }
         .Back { program, why, moved } => {
@@ -705,6 +721,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             let group = std.mem.take(mut w.gating)
             for p in group {
                 w.programs[p].stage = .Landed
+                for a in w.programs[p].asks.clone() { w.asks[a].flying = false }
                 if w.programs[p].asks.any({ a => !done.contains(a) }) { w.programs[p].why = "it is on main, but the check of this work is not green there" }
                 for a in w.programs[p].asks.clone() {
                     if done.contains(a) { w.finish(a, .Paid(commit.clone())) } else { w.red(a) }

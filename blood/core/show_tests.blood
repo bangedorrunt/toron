@@ -6,6 +6,13 @@ priv fn ask(parent: Option<u64>, to: Option<u64>, kind: Kind, text: str) -> Ask 
     Ask { parent, to, kind: kind.clone(), text: text.clone() }
 }
 
+/// What it shows, once what these tests did to it by hand is counted.
+priv fn seen(w: World) -> str {
+    let now = w.clone()
+    now.count()
+    now.show()
+}
+
 /// You, ada (1) and bob (2), with no asks yet.
 priv fn base() -> World {
     let w = World.new()
@@ -20,91 +27,91 @@ test "show of an empty world is nothing open" {
 
 test "show of an all-ended world is nothing open" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "done"))
-    w.asks.push(ask(.Some(0), .Some(2), .Reply { choices: [] }, "also done"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "done"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Reply { choices: [] }, "also done"))
     w.asks[0].end = .Paid("said")
     w.asks[1].end = .Dropped("not needed")
-    assert w.show() == "Nothing is open."
+    assert seen(w) == "Nothing is open."
 }
 
 test "show a ready root" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, "build it"))
-    assert w.show() == "0: work for ada (ready): build it"
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, "build it"))
+    assert seen(w) == "0: work for ada (ready): build it"
 }
 
 test "show indents a level and goes depth first" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, "root"))
-    w.asks.push(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
-    w.asks.push(ask(.Some(0), .Some(2), .Reply { choices: [] }, "sibling"))
-    w.asks.push(ask(.Some(1), .Some(2), .Reply { choices: [] }, "grandchild"))
-    assert w.show() == "0: work for ada (waiting on children): root\n  1: question for bob (waiting on children): child\n    3: question for bob (ready): grandchild\n  2: question for bob (ready): sibling"
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, "root"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Reply { choices: [] }, "sibling"))
+    let _ = w.add(ask(.Some(1), .Some(2), .Reply { choices: [] }, "grandchild"))
+    assert seen(w) == "0: work for ada (waiting on children): root\n  1: question for bob (waiting on children): child\n    3: question for bob (ready): grandchild\n  2: question for bob (ready): sibling"
 }
 
 test "show keeps an open ask under ended asks at its real depth" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, "root"))
-    w.asks.push(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
-    w.asks.push(ask(.Some(1), .Some(2), .Reply { choices: [] }, "still here"))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, "root"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
+    let _ = w.add(ask(.Some(1), .Some(2), .Reply { choices: [] }, "still here"))
     w.asks[0].end = .Paid("landed")
     w.asks[1].end = .Dropped("not needed")
-    assert w.show() == "    2: question for bob (ready): still here"
+    assert seen(w) == "    2: question for bob (ready): still here"
 }
 
 test "show says any crew when nobody owes it, and the seat name otherwise" {
     let w = base()
-    w.asks.push(ask(.None, .None, .Work { check: "", review: false }, "take me"))
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, "mine"))
-    assert w.show() == "0: work for any crew (ready): take me\n1: work for ada (ready): mine"
+    let _ = w.add(ask(.None, .None, .Work { check: "", review: false }, "take me"))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, "mine"))
+    assert seen(w) == "0: work for any crew (ready): take me\n1: work for ada (ready): mine"
 }
 
 test "show waits on children while a child is open" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
-    w.asks.push(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
-    assert w.show() == "0: question for ada (waiting on children): parent\n  1: question for bob (ready): child"
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Reply { choices: [] }, "child"))
+    assert seen(w) == "0: question for ada (waiting on children): parent\n  1: question for bob (ready): child"
 }
 
 test "show waits on earlier work when an ask comes after an open one" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "first"))
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "second"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "first"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "second"))
     w.asks[1].after = [0]
-    assert w.show() == "0: question for ada (ready): first\n1: question for ada (waiting on earlier work): second"
+    assert seen(w) == "0: question for ada (ready): first\n1: question for ada (waiting on earlier work): second"
 }
 
 test "show waits on earlier work through an ancestor" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "earlier"))
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
-    w.asks.push(ask(.Some(1), .Some(2), .Reply { choices: [] }, "child"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "earlier"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
+    let _ = w.add(ask(.Some(1), .Some(2), .Reply { choices: [] }, "child"))
     w.asks[1].after = [0]
-    assert w.show() == "0: question for ada (ready): earlier\n1: question for ada (waiting on children): parent\n  2: question for bob (waiting on earlier work): child"
+    assert seen(w) == "0: question for ada (ready): earlier\n1: question for ada (waiting on children): parent\n  2: question for bob (waiting on earlier work): child"
 }
 
 test "show is on the tree when its program waits, even with a review open" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: true }, "build it"))
-    w.asks.push(ask(.Some(0), .Some(2), .Review(0), "Review program 0."))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: true }, "build it"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Review(0), "Review program 0."))
     w.programs.push(Program { asks: [0], patch: "x" })
-    assert w.show() == "0: work for ada (on the tree): build it\n  1: review for bob (ready): Review program 0."
+    assert seen(w) == "0: work for ada (on the tree): build it\n  1: review for bob (ready): Review program 0."
 }
 
 test "show does not wait on children for a note" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
-    w.asks.push(ask(.Some(0), .Some(2), .Note, "fyi"))
-    assert w.show() == "0: question for ada (ready): parent\n  1: note for bob (ready): fyi"
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "parent"))
+    let _ = w.add(ask(.Some(0), .Some(2), .Note, "fyi"))
+    assert seen(w) == "0: question for ada (ready): parent\n  1: note for bob (ready): fyi"
 }
 
 test "show uses the kind word for each kind" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, "work text"))
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "question text"))
-    w.asks.push(ask(.None, .Some(2), .Review(0), "review text"))
-    w.asks.push(ask(.None, .Some(2), .Note, "note text"))
-    assert w.show() == "0: work for ada (ready): work text\n1: question for ada (ready): question text\n2: review for bob (ready): review text\n3: note for bob (ready): note text"
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, "work text"))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "question text"))
+    let _ = w.add(ask(.None, .Some(2), .Review(0), "review text"))
+    let _ = w.add(ask(.None, .Some(2), .Note, "note text"))
+    assert seen(w) == "0: work for ada (ready): work text\n1: question for ada (ready): question text\n2: review for bob (ready): review text\n3: note for bob (ready): note text"
 }
 
 test "show shows only the first line, cut at sixty" {
@@ -112,10 +119,10 @@ test "show shows only the first line, cut at sixty" {
     let long = ""
     for _ in 0..70 { long.push("x") }
     long.push("\nsecond line")
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, long))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, long))
     let want = ""
     for _ in 0..60 { want.push("x") }
-    assert w.show() == "0: work for ada (ready): $want"
+    assert seen(w) == "0: work for ada (ready): $want"
 }
 
 test "show cuts at a char boundary at sixty" {
@@ -123,22 +130,22 @@ test "show cuts at a char boundary at sixty" {
     let text = ""
     for _ in 0..59 { text.push("a") }
     text.push("ééé")
-    w.asks.push(ask(.None, .Some(1), .Work { check: "", review: false }, text))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "", review: false }, text))
     let want = ""
     for _ in 0..59 { want.push("a") }
-    assert w.show() == "0: work for ada (ready): $want"
+    assert seen(w) == "0: work for ada (ready): $want"
 }
 
 test "show omits empty text" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, ""))
-    w.asks.push(ask(.None, .Some(1), .Reply { choices: [] }, "\nsecond"))
-    assert w.show() == "0: question for ada (ready)\n1: question for ada (ready)"
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, ""))
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "\nsecond"))
+    assert seen(w) == "0: question for ada (ready)\n1: question for ada (ready)"
 }
 
 test "only what landed can be taken back, and that is work like any other" {
     let w = base()
-    w.asks.push(ask(.None, .Some(1), .Work { check: "true", review: false }, "Speak loudly\nand often"))
+    let _ = w.add(ask(.None, .Some(1), .Work { check: "true", review: false }, "Speak loudly\nand often"))
     assert w.undo(0) is .None && w.undo(1) is .None
     w.asks[0].end = .Paid("abc123")
     let x = w.undo(0) ?? .Shown
