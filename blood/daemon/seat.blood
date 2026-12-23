@@ -21,6 +21,7 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
     for e in launch.env { env.push(e.clone()) }
+    env.push("TORON_PID=${std.sys.Process.pid()}")
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch {
         e => {

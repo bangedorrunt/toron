@@ -4,7 +4,7 @@ namespace toron
 /// A turn ended: answers at once when something is left to do, and otherwise waits, for as long as
 /// it takes, until there is news. What it is comes with the turn that starts. `None`: a turn is
 /// already under way, or the seat is somebody else's now.
-pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock } fails { WireError } {
+pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { WireError } {
     let left = c.call("POST", "/turn/end", "")?
     if left != "" { return .Some(left) }
     loop {
@@ -15,6 +15,9 @@ pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock 
         }
         if rung.ends_with("go") { return .Some("There is news.") }
         if rung.ends_with("no") { return .None }
+        // With the seat's own process gone there is no session left to wake.
+        let sits = std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0
+        if sits > 0 && (try std.sys.Process.kill(sits, 0)) is .Err(_) { return .None }
         std.time.sleep(std.time.seconds(1))
     }
 }
