@@ -137,3 +137,10 @@ test "another repository is taken on by its folder, and asked and not told" {
     m.sent(4000)?
     assert m.world.asks[1].kind is .Reply { .. } && m.world.asks[1].to == .Some(3)
 }
+
+test "a file that was handed over shows from the daemon, and by its name" {
+    assert html_of("![a.png](/x y/.toron/files/ab-a.png)").contains("src=\"files/ab-a.png\"") == false
+    assert html_of("![a.png](</x y/.toron/files/ab-a.png>)").contains("src=\"files/ab-a.png\"")
+    assert html_of("[b.txt](/x/.toron/files/cd-b.txt) and [c](/etc/passwd)").contains("href=\"files/cd-b.txt\"")
+    assert title_of("![a.png](/x/.toron/files/ab-a.png)\nlike this") == "a.png"
+}

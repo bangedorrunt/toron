@@ -116,7 +116,8 @@ fn composer(m: Model, to: To, hint: str, verb: str) -> Node {
         attrs: [("class", "field"), ("rows", "1"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft)]
         on
     }
-    el("div", "composer", [.El(field), send]).keyed("composer")
+    let attach = words("button", "attach", "+").with("aria-label", "Attach files").with("data-attach", "")
+    el("div", "composer", [attach, .El(field), send]).keyed("composer")
 }
 
 priv fn lines(m: Model, asks: Vec<u64>) -> Vec<Node> {
@@ -360,6 +361,8 @@ fn below_waits_on_you(w: core.World, a: u64) -> bool {
 fn title_of(s: str) -> str {
     let line = first_line(s).replace("`", "").replace("**", "")
     if line.starts_with("#") { line = line.replace("#", "").trim() }
+    // A file stands for itself by its name.
+    if line.starts_with("[") || line.starts_with("![") { let i = std.text.find(line, "](") ?? 0; if i > 0 { line = line[(std.text.find(line, "[") ?? 0) + 1..i].clone() } }
     let end = std.text.find(line, ". ") ?? line.len()
     if end > 80 { end = std.text.floor_char_boundary(line, 80) }
     if end >= line.len() { return line }

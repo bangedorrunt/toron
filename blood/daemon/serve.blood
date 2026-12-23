@@ -20,6 +20,8 @@ priv const WORK: u32 = 15
 priv const TOOLED: u32 = 16
 priv const DOWN: u32 = 17
 priv const HAND: u32 = 18
+priv const TAKE: u32 = 19
+priv const KEPT: u32 = 20
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -61,6 +63,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Post, "/said", SAY)?
         b.add(.Get, "/said/{seat}", SAID)?
         b.add(.Post, "/hand", HAND)?
+        b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
+        b.add(.Get, "/files/{name}", KEPT)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -107,6 +111,17 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round)
             WORK => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hands.heard(seat, now); h.work_of(seat) })))
+            TAKE if seat == core.YOU && epoch == 0 => {
+                let dir = h.with_mutex({ mut h => h.dir.clone() })
+                .Reply(http.Response.text(200, take_file(dir, req.param(0) ?? "file", req.body_bytes()) catch { std.sys.IoError { .. } => return .Reply(http.Response.text(500, "toron could not keep that file: is the disk full?")) }))
+            }
+            KEPT if seat == core.YOU && epoch == 0 => {
+                let dir = h.with_mutex({ mut h => h.dir.clone() })
+                let name = kept(dir, "$dir/files/${req.param(0) ?? ""}") ?? return .Reply(http.Response.status(404))
+                let bytes = std.sys.Fs.read("$dir/files/$name") catch { std.sys.IoError { .. } => return .Reply(http.Response.status(404)) }
+                // Whatever is in it, the browser takes it for a picture or for text, and runs nothing.
+                .Reply(http.Response.bytes(200, bytes).with_content_type(picture(name) ?? "text/plain; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "default-src 'none'; sandbox"))
+            }
             HAND if seat == core.YOU && epoch == 0 => {
                 try { .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hand(now, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {
                     HouseError.No(_) => .Reply(http.Response.text(409, "it has none"))

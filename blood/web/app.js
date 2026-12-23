@@ -87,7 +87,45 @@ export async function open(wasm, root, send) {
   return page
 }
 
-export function listen(root, app) {
+// Files that are pasted, dropped or picked, and very long text, are kept by the daemon; the field gets
+// the words that speak of them.
+const LONG = 6000
+async function attach(field, files, tell) {
+  for (const file of files) {
+    const name = (file.name || 'file').replace(/[^\w.-]/g, '_')
+    const res = await fetch('files/' + name, { method: 'POST', body: file }).catch(() => null)
+    if (!res?.ok) { tell(!res ? 'toron does not answer. The file is not attached.' : res.status === 413 ? `${file.name} is too big: 20 MB is the most.` : await res.text()); continue }
+    const word = await res.text(), at = field.selectionEnd ?? field.value.length, text = field.value
+    const put = (at && text[at - 1] !== '\n' ? '\n' : '') + word + '\n'
+    field.value = text.slice(0, at) + put + text.slice(at)
+    field.selectionStart = field.selectionEnd = at + put.length
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  field.focus()
+}
+
+export function listen(root, app, tell = () => {}) {
+  const near = el => el.closest?.('.composer')?.querySelector('textarea')
+  root.addEventListener('click', ev => {
+    const field = ev.target.closest('[data-attach]') && near(ev.target)
+    if (!field) return
+    const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true })
+    pick.addEventListener('change', () => attach(field, [...pick.files], tell))
+    pick.click()
+  })
+  root.addEventListener('paste', ev => {
+    const field = near(ev.target), data = ev.clipboardData
+    if (!field || !data) return
+    const text = data.getData('text/plain'), files = [...data.files]
+    if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
+    if (!files.length) return
+    ev.preventDefault(); attach(field, files, tell)
+  })
+  root.addEventListener('dragover', ev => { if (near(ev.target)) ev.preventDefault() })
+  root.addEventListener('drop', ev => {
+    const field = near(ev.target)
+    if (field && ev.dataTransfer?.files.length) { ev.preventDefault(); attach(field, [...ev.dataTransfer.files], tell) }
+  })
   root.addEventListener('click', ev => {
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
@@ -163,7 +201,7 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   }
   if (globalThis.Notification?.permission === 'default') addEventListener('click', () => Notification.requestPermission(), { once: true })
   app.clock()
-  listen(root, app)
+  listen(root, app, why => { refused.textContent = why })
   follow(app)
   let stop = new AbortController()
   app.moved = seat => { stop.abort(); stop = new AbortController(); watch(app, seat, stop.signal) }

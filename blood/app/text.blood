@@ -2,7 +2,21 @@
 /// links lead only to the web.
 namespace app
 
-fn html_of(markdown: str) -> str { md.to_html_with(markdown, md.Options.gfm()) }
+fn html_of(markdown: str) -> str { with_files(md.to_html_with(markdown, md.Options.gfm())) }
+
+/// Files that were handed over lie in the house; the page gets them from the daemon.
+priv fn with_files(html: str) -> str {
+    if !html.contains("/files/") { return html.clone() }
+    let out = ""
+    let parts = html.split("=\"/")
+    out.push(parts[0])
+    for p in parts[1..] {
+        let end = std.text.find(p, "\"") ?? p.len()
+        let at = std.text.rfind(p[..end], "/files/") ?? { out.push("=\"/"); out.push(p); continue }
+        out.push("=\""); out.push(p[at + 1..])
+    }
+    out
+}
 
 /// An element that holds `inner` as it is. Only what this file makes goes in.
 fn html(tag: str, class: str, inner: str) -> Node {

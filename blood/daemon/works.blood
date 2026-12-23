@@ -478,6 +478,10 @@ pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Ref
             m.tried.push(line)
             continue
         }
+        if kept(w.house, q) is .Some(name) {
+            out.push("-- $name, handed over with the words you were given${if picture(name) is .Some(_) { ": the picture comes with this" } else { "\n${short((try std.sys.Fs.read_text(q)).ok() ?? "This is no text. Read it with a command.", 40000)}" }}")
+            continue
+        }
         let (path, from, to) = span(q)
         if (try git(w.repo, ["cat-file", "-e", "$rev:$path"])) is .Ok(_) {
             let all = git_any(w.repo, ["show", "$rev:$path"])?.said.split("\n")
