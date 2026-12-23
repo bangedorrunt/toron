@@ -73,3 +73,24 @@ test "main is kept one with the remote you name, and what cannot go together is 
         assert wrong == ""
     }
 }
+
+test "a check is over when its command is, and what it left running goes with it" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-check")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.join(td, "x")?
+        std.sys.Fs.make_dir_all(dir)?
+        let from = std.time.wall_ns()
+        for seen in [false, true] {
+            let r = runs_as(seen, dir, "(sleep 1; touch late) & echo hi")
+            assert r.ok && r.said.contains("hi")
+            let r = runs_as(seen, dir, "echo \"it's\" red; exit 3")
+            assert !r.ok && r.said.contains("it's red")
+            assert !runs_as(seen, dir, "sleep 2; ls late").ok
+        }
+        assert std.time.wall_ns() - from < 10_000_000_000
+    }
+}
+
+/// A check as an agent has it, or as the one who watches the landing sees it.
+priv fn runs_as(seen: bool, dir: str, line: str) -> Ran needs { std.sys.Host } { if seen { watch_run(dir, line) } else { quiet_run(dir, line) } }

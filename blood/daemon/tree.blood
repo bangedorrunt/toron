@@ -344,26 +344,35 @@ priv fn suspects_out(group: Vec<Sent>, v: Verdict) -> Vec<Sent> {
     half
 }
 
+/// How `line` is run so that what it leaves running, a server for its tests say, ends with it. Only
+/// for a command with a process group of its own, which every one with a time limit has.
+fn alone(line: str) -> Vec<str> { ["sh", "-c", "sh -c \"$$1\"; code=$$?; trap '' TERM; kill -TERM 0; exit $$code", "sh", line.clone()] }
+
 /// Runs `line` in a shell, shows what it says as it says it, and keeps the end of that.
-priv fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
+fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
     std.sys.Stdio.eprintln("\n$ $line")
-    let cmd = std.sys.argv_command(["sh", "-c", line.clone()])
+    let cmd = std.sys.argv_command(alone(line))
     cmd.cwd = dir.clone()
-    cmd.timeout_ns = 1_800_000_000_000
     let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }) catch {
         e => return Ran { ok: false, said: "$line: $e" }
     }
     let all = std.bytes.Bytes.new()
-    loop {
-        let from = all.len()
-        let n = child.read_stdout_some(mut all) catch { std.sys.IoError { .. } => 0 }
-        if n == 0 { break }
-        let _ = try std.sys.Stdio.write_out(all.view_of()[from..])
+    let from = std.time.wall_ns()
+    // Something may have gone its own way and keep the output open: what counts is the command.
+    let end: Option<std.sys.Exit> = .None
+    while end is .None && std.time.wall_ns() - from < 1_800_000_000_000 {
+        end = (try child.try_wait()).ok() ?? .None
+        loop {
+            let at = all.len()
+            let n = child.read_stdout_within(mut all, if end is .None { 200_000_000 } else { 0 }) catch { std.sys.IoError { .. } => 0 }
+            if n == 0 { break }
+            let _ = try std.sys.Stdio.write_out(all.view_of()[at..])
+        }
     }
-    let end = child.close_exit() catch { e => return Ran { ok: false, said: "$line: $e" } }
+    child.abort()
     let said = plain(std.text.from_utf8_lossy(all.view_of()))
     let cut = if said.len() > 4000 { std.text.floor_char_boundary(said, said.len() - 4000) } else { 0 }
-    Ran { ok: end is .Code { code: 0 }, said: "$ $line\n${said[cut..]}" }
+    Ran { ok: end is .Some(.Code { code: 0 }), said: "$ $line\n${said[cut..]}${if end is .None { "\nis not over after half an hour" } else { "" }}" }
 }
 
 /// `s` without the marks that color a terminal.

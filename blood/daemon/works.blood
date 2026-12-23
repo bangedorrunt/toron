@@ -296,7 +296,7 @@ priv fn Bench.twice(b: Bench, line: str) -> str needs { Machine } {
 
 /// One command as an agent sees it: how it ended, and its two outputs apart, escapes written out.
 priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
-    let cmd = std.sys.argv_command(["sh", "-c", line.clone()])
+    let cmd = std.sys.argv_command(alone(line))
     cmd.cwd = b.dir.clone()
     cmd.stdout = .Capture
     cmd.stderr = .Capture
@@ -728,8 +728,8 @@ priv fn near_text(text: str, find: str, file: str) -> str {
 }
 
 /// Runs a line for its verdict and keeps the end of what it said.
-priv fn quiet_run(dir: str, line: str) -> Ran needs { Machine } {
-    let cmd = std.sys.argv_command(["sh", "-c", "exec 2>&1; $line"])
+fn quiet_run(dir: str, line: str) -> Ran needs { Machine } {
+    let cmd = std.sys.argv_command(alone("exec 2>&1; $line"))
     cmd.cwd = dir.clone()
     cmd.stdout = .Capture
     cmd.timeout_ns = 1_800_000_000_000
