@@ -15,7 +15,7 @@ pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
         "herd-core" => .Some(.Herd)
         "tmux" => .Some(.Tmux)
         "none" => .Some(.Hidden)
-        "" => .Some(if says(["rex", "version"]) is .Some(_) { .Rex } else if says(["hc", "--version"]) is .Some(_) { .Herd } else { .Tmux })
+        "" => .Some(if says(["rex", "version"]) is .Some(_) { .Rex } else if says(["hc", "--version"]) is .Some(_) { .Herd } else if says(["tmux", "-V"]) is .Some(_) { .Tmux } else { .Hidden })
         _ => .None
     }
 }
@@ -41,9 +41,24 @@ pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str
 /// Opens the pane; the first one makes the session, and the session goes with the last. rex and
 /// tmux answer in some ten milliseconds, and a launch is rare.
 pub fn Panes.show(p: Panes, name: str, cwd: str, argv: Vec<str>) needs { std.sys.Process } {
+    // Several sessions may have the same name in rex, and then only a number tells them apart.
+    if p.kind is .Rex && rex_session([], p.session) is .Some(id) { let _ = runs(Panes { kind: .Rex, session: id }.open(name, cwd, argv.clone())); return }
     if runs(p.open(name, cwd, argv.clone())) { return }
     if p.make(name, cwd, argv.clone()) is .Some(first) { let _ = runs(first) }
 }
+
+/// The first session of rex called `name`, on the server that `at` leads to.
+fn rex_session(at: Vec<str>, name: str) -> Option<str> needs { std.sys.Process } {
+    let argv: Vec<str> = ["rex"]
+    for a in at { argv.push(a.clone()) }
+    for a in ["session", "ls", "--json"] { argv.push(a.clone()) }
+    for s in (std.json.decode<RexSessions>(says(argv) ?? return .None) ?? return .None).sessions { if s.label == name { return .Some(s.session_id.clone()) } }
+    .None
+}
+@derive(std.Json)
+priv struct RexSessions { sessions: Vec<RexSession> = [] }
+@derive(std.Json)
+priv struct RexSession { session_id: str, label: str = "" }
 
 fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
     let c = std.sys.argv_command(argv)
@@ -218,8 +233,9 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
         if !h.world.open(a) || h.world.asks[a].kind is .Work { .. } | .Note { continue }
         let .Some(to) = h.world.asks[a].to else { continue }
         // Its time runs while it could be answered, and yours does not run.
-        // Nor does the time of another repository, which has work of its own to do for it.
-        if to == core.YOU || h.world.seats[to].role is .Neighbour || !h.world.ready(a) { continue }
+        // Nor does the time of another repository, which has work of its own to do for it, or of an
+        // agent whose limit opens again: what others can do is moved, and the rest waits for that.
+        if to == core.YOU || h.world.seats[to].at is .Capped || h.world.seats[to].role is .Neighbour || !h.world.ready(a) { continue }
         let at = now
         for x in h.hands.asked { if x.0 == a && x.1 == to { at = x.2 } }
         if now - at > LATE_MS { h.tell(now, .Late(a))? } else { asked.push((a, to, at)) }

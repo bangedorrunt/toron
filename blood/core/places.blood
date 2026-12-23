@@ -1,0 +1,63 @@
+/// What the app and the machines say to each other about projects, apart from the work in them.
+namespace core
+
+/// Something to have done on a machine.
+@derive(std.Json, Eq)
+pub enum Wish {
+    /// An empty project in the folder for projects, with a first commit; with `github` also a private
+    /// repository there.
+    New { name: str, github: bool }
+    /// A folder that is there. One without git gets it, and what is in it is the first commit.
+    Folder { path: str }
+    /// A copy of the repository at `from`, an address or `owner/name` on GitHub.
+    Clone { from: str }
+    /// What folders are in `at`, for whoever is choosing one.
+    Look { at: str }
+    /// Your repositories on GitHub.
+    Repos
+    /// The machines rex knows by a name.
+    Hosts
+    /// Gives rex a name for the machine at `at`.
+    Host { label: str, at: str }
+    /// What is installed on this machine.
+    Have
+    /// The models a harness offers, asked from itself.
+    Models { harness: str }
+}
+
+/// What came of a wish.
+@derive(std.Json, Eq)
+pub enum Done {
+    Place { path: str, name: str }
+    Spots { at: str, spots: Vec<Spot> }
+    /// This machine: its name, and which harnesses and panes are ready.
+    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool }
+    Hosts { labels: Vec<str> }
+    /// `why` when these are from the last time it answered.
+    Models { models: Vec<Model>, why: str = "" }
+    No { why: str }
+}
+
+/// A folder or a repository to choose.
+@derive(std.Json, Eq)
+pub struct Spot { pub name: str, pub git: bool = false, pub about: str = "" }
+
+/// A model as a harness names it: what to run it by, and what people call it.
+@derive(std.Json, Eq, Show)
+pub struct Model { pub id: str, pub name: str, pub free: bool = false }
+
+/// How something stands: at work, on its way, or why not.
+@derive(std.Json, Eq)
+pub enum Stand { Up, Coming, No { why: str } }
+
+/// All that one machine's app looks after.
+@derive(std.Json, Eq)
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached> }
+@derive(std.Json, Eq)
+pub struct Project { pub id: u64, pub path: str, pub name: str, pub stand: Stand = .Coming }
+@derive(std.Json, Eq)
+pub struct Reached { pub label: str, pub stand: Stand }
+
+/// What an app can let go of. The files stay.
+@derive(std.Json, Eq)
+pub enum Part { Project { id: u64 }, Machine { label: str } }

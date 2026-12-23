@@ -97,3 +97,19 @@ test "you are told of what needs you once, and not again after a restart" {
         assert heard_of(90_000, [.Join { name: "eve", role: .Crew, model: "x:" }])? == ""
     }
 }
+
+test "a question does not pass on because its agent waits for a limit to open" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/late", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        h.tell(1, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "do it", after: [] })?
+        let _ = h.look(500)?
+        let epoch = h.world.seats[1].epoch
+        h.tell(1_000, .TurnStart { seat: 1, epoch })?
+        h.tell(1_000, .Cap { seat: 1, epoch, until: 4_000_000, why: "limit" })?
+        let now: i64 = 1_000
+        while now < 4_100_000 { now += 4_000; let _ = h.look(now)? }
+        assert h.world.asks[0].to == .Some(1) && h.world.asks[0].end is .Open
+    }
+}

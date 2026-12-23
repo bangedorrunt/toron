@@ -90,7 +90,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(token) }) else { return .Reply(http.Response.text(401, "who are you?")) }
         match req.route_id() {
             LOG => {
-                let from = std.text.parse_u64(query_value(query, "from") ?? "") ?? h.with_mutex({ mut h => h.first() })
+                // Whoever knows more than there is knows another house.
+                let from = h.with_mutex({ mut h => { let n = std.text.parse_u64(query_value(query, "from") ?? "") ?? ~0; if n > h.log.lines() { h.first() } else { n } } })
                 open.with({ mut all => all.push(Open { request: meta.request_id, what: .Log(from) }) })
                 let name = ""
                 std.url.encode_component(mut name, std.path.file_name(h.with_mutex({ mut h => h.repo.clone() })) ?? "toron")
@@ -306,7 +307,7 @@ priv fn yours(x: core.In) -> bool {
     }
 }
 
-priv fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
+fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "index.html" => "text/html; charset=utf-8"
         "app.js" => "text/javascript; charset=utf-8"
@@ -318,12 +319,12 @@ priv fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 }
 
-priv fn query_value(query: str, name: str) -> Option<str> {
+fn query_value(query: str, name: str) -> Option<str> {
     for pair in query.split("&") { if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) } }
     .None
 }
 
-priv fn cookie(header: str, name: str) -> Option<str> {
+fn cookie(header: str, name: str) -> Option<str> {
     for pair in header.split(";") { 
         let pair = pair.trim()
         if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) }
@@ -369,7 +370,7 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
 
 /// Where toron listens: at `port`, or for 0 where it did last time, or at the first free one, so that
 /// several repositories each have their own.
-priv fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
     let last = std.text.parse_u64((std.sys.Fs.read_text("$dir/door") ?? "").split(" ")[0].clone()) ?? 7717
     let first = if port == 0 { last.to_u16() } else { port }
     if port == 0 {
@@ -396,6 +397,8 @@ pub fn serve(dir: str, repo: str, want: u16, web: str, panes: Panes) -> u8 needs
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
     let house = House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch { e => return failed("toron: $e") }
+    // The key in it speaks for you, so no other user of this machine may look.
+    if !runs(["chmod", "700", dir.clone()]) { house.close(); return failed("toron: $dir cannot be closed to others") }
     if (try settle(repo, dir, house.world.asks.is_empty())) is .Err(Refused { why }) { house.close(); return failed("toron: $why") }
     house.hands.shares = remote(repo) != ""
     // There from the start, since agents are started in it.

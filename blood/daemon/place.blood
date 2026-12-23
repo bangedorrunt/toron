@@ -2,42 +2,16 @@
 /// with one line of JSON: the app asks it the same way here and on a machine far away.
 namespace toron
 
+/// What rex says of the hosts it knows, as far as it matters here.
 @derive(std.Json)
-pub enum Wish {
-    /// An empty project in the folder for projects, with a first commit; with `github` also a private
-    /// repository there.
-    New { name: str, github: bool }
-    /// A folder that is there. One without git gets it, and what is in it is the first commit.
-    Folder { path: str }
-    /// A copy of the repository at `from`, an address or `owner/name` on GitHub.
-    Clone { from: str }
-    /// What folders are in `at`, for whoever is choosing one.
-    Look { at: str }
-    /// Your repositories on GitHub.
-    Repos
-    /// The door of the toron at work in `path`, which is started if there is none.
-    Open { path: str }
-    Close { path: str }
-    /// What is installed on this machine.
-    Have
-}
-
+priv struct Rex { hosts: Vec<RexKnown> = [] }
 @derive(std.Json)
-pub struct Spot { pub name: str, pub git: bool = false, pub about: str = "" }
-
+priv struct RexKnown { host: RexHost }
 @derive(std.Json)
-pub enum Done {
-    Place { path: str, name: str }
-    Door { port: u16, key: str }
-    Spots { at: str, spots: Vec<Spot> }
-    /// This machine: its name, and which harnesses and panes are ready.
-    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool }
-    Closed
-    No { why: str }
-}
+priv struct RexHost { label: str }
 
 /// Runs a program where it is, and answers what it said. Its last words are the reason when it says no.
-priv fn ran(dir: str, argv: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+fn ran(dir: str, argv: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
     cmd.cwd = dir.clone()
@@ -48,7 +22,7 @@ priv fn ran(dir: str, argv: Vec<str>) -> str needs { std.sys.Process } fails { R
     out.stdout.trim()
 }
 
-priv fn last_line(s: str) -> str {
+fn last_line(s: str) -> str {
     let lines = s.trim().split("\n")
     lines[lines.len() - 1].trim()
 }
@@ -96,9 +70,10 @@ priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refuse
     let _ = ran(dir, argv)?
 }
 
-priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-pub fn Wish.go(d: Wish) -> Done needs { std.sys.Host } fails { Refused } {
+/// Does it, here.
+fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
     match d {
         .New { name, github } => {
             let short = folder_name(name) ?? fail Refused { why: "that is no name for a folder" }
@@ -135,37 +110,39 @@ pub fn Wish.go(d: Wish) -> Done needs { std.sys.Host } fails { Refused } {
         .Look(at) => {
             let dir = whole_path(if at == "" { home_of_projects() } else { at })
             if at == "" && !there(dir) { dir = whole_path("~") }
-            let spots: Vec<Spot> = []
+            let spots: Vec<core.Spot> = []
             for e in std.sys.Fs.list(dir) catch { why => fail Refused { why: "$dir: $why" } } {
                 if e.name.starts_with(".") || !(e.kind is .Dir) { continue }
-                spots.push(Spot { name: e.name.clone(), git: there("$dir/${e.name}/.git") })
+                spots.push(core.Spot { name: e.name.clone(), git: there("$dir/${e.name}/.git") })
             }
             spots.sort_by({ a, b => a.name.cmp(b.name) })
             .Spots { at: dir, spots }
         }
         .Repos => {
             let said = ran("/", ["gh", "api", "user/repos?per_page=100&sort=pushed", "--jq", ".[]|[.full_name,.description]|@tsv"])?
-            let spots: Vec<Spot> = []
-            for l in said.split("\n") { let cells = l.split("\t"); if cells[0] != "" { spots.push(Spot { name: cells[0].clone(), git: true, about: if cells.len() > 1 { cells[1].clone() } else { "" } }) } }
+            let spots: Vec<core.Spot> = []
+            for l in said.split("\n") { let cells = l.split("\t"); if cells[0] != "" { spots.push(core.Spot { name: cells[0].clone(), git: true, about: if cells.len() > 1 { cells[1].clone() } else { "" } }) } }
             .Spots { at: "github.com", spots }
         }
-        .Open(path) => {
-            if door_of(path) is .Some(c) { if c.answers() { return .Door { port: c.port, key: c.key.clone() } } }
-            let me = std.sys.Process.self_path() ?? fail Refused { why: "toron does not know where it is" }
-            let log = "$path/.toron/up.log"
-            let _ = try std.sys.Fs.make_dir_all("$path/.toron")
-            let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
-            // It goes on by itself, whatever becomes of who asked.
-            let _ = ran(path, ["sh", "-c", "exec 9>&-; nohup \"$$1\" up >\"$$2\" 2>&1 </dev/null &", "sh", me, log.clone()])?
-            for _ in 0..150 {
-                std.time.sleep(std.time.millis(100))
-                if door_of(path) is .Some(c) { if c.answers() { return .Door { port: c.port, key: c.key.clone() } } }
-            }
-            fail Refused { why: last_line(std.sys.Fs.read_text(log) ?? "toron did not come up there") }
+        .Hosts => {
+            let text = ran("/", ["rex", "hosts", "--json"])?
+            let said = std.json.decode<Rex>(text) catch { std.json.Bad { .. } => fail Refused { why: "rex says nothing of its hosts" } }
+            let labels: Vec<str> = []
+            for h in said.hosts { labels.push(h.host.label.clone()) }
+            .Hosts { labels }
         }
-        .Close(path) => {
-            if door_of(path) is .Some(c) { let _ = try c.call("POST", "/down", "") }
-            .Closed
+        .Host { label, at } => {
+            if folder_name(label) != .Some(label.clone()) || !(at.starts_with("ssh://") || at.starts_with("unix://") || at.contains(":")) || at.starts_with("-") || at.contains(" ") { fail Refused { why: "a machine is a short name and an address like ssh://you@studio" } }
+            let _ = ran("/", ["rex", "hosts", "add", label.clone(), at.clone()])?
+            .Hosts { labels: [label.clone()] }
+        }
+        .Models(harness) => {
+            let last = "${app_home()}/models-${folder_name(harness) ?? "x"}"
+            let all = models(harness) catch {
+                Refused { why } => return core.Done.Models { models: (try std.json.decode<Vec<core.Model>>(std.sys.Fs.read_text(last) ?? "")).ok() ?? fail Refused { why }, why }
+            }
+            let _ = try std.sys.Fs.write_atomic(last, std.bytes.of_str(std.json.encode(all)))
+            .Models { models: all }
         }
         .Have => {
             let harnesses: Vec<str> = []
@@ -177,12 +154,86 @@ pub fn Wish.go(d: Wish) -> Done needs { std.sys.Host } fails { Refused } {
     }
 }
 
-/// Whether a daemon is behind this door. Any answer will do.
-fn Caller.answers(c: Caller) -> bool needs { std.sys.Net } { !((try c.call("GET", "/ready", "")) is .Err(.Away)) }
+/// Starts the toron of the project at `path`, which goes on by itself whatever becomes of who asked.
+fn start(me: str, path: str) needs { std.sys.Host } fails { Refused } {
+    let _ = try std.sys.Fs.make_dir_all("$path/.toron")
+    let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
+    goes_on(path, [me.clone(), "up"], "$path/.toron/up.log")?
+}
+
+/// Runs `argv` on its own, with what it says in the file `log`.
+fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails { Refused } {
+    let all: Vec<str> = ["sh", "-c", "log=$$1; shift; nohup \"$$@\" >\"$$log\" 2>&1 </dev/null &", "sh", log.clone()]
+    for a in argv { all.push(a.clone()) }
+    let _ = ran(cwd, all)?
+}
 
 pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
-    let d = std.json.decode<Wish>(text) catch { std.json.Bad { .. } => return failed("toron: not something to do") }
-    let done = d.go() catch { Refused { why } => Done.No { why } }
+    let d = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return failed("toron: not something to do") }
+    let done = grant(d) catch { Refused { why } => core.Done.No { why } }
     say("${std.json.encode(done)}\n")
     0
+}
+
+/// Asks a harness what it offers. None of them needs a model for that, so it costs nothing, and a new
+/// model shows up as soon as the harness knows it.
+priv fn models(harness: str) -> Vec<core.Model> needs { std.sys.Host } fails { Refused } {
+    let all = match harness {
+        "claude" => claude_models(ran("/", ["sh", "-c", "echo '{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}' | claude -p --input-format stream-json --output-format stream-json --verbose"])?)
+        "opencode" => opencode_models(ran("/", ["opencode", "models", "--verbose"])?)
+        "pi" => pi_models(ran("/", ["pi", "--list-models"])?)
+        _ => fail Refused { why: "toron does not know $harness" }
+    }
+    if all.is_empty() { fail Refused { why: "$harness did not say which models it has" } }
+    all
+}
+
+@derive(std.Json)
+priv struct ClaudeSaid { response: ClaudeInner }
+@derive(std.Json)
+priv struct ClaudeInner { response: ClaudeModels }
+@derive(std.Json)
+priv struct ClaudeModels { models: Vec<ClaudeModel> }
+@derive(std.Json)
+priv struct ClaudeModel { value: str, description: str = "", displayName: str = "" }
+
+/// `opus` stands for the newest Opus, whichever that is, so a captain moves along with it.
+fn claude_models(said: str) -> Vec<core.Model> {
+    let out: Vec<core.Model> = []
+    for l in said.split("\n") {
+        let one = std.json.decode<ClaudeSaid>(l) catch { std.json.Bad { .. } => continue }
+        for m in one.response.response.models { if m.value != "default" { out.push(core.Model { id: m.value.clone(), name: if m.description.contains(" · ") { m.description.split(" · ")[0].clone() } else { m.displayName.clone() } }) } }
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct OpencodeModel { name: str, cost: OpencodeCost = OpencodeCost {} }
+@derive(std.Json)
+priv struct OpencodeCost { input: f64 = 1.0, output: f64 = 1.0 }
+
+/// A line with the name to run it by, and under it what is known of it.
+fn opencode_models(said: str) -> Vec<core.Model> {
+    let out: Vec<core.Model> = []
+    let id = ""
+    let text = ""
+    for l in said.split("\n") {
+        if text == "" && !l.starts_with("{") { id = l.trim(); continue }
+        text.push(l)
+        if l != "}" { continue }
+        if (try std.json.decode<OpencodeModel>(text)) is .Ok(m) { out.push(core.Model { id: id.clone(), name: m.name.clone(), free: m.cost.input == 0.0 && m.cost.output == 0.0 }) }
+        text = ""
+    }
+    out
+}
+
+/// A table: provider, model, and what does not matter here.
+fn pi_models(said: str) -> Vec<core.Model> {
+    let out: Vec<core.Model> = []
+    for l in said.split("\n") {
+        let cells: Vec<str> = []
+        for c in l.split(" ") { if c != "" { cells.push(c.clone()) } }
+        if cells.len() > 2 && cells[0] != "provider" && !cells[0].ends_with(":") { out.push(core.Model { id: "${cells[0]}/${cells[1]}", name: cells[1].clone() }) }
+    }
+    out
 }

@@ -1,0 +1,35 @@
+namespace toron
+
+test "a machine's logs go on where each of them stopped" {
+    let l = Line { who: "studio", got: std.bytes.Bytes.new(), at: unspell("1:204,far/2:17,junk,3:x") }
+    assert spell(l.at) == "1:204,far/2:17"
+    for line in ["0 {}\n", "1 {\"at\":1}\n", "far/2 !\n", "far/2 @40\n", "far/2 {}\n", "7 @0\n", "7 {}\n", "9 {}\n"] { l.passed(std.bytes.of_str(line).view_of()) }
+    assert spell(l.at) == "1:205,far/2:41,7:1"
+}
+
+/// Looks at something every half second, whose door is there between `up` and `down`, and answers what
+/// was asked for and how it stood.
+priv fn watched(up: u64, down: u64, looks: u64) -> str needs { std.sys.Net } {
+    let w = Watched {}
+    let out = ""
+    let was: core.Stand = .Coming
+    for i in 0..looks {
+        let now = i.to_i64() * 500
+        match w.look(now, .None) {
+            .Start => out.push("start;")
+            .Reason => { w.stand = .No("why"); out.push("no;") }
+            .Nothing => {}
+        }
+        if i >= up && i < down { w.stand = .Up; w.started = false }
+        if w.stand is .Up && was is .Coming { out.push("up;") }
+        was = w.stand.clone()
+    }
+    out
+}
+
+test "what does not come up is given up on, and tried again later" {
+    provide { std.sys.Net.Live } {
+        assert watched(1000, 1000, 100) == "start;no;"
+        assert watched(1000, 1000, 320) == "start;no;start;no;"
+    }
+}

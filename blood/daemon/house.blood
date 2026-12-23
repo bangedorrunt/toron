@@ -111,7 +111,7 @@ priv fn house_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 /// 32 random bytes, made once.
-priv fn house_key(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+fn house_key(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
     let there = std.sys.Fs.exists(path) catch { e => fail .Io("$path: $e") }
     if !there {
         let bytes = std.sys.Random.bytes(32) catch { e => fail .Io("no random bytes: $e") }
@@ -150,7 +150,7 @@ pub fn House.who(h: House, token: str) -> Option<(u64, u64)> {
     if std.crypto.ct_eq(std.bytes.of_str(h.token(seat, epoch)), std.bytes.of_str(token)) { .Some((seat, epoch)) } else { .None }
 }
 
-priv fn hex(bytes: [u8]) -> str {
+fn hex(bytes: [u8]) -> str {
     let s = ""
     for b in bytes { std.text.push_hex_u64(mut s, b.to_u64(), 2) }
     s

@@ -1,0 +1,541 @@
+/// The app's own program: every project you opened on this machine, each with its own toron, and the
+/// app of each of your other machines, all behind one door. It holds no work, only where things are.
+namespace toron
+
+@derive(std.Json)
+pub struct Kept { pub id: u64, pub path: str, pub name: str }
+
+/// What is kept in `~/.toron` between runs: the projects, and the machines by the name rex has for them.
+@derive(std.Json)
+pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<str> = [] }
+
+/// One project or machine, and the last look at its door.
+struct Watched {
+    stand: core.Stand = .Coming
+    /// Where it answers.
+    door: Option<Caller> = .None
+    /// Who was asked whether it is there, and has not said yet.
+    asked: Option<Asked> = .None
+    /// It was started since it was last there, at `since`.
+    started: bool = false
+    since: i64 = 0
+}
+struct Asked { line: i32, at: Caller, since: i64 }
+
+/// What a look at something asks for.
+@derive(Copy, Eq)
+enum Need { Nothing, Start, Reason }
+
+priv struct Hub {
+    home: str
+    /// This program, from where it was started: a newer one may lie there since.
+    me: str
+    key: str
+    name: str
+    port: u16
+    shelf: Shelf
+    projects: Vec<Watched>
+    machines: Vec<Watched>
+    /// Counts what the page has to hear of.
+    turn: u64 = 1
+    streams: Vec<Stream> = []
+    looked: i64 = 0
+    down: bool = false
+}
+
+/// A reply that goes on.
+priv struct Stream { request: u64, what: Going }
+priv enum Going {
+    /// A wish that is being done, whose answer comes in this file.
+    Wish { file: str }
+    /// Everything every project says, line by line, each with whose it is in front.
+    Feed { turn: u64, beat: i64, lines: Vec<Line> }
+}
+
+/// One project's log or one machine's feed on its way through.
+struct Line {
+    who: str
+    sock: Option<i32> = .None
+    got: std.bytes.Bytes
+    /// The reply's head is through.
+    begun: bool = false
+    /// The line that comes next of each log in it. A project's own log has no name in here.
+    at: Vec<(str, u64)> = []
+    again: i64 = 0
+    heard: i64 = 0
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 }
+
+fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
+
+fn Hub.state(h: Hub) -> core.State {
+    let s = core.State { name: h.name.clone(), projects: [], machines: [] }
+    for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
+    for i in 0..h.shelf.machines.len() { s.machines.push(core.Reached { label: h.shelf.machines[i].clone(), stand: h.machines[i].stand.clone() }) }
+    s
+}
+
+/// Takes the project at `path` in; one that is in already stays as it is.
+fn Hub.add(mut h: Hub, path: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if h.shelf.projects.any({ p => p.path == path }) { return }
+    h.shelf.projects.push(Kept { id: h.shelf.next, path: path.clone(), name: name.clone() })
+    h.shelf.next += 1
+    h.projects.push(Watched {})
+    h.turn += 1
+    h.save()?
+}
+
+/// The door of a project here, by its number.
+fn Hub.door(h: Hub, id: str) -> Option<Caller> {
+    let n = std.text.parse_u64(id) ?? return .None
+    for i in 0..h.shelf.projects.len() { if h.shelf.projects[i].id == n { return h.projects[i].door.clone() } }
+    .None
+}
+
+fn Hub.far(h: Hub, label: str) -> Option<Caller> {
+    for i in 0..h.shelf.machines.len() { if h.shelf.machines[i] == label { return h.machines[i].door.clone() } }
+    .None
+}
+
+/// Sends a request and does not wait for the answer. What stands for the connection is a number, so
+/// that it can lie beside others until something comes.
+priv fn ask(c: Caller, path: str) -> Option<i32> needs { std.sys.Net } {
+    let fd = c.dial("GET", path, "") catch { _ => return .None }
+    if (try std.sys.Net.set_nonblocking(fd, true)) is .Err(_) { let _ = try std.sys.Net.close(move fd); return .None }
+    .Some(std.os.into_raw(move fd))
+}
+
+@derive(Copy, Eq)
+priv enum Heard { More, Nothing, Over }
+
+/// Takes what has come so far.
+priv fn hear(line: i32, mut into: std.bytes.Bytes) -> Heard needs { std.sys.Net } {
+    let fd = std.os.from_raw(line)
+    let said = try std.sys.Net.recv_upto(fd, mut into, 65536)
+    let _ = std.os.into_raw(move fd)
+    match said {
+        .Ok(n) => if n == 0 { .Over } else { .More }
+        .Err(std.sys.IoError { kind: .WouldBlock, .. }) => .Nothing
+        .Err(_) => .Over
+    }
+}
+
+priv fn hang_up(line: i32) needs { std.sys.Net } { let _ = try std.sys.Net.close(std.os.from_raw(line)) }
+
+/// Whether what is behind the door knows the key. `None` when it has not answered yet.
+priv fn answer(line: i32) -> Option<bool> needs { std.sys.Net } {
+    let got = std.bytes.Bytes.new()
+    let heard = hear(line, mut got)
+    if heard is .Nothing { return .None }
+    let text = std.text.from_utf8_slice(got.view_of()) ?? ""
+    .Some(text.len() > 12 && text.starts_with("HTTP/1.") && text[9..12] != "401")
+}
+
+/// Whether somebody is behind this door who knows the key, asked for no longer than `ms`.
+fn Caller.there(c: Caller, ms: i64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let .Some(line) = ask(c, "/ready") else { return false }
+    let until = now_ms() + ms
+    let said = answer(line)
+    while said is .None && now_ms() < until { std.time.sleep(std.time.millis(10)); said = answer(line) }
+    hang_up(line)
+    said == .Some(true)
+}
+
+/// How long something may take to come up, and how long until it is tried again.
+priv const COMING_MS: i64 = 30_000
+priv const AGAIN_MS: i64 = 60_000
+
+/// Looks after one project or machine. `door` is where it says it is, if it says so.
+fn Watched.look(mut w: Watched, now: i64, door: Option<Caller>) -> Need needs { std.sys.Net } {
+    if w.asked.clone() is .Some(a) {
+        let said = answer(a.line)
+        // A door that opens and says nothing is busy, for a while.
+        if said is .None && now - a.since < 5000 { return .Nothing }
+        hang_up(a.line)
+        w.asked = .None
+        if said == .Some(true) {
+            w.stand = .Up
+            w.door = .Some(a.at.clone())
+            w.started = false
+            return .Nothing
+        }
+    } else if door is .Some(c) {
+        if ask(c, "/ready") is .Some(line) { w.asked = .Some(Asked { line, at: c.clone(), since: now }); return .Nothing }
+    }
+    w.door = .None
+    if w.stand is .Up { w.stand = .Coming }
+    if !w.started && (w.stand is .Coming || now - w.since > AGAIN_MS) {
+        w.started = true
+        w.since = now
+        return .Start
+    }
+    if w.started && now - w.since > COMING_MS {
+        w.started = false
+        w.since = now
+        return .Reason
+    }
+    .Nothing
+}
+
+fn Hub.run(h: Hub, name: str) -> str { "${h.home}/run/$name" }
+
+/// Says that the way to this machine is wanted, until the file is gone.
+priv fn Hub.want(h: Hub, label: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(h.run(label), []) }
+
+/// Looks after everything; now and then is enough.
+fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
+    if now - h.looked < 300 { return }
+    h.looked = now
+    for i in 0..h.projects.len() {
+        let path = h.shelf.projects[i].path.clone()
+        let was = h.projects[i].stand.clone()
+        match h.projects[i].look(now, door_of(path)) {
+            .Nothing => {}
+            .Start => start(h.me, path) catch { Refused { why } => h.projects[i].stand = .No(why) }
+            .Reason => h.projects[i].stand = .No(last_line(std.sys.Fs.read_text("$path/.toron/up.log") ?? "toron does not come up there"))
+        }
+        if was != h.projects[i].stand { h.turn += 1 }
+    }
+    for i in 0..h.machines.len() {
+        let m = h.shelf.machines[i].clone()
+        let was = h.machines[i].stand.clone()
+        match h.machines[i].look(now, door_at(h.run(m))) {
+            .Nothing => {}
+            .Start => goes_on(h.home, [h.me.clone(), "reach", m.clone()], h.run("$m.log")) catch { Refused { why } => h.machines[i].stand = .No(why) }
+            .Reason => h.machines[i].stand = .No(last_line(std.sys.Fs.read_text(h.run("$m.log")) ?? "$m does not answer"))
+        }
+        if was != h.machines[i].stand { h.turn += 1 }
+    }
+}
+
+/// How often a feed says that it is there when nothing else does.
+priv const BEAT_MS: i64 = 8_000
+priv const HEAD_END: str = "\r\n\r\n"
+
+/// Brings on what one line has, as far as it is there, into `out`. True when that was something.
+priv fn Line.pump(mut l: Line, now: i64, door: Option<Caller>, far: bool, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let before = out.len()
+    if l.sock is .None {
+        let .Some(c) = door else { return false }
+        if now < l.again { return false }
+        l.again = now + 1000
+        l.sock = ask(c, if far { "/feed?at=${spell(l.at)}" } else { "/log?from=${if l.at.is_empty() { "" } else { "${l.at[0].1}" }}" })
+        l.heard = now
+        l.begun = false
+        l.got = std.bytes.Bytes.new()
+    }
+    let .Some(sock) = l.sock else { return false }
+    let heard = hear(sock, mut l.got)
+    if heard is .More { l.heard = now }
+    // A machine says something now and then; one that does not is out of reach.
+    let over = heard is .Over || (far && now - l.heard > 3 * BEAT_MS)
+    if heard is .Nothing && !over { return false }
+    let text = l.got.view_of()
+    let from: u64 = 0
+    if !l.begun {
+        let .Some(end) = find(text, 0, std.bytes.of_str(HEAD_END).view_of()) else { if over { l.close() }; return false }
+        let head = std.text.from_utf8_slice(text[..end]) ?? ""
+        if !head.starts_with("HTTP/1.") || head[9..12] != "200" { l.close(); return false }
+        l.begun = true
+        from = end + 4
+        for h in head.split("\r\n") {
+            if !std.text.lower(h).starts_with("toron-from:") { continue }
+            // Where it goes on, which is somewhere else when the page knows too little or too much.
+            let next = std.text.parse_u64(h["toron-from:".len()..].trim()) ?? 0
+            l.at = [("", next)]
+            out.push_str("${l.who} @$next\n")
+        }
+    }
+    loop {
+        let end = std.bytes.find_byte(text, from, text.len(), '\n')
+        if end >= text.len() { break }
+        let line = text[from..end + 1]
+        from = end + 1
+        if far {
+            if line[0] == '.' { continue }
+            l.passed(line)
+        } else { l.at[0].1 += 1 }
+        out.push_str(l.who)
+        out.push_byte(if far { '/' } else { ' ' })
+        out.push_bytes(line)
+    }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(text[from..])
+    l.got = rest
+    if over { l.close(); out.push_str("${l.who} !\n") }
+    out.len() != before
+}
+
+/// Keeps how far each log of a machine has come.
+fn Line.passed(mut l: Line, line: [u8]) {
+    let gap = std.bytes.find_byte(line, 0, line.len(), ' ')
+    if gap + 1 >= line.len() || line[gap + 1] == '!' { return }
+    let who = std.text.from_utf8_slice(line[..gap]) ?? return
+    let next: Option<u64> = if line[gap + 1] == '@' { try std.text.parse_u64((std.text.from_utf8_slice(line[gap + 2..]) ?? "").trim()) } else { .None }
+    for i in 0..l.at.len() { if l.at[i].0 == who { l.at[i].1 = next ?? l.at[i].1 + 1; return } }
+    if next is .Some(n) { l.at.push((who, n)) }
+}
+
+/// Where each log goes on, as an address has it: `1:204,studio/2:17`.
+fn spell(at: Vec<(str, u64)>) -> str {
+    let out = ""
+    for (who, n) in at { if out != "" { out.push(",") }; out.push("$who:$n") }
+    out
+}
+
+fn unspell(text: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for one in text.split(",") {
+        let i = one.find(":") ?? continue
+        out.push((one[..i].clone(), std.text.parse_u64(one[i + 1..].clone()) ?? continue))
+    }
+    out
+}
+
+priv fn Line.close(mut l: Line) needs { std.sys.Net } {
+    if l.sock is .Some(sock) { hang_up(sock) }
+    l.sock = .None
+}
+
+priv fn find(text: [u8], from: u64, what: [u8]) -> Option<u64> {
+    let i = from
+    while i + what.len() <= text.len() { if text[i..i + what.len()] == what { return .Some(i) }; i += 1 }
+    .None
+}
+
+/// Brings on what a feed has. The state of everything comes first, and again whenever it changes.
+priv fn Hub.pump(h: Hub, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now: i64, mut out: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let some = false
+    if told != h.turn {
+        told = h.turn
+        some = true
+        out.push_str("0 ${std.json.encode(h.state())}\n")
+        for p in h.shelf.projects { let who = "${p.id}"; if !lines.any({ l => l.who == who }) { lines.push(Line { who, got: std.bytes.Bytes.new() }) } }
+        for m in h.shelf.machines { if !lines.any({ l => l.who == m }) { lines.push(Line { who: m.clone(), got: std.bytes.Bytes.new() }) } }
+        for i in 0..lines.len() { if !h.shelf.projects.any({ p => "${p.id}" == lines[i].who }) && !h.shelf.machines.any({ m => m == lines[i].who }) { lines[i].close() } }
+        lines.retain({ l => h.shelf.projects.any({ p => "${p.id}" == l.who }) || h.shelf.machines.any({ m => m == l.who }) })
+    }
+    for i in 0..lines.len() {
+        let far = h.far(lines[i].who)
+        let is_far = h.shelf.machines.any({ m => m == lines[i].who })
+        if lines[i].pump(now, if is_far { far } else { h.door(lines[i].who) }, is_far, mut out) { some = true }
+    }
+    if some { beat = now } else if now - beat > BEAT_MS { beat = now; out.push_str(".\n"); some = true }
+    some
+}
+
+priv const H_PAGE: u32 = 1
+priv const H_FILE: u32 = 2
+priv const H_FEED: u32 = 3
+priv const H_WISH: u32 = 4
+priv const H_GONE: u32 = 5
+priv const H_REACH: u32 = 6
+priv const H_PROJECT: u32 = 7
+priv const H_MACHINE: u32 = 8
+priv const H_READY: u32 = 9
+priv const H_DOWN: u32 = 10
+priv const H_KEEP: u32 = 11
+priv const H_KEPT: u32 = 12
+
+priv fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
+
+priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let big = http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) }
+        b.add(.Get, "/", H_PAGE)?
+        b.add(.Get, "/{file}", H_FILE)?
+        b.add(.Get, "/feed", H_FEED)?
+        b.add(.Get, "/ready", H_READY)?
+        b.add(.Post, "/wish", H_WISH)?
+        b.add(.Post, "/reach/{label}", H_REACH)?
+        b.add(.Post, "/gone", H_GONE)?
+        b.add(.Post, "/down", H_DOWN)?
+        b.add(.Post, "/kept", H_KEEP)?
+        b.add(.Get, "/kept", H_KEPT)?
+        b.add(.Get, "/p/{id}/*rest", H_PROJECT)?
+        b.add(.Post, "/p/{id}/*rest", H_PROJECT + 100, big)?
+        b.add(.Get, "/m/{label}/*rest", H_MACHINE)?
+        b.add(.Post, "/m/{label}/*rest", H_MACHINE + 100, big)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        if req.route_id() == H_FILE { return .Reply(file(web, req.param(0) ?? "")) }
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        let given = query_value(query, "key") ?? ""
+        let host = req.header("host") ?? ""
+        let (key, port) = hub.with_mutex({ mut h => (h.key.clone(), h.port) })
+        if req.route_id() == H_PAGE {
+            if given == "" { return .Reply(file(web, "index.html")) }
+            if !same(key, given) { return .Reply(http.Response.text(401, "this key does not open toron")) }
+            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron$port=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
+        }
+        // It has to be our own page; through a tailnet it comes over https.
+        if req.header("origin") is .Some(from) { if from != "http://$host" && from != "https://$host" { return .Reply(http.Response.text(403, "not from here")) } }
+        if !same(key, req.bearer() ?? cookie(req.header("cookie") ?? "", "toron$port") ?? "") { return .Reply(http.Response.text(401, "who are you?")) }
+        match req.route_id() {
+            H_READY => .Reply(http.Response.status(200))
+            H_FEED => {
+                let lines: Vec<Line> = []
+                for (who, n) in unspell(query_value(query, "at") ?? "") {
+                    // What is a machine's goes to that machine.
+                    let i = try who.find("/")
+                    let one = who[..i.ok() ?? who.len()].clone()
+                    let rest = if i is .Ok(k) { who[k + 1..].clone() } else { "" }
+                    let k: u64 = 0
+                    while k < lines.len() && lines[k].who != one { k += 1 }
+                    if k == lines.len() { lines.push(Line { who: one, got: std.bytes.Bytes.new() }) }
+                    lines[k].at.push((rest, n))
+                }
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Feed { turn: 0, beat: 0, lines } }) })
+                .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+            }
+            H_WISH => {
+                let text = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let _ = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return .Reply(http.Response.text(400, "not something to do")) }
+                let (me, file) = hub.with_mutex({ mut h => (h.me.clone(), h.run("wish-${meta.request_id}")) })
+                // It is done when the file has its name.
+                goes_on("/", ["sh", "-c", "\"$$1\" do \"$$2\" >\"$$3.part\"; mv \"$$3.part\" \"$$3\"", "sh", me, text, file.clone()], "/dev/null") catch { Refused { why } => return .Reply(http.Response.text(500, why)) }
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Wish(file) }) })
+                .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+            }
+            H_REACH => {
+                let label = req.param(0) ?? ""
+                if folder_name(label) != .Some(label.clone()) { return .Reply(http.Response.text(400, "that is no name of a machine")) }
+                hub.with_mutex({ mut h =>
+                    if h.shelf.machines.any({ m => m == label }) { return http.Outcome.Reply(http.Response.status(200)) }
+                    h.shelf.machines.push(label.clone())
+                    h.machines.push(Watched {})
+                    h.turn += 1
+                    h.want(label)
+                    h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
+                    http.Outcome.Reply(http.Response.status(200))
+                })
+            }
+            H_GONE => {
+                let part = std.json.decode_bytes<core.Part>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "let what go?"))
+                .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.let_go(part)) is .Ok(_) }) { 200 } else { 503 }))
+            }
+            // Drafts and the like, the same on every page of yours.
+            H_KEEP => .Reply(http.Response.status(if (try std.sys.Fs.write_atomic("${hub.with_mutex({ mut h => h.home.clone() })}/kept", req.body_bytes())) is .Ok(_) { 200 } else { 503 }))
+            H_KEPT => .Reply(http.Response.text(200, std.sys.Fs.read_text("${hub.with_mutex({ mut h => h.home.clone() })}/kept") ?? "{}"))
+            H_DOWN => {
+                hub.with_mutex({ mut h => h.down = true })
+                .Reply(http.Response.status(200))
+            }
+            _ => {
+                let whose = req.param(0) ?? ""
+                let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? return .Reply(http.Response.text(503, "$whose is not there right now"))
+                let to = http.ClientRequest.new(req.method(), "http://127.0.0.1:${c.port}/${req.param(1) ?? ""}${if query == "" { "" } else { "?$query" }}")
+                to.headers.set("Authorization", "Bearer ${c.key}") catch { _ => return .Reply(http.Response.status(500)) }
+                if !req.body_bytes().is_empty() { to.body = .Bytes(req.body_bytes().to_vec()) }
+                // What an agent says goes on for as long as somebody looks.
+                to.timeout = http.ClientTimeout { connect_ms: 5000, headers_ms: 60_000, total_ms: 0, idle_ms: 0 }
+                to.max_response_bytes = 0
+                .Pipe { upstream: move to }
+            }
+        }
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let now = now_ms()
+        hub.with_mutex({ mut h =>
+            for i in 0..h.streams.len() {
+                if h.streams[i].request != flight.raw() { continue }
+                let what = h.streams[i].what.clone()
+                match what {
+                    .Wish(file) => {
+                        let said = std.sys.Fs.read_text(file) ?? return http.PullStep.Wait
+                        let _ = try std.sys.Fs.remove(file)
+                        let done = std.json.decode<core.Done>(said) catch { std.json.Bad { .. } => core.Done.No { why: "that did not come to an end" } }
+                        if done is .Place { path, name } { h.add(path, name) catch { _ => return http.PullStep.Abort } }
+                        out.push_str(std.json.encode(done))
+                        return http.PullStep.Done
+                    }
+                    .Feed { turn, beat, lines } => {
+                        let (turn, beat, lines) = (turn, beat, lines.clone())
+                        let some = h.pump(mut turn, mut beat, mut lines, now, mut out)
+                        h.streams[i].what = .Feed { turn, beat, lines }
+                        return if some { http.PullStep.More } else { http.PullStep.Wait }
+                    }
+                }
+            }
+            http.PullStep.Abort
+        })
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        hub.with_mutex({ mut h =>
+            for s in h.streams { if s.request == meta.request_id && s.what is .Feed { lines, .. } { for l in lines { if l.sock is .Some(sock) { hang_up(sock) } } } }
+            h.streams.retain({ s => s.request != meta.request_id })
+        })
+    }
+}
+
+/// Takes a project or a machine out of the app. Its files stay, and so does what a machine is at.
+fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    match part {
+        .Project(id) => for i in 0..h.shelf.projects.len() {
+            if h.shelf.projects[i].id != id { continue }
+            if h.projects[i].door is .Some(c) { let _ = try c.call("POST", "/down", "") }
+            let _ = try h.shelf.projects.remove(i)
+            let _ = try h.projects.remove(i)
+            break
+        }
+        .Machine(label) => for i in 0..h.shelf.machines.len() {
+            if h.shelf.machines[i] != label { continue }
+            // Without this its way here ends.
+            let _ = try std.sys.Fs.remove(h.run(label))
+            let _ = try h.shelf.machines.remove(i)
+            let _ = try h.machines.remove(i)
+            break
+        }
+    }
+    h.turn += 1
+    h.save()?
+}
+
+priv layer Care(hub: view std.sync.Shared<std.sync.Mutex<Hub>>): http.Ticker needs { std.sys.Host } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        hub.with_mutex({ mut h => h.look(now_ms()); if h.down { http.TickAction.Stop } else { http.TickAction.Continue } })
+    }
+}
+
+fn app_home() -> str needs { std.sys.Env } { std.sys.Env.var("TORON_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.toron" }
+
+/// The app that is at work on this machine.
+fn app_door() -> Option<Caller> needs { std.sys.Host } {
+    let c = door_at("${app_home()}/door")?
+    if c.there(3_000) { .Some(c) } else { .None }
+}
+
+/// Runs the app until it is told to stop.
+pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
+    let home = app_home()
+    let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
+    if app_door() is .Some(c) { say("toron: open http://localhost:${c.port}/?key=${c.key}\n"); return 0 }
+    std.sys.Fs.make_dir_all("$home/run") catch { e => return failed("toron: $home: $e") }
+    // Whoever has the key has everything you open here.
+    let _ = ran(home, ["chmod", "700", "."]) catch { Refused { why } => return failed("toron: $home: $why") }
+    let key = hex(house_key("$home/key") catch { _ => return failed("toron: $home/key cannot be kept") })
+    let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") catch { std.json.Bad { .. } => return failed("toron: $home/projects is damaged") }
+    let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let (server, handle, port) = bind(home, want) catch { e => return failed("toron: no free port: $e") }
+    handle.release()
+    let hub = Hub { home: home.clone(), me, key: key.clone(), name: says(["hostname", "-s"]) ?? "this machine", port, shelf, projects: [], machines: [] }
+    for _ in hub.shelf.projects { hub.projects.push(Watched {}) }
+    for m in hub.shelf.machines { hub.machines.push(Watched {}); hub.want(m) }
+    if (try std.sys.Fs.write_atomic("$home/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $home/door cannot be written, so toron will not find this app again") }
+    say("toron: open http://localhost:$port/?key=$key\n")
+    let all = std.sync.Shared.new_mutex<Hub>(move hub)
+    defer all.release_mutex_with({ move h => { let _ = h } })
+    let pipe = http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }
+    provide { Hall(all, web), http.WorkerLane.None, http.SseHub.None, Care(all), http.LiteralLookup } {
+        provide { http.PipeLane.Live(pipe) } {
+            try { server.run_on_signals(signals)? } catch { _ => return failed("toron: the app stopped") }
+        }
+    }
+    0
+}

@@ -43,6 +43,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let port = std.text.parse_u64(flag(args, "--port", "0")) ?? return failed(USAGE)
         return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), flag(args, "--web", beside() ?? "$repo/web"), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
     }
+    if args[0] == "app" { return app((std.text.parse_u64(flag(args, "--port", "0")) ?? 0).to_u16(), flag(args, "--web", beside() ?? "web")) }
+    if args[0] == "reach" && args.len() == 2 { return reach(args[1]) }
     if args[0] == "do" && args.len() == 2 { return do_word(args[1]) }
     if args[0] == "doctor" { return doctor(whole(args)) }
     if args[0] == "boot" && args.len() >= 2 && ["on", "off"].any({ w => w == args[1] }) { return boot(args[1] == "on", whole(args), flag(args, "--panes", "")) }

@@ -1,0 +1,112 @@
+/// The way to another machine: rex carries one port of ours to the door of the app over there, and
+/// `toron reach` keeps that up. toron, the code, the agents and their panes all live on that machine,
+/// so what is under way there goes on when the link is down.
+namespace toron
+
+/// The session over there that holds the app and this way to it.
+priv const OVER_THERE: str = "toron-app"
+
+/// Asks rex on `label`.
+priv fn rex(label: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let argv: Vec<str> = ["rex", "-S", label.clone()]
+    for a in args { argv.push(a.clone()) }
+    ran("/", argv)?
+}
+
+/// Where the app over there says it is.
+priv fn far_door(label: str, at: str) -> Option<(u64, str)> needs { std.sys.Host } {
+    let _ = (try ran("/", ["rex", "cp", "$label:.toron/door", at.clone()])).ok()?
+    let text = std.sys.Fs.read_text(at) ?? return .None
+    let _ = try std.sys.Fs.remove(at)
+    let i = text.find(" ") ?? return .None
+    .Some((std.text.parse_u64(text[..i].clone()) ?? return .None, text[i + 1..].trim()))
+}
+
+/// Our session over there, made when there is none.
+priv fn over_there(label: str) -> str needs { std.sys.Process } fails { Refused } {
+    for _ in 0..2 {
+        if rex_session(["-S", label.clone()], OVER_THERE) is .Some(id) { return id }
+        let _ = rex(label, ["new", OVER_THERE.clone(), "--json"])?
+    }
+    fail Refused { why: "rex on $label opens no session" }
+}
+
+/// Has the app run over there. This very program is put there when that machine is of the same kind;
+/// on another kind toron has to be installed already.
+priv fn wake_up(label: str) needs { std.sys.Host } fails { Refused } {
+    let me = std.sys.Process.self_path() ?? fail Refused { why: "toron does not know where it is" }
+    let build = short_hash(std.sys.Fs.read(me) catch { e => fail Refused { why: "$me: $e" } })
+    let there = kind(rex(label, ["version", "--json"])?)
+    let here = kind(ran("/", ["rex", "version", "--json"])?)
+    let place = over_there(label)?
+    let program = "toron"
+    if there == here {
+        program = "$$HOME/.toron/bin/$build"
+        // It says so when it is there, since a run over there answers with no more than yes or no.
+        let probe: Vec<str> = ["run", "-s", place.clone(), "--focus=false", "--wait", "--", "sh", "-c", "mkdir -p \"$$HOME/.toron/bin\"; test -x \"$program\""]
+        if (try rex(label, probe)) is .Err(_) { let _ = ran("/", ["rex", "cp", me, "$label:.toron/bin/$build"])? }
+    }
+    let line = "exec \"$program\" app || { echo \"toron is not installed on this machine\"; sleep 5; }"
+    let _ = rex(label, ["window", "new", "-s", place.clone(), "app", "--focus=false", "--json", "--", "sh", "-c", line])?
+}
+
+/// What kind of machine rex says it runs on.
+priv fn kind(said: str) -> str { (try std.json.decode<Version>(said)).ok().map({ move v => v.platform.clone() }) ?? "" }
+@derive(std.Json)
+priv struct Version { platform: str }
+
+/// A port that nobody listens at right now: `last` once more if it can be.
+priv fn free_port(last: u16) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(last), .{}) catch { e => if last == 0 { fail e } else { return free_port(0)? } }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    std.sys.Net.local_port(fd)?
+}
+
+/// Keeps a way to `label` open, for as long as the app here wants it.
+pub fn reach(label: str) -> u8 needs { std.sys.Host } {
+    let want = "${app_home()}/run/$label"
+    let lock = std.sys.Fs.open("$want.lock", std.sys.OpenHow.ReadWriteCreate) catch { e => return failed("toron: $want.lock: $e") }
+    defer std.sys.Fs.close_quiet(move lock)
+    // Somebody keeps it already.
+    if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(_) { return 0 }
+    // The same port again, so that rex takes over the way it had and leaves none behind.
+    let last = std.text.parse_u64((std.sys.Fs.read_text("$want.port") ?? "").trim()) ?? 0
+    let asleep = false
+    while there(want) && app_door() is .Some(_) {
+        asleep = !(lead(label, want, mut last, asleep) catch { Refused { why } => { std.sys.Stdio.eprintln(why); std.time.sleep(std.time.seconds(4)); false } })
+        std.time.sleep(std.time.seconds(1))
+    }
+    0
+}
+
+/// Opens the way once and stays until it is of no more use. Answers whether it ever led anywhere: the
+/// door of an app that is gone may still be written down, and then the app is started again, which
+/// does nothing to one that is there.
+priv fn lead(label: str, want: str, mut last: u64, asleep: bool) -> bool needs { std.sys.Host } fails { Refused } {
+    let found: Option<(u64, str)> = if asleep { .None } else { far_door(label, "$want.door") }
+    if found is .None {
+        wake_up(label)?
+        for _ in 0..20 { std.time.sleep(std.time.millis(500)); found = far_door(label, "$want.door"); if found is .Some(_) { break } }
+    }
+    let .Some((port, key)) = found else { fail Refused { why: "toron does not come up on $label" } }
+    let place = over_there(label)?
+    let near = free_port(last.to_u16()) catch { e => fail Refused { why: "no free port: $e" } }
+    last = near.to_u64()
+    let _ = try std.sys.Fs.write_atomic("$want.port", std.bytes.of_str("$near"))
+    let cmd = std.sys.argv_command(["rex", "-S", label.clone(), "forward", "new", "-s", place, "-L", "$near:127.0.0.1:$port"])
+    let way = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { e => fail Refused { why: "rex: $e" } }
+    let _ = try std.sys.Fs.write_atomic(want, std.bytes.of_str("$near $key"))
+    let c = Caller { port: near, key }
+    let led = false
+    let silent: u64 = 0
+    // One that has led there may take longer: rex finds its way back by itself.
+    while silent < (if led { 20 } else { 6 }) && there(want) && app_door() is .Some(_) {
+        if ((try way.wait_within(1_500_000_000)).ok() ?? .None) is .Some(_) { break }
+        if c.there(1_500) { led = true; silent = 0 } else { silent += 1 }
+    }
+    // Asked nicely, rex takes its end over there away as well.
+    let _ = try std.sys.Process.kill(way.pid().to_u64(), 2)
+    let _ = try way.wait_within(3_000_000_000)
+    way.abort()
+    led
+}
