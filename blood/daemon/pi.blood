@@ -3,8 +3,11 @@ namespace toron
 
 priv const EXTENSION: str = r#"// Written by toron at every launch.
 import { writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
 const say = async (method, path, body) => { const r = await fetch(at + path, { method, headers, body }); if (!r.ok) throw r.status; return r.text(); };
+// What there is to do, with the code it needs: read by a process of its own.
+const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn", "start"], { maxBuffer: 1 << 26 }, (e, out) => done(e ? "" : out)));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const words = (content) => typeof content === "string" ? content : (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
 const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
@@ -27,11 +30,11 @@ export default function (pi) {
       }
     } catch {} finally { resting = false; }
   };
-  pi.registerMcpServer("toron", { url: at + "/mcp", headers, exposure: "direct" });
+  pi.registerMcpServer("toron", { command: process.env.TORON_ME, args: ["tools"], timeout: 1800, exposure: "direct" });
   pi.on("before_agent_start", async () => {
     failed = "";
     writeFileSync(process.env.TORON_SESSION_FILE, process.env.TORON_SESSION);
-    const content = await say("POST", "/turn/start").catch(() => "");
+    const content = await start();
     if (content) return { message: { customType: "toron", content, display: true } };
   });
   pi.on("tool_execution_start", (e) => show({ id: e.toolCallId, kind: "tool", name: e.toolName, given: clip(e.args, 20000) }));
@@ -59,10 +62,10 @@ export default function (pi) {
 "#
 
 /// `model` as pi names it, `provider/model`.
-pub fn launch_pi(dir: str, desk: str, model: str, session: str, known: bool) -> Launch {
-    let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--append-system-prompt", RULES]
+pub fn launch_pi(dir: str, repo: str, model: str, session: str, known: bool) -> Launch {
+    let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--no-builtin-tools", "--append-system-prompt", RULES]
     if model != "" { argv.push("--model"); argv.push(model.clone()) }
     argv.push("--")
     argv.push(if known { "Go on with what toron hands you." } else { "Start with what toron hands you." })
-    Launch { argv, env: ["TORON_SESSION_FILE=$dir/session", "TORON_SESSION=$session"], cwd: desk.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
+    Launch { argv, env: ["TORON_SESSION_FILE=$dir/session", "TORON_SESSION=$session"], cwd: repo.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
 }

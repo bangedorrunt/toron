@@ -1,0 +1,124 @@
+/// The tip on a real git: whatever agents change, whatever main does meanwhile, and wherever toron
+/// is killed, the tip is main with every green change on it, each agent sees that and its own red
+/// one, and what is sent brings exactly its own work to main.
+namespace toron
+
+/// Runs `left` commands and then no more, as if the machine stopped there.
+priv layer Cut(left: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let goes = left.with_mutex({ mut n => if n == 0 { false } else { n -= 1; true } })
+        if !goes { fail std.sys.io(.Denied, "") }
+        std.sys.Process.run_status(cmd)?
+    }
+    ..
+}
+
+/// One file with a line for you and one for each of three agents, far enough apart. An odd value is
+/// what the check refuses.
+priv const WHO: u64 = 4
+
+priv fn page(v: Vec<u64>) -> str {
+    let out = ""
+    for i in 0..WHO { out.push("${row(i, v[i])}\n\n\n\n\n\n\n\n") }
+    out
+}
+priv fn row(i: u64, v: u64) -> str { "line $i = ${if v % 2 == 1 { "red " } else { "" }}$v" }
+
+priv fn at(repo: str, rev: str) -> str needs { std.sys.Process } fails { Refused } { git_any(repo, ["show", "$rev:page"])?.said }
+
+priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("toron-tip")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    // What main holds, what is on the tip, and what each agent sees.
+    let main: Vec<u64> = [0, 0, 0, 0]
+    let tip = main.clone()
+    let red: Vec<u64> = [0, 0, 0, 0]
+    std.sys.Fs.write("$repo/page", std.bytes.of_str(page(main)))?
+    std.sys.Fs.write("$repo/.toron-check", std.bytes.of_str("! grep red page\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    let all: Vec<Works> = []
+    for i in 0..WHO { all.push(Works { repo: repo.clone(), house: house.clone(), name: "a$i" }) }
+    for i in 1..WHO { let _ = all[i].begin([i], "line $i", [])? }
+    let did = ""
+    for step in 1..t.pick(10) + 2 {
+        let i = 1 + t.pick(WHO - 1)
+        let w = all[i]
+        match t.pick(8) {
+            0 | 1 | 2 | 3 => {
+                let to = step * 2 + (if t.pick(3) == 0 { 1 } else { 0 })
+                let now = if red[i] > 0 { red[i] } else { tip[i] }
+                let edit = Edit { file: "page", find: row(i, now), replace: row(i, to) }
+                if t.pick(3) == 0 {
+                    did.push(" change-cut")
+                    let left = std.sync.Shared.new_mutex<u64>(t.pick(24))
+                    defer left.release_mutex()
+                    provide { std.sys.Process = Cut(left) } { let _ = try w.change([edit], [], "x") }
+                    // It is as it was, or open, or on the tip; never something else.
+                    let (rev, _) = w.mine()?
+                    if at(repo, rev)?.contains("${row(i, to)}\n") {
+                        if at(repo, w.tip()?)?.contains("${row(i, to)}\n") { tip[i] = to; red[i] = 0 } else { red[i] = to }
+                    }
+                } else {
+                    did.push(" change")
+                    let _ = w.change([edit], [], "x")?
+                    if to % 2 == 1 { red[i] = to } else { tip[i] = to; red[i] = 0 }
+                }
+            }
+            4 => {
+                did.push(" main")
+                main[0] = step * 2
+                tip[0] = main[0]
+                std.sys.Fs.write("$repo/page", std.bytes.of_str(page(main)))?
+                let _ = git(repo, ["commit", "-qam", "main moves"])?
+            }
+            5 => {
+                did.push(" drop")
+                // Its owner forgets it as well.
+                let _ = w.begin([100 * step + i], "line $i", [i])?
+                let _ = w.begin([i], "line $i", [])?
+                tip[i] = main[i]
+                red[i] = 0
+            }
+            _ => {
+                if red[i] > 0 { continue }
+                did.push(" send")
+                let patch = w.pack([])?
+                apply(repo, patch)?
+                let _ = git(repo, ["commit", "-q", "--allow-empty", "-m", "landed\n\n${patch.split("\n")[0]}"])?
+                main[i] = tip[i]
+                if at(repo, "HEAD")? != page(main).trim() && at(repo, "HEAD")? != page(main) { return "main is wrong after$did" }
+            }
+        }
+        if t.pick(3) == 0 {
+            let left = std.sync.Shared.new_mutex<u64>(t.pick(12))
+            defer left.release_mutex()
+            provide { std.sys.Process = Cut(left) } { let _ = try w.tip() }
+            did.push(" cut")
+        }
+        if at(repo, w.tip()?)? != page(tip) { return "the tip is wrong after$did" }
+        for j in 1..WHO {
+            let sees = tip.clone()
+            if red[j] > 0 { sees[j] = red[j] }
+            let (rev, clash) = all[j].mine()?
+            if clash { return "a clash after$did" }
+            if at(repo, rev)? != page(sees) { return "a$j sees the wrong code after$did" }
+        }
+    }
+    ""
+}
+
+test "the tip is main with every green change on it, whatever happens" {
+    provide { std.sys.Host } {
+        verify.property(name: "tip", trials: 3) { mut t =>
+            let wrong = some_life(mut t) catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
+            if wrong != "" { std.sys.Stdio.eprintln(wrong) }
+            wrong == ""
+        }
+    }
+}

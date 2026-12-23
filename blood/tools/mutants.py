@@ -5,6 +5,7 @@ usage: mutants.py [only-name-substring]
 """
 import concurrent.futures as cf, os, shutil, subprocess, sys, tempfile
 
+os.environ["PATH"] = f"{os.path.expanduser('~')}/.blood/bin:{os.environ['PATH']}"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = "core/world.blood"
 BUGS = [
@@ -39,8 +40,13 @@ BUGS = [
     ("released with the tree still at it", W, "!(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }", "!(w.asks[a].kind is .Work { .. }) { continue }"),
     ("a refused take keeps half", W, "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", "if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }\n                w.asks[a].to"),
     ("a new process keeps the old number", W, "if w.seats[seat].at is .Idle && w.seats[seat].ear { w", "if w.seats[seat].at is .Idle { w"),
-    ("a line outlives its session", W, "            w.seats[seat].at = .Off\n            w.seats[seat].ear = false\n", "            w.seats[seat].at = .Off\n"),
+    ("a line outlives its session", W, "{ w.seats[seat].at = .Off }\n            w.seats[seat].ear = false\n", "{ w.seats[seat].at = .Off }\n"),
     ("up skips a rung", W, "if w.asks[a].to == .Some(line[i]) { return line[i + 1] }", "if w.asks[a].to == .Some(line[i]) { return YOU }"),
+    ("a seat's programs land in any order", W, "&& w.owner(q) == w.owner(p) { return true }", "&& false { return true }"),
+    ("what builds on a returned program lands", W, "        w.pull(q, .Back)\n        w.programs[q].why", "        w.programs[q].why"),
+    ("a returned program is not told", W, "        for a in w.programs[q].asks.clone() { w.news(a) }\n        return", "        return"),
+    ("others being quicker counts as a failure", W, "{ if moved { w.news(a) } else { w.red(a) } }", "{ w.red(a) }"),
+    ("a halt outlives its cause", W, "            w.halt = \"\"\n            let group", "            let group"),
 ]
 
 def run(bug):

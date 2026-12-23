@@ -1,0 +1,86 @@
+/// `toron tools`: an agent's MCP server, a process of its own. Reading and changing code happens
+/// here; what is said to others goes on to the daemon.
+namespace toron
+
+@derive(std.Json)
+priv struct LookArgs { what: Vec<str> }
+@derive(std.Json)
+priv struct ChangeArgs { edits: Vec<Edit> = [], tries: Vec<str> = [], why: str = "" }
+@derive(std.Json)
+priv struct FinishArgs { asks: Vec<u64>, readers: Vec<Word> = [] }
+
+/// One of the tools for code, done here. `None` for a tool that is the daemon's.
+pub fn Works.tool(w: Works, name: str, args: str) -> Option<str> needs { std.sys.Host } {
+    try {
+        match name {
+            "look" => .Some(w.look(std.json.decode<LookArgs>(args)?.what)?)
+            "change" => {
+                let a = std.json.decode<ChangeArgs>(args)?
+                .Some(w.change(a.edits, a.tries, a.why)?)
+            }
+            _ => .None
+        }
+    } catch {
+        std.json.Bad { .. } => .Some("The arguments do not fit $name.")
+        Refused { why } => .Some("Not done: $why.")
+    }
+}
+
+/// `toron works look|change|slice JSON` by hand, as the seat NAME.
+pub fn works_word(repo: str, house: str, name: str, tool: str, args: str) -> u8 needs { std.sys.Host } {
+    let w = Works { repo: repo.clone(), house: house.clone(), name: name.clone() }
+    let _ = try std.sys.Fs.make_dir_all("$house/seats/$name")
+    let text = if tool == "slice" { w.begin([1], args, []) catch { Refused { why } => why } } else { w.tool(tool, args) ?? "no such tool" }
+    say("$text\n")
+    0
+}
+
+/// Serves MCP on this process's own input and output, one message to a line.
+pub fn tools(c: Caller, w: Works) -> u8 needs { std.sys.Host } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut got) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { return 0 }
+        let text = std.text.from_utf8_slice(got.view_of()) ?? continue
+        if !text.ends_with("\n") { continue }
+        got = std.bytes.Bytes.new()
+        for line in text.trim().split("\n") {
+            if line == "" { continue }
+            let answer = w.answer(c, line)
+            // A line break in JSON outside a string is only a space.
+            if answer != "" { say("${answer.replace("\n", " ")}\n") }
+        }
+    }
+}
+
+/// Answers one message, here or by the daemon.
+pub fn Works.answer(w: Works, c: Caller, line: str) -> str needs { std.sys.Host } {
+    let body = line.clone()
+    if called(line) is .Some((id, name, args)) {
+        if w.tool(name, args) is .Some(text) { return reply(id, text, text.starts_with("Not done: ")) }
+        if name == "send" {
+            let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { .. } => return reply(id, "The arguments do not fit send.", true) }
+            let patch = w.pack(a.readers) catch { Refused { why } => return reply(id, "Not sent: $why.", true) }
+            body = "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"method\":\"tools/call\",\"params\":{\"name\":\"send\",\"arguments\":{\"asks\":${std.json.encode(a.asks)},\"patch\":${std.json.encode(patch)}}}}"
+        }
+    }
+    c.call("POST", "/mcp", body) catch {
+        // A notification wants no answer.
+        WireError.Status { code: 202, .. } => ""
+        _ => "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"toron does not answer; try again\"}}"
+    }
+}
+
+/// The tool a message calls, with its arguments.
+priv fn called(line: str) -> Option<(std.json.Value, str, str)> {
+    let r = std.json.decode<Rpc>(line) ?? return .None
+    if r.method != "tools/call" { return .None }
+    let p = r.params?
+    let id = r.id?
+    let name = p.get_view("name")?.as_str()?
+    .Some((id.clone(), name.clone(), if p.get_view("arguments") is .Some(a) { a.encode() } else { "{}" }))
+}
+
+pub fn reply(id: std.json.Value, text: str, bad: bool) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}}"
+}

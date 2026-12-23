@@ -1,8 +1,8 @@
 /// Claude Code as a seat: its settings, its hooks, and its transcript as toron shows it.
 namespace toron
 
-pub fn mcp_config(port: u16) -> str {
-    r#"{"mcpServers":{"toron":{"type":"http","alwaysLoad":true,"url":"http://localhost:PORT/mcp","headers":{"Authorization":"Bearer ${TORON_KEY}"}}}}"#.replace("PORT", "$port")
+pub fn mcp_config(me: str) -> str {
+    "{\"mcpServers\":{\"toron\":{\"type\":\"stdio\",\"alwaysLoad\":true,\"command\":${std.json.encode(me)},\"args\":[\"tools\"]}}}"
 }
 
 /// Claude Code runs these commands at its own boundaries. `rest` stays on in the background when a
@@ -42,7 +42,7 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
                 if (try c.call("GET", "/ready", "")) is .Ok(_) { break }
                 std.time.sleep(std.time.millis(25))
             }
-            say(c.call("POST", "/turn/start", "") catch { _ => return 0 })
+            say(c.start() catch { _ => return 0 })
         }
         "tool" => {
             let news = c.call("POST", "/turn/tool", "") catch { _ => return 0 }

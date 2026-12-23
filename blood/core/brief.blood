@@ -26,7 +26,7 @@ pub fn World.brief_of(w: World, a: u64) -> str {
     match ask.kind {
         .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
         .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
-        .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. Answer with ok false and what has to change, or with ok true when nothing does. It is on main in your folder. The change itself:\n${w.programs[p].patch}\n")
+        .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. What you look at has it in. Answer with ok false and what has to change, or with ok true when nothing does. The change itself:\n${w.programs[p].patch}\n")
         .Note => {}
     }
     for b in ask.after { if ask.parent is .None && w.asks[b].end is .Paid { said } { s.push("  It follows ask $b: ${w.asks[b].text}\n    which ended with: $said\n") } }

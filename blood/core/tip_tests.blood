@@ -1,0 +1,170 @@
+/// How work on the shared tip keeps together, explored. One item of code is made (`X`) and one reads
+/// it (`R`). Whoever changes `X` is shown `R` and owes a word on it before sending; whoever has seen
+/// code that another changed is told so with its own next answer. Two laws have to come out of that,
+/// whatever the order, and whoever takes over from whom:
+///
+/// - nobody sends work done with a stale picture of the code;
+/// - nobody sends a change without a word on what reads it, as that stands then.
+///
+/// Together they say that of two pieces of work that meet, the later one has seen both.
+namespace core
+
+priv const X: u64 = 0
+priv const R: u64 = 1
+
+/// What each safeguard is for: without any one of them a law must break.
+@derive(Copy, Eq)
+priv struct Rules { debts: bool = true, news: bool = true, handed: bool = true, fresh: bool = true }
+
+@derive(Copy, Eq, Hash)
+priv struct Change { work: u64, item: u64 }
+
+@derive(Eq, Hash)
+priv struct Agent {
+    work: Option<u64> = .None
+    /// How much of the tip its picture of each item holds; `None` for one it never saw.
+    saw: Vec<Option<u64>> = [.None, .None]
+    /// How much of the tip it has heard of.
+    at: u64 = 0
+    /// How much of the tip `R` held when it was asked for a word on it, and whether it gave it.
+    owes: Option<(u64, bool)> = .None
+}
+
+@derive(Eq, Hash)
+priv struct Tip { on: Vec<Change> = [], agents: Vec<Agent> = [], sent: Vec<u64> = [], broken: str = "" }
+
+@derive(Copy, Eq)
+priv enum Do { Take { a: u64, work: u64 }, Look { a: u64, item: u64 }, Edit { a: u64, item: u64 }, Word(u64), Send(u64), Gone(u64) }
+
+priv fn Do.words(x: Do) -> str {
+    match x {
+        .Take { a, work } => "$a takes $work"
+        .Look { a, item } => "$a looks at $item"
+        .Edit { a, item } => "$a changes $item"
+        .Word(a) => "$a gives its word"
+        .Send(a) => "$a sends"
+        .Gone(a) => "$a is gone"
+    }
+}
+
+priv struct Shared { rules: Rules, agents: u64, works: u64, changes: u64 }
+
+priv fn Tip.changed(t: Tip, work: u64, item: u64) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..t.on.len() { if t.on[i].work == work && t.on[i].item == item { last = .Some(i) } }
+    last
+}
+
+priv fn Tip.reach(mut t: Tip, a: u64) {
+    t.agents[a].saw[R] = .Some(t.on.len())
+    t.agents[a].owes = .Some((t.on.len(), false))
+}
+
+priv fn Shared.next(m: Shared, t: Tip, x: Do) -> Option<Tip> {
+    let t = t.clone()
+    match x {
+        .Take { a, work } => {
+            if t.agents[a].work is .Some(_) || t.sent.contains(work) || t.agents.any({ g => g.work == .Some(work) }) { return .None }
+            t.agents[a] = Agent { work: .Some(work), at: t.on.len() }
+            // What was begun by another is shown, with what it reaches.
+            if m.rules.handed && t.changed(work, X) is .Some(_) { t.agents[a].saw[X] = .Some(t.on.len()); t.reach(a) }
+        }
+        .Look { a, item } => {
+            if t.agents[a].work is .None || t.agents[a].saw[item] == .Some(t.on.len()) { return .None }
+            t.agents[a].saw[item] = .Some(t.on.len())
+        }
+        .Edit { a, item } => {
+            let .Some(work) = t.agents[a].work else { return .None }
+            if t.agents[a].saw[item] is .None || t.on.len() == m.changes { return .None }
+            // It joins on top of whatever is there.
+            t.on.push(Change { work, item })
+            t.agents[a].saw[item] = .Some(t.on.len())
+            // A word stands until its reader changes.
+            let held: Option<u64> = if t.agents[a].owes is .Some((held, _)) { .Some(held) } else { .None }
+            let moved = false
+            for k in (held ?? 0)..t.on.len() { moved = moved || t.on[k].item == R }
+            if item == X && m.rules.debts && (held is .None || (moved && m.rules.fresh)) { t.reach(a) }
+            if m.rules.news {
+                for i in 0..2 {
+                    let others = false
+                    for k in t.agents[a].at..t.on.len() { others = others || (t.on[k].item == i && t.on[k].work != work) }
+                    if others && t.agents[a].saw[i] is .Some(_) { t.agents[a].saw[i] = .Some(t.on.len()) }
+                }
+                t.agents[a].at = t.on.len()
+            }
+        }
+        .Word(a) => {
+            let .Some((held, false)) = t.agents[a].owes else { return .None }
+            t.agents[a].owes = .Some((held, true))
+        }
+        .Send(a) => {
+            let .Some(work) = t.agents[a].work else { return .None }
+            if t.agents[a].owes is .Some((_, false)) || !t.on.any({ c => c.work == work }) { return .None }
+            t.judge(a, work)
+            t.sent.push(work)
+            t.agents[a] = Agent {}
+        }
+        // Out of allowance, out of room or killed for good: another agent takes the work.
+        .Gone(a) => {
+            if t.agents[a].work is .None { return .None }
+            t.agents[a] = Agent {}
+        }
+    }
+    .Some(t)
+}
+
+/// Whether what `a` sends for `work` keeps the laws.
+priv fn Tip.judge(mut t: Tip, a: u64, work: u64) {
+    let last = 0
+    for i in 0..t.on.len() { if t.on[i].work == work { last = i + 1 } }
+    for item in 0..2 {
+        let .Some(held) = t.agents[a].saw[item] else { continue }
+        for k in held..last { if t.on[k].item == item { t.broken = "sent with a stale picture of the code" } }
+    }
+    let .Some(made) = t.changed(work, X) else { return }
+    let word = if t.agents[a].owes is .Some((held, true)) { held } else { 0 }
+    if word == 0 { t.broken = "sent without a word on what reads it" }
+    for k in word..made { if t.on[k].item == R && t.on[k].work != work { t.broken = "sent with a word on how the reader was before" } }
+}
+
+impl verify.Model<Tip, Do> for Shared {
+    fn init(m: Self, mut out: Vec<Tip>) {
+        let t = Tip {}
+        for _ in 0..m.agents { t.agents.push(Agent {}) }
+        out.push(move t)
+    }
+    fn actions(m: Self, s: Tip, mut out: Vec<Do>) {
+        for a in 0..m.agents {
+            for work in 0..m.works { out.push(.Take { a, work }) }
+            for item in 0..2 { out.push(.Look { a, item }); out.push(.Edit { a, item }) }
+            for x in [Do.Word(a), .Send(a), .Gone(a)] { out.push(x) }
+        }
+        out.retain({ x => m.next(s, x) is .Some(_) })
+    }
+    fn step(m: Self, s: Tip, a: Do) -> Option<Tip> { m.next(s, a) }
+    fn check(_m: Self, s: Tip, mut broken: Vec<verify.FailureId>) {
+        if s.broken != "" { broken.push(verify.FailureId.invariant("tip", .Custom(s.broken.clone()))) }
+    }
+}
+
+priv fn tried(rules: Rules) -> verify.Proof<Do> {
+    let sp = verify.spec<Shared, Tip, Do>(Shared { rules, agents: 3, works: 2, changes: 4 })
+    sp.try_explore(.{ name: "tip", max_states: .Some(1_500_000) }).verdict
+}
+
+test "of two pieces of work that meet on the tip, the later one has seen both" {
+    provide { std.sys.Host } {
+        match tried(Rules {}) {
+            .Proved { stats: .Graph { states, .. } } => std.sys.Stdio.eprintln("the shared tip is proved: $states states")
+            .Violated { id, witness, .. } => {
+                if witness is .Trace { steps, .. } { for s in steps { std.sys.Stdio.eprintln("  ${s.words()}") } }
+                std.test.fail_msg(id.text())
+            }
+            _ => std.test.fail_msg("not walked whole")
+        }
+    }
+}
+
+test "without any one safeguard of the tip a law breaks" {
+    for less in [Rules { debts: false }, Rules { news: false }, Rules { handed: false }, Rules { fresh: false }] { assert tried(less) is .Violated { .. } }
+}

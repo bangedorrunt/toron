@@ -19,11 +19,27 @@ pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Net, std.sys.Clock 
     }
 }
 
+/// A turn starts: what there is to do and, with work that is new to this session, the code it most
+/// likely needs. It is read here, so that the daemon waits for nothing.
+pub fn Caller.start(c: Caller) -> str needs { std.sys.Host } fails { WireError } {
+    let work = std.json.decode<Work>(c.call("GET", "/work", "")?) ?? Work {}
+    let text = c.call("POST", "/turn/start", "")?
+    let w = Works.here()
+    let fresh = !(std.sys.Fs.exists(w.file("session")) ?? false)
+    if work.asks.is_empty() || (!fresh && w.mind().asks == work.asks) { return text }
+    let code = w.begin(work.asks, work.goal, work.dead) catch { Refused { why } => "toron could not read the code: $why\n" }
+    "$text\n$code"
+}
+
+/// The work a seat is at.
+@derive(std.Json)
+pub struct Work { pub asks: Vec<u64> = [], pub goal: str = "", pub dead: Vec<u64> = [] }
+
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and
 /// starts the next.
 pub fn turn_word(c: Caller, word: str) -> u8 needs { std.sys.Host } {
     let text = try { if word == "rest" { if c.rest()? is .None { return 1 }
-        c.call("POST", "/turn/start", "")? } else { c.call("POST", "/turn/$word", "")? } } catch {
+        c.start()? } else if word == "start" { c.start()? } else { c.call("POST", "/turn/$word", "")? } } catch {
         WireError.Status { text, .. } => return failed("toron: $text")
         _ => return failed("toron: no daemon on port ${c.port}")
     }
@@ -36,8 +52,8 @@ pub fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_
 /// `toron call TOOL JSON`: one of toron's tools, for a program that has no MCP.
 pub fn call_tool(c: Caller, tool: str, args: str) -> u8 needs { std.sys.Host } {
     let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${std.json.encode(tool)},\"arguments\":$args}}"
-    let reply = c.call("POST", "/mcp", body) catch { _ => return failed("toron: no daemon on port ${c.port}, or this seat is somebody else's now") }
-    let said = std.json.decode<Reply>(reply) catch { std.json.Bad { .. } => return failed("toron: $args is not JSON") }
+    let reply = Works.here().answer(c, body)
+    let said = std.json.decode<Reply>(reply) catch { std.json.Bad { .. } => return failed("toron: $args is not JSON, or the daemon is away, or this seat is somebody else's now") }
     for one in said.result.content { say("${one.text}\n") }
     if said.result.isError { 1 } else { 0 }
 }

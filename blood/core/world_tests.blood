@@ -67,6 +67,8 @@ priv struct Small {
     split: bool = false
     /// Whether resting sessions may hold a line open.
     ears: bool = false
+    /// Whether the tree may say that nothing can land.
+    halts: bool = false
     /// Whether runs may go on for ever: every launch counts as the first.
     loops: bool = false
 }
@@ -150,6 +152,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         out.push(.Ungate)
     }
     if can.len() > 1 { out.push(.Gate(move can)) }
+    if m.halts { out.push(.Halt("stuck")) }
     out.push(.Shown)
     out
 }
@@ -230,7 +233,7 @@ priv fn walk(name: str, m: Small, most: u64) needs { std.sys.Stdio, std.test.Ass
     show(name, sp.try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict)
 }
 
-test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false }, 700_000) } }
+test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, halts: true }, 700_000) } }
 test "two programs" { provide { std.sys.Host } { walk("two programs", Small { asks: 3, epochs: 1, programs: 2, faults: false }, 700_000) } }
 test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2, epochs: 3, programs: 1 }, 700_000) } }
 test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3", Small { asks: 3, epochs: 1, programs: 1 }, 700_000) } }

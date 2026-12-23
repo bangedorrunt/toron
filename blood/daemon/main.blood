@@ -22,10 +22,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
         return serve(flag(args, "--dir", "$repo/.toron"), repo, port.to_u16(), flag(args, "--web", "$repo/web"), Panes { kind, session: std.path.file_name(repo) ?? "toron" })
     }
     if args[0] == "doctor" { return doctor(std.path.resolve(flag(args, "--repo", ".")) ?? ".") }
+    if args[0] == "works" && args.len() >= 4 { return works_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1], args[2], args[3]) }
     if owner(args) is .Some(code) { return code }
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => sit(c)
+        "tools" => tools(c, Works.here())
         "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))
         "hook" if args.len() == 3 && args[1] == "claude" => hook_claude(c, args[2])
         "call" if args.len() == 3 => call_tool(c, args[1], args[2])

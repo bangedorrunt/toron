@@ -3,8 +3,11 @@ namespace toron
 
 priv const PLUGIN: str = r#"// Written by toron at every launch.
 import { writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
 const say = async (method, path, body) => { const r = await fetch(at + path, { method, headers, body }); if (!r.ok) throw r.status; return r.text(); };
+// What there is to do, with the code it needs: read by a process of its own.
+const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn", "start"], { maxBuffer: 1 << 26 }, (e, out) => done(e ? "" : out)));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export const Toron = async ({ client }) => {
@@ -39,7 +42,7 @@ export const Toron = async ({ client }) => {
       if (children.has(input.sessionID)) return;
       if (root !== input.sessionID) writeFileSync(process.env.TORON_SESSION_FILE, (root = input.sessionID));
       turn = { agent: input.agent, model: input.model };
-      const text = await say("POST", "/turn/start").catch(() => "");
+      const text = await start();
       const part = output.parts.find((p) => p.type === "text");
       if (text && part) part.text += "\n\n" + text;
     },
@@ -82,12 +85,12 @@ export const Toron = async ({ client }) => {
 "#
 
 /// `model` as opencode names it, `provider/model`. `session` is the one to go on with.
-pub fn launch_opencode(dir: str, desk: str, port: u16, model: str, session: Option<str>) -> Launch {
+pub fn launch_opencode(dir: str, repo: str, me: str, model: str, session: Option<str>) -> Launch {
     let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
-    // Nothing in a pane may wait for a person: what a crew does not need is refused, not asked.
+    // Nothing in a pane may wait for a person: all but toron's tools is refused, not asked.
     let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[\"$dir/toron.js\"],"
-    config.push(r#""permission":{"*":"deny","bash":"allow","edit":"allow","read":"allow","glob":"allow","grep":"allow","list":"allow","task":"allow","todoread":"allow","todowrite":"allow","toron_*":"allow"},"#)
-    config.push("\"instructions\":[\"$dir/rules.md\"],\"mcp\":{\"toron\":{\"type\":\"remote\",\"enabled\":true,\"url\":\"http://localhost:$port/mcp\",\"headers\":{\"Authorization\":\"Bearer {env:TORON_KEY}\"}}}}")
+    config.push(r#""permission":{"*":"deny","toron_*":"allow"},"#)
+    config.push("\"instructions\":[\"$dir/rules.md\"],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
     let argv: Vec<str> = ["opencode"]
     let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session"]
     match session {
@@ -97,7 +100,7 @@ pub fn launch_opencode(dir: str, desk: str, port: u16, model: str, session: Opti
         }
         .None => { argv.push("--prompt"); argv.push("Start with what toron hands you.") }
     }
-    Launch { argv, env, cwd: desk.clone(), files: [
+    Launch { argv, env, cwd: repo.clone(), files: [
         File { path: "$dir/toron.js", text: PLUGIN }
         File { path: "$dir/rules.md", text: RULES }
     ] }

@@ -1,11 +1,14 @@
-/// What agents may do, over MCP: five tools, and one line of text back from each.
+/// What agents may do, over MCP. The daemon answers what goes between them; `look` and `change`,
+/// and the code that `send` takes along, are the matter of the agent's own process (toolbox.blood).
 namespace toron
 
 priv const TOOLS: str = r#"
 [{"name":"inbox","description":"What you owe now, why it exists and what is settled around it. Read it when you start and whenever you are told there is news.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer","description":"Only this ask, whoever owes it."}}}},
 {"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."}},"required":["kind","text"]}}},"required":["asks"]}},
 {"name":"answer","description":"Answer a question or give a review's verdict. For a review, ok false sends the program back with your text as the reason.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"text":{"type":"string"},"ok":{"type":"boolean"}},"required":["ask","text"]}},
-{"name":"send","description":"Send what you changed in your folder, as the one or more pieces of work it finishes. Everything in the folder goes along, so finish or undo the rest first. It is tried on top of main with everyone else's and lands by itself when green. Then end your turn: you are told if it comes back.","inputSchema":{"type":"object","properties":{"asks":{"type":"array","items":{"type":"integer"}}},"required":["asks"]}},
+{"name":"look","description":"Read code or run something, many at once: ask for all you need in one call. Each entry is the name of a function or type (`Store::results`), a file, `file:10-80`, a pattern (`/regex/`), or `$ command`, run in the repository as it is now with your changes in it.","inputSchema":{"type":"object","properties":{"what":{"type":"array","items":{"type":"string"}}},"required":["what"]}},
+{"name":"change","description":"Change the code: all edits of one call go in together, across files, tests included. The answer is everything the change causes: it is formatted, built and tested for you, your tries are run for real, and you are shown the code that reads what you changed and what other agents changed meanwhile. A green change joins the shared code at once. Make a whole change in one call; small steps cost more.","inputSchema":{"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"find":{"type":"string","description":"Text that stands in the file once, exactly; leave out to add to the end of the file, or to make a new one."},"replace":{"type":"string"},"all":{"type":"boolean"}},"required":["file","replace"]}},"tries":{"type":"array","items":{"type":"string"},"description":"Shell commands that show it working as whoever uses it would run it."},"why":{"type":"string","description":"What this change does, in one line."}},"required":["edits"]}},
+{"name":"send","description":"Your changes finish these asks. For each piece of code you were told reads what you changed, say in one line why it is still right or how you mended it. What you changed lands on main by itself when it is green there; end your turn, you are told if it comes back.","inputSchema":{"type":"object","properties":{"asks":{"type":"array","items":{"type":"integer"}},"readers":{"type":"array","items":{"type":"object","properties":{"reader":{"type":"string"},"word":{"type":"string"}},"required":["reader","word"]}}},"required":["asks"]}},
 {"name":"drop","description":"Take back an ask you raised, and everything under it.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"why":{"type":"string"}},"required":["ask","why"]}}]
 "#
 
@@ -16,22 +19,20 @@ priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, 
 @derive(std.Json)
 priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool> }
 @derive(std.Json)
-priv struct SendArgs { asks: Vec<u64> }
+priv struct SendArgs {
+    asks: Vec<u64>
+    /// What they come to on main: put in by the agent's own process.
+    patch: str = ""
+}
 @derive(std.Json)
 priv struct DropArgs { ask: u64, why: str }
 @derive(std.Json)
 priv struct InboxArgs { ask: Option<u64> }
 @derive(std.Json)
-priv struct Rpc { id: Option<std.json.Value>, method: str, params: Option<std.json.Value> }
-
-/// Whether `body` asks to send, which needs the seat's desk packed.
-pub fn sends(body: [u8]) -> bool {
-    let req = std.json.decode_bytes<Rpc>(body) ?? return false
-    req.method == "tools/call" && req.params is .Some(p) && p.get_view("name") is .Some(v) && v.as_str() == .Some("send")
-}
+struct Rpc { id: Option<std.json.Value>, method: str, params: Option<std.json.Value> }
 
 /// Answers one JSON-RPC message from `seat`; `None` for a notification.
-pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8], pack: Option<Packed>) -> Option<str> needs { std.sys.Fs } {
+pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8]) -> Option<str> needs { std.sys.Fs } {
     let req = std.json.decode_bytes<Rpc>(body) catch {
         std.json.Bad { .. } => return .Some(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"not a request"}}"#)
     }
@@ -55,7 +56,7 @@ pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8], pack
                 if p.get_view("name") is .Some(v) { name = v.as_str() ?? "" }
                 if p.get_view("arguments") is .Some(v) { args = v.encode() }
             }
-            let (text, bad) = try { (h.call(now, seat, epoch, name, args, pack)?, false) } catch {
+            let (text, bad) = try { (h.call(now, seat, epoch, name, args)?, false) } catch {
                 std.json.Bad { .. } => ("The arguments do not fit $name.", true)
                 HouseError.No(why) => (sorry(why), true)
                 e => ("toron cannot keep this now, try again.", true)
@@ -75,13 +76,13 @@ priv fn sorry(no: core.No) -> str {
         .NotYours => "That is not yours: you answer what you owe and drop what you asked."
         .Ended => "That is already over."
         .OpenWork => "There is open work under it. It ends when that lands or is dropped."
-        .NeedsLanding => "Work ends by landing: change the code in your folder and send, or drop it."
+        .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
         .NotNow => "Not possible from where it stands. Read your inbox."
         .BadOrder => "An ask can only come after others under the same ask."
     }
 }
 
-priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str, pack: Option<Packed>) -> str needs { std.sys.Fs } fails { std.json.Bad, HouseError } {
+priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> str needs { std.sys.Fs } fails { std.json.Bad, HouseError } {
     match name {
         "inbox" => {
             let a = std.json.decode<InboxArgs>(args)?
@@ -120,9 +121,9 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
         }
         "send" => {
             let a = std.json.decode<SendArgs>(args)?
-            let p = match pack { .Some(.Ready(p)) => p, .Some(.Not(why)) => return "Not sent: $why.", .None => return "Not sent." }
-            h.tell(now, .Send { by: seat, epoch, asks: a.asks, patch: p.patch.clone() })?
-            "Sent as program ${h.world.programs.len() - 1}: ${if p.files.is_empty() { "no change over main" } else { std.text.join(p.files, ", ") }}. It lands by itself when green; end your turn."
+            let files = touched(a.patch)
+            h.tell(now, .Send { by: seat, epoch, asks: a.asks, patch: a.patch })?
+            "Sent as program ${h.world.programs.len() - 1}: ${if files.is_empty() { "no change over main" } else { std.text.join(files, ", ") }}. It lands by itself when green; end your turn."
         }
         "drop" => {
             let a = std.json.decode<DropArgs>(args)?

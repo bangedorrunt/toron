@@ -170,6 +170,7 @@ priv fn Tree.commit(t: Tree, p: Sent) needs { std.sys.Fs, std.sys.Process } fail
     let title = p.asks[0].text.split("\n")[0].clone()
     let body = "${title[..std.text.floor_char_boundary(title, std.num.min(title.len(), 70))]}\n"
     for a in p.asks { body.push("\nAsk ${a.id}: ${a.text}\n") }
+    body.push("\n${if p.patch.starts_with(TOOK) { p.patch.split("\n")[0].clone() } else { "" }}\n")
     let _ = git(t.dir, ["commit", "-q", "--allow-empty", "--no-verify", "-m", body, "--author", "${p.by} <${p.by}@toron>"])?
 }
 
@@ -318,4 +319,21 @@ pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } f
         std.sys.Nonzero { output } => return Ran { ok: false, said: if output.stdout == "" { output.stderr } else { output.stdout } }
     }
     Ran { ok: true, said: out.stdout }
+}
+
+/// Puts `patch` on what is in `dir`, as git merges: what is there already is fine.
+pub fn apply(dir: str, patch: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if touched(patch).is_empty() { return }
+    let file = "$dir.patch"
+    std.sys.Fs.write(file, std.bytes.of_str(patch)) catch { e => fail Refused { why: "$file: $e" } }
+    let _ = git(dir, ["apply", "--3way", "--index", "--whitespace=nowarn", file])?
+}
+
+/// The files a patch touches.
+pub fn touched(patch: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in patch.split("\n") {
+        if l.starts_with("diff --git a/") && (try std.text.find(l, " b/")) is .Ok(i) { out.push(l[i + 3..].clone()) }
+    }
+    out
 }

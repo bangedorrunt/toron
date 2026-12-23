@@ -15,6 +15,8 @@ pub struct Item {
     pub name: str
     /// What it is in: a type, a trait, a module.
     pub owner: str
+    /// The word that defines it: `fn`, `struct`, `class`.
+    kind: str
     /// It runs: a function, not a type or a constant.
     pub runs: bool
     /// A test, or something only tests use.
@@ -242,7 +244,31 @@ priv fn Scan.add(mut s: Scan, o: Open, end: u64, f: File) {
         from -= 1
     }
     loop { if to <= o.from + 1 || f.lines[to - 1].trim() != "" { break }; to -= 1 }
-    s.out.push(Item { file: s.file, from, to, name, owner, runs: o.kind == "fn" || o.kind == "def" || o.kind == "function" || o.kind == "test", proves, words: o.words.clone(), calls: o.calls.clone(), fills: o.fills.clone(), reads: o.reads.clone() })
+    s.out.push(Item { file: s.file, from, to, name, owner, kind: o.kind.clone(), runs: o.kind == "fn" || o.kind == "def" || o.kind == "function" || o.kind == "test", proves, words: o.words.clone(), calls: o.calls.clone(), fills: o.fills.clone(), reads: o.reads.clone() })
+}
+
+/// What item `i` calls and who calls it, by name and place, so that the next question can be exact.
+pub fn Code.around(c: Code, i: u64) -> str {
+    let calls: Vec<str> = []
+    for w in c.items[i].calls {
+        let to = all(c.named, w).filter() { t => !c.items[t].proves }
+        // A name that several things have says little about which is meant.
+        if to.len() == 1 && to[0] != i && c.items[to[0]].runs { let p = c.place(to[0]); if !has(calls, p) { calls.push(p) } }
+    }
+    let by: Vec<str> = []
+    let one = all(c.named, c.items[i].name).filter({ t => !c.items[t].proves }).len() == 1
+    for u in all(c.users, c.items[i].name) { if one && u != i && !c.items[u].proves { by.push(c.place(u)) } }
+    let out = ""
+    if !calls.is_empty() { out.push("   calls ${some(calls, 14)}\n") }
+    if !by.is_empty() { out.push("   used by ${some(by, 10)}\n") }
+    out
+}
+
+pub fn Code.place(c: Code, i: u64) -> str { "${c.items[i].id()} ${c.files[c.items[i].file].path}:${c.items[i].from + 1}" }
+
+priv fn some(xs: Vec<str>, most: u64) -> str {
+    if xs.len() <= most { return std.text.join(xs, ", ") }
+    "${std.text.join(xs[..most].to_vec(), ", ")} and ${xs.len() - most} more"
 }
 
 // ---- what a goal needs
@@ -341,8 +367,16 @@ pub fn Code.slice(c: Code, goal: str, room: u64) -> Vec<u64> {
 
 // ---- what a change reaches
 
+/// Whether `patch` uses something that `other` made or changed; `c` is the code with both in.
+pub fn Code.rests(c: Code, patch: str, other: str) -> bool {
+    let used: Vec<str> = []
+    for a in c.added(patch) { for w in words(a.text) { used.push(w.clone()) } }
+    for i in c.changed(other) { if !c.items[i].proves && has(used, c.items[i].name) { return true } }
+    false
+}
+
 /// Code that reads what a change writes, and how it does.
-pub struct Reader { pub item: u64, pub why: str, near: u64 }
+pub struct Reader { pub item: u64, pub why: str, pub weight: u64 }
 
 /// What a patch adds, on the lines it has once it is in.
 priv struct Added { file: u64, line: u64, text: str }
@@ -400,6 +434,7 @@ pub fn Code.readers(c: Code, patch: str) -> Vec<Reader> {
             if c.items[q].proves || !c.items[q].runs || !has(c.items[q].reads, t) { continue }
             let from = c.items[q].name
             for u in all(c.users, from) {
+                if c.items[u].proves { continue }
                 c.reader(mut out, changed, u, "reads the table $t through ${c.items[q].id()}, and new code writes there", 3)
                 for w in c.items[u].calls {
                     // Only what is handed a row of the same kind reads it too.
@@ -413,14 +448,16 @@ pub fn Code.readers(c: Code, patch: str) -> Vec<Reader> {
         let users = all(c.users, c.items[i].name).filter() { u => !c.items[u].proves }
         if users.len() <= 6 { for u in users { c.reader(mut out, changed, u, "uses ${c.items[i].id()}, which changed", 1) } }
     }
-    out.sort_by_key() { r => 3 - r.near }
+    out.sort_by_key() { r => 3 - r.weight }
     out
 }
 
-/// Whether `x` names a type that `q` names as well: a row of the table, most of the time.
+/// Whether `x` names a kind of record that `q` names as well: a row of the table, most of the time.
 priv fn share(c: Code, q: u64, x: u64) -> bool {
-    let head = c.head(x)
-    for w in words(c.head(q)) { if upper(w.byte(0)) && !all(c.named, w).is_empty() && has(words(head), w) { return true } }
+    let head = words(c.head(x))
+    for w in words(c.head(q)) {
+        if has(head, w) && all(c.named, w).any({ i => c.items[i].kind == "struct" || c.items[i].kind == "class" || c.items[i].kind == "interface" }) { return true }
+    }
     false
 }
 
@@ -440,11 +477,11 @@ pub fn Code.head(c: Code, i: u64) -> str {
 
 priv fn has(xs: Vec<str>, x: str) -> bool { for y in xs { if y == x { return true } }; false }
 
-priv fn Code.reader(c: Code, mut out: Vec<Reader>, changed: Vec<u64>, i: u64, why: str, near: u64) {
+priv fn Code.reader(c: Code, mut out: Vec<Reader>, changed: Vec<u64>, i: u64, why: str, weight: u64) {
     if c.items[i].proves { return }
     for x in changed { if x == i { return } }
     for r in out { if r.item == i { return } }
-    out.push(Reader { item: i, why: why.clone(), near })
+    out.push(Reader { item: i, why: why.clone(), weight })
 }
 
 priv fn lower(s: str) -> str {

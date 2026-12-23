@@ -71,6 +71,8 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if now.programs[q].stage is .Waiting | .Gating && was.owner(q) == was.owner(p) { return .Some("what holds a program that came back comes back too") }
         }
     }
+    if x is .Back { moved: true, .. } { for a in 0..was.asks.len() { if now.asks[a].reds != was.asks[a].reds { return .Some("that others were quicker is nobody's failure") } } }
+    if x is .Landed { .. } && now.halt != "" { return .Some("what landed no longer stands still") }
     for s in 0..was.seats.len() {
         // A new process gets a new number, and a session keeps its own for as long as it lives.
         let fresh = x is .Called(c) && c == s && !(was.seats[s].at is .Idle && was.seats[s].ear)

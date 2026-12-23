@@ -23,23 +23,29 @@ git("add", "-A"); git("commit", "-qm", "start")
 open(f"{top}/bin/crew", "w").write(r'''#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 def toron(*a): return subprocess.run(["toron", *a], capture_output=True, text=True)
-def send(n): return toron("call", "send", json.dumps({"asks": [n]})).stdout
+def tool(name, **args): return toron("call", name, json.dumps(args)).stdout
+def table(): return tool("look", what=["table.txt"]).split("\n", 1)[1]
 def fill(i, word):
-    """Sets line i, and settles what git could not: of two versions of a line, the one that changed."""
-    table = open("table.txt").read()
+    """Sets line i, whatever others join meanwhile, and settles what git could not: of two versions of
+    a line, the one that changed."""
     def both(m): return "".join(a if b == was else b for a, was, b in zip(*(m[k].splitlines(True) for k in (1, 2, 3))))
-    table = re.sub(r"<<<<<<<[^\n]*\n(.*?)\|\|\|\|\|\|\|[^\n]*\n(.*?)=======\n(.*?)>>>>>>>[^\n]*\n", both, table, flags=re.S)
-    # In one step: a crew can be killed at any moment too.
-    open(".table", "w").write(re.sub(rf"^line {i} = .*$", f"line {i} = {word}", table, flags=re.M))
-    os.replace(".table", "table.txt")
+    for _ in range(12):
+        now, edits = table(), []
+        for m in re.finditer(r"<<<<<<<[^\n]*\n(.*?)\|\|\|\|\|\|\|[^\n]*\n(.*?)=======\n(.*?)>>>>>>>[^\n]*\n", now, re.S): edits.append({"file": "table.txt", "find": m[0], "replace": both(m)})
+        if not edits:
+            line = re.search(rf"^line {i} = .*$", now, re.M)[0]
+            if line != f"line {i} = {word}": edits = [{"file": "table.txt", "find": line, "replace": f"line {i} = {word}"}]
+        said = tool("change", edits=edits, why=f"line {i}")
+        if "JOINED" in said or ("GREEN" in said and "in between" not in said and not edits): return True
+        if "RED" in said and not "git's marks" in said: return False
 text = toron("turn", "start").stdout
 while True:
     for n, i, how, rest in re.findall(r"^Ask (\d+), work for you: fill line (\d+), (\w+)\n((?:  .*\n)*)", text, re.M):
         if "did not finish it" in rest: how = "right"
-        for k in re.findall(r"line (\d+) = broken", rest): fill(k, "full")
-        for _ in range(5):
-            fill(i, {"right": "full", "red": "broken", "short": "half"}[how])
-            if "git's marks" not in send(int(n)): break
+        # Red never leaves the bench, so this one mends it at once.
+        if how == "red" and fill(i, "broken"): sys.exit("a red change joined")
+        fill(i, "half" if how == "short" else "full")
+        tool("send", asks=[int(n)])
     r = toron("turn", "rest")
     if r.returncode: sys.exit()
     text = r.stdout
@@ -70,7 +76,7 @@ start, kills, wrong_mine = time.time(), {"tree": 0, "daemon": 0}, False
 # For a while you have changes of your own in the way: nothing may land over them, or be lost.
 at, words = start + (0.5 if os.environ.get("CALM") else 3 + rnd.random() * 5), "my own words\n"
 yours, seen = None, False
-while time.time() - start < 80:
+while time.time() - start < 150:
     time.sleep(0.15)
     if yours is None and time.time() > at: open(f"{repo}/table.txt", "w").write(words); yours = True
     if yours:
