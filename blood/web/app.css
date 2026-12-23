@@ -60,6 +60,8 @@ button { cursor: pointer }
 .press.first { background: var(--text); color: var(--bg) }
 .key { font: inherit; font-size: 11px; opacity: .55 }
 .composer { display: flex; align-items: flex-end; gap: 8px }
+.open:hover { color: var(--text) }
+.path { font-size: 18px; overflow-wrap: anywhere }
 .attach { height: 38px; padding: 0 6px; color: var(--soft); font-size: 18px }
 .attach:hover { color: var(--text) }
 .words img { max-width: 100%; max-height: 420px; border-radius: 8px }

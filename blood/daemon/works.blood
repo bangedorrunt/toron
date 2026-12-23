@@ -39,7 +39,7 @@ pub struct Mind {
 @derive(std.Json)
 pub struct Pair { key: str, text: str }
 
-priv const TIP: str = "refs/toron/tip"
+pub const TIP: str = "refs/toron/tip"
 
 pub fn Works.file(w: Works, what: str) -> str { "${w.house}/seats/${w.name}/$what" }
 

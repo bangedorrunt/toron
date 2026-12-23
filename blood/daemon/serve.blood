@@ -22,6 +22,7 @@ priv const DOWN: u32 = 17
 priv const HAND: u32 = 18
 priv const TAKE: u32 = 19
 priv const KEPT: u32 = 20
+priv const CODE: u32 = 21
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -65,6 +66,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         b.add(.Post, "/hand", HAND)?
         b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
         b.add(.Get, "/files/{name}", KEPT)?
+        b.add(.Post, "/code", CODE)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -121,6 +123,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
                 let bytes = std.sys.Fs.read("$dir/files/$name") catch { std.sys.IoError { .. } => return .Reply(http.Response.status(404)) }
                 // Whatever is in it, the browser takes it for a picture or for text, and runs nothing.
                 .Reply(http.Response.bytes(200, bytes).with_content_type(picture(name) ?? "text/plain; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "default-src 'none'; sandbox"))
+            }
+            CODE if seat == core.YOU && epoch == 0 => {
+                let repo = h.with_mutex({ mut h => h.repo.clone() })
+                .Reply(http.Response.text(200, code_of(repo, std.text.from_utf8_slice(req.body_bytes()) ?? "") catch { Refused { why } => return .Reply(http.Response.text(404, why)) }))
             }
             HAND if seat == core.YOU && epoch == 0 => {
                 try { .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hand(now, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {

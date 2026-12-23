@@ -144,3 +144,22 @@ test "a file that was handed over shows from the daemon, and by its name" {
     assert html_of("[b.txt](/x/.toron/files/cd-b.txt) and [c](/etc/passwd)").contains("href=\"files/cd-b.txt\"")
     assert title_of("![a.png](/x/.toron/files/ab-a.png)\nlike this") == "a.png"
 }
+
+test "any file can be found and shown, and keeps its place when the list changes" {
+    let m = started("x")?
+    m.on(.Find)
+    assert m.wants == ["."]
+    m.got(".", "src/a.rs\nsrc/main.rs")
+    m.on(.Seek("main"))
+    m.on(.Take)
+    assert m.at == .File(1) && m.wants == [".", "src/main.rs"]
+    m.got("src/a.rs", "not this one")
+    assert !read_all(view(m)).contains("not this one")
+    m.got("src/main.rs", "fn main() { 1 < 2 }\n")
+    let page = read_all(view(m))
+    assert page.contains("src/main.rs") && page.contains("1 lines") && page.contains("1 &lt; 2") || page.contains("&lt;")
+    m.got(".", "new.rs\nsrc/a.rs\nsrc/main.rs")
+    assert m.at == .File(2)
+    m.on(.Open("gone.rs"))
+    assert m.at == .File(3) && !read_all(view(m)).contains("&lt;")
+}

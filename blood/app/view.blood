@@ -7,6 +7,7 @@ pub fn view(m: Model) -> Node {
         .Ask(a) if a < w.asks.len() => ask_page(m, a)
         .Seat(s) if s < w.seats.len() => seat_page(m, s)
         .Join => join_page(m)
+        .File(i) if i < m.files.len() => file_page(m, i)
         _ => inbox(m)
     }
     let kids: Vec<Node> = [side(m), el("main", "main", [main])]
@@ -51,7 +52,7 @@ priv fn dot(color: str) -> Node { el("span", "dot $color", []) }
 priv fn side_row(m: Model, name: str, tail: str, color: str, place: Place) -> Node {
     let kids: Vec<Node> = [dot(color), words("span", "name", name)]
     if tail != "" { kids.push(words("span", if place == .Inbox { "count" } else { "what" }, tail)) }
-    let key = match place { .Inbox => "inbox", .Ask(a) => "o$a", .Seat(s) => "s$s", .Join => "join" }
+    let key = match place { .Inbox => "inbox", .Ask(a) => "o$a", .Seat(s) => "s$s", .Join => "join", .File(_) => "file" }
     let on = m.at == place
     el("button", if on { "row on" } else { "row" }, kids).keyed(key).when("click", .Go(place))
 }

@@ -9,6 +9,8 @@ pub enum Place {
     Seat { seat: u64 }
     /// Taking on an agent.
     Join
+    /// A file of the repository, by its number in `files`.
+    File { file: u64 }
 }
 
 /// Where words you type go.
@@ -49,6 +51,11 @@ pub struct Model {
     /// Whether all of it shows, or the newest.
     whole: bool = false
     find: Option<Find> = .None
+    /// The files there are, and what is in the one on screen, as far as the daemon has said.
+    files: Vec<str> = []
+    body: Option<str> = .None
+    /// What to ask the daemon for: a file, or `.` for all their names.
+    pub wants: Vec<str> = []
     /// The row of a program's changes you are writing about.
     line: Option<(u64, u64)> = .None
     /// What an agent to take on would be.
@@ -91,6 +98,8 @@ pub enum Msg {
     /// Goes to the picked thing.
     Take
     TakeThis { place: Place }
+    /// Shows the file at `path`.
+    Open { path: str }
 }
 
 /// Folds one line of the log, unless it does not fit.
@@ -118,7 +127,7 @@ priv fn Model.seen(mut m: Model, at: i64) {
 /// The agent whose doings are on screen.
 pub fn Model.watched(m: Model) -> Option<u64> {
     match m.at {
-        .Inbox | .Join => .None
+        .Inbox | .Join | .File(_) => .None
         .Seat(s) => if s < m.world.seats.len() { .Some(s) } else { .None }
         .Ask(a) => if a < m.world.asks.len() && m.world.asks[a].to is .Some(s) && s != core.YOU { .Some(s) } else { .None }
     }
@@ -227,7 +236,7 @@ fn Model.needs(m: Model) -> Vec<u64> {
     for a in m.world.duties(core.YOU) {
         match m.at {
             .Inbox => out.push(a)
-            .Join => {}
+            .Join | .File(_) => {}
             .Ask(top) => if under(m.world, a, top) { out.push(a) }
             .Seat(s) => if m.world.asker(a) == .Some(s) { out.push(a) }
         }
@@ -313,7 +322,13 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Resume(seat) => m.tell(.Uncap(seat))
         .Leave(seat) => { m.tell(.Retire(seat)); m.go(.Inbox) }
         .Whole => m.whole = true
-        .Find => m.find = if m.find is .None { .Some(Find.over(m, "")) } else { .None }
+        .Open(path) => {
+            let i: u64 = 0
+            while i < m.files.len() && m.files[i] != path { i += 1 }
+            if i == m.files.len() { m.files.push(path) }
+            m.go(.File(i))
+        }
+        .Find => { if m.find is .None { m.wants.push(".") }; m.find = if m.find is .None { .Some(Find.over(m, "")) } else { .None } }
         .Seek(text) => m.find = .Some(Find.over(m, text))
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
@@ -337,4 +352,23 @@ priv fn Model.go(mut m: Model, place: Place) {
     m.find = .None
     m.line = .None
     m.whole = false
+    m.body = .None
+    if place is .File(i) { m.wants.push(m.files[i].clone()) }
+}
+
+/// What the daemon said to a want.
+pub fn Model.got(mut m: Model, path: str, text: str) {
+    if path == "." {
+        // The one on screen keeps its number.
+        let now = if m.at is .File(i) { Option<str>.Some(m.files[i].clone()) } else { Option<str>.None }
+        m.files = []
+        for l in text.split("\n") { if l != "" { m.files.push(l.clone()) } }
+        if now is .Some(path) {
+            let i: u64 = 0
+            while i < m.files.len() && m.files[i] != path { i += 1 }
+            if i == m.files.len() { m.files.push(path.clone()) }
+            m.at = .File(i)
+        }
+        if m.find is .Some(f) { let was = f.text.clone(); m.find = .Some(Find.over(m, was)) }
+    } else if m.at is .File(i) && m.files[i] == path { m.body = .Some(text.clone()) }
 }

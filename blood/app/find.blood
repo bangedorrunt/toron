@@ -9,7 +9,7 @@ pub struct Find {
 
 pub struct Hit {
     pub place: Place
-    /// Objective, agent, work, question.
+    /// Objective, agent, work, question, file.
     pub what: str
     pub name: str
 }
@@ -26,6 +26,7 @@ pub fn Find.over(m: Model, text: str) -> Find {
         let what = if w.asks[a].parent is .None { "objective" } else if w.asks[a].kind is .Work { .. } { "work" } else { "question" }
         all.push(Hit { place: .Ask(a), what, name: title_of(w.asks[a].text) })
     }
+    if text.trim() != "" { for i in 0..m.files.len() { all.push(Hit { place: .File(i), what: "file", name: m.files[i].clone() }) } }
     let hits: Vec<Hit> = []
     if text.trim() == "" {
         for h in all { if hits.len() < 12u64 { hits.push(h.clone()) } }
@@ -49,7 +50,7 @@ fn finder(f: Find) -> Node {
     if rows.is_empty() { rows.push(words("div", "none", "Nothing by that name")) }
     let field = El {
         tag: "input"
-        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", "Go to an objective, an agent, or any piece of work"), ("aria-label", "Find"), ("value", f.text.clone())]
+        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", "Go to an objective, an agent, a piece of work or a file"), ("aria-label", "Find"), ("value", f.text.clone())]
         on: [("input", .Seek("")), ("Enter", .Take), ("ArrowDown", .Pick(1)), ("ArrowUp", .Pick(-1)), ("Escape", .Find)]
     }
     el("div", "veil", [el("div", "finder", [.El(field), el("div", "hits", rows)])]).keyed("find")

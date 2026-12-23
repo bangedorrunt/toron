@@ -95,6 +95,24 @@ pub fn take(handle: u64) -> u32 {
     p.reply.len().to_u32()
 }
 
+/// Takes the oldest thing to ask the daemon for, as `take` does.
+@export("page_want")
+pub fn want(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = if p.model.wants.is_empty() { "" } else { p.model.wants.remove(0) ?? "" }
+    p.reply.len().to_u32()
+}
+
+/// What the daemon answered to a want.
+@export("page_got")
+pub fn got(handle: u64, path: [u8], text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.got(std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(text))
+    true
+}
+
 /// Copies what `change` or `take` announced.
 @export("page_read")
 pub fn read(handle: u64, mut out: [u8]) -> bool {

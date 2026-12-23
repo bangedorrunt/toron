@@ -28,6 +28,17 @@ pub fn take_file(house: str, name: str, bytes: [u8]) -> str needs { std.sys.Fs }
     "${if picture(safe) is .Some(_) { "!" } else { "" }}[$safe](${if path.contains(" ") || path.contains("(") || path.contains(")") { "<$path>" } else { path.clone() }})"
 }
 
+/// The names of all files as they are on the tip, one to a line, or for a `path` what is in it.
+pub fn code_of(repo: str, path: str) -> str needs { std.sys.Process } fails { Refused } {
+    let rev = (try git(repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? "HEAD"
+    if path == "." { return git(repo, ["ls-tree", "-r", "--name-only", rev])? }
+    let what = "$rev:$path"
+    if (std.text.parse_u64(git(repo, ["cat-file", "-s", what.clone()])?) ?? 0) > 2_000_000 { fail Refused { why: "$path is too big to show" } }
+    let text = git_any(repo, ["show", what])?.said
+    if text.contains("\0") { fail Refused { why: "$path is no text" } }
+    text
+}
+
 /// The kept file that `path` means, if it is one.
 pub fn kept(house: str, path: str) -> Option<str> {
     if !path.starts_with("$house/files/") { return .None }

@@ -69,6 +69,7 @@ export async function open(wasm, root, send) {
   let seat = -1
   const flush = () => {
     for (let n; (n = e.page_take(app));) send(read(n))
+    for (let n; (n = e.page_want(app));) page.want?.(read(n))
     if (e.page_watch(app) !== seat) page.moved?.(seat = e.page_watch(app))
     soon()
   }
@@ -76,6 +77,7 @@ export async function open(wasm, root, send) {
     draw,
     clock: () => { e.page_clock(app, Date.now()); soon() },
     hear(seat, line) { lend([line], (p, n) => e.page_hear(app, seat, p, n)); soon() },
+    got(path, text) { lend([path, text], (...a) => e.page_got(app, ...a)); soon() },
     feed(line) { const ok = !!lend([line], (p, n) => e.page_feed(app, p, n)); soon(); return ok },
     event(name, target, value = '') {
       const at = target && place(root, target)
@@ -200,6 +202,10 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
     if (more && document.hidden && globalThis.Notification?.permission === 'granted') new Notification('toron needs you', { body: root.querySelector('.need .question')?.textContent ?? '', tag: 'needs' })
   }
   if (globalThis.Notification?.permission === 'default') addEventListener('click', () => Notification.requestPermission(), { once: true })
+  app.want = async path => {
+    const res = await fetch('code', { method: 'POST', body: path }).catch(() => null)
+    if (path !== '.' || res?.ok) app.got(path, res ? await res.text() : 'toron does not answer.')
+  }
   app.clock()
   listen(root, app, why => { refused.textContent = why })
   follow(app)

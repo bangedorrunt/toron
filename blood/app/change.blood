@@ -101,10 +101,31 @@ fn changes(m: Model, program: u64) -> Vec<Node> {
         }
         let top: Vec<Node> = [words("span", "name", f.path)]
         if f.word != "" { top.push(words("span", "what", f.word)) }
+        if f.word != "gone" && f.word != "not text" { top.push(words("button", "what open", "Open").when("click", .Open(f.path.clone()))) }
         if f.plus > 0 { top.push(words("span", "plus", "+${f.plus}")) }
         if f.minus > 0 { top.push(words("span", "minus", "-${f.minus}")) }
         let file = el("details", "file", [el("summary", "top", top), el("div", "code", rows)])
         out.push(if f.plus + f.minus <= 80 { file.with("open", "") } else { file })
     }
     out
+}
+
+/// The most lines that are shown of one file.
+priv const LINES: u64 = 5000
+
+/// One file as it is now.
+fn file_page(m: Model, i: u64) -> Node {
+    let path = m.files[i]
+    let kids: Vec<Node> = [words("h1", "title path", path)]
+    if m.body is .Some(text) {
+        let lines: Vec<str> = []
+        for l in text.trim_end().split("\n") { if lines.len() < LINES { lines.push(l.clone()) } }
+        let all = text.trim_end().split("\n").len()
+        kids.push(words("div", "from", "$all lines, with every change that is green so far${if all > LINES { "; the first $LINES" } else { "" }}"))
+        let s = ""
+        let colors = colored(path, lines)
+        for n in 0..colors.len() { s.push("<div class=\"code-line same\"><span class=number>${n + 1}</span><span class=text>${if colors[n] == "" { " " } else { colors[n].clone() }}</span></div>") }
+        kids.push(el("div", "card", [html("div", "code", s)]))
+    }
+    el("div", "page", kids).keyed("file")
 }
