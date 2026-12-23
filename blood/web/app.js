@@ -168,4 +168,7 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   let stop = new AbortController()
   app.moved = seat => { stop.abort(); stop = new AbortController(); watch(app, seat, stop.signal) }
   setInterval(app.clock, 10000)
+  // What everything took, now and then.
+  const spent = () => read('said/0', null, line => app.hear(0, line)).catch(() => {})
+  spent(); setInterval(spent, 60000)
 }

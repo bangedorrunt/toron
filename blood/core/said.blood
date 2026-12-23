@@ -8,7 +8,8 @@ pub struct Said {
     /// The same thing told again, further on: a tool that has ended by now.
     pub id: str = ""
     /// `text` it wrote, `think` it thought, `tool` it ran, `use` it cost. `for` says that what
-    /// follows is in pursuit of ask `id`, one of those that began with you.
+    /// follows is in pursuit of ask `id`, one of those that began with you. `spent`
+    /// is what ask `id` took in all, `given` the number of calls.
     pub kind: str
     pub text: str = ""
     /// The tool, what it was given, and how long it took.

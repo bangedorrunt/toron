@@ -70,6 +70,14 @@ test "the doings of one agent never show under another" {
     assert !read_all(view(m)).contains("3 files")
 }
 
+test "an ask shows what it took" {
+    let m = started("x")?
+    m.on(.Go(.Ask(0)))
+    m.hear(core.YOU, core.Said { kind: "spent", id: "0", given: "4", read: 90_000 })
+    m.hear(core.YOU, core.Said { kind: "spent", id: "0", given: "12", read: 1_230_000 })
+    assert read_all(view(m)).contains("12 calls that read 1.2M tokens") && m.acts.is_empty()
+}
+
 test "the finder goes where it says" {
     let m = started("Make it fast")?
     m.on(.Find)

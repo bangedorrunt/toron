@@ -127,8 +127,11 @@ fn used(m: Model) -> str {
     "${short(last)} tokens in mind, ${short(wrote)} written"
 }
 
-/// What the agent on screen spent from `from` to `to`, in words; empty when unknown.
-fn spent(m: Model, from: i64, to: i64) -> str {
+/// What ask `a` took, with all under it where it began with you, in words; empty when unknown.
+fn spent(m: Model, a: u64) -> str {
+    for (of, calls, read) in m.costs { if of == a { return ", $calls calls that read ${short(read)} tokens" } }
+    let from = m.raised[a]
+    let to = m.ended[a]
     let calls: u64 = 0
     let read: u64 = 0
     for a in m.acts { if a.said.kind == "use" && a.said.at >= from && (to == 0 || a.said.at <= to) { calls += 1; read += a.said.read } }

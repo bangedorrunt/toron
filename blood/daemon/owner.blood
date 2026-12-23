@@ -134,8 +134,8 @@ fn status(w: core.World) -> str {
 /// What one model did, or what one thing you asked for took.
 priv struct Tally { of: str, landed: u64 = 0, back: u64 = 0, calls: u64 = 0, read: u64 = 0, wrote: u64 = 0 }
 
-/// A few lines for each thing you asked for, or for each model, for who picks one.
-priv fn tallies(w: core.World, house: str, by_ask: bool) -> str needs { std.sys.Fs } {
+/// Tallies for each ask that began with you, by its number, or for each model.
+priv fn tally(w: core.World, house: str, by_ask: bool) -> Vec<Tally> needs { std.sys.Fs } {
     let all: Vec<Tally> = []
     if by_ask {
         for a in 0..w.asks.len() {
@@ -168,8 +168,20 @@ priv fn tallies(w: core.World, house: str, by_ask: bool) -> str needs { std.sys.
             last = one
         }
     }
+    all
+}
+
+/// What each thing you asked for took, as lines for the app.
+pub fn spent(w: core.World, house: str) -> str needs { std.sys.Fs } {
     let s = ""
-    for t in all {
+    for t in tally(w, house, true) { if t.calls > 0 { s.push("${std.json.encode(core.Said { kind: "spent", id: t.of.clone(), given: "${t.calls}", read: t.read, wrote: t.wrote })}\n") } }
+    s
+}
+
+/// A few lines for each thing you asked for, or for each model, for who picks one.
+priv fn tallies(w: core.World, house: str, by_ask: bool) -> str needs { std.sys.Fs } {
+    let s = ""
+    for t in tally(w, house, by_ask) {
         if t.calls == 0 && by_ask { continue }
         let name = if by_ask { "${t.of}  ${w.asks[std.text.parse_u64(t.of) ?? 0].text.split("\n")[0]}" } else { t.of.clone() }
         s.push("$name\n  ${t.landed} landed, ${if by_ask { "" } else { "${t.back} came back, " }}${t.calls} calls, ${t.read / 1000}k tokens read, ${t.wrote / 1000}k written${if t.landed > 0 { ", ${t.calls / t.landed} calls to a piece" } else { "" }}\n")

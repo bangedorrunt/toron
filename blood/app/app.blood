@@ -44,6 +44,8 @@ pub struct Model {
     /// What the agent on screen has done so far, and whose that is.
     pub acts: Vec<Act> = []
     acting: Option<u64> = .None
+    /// What each ask that began with you took: calls, and tokens read.
+    costs: Vec<(u64, u64, u64)> = []
     /// Whether all of it shows, or the newest.
     whole: bool = false
     find: Option<Find> = .None
@@ -124,6 +126,12 @@ pub fn Model.watched(m: Model) -> Option<u64> {
 
 /// One line of what `seat` does. Another agent's line starts over.
 pub fn Model.hear(mut m: Model, seat: u64, move s: core.Said) {
+    if s.kind == "spent" {
+        let a = std.text.parse_u64(s.id) ?? return
+        m.costs.retain({ c => c.0 != a })
+        m.costs.push((a, std.text.parse_u64(s.given) ?? 0, s.read))
+        return
+    }
     if m.acting != .Some(seat) { m.acts = []; m.acting = .Some(seat) }
     if s.kind == "for" { return }
     if s.id != "" {

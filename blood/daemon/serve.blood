@@ -95,7 +95,11 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             }
             SAID if seat == core.YOU => {
                 let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
-                if who == core.YOU || !h.with_mutex({ mut h => who < h.world.seats.len() }) { return .Reply(http.Response.status(404)) }
+                if who == core.YOU {
+                    let (w, dir) = h.with_mutex({ mut h => (h.world.clone(), h.dir.clone()) })
+                    return .Reply(http.Response.text(200, spent(w, dir)))
+                }
+                if !h.with_mutex({ mut h => who < h.world.seats.len() }) { return .Reply(http.Response.status(404)) }
                 let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
                 stays(open, meta, .Said { seat: who, next: from })
             }
