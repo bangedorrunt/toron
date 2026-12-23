@@ -11,7 +11,9 @@ version until that is retired.
     toron ask "What you want done"
 
 `toron boot on` has your machine start it whenever you sign in. `toron` alone lists the rest. Agents are Claude Code, opencode or pi, each in a pane of rex or tmux that you can
-watch and type into. A file `.toron-check` at the root of the repository is what everything has to pass to land.
+watch and type into. A file `.toron-check` at the root of the repository is what everything has to pass to land. Every
+change an agent makes runs it, so keep it quick, a minute at most; what takes longer belongs into the check of the work
+that needs it. `.toron-fix` beside it, a formatter say, is run on every change before that.
 
 ## How it works
 
