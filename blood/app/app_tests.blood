@@ -376,3 +376,61 @@ test "marks show how they will read while you type, plain words do not" {
     m.on(.Draft { to: .New, text: "with `code`" })
     assert m.says("<code>code</code>")
 }
+
+test "a phone is let in by a code that runs out" {
+    let m = Model {}
+    m.now = 1000
+    assert m.feed("0 ${std.json.encode(state([]))}")
+    m.on(.Go(.Settings { tab: "phone" }))
+    let looked = m.out[m.out.len() - 1].clone()
+    assert looked.path == "wish" && m.says("Looking for Tailscale")
+    m.reply(looked.id, true, std.json.encode(core.Done.Way { at: "", why: "", ready: true }))
+    assert m.says("Closed") && !m.says("Add a phone")
+    m.on(.Way(true))
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Way { at: "https://studio.tail1.ts.net", why: "", ready: true }))
+    m.on(.Ask { kind: .Phone, hub: "", back: false })
+    assert m.out[m.out.len() - 1].path == "pair"
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Invited { code: "ABCD2345", until: 301_000 }))
+    assert m.says("ABCD 2345") && m.says("runs out in 5 min")
+    m.now = 301_000
+    assert m.says("This code has run out.") && !m.says("ABCD")
+    m.now = 2000
+    // Once it is in, the code is gone from the screen.
+    let s = state([])
+    s.guests = [core.Guest { id: 1, name: "iPhone", since: 2000 }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.dialog is .None && m.says("iPhone") && m.says("let in just now")
+}
+
+test "a code for the camera is the one another reader could read" {
+    // Codes made the same way were read back by OpenCV's reader, up to the longest that fits.
+    let rows = qr("hi") ?? []
+    let said: Vec<str> = []
+    for r in rows { let line = ""; for c in r { line.push(if c { "#" } else { "." }) }; said.push(line) }
+    assert said == [
+        "#######..####.#######"
+        "#.....#..##.#.#.....#"
+        "#.###.#.##.##.#.###.#"
+        "#.###.#.##..#.#.###.#"
+        "#.###.#.#..##.#.###.#"
+        "#.....#.##..#.#.....#"
+        "#######.#.#.#.#######"
+        "........#.###........"
+        "#.#####.....#.#####.."
+        ".###.#.#..#.#..#....#"
+        "..##..##.#.#.#..####."
+        "###.#....#.....##.#.."
+        "###.#.#....#.#..#.#.#"
+        "........#..####..#..#"
+        "#######...#.#.##...#."
+        "#.....#.#######..#..#"
+        "#.###.#.#...#..#..#.."
+        "#.###.#.###.#..#..#.."
+        "#.###.#.#..#.#..###.."
+        "#.....#..##....##.#.."
+        "#######.#.##.#..####."
+    ]
+    assert (qr("https://studio-of-somebody-with-a-long-name.tail1a2b3c.ts.net:8443/#pair=ABCD2345") ?? []).len() == 37
+    let long = "x"
+    for _ in 0..7 { long.push(long.clone()) }
+    assert qr(long) is .None
+}

@@ -145,6 +145,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             let _ = try std.sys.Fs.write_atomic(last, std.bytes.of_str(std.json.encode(all)))
             .Models { models: all }
         }
+        .Way(open) => way(open)?
         .Have => {
             let harnesses: Vec<str> = []
             for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"], 10) is .Some(_) { harnesses.push(h.clone()) } }

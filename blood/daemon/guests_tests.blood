@@ -1,0 +1,34 @@
+namespace toron
+
+test "a code opens the door once, for five minutes, and closes it to a guesser" {
+    let code = word_of([0, 1, 2, 3, 255, 4, 5, 6, 7, 8]) ?? ""
+    assert code == "23456789" && word_of([255, 254, 253, 1]) is .None
+    let fresh: Option<Invite> = .Some(Invite.new(code, 1000))
+    let once = fresh.clone()
+    assert opens(mut once, "2345-6789", 1001) && once is .None && !opens(mut once, code, 1002)
+    let late = fresh.clone()
+    assert !opens(mut late, code, 1000 + 300_000) && late is .None
+    let guessed = fresh.clone()
+    for _ in 0..4 { assert !opens(mut guessed, "AAAAAAAA", 1001) && guessed is .Some(_) }
+    assert !opens(mut guessed, "", 1001) && guessed is .None && !opens(mut guessed, code, 1001)
+}
+
+test "a device is named in a few words" {
+    assert device("  iPhone ") == "iPhone" && device("") == "A device"
+    assert device("a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e").len() <= 40
+}
+
+test "the way in through a tailnet is read from what Tailscale says" {
+    let up = "{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"studio.tail1a.ts.net.\"}}"
+    let served = "{\"TCP\":{\"443\":{\"HTTPS\":true}},\"Web\":{\"studio.tail1a.ts.net:443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:7000\"}}}}}"
+    let way = way_of(up, served, 7000)
+    assert way.at == "https://studio.tail1a.ts.net" && way.port == 443
+    // Another program has that port: toron takes the next and leaves it alone.
+    let other = way_of(up, served, 7001)
+    assert other.at == "" && other.port == 8443
+    assert way_of(up, "{}", 7000).port == 443
+    assert way_of("{\"BackendState\":\"NeedsLogin\"}", "{}", 7000).why.contains("sign in")
+    // What the whole internet can reach is no way in.
+    let open = way_of(up, "${served[..served.len() - 1]},\"AllowFunnel\":{\"studio.tail1a.ts.net:443\":true}}", 7000)
+    assert open.at == "" && open.why.contains("internet")
+}

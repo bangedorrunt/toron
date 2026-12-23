@@ -21,6 +21,10 @@ const LIST = ['muse-ember-1.1-free', 'big'].map(id => `opencode/${id}\n${JSON.st
 program('mine', [`f=${top}/$TORON_SEAT`, 'n=0; while [ -e "$f.env$n" ]; do n=$((n+1)); done', 'toron turn start > "$f.brief$n"', 'env | grep ^TORON_ > "$f.new"', 'mv "$f.new" "$f.env$n"', 'exec sleep 9999'])
 program('opencode', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', `if [ "$1" = models ]; then echo '${LIST}'; exit 0; fi`, 'exec sleep 9999'])
 program('claude', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', 'exec sleep 9999'])
+// Tailscale as far as toron asks it: one https address that can be put before a port here.
+program('tailscale', [`w=${top}/way`, 'case "$*" in', `  "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"studio.tail1.ts.net."}}';;`,
+  '  "serve status --json") if [ -e "$w" ]; then echo "{\\"TCP\\":{\\"443\\":{\\"HTTPS\\":true}},\\"Web\\":{\\"studio.tail1.ts.net:443\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$(cat "$w")\\"}}}}}"; else echo "{}"; fi;;',
+  '  "serve --bg --https=443 "*) echo "$4" > "$w";;', '  "serve --https=443 off") rm "$w";;', '  *) exit 1;;', 'esac'])
 const env = { PATH: `${top}/bin:/usr/bin:/bin`, HOME: top + '/home', TORON_HOME: top + '/home/.toron' }
 fs.mkdirSync(env.HOME); fs.writeFileSync(env.HOME + '/.gitconfig', '[user]\nname = y\nemail = y@l\n[init]\ndefaultBranch = main\n')
 
@@ -41,8 +45,9 @@ globalThis.fetch = (p, o = {}) => real(new URL(p, base), { ...o, headers: { auth
 const vc = new VirtualConsole(); vc.on('jsdomError', e => errors.push(String(e.stack ?? e)))
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: base, virtualConsole: vc }), d = window.document
 window.Element.prototype.scrollTo = function (o) { this.scrollTop = o.top ?? 0 }
+let on = window
 const put = (k, get) => Object.defineProperty(globalThis, k, { get, configurable: true })
-for (const k of ['document', 'Event', 'MouseEvent', 'history', 'location', 'innerWidth', 'innerHeight']) put(k, () => window[k])
+for (const k of ['document', 'Event', 'MouseEvent', 'history', 'location', 'innerWidth', 'innerHeight']) put(k, () => on[k])
 put('localStorage', () => ({ getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v } }))
 globalThis.getComputedStyle = window.getComputedStyle.bind(window)
 globalThis.addEventListener = window.addEventListener.bind(window)
@@ -162,6 +167,24 @@ try {
   await press('ada', '.caps'); await sees('a captain has its page', 'Delete ada', '.page'); await type('textarea.inp', 'Small steps.'); await press('Save', '.page'); need('what it keeps in mind changes', await until(async () => (await world()).seats[1].words === 'Small steps.')); keep('14-captain')
   await press('Delete', '.page'); await sees('it asks before', 'Delete ada?', '.dlg'); keep('15-sure'); await press('Delete', '.dlg .ft'); need('the captain is gone', await until(() => !has('ada', '.caps'))); await sees('its thread stays', 'fetch the weather', '.thrs')
 
+  // Letting a phone in: it speaks to the app like any device that has no key.
+  await press('Settings', '.foot'); await press('Phone', '.page'); await sees('no phone gets in before you say so', 'Closed', '.page')
+  await press('Open', '.page'); await sees('the app has an address in your tailnet', 'https://studio.tail1.ts.net', '.page'); keep('17-way')
+  const site = 'https://studio.tail1.ts.net', guest = (p, o = {}) => real(new URL(p, base), { ...o, headers: { origin: site, 'x-forwarded-proto': 'https', ...o.headers } })
+  await press('Add a phone', '.page'); await until(() => $('.told b')); need('a picture to scan and a code show', $('.qr img')?.src.startsWith('data:image/svg')); keep('18-code')
+  const code = txt('.told b').replace(' ', ''), come = c => real(new URL('enter', base), { method: 'POST', body: JSON.stringify({ code: c, name: 'iPhone' }) })
+  need('a page from somewhere else gets nowhere', (await guest('enter', { method: 'POST', body: '{}' })).status === 403)
+  need('nobody comes in without a key', (await real(new URL('ready', base))).status === 401); need('or with a wrong code', (await come('AAAAAAAA')).status === 403)
+  const inn = await come(code.toLowerCase()), cookie = (inn.headers.get('set-cookie') ?? '').split(';')[0], as = { cookie }
+  need('the code lets it in', inn.ok && /HttpOnly/.test(inn.headers.get('set-cookie')) && !cookie.includes(key), String(inn.status)); need('and only once', (await come(code)).status === 403)
+  await sees('it stands in the list', 'iPhone', '.page'); need('and the code is gone', !$('.app .veil'))
+  const its = (p, o = {}) => real(new URL(p, base), { ...o, headers: as })
+  need('the phone sees what you see', (await its('ready')).ok && (await its('p/2/world')).ok); need('but lets nobody else in', (await its('pair', { method: 'POST', body: '' })).status === 403 && (await its('gone', { method: 'POST', body: '{"Guest":{"id":1}}' })).status === 403 && (await its('wish', { method: 'POST', body: '{"Way":{"open":true}}' })).status === 403)
+  const line = (await its('feed?at=')).body.getReader(); await line.read(); let ended = false; (async () => { try { while (!(await line.read()).done); } catch {} ended = true })()
+  need('no key of a phone is kept as it is', !fs.readFileSync(env.TORON_HOME + '/projects', 'utf8').includes(cookie.split('=')[1]))
+  await press('Put out', '.page'); await press('Put out', '.dlg .ft'); need('put out, it gets nowhere', await until(async () => (await its('ready')).status === 401)); need('and hears nothing more', await until(() => ended))
+  await press('Close', '.page'); await sees('the way closes', 'Closed', '.page')
+
   // The phone: by finger.
   window.innerWidth = 390
   const ev = (t, x, y, el, at) => { const q = new window.Event(t, { bubbles: true, cancelable: true }); Object.assign(q, { clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, pointerType: 'touch' }); Object.defineProperty(q, 'timeStamp', { value: at }); el.dispatchEvent(q) }
@@ -171,6 +194,21 @@ try {
   await press('Captains', '.dock'); need('the dock changes the list', await until(() => $('.side').dataset.tab === 'captains')); await press('Threads', '.dock')
   await press('Add project', '.find'); await until(() => $('.grab')); await swipe($('.grab'), 0, 50, 900); need('a small pull leaves the sheet', !!$('.app .veil')); await swipe($('.grab'), 0, 220, 300); need('a long one takes it down', await until(() => !$('.app .veil')))
   await swipe($('.swipe .card'), -140, 2, 300); need('a row opens to the left', !!$('.swipe.slid')); keep('16-phone')
+
+  // The phone's own page: it was not let in, the code it brings is old, and the one it types is right.
+  const phone = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: base + '#pair=OLDCODE2', virtualConsole: vc }).window, near = globalThis.fetch
+  const invite = async () => (await near('pair', { method: 'POST', body: '' })).json(), fresh = (await invite()).code
+  let ticket = ''
+  phone.Element.prototype.scrollTo = () => {}
+  on = phone; globalThis.fetch = async (p, o = {}) => { const res = await real(new URL(p, base), { ...o, headers: { cookie: ticket } }); ticket = (res.headers.get('set-cookie') ?? ticket).split(';')[0]; return res }
+  globalThis.addEventListener = phone.addEventListener.bind(phone)
+  await import(here + '/web/app.js?phone')
+  const page = () => phone.document.body.textContent
+  need('a page with an old code is told so and asks for another', await until(() => phone.document.querySelector('.lock') && page().includes('A code works once'))); need('and the code is out of its address', !phone.location.hash)
+  if (out) fs.writeFileSync(out + '/19-lock.html', phone.document.documentElement.outerHTML)
+  phone.document.querySelector('.lock input').value = fresh.toLowerCase(); phone.document.querySelector('.lock form').dispatchEvent(new phone.Event('submit', { bubbles: true, cancelable: true }))
+  need('with the right one it opens', await until(() => !phone.document.querySelector('.lock') && page().includes('fetch the weather')), page().slice(0, 300))
+  on = window; globalThis.fetch = near
   need('nothing broke on the way', !errors.length, errors.slice(0, 3).join('\n').slice(0, 1500))
 } catch (e) { need('the walk goes to its end', false, String(e.stack).slice(0, 700)) }
 for (const p of [1, 2]) await fetch(`p/${p}/down`, { method: 'POST', body: '' }).catch(() => {})

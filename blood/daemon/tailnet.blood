@@ -1,0 +1,61 @@
+/// The way from a phone to this app: Tailscale's own `serve`, which gives it an https address that only
+/// your tailnet can open. toron itself listens to this machine alone.
+namespace toron
+
+/// How things stand: the address, or why there is none, and the https port that is or would be taken.
+@derive(Eq)
+struct Way { at: str = "", why: str = "", port: u64 = 0 }
+
+priv const PORTS: [u64; 4] = [443, 8443, 10443, 11443]
+
+/// Reads Tailscale's `status --json` and `serve status --json` for the app behind `door`.
+fn way_of(status: str, serve: str, door: u64) -> Way {
+    let s = std.json.Value.parse(status) ?? return Way { why: "Tailscale says nothing toron understands" }
+    if (s.get("BackendState") ?? std.json.Value.Null).as_str() != .Some("Running") { return Way { why: "Tailscale is here but not connected: sign in to it on this machine" } }
+    let me = s.get("Self") ?? std.json.Value.Null
+    let name = (me.get("DNSName") ?? std.json.Value.Null).as_str() ?? ""
+    if name.ends_with(".") { name = name[..name.len() - 1].clone() }
+    if name == "" { return Way { why: "your tailnet gives this machine no name: turn on MagicDNS in Tailscale's settings" } }
+    let v = std.json.Value.parse(serve) ?? std.json.Value.Null
+    let web = v.get("Web") ?? std.json.Value.Null
+    let tcp = v.get("TCP") ?? std.json.Value.Null
+    let funnel = v.get("AllowFunnel") ?? std.json.Value.Null
+    let next: u64 = 0
+    for p in PORTS {
+        let host = "$name:$p"
+        let page = ((web.get(host) ?? std.json.Value.Null).get("Handlers") ?? std.json.Value.Null).get("/") ?? std.json.Value.Null
+        let to = (page.get("Proxy") ?? std.json.Value.Null).as_str() ?? ""
+        if to == "http://127.0.0.1:$door" || to == "http://localhost:$door" {
+            if (funnel.get(host) ?? std.json.Value.Null).as_bool() == .Some(true) { return Way { why: "Tailscale's Funnel opens this address to the whole internet: turn that off first", port: p } }
+            return Way { at: if p == 443 { "https://$name" } else { "https://$name:$p" }, port: p }
+        }
+        if next == 0 && (tcp.get("$p") ?? std.json.Value.Null) is .Null { next = p }
+    }
+    if next == 0 { return Way { why: "other programs have every port toron would use in your tailnet" } }
+    Way { port: next }
+}
+
+priv fn tailscale(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    // The Mac app brings its program along but puts it nowhere.
+    let mac = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    let argv: Vec<str> = [if there(mac) { mac } else { "tailscale" }]
+    for a in args { argv.push(a.clone()) }
+    ran("/", argv, 20)?
+}
+
+/// Opens or closes the way, or only looks when `open` is `None`.
+fn way(open: Option<bool>) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let door = door_at("${app_home()}/door") ?? fail Refused { why: "the app is not running here" }
+    let status = tailscale(["status", "--json"]) catch { Refused { why } => return core.Done.Way { at: "", why: if why.contains("not installed") { "" } else { why }, ready: false } }
+    let now = way_of(status, tailscale(["serve", "status", "--json"])?, door.port.to_u64())
+    if open == .Some(true) && now.at == "" && now.why == "" {
+        // Where the tailnet does not allow this yet, it prints an address and waits.
+        let _ = tailscale(["serve", "--bg", "--https=${now.port}", "http://127.0.0.1:${door.port}"]) catch { Refused { why } => fail Refused { why: if why.starts_with("no answer") { "Your tailnet does not allow this yet. Turn on HTTPS certificates in Tailscale's settings, under DNS, and try again." } else { "Tailscale: $why" } } }
+        now = way_of(status, tailscale(["serve", "status", "--json"])?, door.port.to_u64())
+    }
+    if open == .Some(false) && now.at != "" {
+        let _ = tailscale(["serve", "--https=${now.port}", "off"])?
+        now = way_of(status, tailscale(["serve", "status", "--json"])?, door.port.to_u64())
+    }
+    .Way { at: now.at, why: now.why, ready: true }
+}

@@ -7,7 +7,7 @@ pub struct Kept { pub id: u64, pub path: str, pub name: str }
 
 /// What is kept in `~/.toron` between runs: the projects, and the machines by the name rex has for them.
 @derive(std.Json)
-pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<str> = [], pub marks: Vec<core.Mark> = [] }
+pub struct Shelf { pub next: u64 = 1, pub projects: Vec<Kept> = [], pub machines: Vec<str> = [], pub marks: Vec<core.Mark> = [], pub guests: Vec<Kin> = [] }
 
 /// One project or machine, and the last look at its door.
 struct Watched {
@@ -39,12 +39,13 @@ priv struct Hub {
     /// Counts what the page has to hear of.
     turn: u64 = 1
     streams: Vec<Stream> = []
+    invite: Option<Invite> = .None
     looked: i64 = 0
     down: bool = false
 }
 
 /// A reply that goes on.
-priv struct Stream { request: u64, what: Going }
+priv struct Stream { request: u64, by: u64 = 0, what: Going }
 priv enum Going {
     /// A wish that is being done, whose answer comes in this file.
     Wish { file: str }
@@ -71,6 +72,7 @@ fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.
 
 fn Hub.state(h: Hub) -> core.State {
     let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone() }
+    for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { s.machines.push(core.Reached { label: h.shelf.machines[i].clone(), stand: h.machines[i].stand.clone() }) }
     s
@@ -344,10 +346,14 @@ priv const H_MACHINE: u32 = 8
 priv const H_READY: u32 = 9
 priv const H_DOWN: u32 = 10
 priv const H_MARK: u32 = 11
+priv const H_PAIR: u32 = 12
+priv const H_ENTER: u32 = 13
+/// Somebody at this machine; the others count from 1.
+priv const HOST: u64 = 0
 
 priv fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
 
-priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net } {
+priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let big = http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) }
         b.add(.Get, "/", H_PAGE)?
@@ -359,6 +365,8 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/gone", H_GONE)?
         b.add(.Post, "/down", H_DOWN)?
         b.add(.Post, "/mark", H_MARK)?
+        b.add(.Post, "/pair", H_PAIR)?
+        b.add(.Post, "/enter", H_ENTER)?
         b.add(.Get, "/p/{id}/*rest", H_PROJECT)?
         b.add(.Post, "/p/{id}/*rest", H_PROJECT + 100, big)?
         b.add(.Get, "/m/{label}/*rest", H_MACHINE)?
@@ -371,18 +379,39 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let query = std.text.from_utf8_slice(req.query()) ?? ""
         let given = query_value(query, "key") ?? ""
         let host = req.header("host") ?? ""
-        let (key, port) = hub.with_mutex({ mut h => (h.key.clone(), h.port) })
+        let (key, port, guests) = hub.with_mutex({ mut h => (h.key.clone(), h.port, h.shelf.guests.clone()) })
         if req.route_id() == H_PAGE {
             if given == "" { return .Reply(file(web, "index.html")) }
             // The key moves from the address into a cookie that no script can read. It is named after the
             // port, since a browser sends the cookies of one localhost to all of them.
             if !same(key, given) { return .Reply(http.Response.text(401, "this key does not open toron")) }
-            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron$port=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
+            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", ticket(port, given, false)))
         }
         // A page of some other local server could speak with your cookie, so it has to be our own; through a
         // tailnet it comes over https.
         if req.header("origin") is .Some(from) { if from != "http://$host" && from != "https://$host" { return .Reply(http.Response.text(403, "not from here")) } }
-        if !same(key, req.bearer() ?? cookie(req.header("cookie") ?? "", "toron$port") ?? "") { return .Reply(http.Response.text(401, "who are you?")) }
+        if req.route_id() == H_ENTER {
+            let come = std.json.decode_bytes<Come>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "with which code?"))
+            let own = hex(std.sys.Random.bytes(32) catch { _ => return .Reply(http.Response.status(503)) })
+            return hub.with_mutex({ mut h =>
+                if !opens(mut h.invite, come.code, now_ms()) { return http.Outcome.Reply(http.Response.text(403, "That code does not open toron. A code works once, for five minutes: ask for a new one in Settings, under Phone.")) }
+                h.shelf.guests.push(Kin { id: h.shelf.next, name: device(come.name), since: now_ms(), seal: seal_of(own) })
+                h.shelf.next += 1
+                h.turn += 1
+                h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
+                http.Outcome.Reply(http.Response.status(200).with_header("Set-Cookie", ticket(port, own, req.header("origin") == .Some("https://$host"))))
+            })
+        }
+        let shown = req.bearer() ?? cookie(req.header("cookie") ?? "", "toron$port") ?? ""
+        let by = HOST
+        if !same(key, shown) {
+            let seal = seal_of(shown)
+            for g in guests { if same(g.seal, seal) { by = g.id } }
+            if by == HOST { return .Reply(http.Response.text(401, "who are you?")) }
+        }
+        // Who may come in is said at the machine itself.
+        let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_)) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
+        if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
             H_READY => .Reply(http.Response.status(200))
             H_FEED => {
@@ -397,7 +426,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     if k == lines.len() { lines.push(Line { who: one, got: std.bytes.Bytes.new() }) }
                     lines[k].at.push((rest, n))
                 }
-                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Feed { turn: 0, beat: 0, lines } }) })
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Feed { turn: 0, beat: 0, lines } }) })
                 .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
             }
             H_WISH => {
@@ -430,6 +459,13 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 let mark = std.json.decode_bytes<core.Mark>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "remember what?"))
                 .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.mark(mark)) is .Ok(_) }) { 200 } else { 503 }))
             }
+            H_PAIR => {
+                let code = word_of(std.sys.Random.bytes(64) catch { _ => return .Reply(http.Response.status(503)) }) ?? return .Reply(http.Response.status(503))
+                let invite = Invite.new(code, now_ms())
+                let said = std.json.encode(core.Invited { code, until: invite.until })
+                hub.with_mutex({ mut h => h.invite = .Some(invite.clone()) })
+                .Reply(http.Response.text(200, said))
+            }
             H_DOWN => {
                 hub.with_mutex({ mut h => h.down = true })
                 .Reply(http.Response.status(200))
@@ -453,6 +489,9 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         hub.with_mutex({ mut h =>
             for i in 0..h.streams.len() {
                 if h.streams[i].request != flight.raw() { continue }
+                // One that was put out hears no more.
+                let by = h.streams[i].by
+                if by != HOST && !h.shelf.guests.any({ g => g.id == by }) { return http.PullStep.Abort }
                 let what = h.streams[i].what.clone()
                 match what {
                     .Wish(file) => {
@@ -502,6 +541,7 @@ fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net } fai
             let _ = try h.machines.remove(i)
             break
         }
+        .Guest(id) => h.shelf.guests.retain({ g => g.id != id })
     }
     h.turn += 1
     h.save()?
@@ -565,6 +605,12 @@ fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read("$web/$name") catch { std.sys.IoError { .. } => return http.Response.status(404) }
     http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 }
+
+/// What a device that wants in says.
+@derive(std.Json)
+priv struct Come { code: str, name: str = "" }
+
+priv fn ticket(port: u16, key: str, safe: bool) -> str { "toron$port=$key; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${if safe { "; Secure" } else { "" }}" }
 
 fn cookie(header: str, name: str) -> Option<str> {
     for pair in header.split(";") { 

@@ -9,6 +9,10 @@ There you add a project (a new one, a folder, a clone from GitHub, or one on ano
 say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
 looks after all your projects at once, on a phone too. `toron boot on` starts it whenever you sign in.
 
+A phone reaches it over Tailscale, your own private network: Settings, Phone opens the app to your devices there and
+shows a code to scan, good once and for five minutes. Every phone gets a key of its own and can be put out again.
+Nothing is open to the internet.
+
 The same from a terminal, for the repository you are in:
 
     toron doctor                                        whether everything is here

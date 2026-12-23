@@ -23,6 +23,8 @@ pub enum Wish {
     Have
     /// The models a harness offers, asked from itself.
     Models { harness: str }
+    /// The address a phone finds this app at: looks, or opens and closes it.
+    Way { open: Option<bool> }
 }
 
 /// What came of a wish.
@@ -35,6 +37,8 @@ pub enum Done {
     Hosts { labels: Vec<str> }
     /// `why` when these are from the last time it answered.
     Models { models: Vec<Model>, why: str = "" }
+    /// Without an address `why` says what is missing, if something is; not `ready` when there is no Tailscale.
+    Way { at: str, why: str, ready: bool }
     No { why: str }
 }
 
@@ -52,7 +56,13 @@ pub enum Stand { Up, Coming, No { why: str } }
 
 /// All that one machine's app looks after.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [] }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [] }
+/// A phone or another computer that was let in.
+@derive(std.Json, Eq)
+pub struct Guest { pub id: u64, pub name: str, pub since: i64 }
+/// A code that lets one in, until then.
+@derive(std.Json, Eq)
+pub struct Invited { pub code: str, pub until: i64 }
 /// Something to remember about your things that is no work, the same on every page of yours.
 @derive(std.Json, Eq)
 pub struct Mark { pub key: str, pub value: str }
@@ -63,4 +73,4 @@ pub struct Reached { pub label: str, pub stand: Stand }
 
 /// What an app can let go of. The files stay.
 @derive(std.Json, Eq)
-pub enum Part { Project { id: u64 }, Machine { label: str } }
+pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 } }

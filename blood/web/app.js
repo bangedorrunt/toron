@@ -212,6 +212,27 @@ async function read(path, signal, each) {
 
 const pause = ms => new Promise(go => setTimeout(go, ms))
 
+// What a device calls itself when it asks to be let in.
+const device = () => /iPhone|iPad|Android|Mac|Windows|Linux/.exec(navigator.userAgent)?.[0] ?? 'A device'
+
+const enter = async code => { const res = await fetch('enter', { method: 'POST', body: JSON.stringify({ code, name: device() }) }).catch(() => null); return res?.ok ? '' : res ? await res.text() : 'toron does not answer.' }
+
+// A page that was not let in asks for the code; one that was scanned brings it along.
+async function let_in() {
+  const brought = /^#pair=(\w+)$/.exec(location.hash)?.[1]
+  if (brought) history.replaceState(null, '', location.pathname)
+  let why = brought ? await enter(brought) : ''
+  if (brought && !why) return
+  const at = document.body.appendChild(make(['div', { class: 'veil lock' }, [['form', { class: 'dlg g thick', 'aria-label': 'Let this device in' }, [
+    ['div', { class: 'bd mid' }, [['b', {}, ['Let this device in']], ['p', { class: 'mute' }, ['On the machine that runs toron, open Settings, Phone, and add a phone. Type the code it shows.']],
+      ['input', { class: 'inp', 'aria-label': 'Code', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'XXXX XXXX' }, []], ['p', { class: 'why', role: 'alert' }, [why]]]],
+    ['div', { class: 'ft' }, [['button', { class: 'btn main' }, ['Let me in']]]]]]]]))
+  const field = at.querySelector('input'), said = at.querySelector('.why')
+  field.focus()
+  await new Promise(done => at.addEventListener('submit', async ev => { ev.preventDefault(); why = await enter(field.value); said.textContent = why; if (!why) done(); else field.select() }))
+  at.remove()
+}
+
 // Follows every log there is through the one feed, and goes on where it stopped when it is cut off.
 async function follow(app, tell) {
   for (let tries = 0, lost; ; await pause(Math.min(5000, 300 * ++tries))) {
@@ -220,7 +241,7 @@ async function follow(app, tell) {
       // A line this page cannot follow is of another build: then there is another page too.
       if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 1500)
     }).catch(() => 0)
-    if (status === 401) return tell('This page has no key to toron here. Run toron app and open the address it prints.')
+    if (status === 401) { tell(''); await let_in(); tries = 0; continue }
     if (tries > 2) tell('toron does not answer. Work goes on without this page; it looks again by itself.')
   }
 }

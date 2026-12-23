@@ -82,6 +82,19 @@ fn dialog(m: Model, d: Dialog) -> Node {
             if q != "" { rows.push(line("plus", q, if role is .Neighbour { "Ask the toron of this folder" } else { "Take this one on" }, .Ok)) }
             sheet("Somebody else", [head(d, if role is .Neighbour { "The folder of the other repository" } else { "A harness, or harness:model" }), el("div", "bd", rows)])
         }
+        .Phone => {
+            let rows: Vec<Node> = []
+            if m.invite is .Some(i) && m.now < i.until {
+                let at = if m.way is .Some(w) { w.at.clone() } else { "" }
+                if qr("$at/#pair=${i.code}") is .Some(code) { rows.push(el("div", "qr", [el("img", "", []).with("alt", "The code to scan").with("src", picture(code))])) }
+                rows.push(words("p", "mute", "Point the phone's camera at this. Or open the address there and type the code."))
+                rows.push(el("div", "told", [words("span", "", at), words("b", "num", "${i.code[..4]} ${i.code[4..]}")]))
+                rows.push(words("p", "faint", "It lets one phone in, once, and runs out ${opens(m.now, i.until)}."))
+                sheet("Add a phone", [el("div", "bd mid", rows), feet(d, "", true)])
+            } else if m.invite is .Some(_) {
+                sheet("Add a phone", [el("div", "bd", [words("p", "mute", "This code has run out.")]), feet(d, "New code", true)])
+            } else { sheet("Add a phone", [el("div", "bd", [el("div", "who", [icon("loader-circle", "spin"), text("Making a code")])]), feet(d, "", true)]) }
+        }
         .Sure { title, about, yes, .. } => sheet(title, [el("div", "bd", [el("div", "sure", [words("b", "", title), words("p", "mute", about)])]), feet(d, yes, true, true)])
     }
 }

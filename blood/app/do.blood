@@ -59,6 +59,8 @@ pub enum Msg {
     KeepKey { to: To }
     LeaveKey { to: To }
     DropKey { room: str, name: str }
+    /// Opens this app to your tailnet, or closes it again.
+    Way { open: bool }
     /// Opens the finder, or closes it.
     Find
     Seek { text: str }
@@ -76,13 +78,15 @@ pub enum Menu { Thread, Who, Model, Crew }
 @derive(Eq)
 pub enum Asking {
     Add, New, Folder, Github, Far, On, Machine
+    /// The code that lets a phone in.
+    Phone
     /// Somebody else for a project: who judges, or another repository.
     Join { room: str, role: core.Role }
     /// Before something goes that you may want back.
     Sure { title: str, about: str, yes: str, does: Doom }
 }
 @derive(Eq)
-pub enum Doom { Project { room: str }, Captain { room: str, seat: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 } }
+pub enum Doom { Project { room: str }, Captain { room: str, seat: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 } }
 
 pub struct Dialog {
     kind: Asking
@@ -167,6 +171,7 @@ fn Model.go(mut m: Model, move place: Place) {
         .File { room, path } => m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room, path })
         .Settings(tab) => {
             if tab == "usage" { for r in m.rooms.clone() { m.send("${r.base()}/said/0", .None, .Spent(r.who.clone())) } }
+            if tab == "phone" { m.wish("", .Way(.None)) }
             if tab == "projects" { for r in m.rooms.clone() { m.keys_of(r.who) } }
             if tab == "agents" { for h in m.hubs.clone() { m.wish(h.label, .Have); if h.have is .Some(x) { for one in x.harnesses { m.list(h.label, one) } } } }
         }
@@ -351,6 +356,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .LeaveKey(to) => if secret_in(m.draft(to)) is .Some(key) { m.open.push("key $key") }
         .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
+        .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
         .Seek(text) => m.seek(text)
         .Mention(to) => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); m.find = .Some(next) }
@@ -444,6 +450,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Github => { d.busy = "Asking GitHub"; m.wish(hub, .Repos) }
         .Machine => { d.busy = "Asking Rex"; m.wish("", .Hosts) }
         .Join { room, .. } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
+        .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
         _ => {}
     }
     m.dialog = .Some(d)
@@ -482,8 +489,10 @@ priv fn Model.ok(mut m: Model) {
                 .Captain { room, seat } => m.on(.Leave { room, seat })
                 .Machine(hub) => m.on(.Forget(hub))
                 .Thread { room, ask } => m.on(.Drop { room, ask })
+                .Guest(id) => m.send("gone", .Some(std.json.encode(core.Part.Guest { id })), .Any)
             }
         }
+        .Phone => m.ask(.Phone, "", false)
         .Add | .Far | .On => {}
     }
 }

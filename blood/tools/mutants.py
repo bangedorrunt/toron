@@ -101,7 +101,7 @@ if __name__ == "__main__":
     want = sys.argv[1:]
     bugs = [b for b in BUGS if not want or any(w in b[0] for w in want)]
     bad = 0
-    with cf.ThreadPoolExecutor(3) as ex:
+    with cf.ThreadPoolExecutor(2) as ex:
         for name, res in ex.map(run, bugs):
             bad += not res.startswith("caught")
             print(f"{name:36} {res}", flush=True)

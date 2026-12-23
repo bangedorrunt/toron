@@ -24,6 +24,10 @@ struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<
 pub struct Play {
     now: i64 = 0
     machines: Vec<Machine> = [Machine { label: "" }]
+    /// Whether phones find it, when one will come, and who came.
+    open: bool = false
+    knock: i64 = 0
+    guests: Vec<core.Guest> = []
 }
 
 pub struct Said { pub ok: bool, pub text: str }
@@ -49,7 +53,7 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
     if i == 0 { for m in p.machines[1..] { machines.push(core.Reached { label: m.label.clone(), stand: .Up }) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone() }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] } }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -66,6 +70,7 @@ priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
     let parts = path.split("/")
     match parts[0] {
         "wish" => { let wish = std.json.decode<core.Wish>(body) ?? return no("not something to do"); return p.wish(i, wish) }
+        "pair" => { p.knock = p.now + 6000; return fine(std.json.encode(core.Invited { code: "TRY2PLAY", until: p.now + 300_000 })) }
         "reach" => { p.reach(parts[1]); return fine() }
         // Where each project is, by its name.
         "rooms" => {
@@ -87,6 +92,7 @@ priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
             match part {
                 .Project(id) => for k in 0..p.machines[i].scenes.len() { if p.machines[i].scenes[k].id == id { let _ = try p.machines[i].scenes.remove(k); break } }
                 .Machine(label) => p.machines.retain({ m => m.label != label })
+                .Guest(id) => p.guests.retain({ g => g.id != id })
             }
             for k in 0..p.machines.len() { p.machines[k].told = false }
             return fine()
@@ -132,6 +138,10 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
         .Hosts => .Hosts { labels: ["studio", "attic"] }
         .Host { label, .. } => .Hosts { labels: ["studio", "attic", label.clone()] }
         .Have => .Here { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, harnesses: ["claude", "opencode", "pi"], panes: ["rex", "herd-core"], github: true }
+        .Way(open) => {
+            if open is .Some(on) { p.open = on }
+            .Way { at: if p.open { "https://studio.example.ts.net" } else { "" }, why: "", ready: true }
+        }
         .Models(harness) => .Models { models: models(harness) }
     }
     fine(std.json.encode(done))
@@ -152,6 +162,8 @@ priv fn models(harness: str) -> Vec<core.Model> {
 /// Lets `now` come: everybody whose time has come does the next thing.
 pub fn Play.tick(mut p: Play, now: i64) {
     p.now = now
+    // The phone in this example comes by itself.
+    if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now }); p.machines[0].told = false }
     for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { p.machines[i].scenes[k].tick(now) } }
 }
 

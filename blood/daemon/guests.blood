@@ -1,0 +1,52 @@
+/// Phones and other computers that may open this app. Each is let in once by a code that you see on
+/// this machine, gets a key of its own, and can be put out again without the others noticing.
+namespace toron
+
+/// One that was let in. Of its key only the hash is kept.
+@derive(std.Json)
+pub struct Kin { pub id: u64, pub name: str, pub since: i64, pub seal: str }
+
+/// The code that opens the door now: once, for a while, and not to somebody who guesses.
+struct Invite { code: str, until: i64, left: u64 }
+
+priv const INVITE_MS: i64 = 300_000
+priv const GUESSES: u64 = 5
+/// Letters and digits nobody takes for one another.
+priv const LETTERS: str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+priv const WORD: u64 = 8
+
+/// A code out of random bytes: more than there are letters for in a row are passed over, so that no
+/// letter comes more often than another.
+fn word_of(random: [u8]) -> Option<str> {
+    let n = LETTERS.len()
+    let out = ""
+    for b in random {
+        if out.len() == WORD { break }
+        if b.to_u64() >= 256 / n * n { continue }
+        let i = b.to_u64() % n
+        out.push(LETTERS[i..i + 1])
+    }
+    if out.len() == WORD { .Some(out) } else { .None }
+}
+
+fn Invite.new(code: str, now: i64) -> Invite { Invite { code: code.clone(), until: now + INVITE_MS, left: GUESSES } }
+
+/// Whether `said` opens the door. Any answer that does takes the invite away, and so do too many others.
+fn opens(mut invite: Option<Invite>, said: str, now: i64) -> bool {
+    let .Some(i) = invite.clone() else { return false }
+    if now >= i.until { invite = .None; return false }
+    // However somebody types it.
+    let plain = std.text.upper(said.replace("-", "").replace(" ", ""))
+    if std.crypto.ct_eq(std.bytes.of_str(plain), std.bytes.of_str(i.code)) { invite = .None; return true }
+    invite = if i.left > 1 { .Some(Invite { code: i.code.clone(), until: i.until, left: i.left - 1 }) } else { .None }
+    false
+}
+
+fn seal_of(key: str) -> str { hex(std.crypto.sha256(std.bytes.of_str(key))[..]) }
+
+/// What a device calls itself, fit to be shown.
+fn device(said: str) -> str {
+    let out = ""
+    for c in said.trim().split(" ") { if c != "" && out.len() + c.len() < 40 { out.push(if out == "" { c.clone() } else { " $c" }) } }
+    if out == "" { "A device" } else { out }
+}

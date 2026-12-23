@@ -35,6 +35,8 @@ fn ago(now: i64, at: i64) -> str {
     if at <= 0 { "" } else if s < 60 { "now" } else if s < 3600 { "${s / 60} min" } else if s < 86_400 { "${s / 3600} h" } else { "${s / 86_400} d" }
 }
 
+fn since(now: i64, at: i64) -> str { let s = ago(now, at); if s == "now" || s == "" { "just now" } else { "$s ago" } }
+
 /// When a limit opens, as somebody waiting for it wants to know it.
 fn opens(now: i64, until: i64) -> str { if until <= now { "any moment now" } else if until - now < 60_000 { "in less than a minute" } else { "in ${span(until - now)}" } }
 

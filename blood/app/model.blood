@@ -122,6 +122,9 @@ pub struct Model {
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
     form: Option<Form> = .None
+    /// The address phones find this app at, or what it lacks, and the code that lets one in.
+    way: Option<Way> = .None
+    invite: Option<core.Invited> = .None
     /// A new thread waits with its plan for you.
     plan: bool = false
     /// The row of a program's changes you are writing about.
@@ -143,6 +146,8 @@ pub struct Model {
     next: u64 = 1
 }
 
+struct Way { at: str, why: str, ready: bool }
+
 /// Something to ask of a daemon; without a body it only looks.
 @derive(std.Json)
 pub struct Out { pub id: u64, pub path: str, pub body: Option<str> }
@@ -156,6 +161,7 @@ priv enum About {
     Code { room: str, path: str }
     Spent { room: str }
     Keys { room: str }
+    Invite
     /// A key is in its place, and stands in the words by its name.
     Key { room: str }
     Any
@@ -243,6 +249,8 @@ priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
     let h = m.hub(label)
     if m.hubs[h].label != label { m.hubs.push(Hub { label: label.clone() }); h = m.hubs.len() - 1 }
     let first = m.hubs[h].state is .None
+    // Whoever the code was for is in.
+    if label == "" && m.dialog is .Some(d) && d.kind is .Phone && m.hubs[h].state is .Some(was) && state.guests.len() > was.guests.len() { m.dialog = .None; m.invite = .None }
     m.hubs[h].state = .Some(state.clone())
     if first { m.wish(label, .Have) }
     m.rooms.retain({ r => r.hub != label || state.projects.any({ p => p.id == r.id }) })
@@ -428,6 +436,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
         .Key(room) => if ok { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room }) }
+        .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
         .Any => {}
     }
 }
@@ -454,6 +463,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
         .Hosts(labels) => if m.dialog.clone() is .Some(d) && d.kind is .Machine | .Far { d.busy = ""; d.labels = labels; if wish is .Host { label, .. } { m.reach(label.clone()) } else { m.dialog = .Some(d) } }
         .No(why) => if m.dialog.clone() is .Some(d) { d.busy = ""; d.why = why; m.dialog = .Some(d) } else if !(wish is .Have) { m.word = why }
         .Models { .. } => {}
+        .Way { at, why, ready } => m.way = .Some(Way { at, why, ready })
     }
 }
 
