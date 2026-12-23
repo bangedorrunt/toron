@@ -47,6 +47,8 @@ BUGS = [
     ("a returned program is not told", W, "        for a in w.programs[q].asks.clone() { w.news(a) }\n        return", "        return"),
     ("others being quicker counts as a failure", W, "{ if moved { w.news(a) } else { w.red(a) } }", "{ w.red(a) }"),
     ("a halt outlives its cause", W, "            w.halt = \"\"\n            let group", "            let group"),
+    ("what is still open comes again", W, "w.asks[a].every > 0 && w.asks[a].end is .Paid { .. } && at", "w.asks[a].every > 0 && at"),
+    ("what was missed is made up for", W, "old.next + ((at - old.next) / old.every + 1) * old.every", "old.next + old.every"),
 ]
 
 def run(bug):
