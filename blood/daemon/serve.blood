@@ -70,11 +70,15 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
         let given = query_value(query, "key") ?? ""
         if req.route_id() == PAGE {
             if given == "" { return .Reply(file(web, "index.html")) }
-            // The key moves from the address into a cookie that no script can read.
+            // The key moves from the address into a cookie that no script can read. It is named after the
+            // port, since a browser sends the cookies of one localhost to all of them.
             if !(h.with_mutex({ mut h => h.who(given) }) is .Some((core.YOU, _))) { return .Reply(http.Response.text(401, "this key does not open toron")) }
-            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
+            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron$port=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
         }
-        let token = req.bearer() ?? cookie(req.header("cookie") ?? "", "toron") ?? ""
+        // For the same reason a page of some other local server could speak with your cookie: it has to
+        // be our own page.
+        if req.header("origin") is .Some(from) { if from != "http://${req.header("host") ?? ""}" { return .Reply(http.Response.text(403, "not from here")) } }
+        let token = req.bearer() ?? cookie(req.header("cookie") ?? "", "toron$port") ?? ""
         let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(token) }) else { return .Reply(http.Response.text(401, "who are you?")) }
         match req.route_id() {
             LOG => {
