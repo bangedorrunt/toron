@@ -26,7 +26,7 @@ BUGS = [
     ("dropped work keeps its program", W, "|| w.all_open(w.programs[p].asks) { continue }", "|| true { continue }"),
     ("lands before its review", W, "for a in w.programs[p].asks { held = held || w.has_open_child(a) }", ""),
     ("a question about a question", W, "if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {", "if false {"),
-    ("the captain is asked for ever", W, "line[at]", "line[0]"),
+    ("the captain is asked for ever", W, "w.asks[n].to = .Some(line[at])", "w.asks[n].to = .Some(line[0])"),
     ("idle over a duty", W, "if !w.hand(seat) { w.seats[seat].at = .Idle }", "w.seats[seat].at = .Idle"),
     ("rings a busy seat", W, "seat != YOU && (w.seats[seat].at is .Off | .Idle)", "seat != YOU && (w.seats[seat].at is .Off | .Idle | .Busy)"),
     ("rings for nothing", W, "&& !w.duties(seat).is_empty()\n}", "\n}"),

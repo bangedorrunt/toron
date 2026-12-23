@@ -101,3 +101,14 @@ test "whoever is missing is asked for, the captain first" {
     }
     assert !read_all(view(m)).contains("Take on a crew")
 }
+
+test "work that nobody could finish can be tried again or dropped" {
+    let m = started("Make it fast")?
+    assert m.fold(core.Entry { at: 3000, x: .Called { seat: 1 } })
+    let epoch = m.world.seats[1].epoch
+    assert m.fold(core.Entry { at: 3000, x: .TurnStart { seat: 1, epoch } })
+    for _ in 0..4 { assert m.fold(core.Entry { at: 4000, x: .TurnEnd { seat: 1, epoch } }) }
+    let page = read_all(view(m))
+    assert page.contains("ended its turn 4 times without finishing this") && page.contains("Drop that")
+    assert m.key("1") == .Some(.Say { ask: 1, text: "Try again" })
+}

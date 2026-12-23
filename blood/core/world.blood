@@ -426,6 +426,9 @@ pub fn World.open_work_below(w: World, a: u64) -> bool {
     false
 }
 
+/// What you may answer when toron asks about work nobody could finish; the other way out is to drop it.
+pub const AGAIN: str = "Try again"
+
 /// Whoever owes `a` cannot go on with it, `why` in words that follow its name. A question moves on to
 /// the next one up the line. About work toron asks, somebody further up each time: what the captain
 /// could not settle once comes to you. So nothing goes round among agents.
@@ -441,6 +444,7 @@ priv fn World.raise(mut w: World, a: u64, why: str) {
     // The line gets shorter when somebody on it is gone.
     let at = std.num.min(w.asks[a].climbs, line.len() - 1)
     w.asks[n].to = .Some(line[at])
+    if line[at] == YOU { w.asks[n].kind = .Reply { choices: [AGAIN] } }
     w.asks[a].climbs = std.num.min(at + 1, line.len() - 1)
 }
 

@@ -86,8 +86,10 @@ priv fn section(name: str, move rows: Vec<Node>) -> Node {
 priv fn need(m: Model, a: u64, first: bool) -> Node {
     let w = m.world
     let ask = w.asks[a]
+    let top = root_of(w, a)
+    let at = if ask.parent is .Some(p) && p != top { ", at ${title_of(w.asks[p].text)}" } else { "" }
     let kids: Vec<Node> = [
-        words("div", "from", "${name_of(w, w.asker(a))}, for ${title_of(w.asks[root_of(w, a)].text)}")
+        words("div", "from", "${name_of(w, w.asker(a))}$at, for ${title_of(w.asks[top].text)}")
         html("div", "question words", html_of(ask.text))
     ]
     if ask.kind is .Reply { choices } && !choices.is_empty() {
@@ -97,6 +99,7 @@ priv fn need(m: Model, a: u64, first: bool) -> Node {
             if first { kids.push(words("kbd", "key", "${i + 1}")) }
             row.push(el("button", if i == 0 { "press first" } else { "press" }, kids).when("click", .Say { ask: a, text: choices[i].clone() }))
         }
+        if ask.parent is .Some(p) && choices[0] == core.AGAIN { row.push(words("button", "press", "Drop that").when("click", .Drop(p))) }
         kids.push(el("div", "choices", row))
     }
     kids.push(composer(m, .Answer(a), "Answer in your own words", "Send"))
