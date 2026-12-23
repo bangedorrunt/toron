@@ -101,6 +101,8 @@ pub struct Ask {
     pub heard: bool = false
     pub nudges: u8 = 0
     pub reds: u8 = 0
+    /// How far up the line toron asks about it next.
+    pub climbs: u64 = 0
     /// How often it comes back once it has ended, in milliseconds, 0 for never, and not before when.
     pub every: i64 = 0
     pub next: i64 = 0
@@ -424,10 +426,22 @@ pub fn World.open_work_below(w: World, a: u64) -> bool {
     false
 }
 
-/// toron itself asks up the tree about work that cannot go on.
-priv fn World.raise(mut w: World, a: u64, text: str) {
-    let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: text.clone() })
-    w.asks[n].to = .Some(w.up(n))
+/// Whoever owes `a` cannot go on with it, `why` in words that follow its name. A question moves on to
+/// the next one up the line. About work toron asks, somebody further up each time: what the captain
+/// could not settle once comes to you. So nothing goes round among agents.
+priv fn World.raise(mut w: World, a: u64, why: str) {
+    if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {
+        w.asks[a].text.push("\n(${w.name(w.asks[a].to)} $why)")
+        w.asks[a].to = .Some(w.up(a))
+        w.news(a)
+        return
+    }
+    let n = w.add(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: why.clone() })
+    let line = w.line(n)
+    // The line gets shorter when somebody on it is gone.
+    let at = std.num.min(w.asks[a].climbs, line.len() - 1)
+    w.asks[n].to = .Some(line[at])
+    w.asks[a].climbs = std.num.min(at + 1, line.len() - 1)
 }
 
 /// Hands `seat` everything it could act on, and its notes. Whether there was any duty.
@@ -570,7 +584,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 for a in w.duties(seat) { w.asks[a].told = false }
                 if w.seats[seat].crashes >= w.limits.crashes {
                     w.seats[seat].crashes = 0
-                    for a in w.duties(seat) { w.raise(a, if why == "" { "its session died ${w.limits.crashes} times" } else { "its session died ${w.limits.crashes} times, last with: $why" }) }
+                    for a in w.duties(seat) { w.raise(a, if why == "" { "lost its session ${w.limits.crashes} times" } else { "lost its session ${w.limits.crashes} times, last with: $why" }) }
                 }
             }
         }

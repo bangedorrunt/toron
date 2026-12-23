@@ -246,7 +246,7 @@ test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, ep
 test "two programs" { provide { std.sys.Host } { walk("two programs", Small { asks: 3, epochs: 1, programs: 2, faults: false }, 700_000) } }
 test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2, epochs: 3, programs: 1 }, 700_000) } }
 test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3", Small { asks: 3, epochs: 1, programs: 1 }, 700_000) } }
-test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 700_000) } }
+test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 1_500_000) } }
 test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, epochs: 1, programs: 1, notes: true, faults: false }, 700_000) } }
 test "worlds where something comes back" { provide { std.sys.Host } { walk("again", Small { asks: 3, epochs: 1, programs: 1, faults: false, again: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
@@ -267,6 +267,23 @@ test "a question climbs one rung at a time and stops at you" {
         assert w.asks[3].to == .Some(who)
     }
     assert w.step(.Late(3)) == .Some(.NotNow)
+}
+
+test "what neither its crew nor the captain can settle comes to you, and does not go round" {
+    let w = World.new()
+    for x in start() { does(mut w, x) }
+    does(mut w, .Ask { by: CAPTAIN, epoch: 0, parent: .Some(0), to: .Some(CREW), kind: .Work { check: "true", review: false }, text: "", after: [] })
+    for time in 0..2 {
+        // Everybody ends each turn with nothing done, until it is yours.
+        for _ in 0..40 { for s in [CAPTAIN, CREW] {
+            if w.rings(s) { does(mut w, .Called(s)); let epoch = w.seats[s].epoch; does(mut w, .TurnStart { seat: s, epoch }) }
+            if w.seats[s].at is .Busy { let epoch = w.seats[s].epoch; does(mut w, .TurnEnd { seat: s, epoch }) }
+        } }
+        assert w.asks.len() == 3 + time && w.asks[2 + time].to == .Some(YOU)
+        // The first time the captain was asked before you.
+        assert w.asks[2 + time].text.contains("captain ended its turn") == (time == 0)
+        does(mut w, .Answer { by: YOU, epoch: 0, ask: 2 + time, ok: true, text: "try again" })
+    }
 }
 
 test "what comes back comes once at a time, and what was missed is not made up for" {

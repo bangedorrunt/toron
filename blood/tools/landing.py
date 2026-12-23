@@ -96,7 +96,7 @@ for i, how in list(enumerate(hows))[led:]:
 start, kills, wrong_mine = time.time(), {"tree": 0, "daemon": 0}, False
 # For a while you have changes of your own in the way: nothing may land over them, or be lost.
 at, words = start + (0.5 if os.environ.get("CALM") else 3 + rnd.random() * 5), "my own words\n"
-yours, seen = None, False
+yours, seen, climbed = None, False, 0
 while time.time() - start < 150:
     time.sleep(0.15)
     if yours is None and time.time() > at: open(f"{repo}/table.txt", "w").write(words); yours = True
@@ -104,7 +104,10 @@ while time.time() - start < 150:
         seen = seen or bool(world().get("halt"))
         if open(f"{repo}/table.txt").read() != words: wrong_mine = True; break
         if time.time() > at + 4: git("checkout", "table.txt"); yours = False
-    if all(a["end"] != "Open" for a in world()["asks"]): break
+    now = world()["asks"]
+    for n, a in enumerate(now):
+        if a["to"] == 0 and a["end"] == "Open": call("/tell", {"Answer": {"by": 0, "epoch": 0, "ask": n, "ok": True, "text": "try again"}}); climbed += 1
+    if all(a["end"] != "Open" for a in now): break
     if not os.environ.get("CALM") and rnd.random() < 0.15 and time.time() - start < 40:
         tree = [p for p in pids("toron[^ ]* tree ") if mine(p)]
         if rnd.random() < 0.6 and tree: os.kill(rnd.choice(tree), signal.SIGKILL); kills["tree"] += 1
@@ -132,7 +135,7 @@ daemon.terminate(); daemon.wait(); time.sleep(1.3)
 for p in pids(top) + [p for p in pids("toron") if mine(p)]:
     try: os.kill(p, signal.SIGKILL)
     except OSError: pass
-print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {took:.1f} s, {len(wrong)} wrong")
+print(f"seed {seed}: {len(work)} pieces of work, {landed} programs landed, {back} sent back, {w['group']} groups tried, killed {kills}, {climbed} came up to you, {took:.1f} s, {len(wrong)} wrong")
 for x in wrong[:10]: print("  " + x)
 if wrong: print("  kept", top)
 elif not os.environ.get("KEEP"): shutil.rmtree(top)

@@ -74,6 +74,12 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if now.programs[q].stage is .Waiting | .Gating && was.owner(q) == was.owner(p) { return .Some("what holds a program that came back comes back too") }
         }
     }
+    if !(x is .Ask { .. } | .Again { .. }) {
+        for a in was.asks.len()..now.asks.len() {
+            // A question about a question would go round among agents for ever.
+            if now.asks[a].parent is .Some(p) && !(now.asks[p].kind is .Work { .. }) && now.asks[p].parent is .Some(_) { return .Some("toron asks about work and objectives only") }
+        }
+    }
     if x is .Back { moved: true, .. } && now.asks.len() != was.asks.len() { return .Some("that others were quicker is no matter for anybody") }
     if x is .Back { moved: true, .. } { for a in 0..was.asks.len() { if now.asks[a].reds != was.asks[a].reds { return .Some("that others were quicker is nobody's failure") } } }
     if x is .Landed { .. } && now.halt != "" { return .Some("what landed no longer stands still") }
