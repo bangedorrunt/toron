@@ -1,12 +1,13 @@
 /// How work on the shared tip keeps together, explored. One item of code is made (`X`) and one reads
 /// it (`R`). Whoever changes `X` is shown `R` and owes a word on it before sending; whoever has seen
-/// code that another changed is told so with its own next answer. Two laws have to come out of that,
+/// code that another changed is told so with its own next answer. Three laws have to come out of that,
 /// whatever the order, and whoever takes over from whom:
 ///
 /// - nobody sends work done with a stale picture of the code;
-/// - nobody sends a change without a word on what reads it, as that stands then.
+/// - nobody sends a change without a word on what reads it, as that stands then;
+/// - nothing joins the tip that nobody will send.
 ///
-/// Together they say that of two pieces of work that meet, the later one has seen both.
+/// The first two together say that of two pieces of work that meet, the later one has seen both.
 namespace core
 
 priv const X: u64 = 0
@@ -14,7 +15,7 @@ priv const R: u64 = 1
 
 /// What each safeguard is for: without any one of them a law must break.
 @derive(Copy, Eq)
-priv struct Rules { debts: bool = true, news: bool = true, handed: bool = true, fresh: bool = true }
+priv struct Rules { debts: bool = true, news: bool = true, handed: bool = true, fresh: bool = true, owed: bool = true }
 
 @derive(Copy, Eq, Hash)
 priv struct Change { work: u64, item: u64 }
@@ -28,6 +29,8 @@ priv struct Agent {
     at: u64 = 0
     /// How much of the tip `R` held when it was asked for a word on it, and whether it gave it.
     owes: Option<(u64, bool)> = .None
+    /// What it sent last, for an agent that may go on changing code for it.
+    was: Option<u64> = .None
 }
 
 @derive(Eq, Hash)
@@ -74,6 +77,7 @@ priv fn Shared.next(m: Shared, t: Tip, x: Do) -> Option<Tip> {
             t.agents[a].saw[item] = .Some(t.on.len())
         }
         .Edit { a, item } => {
+            if t.agents[a].was is .Some(_) { t.broken = "joined the tip for nobody"; return .Some(t) }
             let .Some(work) = t.agents[a].work else { return .None }
             if t.agents[a].saw[item] is .None || t.on.len() == m.changes { return .None }
             // It joins on top of whatever is there.
@@ -102,7 +106,7 @@ priv fn Shared.next(m: Shared, t: Tip, x: Do) -> Option<Tip> {
             if t.agents[a].owes is .Some((_, false)) || !t.on.any({ c => c.work == work }) { return .None }
             t.judge(a, work)
             t.sent.push(work)
-            t.agents[a] = Agent {}
+            t.agents[a] = Agent { was: if m.rules.owed { .None } else { .Some(work) } }
         }
         // Out of allowance, out of room or killed for good: another agent takes the work.
         .Gone(a) => {
@@ -166,5 +170,5 @@ test "of two pieces of work that meet on the tip, the later one has seen both" {
 }
 
 test "without any one safeguard of the tip a law breaks" {
-    for less in [Rules { debts: false }, Rules { news: false }, Rules { handed: false }, Rules { fresh: false }] { assert tried(less) is .Violated { .. } }
+    for less in [Rules { debts: false }, Rules { news: false }, Rules { handed: false }, Rules { fresh: false }, Rules { owed: false }] { assert tried(less) is .Violated { .. } }
 }
