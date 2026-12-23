@@ -1,4 +1,4 @@
-/// The finder: type a few letters of anything, and go there.
+/// The finder: type a few letters of anything, and go there, or have it done.
 namespace app
 
 pub struct Find {
@@ -11,16 +11,19 @@ pub struct Find {
 
 pub struct Hit {
     pub place: Place
-    /// Objective, agent, work, question, file.
+    /// Objective, agent, work, question, file; or that it is something to do.
     pub what: str
     pub name: str
+    /// What picking it does, when that is more than to go there.
+    pub act: Option<Msg> = .None
 }
 
 /// How to speak of the picked thing in what you write.
 fn Hit.called(h: Hit) -> str { match h.place { .Ask(a) => "ask $a", _ => h.name.clone() } }
 
-/// Everything there is that `text` fits, best first; the newest first when it is empty.
-pub fn Find.over(m: Model, text: str) -> Find {
+/// Everything there is that `text` fits, best first; the newest first when it is empty. Only a name
+/// is wanted when `naming`.
+pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     let w = m.world
     let all: Vec<Hit> = []
     for s in 1..w.seats.len() { if !(w.seats[s].at is .Gone) { all.push(Hit { place: .Seat(s), what: "agent", name: w.seats[s].name.clone() }) } }
@@ -30,6 +33,14 @@ pub fn Find.over(m: Model, text: str) -> Find {
         if w.asks[a].kind is .Note | .Review { .. } { continue }
         let what = if w.asks[a].parent is .None { "objective" } else if w.asks[a].kind is .Work { .. } { "work" } else { "question" }
         all.push(Hit { place: .Ask(a), what, name: title_of(w.asks[a].text) })
+    }
+    if text.trim() != "" && !naming {
+        all.push(Hit { place: .Join, what: "do", name: "Take on an agent" })
+        for s in 1..w.seats.len() {
+            let name = w.seats[s].name
+            if m.held(s) { all.push(Hit { place: .Seat(s), what: "do", name: "Let $name go on", act: .Some(.Resume(s)) }) }
+            if w.seats[s].at is .Busy | .Called { all.push(Hit { place: .Seat(s), what: "do", name: "Stop $name", act: .Some(.Stop(s)) }) }
+        }
     }
     if text.trim() != "" { for i in 0..m.files.len() { all.push(Hit { place: .File(i), what: "file", name: m.files[i].clone() }) } }
     let hits: Vec<Hit> = []
@@ -50,12 +61,12 @@ fn finder(f: Find) -> Node {
         rows.push(el("button", if i == f.pick { "hit on" } else { "hit" }, [
             words("span", "name", f.hits[i].name)
             words("span", "what", f.hits[i].what)
-        ]).when("click", .TakeThis(f.hits[i].place)))
+        ]).when("click", f.hits[i].act.clone() ?? .TakeThis(f.hits[i].place)))
     }
     if rows.is_empty() { rows.push(words("div", "none", "Nothing by that name")) }
     let field = El {
         tag: "input"
-        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", if f.into is .Some(_) { "Name an objective, an agent, a piece of work or a file" } else { "Go to an objective, an agent, a piece of work or a file" }), ("aria-label", "Find"), ("value", f.text.clone())]
+        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", if f.into is .Some(_) { "Name an objective, an agent, a piece of work or a file" } else { "Go to anything by its name, or say what to do" }), ("aria-label", "Find"), ("value", f.text.clone())]
         on: [("input", .Seek("")), ("Enter", .Take), ("ArrowDown", .Pick(1)), ("ArrowUp", .Pick(-1)), ("Escape", .Find)]
     }
     el("div", "veil", [el("div", "finder", [.El(field), el("div", "hits", rows)])]).keyed("find")

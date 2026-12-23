@@ -326,8 +326,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.set_draft(.Name, "")
             m.go(.Inbox)
         }
-        .Stop(seat) => m.tell(.Cap { seat, epoch: m.world.seats[seat].epoch, until: core.HELD, why: "you stopped it" })
-        .Resume(seat) => m.tell(.Uncap(seat))
+        .Stop(seat) => { m.find = .None; m.tell(.Cap { seat, epoch: m.world.seats[seat].epoch, until: core.HELD, why: "you stopped it" }) }
+        .Resume(seat) => { m.find = .None; m.tell(.Uncap(seat)) }
         .Leave(seat) => { m.tell(.Retire(seat)); m.go(.Inbox) }
         .Whole => m.whole = true
         .Open(path) => {
@@ -338,7 +338,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Find => { if m.find is .None { m.wants.push(".") }; m.find = if m.find is .None { .Some(Find.over(m, "")) } else { .None } }
         .Seek(text) => {
-            let next = Find.over(m, text)
+            let next = Find.over(m, text, m.find is .Some(f) && f.into is .Some(_))
             if m.find is .Some(f) { next.into = f.into }
             m.find = .Some(next)
         }
@@ -376,7 +376,7 @@ priv fn Model.go(mut m: Model, place: Place) {
 
 /// Goes to what was found, or names it where the `@` stands.
 priv fn Model.take(mut m: Model, into: Option<To>, h: Hit) {
-    let .Some(to) = into else { m.go(h.place); return }
+    let .Some(to) = into else { if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place) }; return }
     let text = m.draft(to)
     let at = std.text.rfind(text, "@") ?? text.len()
     m.set_draft(to, "${text[..at]}${h.called()} ${if at < text.len() { text[at + 1..].clone() } else { "" }}")

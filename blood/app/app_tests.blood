@@ -86,6 +86,27 @@ test "the finder goes where it says" {
     assert m.at == .Ask(0) && m.find is .None
 }
 
+priv fn find(mut m: Model, words: str) { m.on(.Find); m.on(.Seek(words.clone())); m.on(.Take) }
+
+test "the finder does what it says, and only then" {
+    let m = started("Make it fast")?
+    assert m.fold(core.Entry { at: 2000, x: .Called(1) })
+    // Its name alone goes to it, and stops nobody.
+    find(mut m, "ada")
+    assert m.at == .Seat(1) && m.out.is_empty()
+    find(mut m, "stop ada")
+    assert m.find is .None && m.out.len() == 1 && m.out[0].contains("you stopped it")
+    m.sent(3000)?
+    find(mut m, "go on")
+    assert m.out == ["{\"Uncap\":{\"seat\":1}}"]
+    find(mut m, "take on")
+    assert m.at == .Join
+    // An `@` wants a name, and does nothing.
+    m.on(.Mention(.Captain))
+    m.on(.Seek("stop ada"))
+    assert !read_all(view(m)).contains("Stop ada")
+}
+
 test "what an author says of a change's readers is kept apart from the change" {
     assert words_of("What reads it, looked at:\n- a/b.rs#S.f: still right: it only counts\nToron-Took: x\ndiff --git a/x b/x\n- y: z\n") == [("a/b.rs S.f", "still right: it only counts")]
 }
