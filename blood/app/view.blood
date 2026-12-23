@@ -110,7 +110,7 @@ priv fn need(m: Model, a: u64, first: bool) -> Node {
 fn composer(m: Model, to: To, hint: str, verb: str) -> Node {
     let draft = m.draft(to)
     let send = words("button", if draft == "" { "press" } else { "press first" }, verb).when("click", .Send(to))
-    let on: Vec<(str, Msg)> = [("input", .Draft { to, text: "" }), ("Enter", .Send(to))]
+    let on: Vec<(str, Msg)> = [("input", .Draft { to, text: "" }), ("Enter", .Send(to)), ("mention", .Mention(to))]
     if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to))) }
     let field = El {
         tag: "textarea"

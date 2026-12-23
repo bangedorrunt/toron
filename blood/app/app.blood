@@ -94,6 +94,8 @@ pub enum Msg {
     /// Opens the finder, or closes it.
     Find
     Seek { text: str }
+    /// An `@` was typed: whatever is picked next is named there.
+    Mention { to: To }
     Pick { by: i64 }
     /// Goes to the picked thing.
     Take
@@ -277,7 +279,11 @@ fn under(w: core.World, a: u64, top: u64) -> bool {
 
 pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
-        .Go(place) | .TakeThis(place) => {
+        .TakeThis(place) => {
+            let f = m.find.clone() ?? return
+            for h in f.hits { if h.place == place { m.take(f.into, h); return } }
+        }
+        .Go(place) => {
             if place is .Join { m.role = m.missing() ?? .Crew }
             m.go(place)
         }
@@ -329,7 +335,17 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.go(.File(i))
         }
         .Find => { if m.find is .None { m.wants.push(".") }; m.find = if m.find is .None { .Some(Find.over(m, "")) } else { .None } }
-        .Seek(text) => m.find = .Some(Find.over(m, text))
+        .Seek(text) => {
+            let next = Find.over(m, text)
+            if m.find is .Some(f) { next.into = f.into }
+            m.find = .Some(next)
+        }
+        .Mention(to) => {
+            m.wants.push(".")
+            let next = Find.over(m, "")
+            next.into = .Some(to)
+            m.find = .Some(next)
+        }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
             if to >= 0 && to < f.hits.len().to_i64() {
@@ -339,8 +355,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             }
         }
         .Take => if m.find is .Some(f) && f.pick < f.hits.len() {
-            let place = f.hits[f.pick].place
-            m.go(place)
+            let (into, hit) = (f.into, f.hits[f.pick].clone())
+            m.take(into, hit)
         }
     }
 }
@@ -356,6 +372,15 @@ priv fn Model.go(mut m: Model, place: Place) {
     if place is .File(i) { m.wants.push(m.files[i].clone()) }
 }
 
+/// Goes to what was found, or names it where the `@` stands.
+priv fn Model.take(mut m: Model, into: Option<To>, h: Hit) {
+    let .Some(to) = into else { m.go(h.place); return }
+    let text = m.draft(to)
+    let at = std.text.rfind(text, "@") ?? text.len()
+    m.set_draft(to, "${text[..at]}${h.called()} ${if at < text.len() { text[at + 1..].clone() } else { "" }}")
+    m.find = .None
+}
+
 /// What the daemon said to a want.
 pub fn Model.got(mut m: Model, path: str, text: str) {
     if path == "." {
@@ -369,6 +394,6 @@ pub fn Model.got(mut m: Model, path: str, text: str) {
             if i == m.files.len() { m.files.push(path.clone()) }
             m.at = .File(i)
         }
-        if m.find is .Some(f) { let was = f.text.clone(); m.find = .Some(Find.over(m, was)) }
+        if m.find is .Some(f) { let was = f.text.clone(); m.on(.Seek(was)) }
     } else if m.at is .File(i) && m.files[i] == path { m.body = .Some(text.clone()) }
 }

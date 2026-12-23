@@ -62,6 +62,7 @@ export async function open(wasm, root, send) {
   const draw = () => {
     due = false
     apply(root, JSON.parse(read(e.page_change(app))))
+    page.drawn?.()
     const now = e.page_needs(app)
     if (now !== needs) { page.needs?.(now, now > needs); needs = now }
   }
@@ -132,7 +133,14 @@ export function listen(root, app, tell = () => {}) {
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
     if (app.event('click', ev.target)) ev.preventDefault() })
-  root.addEventListener('input', ev => { app.event('input', ev.target, ev.target.value) })
+  // An `@` after a space names something: once that is picked, you go on typing where you were.
+  let back
+  root.addEventListener('input', ev => {
+    const el = ev.target
+    app.event('input', el, el.value)
+    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart)) && app.event('mention', el)) back = el
+  })
+  app.drawn = () => { if (back && !root.querySelector('.veil')) { back.focus(); back = null } }
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
     const typing = /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)

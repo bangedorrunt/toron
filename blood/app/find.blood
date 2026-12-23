@@ -5,6 +5,8 @@ pub struct Find {
     pub text: str
     pub hits: Vec<Hit>
     pub pick: u64 = 0
+    /// Where the name goes that is picked, in place of the `@` typed there, instead of going there.
+    pub into: Option<To> = .None
 }
 
 pub struct Hit {
@@ -13,6 +15,9 @@ pub struct Hit {
     pub what: str
     pub name: str
 }
+
+/// How to speak of the picked thing in what you write.
+fn Hit.called(h: Hit) -> str { match h.place { .Ask(a) => "ask $a", _ => h.name.clone() } }
 
 /// Everything there is that `text` fits, best first; the newest first when it is empty.
 pub fn Find.over(m: Model, text: str) -> Find {
@@ -50,7 +55,7 @@ fn finder(f: Find) -> Node {
     if rows.is_empty() { rows.push(words("div", "none", "Nothing by that name")) }
     let field = El {
         tag: "input"
-        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", "Go to an objective, an agent, a piece of work or a file"), ("aria-label", "Find"), ("value", f.text.clone())]
+        attrs: [("class", "seek"), ("autofocus", ""), ("placeholder", if f.into is .Some(_) { "Name an objective, an agent, a piece of work or a file" } else { "Go to an objective, an agent, a piece of work or a file" }), ("aria-label", "Find"), ("value", f.text.clone())]
         on: [("input", .Seek("")), ("Enter", .Take), ("ArrowDown", .Pick(1)), ("ArrowUp", .Pick(-1)), ("Escape", .Find)]
     }
     el("div", "veil", [el("div", "finder", [.El(field), el("div", "hits", rows)])]).keyed("find")

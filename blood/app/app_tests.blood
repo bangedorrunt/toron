@@ -163,3 +163,20 @@ test "any file can be found and shown, and keeps its place when the list changes
     m.on(.Open("gone.rs"))
     assert m.at == .File(3) && !read_all(view(m)).contains("&lt;")
 }
+
+test "an @ names what is picked and leaves you where you were" {
+    let m = started("Make it fast")?
+    m.got(".", "src/a.rs")
+    m.on(.Draft { to: .Captain, text: "Look at @" })
+    m.on(.Mention(.Captain))
+    m.on(.Seek("a.rs"))
+    m.on(.Take)
+    assert m.draft(.Captain) == "Look at src/a.rs " && m.at == .Inbox && m.find is .None
+    m.on(.Draft { to: .Captain, text: "After @" })
+    m.on(.Mention(.Captain))
+    m.on(.TakeThis(.Ask(0)))
+    assert m.draft(.Captain) == "After ask 0 "
+    m.on(.Find)
+    m.on(.TakeThis(.Ask(0)))
+    assert m.at == .Ask(0)
+}
