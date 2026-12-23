@@ -58,8 +58,8 @@ pub struct Seat {
 pub enum Kind {
     /// Code on main, with its own `check` green there.
     Work { check: str, review: bool }
-    /// Words from whoever owes it.
-    Reply
+    /// Words from whoever owes it, `choices` being the answers whoever asked thought of.
+    Reply { choices: Vec<str> }
     /// A verdict on exactly the program numbered `program`.
     Review { program: u64 }
     /// Something to know. It asks for nothing and closes when it is handed over.
@@ -154,6 +154,13 @@ pub enum In {
     Shown
 }
 
+/// One line of the log: when it happened, in Unix milliseconds, and what.
+@derive(std.Json)
+pub struct Entry {
+    pub at: i64
+    pub x: In
+}
+
 /// Why something was refused. Nothing changed.
 @derive(Eq, Hash, Show)
 pub enum No {
@@ -211,7 +218,7 @@ pub fn World.ready(w: World, a: u64) -> bool {
     if w.asks[a].parent is .Some(p) { w.may_start(p) } else { true }
 }
 
-priv fn World.may_start(w: World, a: u64) -> bool {
+pub fn World.may_start(w: World, a: u64) -> bool {
     for b in w.asks[a].after {
         if w.open(b) { return false }
     }
@@ -306,7 +313,7 @@ pub fn World.open_work_below(w: World, a: u64) -> bool {
 /// toron itself asks up the tree about work that cannot go on.
 priv fn World.raise(mut w: World, a: u64, text: str) {
     let n = w.asks.len()
-    w.asks.push(Ask { parent: .Some(a), to: .None, kind: .Reply, text: text.clone() })
+    w.asks.push(Ask { parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: text.clone() })
     w.asks[n].to = .Some(w.up(n))
 }
 
@@ -474,7 +481,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             match w.asks[ask].kind {
                 .Work { .. } => return .Some(.NeedsLanding)
                 .Note => return .Some(.NotNow)
-                .Reply => {
+                .Reply { .. } => {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
                     w.finish(ask, .Paid(text.clone()))
                 }

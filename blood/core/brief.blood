@@ -1,0 +1,67 @@
+/// What an agent reads. Whoever takes an ask gets, with it, why it exists (the line of asks above
+/// it) and what is already settled around it, so nothing has to be explained twice or looked up.
+namespace core
+
+/// Everything `seat` could act on now, and its unread notes. Empty when there is nothing.
+pub fn World.brief(w: World, seat: u64) -> str {
+    let s = ""
+    for a in 0..w.asks.len() {
+        if w.asks[a].kind is .Note && w.open(a) && w.asks[a].to == .Some(seat) {
+            s.push("Note from ${w.name(w.asker(a))}: ${w.asks[a].text}\n\n")
+        }
+    }
+    for a in w.duties(seat) { s.push("${w.brief_of(a)}\n") }
+    s
+}
+
+/// One ask as its owner reads it.
+pub fn World.brief_of(w: World, a: u64) -> str {
+    let ask = w.asks[a]
+    let s = "Ask $a, ${w.kind_word(a)} for ${w.name(w.asker(a))}: ${ask.text}\n"
+    match ask.kind {
+        .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
+        .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
+        .Review(p) => s.push("  The program:\n${w.programs[p].edits}\n")
+        .Note => {}
+    }
+    // Why it exists, nearest first.
+    let up = ask.parent
+    while up is .Some(p) {
+        s.push("  In pursuit of ask $p: ${w.asks[p].text}\n")
+        w.settled(p, a, mut s)
+        up = w.asks[p].parent
+    }
+    w.settled(a, a, mut s)
+    if w.last_program(a) is .Some(p) && p.why != "" { s.push("  Your last program did not finish it: ${p.why}\n") }
+    s
+}
+
+/// What was asked under `p` and is over, `but` left out.
+priv fn World.settled(w: World, p: u64, but: u64, mut s: str) {
+    for i in (p + 1)..w.asks.len() {
+        let ask = w.asks[i]
+        if i == but || ask.parent != .Some(p) || ask.kind is .Note { continue }
+        match ask.end {
+            .Paid(said) => s.push("    settled, ask $i: ${ask.text} -> ${if ask.kind is .Work { .. } { "on main in $said" } else { said.clone() }}\n")
+            .Dropped(why) => s.push("    dropped, ask $i: ${ask.text} ($why)\n")
+            .Open => {}
+        }
+    }
+}
+
+priv fn World.last_program(w: World, a: u64) -> Option<Program> {
+    let n = w.programs.len()
+    while n > 0 {
+        n -= 1
+        if w.programs[n].asks.contains(a) { return .Some(w.programs[n].clone()) }
+    }
+    .None
+}
+
+pub fn World.name(w: World, s: Option<u64>) -> str {
+    match s { .None => "nobody yet", .Some(s) => w.seats[s].name.clone() }
+}
+
+pub fn World.kind_word(w: World, a: u64) -> str {
+    match w.asks[a].kind { .Work { .. } => "work", .Reply { .. } => "question", .Review { .. } => "review", .Note => "note" }
+}

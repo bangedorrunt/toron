@@ -5,11 +5,17 @@ namespace toron
 priv const LOG: u32 = 1
 priv const TELL: u32 = 2
 priv const MCP: u32 = 3
+priv const PAGE: u32 = 4
+priv const FILE: u32 = 5
 
-priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
+/// `web` is the folder the app's files are in.
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock } {
+    /// Followers of the log: the request and the next line it needs.
     let next: std.sync.Mutex<Vec<(u64, u64)>> = std.sync.Mutex.new([])
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", PAGE)?
+        b.add(.Get, "/{file}", FILE)?
         b.add(.Get, "/log", LOG)?
         b.add(.Post, "/tell", TELL)?
         b.add(.Post, "/mcp", MCP)?
@@ -17,24 +23,40 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Exchange n
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
-        let token = req.bearer() ?? ""
+        let now = std.time.wall_ns() / 1_000_000
+        // The files hold nothing private; everything else asks who is there.
+        if req.route_id() == FILE { return .Reply(file(web, req.param(0) ?? "")) }
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        let given = query_value(query, "key") ?? ""
+        if req.route_id() == PAGE {
+            if given == "" { return .Reply(file(web, "index.html")) }
+            // The key moves from the address into a cookie that no script can read.
+            if !(h.with_mutex({ mut h => h.who(given) }) is .Some((core.YOU, _))) { return .Reply(http.Response.text(401, "this key does not open toron")) }
+            return .Reply(http.Response.status(303).with_header("Location", "/").with_header("Set-Cookie", "toron=$given; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))
+        }
+        let token = req.bearer() ?? cookie(req.header("cookie") ?? "", "toron") ?? ""
         let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(token) }) else { return .Reply(http.Response.text(401, "who are you?")) }
         match req.route_id() {
             LOG => {
-                let from = req.param(0) ?? "0"
-                let at = std.text.parse_u64(from) ?? 0
-                next.with({ mut n => n.push((meta.request_id, at)) })
+                let from = std.text.parse_u64(query_value(query, "from") ?? "0") ?? 0
+                next.with({ mut n => n.push((meta.request_id, from)) })
                 .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
             }
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
-                let _ = (seat, epoch)
-                let now = std.time.wall_ns() / 1_000_000
+                if seat != core.YOU || !yours(x) { return .Reply(http.Response.text(403, "not yours to say")) }
                 try { h.with_mutex({ mut h => h.tell(now, x)? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, "$why"))
                     _ => return .Reply(http.Response.status(503))
                 }
                 .Reply(http.Response.text(200, "ok"))
+            }
+            MCP => {
+                let answer = h.with_mutex({ mut h => h.mcp(now, seat, epoch, req.body_bytes()) })
+                .Reply(match answer {
+                    .Some(text) => http.Response.text(200, text).with_content_type("application/json")
+                    .None => http.Response.status(202)
+                })
             }
             _ => .Reply(http.Response.status(404))
         }
@@ -61,6 +83,40 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Exchange n
     }
 }
 
+/// What only you may say, and only as yourself. Everything else in the log is what toron saw.
+priv fn yours(x: core.In) -> bool {
+    match x {
+        .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
+        .Join { .. } | .Retire(_) | .Shown => true
+        _ => false
+    }
+}
+
+priv fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
+    let kind = match name {
+        "index.html" => "text/html; charset=utf-8"
+        "app.js" => "text/javascript; charset=utf-8"
+        "app.css" => "text/css; charset=utf-8"
+        "app.wasm" => "application/wasm"
+        _ => return http.Response.status(404)
+    }
+    let bytes = std.sys.Fs.read("$web/$name") catch { std.sys.IoError { .. } => return http.Response.status(404) }
+    http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache")
+}
+
+priv fn query_value(query: str, name: str) -> Option<str> {
+    for pair in query.split("&") { if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) } }
+    .None
+}
+
+priv fn cookie(header: str, name: str) -> Option<str> {
+    for pair in header.split(";") { 
+        let pair = pair.trim()
+        if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) }
+    }
+    .None
+}
+
 /// What toron does unasked, looked at on every turn of the loop.
 priv layer Hands(h: view std.sync.Shared<std.sync.Mutex<House>>): http.Ticker {
     fn on_tick(_now_ms: u64) -> http.TickAction {
@@ -73,16 +129,16 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-pub fn serve(dir: str, port: u16) -> u8 needs { std.sys.Host } {
+pub fn serve(dir: str, port: u16, web: str) -> u8 needs { std.sys.Host } {
     let house = House.open(dir) catch { e => return failed("toron: $e") }
-    std.sys.Stdio.eprintln("captain token ${house.token(0, 0)}")
+    std.sys.Stdio.eprintln("toron: open http://localhost:$port/?key=${house.token(core.YOU, 0)}")
     let h = std.sync.Shared.new_mutex<House>(move house)
     defer h.release_mutex_with({ move h => h.close() })
     let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
     let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20) }) catch { e => return failed("toron: port $port: $e") }
     handle.release()
-    provide { Door(h), http.WorkerLane.None, http.SseHub.None, Hands(h), http.PipeLane.None } {
+    provide { Door(h, web), http.WorkerLane.None, http.SseHub.None, Hands(h), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
             std.sys.IoError { .. } => return failed("toron: the server stopped")
             _ => return failed("toron: two routes clash")

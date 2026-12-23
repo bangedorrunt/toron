@@ -1,0 +1,182 @@
+/// The page as a value, and the difference between two of them.
+///
+/// A view is a tree of elements. The page holds the same tree in the browser, node for node, so a
+/// place in it is a list of child numbers: changes go out by place, and events come back by place.
+namespace app
+
+pub enum Node {
+    Text { s: str }
+    El(El)
+}
+
+pub struct El {
+    pub tag: str
+    /// Tells an element from its siblings when they move. Siblings have different keys or none.
+    pub key: str = ""
+    pub attrs: Vec<(str, str)> = []
+    /// What an event on it means. An event nobody here wants goes to the parent.
+    pub on: Vec<(str, Msg)> = []
+    pub kids: Vec<Node> = []
+}
+
+/// Changes, in the order the page applies them:
+/// `["t", place, text]` a text node reads differently;
+/// `["a", place, name, value]` an attribute is set, or goes when `value` is null;
+/// `["r", place, node]` something else stands there;
+/// `["k", place, [n or node, ...]]` these are the children now, `n` naming an old one.
+pub fn diff(was: Node, now: Node) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    let place: Vec<u64> = []
+    node_diff(was, now, mut place, mut w)
+    w.end_array()
+    w.finish()
+}
+
+priv fn op(mut w: std.json.Writer, name: str, place: Vec<u64>) {
+    w.begin_array()
+    w.str(name)
+    w.begin_array()
+    for i in place { w.u64(i) }
+    w.end_array()
+}
+
+priv fn node_diff(was: Node, now: Node, mut place: Vec<u64>, mut w: std.json.Writer) {
+    match (was, now) {
+        (.Text(a), .Text(b)) => {
+            if a != b {
+                op(mut w, "t", place)
+                w.str(b)
+                w.end_array()
+            }
+        }
+        (.El(a), .El(b)) if a.tag == b.tag && a.key == b.key => el_diff(a, b, mut place, mut w)
+        _ => {
+            op(mut w, "r", place)
+            put(now, mut w)
+            w.end_array()
+        }
+    }
+}
+
+priv fn el_diff(was: El, now: El, mut place: Vec<u64>, mut w: std.json.Writer) {
+    for (name, value) in now.attrs {
+        if was.attr(name) == .Some(value.clone()) { continue }
+        op(mut w, "a", place)
+        w.str(name)
+        w.str(value)
+        w.end_array()
+    }
+    for (name, _) in was.attrs {
+        if now.attr(name) is .Some(_) { continue }
+        op(mut w, "a", place)
+        w.str(name)
+        w.null()
+        w.end_array()
+    }
+    // Which old child stands behind each new one.
+    let from: Vec<Option<u64>> = []
+    let next: u64 = 0
+    for i in 0..now.kids.len() {
+        let old = match_of(was.kids, now.kids[i], next)
+        // Only a child without a key uses up the ones before it.
+        if old is .Some(o) && now.kids[i].key() == "" { next = o + 1 }
+        from.push(old)
+    }
+    let same = was.kids.len() == now.kids.len()
+    for i in 0..from.len() { same = same && from[i] == .Some(i) }
+    if !same {
+        op(mut w, "k", place)
+        w.begin_array()
+        for i in 0..from.len() {
+            match from[i] { .Some(o) => w.u64(o), .None => put(now.kids[i], mut w) }
+        }
+        w.end_array()
+        w.end_array()
+    }
+    for i in 0..from.len() {
+        if from[i] is .Some(o) {
+            place.push(i)
+            node_diff(was.kids[o], now.kids[i], mut place, mut w)
+            let _ = try place.pop()
+        }
+    }
+}
+
+/// The old child that becomes `kid`: the one with its key, wherever it was, or else the next one
+/// without a key when that is alike.
+priv fn match_of(was: Vec<Node>, kid: Node, next: u64) -> Option<u64> {
+    let key = kid.key()
+    if key != "" {
+        for o in 0..was.len() {
+            if was[o].key() == key && was[o].tag() == kid.tag() { return .Some(o) }
+        }
+        return .None
+    }
+    for o in next..was.len() {
+        if was[o].key() == "" { return if was[o].tag() == kid.tag() { .Some(o) } else { .None } }
+    }
+    .None
+}
+
+pub fn Node.key(n: Node) -> str { match n { .Text { .. } => "", .El(e) => e.key.clone() } }
+pub fn Node.tag(n: Node) -> str { match n { .Text { .. } => "", .El(e) => e.tag.clone() } }
+
+pub fn El.attr(e: El, name: str) -> Option<str> {
+    for (n, v) in e.attrs { if n == name { return .Some(v.clone()) } }
+    .None
+}
+
+/// `n` whole: a string, or `[tag, {attributes}, [children]]`.
+priv fn put(n: Node, mut w: std.json.Writer) {
+    match n {
+        .Text(s) => w.str(s)
+        .El(e) => {
+            w.begin_array()
+            w.str(e.tag)
+            w.begin_object()
+            for (name, value) in e.attrs {
+                w.key(name)
+                w.str(value)
+            }
+            w.end_object()
+            w.begin_array()
+            for kid in e.kids { put(kid, mut w) }
+            w.end_array()
+            w.end_array()
+        }
+    }
+}
+
+/// What `event` at `place` means: the word of the innermost element there that wants it.
+pub fn Node.meant(n: Node, place: [u64], event: str) -> Option<Msg> {
+    let .El(e) = n else { return .None }
+    if !place.is_empty() && place[0] < e.kids.len() {
+        if e.kids[place[0]].meant(place[1..], event) is .Some(m) { return .Some(m) }
+    }
+    for (name, msg) in e.on { if name == event { return .Some(msg.clone()) } }
+    .None
+}
+
+// Writing views
+
+pub fn text(s: str) -> Node { .Text(s.clone()) }
+
+pub fn el(tag: str, class: str, move kids: Vec<Node>) -> Node {
+    .El(El { tag: tag.clone(), attrs: [("class", class.clone())], kids })
+}
+
+/// An element that only holds words.
+pub fn words(tag: str, class: str, s: str) -> Node { el(tag, class, [text(s)]) }
+
+pub fn Node.keyed(move n: Node, key: str) -> Node {
+    match move n { .El(e) => { e.key = key.clone(); .El(e) }, other => other }
+}
+
+pub fn Node.with(move n: Node, name: str, value: str) -> Node {
+    match move n { .El(e) => { e.attrs.push((name.clone(), value.clone())); .El(e) }, other => other }
+}
+
+pub fn Node.when(move n: Node, event: str, move msg: Msg) -> Node {
+    match move n { .El(e) => { e.on.push((event.clone(), msg)); .El(e) }, other => other }
+}

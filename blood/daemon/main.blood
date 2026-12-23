@@ -1,5 +1,5 @@
 namespace toron
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    serve("/tmp/house", 7717)
+    serve("/tmp/house", 7717, "/home/user/toron/blood/web")
 }

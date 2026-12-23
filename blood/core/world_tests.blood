@@ -107,8 +107,8 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
                         out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [b] })
                     }
                 } else {
-                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Reply, text: "", after: [] })
-                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CREW + OTHER - s), kind: .Reply, text: "", after: [] })
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: "", after: [] })
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CREW + OTHER - s), kind: .Reply { choices: [] }, text: "", after: [] })
                     if m.split { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] }) }
                     if m.notes { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CAPTAIN), kind: .Note, text: "", after: [] }) }
                 }
@@ -213,7 +213,7 @@ priv fn start() -> Vec<In> {
         .Join { name: "captain", role: .Captain, model: "a:big" }
         .Join { name: "crew", role: .Crew, model: "a:small" }
         .Join { name: "other", role: .Crew, model: "a:small" }
-        .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply, text: "", after: [] }
+        .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [] }
     ]
 }
 
@@ -239,7 +239,7 @@ test "a question climbs one rung at a time and stops at you" {
     for name in ["captain", "lead", "crew", "other"] { does(mut w, .Join { name: name.clone(), role: .Crew, model: "" }) }
     for by in 0..4 {
         let parent: Option<u64> = if by == YOU { .None } else { .Some(by - 1) }
-        does(mut w, .Ask { by, epoch: 0, parent, to: .Some(by + 1), kind: .Reply, text: "", after: [] })
+        does(mut w, .Ask { by, epoch: 0, parent, to: .Some(by + 1), kind: .Reply { choices: [] }, text: "", after: [] })
     }
     for who in [2u64, 1, YOU] {
         does(mut w, .Late(3))

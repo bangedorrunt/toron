@@ -1,0 +1,68 @@
+/// What the page calls. Bytes go in as arguments; what comes out waits in the app until `read`.
+namespace app
+
+struct Page {
+    model: Model
+    shown: Node = .El(El { tag: "div" })
+    reply: str = ""
+}
+
+@export("page_open")
+pub fn open() -> u64 { std.hot.box_new<Page>(Page { model: Model {} }) }
+
+@export("page_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Page>(handle) }
+
+/// Folds one line of the log. `false` when it does not fit: the page starts over from the first.
+@export("page_feed")
+pub fn feed(handle: u64, line: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let e = std.json.decode_bytes<core.Entry>(line) catch { std.json.Bad { .. } => return false }
+    p.model.fold(e)
+}
+
+/// `event` (such as `click`, or `key` with the key's name as `value`) happened at `place`, a JSON
+/// list of child numbers. Whether the app took it, so that the browser should not.
+@export("page_event")
+pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let name = std.text.from_utf8_slice(name) ?? return false
+    let value = std.text.from_utf8_slice(value) ?? return false
+    let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
+    let msg = p.shown.meant(place.view_of(), name) ?? if name == "key" { p.model.key(value) ?? return false } else { return false }
+    p.model.on(msg.saying(value))
+    true
+}
+
+/// Draws the app anew and answers how many bytes of changes `read` will give.
+@export("page_change")
+pub fn change(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let now = view(p.model)
+    p.reply = diff(p.shown, now)
+    p.shown = move now
+    p.reply.len().to_u32()
+}
+
+/// Takes the oldest message for the daemon, and answers its length, 0 when there is none.
+@export("page_take")
+pub fn take(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = if p.model.out.is_empty() { "" } else { p.model.out.remove(0) ?? "" }
+    p.reply.len().to_u32()
+}
+
+/// Copies what `change` or `take` announced.
+@export("page_read")
+pub fn read(handle: u64, mut out: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let bytes = std.bytes.of_str(p.reply)
+    if bytes.len() != out.len() { return false }
+    let _ = std.slice.copy_from(mut out, bytes)
+    true
+}

@@ -1,0 +1,103 @@
+/// The page's half (web/app.js) applies changes the way `patched` does here; any tree must come out
+/// of any other.
+namespace app
+
+/// `was` after the changes in `text`, by the rules `diff` documents.
+priv fn patched(was: Node, text: str) -> Option<Node> {
+    let changes = std.json.Value.parse(text) ?? return .None
+    let root = was.clone()
+    for i in 0..changes.len() {
+        let c = changes.at_view(i)?
+        let place: Vec<u64> = []
+        let steps = c.at_view(1)?
+        for k in 0..steps.len() { place.push(steps.at_view(k)?.as_u64()?) }
+        root = changed(root, place.view_of(), c)?
+    }
+    .Some(root)
+}
+
+priv fn changed(n: Node, place: [u64], c: std.json.Value) -> Option<Node> {
+    let name = c.at_view(0)?.as_str()?
+    if place.is_empty() {
+        if name == "t" { return .Some(.Text(c.at_view(2)?.as_str()?)) }
+        if name == "r" { return made(c.at_view(2)?) }
+    }
+    let .El(was) = n else { return .None }
+    let e = was.clone()
+    if !place.is_empty() {
+        e.kids[place[0]] = changed(was.kids[place[0]], place[1..], c)?
+        return .Some(.El(e))
+    }
+    if name == "a" {
+        let key = c.at_view(2)?.as_str()?
+        e.attrs.retain({ a => a.0 != key })
+        if c.at_view(3)?.as_str() is .Some(v) { e.attrs.push((key, v)) }
+        return .Some(.El(e))
+    }
+    let kids: Vec<Node> = []
+    let used: Vec<u64> = []
+    let now = c.at_view(2)?
+    for i in 0..now.len() {
+        let k = now.at_view(i)?
+        if k.as_u64() is .Some(old) {
+            // A node in the browser stands in one place only.
+            if used.contains(old) { return .None }
+            used.push(old)
+            kids.push(was.kids[old].clone())
+        } else { kids.push(made(k)?) }
+    }
+    e.kids = kids
+    .Some(.El(e))
+}
+
+priv fn made(v: std.json.Value) -> Option<Node> {
+    if v.as_str() is .Some(s) { return .Some(.Text(s)) }
+    let e = El { tag: v.at_view(0)?.as_str()? }
+    if v.at_view(1)? is .Object { keys, values } {
+        for i in 0..keys.len() { e.attrs.push((keys[i].clone(), values[i].as_str()?)) }
+    }
+    let kids = v.at_view(2)?
+    for i in 0..kids.len() { e.kids.push(made(kids.at_view(i)?)?) }
+    .Some(.El(e))
+}
+
+/// The same page: keys and event words are not on it, and attributes have no order.
+priv fn alike(a: Node, b: Node) -> bool {
+    match (a, b) {
+        (.Text(x), .Text(y)) => x == y
+        (.El(x), .El(y)) => {
+            if x.tag != y.tag || x.attrs.len() != y.attrs.len() || x.kids.len() != y.kids.len() { return false }
+            for (n, v) in x.attrs { if y.attr(n) != .Some(v.clone()) { return false } }
+            for i in 0..x.kids.len() { if !alike(x.kids[i], y.kids[i]) { return false } }
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn some_tree(mut t: std.Tape, depth: u64) -> Node {
+    if depth == 0 || t.pick(4) == 0 { return .Text("t${t.pick(3)}") }
+    let e = El { tag: if t.pick(4) == 0 { "p" } else { "div" } }
+    for n in ["class", "style"] { if t.pick(2) == 0 { e.attrs.push((n.clone(), "${t.pick(3)}")) } }
+    let used: Vec<u64> = []
+    for _ in 0..t.pick(6) {
+        let kid = some_tree(mut t, depth - 1)
+        let key = t.pick(8)
+        if key < 5 && !used.contains(key) { used.push(key); kid = kid.keyed("k$key") }
+        e.kids.push(kid)
+    }
+    .El(e)
+}
+
+test "the changes between two pages turn one into the other" {
+    verify.property(name: "diff", trials: 3000) { mut t =>
+        let was = some_tree(mut t, 4)
+        let now = some_tree(mut t, 4)
+        patched(was, diff(was, now)) is .Some(got) && alike(got, now)
+    }
+}
+
+test "nothing changed is nothing to say" {
+    let n = el("div", "a", [text("x"), words("b", "c", "y").keyed("k")])
+    assert diff(n, n) == "[]"
+}

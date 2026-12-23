@@ -4,6 +4,5 @@ Package {
     deps: [
         Dep { name: "core", source: .Path { path: "../core" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "jsonrpc", source: .Blood }
     ]
 }

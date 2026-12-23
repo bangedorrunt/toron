@@ -45,7 +45,10 @@ def run(bug):
     d = tempfile.mkdtemp(prefix="mut-")
     try:
         t = os.path.join(d, "blood")
-        shutil.copytree(HERE, t, ignore=shutil.ignore_patterns(".blood"))
+        # The rules alone: they need nothing else, and the rest may be mid-edit.
+        shutil.copytree(os.path.join(HERE, "core"), os.path.join(t, "core"))
+        open(os.path.join(t, "workspace.blood"), "w").write('Workspace { members: ["core"] }\n')
+        subprocess.run(["blood", "pkg", "lock"], cwd=t, capture_output=True)
         p = os.path.join(t, path)
         s = open(p).read()
         if s.count(old) != 1:

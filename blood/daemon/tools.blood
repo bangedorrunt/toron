@@ -1,0 +1,148 @@
+/// What agents may do, over MCP: five tools, and one line of text back from each.
+namespace toron
+
+priv const TOOLS: str = r#"
+[{"name":"inbox","description":"What you owe now, why it exists and what is settled around it. Read it when you start and whenever you are told there is news.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer","description":"Only this ask, whoever owes it."}}}},
+{"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."}},"required":["kind","text"]}}},"required":["asks"]}},
+{"name":"answer","description":"Answer a question or give a review's verdict. For a review, ok false sends the program back with your text as the reason.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"text":{"type":"string"},"ok":{"type":"boolean"}},"required":["ask","text"]}},
+{"name":"send","description":"Send a program of edits that does one or more pieces of work you owe. It is tried on top of main with everyone else's and lands by itself when green. Then end your turn: you are told if it comes back.","inputSchema":{"type":"object","properties":{"asks":{"type":"array","items":{"type":"integer"}},"edits":{"type":"string","description":"@@ path, then <<<< old ==== new >>>> blocks; @@ path new, then the whole file, for a new one; @@ path gone."}},"required":["asks","edits"]}},
+{"name":"drop","description":"Take back an ask you raised, and everything under it.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"why":{"type":"string"}},"required":["ask","why"]}}]
+"#
+
+@derive(std.Json)
+priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
+@derive(std.Json)
+priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
+@derive(std.Json)
+priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool> }
+@derive(std.Json)
+priv struct SendArgs { asks: Vec<u64>, edits: str }
+@derive(std.Json)
+priv struct DropArgs { ask: u64, why: str }
+@derive(std.Json)
+priv struct InboxArgs { ask: Option<u64> }
+@derive(std.Json)
+priv struct Rpc { id: Option<std.json.Value>, method: str, params: Option<std.json.Value> }
+
+/// Answers one JSON-RPC message from `seat`; `None` for a notification.
+pub fn House.mcp(mut h: House, now: i64, seat: u64, epoch: u64, body: [u8]) -> Option<str> needs { std.sys.Fs } {
+    let req = std.json.decode_bytes<Rpc>(body) catch {
+        std.json.Bad { .. } => return .Some(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"not a request"}}"#)
+    }
+    let .Some(id) = req.id else { return .None }
+    let result = match req.method {
+        "initialize" => {
+            let asked = if req.params is .Some(p) && p.get_view("protocolVersion") is .Some(v) { v.encode() } else { "\"2025-06-18\"" }
+            "{\"protocolVersion\":$asked,\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"toron\",\"version\":\"1\"}}"
+        }
+        "ping" => "{}"
+        "tools/list" => "{\"tools\":$TOOLS}"
+        "tools/call" => {
+            let name = ""
+            let args = "{}"
+            if req.params is .Some(p) {
+                if p.get_view("name") is .Some(v) { name = v.as_str() ?? "" }
+                if p.get_view("arguments") is .Some(v) { args = v.encode() }
+            }
+            let (text, bad) = try { (h.call(now, seat, epoch, name, args)?, false) } catch {
+                std.json.Bad { .. } => ("The arguments do not fit $name.", true)
+                HouseError.No(why) => (sorry(why), true)
+                e => ("toron cannot keep this now, try again.", true)
+            }
+            "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$bad}"
+        }
+        _ => return .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"no such method\"}}")
+    }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
+}
+
+/// What a refusal means and what to do instead.
+priv fn sorry(no: core.No) -> str {
+    match no {
+        .Stale => "Another session has taken this seat. Stop here."
+        .Unknown => "There is no such ask or seat."
+        .NotYours => "That is not yours: you answer what you owe and drop what you asked."
+        .Ended => "That is already over."
+        .OpenWork => "There is open work under it. It ends when that lands or is dropped."
+        .NeedsLanding => "Work ends by landing: send a program of edits, or drop it."
+        .NotNow => "Not possible from where it stands. Read your inbox."
+        .BadOrder => "An ask can only come after others under the same ask."
+    }
+}
+
+priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> str needs { std.sys.Fs } fails { std.json.Bad, HouseError } {
+    match name {
+        "inbox" => {
+            let a = std.json.decode<InboxArgs>(args)?
+            if a.ask is .Some(n) { return if n < h.world.asks.len() { h.world.brief_of(n) } else { sorry(.Unknown) } }
+            let s = h.world.brief(seat)
+            if s == "" { "Nothing is waiting on you. End your turn; you are called when something does." } else { s }
+        }
+        "ask" => {
+            let a = std.json.decode<AskArgs>(args)?
+            let parent: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
+            let ids: Vec<u64> = []
+            for one in move a.asks {
+                let to: Option<u64> = .None
+                if one.to is .Some(who) {
+                    to = h.seat_named(who)
+                    if to is .None { return "${said(ids)}Nobody here is called $who." }
+                }
+                let after = one.after ?? []
+                if (one.then ?? false) && !ids.is_empty() { after.push(ids[ids.len() - 1]) }
+                let kind: core.Kind = match one.kind {
+                    "work" => .Work { check: one.check ?? "", review: one.review ?? false }
+                    "note" => .Note
+                    _ => .Reply { choices: one.choices ?? [] }
+                }
+                if kind is .Work { check, .. } && check == "" { return "${said(ids)}Work needs a check: the command that passes on main when it is done." }
+                let id = h.world.asks.len()
+                h.tell(now, .Ask { by: seat, epoch, parent, to, kind, text: one.text.clone(), after })?
+                ids.push(id)
+            }
+            "${said(ids)}End your turn when nothing else is yours to do; you are called when they end."
+        }
+        "answer" => {
+            let a = std.json.decode<AnswerArgs>(args)?
+            h.tell(now, .Answer { by: seat, epoch, ask: a.ask, ok: a.ok ?? true, text: a.text })?
+            "Answered."
+        }
+        "send" => {
+            let a = std.json.decode<SendArgs>(args)?
+            h.tell(now, .Send { by: seat, epoch, asks: a.asks, edits: a.edits })?
+            "Sent as program ${h.world.programs.len() - 1}. It lands by itself when green; end your turn."
+        }
+        "drop" => {
+            let a = std.json.decode<DropArgs>(args)?
+            h.tell(now, .Drop { by: seat, epoch, ask: a.ask, why: a.why })?
+            "Dropped."
+        }
+        _ => "There is no tool called $name."
+    }
+}
+
+priv fn said(ids: Vec<u64>) -> str {
+    if ids.is_empty() { return "" }
+    let s = "Raised"
+    for i in ids { s.push(" $i") }
+    s.push(". ")
+    s
+}
+
+/// The one open ask `seat` could mean when it names none.
+priv fn House.only_ask(h: House, seat: u64) -> Option<u64> {
+    let one: Option<u64> = .None
+    for a in 0..h.world.asks.len() {
+        if !h.world.open(a) || h.world.asks[a].to != .Some(seat) || h.world.asks[a].kind is .Note { continue }
+        if one is .Some(_) { return .None }
+        one = .Some(a)
+    }
+    one
+}
+
+pub fn House.seat_named(h: House, name: str) -> Option<u64> {
+    for s in 0..h.world.seats.len() {
+        if h.world.seats[s].name == name && !(h.world.seats[s].at is .Gone) { return .Some(s) }
+    }
+    .None
+}

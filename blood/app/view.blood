@@ -1,0 +1,216 @@
+/// What the app shows, made afresh from the model.
+namespace app
+
+pub fn view(m: Model) -> Node {
+    el("div", "app", [
+        side(m)
+        el("main", "main", [match m.open { .None => inbox(m), .Some(a) => objective(m, a) }])
+    ])
+}
+
+// The side: where you are, what is going on, who is working
+
+priv fn side(m: Model) -> Node {
+    let w = m.world
+    let waiting = w.duties(core.YOU).len()
+    let kids: Vec<Node> = [
+        words("div", "brand", "toron")
+        side_row("inbox", "Inbox", if waiting > 0 { "$waiting" } else { "" }, if waiting > 0 { "you" } else { "idle" }, m.open is .None, .Open(.None))
+        words("div", "heading", "Objectives")
+    ]
+    for a in 0..w.asks.len() {
+        if !(w.asks[a].parent is .None) || w.asks[a].kind is .Note { continue }
+        kids.push(side_row("o$a", first_line(w.asks[a].text), "", state_color(w, a), m.open == .Some(a), .Open(.Some(a))))
+    }
+    kids.push(el("div", "gap", []))
+    kids.push(words("div", "heading", "At work"))
+    for s in 1..w.seats.len() {
+        let (color, what) = match w.seats[s].at {
+            .Busy => ("done", "working")
+            .Called => ("busy", "starting")
+            .Capped => ("bad", "out of allowance")
+            .Off | .Idle => ("idle", "resting")
+            .Gone => continue
+        }
+        kids.push(el("div", "seat", [dot(color), words("span", "name", w.seats[s].name), words("span", "what", what)]).keyed("s$s"))
+    }
+    el("nav", "side", kids)
+}
+
+priv fn dot(color: str) -> Node { el("span", "dot $color", []) }
+
+priv fn side_row(key: str, name: str, tail: str, color: str, on: bool, move msg: Msg) -> Node {
+    let kids: Vec<Node> = [dot(color), words("span", "name", name)]
+    if tail != "" { kids.push(words("span", "count", tail)) }
+    el("button", if on { "row on" } else { "row" }, kids).keyed(key).when("click", msg)
+}
+
+// The inbox: what waits on you, what runs, what is done
+
+priv fn inbox(m: Model) -> Node {
+    let w = m.world
+    let wait = w.duties(core.YOU)
+    let title = if wait.is_empty() { "Nothing needs you" } else if wait.len() == 1 { "One thing needs you" } else { "${wait.len()} things need you" }
+    let kids: Vec<Node> = [words("h1", "title", title)]
+    for a in wait { kids.push(need(m, a, a == wait[0])) }
+    let run = running(w)
+    if !run.is_empty() { kids.push(section("Running", lines(m, run)).keyed("run")) }
+    let done = finished(m)
+    if !done.is_empty() { kids.push(section("Done", lines(m, done)).keyed("done")) }
+    kids.push(composer(m, .None, "What should get done?", "Start").keyed("new"))
+    el("div", "page", kids)
+}
+
+priv fn section(name: str, move rows: Vec<Node>) -> Node {
+    el("section", "section", [words("h2", "heading", name), el("div", "card", rows)])
+}
+
+/// One thing that waits on you: what it is for, the question, and the ways to answer.
+priv fn need(m: Model, a: u64, first: bool) -> Node {
+    let w = m.world
+    let ask = w.asks[a]
+    let kids: Vec<Node> = [
+        words("div", "from", "${name_of(w, w.asker(a))}, for ${first_line(w.asks[root_of(w, a)].text)}")
+        words("div", "question", ask.text)
+    ]
+    if ask.kind is .Reply { choices } && !choices.is_empty() {
+        let row: Vec<Node> = []
+        for i in 0..choices.len() {
+            let kids: Vec<Node> = [text(choices[i])]
+            if first { kids.push(words("kbd", "key", "${i + 1}")) }
+            row.push(el("button", if i == 0 { "press first" } else { "press" }, kids).when("click", .Say { ask: a, text: choices[i].clone() }))
+        }
+        kids.push(el("div", "choices", row))
+    }
+    kids.push(composer(m, .Some(a), "Answer in your own words", "Send"))
+    el("article", "need", kids).keyed("need$a")
+}
+
+priv fn composer(m: Model, ask: Option<u64>, hint: str, verb: str) -> Node {
+    let draft = m.draft(ask)
+    let send = words("button", if draft == "" { "press" } else { "press first" }, verb).when("click", .Send(ask))
+    let field = El {
+        tag: "textarea", key: "draft"
+        attrs: [("class", "field"), ("rows", "1"), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft)]
+        on: [("input", .Draft { ask, text: "" }), ("enter", .Send(ask))]
+    }
+    el("div", "composer", [.El(field), send])
+}
+
+priv fn lines(m: Model, asks: Vec<u64>) -> Vec<Node> {
+    let w = m.world
+    let out = []
+    for a in asks {
+        out.push(el("button", "line", [
+            dot(state_color(w, a))
+            words("span", "name", first_line(w.asks[a].text))
+            words("span", "who", name_of(w, w.asks[a].to))
+            words("span", "what", state_word(w, a))
+        ]).keyed("l$a").when("click", .Open(.Some(root_of(w, a)))))
+    }
+    out
+}
+
+// One objective: its tree
+
+priv fn objective(m: Model, a: u64) -> Node {
+    let w = m.world
+    let rows: Vec<Node> = []
+    branch(w, mut rows, a, 0)
+    let kids: Vec<Node> = [
+        words("h1", "title", first_line(w.asks[a].text))
+        words("div", "from", "${name_of(w, w.asks[a].to)}, ${state_word(w, a)}")
+    ]
+    for b in w.duties(core.YOU) { if root_of(w, b) == a { kids.push(need(m, b, false)) } }
+    if !rows.is_empty() { kids.push(section("Everything under it", rows).keyed("tree")) }
+    if w.asks[a].end is .Paid { said } { kids.push(words("div", "said", said).keyed("said")) }
+    if w.open(a) { kids.push(el("div", "choices", [words("button", "press", "Drop it").when("click", .Drop(a))]).keyed("acts")) }
+    el("div", "page", kids).keyed("objective$a")
+}
+
+priv fn branch(w: core.World, mut rows: Vec<Node>, a: u64, depth: u64) {
+    for i in (a + 1)..w.asks.len() {
+        if w.asks[i].parent != .Some(a) { continue }
+        let ask = w.asks[i]
+        let kids: Vec<Node> = [
+            el("div", "top", [
+                dot(state_color(w, i))
+                words("span", "name", first_line(ask.text))
+                words("span", "who", name_of(w, ask.to))
+                words("span", "what", state_word(w, i))
+            ])
+        ]
+        if ask.end is .Paid { said } && !(ask.kind is .Work { .. } | .Note) { kids.push(words("div", "said", said)) }
+        rows.push(el("div", if w.open(i) { "node" } else { "node past" }, kids).with("style", "margin-left:${22 * depth}px").keyed("n$i"))
+        branch(w, mut rows, i, depth + 1)
+    }
+}
+
+// Reading the world in words
+
+/// What somebody is on now: open, not yours, nothing open below it.
+pub fn running(w: core.World) -> Vec<u64> {
+    let out = []
+    for a in 0..w.asks.len() {
+        if !w.open(a) || w.asks[a].to == .Some(core.YOU) || w.asks[a].kind is .Note { continue }
+        if w.ready(a) || w.in_flight(a) { out.push(a) }
+    }
+    out
+}
+
+pub fn finished(m: Model) -> Vec<u64> {
+    let out = []
+    let a = m.world.asks.len()
+    while a > 0 && out.len() < 12u64 {
+        a -= 1
+        if m.world.asks[a].end is .Paid { .. } && !(m.world.asks[a].kind is .Note) && (m.world.asks[a].kind is .Work { .. } || m.world.asks[a].parent is .None) { out.push(a) }
+    }
+    out
+}
+
+fn root_of(w: core.World, a: u64) -> u64 {
+    let at = a
+    while w.asks[at].parent is .Some(p) { at = p }
+    at
+}
+
+fn name_of(w: core.World, s: Option<u64>) -> str {
+    match s { .None => "nobody yet", .Some(s) => if s == core.YOU { "you" } else { w.seats[s].name.clone() } }
+}
+
+fn state_word(w: core.World, a: u64) -> str {
+    match w.asks[a].end {
+        .Paid { .. } => if w.asks[a].kind is .Work { .. } { "on main" } else { "answered" }
+        .Dropped { .. } => "dropped"
+        .Open => {
+            for p in w.programs {
+                if !p.asks.contains(a) { continue }
+                if p.stage is .Gating { return "being checked" }
+                if p.stage is .Waiting { return "in line for main" }
+            }
+            if w.asks[a].to == .Some(core.YOU) { "waits on you" } else if w.has_open_child(a) { "in progress" } else if !w.ready(a) { "comes later" } else if w.asks[a].to is .None { "waits for a crew" } else { "being worked on" }
+        }
+    }
+}
+
+/// The color class of a state: done, idle, you or busy.
+fn state_color(w: core.World, a: u64) -> str {
+    match w.asks[a].end {
+        .Paid { .. } => "done"
+        .Dropped { .. } => "idle"
+        .Open => if below_waits_on_you(w, a) { "you" } else if w.asks[a].to is .None || !w.may_start(a) { "idle" } else { "busy" }
+    }
+}
+
+fn below_waits_on_you(w: core.World, a: u64) -> bool {
+    if w.open(a) && w.asks[a].to == .Some(core.YOU) { return true }
+    for i in (a + 1)..w.asks.len() {
+        if w.asks[i].parent == .Some(a) && w.open(i) && below_waits_on_you(w, i) { return true }
+    }
+    false
+}
+
+fn first_line(s: str) -> str {
+    for line in s.lines() { return line.clone() }
+    ""
+}

@@ -23,6 +23,9 @@ jobs:
           curl -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
       - run: blood check
       - run: blood test --timeout 300
-      - run: blood build daemon -o /tmp/toron
+      - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
+      - run: tools/build.sh /tmp/toron
+        env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }

@@ -1,0 +1,10 @@
+/// The app: one inbox over everything. It folds the daemon's log through the daemon's own rules,
+/// so the two cannot disagree, and answers what changed on the page, so the page needs no rules.
+Package {
+    name: "app"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "core", source: .Path { path: "../core" } }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    ffi: Ffi { symbols: ["page_*"] }
+}
