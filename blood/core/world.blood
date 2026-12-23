@@ -597,6 +597,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     w.raise(a, "ended its turn ${w.limits.nudges + 1} times without finishing this")
                 }
             }
+            w.seats[seat].crashes = 0
             if !w.hand(seat) { w.seats[seat].at = .Idle }
         }
         .Listen { seat, epoch, on } => {
@@ -687,6 +688,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     if !ok { w.back(program, text, false) }
                 }
             }
+            w.seats[by].crashes = 0
         }
         .Drop { by, epoch, ask, why } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }
@@ -742,6 +744,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     _ => return .Some(.NotNow)
                 }
             }
+            w.seats[by].crashes = 0
             for a in asks { w.end_below(a) }
             let n = w.programs.len()
             w.programs.push(Program { asks: asks.clone(), patch: patch.clone() })

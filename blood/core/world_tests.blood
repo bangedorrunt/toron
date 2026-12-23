@@ -286,6 +286,29 @@ test "what neither its crew nor the captain can settle comes to you, and does no
     }
 }
 
+test "sessions lost with work done in between are never held against an agent, three in a row are" {
+    for way in ["answers", "sends", "ends its turn", "does nothing"] {
+        let w = World.new()
+        does(mut w, .Join { name: "bob", role: .Crew, model: "a" })
+        for n in 0..3 {
+            does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "$n", after: [] })
+            does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "$n", review: false }, text: "$n", after: [] })
+        }
+        let raised = w.asks.len()
+        for n in 0..3 {
+            does(mut w, .Called(1))
+            let epoch = w.seats[1].epoch
+            does(mut w, .TurnStart { seat: 1, epoch })
+            if way == "answers" { does(mut w, .Answer { by: 1, epoch, ask: 2 * n, ok: true, text: "" }) }
+            if way == "sends" { does(mut w, .Send { by: 1, epoch, asks: [2 * n + 1], patch: "p" }) }
+            if way == "ends its turn" { does(mut w, .TurnEnd { seat: 1, epoch }); if w.rings(1) { does(mut w, .Called(1)) } }
+            does(mut w, .Exit { seat: 1, epoch: w.seats[1].epoch, why: "" })
+            if w.asks.len() > raised { break }
+        }
+        assert (w.asks.len() > raised) == (way == "does nothing")
+    }
+}
+
 test "a neighbour takes questions, no work and no notes, and reviews nothing" {
     let w = World.new()
     does(mut w, .Join { name: "ada", role: .Captain, model: "a" })
