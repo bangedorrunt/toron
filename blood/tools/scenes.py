@@ -86,6 +86,13 @@ def _(h):
 @scene("SC-20 and is called too when nobody can do it")
 def _(h):
     c = h.seat("ada", "Captain"); h.seat("bo", model="sh:exit 3"); h.ask(1, "goal"); c.start(); c.tool("ask", asks=[{"text": "one is ten", "kind": "work", "check": "false"}]); text = c.turn("rest", 45); return "lost its session" in text or "one is ten" in text, next((l[:120] for l in text.splitlines() if "lost" in l), "")
+@scene("a captain's own crew comes when there is work for it, knows its words, and leaves with it")
+def _(h):
+    open(f"{h.top}/bin/mine", "w").write(f'#!/bin/sh\nexec me {h.top}/$TORON_SEAT\n'); os.chmod(f"{h.top}/bin/mine", 0o755)
+    made = h.cmd("captain", "ada", "sh:mine", "--crew", "2", "sh:mine", "--mind", "No new files"); c = Seat(h, f"{h.top}/ada"); h.ask(1, "goal"); led = c.start()
+    before = len(h.world()["seats"]); c.tool("ask", asks=[{"text": f"{n} is ten", "kind": "work", "check": "true"} for n in ("one", "two")]); crew = lambda: [s for s in h.world()["seats"] if s["of"] == 1 and s["at"] != "Gone"]
+    came = h.until(lambda: len(crew()) == 2); told = [Seat(h, f"{h.top}/{s['name']}").start() for s in crew()]; h.cmd("captain", "ada", "sh:mine", "--crew", "0"); kept = crew(); h.cmd("leave", "ada")
+    return made.returncode == 0 and before == 2 and came and "No new files" in led and all("No new files" in t and " is ten" in t for t in told) and len(kept) == 2 and not crew(), " and ".join(s["name"] for s in kept)
 @scene("SC-24 what comes back by the clock and was missed comes once")
 def _(h):
     a = h.ask(0, "Read the news"); h.tell({"Every": {"ask": a, "ms": 700, "next": int(time.time() * 1000) + 700}}); h.cmd("answer", str(a), "ok"); h.kill(); time.sleep(3); h.up(); time.sleep(1); return len(h.asks()) == 2

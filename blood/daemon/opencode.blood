@@ -111,7 +111,7 @@ pub fn launch_opencode(dir: str, view: str, me: str, model: str, session: Option
     config.push(r#""permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow","toron_*":"allow"},"#)
     config.push("\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
     let argv: Vec<str> = ["opencode"]
-    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session", "TORON_READ_FILE=$dir/read"]
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_READ_FILE=$dir/read"]
     match session {
         .Some(id) => {
             argv.push("--session"); argv.push(id.clone())

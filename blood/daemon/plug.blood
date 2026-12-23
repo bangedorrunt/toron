@@ -40,6 +40,6 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
     }
     // Its tools and its brief come from processes of its own, which know from here who they are for.
-    for one in ["TORON_ME=$me", "TORON_REPO=${h.repo}", "TORON_HOUSE=${h.dir}", "TORON_SEAT=${h.world.handle(seat)}"] { launch.env.push(one.clone()) }
+    for one in ["TORON_ME=$me", "TORON_HARNESS=$harness", "TORON_REPO=${h.repo}", "TORON_HOUSE=${h.dir}", "TORON_SEAT=${h.world.handle(seat)}"] { launch.env.push(one.clone()) }
     launch
 }

@@ -28,6 +28,26 @@ test "a new build of toron takes over the world as the old one left it" {
     }
 }
 
+/// Says the same ask twice as `once`, over a restart when `leave`, and answers how many there are.
+priv fn twice(dir: str, once: (str, str), leave: bool) -> u64 needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let ask = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] }
+    let h = House.open(dir, "/repo", "x", 1)?
+    h.tell_once(2, ask, once.0) catch { e => { h.close(); fail e } }
+    if leave { h.close(); h = House.open(dir, "/repo", "x", 3)? }
+    defer House.close(move h)
+    h.tell_once(4, ask, once.1)?
+    h.world.asks.len()
+}
+
+test "what is said again under the same name counts once, also over a restart" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        assert twice("/a", ("n1", "n1"), false)? == 1
+        assert twice("/b", ("n1", "n1"), true)? == 1
+        assert twice("/c", ("n1", "n2"), true)? == 2
+        assert twice("/d", ("", ""), false)? == 2
+    }
+}
+
 /// A crew at work on one ask since 1,000, its line open, and a look every half second until `to`,
 /// with `nap` of sleep in the middle. Answers whether it still has the work.
 priv fn works_on(to: i64, nap: i64) -> bool needs { std.sys.Fs, std.sys.Random } fails { HouseError } {

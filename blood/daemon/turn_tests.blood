@@ -26,3 +26,13 @@ test "a reset time is taken from what the provider said" {
     assert resets("APIError 429 Retry-After: 30", 1000) == .Some(31_000)
     assert resets("later", 1000) == .None
 }
+
+test "a name for a folder comes from what was typed or from an address" {
+    for (said, name) in [("My notes", "My-notes"), ("https://github.com/me/lantern.git", "lantern"), ("git@github.com:me/tide-pool.git", "tide-pool"), ("me/quay", "quay"), ("~/code/x/", "x")] { assert folder_name(said) == .Some(name.clone()) }
+    for said in ["", "  ", "/", "..", "-rf", ".git", "a/.."] { assert folder_name(said) is .None }
+}
+
+test "an address is copied from only when git cannot take it for something else" {
+    for from in ["https://github.com/me/a.git", "me/a", "git@host:me/a", "/srv/a"] { assert address(from) }
+    for from in ["--upload-pack=touch /tmp/x", "ext::sh -c x/y", "a b/c", "word"] { assert !address(from) }
+}

@@ -142,7 +142,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, web: str, port: 
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
                 if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
-                try { h.with_mutex({ mut h => h.tell(now, x)? }) } catch {
+                try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     _ => return .Reply(http.Response.status(503))
                 }
@@ -300,7 +300,7 @@ priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .C
 priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
-        .Join { .. } | .Retire(_) | .Uncap(_) | .Every { .. } | .Shown => true
+        .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Every { .. } | .Shown => true
         .Cap { until, .. } => until == core.HELD
         _ => false
     }
@@ -351,7 +351,9 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     .Launch { seat, epoch } => {
                         let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]
                         // A pane that does not open shows as a seat that never came.
-                        panes.show(h.world.seats[seat].name, h.repo, argv)
+                        let its = Panes { kind: pane_kind(h.world.seats[seat].panes) ?? panes.kind, session: panes.session.clone() }
+                        if h.world.seats[seat].panes == "" { its.kind = panes.kind }
+                        its.show(h.world.seats[seat].name, h.repo, argv)
                     }
                 }
             }

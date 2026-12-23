@@ -6,13 +6,31 @@ namespace toron
 /// How panes are opened: the command, with the seat's name and its own command put in.
 pub struct Panes { pub kind: PaneKind, pub session: str }
 @derive(Copy, Eq)
-pub enum PaneKind { Rex, Tmux, Hidden }
+pub enum PaneKind { Rex, Herd, Tmux, Hidden }
+
+/// The kind called `name`, or for no name the first that is installed here.
+pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
+    match name {
+        "rex" => .Some(.Rex)
+        "herd-core" => .Some(.Herd)
+        "tmux" => .Some(.Tmux)
+        "none" => .Some(.Hidden)
+        "" => .Some(if says(["rex", "version"]) is .Some(_) { .Rex } else if says(["hc", "--version"]) is .Some(_) { .Herd } else { .Tmux })
+        _ => .None
+    }
+}
 
 /// The command that shows `argv` in a pane called `name`.
 pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
     let out: Vec<str> = match p.kind {
         .Rex => ["rex", "window", "new", "-s", p.session.clone(), name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
         .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
+        // Its names are for all of herd-core, small, and no longer than 32.
+        .Herd => {
+            let one = ""
+            for b in std.bytes.of_str(std.text.lower("$name-${p.session}")) { one.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
+            ["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", one[..std.num.min(one.len(), 32)].clone(), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"]
+        }
         // No pane at all, for machines nobody watches.
         .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]
     }
@@ -39,7 +57,7 @@ pub fn Panes.make(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Option<
     let out: Vec<str> = match p.kind {
         .Rex => ["rex", "new", p.session.clone(), "--window", name.clone(), "--json", "-c", cwd.clone(), "--"]
         .Tmux => ["tmux", "new-session", "-d", "-s", p.session.clone(), "-n", name.clone(), "-c", cwd.clone(), "--"]
-        .Hidden => return .None
+        .Herd | .Hidden => return .None
     }
     for a in move argv { out.push(a) }
     .Some(out)
@@ -131,6 +149,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
     for a in 0..h.world.asks.len() { if h.world.due(a, now) { h.tell(now, .Again { ask: a, at: now })? } }
+    while h.world.staff() is .Some(x) { h.tell(now, x)?; while h.world.deal() is .Some(take) { h.tell(now, take)? } }
     while h.world.deal() is .Some(take) { h.tell(now, take)? }
     for s in 1..h.world.seats.len() {
         let seat = h.world.seats[s].clone()
@@ -149,7 +168,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         }
         if h.world.rings(s) && !h.world.spent(s) {
             // One process to a session: an older one goes first.
-            if h.hands.older(s, seat.epoch) is .Some(old) && !(seat.at is .Idle && seat.ear) {
+            if h.hands.older(s, seat.epoch) is .Some(old) && !h.world.listens(s) {
                 if !h.hands.stop.any({ l => l.seat == s && l.epoch == old }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: old }) }
                 continue
             }

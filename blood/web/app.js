@@ -206,7 +206,10 @@ if (typeof document !== 'undefined' && document.currentScript === null && docume
   const refused = document.body.appendChild(document.createElement('div'))
   refused.className = 'refused'; refused.setAttribute('role', 'alert')
   const tell = async line => {
-    const res = await fetch('tell', { method: 'POST', body: line }).catch(() => null)
+    // The link may break after toron has heard it, so it goes again under the same name.
+    const once = crypto.getRandomValues(new Uint32Array(3)).join('-')
+    let res
+    for (let k = 0; !res && k < 8; k++) { if (k) await pause(250 * k); res = await fetch('tell?once=' + once, { method: 'POST', body: line }).catch(() => null) }
     refused.textContent = !res ? 'toron does not answer. It is down, or restarting: try again.' : res.ok ? '' : await res.text() || "toron could not write that down: is the disk full?"
   }
   const app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, tell)

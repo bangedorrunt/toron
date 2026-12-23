@@ -32,7 +32,7 @@ pub fn House.hand(mut h: House, now: i64, text: str) -> Handed needs { std.sys.F
 }
 
 /// The door of the toron that works on the repository at `path`.
-priv fn door_of(path: str) -> Option<Caller> needs { std.sys.Fs } {
+fn door_of(path: str) -> Option<Caller> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("$path/.toron/door") ?? return .None
     let i = std.text.find(text, " ") ?? return .None
     .Some(Caller { port: (std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), key: text[i + 1..].clone() })

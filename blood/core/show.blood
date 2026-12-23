@@ -43,6 +43,8 @@ priv fn World.show_line(w: World, a: u64, depth: u64) -> str {
 pub fn World.says(w: World, x: In) -> str {
     match x {
         .Join { name, role, model } => "$name joins as ${role_word(role)}, $model"
+        .Lead { seat, name, model, crew, most, .. } => "$name ${if seat is .None { "is a new captain" } else { "is changed" }}: $model${if most > 0 { ", with up to $most crew on $crew" } else { "" }}"
+        .Hire { of, name } => "$name comes into the crew of ${w.name(.Some(of))}"
         .Take { seat, asks } => "${w.seat_name(seat)} takes ${numbers(asks)}"
         .Called(seat) => "${w.seat_name(seat)} is called"
         .TurnStart { seat, .. } => "${w.seat_name(seat)} starts a turn"

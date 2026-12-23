@@ -1,0 +1,188 @@
+/// Where projects come from. `toron do WHAT` does one of these on the machine it runs on and answers
+/// with one line of JSON: the app asks it the same way here and on a machine far away.
+namespace toron
+
+@derive(std.Json)
+pub enum Wish {
+    /// An empty project in the folder for projects, with a first commit; with `github` also a private
+    /// repository there.
+    New { name: str, github: bool }
+    /// A folder that is there. One without git gets it, and what is in it is the first commit.
+    Folder { path: str }
+    /// A copy of the repository at `from`, an address or `owner/name` on GitHub.
+    Clone { from: str }
+    /// What folders are in `at`, for whoever is choosing one.
+    Look { at: str }
+    /// Your repositories on GitHub.
+    Repos
+    /// The door of the toron at work in `path`, which is started if there is none.
+    Open { path: str }
+    Close { path: str }
+    /// What is installed on this machine.
+    Have
+}
+
+@derive(std.Json)
+pub struct Spot { pub name: str, pub git: bool = false, pub about: str = "" }
+
+@derive(std.Json)
+pub enum Done {
+    Place { path: str, name: str }
+    Door { port: u16, key: str }
+    Spots { at: str, spots: Vec<Spot> }
+    /// This machine: its name, and which harnesses and panes are ready.
+    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool }
+    Closed
+    No { why: str }
+}
+
+/// Runs a program where it is, and answers what it said. Its last words are the reason when it says no.
+priv fn ran(dir: str, argv: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.cwd = dir.clone()
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => fail Refused { why: "${argv[0]} is not installed here" }
+        std.sys.Nonzero { output } => fail Refused { why: last_line(if output.stderr.trim() == "" { output.stdout } else { output.stderr }) }
+    }
+    out.stdout.trim()
+}
+
+priv fn last_line(s: str) -> str {
+    let lines = s.trim().split("\n")
+    lines[lines.len() - 1].trim()
+}
+
+/// The folder for projects: what `git config toron.projects` says, or `~/code`.
+priv fn home_of_projects() -> str needs { std.sys.Host } {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let set = (try git(home, ["config", "--global", "toron.projects"])).ok() ?? ""
+    whole_path(if set == "" { "~/code" } else { set })
+}
+
+/// `path` with `~` for the home folder read out.
+priv fn whole_path(path: str) -> str needs { std.sys.Host } {
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let full = if path == "~" { home } else if path.starts_with("~/") { "$home/${path[2..]}" } else { path.clone() }
+    std.path.resolve(full) ?? full
+}
+
+/// A name for a folder, from what somebody typed or from an address.
+fn folder_name(said: str) -> Option<str> {
+    let parts = said.trim().replace(":", "/").split("/")
+    let last = ""
+    for p in parts { if p != "" { last = p.clone() } }
+    if last.ends_with(".git") { last = last[..last.len() - 4].clone() }
+    let out = ""
+    for c in last.split(" ") { if c != "" { out.push(if out == "" { c.clone() } else { "-$c" }) } }
+    if out == "" || out.starts_with(".") || out.starts_with("-") { return .None }
+    .Some(out)
+}
+
+/// Whether what somebody typed is something git can copy from, and no option or helper of git's.
+fn address(from: str) -> bool {
+    let s = from.trim()
+    !s.starts_with("-") && !s.contains("::") && !s.contains(" ") && s.contains("/")
+}
+
+priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refused } {
+    let _ = ran(dir, ["git", "init", "-q", "-b", "main"])?
+    let _ = ran(dir, ["git", "add", "-A"])?
+    // Yours when git knows you.
+    let known = (try ran(dir, ["git", "config", "user.email"])).ok() ?? ""
+    let argv: Vec<str> = ["git"]
+    if known == "" { for a in ["-c", "user.name=toron", "-c", "user.email=toron@localhost"] { argv.push(a.clone()) } }
+    for a in ["commit", "-q", "--allow-empty", "-m", words.clone()] { argv.push(a.clone()) }
+    let _ = ran(dir, argv)?
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn Wish.go(d: Wish) -> Done needs { std.sys.Host } fails { Refused } {
+    match d {
+        .New { name, github } => {
+            let short = folder_name(name) ?? fail Refused { why: "that is no name for a folder" }
+            let dir = "${home_of_projects()}/$short"
+            if there(dir) { fail Refused { why: "$dir is there already" } }
+            std.sys.Fs.make_dir_all(dir) catch { e => fail Refused { why: "$dir: $e" } }
+            std.sys.Fs.write("$dir/README.md", std.bytes.of_str("# $short\n")) catch { e => fail Refused { why: "$dir: $e" } }
+            first_commit(dir, "Start $short")?
+            if github { let _ = ran(dir, ["gh", "repo", "create", short.clone(), "--private", "--source", ".", "--push"])? }
+            .Place { path: dir, name: short }
+        }
+        .Folder(path) => {
+            let dir = whole_path(path)
+            if !there(dir) { fail Refused { why: "$dir is not there" } }
+            let top = (try ran(dir, ["git", "rev-parse", "--show-toplevel"])).ok() ?? dir
+            if (try ran(top, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(top, "What was there")? }
+            .Place { path: top, name: std.path.file_name(top) ?? "project" }
+        }
+        .Clone(from) => {
+            let short = folder_name(from) ?? fail Refused { why: "that is no address of a repository" }
+            if !address(from) { fail Refused { why: "that is no address of a repository" } }
+            let root = home_of_projects()
+            let dir = "$root/$short"
+            if there(dir) { fail Refused { why: "$dir is there already: add it as a folder" } }
+            std.sys.Fs.make_dir_all(root) catch { e => fail Refused { why: "$root: $e" } }
+            // `owner/name` alone is on GitHub, and may be private.
+            let plain = !from.contains(":") && !from.starts_with("/") && from.trim().split("/").len() == 2
+            // Nobody is there to type a password.
+            let argv: Vec<str> = if plain { ["gh", "repo", "clone", from.trim(), dir.clone()] } else { ["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "clone", "-q", "--", if from.contains(":") || from.starts_with("/") { from.trim() } else { "https://${from.trim()}" }, dir.clone()] }
+            let _ = ran(root, argv)?
+            if (try ran(dir, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(dir, "Start $short")? }
+            .Place { path: dir, name: short }
+        }
+        .Look(at) => {
+            let dir = whole_path(if at == "" { home_of_projects() } else { at })
+            if at == "" && !there(dir) { dir = whole_path("~") }
+            let spots: Vec<Spot> = []
+            for e in std.sys.Fs.list(dir) catch { why => fail Refused { why: "$dir: $why" } } {
+                if e.name.starts_with(".") || !(e.kind is .Dir) { continue }
+                spots.push(Spot { name: e.name.clone(), git: there("$dir/${e.name}/.git") })
+            }
+            spots.sort_by({ a, b => a.name.cmp(b.name) })
+            .Spots { at: dir, spots }
+        }
+        .Repos => {
+            let said = ran("/", ["gh", "api", "user/repos?per_page=100&sort=pushed", "--jq", ".[]|[.full_name,.description]|@tsv"])?
+            let spots: Vec<Spot> = []
+            for l in said.split("\n") { let cells = l.split("\t"); if cells[0] != "" { spots.push(Spot { name: cells[0].clone(), git: true, about: if cells.len() > 1 { cells[1].clone() } else { "" } }) } }
+            .Spots { at: "github.com", spots }
+        }
+        .Open(path) => {
+            if door_of(path) is .Some(c) { if c.answers() { return .Door { port: c.port, key: c.key.clone() } } }
+            let me = std.sys.Process.self_path() ?? fail Refused { why: "toron does not know where it is" }
+            let log = "$path/.toron/up.log"
+            let _ = try std.sys.Fs.make_dir_all("$path/.toron")
+            let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
+            // It goes on by itself, whatever becomes of who asked.
+            let _ = ran(path, ["sh", "-c", "exec 9>&-; nohup \"$$1\" up >\"$$2\" 2>&1 </dev/null &", "sh", me, log.clone()])?
+            for _ in 0..150 {
+                std.time.sleep(std.time.millis(100))
+                if door_of(path) is .Some(c) { if c.answers() { return .Door { port: c.port, key: c.key.clone() } } }
+            }
+            fail Refused { why: last_line(std.sys.Fs.read_text(log) ?? "toron did not come up there") }
+        }
+        .Close(path) => {
+            if door_of(path) is .Some(c) { let _ = try c.call("POST", "/down", "") }
+            .Closed
+        }
+        .Have => {
+            let harnesses: Vec<str> = []
+            for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"]) is .Some(_) { harnesses.push(h.clone()) } }
+            let panes: Vec<str> = []
+            for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv) is .Some(_) { panes.push(p.clone()) } }
+            .Here { name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_) }
+        }
+    }
+}
+
+/// Whether a daemon is behind this door. Any answer will do.
+fn Caller.answers(c: Caller) -> bool needs { std.sys.Net } { !((try c.call("GET", "/ready", "")) is .Err(.Away)) }
+
+pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
+    let d = std.json.decode<Wish>(text) catch { std.json.Bad { .. } => return failed("toron: not something to do") }
+    let done = d.go() catch { Refused { why } => Done.No { why } }
+    say("${std.json.encode(done)}\n")
+    0
+}

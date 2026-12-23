@@ -58,8 +58,8 @@ pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
         if free_gb(said) is .Some(gb) { found.push(Finding { health: if gb < 2 { .Bad } else if gb < 10 { .Aside } else { .Good }, text: "$gb GB free for builds" }) }
     }
     let panes: u64 = 0
-    for p in ["rex --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: $said" }) } }
-    if panes == 0 { found.push(Finding { health: .Bad, text: "neither rex nor tmux is installed, so agents have no pane to work in" }) }
+    for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: ${said.split("\n")[0]}" }) } }
+    if panes == 0 { found.push(Finding { health: .Bad, text: "neither rex nor herd-core nor tmux is installed, so agents have no pane to work in" }) }
     let harnesses: u64 = 0
     for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"]) is .Some(said) { harnesses += 1; found.push(Finding { health: .Good, text: "agents: $h $said" }) } }
     if harnesses == 0 { found.push(Finding { health: .Bad, text: "none of claude, opencode and pi is installed" }) }

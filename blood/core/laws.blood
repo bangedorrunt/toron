@@ -26,6 +26,10 @@ pub fn World.broken(w: World) -> Option<str> {
         if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle | .Off && !w.rings(s) { return .Some("a duty always rings an idle seat") }
     }
     if open && !movable { return .Some("while anything is open, somebody can act") }
+    for s in 1..w.seats.len() {
+        if w.seats[s].of is .Some(c) && !(w.seats[s].at is .Gone) && (w.seats[c].at is .Gone || w.seats[s].model != w.seats[c].crew && w.seats[c].crew != "") { return .Some("a crew has a captain, and runs on what that says") }
+    }
+    for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
     for s in w.seats { if s.ear && !(s.at is .Idle) { return .Some("only a resting session is rung on its line") } }
     for p in 0..w.programs.len() {
         let prog = w.programs[p]
@@ -85,7 +89,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     if x is .Landed { .. } && now.halt != "" { return .Some("what landed no longer stands still") }
     for s in 0..was.seats.len() {
         // A new process gets a new number, and a session keeps its own for as long as it lives.
-        let fresh = x is .Called(c) && c == s && !(was.seats[s].at is .Idle && was.seats[s].ear)
+        let fresh = x is .Called(c) && c == s && !was.listens(s)
         if (now.seats[s].epoch != was.seats[s].epoch) != fresh { return .Some("a number is one process") }
     }
     if x is .Called(s) {

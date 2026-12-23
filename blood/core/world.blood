@@ -15,6 +15,8 @@ pub const YOU: u64 = 0
 pub const HELD: i64 = 9_000_000_000_000
 /// Of how many programs the newest ones are kept whole.
 const KEPT: u64 = 200
+/// The most a captain may have in its crew.
+pub const CREWS: u64 = 12
 /// How much trouble one piece of work may meet before toron asks up the tree.
 @derive(Copy, Eq, Hash, std.Json)
 pub struct Limits {
@@ -67,6 +69,19 @@ pub struct Seat {
     /// While it is out of allowance: until when, and what the provider said.
     pub until: i64 = 0
     pub why: str = ""
+    /// What it is to keep in mind all the time, in your words.
+    pub words: str = ""
+    /// A captain's own crew: what they run on, and how many may be there at once. None are hired for 0.
+    pub crew: str = ""
+    pub most: u64 = 0
+    /// Where it works in view: `rex`, `herd-core` or `tmux`. Empty: wherever toron shows the rest.
+    pub panes: str = ""
+    /// Whose crew it is. Without a captain of its own it takes work from any.
+    pub of: Option<u64> = .None
+    /// What its process was started on, which may no longer be what it is to run on.
+    pub runs: str = ""
+    /// What its files are called, if it was renamed since.
+    pub born: str = ""
 }
 
 @derive(Eq, Hash, std.Json)
@@ -149,6 +164,10 @@ pub struct World {
 @derive(Eq, Hash, std.Json)
 pub enum In {
     Join { name: str, role: Role, model: str }
+    /// You make a captain, or change the one that `seat` is. A new model counts from its next start on.
+    Lead { seat: Option<u64>, name: str, model: str, words: str, crew: str, most: u64, panes: str = "" }
+    /// One more in the crew of the captain `of`.
+    Hire { of: u64, name: str }
     /// A crew takes work that waits for one.
     Take { seat: u64, asks: Vec<u64> }
     /// A launch or ring went out to the seat.
@@ -198,6 +217,8 @@ pub enum In {
 pub struct Entry {
     pub at: i64
     pub x: In
+    /// What whoever said it calls it, so that saying it again after a lost reply says nothing new.
+    pub once: str = ""
 }
 
 /// The world as it stood, and which build of toron says so. The first line of a log, and written
@@ -237,9 +258,19 @@ pub fn World.new() -> World {
 
 /// What `seat` is called in files and git: its name, unless somebody before it had that too.
 pub fn World.handle(w: World, seat: u64) -> str {
-    let name = w.seats[seat].name.clone()
-    for s in 1..seat { if same(w.seats[s].name, name) { return "$name-$seat" } }
+    let name = w.first_name(seat)
+    for s in 1..seat { if same(w.first_name(s), name) { return "$name-$seat" } }
     name
+}
+
+priv fn World.first_name(w: World, seat: u64) -> str { if w.seats[seat].born != "" { w.seats[seat].born.clone() } else { w.seats[seat].name.clone() } }
+
+/// Whether a seat may be called `name`, or `but` may from now on.
+priv fn World.free_name(w: World, name: str, but: Option<u64>) -> bool {
+    let good = name.len() > 0 && name.len() <= 24 && !name.starts_with("-") && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' })
+    if !good || ["you", "tree", "inbox"].any({ n => same(n, name) }) { return false }
+    for s in 1..w.seats.len() { if but != .Some(s) && !(w.seats[s].at is .Gone) && same(w.seats[s].name, name) { return false } }
+    true
 }
 
 /// Whether two names are one to a file system that does not tell capitals apart, as a Mac's.
@@ -307,6 +338,9 @@ pub fn World.rings(w: World, seat: u64) -> bool {
     seat != YOU && (w.seats[seat].at is .Off | .Idle) && !w.duties(seat).is_empty()
 }
 
+/// Whether the session of `seat` rests, can be rung, and still runs on what it is to run on.
+pub fn World.listens(w: World, seat: u64) -> bool { w.seats[seat].at is .Idle && w.seats[seat].ear && w.seats[seat].runs == w.seats[seat].model }
+
 /// Work that waits for a crew and could start now.
 pub fn World.pool(w: World) -> Vec<u64> {
     let out = []
@@ -331,30 +365,89 @@ pub fn World.spent(w: World, seat: u64) -> bool {
     false
 }
 
+/// The captain in pursuit of whose ask `a` was raised.
+pub fn World.leader(w: World, a: u64) -> Option<u64> {
+    let up = w.asks[a].parent
+    while up is .Some(p) {
+        if w.asks[p].to is .Some(s) && w.seats[s].role is .Captain { return .Some(s) }
+        up = w.asks[p].parent
+    }
+    .None
+}
+
+/// Whether the crew `s` may take `a`: it is nobody's in particular, or its captain's.
+priv fn World.suits(w: World, s: u64, a: u64) -> bool {
+    let of = w.seats[s].of ?? return true
+    let by = w.leader(a) ?? return true
+    of == by
+}
+
+/// Who is in the crew of the captain `c`.
+pub fn World.crew_of(w: World, c: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in 1..w.seats.len() { if w.seats[s].of == .Some(c) && !(w.seats[s].at is .Gone) { out.push(s) } }
+    out
+}
+
+/// Whether `s` has work, sent or not.
+priv fn World.works(w: World, s: u64) -> bool { w.asks.any({ a => a.to == .Some(s) && a.end is .Open && a.kind is .Work { .. } }) }
+
+/// Whether the captain `c` has work waiting that nobody could take, and room for one who does.
+priv fn World.short(w: World, c: u64) -> bool {
+    let one = w.seats[c]
+    if one.crew == "" || !(one.role is .Captain) || one.at is .Gone || w.crew_of(c).len() >= one.most { return false }
+    if w.seats.any({ s => s.at is .Capped && s.until != HELD && s.model == one.crew }) { return false }
+    if !w.pool().any({ a => w.leader(a) == .Some(c) }) { return false }
+    for s in 1..w.seats.len() { if w.seats[s].role is .Crew && !(w.seats[s].at is .Gone | .Capped) && (w.seats[s].of ?? c) == c && !w.works(s) { return false } }
+    true
+}
+
+priv const NAMES: str = "reef tern wren lark heron finch swift rook kite ibis egret crane robin plover martin dipper linnet siskin avocet curlew dunlin gannet merlin osprey"
+
+/// Who is to come into a captain's crew, or to go because it wants fewer.
+pub fn World.staff(w: World) -> Option<In> {
+    for c in 1..w.seats.len() {
+        if !(w.seats[c].role is .Captain) || w.seats[c].at is .Gone { continue }
+        let crew = w.crew_of(c)
+        if crew.len() > w.seats[c].most { for s in crew { if w.seats[s].at is .Off | .Idle && !w.works(s) && w.duties(s).is_empty() { return .Some(.Retire(s)) } } }
+        if !w.short(c) { continue }
+        for name in NAMES.split(" ") { if !w.seats.any({ s => same(s.name, name) }) { return .Some(.Hire { of: c, name: name.clone() }) } }
+        return .Some(.Hire { of: c, name: "crew${w.seats.len()}" })
+    }
+    .None
+}
+
 /// Who should take which waiting work next. One session takes up to `pack` pieces under one parent,
 /// because reading the code costs more than writing it, and goes to the crew that has worked under
 /// that parent before, which has it in mind already.
 pub fn World.deal(w: World) -> Option<In> {
     let pool = w.pool()
-    if pool.is_empty() { return .None }
-    let under = w.asks[pool[0]].parent
-    let best: Option<u64> = .None
-    let most: u64 = 0
-    for s in 1..w.seats.len() {
-        if !(w.seats[s].role is .Crew) || w.seats[s].at is .Gone | .Capped || w.spent(s) { continue }
-        let known: u64 = 0
-        let free = true
-        for a in w.asks {
-            if a.to != .Some(s) || !(a.kind is .Work { .. }) { continue }
-            if a.end is .Open { free = false }
-            if a.parent == under { known += 1 }
+    for i in 0..pool.len() {
+        let under = w.asks[pool[i]].parent
+        if pool[..i].any({ b => w.asks[b].parent == under }) { continue }
+        let best: Option<u64> = .None
+        let most: u64 = 0
+        for s in 1..w.seats.len() {
+            if !(w.seats[s].role is .Crew) || w.seats[s].at is .Gone | .Capped || w.spent(s) || w.works(s) || !w.suits(s, pool[i]) { continue }
+            let known: u64 = 0
+            for a in w.asks { if a.to == .Some(s) && a.kind is .Work { .. } && a.parent == under { known += 1 } }
+            if best is .None || known > most { best = .Some(s); most = known }
         }
-        if free && (best is .None || known > most) { best = .Some(s); most = known }
+        let .Some(seat) = best else { continue }
+        let asks: Vec<u64> = []
+        for a in pool { if w.asks[a].parent == under { asks.push(a) } }
+        // A captain's own crew works side by side, as many as it may have.
+        let share = w.limits.pack
+        if w.seats[seat].of is .Some(c) {
+            let busy: u64 = 0
+            for s in w.crew_of(c) { if w.works(s) { busy += 1 } }
+            let room = std.num.max(1, w.seats[c].most - std.num.min(w.seats[c].most, busy))
+            share = std.num.min(share, (asks.len() + room - 1) / room)
+        }
+        asks.truncate(std.num.min(asks.len(), share))
+        return .Some(.Take { seat, asks })
     }
-    let seat = best?
-    let asks: Vec<u64> = []
-    for a in pool { if w.asks[a].parent == under && asks.len() < w.limits.pack { asks.push(a) } }
-    .Some(.Take { seat, asks })
+    .None
 }
 
 /// Programs that could go on the tree now: waiting, with no review still open.
@@ -560,16 +653,40 @@ priv fn World.ungate(mut w: World) {
 pub fn World.step(mut w: World, x: In) -> Option<No> {
     match x {
         .Join { name, role, model } => {
-            let good = name.len() > 0 && name.len() <= 24 && !name.starts_with("-") && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' })
-            if !good || ["you", "tree", "inbox"].any({ n => same(n, name) }) || w.seats.any({ s => same(s.name, name) && !(s.at is .Gone) }) { return .Some(.BadName) }
+            if !w.free_name(name, .None) { return .Some(.BadName) }
             w.seats.push(Seat { name: name.clone(), role, model: model.clone() })
+        }
+        .Lead { seat, name, model, words, crew, most, panes } => {
+            if model == "" || (crew == "") != (most == 0) || most > CREWS { return .Some(.NotNow) }
+            if seat is .Some(s) && (s >= w.seats.len() || !(w.seats[s].role is .Captain)) { return .Some(.Unknown) }
+            if seat is .Some(s) && w.seats[s].at is .Gone { return .Some(.Ended) }
+            if !w.free_name(name, seat) { return .Some(.BadName) }
+            let s = seat ?? w.seats.len()
+            if seat is .None { w.seats.push(Seat { name: name.clone(), role: .Captain, model: "" }) }
+            if w.seats[s].name != name && w.seats[s].born == "" { w.seats[s].born = w.seats[s].name.clone() }
+            w.seats[s].name = name.clone()
+            w.seats[s].model = model.clone()
+            w.seats[s].words = words.clone()
+            w.seats[s].crew = crew.clone()
+            w.seats[s].most = most
+            w.seats[s].panes = panes.clone()
+            for c in w.crew_of(s) {
+                if crew != "" { w.seats[c].model = crew.clone() }
+                w.seats[c].panes = panes.clone()
+            }
+        }
+        .Hire { of, name } => {
+            if of >= w.seats.len() { return .Some(.Unknown) }
+            if !w.short(of) { return .Some(.NotNow) }
+            if !w.free_name(name, .None) { return .Some(.BadName) }
+            w.seats.push(Seat { name: name.clone(), role: .Crew, model: w.seats[of].crew.clone(), of: .Some(of), panes: w.seats[of].panes.clone() })
         }
         .Take { seat, asks } => {
             if seat >= w.seats.len() || asks.is_empty() { return .Some(.Unknown) }
             if !(w.seats[seat].role is .Crew) || w.seats[seat].at is .Gone { return .Some(.NotNow) }
             for a in asks {
                 if a >= w.asks.len() { return .Some(.Unknown) }
-                if !(w.asks[a].to is .None) || !w.ready(a) { return .Some(.NotNow) }
+                if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }
             }
             for a in asks {
                 w.asks[a].to = .Some(seat)
@@ -579,7 +696,11 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         .Called(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
             if !w.rings(seat) { return .Some(.NotNow) }
-            if w.seats[seat].at is .Idle && w.seats[seat].ear { w.seats[seat].ear = false } else { w.seats[seat].epoch += 1 }
+            if w.listens(seat) { w.seats[seat].ear = false } else {
+                w.seats[seat].epoch += 1
+                w.seats[seat].ear = false
+                w.seats[seat].runs = w.seats[seat].model.clone()
+            }
             w.seats[seat].at = .Called
         }
         .TurnStart { seat, epoch } => {
@@ -656,9 +777,14 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         .Retire(seat) => {
             if seat >= w.seats.len() || seat == YOU { return .Some(.Unknown) }
             if w.seats[seat].at is .Gone { return .Some(.Ended) }
-            w.seats[seat].at = .Gone
-            w.seats[seat].ear = false
-            w.vacate(seat)
+            // A captain's crew goes with it.
+            let all = w.crew_of(seat)
+            all.push(seat)
+            for s in all {
+                w.seats[s].at = .Gone
+                w.seats[s].ear = false
+                w.vacate(s)
+            }
         }
         .Ask { by, epoch, parent, to, kind, text, after } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }
@@ -828,7 +954,9 @@ priv fn World.reviewer(w: World, by: u64) -> Option<u64> {
     for s in 1..w.seats.len() {
         if s == by || w.seats[s].at is .Gone || w.seats[s].role is .Neighbour { continue }
         // A reviewer before a captain before another crew, and among those another model first.
-        let rank = (match w.seats[s].role { .Reviewer => 6, .Captain => 4, _ => 2 }) + if w.seats[s].model != w.seats[by].model { 1 } else { 0 }
+        // Somebody else's captain has other things on its mind.
+        let mine = (w.seats[by].of ?? s) == s
+        let rank = (match w.seats[s].role { .Reviewer => 6, .Captain if mine => 4, .Captain => 0, _ => 2 }) + if w.seats[s].model != w.seats[by].model { 1 } else { 0 }
         if rank > most { best = s; most = rank }
     }
     .Some(best)
