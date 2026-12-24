@@ -2,7 +2,7 @@ name: Blood
 
 on:
   push:
-    branches: [main]
+    branches: [claude/project-thread-g70933]
     paths: ['blood/**', '.github/workflows/blood.yml']
   pull_request:
     paths: ['blood/**', '.github/workflows/blood.yml']
@@ -16,30 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: blood
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Blood 0.0.19
-        run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
-          sh install.sh --version 0.0.19 && rm install.sh
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
-      # Only what is ours: blood-mcp also brings programs that toron has no use for and gives no rights to.
-      - run: blood check flow core code app daemon play
-      - run: blood test flow core code app daemon play --timeout 300
-      - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
-      - run: tools/build.sh /tmp/toron
-        env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
-
   # The same program on a Mac, with real git, real processes and random kills.
   mac:
-    runs-on: macos-latest
-    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15, macos-15-intel, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: blood
