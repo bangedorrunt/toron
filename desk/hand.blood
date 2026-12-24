@@ -36,6 +36,8 @@ fn path_to(top: app.Node, way: Vec<u64>) -> Vec<app.El> {
 fn said_of(e: app.El, name: str) -> Option<str> { for (k, v) in e.attrs { if k == name { return .Some(v.clone()) } }; .None }
 
 pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    // A hand can be faster than the drawing: what it does is for the page as it has become.
+    if d.stale && say is .Down { .. } | .Key { .. } | .Text { .. } | .Mark { .. } { d.draw(d.window) }
     match say {
         .Move { x, y } => { d.x = x; d.y = y; d.pull(x, y) }
         .Down { x, y, clicks, shift } => { d.x = x; d.y = y; d.takes(x, y, clicks, shift) }

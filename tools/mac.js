@@ -36,18 +36,18 @@ function run([app, out]) {
 
   sh(`mkdir -p $1/lantern; git config --global user.name >/dev/null || git config --global user.name you; git config --global user.email >/dev/null || git config --global user.email you@localhost`, work)
   sh('printf %s $1 > $2; chmod +x $2', `#!/bin/sh
-b=${work}/brief; toron turn start > $b 2>&1
+b=${work}/brief; t=${app}/Contents/MacOS/toron; $t turn start > $b 2>&1
 while true; do
   n=$(grep -o '^Ask [0-9]*, question for you' $b | tail -1 | grep -o '[0-9]*')
-  test -z "$n" || toron call answer '{"ask":'$n',"ok":true,"text":"Lamp **'$n'** is lit."}'
-  toron turn rest > $b 2>&1; sleep 1
+  test -z "$n" || $t call answer '{"ask":'$n',"ok":true,"text":"Lamp **'$n'** is lit."}'
+  $t turn rest > $b 2>&1; sleep 1
 done
 `, work + '/lamp')
 
   sh('open $1', app)
   need('toron is up by itself', until(up, 30))
   need('the app is there', run_('pgrep -x toron-app'))
-  sees('empty', 'Search')
+  sees('empty', 'toron', 'What should we work on?', 'From GitHub')
   const bar = (() => { try { return events.processes.byName('toron-app').menuBars[0].menuBarItems.name() } catch (e) { return [String(e)] } })()
   need('it has a menu bar', ['Edit', 'View', 'Window'].every(x => bar.includes(x)), bar.join(', '))
 
@@ -58,11 +58,12 @@ done
   sees('sidebar', 'lantern', 'ada', 'Light the first lamp')
   press('Light the first lamp')
   sees('thread', 'is lit')
+  press('Say something to ada'); delay(0.5)
   events.keystroke('And the second one'); delay(0.5); events.keyCode(36)
   need('what was typed is sent and answered', until(() => { look('typed'); n--; return find('And the second one') && words.filter(w => w[0].includes('is lit')).length > 1 }, 20), words.map(w => w[0]).join(' | ')); n++
 
-  try { Application(app).quit() } catch {}
-  need('it quits', until(() => run_('pgrep -x toron-app') === null, 10))
+  run_('osascript -e $1', 'tell application "toron" to quit')
+  need('it quits', until(() => run_('pgrep -x toron-app') === null, 10), run_('ps -axo pid,ppid,etime,stat,command | grep [t]oron'))
   need('and ends the toron it started', until(() => !up(), 10))
   run_('cd $2 && $1/Contents/MacOS/toron down', app, work + '/lantern')
   if (bad.length) throw new Error('\n' + said.join('\n'))

@@ -96,6 +96,17 @@ test "what is typed reaches the thread, Enter sends it, and Escape leaves" {
     } }
 }
 
+test "letters that come faster than the page is drawn go where the first one led" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        assert d.clicks("Queue edits made")
+        d.leave()
+        for s in ["n", "a", "n", "d"] { d.on(.Text { text: s.clone() }) }
+        assert d.model.at is .Home { .. }
+        assert d.typing is .Some(t) && t.text == "and"
+    } }
+}
+
 test "a field breaks its rows between words, and every place in it is found again" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost } {
         let r = Ruler.new(0)
