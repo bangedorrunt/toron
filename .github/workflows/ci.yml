@@ -35,6 +35,27 @@ jobs:
       - run: tools/build.sh /tmp/toron
         env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
 
+  # The harnesses themselves, as people get them today, with a model that follows a script.
+  harness:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: opencode, package: "@opencode/cli" }
+          - { name: claude, package: "@anthropic-ai/claude-code" }
+          - { name: pi, package: "@earendil-works/pi-coding-agent" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: sudo apt-get update && sudo apt-get install -y tmux && npm install -g ${{ matrix.package }}
+      - run: blood pkg fetch && blood build daemon -o /tmp/toron && blood build trials -o /tmp/trials
+      - run: ${{ matrix.name }} --version && /tmp/trials harness ${{ matrix.name }} /tmp/toron
+
   # The same program on a Mac, with real git, real processes and random kills.
   mac:
     runs-on: macos-26

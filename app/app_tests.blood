@@ -346,7 +346,17 @@ test "a new project goes on to its captain, wherever it is" {
     m.on(.Ask { kind: .Folder, hub: "far", back: true })
     m.on(.Type("/x/quay"))
     m.on(.Ok)
-    assert m.out[m.out.len() - 1].path == "m/far/wish"
+    // Nothing starts in a folder without git before you say so there.
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Bare { path: "/x/quay" }))
+    assert m.dialog is .Some(d) && d.bare == "/x/quay" && d.busy == ""
+    assert !(m.out[m.out.len() - 1].body ?? "").contains("true")
+    m.on(.Type("/x/quay2"))
+    assert m.dialog is .Some(d) && d.bare == ""
+    m.on(.Type("/x/quay"))
+    m.on(.Ok)
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Bare { path: "/x/quay" }))
+    m.on(.Ok)
+    assert m.out[m.out.len() - 1].path == "m/far/wish" && (m.out[m.out.len() - 1].body ?? "").contains("true")
     m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Place { path: "/src/quay", name: "quay" }))
     assert m.feed("far/0 ${std.json.encode(state(["quay"]))}") && m.at == .Fresh { room: "far/1" } && m.room_of("far/1").base() == "m/far/p/1"
     // Without its machine it is gone from the page.

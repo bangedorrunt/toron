@@ -181,7 +181,7 @@ priv fn last_part(s: str) -> str { let parts = s.trim().replace(":", "/").split(
 priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
     let done: core.Done = match wish {
         .New { name, .. } => if name.contains("/") || name.trim() == "" { .No("A name is one word, like my-project.") } else { p.add(i, name.trim(), "~/code/${name.trim()}") }
-        .Folder(path) => p.add(i, last_part(path), path)
+        .Folder { path, begin } => if last_part(path) == "notes" && !begin { .Bare { path: path.clone() } } else { p.add(i, last_part(path), path) }
         .Clone(from) => p.add(i, last_part(from), "~/code/${last_part(from)}")
         .Look(at) => if at == "~" || at == "~/" { .Spots { at: "~", spots: [spot("code", false, ""), spot("lantern", true, ""), spot("notes", false, "")] } } else if at.ends_with("code") || at.ends_with("code/") { .Spots { at: "~/code", spots: [spot("quay", true, ""), spot("tidepool", true, "")] } } else { .Spots { at: at.clone(), spots: [] } }
         .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }

@@ -24,7 +24,7 @@ pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
     }
 }
 
-priv fn PaneKind.word(k: PaneKind) -> str { match k { .Rex => "rex", .Herd => "herd-core", .Tmux => "tmux", .Hidden => "none" } }
+fn PaneKind.word(k: PaneKind) -> str { match k { .Rex => "rex", .Herd => "herd-core", .Tmux => "tmux", .Hidden => "none" } }
 
 /// Where a seat works that wants `kind` and no other.
 fn Panes.of(p: Panes, kind: str) -> Panes needs { std.sys.Process } { Panes { kind: if kind == "" { p.kind } else { pane_kind(kind) ?? p.kind }, session: p.session.clone() } }
@@ -58,7 +58,8 @@ pub fn pane_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
     1
 }
 
-/// Opens the pane here and now; why it could not, if so.
+/// Opens the pane here and now; why it could not, if so. What runs there finds what this toron finds:
+/// a terminal has its own mind about that, and some have only what the machine gives everybody.
 fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Option<str> needs { std.sys.Host } {
     let dir = std.path.parent(record) ?? "."
     let _ = try std.sys.Fs.make_dir_all(dir)
@@ -68,7 +69,9 @@ fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Opt
     let _ = try std.sys.Fs.lock(turn, .Exclusive)
     if pane_at(record) is .Some(old) { let _ = old.close(); forget_pane(dir, old) }
     let _ = try std.sys.Fs.remove("$record.pid")
-    let said = p.opened(label, cwd, argv) catch { Refused { why } => return .Some("No pane opens in ${if p.kind is .Rex { "Rex" } else { p.kind.word() }}: $why") }
+    let all: Vec<str> = ["env", "TORON_PATH=1", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
+    for a in argv { all.push(a.clone()) }
+    let said = p.opened(label, cwd, all) catch { Refused { why } => return .Some("No pane opens in ${if p.kind is .Rex { "Rex" } else { p.kind.word() }}: $why") }
     let _ = try std.sys.Fs.write_atomic(record, std.bytes.of_str("${p.kind.word()} $said"))
     .None
 }
@@ -169,7 +172,7 @@ fn pane_at(record: str) -> Option<Pane> needs { std.sys.Host } {
 }
 
 /// Whether it was there to be closed. A terminal that was ended is not started for that.
-priv fn Pane.close(p: Pane) -> bool needs { std.sys.Process } {
+fn Pane.close(p: Pane) -> bool needs { std.sys.Process } {
     runs(match p.kind { .Rex => ["rex", "block", "close", "--autostart=false", p.id.clone()], .Herd => ["hc", "kill", p.id.clone()], .Tmux => ["tmux", "kill-pane", "-t", p.id.clone()], .Hidden => ["true"] })
 }
 

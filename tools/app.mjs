@@ -18,9 +18,11 @@ const top = fs.mkdtempSync(path.join(os.tmpdir(), 'toron-app-')), port = 20000 +
 // that takes what it is told and stays until this script speaks for it.
 fs.mkdirSync(top + '/bin'); fs.copyFileSync(blood, top + '/bin/toron'); fs.chmodSync(top + '/bin/toron', 0o755)
 const program = (name, lines) => fs.writeFileSync(`${top}/bin/${name}`, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 })
-const LIST = ['muse-ember-1.1-free', 'big'].map(id => `opencode/${id}\n${JSON.stringify({ id, status: 'active', name: id === 'big' ? 'Big' : 'Muse Ember 1.1 Free', providerID: 'opencode', limit: { context: 200000 }, variants: id === 'big' ? {} : { low: {}, high: {}, max: {} }, cost: { input: id === 'big' ? 1 : 0, output: 0 } }, null, 2)}`).join('\n')
+const LIST = JSON.stringify({ data: ['muse-ember-1.1-free', 'big'].map(id => ({ id, providerID: 'opencode', name: id === 'big' ? 'Big' : 'Muse Ember 1.1 Free', limit: { context: 200000 }, variants: id === 'big' ? [] : ['low', 'high', 'max'].map(id => ({ id })), cost: [{ input: id === 'big' ? 1 : 0, output: 0 }] })) })
+// As OpenCode does, its server says who may ask, and knows its models a moment after it is up.
+fs.writeFileSync(top + '/bin/serve.cjs', `let n = 0; const s = require('http').createServer((q, r) => { if (q.headers.authorization !== 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64')) { r.statusCode = 401; return r.end('{}') } r.end(q.url === '/api/plugin' ? (n++ ? '{"data":[{"id":"x"}]}' : '{"data":[]}') : ${JSON.stringify(LIST)}) }).listen(0, '127.0.0.1', () => console.log('server listening on http://127.0.0.1:' + s.address().port))`)
 program('mine', [`f=${top}/$TORON_SEAT`, 'n=0; while [ -e "$f.env$n" ]; do n=$((n+1)); done', 'toron turn start > "$f.brief$n"', 'env | grep ^TORON_ > "$f.new"', 'mv "$f.new" "$f.env$n"', 'exec sleep 9999'])
-program('opencode', ['if [ "$1" = --version ]; then echo 1; exit 0; fi', `if [ "$1" = models ]; then echo '${LIST}'; exit 0; fi`, `{ echo "$0"; printf '%s\\n' "$@"; env; } > ${top}/ran.new; mv ${top}/ran.new ${top}/ran`, 'exec sleep 9999'])
+program('opencode', ['if [ "$1" = --version ]; then echo "opencode v2.9.9"; exit 0; fi', `if [ "$1" = serve ]; then exec ${process.execPath} ${top}/bin/serve.cjs; fi`, `{ echo "$0"; printf '%s\\n' "$@"; env; } > ${top}/ran.new; mv ${top}/ran.new ${top}/ran`, 'exec sleep 9999'])
 const CLAUDE = JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models: [{ value: 'default', displayName: 'Default', supportedEffortLevels: ['low', 'high'] }, { value: 'opus', displayName: 'Opus', description: 'Opus 9.1 · For complex work', supportedEffortLevels: ['low', 'high', 'xhigh'] }, { value: 'haiku', displayName: 'Haiku', description: 'Haiku 9 · Fast' }] } } })
 program('claude', ['if [ "$1" = --version ]; then echo "9.9 (Claude Code)"; exit 0; fi', `if [ "$1" = -p ]; then cat > /dev/null; echo '${CLAUDE}'; exit 0; fi`, 'exec sleep 9999'])
 // What would carry a ring to a phone: it keeps what it was given and says yes.
@@ -29,7 +31,7 @@ program('curl', [`{ cat; printf ' %s' "$@"; echo; } >> ${top}/rang`, 'printf 201
 program('tailscale', [`w=${top}/way`, 'case "$*" in', `  "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"studio.tail1.ts.net."}}';;`,
   '  "serve status --json") if [ -e "$w" ]; then echo "{\\"TCP\\":{\\"443\\":{\\"HTTPS\\":true}},\\"Web\\":{\\"studio.tail1.ts.net:443\\":{\\"Handlers\\":{\\"/\\":{\\"Proxy\\":\\"$(cat "$w")\\"}}}}}"; else echo "{}"; fi;;',
   '  "serve --bg --https=443 "*) echo "$4" > "$w";;', '  "serve --https=443 off") rm "$w";;', '  *) exit 1;;', 'esac'])
-const env = { PATH: `${top}/bin:/usr/bin:/bin`, HOME: top + '/home', TORON_HOME: top + '/home/.toron', TMUX_TMPDIR: top }
+const env = { TORON_PATH: '1', PATH: `${top}/bin:/usr/bin:/bin`, HOME: top + '/home', TORON_HOME: top + '/home/.toron', TMUX_TMPDIR: top }
 fs.mkdirSync(env.HOME); fs.writeFileSync(env.HOME + '/.gitconfig', '[user]\nname = y\nemail = y@l\n[init]\ndefaultBranch = main\n')
 
 const wait = ms => new Promise(r => setTimeout(r, ms))
@@ -37,7 +39,7 @@ let bad = 0
 const need = (what, ok, more = '') => { console.log(ok ? 'ok  ' : 'BAD ', what, ok ? '' : more); if (!ok) bad++ }
 const until = async (f, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true } catch {} await wait(40) } return false }
 
-const hub = spawn(top + '/bin/toron', ['app', '--port', port, '--web', here + '/web'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+const hub = spawn(top + '/bin/toron', ['app', '--port', port, '--web', here + '/web'], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
 hub.stderr.on('data', d => process.env.LOUD && process.stderr.write(d))
 const base = `http://localhost:${port}/`
 await until(async () => (await fetch(base)).ok)
@@ -317,9 +319,12 @@ try {
   on = window; globalThis.fetch = near
   need('nothing broke on the way', !errors.length, errors.slice(0, 3).join('\n').slice(0, 1500))
 } catch (e) { need('the walk goes to its end', false, String(e.stack).slice(0, 700)) }
-for (const p of [1, 2]) await fetch(`p/${p}/down`, { method: 'POST', body: '' }).catch(() => {})
-await fetch('down', { method: 'POST', body: '' }).catch(() => {})
-await Promise.race([new Promise(r => hub.on('exit', r)), wait(4000)])
+// Ctrl-C in the terminal of the app ends the app, and nothing it has started.
+const doors = JSON.parse(fs.readFileSync(env.TORON_HOME + '/projects', 'utf8')).projects.map(p => fs.readFileSync(p.path + '/.toron/door', 'utf8').split(' '))
+const door = ([p, k], at, o = {}) => real(`http://localhost:${p}/${at}`, { ...o, headers: { authorization: 'Bearer ' + k } })
+const over = new Promise(r => hub.on('exit', r)); process.kill(-hub.pid, 'SIGINT'); await Promise.race([over, wait(4000)]); await wait(300)
+need('Ctrl-C ends the app', hub.exitCode !== null); for (const x of doors) need('and its projects go on', await door(x, 'world').then(r => r.ok, () => false))
+for (const x of doors) await door(x, 'down', { method: 'POST', body: '' }).catch(() => {})
 execFile('/usr/bin/tmux', ['kill-server'], { env }, () => {}); await wait(300)
 console.log(bad ? `${bad} wrong` : 'all of it works', top)
 process.exit(bad ? 1 : 0)

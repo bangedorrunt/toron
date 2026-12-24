@@ -10,15 +10,40 @@ priv struct Finding { health: Health, text: str }
 /// `git merge-tree --write-tree`, which lays an agent's changes over main, came with this one.
 priv const GIT: (u64, u64) = (2, 38)
 
+priv const OPENCODE: u64 = 2
+
+/// Opens a pane, as for an agent, and has it say which of `all` it finds.
+priv fn in_a_pane(all: Vec<str>) -> Finding needs { std.sys.Host } {
+    let dir = "${app_home()}/doctor-${std.sys.Process.pid()}"
+    defer { let _ = runs(["rm", "-r", "-f", dir.clone()]) }
+    let kind = pane_kind("") ?? .Hidden
+    let name = if kind is .Rex { "Rex" } else { kind.word() }
+    let look: Vec<str> = ["sh", "-c", "for h; do command -v \"$$h\" >/dev/null && echo \"$$h\"; done > \"$$0.part\"; mv \"$$0.part\" \"$$0\"", "$dir/found"]
+    for h in all { look.push(h.clone()) }
+    if (Panes { kind, session: "toron-doctor" }).put("$dir/pane", "doctor", "/", look) is .Some(why) { return Finding { health: .Bad, text: why } }
+    for _ in 0..100 { if there("$dir/found") { break }; std.time.sleep(std.time.millis(100)) }
+    if pane_at("$dir/pane") is .Some(p) { let _ = p.close() }
+    if !there("$dir/found") { return Finding { health: .Bad, text: "a pane opens in $name, and nothing runs in it" } }
+    let found = std.sys.Fs.read_text("$dir/found") ?? ""
+    let gone = [h.clone() for h in all if !found.split("\n").contains(h)]
+    if gone.is_empty() { Finding { health: .Good, text: "a pane in $name finds ${std.text.join(all, ", ")}" } } else { Finding { health: .Bad, text: "a pane in $name does not find ${std.text.join(gone, ", ")}, which this terminal does" } }
+}
+
 /// The first version number in what a program says of itself.
 fn version(said: str) -> Option<(u64, u64)> {
     for word in said.replace("\n", " ").split(" ") {
         let parts = word.split(".")
         if parts.len() < 2 { continue }
-        let major = std.text.parse_u64(parts[0]) ?? continue
+        let major = std.text.parse_u64(if parts[0].starts_with("v") { parts[0][1..].clone() } else { parts[0].clone() }) ?? continue
         return .Some((major, std.text.parse_u64(parts[1]) ?? continue))
     }
     .None
+}
+
+/// The whole version in what a program says of itself.
+fn version_of(said: str) -> str {
+    for w in said.split(" ") { let v = if w.starts_with("v") { w[1..].clone() } else { w.clone() }; if version(v) is .Some(_) { return v } }
+    said.clone()
 }
 
 /// Free space in the one line `df -Pk` prints for a folder, in GB.
@@ -62,9 +87,15 @@ pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
     let panes: u64 = 0
     for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: ${said.split("\n")[0]}" }) } }
     if panes == 0 { found.push(Finding { health: .Bad, text: "neither rex nor herd-core nor tmux is installed, so agents have no pane to work in" }) }
-    let harnesses: u64 = 0
-    for h in ["claude", "opencode", "pi"] { if says([h.clone(), "--version"]) is .Some(said) { harnesses += 1; found.push(Finding { health: .Good, text: "agents: $h $said" }) } }
-    if harnesses == 0 { found.push(Finding { health: .Bad, text: "none of claude, opencode and pi is installed" }) }
+    let here: Vec<str> = []
+    for h in ["claude", "opencode", "pi"] {
+        let Some(said) = says([h.clone(), "--version"]) else { continue }
+        here.push(h.clone())
+        // The one before was another program, with other plugins and settings.
+        let old = h == "opencode" && (version(said) ?? (0, 0)).0 < OPENCODE
+        found.push(if old { Finding { health: .Bad, text: "$said is too old: toron needs version $OPENCODE of OpenCode or later" } } else { Finding { health: .Good, text: "agents: $h $said" } })
+    }
+    if here.is_empty() { found.push(Finding { health: .Bad, text: "none of claude, opencode and pi is installed" }) } else if panes > 0 { found.push(in_a_pane(here)) }
     let checked = std.sys.Fs.exists("$repo/.toron-check") ?? false
     found.push(if checked { Finding { health: .Good, text: "everything that lands passes .toron-check" } } else { Finding { health: .Aside, text: "no .toron-check: work lands on its own check alone" } })
     let bad: u8 = 0

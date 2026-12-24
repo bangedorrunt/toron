@@ -49,9 +49,10 @@ fn dialog(m: Model, d: Dialog) -> Node {
             for s in d.spots {
                 if part != "" && !std.text.lower(s.name).contains(part) || rows.len() > 60u64 { continue }
                 let path = if d.at.ends_with("/") { "${d.at}${s.name}" } else { "${d.at}/${s.name}" }
-                rows.push(el("div", "pair", [line(if s.git { "folder-git-2" } else { "folder" }, s.name, if s.about != "" { s.about } else if s.git { "a repository" } else { "no git here yet: toron starts one" }, .Spot(path.clone())), tool("chevron-right", "Look into ${s.name}", .Type("$path/"))]))
+                // Taking a repository is one press; any other folder is looked into.
+                rows.push(if s.git { el("div", "pair", [line("folder-git-2", s.name, if s.about != "" { s.about } else { "a repository" }, .Spot(path.clone())), tool("chevron-right", "Look into ${s.name}", .Type("$path/"))]) } else { line("folder", s.name, s.about, .Type("$path/")) })
             }
-            if q.contains("/") || q.starts_with("~") { rows.push(line("folder-open", q, "Use this folder", .Ok)) }
+            if d.bare != "" { rows = [el("div", "ask small", [text("toron works on top of a git repository, and there is none in ${d.bare} with a commit in it. One can start here, with everything in the folder as its first commit."), btn("Start a repository here", "main", .Ok)]), news(d)] } else if q.contains("/") || q.starts_with("~") { rows.push(line("folder-open", q, "Use this folder", .Ok)) }
             sheet("A folder", [head(d, "Type or paste a path"), el("div", "bd", rows)])
         }
         .Github => {

@@ -1,133 +1,128 @@
-/// opencode as a seat. Its plugin talks to toron itself, so nothing is spawned at any boundary.
+/// OpenCode, from version 2 on, as a seat. Its plugin talks to toron itself, so nothing is spawned at
+/// any boundary.
 namespace toron
 
 priv const PLUGIN: str = r#"// Written by toron at every launch.
 import { appendFileSync, writeFileSync } from "node:fs";
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import { execFile } from "node:child_process";
+const { TORON_SESSION: root, TORON_MODEL: model, TORON_EFFORT: variant, TORON_GO_ON: again } = process.env;
 const at = `http://localhost:${process.env.TORON_PORT}`, headers = { Authorization: `Bearer ${process.env.TORON_KEY}` };
-const say = async (method, path, body) => { const r = await fetch(at + path, { method, headers, body }); if (!r.ok) throw r.status; return r.text(); };
+const say = async (method, path, body, signal) => { const r = await fetch(at + path, { method, headers, body, signal }); if (!r.ok) throw r.status; return r.text(); };
 // What there is to do, with the code it needs: read by a process of its own.
 const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn", "start"], { maxBuffer: 1 << 26 }, (e, out) => done(e ? "" : out)));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-
-export const Toron = async ({ client }) => {
-  const children = new Set(), failed = new Set(), told = new Set(), ours = new Set([process.env.TORON_OURS]);
-  let root = process.env.TORON_SESSION, turn = {}, resting = false;
-  const wake = (id, text) => ours.add(text) && client.session.promptAsync({ path: { id }, body: { ...turn, parts: [{ type: "text", text }] } });
-  // What you see of it in the app.
-  const show = (id, line, stage = "") => {
-    if (told.has(id + stage)) return;
-    told.add(id + stage);
-    say("POST", "/said", JSON.stringify({ id, at: Date.now(), ...line })).catch(() => {});
-  };
-  const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
-  // What it reads with opencode's own tools, so that it hears when others change that.
-  const seen = (tool, args, said) => {
-    const lines = [], file = (p) => relative(process.cwd(), p);
-    if (tool === "read" && args.filePath) lines.push([file(args.filePath), args.offset ?? 1, (args.offset ?? 1) + (args.limit ?? 2000)]);
-    if (tool === "grep") {
-      let at = "";
-      for (const l of String(said).split("\n")) {
-        const hit = /^\s*Line (\d+):/.exec(l);
-        if (hit && at) lines.push([file(at), hit[1], hit[1]]);
-        else if (/^\/.*:$/.test(l)) at = l.slice(0, -1);
-      }
+const show = (id, line) => say("POST", "/said", JSON.stringify({ id, ...line })).catch(() => {});
+const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
+const words = (content) => typeof content === "string" ? content : (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+// What it reads with OpenCode's own tools, so that it hears when others change that.
+const seen = (tool, { path, offset = 1, limit = 2000 }, said) => {
+  const lines = [], file = (p) => relative(process.cwd(), resolve(p));
+  if (tool === "read" && path) lines.push([file(path), offset, offset + limit]);
+  if (tool === "grep") {
+    let at = "";
+    for (const l of said.split("\n")) {
+      const hit = /^\s*Line (\d+)/.exec(l);
+      if (hit && at) lines.push([file(at), hit[1], hit[1]]);
+      else if (/^\/.*:$/.test(l)) at = l.slice(0, -1);
     }
-    if (lines.length) appendFileSync(process.env.TORON_READ_FILE, lines.map((l) => l.join("\t") + "\n").join(""));
-  };
-  // The turn is over: go on when something is left, otherwise wait for a ring.
-  const rest = async (id) => {
-    if (resting) return;
-    resting = true;
-    try {
-      const left = await say("POST", "/turn/end");
-      if (left) return await wake(id, left);
-      for (;;) {
-        const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
-        if (rung.endsWith("go")) return await wake(id, "There is news.");
-        if (rung.endsWith("no")) return;
-        await pause(1000);
-      }
-    } catch {} finally { resting = false; }
-  };
-  if (root) setTimeout(() => wake(root, "Go on with what toron hands you."), 0);
-  return {
-    "chat.message": async (input, output) => {
-      if (children.has(input.sessionID)) return;
-      if (root !== input.sessionID) writeFileSync(process.env.TORON_SESSION_FILE, (root = input.sessionID));
-      turn = { agent: input.agent, model: input.model };
-      // opencode keeps the last level anybody picked for a model, and would take that one.
-      if (process.env.TORON_EFFORT) turn.variant = output.message.model.variant = process.env.TORON_EFFORT;
-      // What somebody types at the pane.
-      const typed = output.parts.filter((p) => p.type === "text" && !p.synthetic && !ours.has(p.text)).map((p) => p.text).join("\n").trim();
-      if (typed) show(output.message.id, { kind: "you", text: typed });
-      const text = await start();
-      const part = output.parts.find((p) => p.type === "text");
-      if (text && part) part.text += "\n\n" + text;
-    },
-    "tool.execute.after": async (input, output) => {
-      if (input.sessionID !== root) return;
-      seen(input.tool, input.args ?? {}, output.output);
-      const news = await say("POST", "/turn/tool").catch(() => "");
-      if (news) output.output += "\n\n" + news;
-    },
-    event: async ({ event: { type, properties: p } }) => {
-      if (type === "message.part.updated" && p.part.sessionID === root) {
-        const { id, type: kind, text, time, tool, state } = p.part;
-        if (kind === "text" && time?.end) show(id, { kind: "text", text });
-        if (kind === "reasoning" && time?.end && text) show(id, { kind: "think", text });
-        if (kind === "tool" && state.status === "running") show(id, { kind: "tool", name: tool, given: clip(state.input, 20000) }, " runs");
-        if (kind === "tool" && (state.status === "completed" || state.status === "error"))
-          show(id, { kind: "tool", name: tool, given: clip(state.input, 20000), text: clip(state.output ?? state.error, 8000), ms: state.time.end - state.time.start });
-      }
-      if (type === "message.updated" && p.info.role === "assistant" && p.info.sessionID === root && p.info.time?.completed) {
-        const t = p.info.tokens ?? {};
-        show(p.info.id, { kind: "use", read: (t.input ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0), wrote: (t.output ?? 0) + (t.reasoning ?? 0) });
-      }
-      if (type === "session.created" && p.info.parentID) children.add(p.info.id);
-      if (type === "session.status" && p.status.type === "busy") failed.delete(p.sessionID);
-      // opencode tries again by itself, however far off that is: toron can use the time better.
-      if (type === "session.status" && p.sessionID === root && p.status.type === "retry" && p.status.next - Date.now() > 60000) {
-        failed.add(root);
-        await say("POST", "/turn/fail", `rate limit: ${p.status.message} reset=${p.status.next}`).catch(() => {});
-        await client.session.abort({ path: { id: root } });
-      }
-      if (type === "session.error" && !failed.has(root) && p.sessionID === root) {
-        failed.add(root);
-        // Somebody at the pane stopped it, and will say what comes next.
-        if (p.error?.name === "MessageAbortedError") return;
-        const d = p.error?.data ?? {}, h = d.responseHeaders ?? {}, after = h["retry-after"];
-        const said = [p.error?.name, d.statusCode, d.message, after && `retry-after ${after}`].filter(Boolean).join(" ");
-        await say("POST", "/turn/fail", said).catch(() => {});
-      }
-      if (type === "session.idle" && p.sessionID === root && !failed.has(root)) rest(root);
-    },
-  };
+  }
+  if (lines.length) appendFileSync(process.env.TORON_READ_FILE, lines.map((l) => l.join("\t") + "\n").join(""));
 };
+// It is loaded again whenever a setting changes, and goes on where it was.
+const now = globalThis.toron ??= { ours: [process.env.TORON_OURS], begun: false, set: false, resting: false };
+
+export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
+  const gone = new AbortController(), calls = new Map();
+  const wake = (text) => { now.ours.push(text); return session.prompt({ sessionID: root, text }); };
+  const ring = async () => {
+    now.resting = true;
+    while (!gone.signal.aborted) {
+      const rung = await say("GET", "/wait", undefined, gone.signal).catch((e) => e === 401 ? "no" : "");
+      if (gone.signal.aborted) return;
+      if (rung.endsWith("go") || rung.endsWith("no")) now.resting = false;
+      if (rung.endsWith("go")) return wake("There is news.");
+      if (rung.endsWith("no")) return;
+      await pause(1000);
+    }
+  };
+  const on = {
+    "session.text.ended": (d) => show(`${d.assistantMessageID} ${d.ordinal}`, { kind: "text", text: d.text }),
+    "session.reasoning.ended": (d) => d.text && show(`${d.assistantMessageID} think ${d.ordinal}`, { kind: "think", text: d.text }),
+    "session.tool.input.started": (d) => calls.set(d.id, { name: d.name }),
+    "session.tool.called": (d, at) => {
+      const c = calls.get(d.id);
+      if (c) show(d.id, { at, kind: "tool", name: c.name, given: c.given = clip(d.input, 20000) }), c.at = at;
+    },
+    "session.tool.success": (d, at) => over(d, at, words(d.content)),
+    "session.tool.failed": (d, at) => over(d, at, d.error.message),
+    "session.step.ended": ({ assistantMessageID: id, tokens: t }) => show(id, { kind: "use", read: t.input + t.cache.read + t.cache.write, wrote: t.output + t.reasoning }),
+    // The turn is over: go on when something is left, otherwise wait for a ring.
+    "session.execution.succeeded": async () => {
+      const left = await say("POST", "/turn/end").catch(() => "");
+      if (left) await wake(left); else if (!now.resting) ring();
+    },
+    "session.execution.failed": ({ error: e }, at) => say("POST", "/turn/fail", [e.type, e.status, e.message, e.retryAfterMs && `reset=${at + e.retryAfterMs}`].filter(Boolean).join(" ")),
+  };
+  const over = (d, at, text) => {
+    const c = calls.get(d.id);
+    calls.delete(d.id);
+    if (c) show(d.id, { at, kind: "tool", name: c.name, given: c.given, text: clip(text, 8000), ms: at - (c.at ?? at) });
+  };
+  (async () => {
+    for await (const { type, data, created } of event.subscribe({ signal: gone.signal })) if (data?.sessionID === root) await on[type]?.(data, created)?.catch?.(() => {});
+  })().catch(() => {});
+  // Whatever servers its own settings name, it has toron's.
+  await mcp.transform((all) => { for (const [name] of all.list()) if (name !== "toron") all.remove(name); });
+  await session.hook("title", (i) => { i.result = process.env.TORON_SEAT; });
+  await session.hook("prompt", async (i) => {
+    if (i.sessionID !== root) return;
+    if (!now.set) {
+      // A session keeps what it began with, whatever was chosen since.
+      now.set = true;
+      await session.switchAgent({ sessionID: root, agent: "toron" });
+      const cut = model.indexOf("/");
+      if (model) await session.switchModel({ sessionID: root, model: { providerID: model.slice(0, cut), id: model.slice(cut + 1), ...(variant && { variant }) } });
+      writeFileSync(process.env.TORON_SESSION_FILE, root);
+    }
+    // What somebody types at the pane. When a turn is stopped there, what it began with stands before that.
+    const mine = now.ours.filter((o) => i.prompt.text.startsWith(o)).reduce((a, b) => a.length > b.length ? a : b, "");
+    const typed = i.prompt.text.slice(mine.length).trim();
+    if (typed) show(i.messageID, { at: Date.now(), kind: "you", text: typed });
+    const text = await start();
+    if (text) i.prompt.text += "\n\n" + text;
+    now.ours = [...now.ours.slice(-9), i.prompt.text];
+  });
+  await tool.hook("execute.after", async (i) => {
+    if (i.sessionID !== root || i.status !== "completed") return;
+    seen(i.tool, i.input ?? {}, words(i.result.content));
+    const news = await say("POST", "/turn/tool").catch(() => "");
+    if (news) i.result = { ...i.result, content: [...(typeof i.result.content === "string" ? [{ type: "text", text: i.result.content }] : i.result.content), { type: "text", text: "\n\n" + news }] };
+  });
+  // OpenCode tries again by itself, however far off that is: toron can use the time better.
+  await session.hook("retry", (i) => { if (i.sessionID === root && (i.error.retryAfterMs ?? 0) > 60000) i.decision = { retry: false }; });
+  if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again).catch(() => {}), 0); }
+  else if (now.resting) ring();
+  return () => gone.abort();
+} };
 "#
 
-/// `model` as opencode names it, `provider/model`, and `effort` as it names what that model has: 
-/// variant, which goes with a model that is named. `session` is the one to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: Option<str>) -> Launch {
-    let small = if model == "" { "" } else { "\"model\":${std.json.encode(model)},\"small_model\":${std.json.encode(model)}," }
+/// `model` as OpenCode names it, `provider/model`, and `effort` as it names what that model has: a
+/// variant, which goes with a model that is named. `known` says that `session` is there to go on with.
+pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool) -> Launch {
+    let runs = if model == "" { "" } else { "\"model\":${std.json.encode(if effort == "" { model } else { "$model#$effort" })}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
-    // the tip with opencode's own tools, and changes and runs things with toron's.
-    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"autoupdate\":false,$small\"plugin\":[${std.json.encode("$dir/toron.js")}],"
-    config.push(r#""permission":{"*":"deny","read":"allow","grep":"allow","glob":"allow","list":"allow","toron_*":"allow"},"#)
-    config.push("\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"toron\":{\"type\":\"local\",\"enabled\":true,\"timeout\":1800000,\"command\":[${std.json.encode(me)},\"tools\"]}}}")
-    let argv: Vec<str> = ["opencode"]
-    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START"]
-    if effort != "" { env.push("TORON_EFFORT=$effort") }
-    match session {
-        .Some(id) => {
-            argv.push("--session"); argv.push(id.clone())
-            env.push("TORON_SESSION=$id")
-        }
-        .None => { argv.push("--prompt"); argv.push(START.clone()) }
-    }
+    // the tip with OpenCode's own tools, and changes and runs things with toron's.
+    let may = "{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"}"
+    for x in ["read", "grep", "glob", "toron_*"] { may.push(",{\"action\":\"$x\",\"resource\":\"*\",\"effect\":\"allow\"}") }
+    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"experimental\":{\"location_idle_timeout\":false},${runs}\"default_agent\":\"toron\",\"agents\":{\"toron\":{\"mode\":\"primary\",\"permissions\":[$may]}},\"plugins\":[${std.json.encode("$dir/plugin")}],\"instructions\":[${std.json.encode("$dir/rules.md")}],\"mcp\":{\"servers\":{\"toron\":{\"type\":\"local\",\"codemode\":false,\"timeout\":{\"execution\":1800000},\"command\":[${std.json.encode(me)},\"tools\"]}}}}"
+    // Without a server of its own it would run in the one that all of yours share, with the settings
+    // and the environment that one was started with.
+    let argv: Vec<str> = ["opencode", "--standalone", "--session", session.clone()]
+    if !known { argv.push("--prompt"); argv.push(START.clone()) }
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known { GO_ON } else { "" }}"]
     Launch { argv, env, cwd: view.clone(), files: [
-        File { path: "$dir/toron.js", text: PLUGIN }
+        File { path: "$dir/plugin/index.js", text: PLUGIN }
         File { path: "$dir/rules.md", text: rules.clone() }
     ] }
 }

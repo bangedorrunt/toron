@@ -157,6 +157,8 @@ pub struct Dialog {
     /// What is going on, and what went wrong.
     busy: str = ""
     why: str = ""
+    /// The folder you chose, when it has no commit to work on top of.
+    bare: str = ""
 }
 
 /// A captain while you change it.
@@ -559,6 +561,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Type(text) => if m.dialog.clone() is .Some(d) {
             d.q = text.clone()
             d.why = ""
+            d.bare = ""
             m.dialog = .Some(d.clone())
             // A path is looked into as it is typed.
             if d.kind is .Folder && (text.ends_with("/") || text == "" || text == "~") { m.wish(d.hub, .Look { at: if text == "" { "~" } else { text } }) }
@@ -717,7 +720,7 @@ priv fn Model.ok(mut m: Model) {
     let q = d.q.trim()
     match d.kind.clone() {
         .New => if q != "" { d.busy = "Making it"; m.wish(d.hub, .New { name: q, github: d.github }); m.dialog = .Some(d) }
-        .Folder => if q != "" { d.busy = "Taking it in"; m.wish(d.hub, .Folder { path: q }); m.dialog = .Some(d) }
+        .Folder => if q != "" { d.busy = "Taking it in"; m.wish(d.hub, .Folder { path: q.clone(), begin: d.bare == q }); m.dialog = .Some(d) }
         .Github => if q != "" { d.busy = "Cloning it"; m.wish(d.hub, .Clone { from: q }); m.dialog = .Some(d) }
         .Machine => if q != "" {
             if d.labels.any({ l => l == q }) { m.reach(q); return }

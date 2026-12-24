@@ -378,6 +378,38 @@ test "a kept key is there for commands, and blanked out where one prints it" { p
 /// An issue as GitHub has it.
 priv fn issue(n: u64, who: str, title: str, at: i64) -> str { "{\"number\":$n,\"title\":${std.json.encode(title)},\"body\":\"x \u{202e} y\",\"created_at\":\"${std.time.format_rfc3339(std.time.Timestamp { ns: at * 1_000_000 })}\",\"user\":{\"login\":\"$who\"}}" }
 
+test "a pane finds what your own shell finds, whatever its terminal knows" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    if !h.run(["tmux", "-V"]).ok { return }
+    let _ = h.cmd(["down"])
+    // An agent that only a new terminal of yours finds, and a terminal that was there before with less.
+    let _ = h.run(["mkdir", "-p", "${h.top}/apart"])
+    program("${h.top}/apart/apart-me", "#!/bin/sh\nexec me \"${h.top}/bo\"\n")?
+    write("${h.top}/home/.bash_profile", "PATH=\"${h.top}/apart:$$PATH\"\n")?
+    h.vars = ["-u", "TORON_PATH", "PATH=${h.top}/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin", "HOME=${h.top}/home", "SHELL=/bin/bash", "TMUX_TMPDIR=${h.top}"]
+    let _ = h.run(["env", "PATH=/usr/bin:/bin", "tmux", "-f", "/dev/null", "new-session", "-d", "-s", "mine"])
+    h.panes = "tmux"
+    defer { let _ = h.run(["tmux", "kill-server"]) }
+    h.up()?
+    h.tell(.Join { name: "bo", role: .Crew, model: "sh:apart-me" })?
+    let _ = h.ask(.Some(1), "Say hello")?
+    assert until(20_000, { => there("${h.top}/bo.env0") })
+    assert read("${h.top}/bo.brief0").contains("Say hello")
+} }
+
+test "a folder without git stays as it is until you say so" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let dir = "${h.top}/notes"
+    let _ = h.run(["mkdir", "-p", dir.clone()])
+    write("$dir/a.txt", "mine\n")?
+    let first = h.cmd(["do", std.json.encode(core.Wish.Folder { path: dir.clone() })]).said
+    assert first.contains("Bare") && !there("$dir/.git")
+    assert h.cmd(["do", std.json.encode(core.Wish.Folder { path: dir.clone(), begin: true })]).said.contains("Place")
+    assert runs(dir, h.vars, ["git", "show", "HEAD:a.txt"]).said == "mine\n"
+} }
+
 test "GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()

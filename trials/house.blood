@@ -75,7 +75,7 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
 pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fails { Broken } {
     let top = runs("/", [], ["mktemp", "-d", "/tmp/toron-trial-${word}XXXXXX"]).said.trim()
     if top == "" { fail Broken { why: "no folder to work in" } }
-    let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home"] }
+    let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["TORON_PATH=1", "PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home"] }
     let _ = runs("/", [], ["mkdir", "-p", "$top/bin", "$top/home", h.repo.clone()])
     let _ = runs("/", [], ["cp", toron.clone(), "$top/bin/toron"])
     let _ = h.git(["init", "-qb", "main"])

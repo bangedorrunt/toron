@@ -1,0 +1,60 @@
+/// Where programs are found. Your own shell knows that, and toron may have been started by something
+/// that does not: at a sign-in, by a program with a window, or over the net. So toron asks your shell,
+/// goes on with what it says, and gives every pane the same, whatever its terminal would have made of it.
+namespace toron
+
+/// What your shell may take to come up.
+priv const SHELL_SECONDS: u64 = 8
+
+/// The folders of `mine`, then those of `had` that it lacks; nothing when `had` has all of them.
+fn wider(had: str, mine: str) -> Option<str> {
+    let old = had.split(":")
+    let out = [x.clone() for x in mine.split(":") if x != ""]
+    if out.all({ x => old.contains(x) }) { return .None }
+    for x in old { if x != "" && !out.contains(x) { out.push(x.clone()) } }
+    .Some(std.text.join(out, ":"))
+}
+
+/// The PATH of a new terminal of yours, or nothing when your shell does not say. What it said last will
+/// do where `quick` matters.
+priv fn shell_path(quick: bool) -> str needs { std.sys.Host } {
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    let kept = "${app_home()}/path"
+    if quick && there(kept) { return path_in(kept) }
+    let _ = try std.sys.Fs.make_dir_all(app_home())
+    let _ = try std.sys.Fs.remove(kept)
+    // What starts along with it may stay and hold a pipe open, so it writes to a file.
+    let cmd = std.sys.argv_command([shell, "-i", "-l", "-c", "/usr/bin/env | /usr/bin/grep '^PATH=' > '${kept.replace("'", "'\\''")}'"])
+    // With no terminal of its own, or it would take the one toron was started in.
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }) catch { _ => return "" }
+    if !gone(mut child, SHELL_SECONDS * 1000) { child.abort() } else { let _ = try child.close_exit() }
+    path_in(kept)
+}
+
+priv fn path_in(file: str) -> str needs { std.sys.Fs } {
+    let said = (std.sys.Fs.read_text(file) ?? "").split("\n")[0]
+    if said.starts_with("PATH=") { said["PATH=".len()..].clone() } else { "" }
+}
+
+/// Runs toron once more with `args` and all that your shell finds, when it was started with less, and
+/// answers what came of it.
+fn again(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
+    if std.sys.Env.var("TORON_PATH") is .Some(_) { return .None }
+    let path = wider(std.sys.Env.var("PATH") ?? "", shell_path(args[0] == "do"))?
+    let cmd = std.sys.argv_command([std.sys.Process.self_path() ?? return .None])
+    for a in args { cmd.args.push(a.clone()) }
+    let env = [ "$k=$v" for (k, v) in std.sys.Env.vars() if k != "PATH" ]
+    env.push("PATH=$path"); env.push("TORON_PATH=1")
+    cmd.env = .Some(env)
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { _ => return .None }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch { _ => return .None }
+    let code: u8 = loop {
+        // Ctrl-C reaches both by itself.
+        if (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(.Term | .Hup)) { let _ = try std.sys.Process.kill(child.pid().to_u64(), 15) }
+        let end = child.wait_within(200_000_000) catch { _ => break 1u8 }
+        if end is .Some(status) { break if status is .Code { code } { code } else { 1u8 } }
+    }
+    let _ = try child.close_exit()
+    .Some(code)
+}

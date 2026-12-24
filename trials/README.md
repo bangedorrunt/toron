@@ -15,7 +15,10 @@ In the end means: as long as toron comes back up, panes open and agents begin th
 no panes). Afterwards the world that toron has, the one a reader of its log works out as the app does, the programs that
 exist and the panes that exist must be one.
 
-**Harness** is Claude Code, OpenCode or Pi itself in a real pane, against a model that follows a script (`trials harness`).
+**Harness** is Claude Code, OpenCode or Pi itself in a real pane, against a model that follows a script (`trials harness`). GitHub
+runs it with the newest version of each: OpenCode 2 once came out as another program, and nothing here noticed.
+
+**Scenes** are small plays with a real daemon (`scenes_tests.blood`).
 
 ## Panes, windows and terminals
 
@@ -28,6 +31,7 @@ exist and the panes that exist must be one.
 | You end a session of the terminal, or all of Rex, herd-core or tmux | As if every pane in it was closed. Each opens again when its agent has something to do | proved, storm |
 | Rex dies and brings its windows back with nothing in them | toron closes those it knows as its own | storm |
 | No pane opens: the terminal is not running, or not installed | What is owed waits. The thread and `toron status` say what is in the way, and toron tries again every 15 seconds | proved, storm |
+| The terminal, or whatever started toron, does not know where an agent's program is, and a new terminal of yours does | toron asks your shell, and gives each pane what it finds itself | scenes |
 | Two panes open at once in a terminal where nothing is open yet | One after the other, in one session | harness |
 | An agent's program is killed or crashes | Another process goes on with what is owed. Lost again and again over the same thing, toron asks you about it | proved, storm, harness |
 | The process that watches a program is killed, and the program lives on | The program is ended before another starts | proved, storm |
@@ -38,6 +42,7 @@ exist and the panes that exist must be one.
 | --- | --- | --- |
 | toron is killed, or the machine loses power | The panes go on. Up again, toron waits a moment for whoever is still there to say so, and starts nobody twice | proved, storm |
 | `toron down` | Every agent ends, and nothing is left behind. Up again, they go on where they were | storm, harness |
+| Ctrl-C in the terminal where the app runs | The app ends, and what it started goes on | the walk through the app |
 | `toron up` right after its end | It waits for the one before to let go of the log | storm |
 | A process of before still speaks | It is not heard | proved, storm |
 
@@ -69,7 +74,7 @@ exist and the panes that exist must be one.
   it by being the same source, and by these runs.
 - In the models of `keep_tests.blood` a lost session is not counted, so that they stay small. That toron asks you after a few is
   walked in `world_tests.blood`.
-- Real harnesses are tried on Linux in tmux, and one change to Rex. GitHub's checks try the scenes, storms and landings on a Mac, with
+- Real harnesses are tried on Linux in tmux, and one change to Rex; last by hand with OpenCode 2.5.1 and 2.6.7. GitHub's checks try the scenes, storms and landings on a Mac, with
   no panes.
 - A terminal on another machine, reached through Rex, has been tried between two Rex servers on one machine.
 

@@ -520,6 +520,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
             // It may be there already.
             if m.hubs[h].state.clone() is .Some(s) { m.set_state(hub, s) }
         }
+        .Bare { path } => if m.dialog.clone() is .Some(d) { d.busy = ""; d.why = ""; d.q = path.clone(); d.bare = path; m.dialog = .Some(d) }
         .Spots { at, spots } => if m.dialog.clone() is .Some(d) && d.hub == hub { d.at = at; d.spots = spots; d.busy = ""; d.why = ""; m.dialog = .Some(d) }
         .Hosts(labels) => if m.dialog.clone() is .Some(d) && d.kind is .Machine | .Far { d.busy = ""; d.labels = labels; if wish is .Host { label, .. } { m.reach(label.clone()) } else { m.dialog = .Some(d) } }
         .No(why) => if m.dialog.clone() is .Some(d) { d.busy = ""; d.why = why; m.dialog = .Some(d) } else if !(wish is .Have) { m.word = why }

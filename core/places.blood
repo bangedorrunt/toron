@@ -10,8 +10,9 @@ pub enum Wish {
     /// An empty project in the folder for projects, with a first commit; with `github` also a private
     /// repository there.
     New { name: str, github: bool }
-    /// A folder that is there. One without git gets it, and what is in it is the first commit.
-    Folder { path: str }
+    /// A folder that is there. One without git gets it only when you said so with `begin`: what is in it
+    /// is the first commit then.
+    Folder { path: str, begin: bool = false }
     /// A copy of the repository at `from`, an address or `owner/name` on GitHub.
     Clone { from: str }
     /// What folders are in `at`, for whoever is choosing one.
@@ -40,6 +41,8 @@ pub enum Wish {
 @derive(std.Json, Eq)
 pub enum Done {
     Place { path: str, name: str }
+    /// Nothing was done: the folder there has no commit to work on top of.
+    Bare { path: str }
     Spots { at: str, spots: Vec<Spot> }
     /// This machine: its name, which harnesses and panes are ready, what the harnesses say of themselves,
     /// which toron this is and whether it starts at a sign-in.

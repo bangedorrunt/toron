@@ -4,6 +4,7 @@ test "a version is found however a program puts it" {
     assert version("git version 2.43.0") == .Some((2, 43))
     assert version("git version 2.39.5 (Apple Git-154)") == .Some((2, 39))
     assert version("2.1.356 (Claude Code)") == .Some((2, 1))
+    assert version("opencode v2.5.1") == .Some((2, 5)) && version_of("opencode v2.5.1") == "2.5.1" && version_of("2.1.356 (Claude Code)") == "2.1.356"
     assert version("tmux next") == .None
 }
 

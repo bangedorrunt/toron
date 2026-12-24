@@ -477,7 +477,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 let _ = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return .Reply(http.Response.text(400, "not something to do")) }
                 let (me, file) = hub.with_mutex({ mut h => (h.me.clone(), h.run("wish-${meta.request_id}")) })
                 // It is done when the file has its name.
-                goes_on("/", ["sh", "-c", "\"$$1\" do \"$$2\" >\"$$3.part\"; mv \"$$3.part\" \"$$3\"", "sh", me, text, file.clone()], "/dev/null") catch { Refused { why } => return .Reply(http.Response.text(500, why)) }
+                goes_on("/", ["sh", "-c", "TORON_PATH=1 \"$$1\" do \"$$2\" >\"$$3.part\"; mv \"$$3.part\" \"$$3\"", "sh", me, text, file.clone()], "/dev/null") catch { Refused { why } => return .Reply(http.Response.text(500, why)) }
                 hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Wish(file) }) })
                 .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
             }

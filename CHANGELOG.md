@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- OpenCode 2. Version 1 is no longer supported: it is another program, with other plugins and settings, and `toron doctor` says
+  so where it finds it.
+- `toron doctor` opens a pane, and has it say which agents' programs it finds.
+
+### Changed
+- toron finds programs where a new terminal of yours finds them, also when it was started by something that knows less, and
+  gives every pane the same.
+- A folder without git is looked into when you choose it in the app. A repository starts there only when you say so.
+
+### Fixed
+- With OpenCode 2, agents ran in the server that all of yours share, without toron's settings; they showed as starting while they
+  worked, were started anew every two minutes in another session, and thought as hard as before when you chose another level.
+- Ctrl-C in the terminal of `toron app` ended the toron of every project that the app had started.
+
 ## [2.1.0] — 2026-12-24
 
 ### Added

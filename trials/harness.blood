@@ -51,6 +51,7 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
     let (middle, most) = if lag.is_empty() { (0i64, 0i64) } else { (lag[lag.len() / 2], lag[lag.len() - 1]) }
     say("$name: $answers asks answered, $rings rings, $turns turns, $exits ends of a process; from ask to turn $middle ms in the middle, $most at most, ${wrong.len()} wrong")
     let _ = h.run(["tmux", "kill-server"])
+    if name == "opencode" { let _ = h.run(["opencode", "service", "stop"]) }
     let _ = h.run(["rex", "server", "stop"])
     let out = h.verdict(wrong)
     for p in h.pids("trials") { slay(p) }
@@ -67,8 +68,6 @@ priv fn Bench.new(name: str, toron: str) -> Bench needs { std.sys.Host } fails {
     let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
     h.panes = "tmux"
     let b = Bench { h: h.clone(), name: name.clone(), home: "${h.top}/home", model: model_of(name), script: free_port()?, far: if name == "opencode" { free_port()? } else { 0 } }
-    // On its first start OpenCode fetches packages into its home, for a minute or so: that is kept.
-    if name == "opencode" { b.home = "/tmp/toron-harness-opencode"; let _ = runs("/", [], ["rm", "-r", "-f", "/tmp/toron-harness-opencode/.local/share"]) }
     let env: Vec<str> = ["-i", "PATH=${h.top}/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=${b.home}", "TERM=xterm-256color", "LANG=C.UTF-8", "TMUX_TMPDIR=${h.top}"]
     for p in PROXIES.to_vec() { if std.sys.Env.var(p) is .Some(v) { env.push("$p=$v") } }
     let home = b.home.clone()
@@ -82,8 +81,10 @@ priv fn Bench.new(name: str, toron: str) -> Bench needs { std.sys.Host } fails {
     write("$home/.claude.json", "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"customApiKeyResponses\":{\"approved\":[\"script\"],\"rejected\":[]},\"projects\":{${std.json.encode(h.repo)}:{\"hasTrustDialogAccepted\":true,\"hasCompletedProjectOnboarding\":true}},\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
     write("$home/.pi/agent/models.json", "{\"providers\":{\"script\":{\"baseUrl\":\"$url/v1\",\"api\":\"openai-completions\",\"apiKey\":\"x\",\"models\":[{\"id\":\"script\",\"reasoning\":true}]}}}")?
     write("$home/.pi/agent/mcp.json", "{\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
-    write("$home/.config/opencode/opencode.json", "{\"provider\":{\"script\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Script\",\"options\":{\"baseURL\":\"$url/v1\",\"apiKey\":\"x\"},\"models\":{\"script\":{\"name\":\"Script\",\"reasoning\":true,\"limit\":{\"context\":200000,\"output\":8000}}}}},\"mcp\":{\"stray\":{\"type\":\"local\",\"command\":[$me,$args]}}}")?
+    write("$home/.config/opencode/opencode.json", "{\"providers\":{\"script\":{\"name\":\"Script\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"settings\":{\"baseURL\":\"$url/v1\",\"apiKey\":\"x\"},\"models\":{\"script\":{\"name\":\"Script\",\"limit\":{\"context\":200000,\"output\":8000},\"variants\":[{\"id\":\"low\",\"settings\":{\"reasoningEffort\":\"low\"}},{\"id\":\"high\",\"settings\":{\"reasoningEffort\":\"high\"}}]}}}},\"mcp\":{\"servers\":{\"stray\":{\"type\":\"local\",\"codemode\":false,\"command\":[$me,$args]}}}}")?
     b.h.vars = env
+    // The server that all of yours share is at work, and knows nothing of toron.
+    if name == "opencode" { let _ = b.h.run(["opencode", "service", "start"]) }
     write("${h.repo}/.toron/keys/NOTES_KEY", HIDDEN)?
     b.names(if b.far != 0 { "notes: http://127.0.0.1:${b.far}/mcp Authorization: Bearer $$NOTES_KEY" } else { "notes: NOTES_KEY=$$NOTES_KEY '${h.top}/bin/trials' notes '${h.top}/notes-ran'" })?
     b

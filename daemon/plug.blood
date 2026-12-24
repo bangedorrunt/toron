@@ -48,7 +48,7 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
             Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}", "MCP_TOOL_TIMEOUT=1800000"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(me) }] }
         }
         "pi" => launch_pi(dir, h.repo, rules, model, effort, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_))
-        "opencode" => launch_opencode(dir, view_dir(h.dir), me, rules, model, effort, known)
+        "opencode" => launch_opencode(dir, view_dir(h.dir), me, rules, model, effort, known.clone() ?? "ses_${h.uuid("$seat ${s.epoch}").replace("-", "")}", known is .Some(_))
         "toron" => Launch { argv: [me.clone(), "neighbour", model], cwd: h.repo.clone() }
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
@@ -57,7 +57,8 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         // How you have it started: its program, and words before toron's own, so that toron's win.
         let at = setting(h.repo, "$harness/path")
         let argv: Vec<str> = [if at == "" { harness.clone() } else { at }]
-        for x in words_in(setting(h.repo, "$harness/args")) { argv.push(x.clone()) }
+        // OpenCode refuses a flag that comes twice, and this one toron gives itself.
+        for x in words_in(setting(h.repo, "$harness/args")) { if x != "--standalone" { argv.push(x.clone()) } }
         for x in launch.argv[1..] { argv.push(x.clone()) }
         launch.argv = argv
         let env = env_lines(setting(h.repo, "$harness/env"))

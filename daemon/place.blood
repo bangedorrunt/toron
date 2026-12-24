@@ -107,11 +107,14 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             if github { let _ = ran(dir, ["gh", "repo", "create", short.clone(), "--private", "--source", ".", "--push"])? }
             .Place { path: dir, name: short }
         }
-        .Folder(path) => {
+        .Folder { path, begin } => {
             let dir = whole_path(path)
             if !there(dir) { fail Refused { why: "$dir is not there" } }
             let top = (try ran(dir, ["git", "rev-parse", "--show-toplevel"])).ok() ?? dir
-            if (try ran(top, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(top, "What was there")? }
+            if (try ran(top, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) {
+                if !begin { return .Bare { path: top } }
+                first_commit(top, "What was there")?
+            }
             .Place { path: top, name: std.path.file_name(top) ?? "project" }
         }
         .Clone(from) => {
@@ -186,7 +189,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             for h in ["claude", "opencode", "pi"] {
                 let ask = harness_here(h)
                 ask.push("--version")
-                if says(ask, 10) is .Some(said) { harnesses.push(h.clone()); versions.push(core.Mark { key: h.clone(), value: "version ${last_line(said).split(" ")[0]}" }) }
+                if says(ask, 10) is .Some(said) { harnesses.push(h.clone()); versions.push(core.Mark { key: h.clone(), value: "version ${version_of(last_line(said))}" }) }
             }
             let panes: Vec<str> = []
             for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv, 10) is .Some(_) { panes.push(p.clone()) } }
@@ -199,14 +202,18 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
 fn start(me: str, path: str) needs { std.sys.Host } fails { Refused } {
     let _ = try std.sys.Fs.make_dir_all("$path/.toron")
     let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
-    goes_on(path, [me.clone(), "up"], "$path/.toron/up.log")?
+    // It finds what this one finds.
+    goes_on(path, ["env", "TORON_PATH=1", me.clone(), "up"], "$path/.toron/up.log")?
 }
 
-/// Runs `argv` on its own, with what it says in the file `log`.
+/// Runs `argv` on its own, with what it says in the file `log`. It hears nothing of the terminal this is
+/// run in: a Ctrl-C there means this one alone.
 fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails { Refused } {
-    let all: Vec<str> = ["sh", "-c", "log=$$1; shift; nohup \"$$@\" >\"$$log\" 2>&1 </dev/null &", "sh", log.clone()]
-    for a in argv { all.push(a.clone()) }
-    let _ = ran(cwd, all)?
+    let cmd = std.sys.argv_command(["sh", "-c", "\"$$@\" >\"$$0\" 2>&1 </dev/null &", log.clone()])
+    for a in argv { cmd.args.push(a.clone()) }
+    cmd.cwd = cwd.clone()
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }) catch { e => fail Refused { why: "${argv[0]}: $e" } }
+    let _ = try child.close_exit()
 }
 
 pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
@@ -227,7 +234,7 @@ priv fn me_now() -> str needs { std.sys.Host } {
 priv fn models(harness: str) -> Vec<core.Model> needs { std.sys.Host } fails { Refused } {
     let all = match harness {
         "claude" => claude_models(asked("{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}", "claude", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])?)
-        "opencode" => opencode_models(asked("", "opencode", ["models", "--verbose"])?)
+        "opencode" => opencode_models(opencode_says()?)
         "pi" => pi_models(asked("{\"type\":\"get_available_models\"}", "pi", ["--mode", "rpc", "--no-session"])?)
         _ => fail Refused { why: "toron does not know $harness" }
     }
@@ -266,23 +273,54 @@ fn claude_models(said: str) -> Vec<core.Model> {
     out
 }
 
-/// A line with the name to run it by, and under it what is known of it.
+/// What a server of OpenCode's says of its models. It is started for that and ended again: OpenCode's
+/// command line gives their names alone, and the server that all of yours share may have been started
+/// with other settings.
+priv fn opencode_says() -> str needs { std.sys.Host } fails { Refused } {
+    let word = hex((std.sys.Random.bytes(16) catch { e => fail Refused { why: "$e" } }).view_of())
+    let log = "${app_home()}/opencode-$word"
+    let _ = try std.sys.Fs.make_dir_all(app_home())
+    let argv: Vec<str> = ["sh", "-c", "exec \"$$@\" >\"$$0\" 2>&1", log.clone(), "env", "OPENCODE_PASSWORD=$word"]
+    for a in harness_here("opencode") { argv.push(a.clone()) }
+    for a in ["serve", "--port", "0"] { argv.push(a.clone()) }
+    let cmd = std.sys.argv_command(argv)
+    cmd.cwd = "/"
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { e => fail Refused { why: "opencode: $e" } }
+    let said = ""
+    let c = Caller { port: 0, by: "Basic", key: std.enc.base64_str(std.bytes.of_str("opencode:$word"), .Standard) }
+    for _ in 0..400 {
+        if gone(mut child, 50) { break }
+        if c.port == 0 {
+            let at = (std.sys.Fs.read_text(log) ?? "").split("listening on http://127.0.0.1:")
+            if at.len() > 1 { c.port = (std.text.parse_u64(at[1].split("\n")[0].trim()) ?? 0).to_u16() }
+            continue
+        }
+        // It answers before it knows them; what finds them is among its plugins.
+        if (c.call("GET", "/api/plugin", "") catch { _ => continue }).contains("\"data\":[]") { continue }
+        said = c.call("GET", "/api/model", "") catch { _ => continue }
+        break
+    }
+    child.abort()
+    let why = last_line(std.sys.Fs.read_text(log) ?? "")
+    let _ = try std.sys.Fs.remove(log)
+    if said == "" { fail Refused { why: if why == "" { "opencode did not start: toron needs version 2 of it" } else { why } } }
+    said
+}
+
+/// All it knows of them, as its server puts it.
 fn opencode_models(said: str) -> Vec<core.Model> {
     let out: Vec<core.Model> = []
-    let id = ""
-    let text = ""
-    for l in said.split("\n") {
-        if text == "" && !l.starts_with("{") { id = l.trim(); continue }
-        text.push(l)
-        if l != "}" { continue }
-        let m = (try std.json.decode<std.json.Value>(text)).ok() ?? std.json.Value.Null
-        text = ""
-        let cost = m.get("cost") ?? std.json.Value.Null
-        let efforts: Vec<str> = []
-        if (try m.get("variants")).ok() is .Some(.Object { keys, .. }) { for i in 0..keys.len() { efforts.push(keys[i].clone()) } }
-        let name = (m.get("name") ?? std.json.Value.Null).as_str() ?? continue
-        out.push(core.Model { id: id.clone(), name, free: free_of(cost.get("input") ?? std.json.Value.Null) && free_of(cost.get("output") ?? std.json.Value.Null), efforts, room: count_in((m.get("limit") ?? std.json.Value.Null).get("context") ?? std.json.Value.Null) })
+    let none = std.json.Value.Null
+    let all = ((try std.json.decode<std.json.Value>(said)).ok() ?? none).get("data") ?? none
+    for i in 0..all.len() {
+        let m = all.at(i) ?? continue
+        let id = (m.get("id") ?? none).as_str() ?? continue
+        let provider = (m.get("providerID") ?? none).as_str() ?? continue
+        let cost = (m.get("cost") ?? none).at(0) ?? none
+        let variants = m.get("variants") ?? none
+        out.push(core.Model { id: "$provider/$id", name: (m.get("name") ?? none).as_str() ?? id, free: free_of(cost.get("input") ?? none) && free_of(cost.get("output") ?? none), efforts: [((variants.at(k) ?? none).get("id") ?? none).as_str() ?? "" for k in 0..variants.len()], room: count_in((m.get("limit") ?? none).get("context") ?? none) })
     }
+    out.sort_by({ a, b => a.id.cmp(b.id) })
     out
 }
 
