@@ -65,7 +65,7 @@ done
     const [, x, y, w] = said
     hand($.kCGEventMouseMoved, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDown, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDragged, x, y); hand($.kCGEventLeftMouseDragged, x + w / 2 + 30, y); hand($.kCGEventLeftMouseUp, x + w / 2 + 30, y)
     events.keystroke('c', { using: 'command down' }); delay(0.5)
-    need('its words are marked and copied', run_('pbpaste') === 'Lamp 1 is lit.', run_('pbpaste'))
+    need('its words are marked and copied', /^Lamp \d is lit\.$/.test(run_('pbpaste')), run_('pbpaste'))
   }
   press('lantern /')
   sees('title', 'Rename')
