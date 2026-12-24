@@ -9,13 +9,13 @@ const run_ = (...a) => { try { return sh(...a) } catch { return null } }
 const until = (f, s) => { for (let i = 0; i < s * 4; i++) { const x = f(); if (x) return x; delay(0.25) } return null }
 
 function run([app, out]) {
-  const said = [], bad = [], home = sh('echo ~'), work = sh('mktemp -d')
-  const need = (what, ok, more = '') => { said.push(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) bad.push(what) }
+  const told = [], bad = [], home = sh('echo ~'), work = sh('mktemp -d')
+  const need = (what, ok, more = '') => { told.push(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) bad.push(what) }
   const ask = (path, body) => run_(`read port key < $1/.toron/door; curl -fs -m 20 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, home, path, body ? JSON.stringify(body) : '')
   // read fails at the end of a file without a newline, and the door has none
   const up = () => ask('ready') !== null
   let n = 0, words = []
-  // All words on the screen, each with its middle.
+  // All words on the screen, each with its middle and how wide it is.
   const look = name => {
     const file = `${out}/${++n}-${name}.png`
     sh('screencapture -x $1', file)
@@ -23,16 +23,14 @@ function run([app, out]) {
     $.VNImageRequestHandler.alloc.initWithURLOptions($.NSURL.fileURLWithPath(file), $()).performRequestsError($([req]), null)
     const { width, height } = $.NSScreen.mainScreen.frame.size, all = req.results
     words = []
-    for (let i = 0; i < all.count; i++) { const o = all.objectAtIndex(i), b = o.boundingBox; words.push([o.topCandidates(1).objectAtIndex(0).string.js, (b.origin.x + b.size.width / 2) * width, (1 - b.origin.y - b.size.height / 2) * height]) }
+    for (let i = 0; i < all.count; i++) { const o = all.objectAtIndex(i), b = o.boundingBox; words.push([o.topCandidates(1).objectAtIndex(0).string.js, (b.origin.x + b.size.width / 2) * width, (1 - b.origin.y - b.size.height / 2) * height, b.size.width * width]) }
     return words
   }
   const find = text => words.find(w => w[0].includes(text))
   const sees = (name, ...texts) => { until(() => { look(name); n--; return texts.every(find) }, 15); n++; for (const t of texts) need(`${name}: "${t}" is on the screen`, find(t), words.map(w => w[0]).join(' | ')) }
-  const press = text => {
-    const w = find(text); if (!w) return
-    for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, { x: w[1], y: w[2] }, $.kCGMouseButtonLeft)); delay(0.1) }
-  }
-  const events = Application('System Events')
+  const hand = (kind, x, y) => { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, { x, y }, $.kCGMouseButtonLeft)); delay(0.1) }
+  const press = text => { const w = find(text); if (w) for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
+  const events = Application('System Events'), mine = () => events.processes.byName('toron-app')
 
   sh(`mkdir -p $1/lantern; git config --global user.name >/dev/null || git config --global user.name you; git config --global user.email >/dev/null || git config --global user.email you@localhost`, work)
   sh('printf %s $1 > $2; chmod +x $2', `#!/bin/sh
@@ -48,8 +46,12 @@ done
   need('toron is up by itself', until(up, 30))
   need('the app is there', run_('pgrep -x toron-app'))
   sees('empty', 'toron', 'What should we work on?', 'From GitHub')
-  const bar = (() => { try { return events.processes.byName('toron-app').menuBars[0].menuBarItems.name() } catch (e) { return [String(e)] } })()
+  const bar = (() => { try { return mine().menuBars[0].menuBarItems.name() } catch (e) { return [String(e)] } })()
   need('it has a menu bar', ['Edit', 'View', 'Window'].every(x => bar.includes(x)), bar.join(', '))
+
+  // The three buttons of the window, against its corner: they stand in the sidebar, left of the name.
+  const place = (() => { try { const w = mine().windows[0], [x, y] = w.position(); return w.buttons().slice(0, 3).map(b => { const [bx, by] = b.position(), [bw, bh] = b.size(); return [bx + bw / 2 - x, by + bh / 2 - y] }) } catch (e) { return [[String(e)]] } })()
+  need('its buttons stand by the name', place.length === 3 && place.every(([x, y]) => x > 14 && x < 84 && y > 18 && y < 36), JSON.stringify(place))
 
   need('a project', ask('wish', { Folder: { path: work + '/lantern', begin: true } }) !== null)
   const up1 = until(() => ask('p/1/tell', { Lead: { seat: null, post: { name: 'ada', model: `sh:${work}/lamp`, words: '', crew: '', most: 0, panes: 'none', stand: '', crew_stand: '', first: false } } }) !== null, 20)
@@ -58,7 +60,17 @@ done
   sees('sidebar', 'lantern', 'ada', 'Light the first lamp')
   press('Light the first lamp')
   sees('thread', 'is lit')
-  press('Say something to ada'); delay(0.5)
+  const said = find('is lit')
+  if (said) {
+    const [, x, y, w] = said
+    hand($.kCGEventMouseMoved, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDown, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDragged, x, y); hand($.kCGEventLeftMouseDragged, x + w / 2 + 30, y); hand($.kCGEventLeftMouseUp, x + w / 2 + 30, y)
+    events.keystroke('c', { using: 'command down' }); delay(0.5)
+    need('its words are marked and copied', run_('pbpaste') === 'Lamp 1 is lit.', run_('pbpaste'))
+  }
+  press('lantern /')
+  sees('title', 'Rename')
+  events.keyCode(53); delay(0.5)
+  press('What next'); delay(0.5)
   events.keystroke('And the second one'); delay(0.5); events.keyCode(36)
   need('what was typed is sent and answered', until(() => { look('typed'); n--; return find('And the second one') && words.filter(w => w[0].includes('is lit')).length > 1 }, 20), words.map(w => w[0]).join(' | ')); n++
 
@@ -66,6 +78,6 @@ done
   need('it quits', until(() => run_('pgrep -x toron-app') === null, 10), run_('ps -axo pid,ppid,etime,stat,command | grep [t]oron'))
   need('and ends the toron it started', until(() => !up(), 10))
   run_('cd $2 && $1/Contents/MacOS/toron down', app, work + '/lantern')
-  if (bad.length) throw new Error('\n' + said.join('\n'))
-  return said.join('\n')
+  if (bad.length) throw new Error('\n' + told.join('\n'))
+  return told.join('\n')
 }

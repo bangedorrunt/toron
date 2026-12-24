@@ -80,7 +80,7 @@ fn Desk.motions(mut d: Desk, now: i64, calm: bool, less: bool) {
         if goes && !less && was is .Some((x, y, w)) && ((x - here.0).abs() > 0.5 || (y - here.1).abs() > 0.5 || (w - here.2).abs() > 0.5) { begin.push(Way { name, begun: now, faint: false, x: x - here.0, y: y - here.1, w: w - here.2, wide: b.w }) }
     }
     d.motion.seen = seen
-    d.motion.ways.retain({ w => now - w.begun < MOVE_MS && !begin.any({ n => n.name == w.name }) })
+    d.motion.ways.retain({ w => !calm && now - w.begun < MOVE_MS && !begin.any({ n => n.name == w.name }) })
     if !first && !calm { for w in begin { d.motion.ways.push(w.clone()) } }
     d.motion.at = []
     for w in d.motion.ways { d.motion.at.push(0) }

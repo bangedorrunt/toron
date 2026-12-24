@@ -252,6 +252,11 @@ kbd{font:500 11.5px ui-monospace,Menlo,monospace;border-radius:6px;min-width:21p
  .menu.runs{left:8px!important;right:8px;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom))!important;width:auto;max-width:none;height:76%;max-height:none;border-radius:34px;--ox:50%;--oy:100%}.menu.runs .grab{display:none}.runs .q{height:56px}.rail button{width:64px}.runs .thinks{padding:12px 14px 16px;overflow-x:auto}.thinks{align-items:center}.thinks .pills{overflow-x:auto}.thinks .tab{height:40px;padding:0 13px}.runs .pair .tool{width:44px;height:44px}
  .pk.model{min-width:76px}.pk.model .bars{margin-left:2px}.under .tool{width:40px;height:40px}.copy{width:38px;height:38px}.runs-on{height:52px}.diff.both .l.two{grid-template-columns:minmax(0,1fr)!important}.diff.both .l.two>.none{display:none}.when .btn{height:34px}
 }
+/* In a window of the Mac its three buttons stand in the top left corner. */
+:root[data-mac] .brand{height:34px;padding-left:78px}
+@media (max-width:1120px) and (min-width:721px){:root[data-mac] .app.panel .top{left:84px}}
+@media (max-width:720px){:root[data-mac] .brand{height:58px;margin-top:34px;padding-left:18px}:root[data-mac] .top{left:84px}}
+
 /* Less motion: things fade, nothing travels, springs or shines. */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-property:opacity,background-color,color!important;transition-duration:.15s!important}button.down{scale:none!important}.spin{animation:spin 2s linear infinite!important}}
 :root[data-motion=less] *,:root[data-motion=less] *::before,:root[data-motion=less] *::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-property:opacity,background-color,color!important;transition-duration:.15s!important}:root[data-motion=less] button.down{scale:none!important}:root[data-motion=less] .spin{animation:spin 2s linear infinite!important}

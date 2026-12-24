@@ -8,6 +8,7 @@ fn example(args: Vec<str>) -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop
     let sizes: Vec<f32> = []
     for a in args[1..] { if a == "light" || a == "dark" { d.dark = a == "dark" } else if std.text.is_ascii_digit(a.byte(0)) { sizes.push(number(a)) } else { press.push(a.clone()) } }
     if sizes.len() == 2 { d.wide = sizes[0]; d.tall = sizes[1] }
+    d.mac = true
     d.play()
     let r = ui.app.Runner.open_headless<Win, Say>()
     defer { r.close() }

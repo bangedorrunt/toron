@@ -16,6 +16,8 @@ pub struct Desk {
     wide: f32 = 1280.0
     tall: f32 = 820.0
     dark: bool = true
+    /// Whether the Mac's three buttons stand in the page's corner.
+    mac: bool = false
     /// Whether the window is the one you are at.
     front: bool = true
     stale: bool = true
@@ -65,7 +67,7 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.stale = false
     d.model.now = std.time.wall_ns() / 1_000_000
     d.shown = app.view(d.model)
-    let html: Vec<(str, str)> = []
+    let html: Vec<(str, str)> = if d.mac { [("data-mac", "")] } else { [] }
     let more: Vec<app.Node> = []
     if d.choice is .Some(c) { more.push(c.clone()) }
     let why = if d.line.odd { "This app and the toron at work here are of different versions. Quit both and open this one again." } else if d.line.lost > 2 { "toron does not answer. Work goes on without this window; it looks again by itself." } else { "" }
@@ -210,7 +212,7 @@ priv fn Desk.across(mut d: Desk, text: str, rows: Vec<(u64, u64)>, a: u64, z: u6
 }
 
 fn shell(d: Desk, mut sh: ui.app.Shell<Win, Say>) {
-    sh.window_with(.Main, "toron", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(d.wide, d.tall), min: .Some(ui.app.Size.new(480.0, 420.0)) }, theme: if d.dark { .Dark } else { .Light }, capacity: 4096 })
+    sh.window_with(.Main, "toron", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(d.wide, d.tall), min: .Some(ui.app.Size.new(480.0, 420.0)), toolbar: .Unified {} }, theme: if d.dark { .Dark } else { .Light }, capacity: 4096 })
     sh.on_change { w => .Sized { w: w.w, h: w.h, front: w.focused } }
     sh.on_close(.Close)
     // Only the Mac wakes the window when something comes; anywhere else it looks by itself.
