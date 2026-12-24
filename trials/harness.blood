@@ -154,7 +154,10 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             rest(1000)
         }
         if n == asks / 2 {
-            // The harness itself dies. The next ask starts it again, in the same session.
+            // The harness itself dies. The next ask starts it again, in the same session, which it has
+            // written down by then: it does so a little after it has said something.
+            b.rests()?
+            rest(2000)
             for p in runs("/", [], ["pgrep", "-P", "${(h.pids("toron seat"))[0]}"]).said.split("\n") { slay(std.text.parse_u64(p) ?? 0) }
             rest(1000)
         }
