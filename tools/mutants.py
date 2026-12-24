@@ -9,6 +9,10 @@ os.environ["PATH"] = f"{os.path.expanduser('~')}/.blood/bin:{os.environ['PATH']}
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W = "core/world.blood"
 R = "core/routines.blood"
+F = "flow/run.blood"
+C = "core/recipes.blood"
+# What has to notice a bug there; all of core, where nothing is said.
+TESTS = {F: ["flow/", "core.worlds where a workflow runs"], C: ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]}
 BUGS = [
     ("parent ready over an open child", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.in_flight(a) && w.may_start(a)"),
     ("work ready while with the tree", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.has_open_child(a) && w.may_start(a)"),
@@ -60,7 +64,7 @@ BUGS = [
     ("a time comes twice", R, "slot < r.next || ", ""),
     ("a time that has come stays due", R, "    w.routines[id].next = next\n", ""),
     ("the next one does not wait for the one before", R, "} else if w.at_it(id) { .Busy }", "}"),
-    ("what was missed is made up for unasked", R, "if late && !r.late { Why.Missed } else if", "if"),
+    ("what was missed is made up for unasked", R, "if late && !r.late { .Missed } else if", "if"),
     ("a day holds more than you want", R, "r.most > 0 && day >= r.most", "false"),
     ("a routine at rest starts", R, "r.gone || !r.on || ", "r.gone || "),
     ("each time forgets the one before", R, "if r.same && ", "if false && "),
@@ -76,6 +80,20 @@ BUGS = [
     ("a limit with a stand-in still waits", W, "            if own && one.runs != one.stand { w.seats[seat].stood = true }\n", ""),
     ("a stand-in nobody named", W, "if s.stand != \"\" && (s.stood || w.shut(s.model))", "if s.stood || w.shut(s.model)"),
     ("a stand-in stays after the limit", W, "            w.seats[seat].stood = false\n", ""),
+    ("a step begins before those it waits for", F, "s.after.all({ b => r.ended(b) })", "true"),
+    ("a step is tried for ever", F, "if nth - r.past[i] < s.tries {", "if true {"),
+    ("a try number is given twice", F, "r.past[i] = match r.at[i] { .Stuck { nth, .. } => nth, .Rests { nth, .. } => nth, _ => return false }", "if !(r.at[i] is .Stuck { .. } | .Rests { .. }) { return false }"),
+    ("what an old try says counts", F, "!(r.at[i] is .On { nth: n, .. } && n == nth)", "!(r.at[i] is .On { .. })"),
+    ("a word that ends it all does not", F, "    if r.recipe.steps[i].stop.any({ w => same(w, said) }) { r.over = .Some(.Held { at: i }) }\n", ""),
+    ("the next wait is as long as the first", F, "ms = ms * 2", "ms = ms"),
+    ("a signal is taken twice", F, "r.heard[k].used = true; ", ""),
+    ("a signal said twice counts twice", F, "r.heard.any({ h => h.id == id && same(h.name, name) }) || ", ""),
+    ("a step never takes too long", F, "r.recipe.steps[i].within > 0 && ", "false && "),
+    ("a run that is over goes on", F, "    if r.over is .Some(_) { return false }\n    for i in", "    for i in"),
+    ("a step that was let go is still asked for", C, "    for l in w.jobs[job].links.clone() { if w.open(l.ask) && !w.jobs[job].under_way(l) { w.dropped(l.ask, \"the workflow went on without it\") } }\n", ""),
+    ("what a step came to is not told to its run", C, "if l.ask == a && w.jobs[j].run.came(l.step, l.nth, ok, said) { w.swept(j) }", "if false { w.swept(j) }"),
+    ("anybody says what an asked step came to", C, "|| !(w.jobs[job].run.recipe.steps[step].does is .Code { .. }) ", ""),
+    ("a run begins without what it needs", C, "flow.Run.of(flow.Recipe.of(w.recipes[id].text) ?? return .None, given) ?? return .None", "flow.Run.of(flow.Recipe { needs: [], ..flow.Recipe.of(w.recipes[id].text) ?? return .None }, given) ?? return .None"),
 ]
 
 def run(bug):
@@ -92,7 +110,7 @@ def run(bug):
         if s.count(old) != 1:
             return name, f"PLANT FAILED: found {s.count(old)} times"
         open(p, "w").write(s.replace(old, new))
-        out = subprocess.run(["blood", "test", "--release", "--show-output", "--timeout", "100", "core/"], cwd=t, capture_output=True, text=True)
+        out = subprocess.run(["blood", "test", "--release", "--show-output", "--timeout", "100", *TESTS.get(path, ["core/"])], cwd=t, capture_output=True, text=True)
         text = out.stdout + out.stderr
         if "refused=0" not in text:
             return name, "PLANT DOES NOT COMPILE\n" + "\n".join(l for l in text.splitlines() if "refused" in l)[:300]
@@ -100,7 +118,7 @@ def run(bug):
             return name, "SURVIVED"
         # A test that only took too long has caught nothing.
         broke = [l.split("BROKEN", 1)[1].strip(" :") for l in text.splitlines() if "BROKEN" in l]
-        said = [l.split("assert failed in core:core.")[1].split("#")[0] for l in text.splitlines() if "assert failed in core:core." in l]
+        said = [l.split("assert failed in ")[1].split(":", 1)[1].split("#")[0] for l in text.splitlines() if "assert failed in " in l]
         return name, "caught: " + (broke + said)[0] if broke or said else "NOT CAUGHT, only " + text.splitlines()[-1]
     finally:
         shutil.rmtree(d, ignore_errors=True)

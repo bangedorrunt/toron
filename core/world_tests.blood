@@ -511,7 +511,7 @@ test "a workflow is a thread: its steps are asks and scripts, and its schedule s
     does(mut w, .Recipe(.Start { id: 0, given: [flow.Given { name: "version", is: "2.0" }], to: .None }))
     assert w.asks[0].text == "Release\nversion: 2.0\non: main" && !w.open(0)
     does(mut w, .Recipe(.Tick { job: 0, at: 5 }))
-    assert w.asks[1].to == .Some(1) && w.asks[1].after == [0] && w.asks[1].text.starts_with("What is new in 2.0?\n\n(This is the step \"Notes\"") && w.step(.Recipe(.Tick { job: 0, at: 5 })) == .Some(.NotNow)
+    assert w.asks[1].to == .Some(1) && w.asks[1].after == [0] && w.asks[1].text == "What is new in 2.0?" && w.brief_of(1).contains("It is the step \"Notes\" of the workflow \"Release\"") && w.step(.Recipe(.Tick { job: 0, at: 5 })) == .Some(.NotNow)
     // Another wording in between is for the next run.
     does(mut w, .Recipe(.Keep { id: .Some(0), text: "# Release\n## Only\nthis" }))
     does(mut w, .Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "a lot" })
