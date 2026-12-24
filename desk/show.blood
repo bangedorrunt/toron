@@ -95,7 +95,7 @@ pub fn Page.show(p: Page, icons: Icons, mut v: ui.View<Say>) {
     v.on_input { move e =>
         match e.kind {
             .Down { button: .Left, clicks } => .Send(.Down { x: e.x, y: e.y, clicks, shift: e.mods.shift })
-            .Move => { let now = if p.hit(e.x, e.y) is .Some(k) { p.chain(k) } else { [] }; if now == p.over && p.typed is .None { .Take } else { .Send(.Move { x: e.x, y: e.y }) } }
+            .Move => { let now = if p.hit(e.x, e.y) is .Some(k) { p.chain(k) } else { [] }; if now == p.over && !p.pulled { .Take } else { .Send(.Move { x: e.x, y: e.y }) } }
             .Up { .. } => .Send(.Up { x: e.x, y: e.y })
             .Leave => .Send(.Leave)
             .Wheel { dy, .. } => .Send(.Wheel { x: e.x, y: e.y, dy })
@@ -157,6 +157,7 @@ priv fn Page.write(p: Page, f: Put, mut v: ui.View<Say>) {
     let b = p.bits[f.bit.to_u64()]
     let l = p.looks[b.look.to_u64()]
     if b.text == "" { return }
+    if b.mark is .Some((from, to)) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x + from, f.y, to - from, b.h), fill: Ink { a: 0.35, ..KEYS }.shown(1.0) }) }
     // On one line it is cut with dots where it doesn't fit.
     let _ = v.paint_text(if l.pre { b.text } else { squeezed(b.text).trim().replace("\u{a0}", " ") }, ui.PaintText { at: ui.Rect.new(f.x, f.y, b.w + 0.5, b.h), color: p.ink(f.bit).on(f.on, f.dim), font: ui.Font.sized(l.size, face_of(l)) })
     if l.struck || l.under { let y = f.y + b.h * if l.struck { 0.52 } else { 0.82 }; let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x, y, b.w, 1.0), fill: l.color.on(f.on, f.dim * if l.struck { 1.0 } else { 0.4 }) }) }

@@ -119,6 +119,36 @@ test "a field breaks its rows between words, and every place in it is found agai
     }
 }
 
+test "words of a thread are marked by a hand and copied, a broken line as one" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        assert d.clicks("Queue edits made")
+        let all: Vec<u32> = []
+        d.page.read(d.page.first("page") ?? 0, mut all)
+        let long = 0u32
+        for i in all { if d.page.near(i, { b => b.has("msg") }) is .Some(_) && d.page.bits[d.page.bits[i.to_u64()].up.to_u64()].runs.len() > 1 && d.page.rect(i).1 > 100.0 && d.page.hit(d.page.rect(i).0 + 20.0, d.page.rect(i).1 + 8.0) == .Some(i) { long = i; break } }
+        assert long > 0
+        let (x, y, _, h) = d.page.rect(long)
+        d.on(.Down { x: x + 20.0, y: y + h / 2.0, clicks: 3, shift: false })
+        d.on(.Up { x: x + 20.0, y: y + h / 2.0 })
+        let one = d.marked()
+        assert one.len() > d.page.bits[long.to_u64()].text.len() && !one.contains("\n") && one.starts_with(d.page.bits[long.to_u64()].text)
+        d.draw(0)
+        assert d.page.bits.any({ b => b.mark is .Some(_) })
+        // From one letter on to another, and back over where it began.
+        d.on(.Down { x: x + 30.0, y: y + h / 2.0, clicks: 1, shift: false })
+        assert d.marked() == ""
+        d.on(.Move { x: x + 60.0, y: y + h / 2.0 })
+        let right = d.marked()
+        assert right != "" && one.contains(right)
+        d.on(.Move { x: x + 1.0, y: y + h / 2.0 })
+        assert d.marked() != "" && one.starts_with(d.marked())
+        d.on(.Up { x: x + 1.0, y: y + h / 2.0 })
+        d.on(.Key { key: .Escape, mods: ui.Mods {} })
+        assert d.marks is .None
+    } }
+}
+
 test "an answer is copied as words" {
     assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
 }

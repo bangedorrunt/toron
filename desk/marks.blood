@@ -1,0 +1,108 @@
+/// Words of a thread that are marked with the pointer, to be copied. They are told by where they come in
+/// what scrolls there, so that they stay marked while more comes in below.
+namespace desk
+
+/// The thing that scrolls, or the page, and in it from which letter of which words to which.
+pub struct Marks { way: Vec<u64>, from: (u64, u64), at: (u64, u64) }
+
+fn Marks.span(m: Marks) -> ((u64, u64), (u64, u64)) { if m.from.0 < m.at.0 || m.from.0 == m.at.0 && m.from.1 <= m.at.1 { (m.from, m.at) } else { (m.at, m.from) } }
+
+/// The words in `i` that can be marked, as one reads them: none of those on buttons and in fields, and no
+/// numbers of lines.
+fn Page.read(p: Page, i: u32, mut out: Vec<u32>) {
+    let b = p.bits[i.to_u64()]
+    if !p.looks[b.look.to_u64()].shown || b.kind is .Field || b.tag == "button" || b.tag == "span" && p.bits[b.up.to_u64()].has("l") { return }
+    if b.kind is .Words && b.runs.is_empty() { if b.text.trim() != "" { out.push(i) }; return }
+    for k in b.kids { if !p.bits[k.to_u64()].lined { p.read(k, mut out) } }
+    for k in b.runs { p.read(k, mut out) }
+}
+fn Page.said(p: Page, way: Vec<u64>) -> Vec<u32> { let out: Vec<u32> = []; if p.at(way) is .Some(i) { p.read(i, mut out) }; out }
+
+/// The letter nearest to a place in the window: on the nearest line, and there in the nearest words.
+priv fn Desk.letter_at(mut d: Desk, all: Vec<u32>, x: f32, y: f32) -> (u64, u64) needs { ui.WindowHost } {
+    let best: (u64, f32, f32) = (0, 1000000.0, 1000000.0)
+    for n in 0..all.len() {
+        let (bx, by, w, h) = d.page.rect(all[n])
+        let up = std.num.max(std.num.max(by - y, y - by - h), 0.0)
+        let side = std.num.max(std.num.max(bx - x, x - bx - w), 0.0)
+        if up < best.1 - 0.5 || up < best.1 + 0.5 && side < best.2 { best = (n, up, side) }
+    }
+    let i = all[best.0]
+    let (bx, by, _, h) = d.page.rect(i)
+    let text = d.page.bits[i.to_u64()].text.clone()
+    // Above a line is before it, and below it after.
+    if y < by - h { return (best.0, 0) }
+    if y > by + 2.0 * h { return (best.0, text.len()) }
+    (best.0, d.ruler.near(text, (0, text.len()), x - bx, d.page.look(i)))
+}
+
+/// A press on words begins to mark: once from a letter on, twice the word, and again the whole of what belongs together.
+fn Desk.marks_from(mut d: Desk, k: u32, x: f32, y: f32, clicks: u32, on: bool) needs { ui.WindowHost } {
+    let was = d.marks.clone()
+    if was is .Some(_) { d.marks = .None; d.stale = true }
+    if !(d.page.near(k, { b => b.has("page") || b.has("sheet") }) is .Some(_)) || d.page.near(k, { b => b.tag == "button" || b.press }) is .Some(_) { return }
+    let way = d.page.way(d.page.scroller(k) ?? d.page.near(k, { b => b.has("page") || b.has("sheet") }) ?? return)
+    let all = d.page.said(way)
+    if all.is_empty() { return }
+    let at = d.letter_at(all, x, y)
+    let from = if on && was is .Some(m) && m.way == way { m.from } else { at }
+    if clicks == 2 {
+        let t = Typing.new([], d.page.bits[all[at.0].to_u64()].text, false)
+        t.pick(at.1, false)
+        let (a, z) = t.span()
+        from = (at.0, a); at = (at.0, z)
+    } else if clicks > 2 {
+        let up = d.page.bits[all[at.0].to_u64()].up
+        let (a, z) = (at.0, at.0)
+        while a > 0 && d.page.bits[all[a - 1].to_u64()].up == up { a -= 1 }
+        while z + 1 < all.len() && d.page.bits[all[z + 1].to_u64()].up == up { z += 1 }
+        from = (a, 0); at = (z, d.page.bits[all[z].to_u64()].text.len())
+    }
+    d.marks = .Some(Marks { way, from, at })
+    d.pulls = if clicks > 1 { .Nothing } else { .Marks }
+    d.stale = true
+}
+fn Desk.marks_to(mut d: Desk, x: f32, y: f32) needs { ui.WindowHost } {
+    let .Some(m) = d.marks.clone() else { return }
+    let all = d.page.said(m.way)
+    if all.is_empty() { return }
+    let at = d.letter_at(all, x, y)
+    if at == m.at { return }
+    d.marks = .Some(Marks { at, ..m })
+    d.stale = true
+}
+
+/// Says to the page what of its words is marked.
+fn Desk.marks_shown(mut d: Desk) needs { ui.WindowHost } {
+    let .Some(m) = d.marks.clone() else { return }
+    let all = d.page.said(m.way)
+    let (a, z) = m.span()
+    if z.0 >= all.len() { d.marks = .None; return }
+    for n in a.0..z.0 + 1 {
+        let i = all[n].to_u64()
+        let (text, l) = (d.page.bits[i].text.clone(), d.page.look(all[n]))
+        let (from, to) = (if n == a.0 { std.num.min(a.1, text.len()) } else { 0u64 }, if n == z.0 { std.num.min(z.1, text.len()) } else { text.len() })
+        if to > from { d.page.bits[i].mark = .Some((d.ruler.wide(text[..from].clone(), l), d.ruler.wide(text[..to].clone(), l))) }
+    }
+}
+
+/// What is marked, as words: a line that only the width of the window broke goes on.
+fn Desk.marked(d: Desk) -> str {
+    let .Some(m) = d.marks.clone() else { return "" }
+    let all = d.page.said(m.way)
+    let (a, z) = m.span()
+    if z.0 >= all.len() { return "" }
+    let out = ""
+    for n in a.0..z.0 + 1 {
+        let b = d.page.bits[all[n].to_u64()]
+        if n > a.0 {
+            let was = d.page.bits[all[n - 1].to_u64()]
+            let (x0, y0, w0, _) = d.page.rect(all[n - 1])
+            let (x, y, _, _) = d.page.rect(all[n])
+            out.push(if (y - y0).abs() < 4.0 { if x - x0 - w0 > 0.8 { " " } else { "" } } else if was.up == b.up && !d.page.look(all[n]).pre { " " } else { "\n" })
+        }
+        let (from, to) = (if n == a.0 { std.num.min(a.1, b.text.len()) } else { 0u64 }, if n == z.0 { std.num.min(z.1, b.text.len()) } else { b.text.len() })
+        if to > from { out.push(b.text[from..to]) }
+    }
+    out
+}

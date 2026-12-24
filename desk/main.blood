@@ -34,6 +34,8 @@ pub struct Desk {
     /// The fields that have had their first focus.
     met: Vec<str> = []
     pressed: bool = false
+    /// The words that are marked outside of fields.
+    marks: Option<Marks> = .None
     /// The menu of a field with fixed choices.
     choice: Option<app.Node> = .None
     /// The box that was pressed last: menus grow out of it.
@@ -43,7 +45,7 @@ pub struct Desk {
     grown: std.Map<str, f32>
 }
 @derive(Copy, Eq)
-enum Pull { Nothing, Words }
+enum Pull { Nothing, Words, Marks }
 
 @derive(Copy, Eq)
 pub enum Win { Main }
@@ -75,11 +77,13 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     let was = std.mem.replace(mut d.page, now)
     d.page.down = if was.down is .Some(i) { d.page.at(was.way(i)) } else { .None }
     d.page.ring = if was.ring is .Some(i) { d.page.at(was.way(i)) } else { .None }
+    d.page.pulled = !(d.pulls is .Nothing)
     d.goes_in(was)
     d.page.lay(mut d.ruler, d.wide, d.tall)
     d.menus()
     d.scrolls()
     d.caret()
+    d.marks_shown()
     d.point()
     d.moves = d.page.bits.any({ b => d.page.looks[b.look.to_u64()].spins || d.page.looks[b.look.to_u64()].shines })
     d.model.shown()

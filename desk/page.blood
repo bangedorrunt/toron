@@ -43,6 +43,8 @@ pub struct Bit {
     /// The rows of a field, as they stand in it.
     pub rows: Vec<(u64, u64)> = []
     pub slide: bool = false
+    /// How much of these words is marked, from where to where.
+    pub mark: Option<(f32, f32)> = .None
 }
 
 pub struct Page {
@@ -54,6 +56,8 @@ pub struct Page {
     /// Where the keys go, when that is no field.
     pub ring: Option<u32> = .None
     pub typed: Option<Typed> = .None
+    /// Whether a pointer is held down that marks words.
+    pub pulled: bool = false
     /// How far all that goes round is, from 0 to 1.
     pub turn: f32 = 0.0
     of: std.Map<u32, u32>

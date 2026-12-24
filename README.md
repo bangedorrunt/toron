@@ -128,8 +128,7 @@ in the Dock that counts what needs you, a menu bar, notices and the Mac's own gl
 ends what it started when you quit; the agents go on. It needs no account with Apple. A copy that a browser fetched has to be
 let in once, under System Settings, Privacy & Security, Open Anyway; one that `curl` or `gh` fetched just opens.
 
-Not there yet: VoiceOver, marking words of an answer with the pointer (its copy button works), and wide code that scrolls
-sideways.
+Not there yet: VoiceOver, and wide code that scrolls sideways.
 
 ## Layout
 

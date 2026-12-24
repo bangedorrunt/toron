@@ -40,12 +40,13 @@ pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys
     if d.stale && say is .Down { .. } | .Key { .. } | .Text { .. } | .Mark { .. } { d.draw(d.window) }
     match say {
         .Move { x, y } => { d.x = x; d.y = y; d.pull(x, y) }
-        .Down { x, y, clicks, shift } => { d.x = x; d.y = y; d.takes(x, y, clicks, shift) }
+        .Down { x, y, clicks, shift } => { d.x = x; d.y = y; d.takes(x, y, clicks, shift); d.page.pulled = !(d.pulls is .Nothing) }
         .Up { x, y } => {
             d.x = x; d.y = y
             let held = d.page.down
             d.page.down = .None
             d.pulls = .Nothing
+            d.page.pulled = false
             if held is .Some(i) && d.page.hit(x, y) is .Some(k) && d.page.chain(k).contains(i) { d.press(i) }
         }
         .Leave => { d.page.over = [] }
@@ -94,12 +95,14 @@ fn Desk.takes(mut d: Desk, x: f32, y: f32, clicks: u32, shift: bool) needs { std
     // A press on what belongs to the field leaves you in it.
     let stays = hit is .Some(k) && d.page.near(k, { b => b.has("comp") || b.has("menu") }) is .Some(_)
     if !stays { d.leave() }
+    if hit is .Some(k) && !stays { d.marks_from(k, x, y, clicks, shift) }
     d.page.down = if hit is .Some(k) { d.page.near(k, { b => b.press || b.link != "" || b.tag == "select" || b.tag == "button" }) } else { .None }
 }
 
 /// The pointer goes on while the button is held.
 fn Desk.pull(mut d: Desk, x: f32, y: f32) needs { ui.WindowHost } {
     d.point()
+    if d.pulls is .Marks { d.marks_to(x, y) }
     if d.pulls is .Words && d.typing is .Some(t) && d.page.at(t.way) is .Some(i) {
         let t = t.clone()
         t.go(d.spot_at(i, x, y), true)
@@ -277,6 +280,10 @@ fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, st
     if key is .Space && !mod && d.typing is .Some(_) { d.letters(" "); return }
     if (key is .Char { .. }) && !mod { return }
     if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(name); return }
+    if d.marks is .Some(_) && !(d.typing is .Some(t) && t.from != t.at) {
+        if name == "mod+c" { if d.marked() != "" { let _ = ui.engine.host_clipboard_write(d.window, d.marked()) }; return }
+        if key is .Escape { d.marks = .None; d.stale = true; return }
+    }
     if d.choice is .Some(_) && key is .Escape { d.choice = .None; d.stale = true; return }
     if key is .Tab { d.next(mods.shift); return }
     // Through a menu with the arrows.
