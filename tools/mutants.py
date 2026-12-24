@@ -11,8 +11,9 @@ W = "core/world.blood"
 R = "core/routines.blood"
 F = "flow/run.blood"
 C = "core/recipes.blood"
+CU = "core/cues.blood"
 # What has to notice a bug there; all of core, where nothing is said.
-TESTS = {F: ["flow/", "core.worlds where a workflow runs"], C: ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]}
+TESTS = {R: ["core.a routine may have a captain of its own, on a model of its own, who leaves with it", "core.a routine asks when its time has come, one at a time, and no time twice", "core.worlds where something comes back", "core.worlds with strangers at the door", "core.a stranger's words come to you first, and go on as you saw them"], CU: ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"], F: ["flow/", "core.worlds where a workflow runs"], C: ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]}
 BUGS = [
     ("parent ready over an open child", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.in_flight(a) && w.may_start(a)"),
     ("work ready while with the tree", W, "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", "&& !w.has_open_child(a) && w.may_start(a)"),
@@ -89,6 +90,15 @@ BUGS = [
     ("a signal is taken twice", F, "r.heard[k].used = true; ", ""),
     ("a signal said twice counts twice", F, "r.heard.any({ h => h.id == id && same(h.name, name) }) || ", ""),
     ("a step never takes too long", F, "r.recipe.steps[i].within > 0 && ", "false && "),
+    ("a stranger starts an agent", CU, "else if e.ours { ran.ask", "else if true { ran.ask"),
+    ("a stranger counts as one of ours", CU, "ours: e.ours }", "ours: true }"),
+    ("anything you say to the question is a yes", CU, "        if !same(said, START_IT) { continue }\n", ""),
+    ("what has happened comes twice", CU, " || r.seen.any({ s => s.key == e.key })", ""),
+    ("strangers fill your list", CU, " || !e.ours && waiting >= WAITING", ""),
+    ("what cannot be seen is passed on", CU, "        if !seen_by_eyes(n) { continue }\n", ""),
+    ("the fence can be closed from inside", CU, "        if run >= long { long = run + 1 }\n", ""),
+    ("what is forgotten comes again", CU, "        w.routines[id].since = r.seen[old].at + 1\n", ""),
+    ("the question stays when its automation goes", R, "    for x in r.runs { if x.asked is .Some(q) && w.open(q) { w.dropped(q, \"the automation is no more\") } }\n", ""),
     ("a run that is over goes on", F, "    if r.over is .Some(_) { return false }\n    for i in", "    for i in"),
     ("a step that was let go is still asked for", C, "    for l in w.jobs[job].links.clone() { if w.open(l.ask) && !w.jobs[job].under_way(l) { w.dropped(l.ask, \"the workflow went on without it\") } }\n", ""),
     ("what a step came to is not told to its run", C, "if l.ask == a && w.jobs[j].run.came(l.step, l.nth, ok, said) { w.swept(j) }", "if false { w.swept(j) }"),

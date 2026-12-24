@@ -82,6 +82,14 @@ while the one before is still at work is skipped, and of those that passed while
 is made up for, if you want that. They come only while the machine is awake and toron is up. In a terminal:
 `toron every "0 9 * * 1-5" "See what broke overnight"`.
 
+One can also wait for something **on GitHub**: an issue or a pull request that is opened or gets a label, a comment that
+begins with a word you choose, or checks that fail on main. toron asks GitHub once a minute with this machine's `gh`, so
+nothing has to be open to the internet. Anybody can write there, and an agent may take what it reads for an order. So
+only what somebody wrote who may write to the repository starts one by itself. What strangers write is passed over or,
+if you want that, comes to you first as a question that shows all of it, also what the page would hide; your yes starts
+it with just those words, whatever stands there by then. Agents that can use the internet can still read such pages on
+their own. In a terminal: `toron every "on issue" "Find out what is behind it" --strangers`.
+
 **Workflows** are for what goes the same way each time: a recipe in Markdown, whose steps are words for a captain, scripts,
 questions to you, and waits. What a step came to stands for its name in the steps after it, a script that fails is tried
 again as the recipe says and then waits for your word, and with a schedule in it the recipe starts by itself. Each step

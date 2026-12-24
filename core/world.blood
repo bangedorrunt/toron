@@ -908,6 +908,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     w.finish(ask, .Paid(text.clone()))
                     if !ok { w.fell(ask) }
                     w.served(ask, ok, text)
+                    if by == YOU && ok { w.let_in(ask, text) }
                 }
                 .Review(program) => {
                     w.finish(ask, .Paid(text.clone()))

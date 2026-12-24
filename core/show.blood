@@ -72,6 +72,8 @@ pub fn World.says(w: World, x: In) -> str {
         .Routine(.Set { id, set, .. }) => "\"${set.name}\" ${if id is .None { "is new" } else if !set.on { "rests" } else { "is changed" }}${if set.when == "" { "" } else { ", ${set.when}" }}"
         .Routine(.End(id)) => "\"${w.routines[id].name}\" is no more"
         .Routine(.Due { id, missed, .. }) => "\"${w.routines[id].name}\" is due${if missed > 0 { " after $missed missed" } else { "" }}: ${w.went_word(id)}"
+        .Routine(.Cued { id, event }) => "\"${w.routines[id].name}\" sees ${event.what}: ${if !event.ours && !w.routines[id].strangers { "passed over, @${event.who} may not write there" } else { w.went_word(id) }}"
+        .Routine(.Deaf { id, why }) => "\"${w.routines[id].name}\" ${if why == "" { "hears GitHub again" } else { "does not hear GitHub: $why" }}"
         .Routine(.Now { id, .. }) => "you start \"${w.routines[id].name}\": ${w.went_word(id)}"
         .Late(ask) => "$ask waited too long and goes up"
         .Send { by, asks, .. } => "${w.seat_name(by)} sends program ${w.programs.len() - 1} for ${numbers(asks)}"
@@ -113,7 +115,7 @@ priv fn World.went_word(w: World, id: u64) -> str {
     let all = w.routines[id].runs
     if all.is_empty() { return "" }
     let x = all[all.len() - 1]
-    match x.why { .Went => "${x.ask ?? 0}", .Busy => "left out, the last one is still open", .Enough => "left out, that is enough for a day", .Missed => "left out, it was missed", .Nobody => "left out, there is no captain" }
+    match x.why { .Went => "${x.ask ?? 0}", .Busy => "left out, the last one is still open", .Enough => "left out, that is enough for a day", .Missed => "left out, it was missed", .Nobody => "left out, there is no captain", .Asked => "you are asked first", .Left => "you left it" }
 }
 
 priv fn numbers(ns: Vec<u64>) -> str {

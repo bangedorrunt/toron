@@ -57,6 +57,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args[0] == "doctor" { return doctor(whole(args)) }
     if args[0] == "boot" && args.len() >= 2 && ["on", "off"].any({ w => w == args[1] }) { return boot(args[1] == "on") }
     if args[0] == "works" && args.len() >= 4 { return works_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1], args[2], args[3]) }
+    if args[0] == "github" && args.len() >= 2 { return github_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1]) }
     if owner(args) is .Some(code) { return code }
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {

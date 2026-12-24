@@ -1,0 +1,30 @@
+/// Something on GitHub that a schedule waits for in place of a time: `on issue`, `on label bug`, `on pull`,
+/// `on comment /toron`, `on red`.
+namespace flow
+
+@derive(Eq, Show)
+pub enum Cue {
+    /// An issue is opened, and a pull request is.
+    Issue
+    Pull
+    /// An issue or a pull request gets this label.
+    Label(str)
+    /// A comment on one begins with this word.
+    Comment(str)
+    /// The checks fail on the branch that work lands on.
+    Red
+}
+
+fn Cue.of(text: str) -> Cue fails { NoTime } {
+    let t = text.trim()
+    let i = std.text.find(t, " ") ?? t.len()
+    let rest = t[i..].trim()
+    match t[..i] {
+        "issue" if rest == "" => .Issue
+        "pull" if rest == "" => .Pull
+        "red" if rest == "" => .Red
+        "label" => if rest == "" { fail NoTime { why: "on label takes the name of the label" } } else { .Label(rest) }
+        "comment" => if rest.len() < 3 || rest.contains(" ") { fail NoTime { why: "on comment takes one word of three letters or more that a comment has to begin with, as /toron" } } else { .Comment(rest) }
+        _ => fail NoTime { why: "on takes issue, pull, label NAME, comment WORD or red" }
+    }
+}

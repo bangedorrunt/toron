@@ -136,6 +136,8 @@ pub struct Hands {
     /// When the scripts of workflows were last seen to, and those just begun: folder, time.
     baked: i64 = 0
     sent: Vec<(str, i64)> = []
+    /// When GitHub was last asked.
+    listened: i64 = 0
 }
 
 /// What to do next.

@@ -125,3 +125,12 @@ test "a time shows as the wall there has it" {
     assert Zone.utc().shows(1_798_102_800_000) == "2026-12-24 09:00" && berlin.shows(1_798_066_860_000) == "2026-12-24 00:01"
     assert Zone.utc().shows(951_782_400_000) == "2000-02-29 00:00"
 }
+
+test "something on GitHub stands in the place of a time" {
+    assert When.of("on issue")? == .On(.Issue) && When.of("on label good first issue")? == .On(.Label("good first issue")) && When.of(" on comment /toron ")? == .On(.Comment("/toron")) && When.of("on red")?.next(Zone.utc(), 0) is .None
+    for (text, says) in [("on ", "a cron line"), ("on friday", "on takes"), ("on issue 7", "on takes"), ("on label", "takes the name"), ("on comment", "one word"), ("on comment do it", "one word"), ("on comment /x", "one word")] {
+        let why = ""
+        let _ = When.of(text) catch { NoTime { why: w } => { why = w; When.Never } }
+        assert why.contains(says)
+    }
+}

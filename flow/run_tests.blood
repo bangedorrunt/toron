@@ -217,3 +217,9 @@ test "a question goes on above its choices" {
     let r = Recipe.of("# R\n## Ship it?\nAsk: Ship?\n\nThis is in it.\nChoices: Ship, Hold\nStop if: Hold") ?? Recipe { name: "" }
     assert r.steps[0].does == .Ask { words: "Ship?\n\nThis is in it.", choices: ["Ship", "Hold"] } && r.steps[0].stop == ["Hold"]
 }
+
+test "a run that is over does nothing more" {
+    let r = Run.of(Recipe.of("# R\n## A\nx\nStop if: no\n## B\ny")?, [])?
+    let _ = r.tick(0)
+    assert r.came(0, 1, true, "no") && r.over is .Some(.Held { .. }) && !r.stirs(1)
+}

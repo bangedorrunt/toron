@@ -140,7 +140,7 @@ pub fn Cron.next(c: Cron, z: Zone, t: i64) -> Option<i64> {
 /// When something comes up: a cron line, `every 90` minutes, `at 2026-12-24 09:00`, or nothing at all
 /// for what only starts by hand.
 @derive(std.Eq)
-pub enum When { Cron { line: Cron }, Every { minutes: i64 }, At { minute: i64 }, Never }
+pub enum When { Cron { line: Cron }, Every { minutes: i64 }, At { minute: i64 }, On { cue: Cue }, Never }
 
 pub fn When.of(text: str) -> When fails { NoTime } {
     let t = text.trim()
@@ -150,6 +150,7 @@ pub fn When.of(text: str) -> When fails { NoTime } {
         if n == 0 || n > 527_040 { fail NoTime { why: "every takes from 1 minute to a year" } }
         return .Every(n.to_i64())
     }
+    if t.starts_with("on ") { return .On(Cue.of(t["on ".len()..])?) }
     if t.starts_with("at ") { return .At(wall_minute(t["at ".len()..].trim())?) }
     .Cron(Cron.of(t)?)
 }
@@ -172,7 +173,7 @@ pub fn When.next(w: When, z: Zone, t: i64) -> Option<i64> {
         .Cron(line) => line.next(z, t)
         .Every(minutes) => .Some(t + minutes * MINUTE_MS)
         .At(minute) => { let (first, _) = z.when(minute); if first > t { .Some(first) } else { .None } }
-        .Never => .None
+        .On(_) | .Never => .None
     }
 }
 

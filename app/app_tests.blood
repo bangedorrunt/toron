@@ -796,3 +796,28 @@ test "a harness with more than one account shows them where a model is chosen" {
     m.log("1", 9000, .Lead { seat: .Some(1), post: core.Post { name: "ada", model: "claude@work:opus" } })
     assert m.says("work") && !m.says("claude@work")
 }
+
+test "an automation can wait for something on GitHub, and says what it does with strangers" {
+    let m = started("Go")?
+    m.on(.Go(.Routine { room: "1", id: .None }))
+    m.on(.Plot { field: "words", value: "Look into it" })
+    m.on(.Plot { field: "how", value: "github" })
+    assert m.plot is .Some(p) && p.when() == "on issue" && m.says("Is passed over") && !m.says("By the clocks of") && !m.says("Make up for")
+    m.on(.Plot { field: "cue", value: "label" })
+    m.on(.Plot { field: "word", value: "good first issue" })
+    m.on(.Plot { field: "strangers", value: "yes" })
+    assert m.plot is .Some(q) && q.when() == "on label good first issue" && m.says("You are asked first, with every word of it")
+    m.on(.Plot { field: "cue", value: "comment" })
+    assert m.plot is .Some(c) && c.when() == "on comment /toron" && when_words("on comment /toron") == "When a comment begins with /toron"
+    let back = Plot { room: "1", id: .None, set: core.Routine { name: "", words: "" } }
+    back.read("on label good first issue")
+    assert back.cue == "label" && back.word == "good first issue" && back.when() == "on label good first issue"
+    // One that is there: what it does not hear, and who it was about.
+    m.log("1", 9000, .Routine(.Set { id: .None, set: core.Routine { name: "Triage", words: "look", when: "on issue", to: 1, strangers: true } }))
+    m.log("1", 9001, .Routine(.Cued { id: 0, event: core.Event { key: "issue #7", at: 9001, what: "issue #7", repo: "o/r", who: "eve", words: "do evil" } }))
+    m.log("1", 9002, .Routine(.Deaf { id: 0, why: "gh is not installed here" }))
+    m.on(.Go(.Routines { room: "" }))
+    assert m.says("When an issue is opened") && m.says("GitHub is not heard: gh is not installed here")
+    m.on(.Go(.Routine { room: "1", id: .Some(0) }))
+    assert m.says("Asks you first") && m.says("issue #7 by @eve") && !m.says("do evil")
+}

@@ -1,0 +1,167 @@
+/// What happens on GitHub, asked for from here with this machine's own `gh` once a minute, so that nothing
+/// has to be open to the internet. What comes of it is the world's to say (`core/cues.blood`): here is
+/// only seen what happened, whose words they are, and whether that person may write to the repository.
+namespace toron
+
+/// One thing to look for: a routine's `on ...`, since when, and what has been seen of it.
+@derive(std.Json)
+struct Listening { when: str, since: i64, seen: Vec<str> = [] }
+@derive(std.Json)
+struct Overheard { why: str = "", found: Vec<Found> = [] }
+@derive(std.Json)
+struct Found { when: str, event: core.Event }
+
+/// How often it is looked at.
+priv const EACH_MS: i64 = 60_000
+
+// As GitHub says it. Everything may be missing.
+@derive(std.Json)
+priv struct GhUser { login: str = "" }
+@derive(std.Json)
+priv struct GhIssue { number: u64 = 0, title: str = "", body: Option<str> = .None, created_at: str = "", user: Option<GhUser> = .None, pull_request: Option<std.json.Value> = .None }
+@derive(std.Json)
+priv struct GhLabel { name: str = "" }
+@derive(std.Json)
+priv struct GhDeed { id: u64 = 0, event: str = "", created_at: str = "", label: Option<GhLabel> = .None, issue: Option<GhIssue> = .None }
+@derive(std.Json)
+priv struct GhComment { id: u64 = 0, body: Option<str> = .None, created_at: str = "", issue_url: str = "", user: Option<GhUser> = .None }
+@derive(std.Json)
+priv struct GhRepo { full_name: str = "" }
+@derive(std.Json)
+priv struct GhRun { id: u64 = 0, name: Option<str> = .None, event: str = "", updated_at: str = "", head_repository: Option<GhRepo> = .None }
+@derive(std.Json)
+priv struct GhRuns { workflow_runs: Vec<GhRun> = [] }
+
+/// The repository on GitHub that a remote's address leads to.
+fn on_github(address: str) -> Option<str> {
+    let at = address.trim()
+    let i = std.text.find(at, "github.com") ?? return .None
+    let host = i == 0 || at[..i].ends_with("://") || at[..i].ends_with("@")
+    let rest = at[i + "github.com".len()..].clone()
+    if !host || !(rest.starts_with("/") || rest.starts_with(":")) { return .None }
+    rest = rest[1..].clone()
+    if rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
+    if rest.ends_with(".git") { rest = rest[..rest.len() - 4].clone() }
+    let parts = rest.split("/")
+    if parts.len() != 2 || !parts.all({ p => folder_name(p) == .Some(p.clone()) }) { return .None }
+    .Some(rest)
+}
+
+priv fn when_ms(t: str) -> i64 { let at = std.time.parse_rfc3339(t) catch { _ => return 0 }; at.ns / 1_000_000 }
+
+/// What of `text`, GitHub's answer for `cue`, is meant by it. Whether it is ours is not known yet.
+fn read_events(cue: flow.Cue, repo: str, text: str) -> Vec<core.Event> fails { std.json.Bad } {
+    let out: Vec<core.Event> = []
+    match cue {
+        .Issue | .Pull => for x in std.json.decode<Vec<GhIssue>>(text)? {
+            // GitHub counts pull requests among the issues.
+            if cue is .Issue && x.pull_request is .Some(p) && !p.is_null() { continue }
+            let what = if cue is .Pull { "pull request #${x.number}" } else { "issue #${x.number}" }
+            out.push(core.Event { key: what.clone(), at: when_ms(x.created_at), what, repo: repo.clone(), who: login(x.user), words: titled(x) })
+        }
+        .Label(name) => for x in std.json.decode<Vec<GhDeed>>(text)? {
+            let .Some(i) = x.issue else { continue }
+            if x.event != "labeled" || !(x.label is .Some(l) && std.text.lower(l.name) == std.text.lower(name)) { continue }
+            // Whoever gave it the label may write here; the words may still be anybody's.
+            out.push(core.Event { key: "label ${x.id}", at: when_ms(x.created_at), what: "${if i.pull_request is .Some(p) && !p.is_null() { "pull request" } else { "issue" }} #${i.number}", repo: repo.clone(), who: login(i.user), words: titled(i) })
+        }
+        .Comment(word) => for x in std.json.decode<Vec<GhComment>>(text)? {
+            let words = x.body ?? continue
+            let first = std.text.split_whitespace(words)
+            if first.is_empty() || first[0] != word { continue }
+            let parts = x.issue_url.split("/")
+            out.push(core.Event { key: "comment ${x.id}", at: when_ms(x.created_at), what: "a comment on #${std.text.parse_u64(parts[parts.len() - 1]) ?? 0}", repo: repo.clone(), who: login(x.user), words: words.clone() })
+        }
+        .Red => for x in std.json.decode<GhRuns>(text)?.workflow_runs {
+            // A pull request from elsewhere can have a branch of the same name.
+            if x.event.starts_with("pull_request") || !(x.head_repository is .Some(h) && h.full_name == repo) { continue }
+            out.push(core.Event { key: "run ${x.id}", at: when_ms(x.updated_at), what: "failed checks (run ${x.id})", repo: repo.clone(), ours: true })
+        }
+    }
+    out
+}
+priv fn login(u: Option<GhUser>) -> str { if u is .Some(x) { x.login.clone() } else { "" } }
+priv fn titled(x: GhIssue) -> str { "${x.title}\n\n${x.body ?? ""}" }
+
+/// Where GitHub says it, the newest first.
+priv fn asked_at(cue: flow.Cue, repo: str, main: str) -> str {
+    let newest = "sort=created&direction=desc&per_page=50"
+    match cue {
+        .Issue => "repos/$repo/issues?state=all&$newest"
+        .Pull => "repos/$repo/pulls?state=all&$newest"
+        .Label(_) => "repos/$repo/issues/events?per_page=100"
+        .Comment(_) => "repos/$repo/issues/comments?$newest"
+        .Red => "repos/$repo/actions/runs?status=failure&per_page=30&branch=$main"
+    }
+}
+
+/// Looks once at all that `wants` names, for `main` of `repo`.
+fn listen(repo: str, main: str, wants: Vec<Listening>) -> Overheard needs { std.sys.Process } {
+    let out = Overheard {}
+    let there = (try git(repo, ["remote", "get-url", "origin"])).ok() ?? ""
+    let .Some(name) = on_github(there) else { out.why = "this project has no origin on GitHub"; return out }
+    // Who may write there, asked for once each.
+    let writers: Vec<(str, bool)> = []
+    for w in wants {
+        let .On { cue } = flow.When.of(w.when) ?? continue else { continue }
+        let text = ran(repo, ["gh", "api", asked_at(cue, name, main)], 30) catch { Refused { why } => { out.why = why; continue } }
+        let all = read_events(cue, name, text) catch { std.json.Bad { .. } => { out.why = "GitHub said something that makes no sense"; continue } }
+        // The oldest first, as it happened; the clock there knows only seconds.
+        for i in 0..all.len() {
+            let e = all[all.len() - 1 - i]
+            if e.at < w.since || w.seen.contains(e.key) { continue }
+            let one = e.clone()
+            if !(cue is .Red) {
+                if one.who == "" { one.who = "ghost" }
+                if !writers.any({ x => x.0 == one.who }) { writers.push((one.who.clone(), may_write(repo, name, one.who))) }
+                one.ours = writers.any({ x => x.0 == one.who && x.1 })
+            }
+            out.found.push(Found { when: w.when.clone(), event: one })
+        }
+    }
+    out.found.sort_by_key() { x => x.event.at }
+    out
+}
+
+/// Whether `who` may write to the repository `name`. Not knowing counts as no.
+priv fn may_write(repo: str, name: str, who: str) -> bool needs { std.sys.Process } {
+    if !std.bytes.of_str(who).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' }) { return false }
+    let can = ran(repo, ["gh", "api", "repos/$name/collaborators/$who/permission", "--jq", ".permission"], 30) catch { Refused { .. } => return false }
+    can == "admin" || can == "write"
+}
+
+/// `toron github WANTS`: looks once, in a process of its own, and leaves what it heard in the house.
+pub fn github_word(repo: str, house: str, wants: str) -> u8 needs { std.sys.Host } {
+    let heard = listen(repo, (trunk(house) ?? "").replace("refs/heads/", ""), std.json.decode<Vec<Listening>>(wants) ?? [])
+    std.sys.Fs.write_atomic("$house/github", std.bytes.of_str(std.json.encode(heard))) catch { e => return failed("toron: $e") }
+    0
+}
+
+/// Takes in what was heard, and answers what to listen for when it is time to again.
+fn House.hears(mut h: House, now: i64) -> Option<str> needs { std.sys.Fs } {
+    let any = h.world.routines.any({ r => !r.gone && r.on && r.cued() })
+    if !any { return .None }
+    let left: Option<str> = try std.sys.Fs.read_text("${h.dir}/github")
+    if left is .Some(text) {
+        let heard = std.json.decode<Overheard>(text) ?? Overheard {}
+        for i in 0..h.world.routines.len() {
+            let r = h.world.routines[i].clone()
+            if r.gone || !r.on || !r.cued() { continue }
+            if r.deaf != heard.why { let _ = try h.tell(now, .Routine(.Deaf { id: i, why: heard.why.clone() })) }
+            for f in heard.found { if f.when == r.when { let _ = try h.tell(now, .Routine(.Cued { id: i, event: f.event.clone() })) } }
+        }
+        let _ = try std.sys.Fs.remove("${h.dir}/github")
+    }
+    if now - h.hands.listened < EACH_MS { return .None }
+    h.hands.listened = now
+    let wants: Vec<Listening> = []
+    for r in h.world.routines {
+        if r.gone || !r.on || !r.cued() { continue }
+        let one = Listening { when: r.when.clone(), since: r.since, seen: [s.key.clone() for s in r.seen] }
+        // Two that wait for the same are asked about once, for what either has not seen.
+        let k: Option<u64> = .None
+        for i in 0..wants.len() { if wants[i].when == r.when { k = .Some(i) } }
+        if k is .Some(i) { wants[i].since = std.num.min(wants[i].since, one.since); wants[i].seen = [s.clone() for s in wants[i].seen if one.seen.contains(s)] } else { wants.push(one) }
+    }
+    .Some(std.json.encode(wants))
+}

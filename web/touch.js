@@ -89,6 +89,8 @@ export function moves(root, app) {
   function slides() {
     for (const el of $$('.slide')) {
       const on = el.querySelector(':scope > .on')
+      // One that is chosen and lies outside of what can be seen of the row comes into it.
+      if (on && el.at !== on) { el.at = on; if (on.offsetLeft < el.scrollLeft || on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = on.offsetLeft - 20 }
       for (const [k, v] of on ? [['x', on.offsetLeft], ['y', on.offsetTop], ['w', on.offsetWidth], ['h', on.offsetHeight]] : [['w', 0]]) el.style.setProperty('--s' + k, v + 'px')
     }
   }

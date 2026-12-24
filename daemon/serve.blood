@@ -359,6 +359,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
             if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
             h.bake(now)
+            if h.hears(now) is .Some(wants) { let _ = try goes_on(h.repo, [me.clone(), "github", wants, "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             for d in deeds {
                 match d {
                     .Tend => {

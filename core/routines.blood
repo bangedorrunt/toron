@@ -8,8 +8,8 @@ namespace core
 pub struct Routine {
     pub name: str
     pub words: str
-    /// A cron line, `every 90` minutes, `at 2026-12-24 09:00`, or nothing for by hand only; and the
-    /// place whose clocks count, as `Europe/Berlin`.
+    /// A cron line, `every 90` minutes, `at 2026-12-24 09:00`, `on issue` for something on GitHub, or
+    /// nothing for by hand only; and the place whose clocks count, as `Europe/Berlin`.
     pub when: str = ""
     pub zone: str = ""
     /// The captain it goes to, and whether that one is here for this alone.
@@ -29,6 +29,13 @@ pub struct Routine {
     pub recipe: Option<u64> = .None
     pub given: Vec<flow.Given> = []
     pub from: str = ""
+    /// For something on GitHub: what comes from people who may not write there waits for your yes. Without
+    /// it, that is passed over. Nothing from before `since` counts.
+    pub strangers: bool = false
+    pub since: i64 = 0
+    pub seen: Vec<Seen> = []
+    /// Why GitHub is not heard, when it is not.
+    pub deaf: str = ""
     /// When it is due, in Unix milliseconds, or 0.
     pub next: i64 = 0
     pub gone: bool = false
@@ -47,6 +54,12 @@ pub struct Ran {
     pub hand: bool = false
     /// Whoever had it said that it could not be done.
     pub failed: bool = false
+    /// What on GitHub it was for, whether that came from somebody who may write there, the question it
+    /// was to you when not, and what goes to an agent when you say yes.
+    pub about: str = ""
+    pub ours: bool = true
+    pub asked: Option<u64> = .None
+    pub brings: str = ""
 }
 
 /// What became of one time.
@@ -61,12 +74,15 @@ pub enum Why {
     Missed
     /// There was no captain to have it.
     Nobody
+    /// You are asked first, and you did not want it.
+    Asked
+    Left
 }
 
 /// How many times are remembered, and the most you can want in a day.
 pub const RUNS: u64 = 100
 pub const DAILY: u64 = 90
-priv const DAY_MS: i64 = 86_400_000
+const DAY_MS: i64 = 86_400_000
 
 /// What happens to a routine.
 @derive(Eq, Hash, std.Json)
@@ -79,6 +95,9 @@ pub enum Turn {
     Due { id: u64, slot: i64, next: i64, missed: u64, late: bool }
     /// You start it yourself.
     Now { id: u64, at: i64 }
+    /// What it is there for has happened on GitHub.
+    Cued { id: u64, event: Event }
+    Deaf { id: u64, why: str }
 }
 
 fn World.turn(mut w: World, does: Turn) -> Option<No> {
@@ -87,6 +106,12 @@ fn World.turn(mut w: World, does: Turn) -> Option<No> {
         .End(id) => w.let_go(id)
         .Due { id, slot, next, missed, late } => w.come(id, slot, next, missed, late)
         .Now { id, at } => w.by_hand(id, at)
+        .Cued { id, event } => w.cue(id, event)
+        .Deaf { id, why } => {
+            if id >= w.routines.len() || w.routines[id].deaf == why { return .Some(.NotNow) }
+            w.routines[id].deaf = why.clone()
+            .None
+        }
     }
 }
 
@@ -95,7 +120,7 @@ priv fn World.keep(mut w: World, id: Option<u64>, set: Routine, post: Option<Pos
     if id is .Some(i) && (i >= w.routines.len() || w.routines[i].gone) { return .Some(.Unknown) }
     if set.name.trim() == "" || set.words.trim() == "" && set.recipe is .None { return .Some(.BadName) }
     if set.recipe is .Some(c) && (c >= w.recipes.len() || w.recipes[c].gone) { return .Some(.Unknown) }
-    if set.most > DAILY || set.next < 0 || set.on && (set.next == 0) != (set.when == "") { return .Some(.NotNow) }
+    if set.most > DAILY || set.next < 0 || set.on && (set.next == 0) != (set.when == "" || set.cued()) { return .Some(.NotNow) }
     let old: Option<Routine> = if id is .Some(i) { .Some(w.routines[i].clone()) } else { .None }
     let its: Option<u64> = if old is .Some(o) && o.own && !(w.seats[o.to].at is .Gone) { .Some(o.to) } else { .None }
     // Nothing is changed before the last thing that may be refused.
@@ -107,8 +132,8 @@ priv fn World.keep(mut w: World, id: Option<u64>, set: Routine, post: Option<Pos
     let own = post is .Some(_) || its == .Some(to)
     // One it had for itself and has no more use for leaves.
     if its is .Some(s) && s != to { let _ = w.step(.Retire(s)) }
-    let runs = if old is .Some(o) { o.runs.clone() } else { [] }
-    let one = Routine { to, own, gone: false, runs, ..set.clone() }
+    let (runs, seen) = if old is .Some(o) { (o.runs.clone(), o.seen.clone()) } else { (Vec<Ran>.new(), Vec<Seen>.new()) }
+    let one = Routine { to, own, gone: false, runs, seen, deaf: "", ..set.clone() }
     if id is .Some(i) { w.routines[i] = one } else { w.routines.push(one) }
     .None
 }
@@ -118,6 +143,7 @@ priv fn World.let_go(mut w: World, id: u64) -> Option<No> {
     w.routines[id].gone = true
     w.routines[id].on = false
     let r = w.routines[id].clone()
+    for x in r.runs { if x.asked is .Some(q) && w.open(q) { w.dropped(q, "the automation is no more") } }
     if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Retire(r.to)) }
     .None
 }
@@ -164,16 +190,24 @@ pub fn World.last_of(w: World, id: u64) -> Option<u64> {
 }
 
 priv fn World.went(mut w: World, id: u64, at: i64, how: Why, missed: u64, hand: bool) {
-    let why = how
+    let ask: Option<u64> = if how is .Went { w.launch(id, "") } else { .None }
+    w.noted(id, Ran { at, ask, why: if how is .Went && ask is .None { .Nobody } else { how }, missed, hand })
+}
+
+/// Begins what routine `id` is for, with what `brings` says it is about.
+fn World.launch(mut w: World, id: u64, brings: str) -> Option<u64> {
     let r = w.routines[id].clone()
-    let ask: Option<u64> = .None
-    if why is .Went && r.recipe is .Some(c) {
-        ask = w.starts(c, r.given, .Some(r.to))
-        if ask is .None { why = .Nobody }
-    } else if why is .Went {
-        let after: Vec<u64> = if r.same && w.last_of(id) is .Some(a) { [a] } else { [] }
-        ask = .Some(w.add(Ask { parent: .None, after, to: .Some(w.whose(id)), kind: .Reply { choices: [] }, text: r.words.clone(), held: r.plan }))
+    if r.recipe is .Some(c) {
+        let given = r.given.clone()
+        if brings != "" { given.push(flow.Given { name: "Event", is: brings.clone() }) }
+        return w.starts(c, given, .Some(r.to))
     }
-    w.routines[id].runs.push(Ran { at, ask, why, missed, hand })
+    let after: Vec<u64> = if r.same && w.last_of(id) is .Some(a) { [a] } else { [] }
+    let text = if brings == "" { r.words.clone() } else { "${r.words}\n\n$brings" }
+    .Some(w.add(Ask { parent: .None, after, to: .Some(w.whose(id)), kind: .Reply { choices: [] }, text, held: r.plan }))
+}
+
+fn World.noted(mut w: World, id: u64, ran: Ran) {
+    w.routines[id].runs.push(ran.clone())
     if w.routines[id].runs.len() > RUNS { let _ = try w.routines[id].runs.remove(0) }
 }

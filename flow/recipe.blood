@@ -157,7 +157,7 @@ pub fn Recipe.of(text: str) -> Recipe fails { Wrong } {
     if r.name == "" { fail Wrong { line: 1, why: "it begins with its name: # Release" } }
     if all.is_empty() { fail Wrong { line: n, why: "it has no step yet: ## and its name begin one" } }
     if all.len() > STEPS { fail Wrong { line: all[STEPS].line, why: "$STEPS steps are the most there can be" } }
-    if r.when != "" && r.needs.any({ x => x.is is .None }) { fail Wrong { line: 1, why: "it starts by itself, so all it needs has to stand here: Needs: branch = main" } }
+    if r.when != "" && r.needs.any({ x => x.is is .None && !(r.when.starts_with("on ") && same(x.name, "Event")) }) { fail Wrong { line: 1, why: "it starts by itself, so all it needs has to stand here: Needs: branch = main" } }
     r.about = std.text.join(about, "\n").trim()
     for d in all { r.add(d)? }
     r

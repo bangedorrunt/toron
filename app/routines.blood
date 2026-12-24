@@ -6,7 +6,7 @@ pub struct Plot {
     room: str
     id: Option<u64>
     set: core.Routine
-    /// `days` at a time, `each` so often, `once`, a cron `line`, or by `hand` only.
+    /// `days` at a time, `each` so often, `once`, a cron `line`, on something at `github`, or by `hand` only.
     how: str = "days"
     time: str = "09:00"
     /// Which days, Sunday being 0.
@@ -15,6 +15,9 @@ pub struct Plot {
     unit: str = "hours"
     date: str = ""
     line: str = ""
+    /// What on GitHub, and the label or the word it takes.
+    cue: str = "issue"
+    word: str = ""
     /// The next times, or what is wrong with it.
     times: Vec<i64> = []
     why: str = ""
@@ -31,9 +34,13 @@ fn Plot.when(p: Plot) -> str {
         "each" => "every ${(std.text.parse_u64(p.n.trim()) ?? 0) % 100_000 * match p.unit { "hours" => 60u64, "days" => 1440, _ => 1 }}"
         "once" => "at ${p.date} ${p.time}"
         "line" => if p.line.trim() == "" { "line" } else { p.line.trim() }
+        "github" => "on ${p.cue}${if p.takes() { " ${p.word.trim()}" } else { "" }}"
         _ => ""
     }
 }
+
+/// Whether what it waits for on GitHub has a name.
+priv fn Plot.takes(p: Plot) -> bool { p.cue == "label" || p.cue == "comment" }
 
 /// The other way round.
 fn Plot.read(mut p: Plot, when: str) {
@@ -46,6 +53,7 @@ fn Plot.read(mut p: Plot, when: str) {
         p.how = "each"; p.unit = unit.clone(); p.n = "${n / size}"; p.line = ""
         return
     }
+    if w[0] == "on" && w.len() > 1 { p.how = "github"; p.cue = w[1].clone(); p.word = if w.len() > 2 { when["on ".len() + w[1].len() + 1..].clone() } else { "" }; p.line = ""; return }
     if w[0] == "at" && w.len() == 3 { p.how = "once"; p.date = w[1].clone(); p.time = w[2].clone(); p.line = ""; return }
     if on_days(when) is .Some((time, days)) { p.how = "days"; p.time = time; p.days = days; return }
     p.how = "line"
@@ -80,6 +88,7 @@ fn when_words(when: str, twelve: bool = false) -> str {
         "hand" => "Only when you start it"
         "each" => { let one = p.unit[..p.unit.len() - 1].clone(); if p.n == "1" { "Every $one" } else { "Every ${p.n} ${p.unit}" } }
         "once" => "Once"
+        "github" => match p.cue { "issue" => "When an issue is opened", "pull" => "When a pull request is opened", "label" => "When something gets the label ${p.word}", "comment" => "When a comment begins with ${p.word}", _ => "When checks fail on main" }
         "days" => {
             let some: Vec<str> = []
             for i in [1u64, 2, 3, 4, 5, 6, 0] { if p.days.contains("$i") { some.push(DAYS[i].clone()) } }
@@ -153,6 +162,9 @@ fn Model.replot(mut m: Model, field: str, value: str) {
         "n" => p.n = value.clone()
         "unit" => p.unit = value.clone()
         "line" => p.line = value.clone()
+        "cue" => { p.cue = value.clone(); p.word = if value == "comment" { "/toron" } else { "" } }
+        "word" => p.word = value.clone()
+        "strangers" => p.set.strangers = value == "yes"
         "day" => { let days = ""; for d in 0..7u64 { if p.days.contains("$d") != (value == "$d") { days.push("$d") } }; p.days = days }
         _ => {}
     }
@@ -179,7 +191,7 @@ fn Model.plotted(mut m: Model) {
 
 /// Whether what stands on the page is not what is kept.
 priv fn Model.differs(m: Model, r: Room, x: core.Routine, p: Plot) -> bool {
-    if x.when != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most { return true }
+    if x.when != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most || x.strangers != p.set.strangers { return true }
     match m.form {
         .Some(f) => if f.seat is .Some(s) { post_of(r.world.seats[s]) != f.post } else { true }
         .None => x.own || x.to != p.set.to
@@ -213,7 +225,7 @@ fn routines_row(m: Model) -> Node {
 fn routines_page(m: Model, room: str) -> Vec<Node> {
     let all = m.routines(room)
     let room_for = if room != "" { room.clone() } else { m.newest() }
-    let kids: Vec<Node> = [words("h1", "", "Automations"), words("p", "mute", "Something a captain does again and again: every morning, every hour, or once at a time you set.")]
+    let kids: Vec<Node> = [words("h1", "", "Automations"), words("p", "mute", "Something a captain does again and again: every morning, every hour, once at a time you set, or when something happens on GitHub.")]
     if m.rooms.len() > 1 && !m.routines("").is_empty() {
         let tabs: Vec<Node> = [tab("All projects", room == "", .Go(.Routines { room: "" }))]
         for r in m.rooms { tabs.push(tab(r.name, room == r.who, .Go(.Routines { room: r.who.clone() }))) }
@@ -244,7 +256,7 @@ priv fn routine_line(m: Model, r: Room, k: u64) -> Node {
     let about: Vec<Node> = [text("${when_words(x.when, m.twelve)} · ${r.name}")]
     if x.on && x.next > 0 { about.push(text(" · next ")); about.push(moment(x.next)) } else if !x.on { about.push(text(if x.when.starts_with("at ") && !x.runs.is_empty() { " · over" } else { " · paused" })) }
     el("div", if x.on { "set routine" } else { "set routine rests" }, [
-        el("button", "grow", [el("span", "cut", [text(x.name)]), el("small", "", about), last_run(m, r, k)]).when("click", .Go(.Routine { room: who.clone(), id: .Some(k) }))
+        el("button", "grow", [el("span", "cut", [text(x.name)]), el("small", "", about), if x.on && x.deaf != "" { words("small", "bad", "GitHub is not heard: ${x.deaf}") } else { last_run(m, r, k) }]).when("click", .Go(.Routine { room: who.clone(), id: .Some(k) }))
         if r.world.at_it(k) { el("span", "tool", [icon("loader-circle", "spin")]) } else { tool("play", "Run ${x.name} now", .Run { room: who.clone(), id: k }) }
         flip("${x.name} is on", x.on, .Rest { room: who.clone(), id: k, on: !x.on })
     ]).keyed("r$who/$k")
@@ -270,6 +282,8 @@ priv fn came_to(m: Model, r: Room, x: core.Ran) -> str {
         .Enough => "Skipped, that was enough for a day"
         .Missed => "Missed, toron was not up"
         .Nobody => "Skipped, there was no captain"
+        .Asked => if x.asked is .Some(q) && r.world.open(q) { "Asks you first" } else { "Not started" }
+        .Left => "You left it"
     }
 }
 
@@ -289,7 +303,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     kids.push(fld("Name", [say_in("input", "name", set.name, if set.words.trim() == "" { "Morning look" } else { title_of(set.words) }, "Name")]))
     kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5")]))
     kids.push(words("h2", "", "When"))
-    kids.push(el("div", "slide pills", [tab(name, p.how == how, .Plot { field: "how", value: how.clone() }) for (how, name) in [("days", "On days"), ("each", "Every so often"), ("once", "Once"), ("line", "Cron line"), ("hand", "By hand")]]))
+    kids.push(el("div", "slide pills", [tab(name, p.how == how, .Plot { field: "how", value: how.clone() }) for (how, name) in [("days", "On days"), ("each", "Every so often"), ("once", "Once"), ("line", "Cron line"), ("github", "On GitHub"), ("hand", "By hand")]]))
     match p.how {
         "days" => {
             kids.push(el("div", "days", [words("button", if p.days.contains("$d") { "on" } else { "" }, DAYS[d][..3]).with("aria-label", DAYS[d]).with("aria-pressed", if p.days.contains("$d") { "true" } else { "false" }).when("click", .Plot { field: "day", value: "$d" }) for d in [1u64, 2, 3, 4, 5, 6, 0]]))
@@ -298,9 +312,20 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
         "each" => kids.push(el("div", "pair2", [say_in("input", "n", p.n, "2", "How many").with("inputmode", "numeric"), listed("Of what", p.unit, [("minutes", "minutes"), ("hours", "hours"), ("days", "days")], .Plot { field: "unit", value: "" })]))
         "once" => kids.push(el("div", "pair2", [clocked("date", p.date, "Day"), clocked("time", p.time, "Time")]))
         "line" => kids.push(fld("Minute, hour, day, month, weekday", [say_in("input", "line", p.line, "0 9 * * 1-5", "Cron line").with("spellcheck", "false").with("autocapitalize", "off")]))
+        "github" => {
+            kids.push(fld("What happens", [listed("What on GitHub", p.cue, [("issue", "An issue is opened"), ("label", "An issue or pull request gets a label"), ("pull", "A pull request is opened"), ("comment", "A comment begins with a word"), ("red", "Checks fail on the branch work lands on")], .Plot { field: "cue", value: "" })]))
+            if p.cue == "label" { kids.push(fld("Label", [say_in("input", "word", p.word, "bug", "Label").with("spellcheck", "false")])) }
+            if p.cue == "comment" { kids.push(fld("Word", [say_in("input", "word", p.word, "/toron", "Word").with("spellcheck", "false").with("autocapitalize", "off")])) }
+            if p.why != "" { kids.push(words("p", "bad", if p.cue == "label" && p.word.trim() == "" { "Name the label." } else { sentence(p.why) })) }
+            if there is .Some(x) && x.deaf != "" { kids.push(words("p", "bad", "GitHub is not heard: ${sentence(x.deaf)}")) }
+            if p.cue != "red" {
+                kids.push(set_line("What strangers write", if set.strangers { "You are asked first, with every word of it. Your yes starts it with just those words" } else { "Is passed over. Only people who may write to the repository start it" }, flip("Ask me about strangers", set.strangers, .Plot { field: "strangers", value: if set.strangers { "no" } else { "yes" } })))
+            }
+            kids.push(words("p", "faint", "toron asks GitHub once a minute, through gh on the machine that has the project. What is there already does not count."))
+        }
         _ => kids.push(words("p", "mute", "It comes only when you press Run now."))
     }
-    if p.how != "hand" {
+    if p.how != "hand" && p.how != "github" {
         if p.why != "" { kids.push(el("p", "bad", [text(if p.how == "once" && p.date == "" { "Pick the day." } else if p.how == "days" && p.days == "" { "Pick at least one day." } else { sentence(p.why) })])) } else if !p.times.is_empty() && !(there is .Some(x) && x.on && x.when == p.when() && x.zone == set.zone) {
             let next: Vec<Node> = [text(if p.how == "once" { "It comes " } else { "Next: " })]
             for i in 0..p.times.len() { if i > 0 { next.push(text(", ")) }; next.push(moment(p.times[i])) }
@@ -319,10 +344,10 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     kids.push(set_line("Each time", if set.same { "Goes on in one thread, so it remembers the time before" } else { "Begins a new thread" }, listed("Each time", if set.same { "yes" } else { "no" }, [("no", "A new thread"), ("yes", "The same thread")], .Plot { field: "same", value: "" })))
     kids.push(set_line("Plan first", "It shows you what it means to do and waits for your yes, each time", flip("Plan first", set.plan, .Plot { field: "plan", value: if set.plan { "no" } else { "yes" } })))
     if p.how != "hand" {
-        kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } })))
+        if p.how != "github" { kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } }))) }
         kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" }), words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))
     }
-    let fits = set.words.trim() != "" && (p.how == "hand" || p.why == "" && !p.times.is_empty())
+    let fits = set.words.trim() != "" && (p.how == "hand" || p.why == "" && (p.how == "github" || !p.times.is_empty()))
     let changed = there is .None || there is .Some(x) && m.differs(r, x, p)
     let save = btn(if there is .None { "Create" } else if changed { "Save" } else { "Saved" }, if changed && fits { "main" } else { "" }, .Plotted)
     kids.push(el("div", "btns more", [if fits { save } else { save.with("disabled", "") }]))
@@ -332,10 +357,11 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
         for n in 0..x.runs.len() {
             let ran = x.runs[x.runs.len() - 1 - n]
             let about: Vec<Node> = [moment(ran.at)]
+            if ran.about != "" { about.push(text(" · ${ran.about}")) }
             if ran.hand { about.push(text(" · you started it")) }
             if ran.missed > 0 { about.push(text(" · ${count(ran.missed, "time", "times")} before it missed")) }
             let line = el("span", "grow", [text(came_to(m, r, ran)), el("small", "", about)])
-            kids.push(if ran.ask is .Some(a) { el("button", "set row-like", [line, icon("chevron-right", "faint")]).when("click", .Go(.Thread { room: r.who.clone(), ask: a })) } else { el("div", "set rests", [line]) })
+            kids.push(if (if ran.ask is .Some(_) { ran.ask } else { ran.asked }) is .Some(a) { el("button", "set row-like", [line, icon("chevron-right", "faint")]).when("click", .Go(.Thread { room: r.who.clone(), ask: a })) } else { el("div", "set rests", [line]) })
         }
     }
     paper(top(m, [icon("alarm-clock"), words("span", "cut", if there is .Some(x) { x.name } else { r.name })], acts), kids, "form")

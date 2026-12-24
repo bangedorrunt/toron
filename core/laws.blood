@@ -69,13 +69,15 @@ pub fn World.broken(w: World) -> Option<str> {
         for x in r.runs {
             if x.ask is .Some(a) && w.open(a) { open += 1 }
             if (x.ask is .Some(_)) != (x.why is .Went) { return .Some("only what went has an ask") }
-            if x.hand { continue }
+            if !x.ours && x.ask is .Some(a) && !(x.asked is .Some(q) && w.asks[q].to == .Some(YOU) && w.asks[q].end is .Paid { said } && same(said, START_IT) && (r.recipe is .Some(_) || w.asks[a].text.contains(fence_in(w.asks[q].text)))) { return .Some("a stranger's words reach an agent only after your yes to those very words") }
+            if x.asked is .Some(q) && w.open(q) && w.asks[q].to != .Some(YOU) { return .Some("only you are asked about a stranger's words") }
+            if x.hand || r.cued() { continue }
             if x.at <= last { return .Some("no time comes twice") }
             last = x.at
         }
-        if open > 1 { return .Some("a routine has one ask open at a time") }
+        if open > 1 && !r.cued() { return .Some("a routine has one ask open at a time") }
         if r.next != 0 && r.next <= last { return .Some("what is due next lies ahead of what was") }
-        if !r.gone && r.on && (r.next == 0) != (r.when == "") { return .Some("a routine that is on knows when it is due") }
+        if !r.gone && r.on && (r.next == 0) != (r.when == "" || r.cued()) { return .Some("a routine that is on knows when it is due") }
     }
     .None
 }
@@ -127,7 +129,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
     for i in 0..was.routines.len() {
         let (a, b) = (was.routines[i].clone(), now.routines[i].clone())
-        let ran = x is .Routine(.Due { id, .. }) && id == i || x is .Routine(.Now { id, .. }) && id == i
+        let ran = x is .Routine(.Due { id, .. }) && id == i || x is .Routine(.Now { id, .. } | .Cued { id, .. }) && id == i
         if !ran && a.runs.len() != b.runs.len() { return .Some("only its time and you start a routine") }
         if x is .Routine(.Due { id, slot, late, .. }) && id == i {
             if !a.on || a.gone || slot < a.next { return .Some("nothing starts that is off or not due") }
@@ -135,6 +137,13 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if late && !a.late && now.asks.len() != was.asks.len() { return .Some("what was missed is made up for only if you want that") }
         }
         if ran {
+            if x is .Routine(.Cued { event, .. }) {
+                if a.seen.any({ s => s.key == event.key }) || b.seen.len() == 0 { return .Some("what has happened once starts once") }
+                let more = now.asks.len() - was.asks.len()
+                if b.runs.len() == a.runs.len() && a.runs.len() < RUNS && (more > 0 || event.ours || a.strangers) || more > 1 { return .Some("what is passed over starts nothing, and all else is written down") }
+                if more == 1 && !event.ours && now.asks[was.asks.len()].to != .Some(YOU) { return .Some("a stranger starts nobody") }
+                continue
+            }
             if b.runs.len() != a.runs.len() + 1 && a.runs.len() < RUNS { return .Some("every time is written down") }
             let more = now.asks.len() - was.asks.len()
             if more > 1 || more == 1 && was.at_it(i) { return .Some("one at a time") }
@@ -171,3 +180,6 @@ priv fn World.idle_hand(w: World, a: u64) -> bool {
     }
     false
 }
+
+/// What stands in the fence of `text`, with it.
+priv fn fence_in(text: str) -> str { let i = std.text.find(text, "\n~~~") ?? return ""; text[i..].clone() }

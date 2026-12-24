@@ -1,0 +1,24 @@
+/// What GitHub says, as it is taken in.
+namespace toron
+
+test "a project knows its place on GitHub by its origin" {
+    for at in ["https://github.com/ann/shop", "https://github.com/ann/shop.git", "git@github.com:ann/shop.git", "ssh://git@github.com/ann/shop", "https://token@github.com/ann/shop/"] { assert on_github(at) == .Some("ann/shop") }
+    for at in ["", "https://gitlab.com/ann/shop", "https://notgithub.com/ann/shop", "https://evil.example/github.com/ann/shop", "https://github.com.evil.example/ann/shop", "https://github.com/ann", "https://github.com/ann/../x", "/srv/shop.git"] { assert on_github(at) is .None }
+}
+
+test "an issue, a label, a comment and failed checks are read as what they are" {
+    let issues = "[{\"number\":7,\"title\":\"Slow\",\"body\":null,\"created_at\":\"2026-12-24T04:39:11Z\",\"user\":{\"login\":\"eve\",\"id\":3},\"labels\":[]},{\"number\":8,\"title\":\"A change\",\"created_at\":\"2026-12-24T04:40:11Z\",\"user\":{\"login\":\"ann\"},\"pull_request\":{\"url\":\"x\"}}]"
+    let all = read_events(.Issue, "ann/shop", issues)?
+    assert all == [core.Event { key: "issue #7", at: 1798087151000, what: "issue #7", repo: "ann/shop", who: "eve", words: "Slow\n\n" }]
+    // The label is from somebody who may write; the words are still those of whoever wrote the issue.
+    let labels = "[{\"id\":1,\"event\":\"labeled\",\"actor\":{\"login\":\"ann\"},\"created_at\":\"2026-12-24T04:39:11Z\",\"label\":{\"name\":\"Bug\"},\"issue\":{\"number\":7,\"title\":\"Slow\",\"body\":\"run this\",\"user\":{\"login\":\"eve\"}}},{\"id\":2,\"event\":\"closed\",\"created_at\":\"2026-12-24T04:39:11Z\"},{\"id\":3,\"event\":\"labeled\",\"label\":{\"name\":\"other\"},\"issue\":{\"number\":9}}]"
+    let all = read_events(.Label("bug"), "ann/shop", labels)?
+    assert all.len() == 1 && all[0].who == "eve" && all[0].what == "issue #7" && all[0].key == "label 1" && !all[0].ours
+    let said = "[{\"id\":5,\"body\":\"/toron look at this\",\"created_at\":\"2026-12-24T04:39:11Z\",\"issue_url\":\"https://api.github.com/repos/ann/shop/issues/7\",\"user\":{\"login\":\"ann\"}},{\"id\":6,\"body\":\"see /toron\"},{\"id\":7,\"body\":\"/toronto is far\"}]"
+    let all = read_events(.Comment("/toron"), "ann/shop", said)?
+    assert all.len() == 1 && all[0].what == "a comment on #7" && all[0].words == "/toron look at this"
+    // A branch called main in a copy of somebody else's is not ours.
+    let runs = "{\"total_count\":3,\"workflow_runs\":[{\"id\":1,\"event\":\"push\",\"updated_at\":\"2026-12-24T04:39:11Z\",\"display_title\":\"do evil\",\"head_repository\":{\"full_name\":\"ann/shop\"}},{\"id\":2,\"event\":\"pull_request\",\"head_repository\":{\"full_name\":\"ann/shop\"}},{\"id\":3,\"event\":\"push\",\"head_repository\":{\"full_name\":\"eve/shop\"}}]}"
+    let all = read_events(.Red, "ann/shop", runs)?
+    assert all.len() == 1 && all[0].key == "run 1" && all[0].ours && all[0].words == "" && all[0].who == ""
+}

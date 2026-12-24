@@ -8,7 +8,7 @@ pub fn coming(now: i64, when: str, zone: flow.Zone, most: u64) -> Vec<i64> fails
     let out: Vec<i64> = []
     let t = now
     for _ in 0..most { t = w.next(zone, t) ?? break; out.push(t) }
-    if out.is_empty() && !(w is .Never) { fail flow.NoTime { why: if w is .At { .. } { "that time has passed" } else { "that never comes" } } }
+    if out.is_empty() && !(w is .Never | .On { .. }) { fail flow.NoTime { why: if w is .At { .. } { "that time has passed" } else { "that never comes" } } }
     out
 }
 
@@ -16,6 +16,8 @@ pub fn coming(now: i64, when: str, zone: flow.Zone, most: u64) -> Vec<i64> fails
 pub fn World.timed(w: World, now: i64, id: Option<u64>, set: Routine, zone: flow.Zone) -> Routine fails { flow.NoTime } {
     let out = set.clone()
     out.next = 0
+    // What was there before you wanted it is not news.
+    if set.cued() { out.since = if id is .Some(i) && i < w.routines.len() && w.routines[i].on && w.routines[i].when == set.when { w.routines[i].since } else { now } }
     // One whose times stay as they were keeps its turn: an interval does not start over.
     if id is .Some(i) && i < w.routines.len() { let was = w.routines[i]; if was.on && was.when == set.when && was.zone == set.zone && was.next > now { out.next = was.next; return out } }
     let next = coming(now, set.when, zone, 1) catch { flow.NoTime { why } => if set.on { fail flow.NoTime { why } } else { return out } }
