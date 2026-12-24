@@ -79,7 +79,7 @@ pub linear struct Lending {
     ones: Vec<Held>
     /// What all of them are, once every one of them came up, and their tools: whoever asks again gets the same.
     whole: Vec<Server> = []
-    tools: Vec<mcp.Tool> = []
+    tools: Vec<McpTool> = []
 }
 
 priv fn quick(s: i64) -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000 + s * 1000 }
@@ -214,15 +214,15 @@ priv fn curl_word(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\
 priv const SPOKEN: str = "2025-06-18"
 
 @derive(std.Json)
-priv struct Listed { tools: Vec<mcp.Tool> = [], nextCursor: Option<str> = .None }
+priv struct Listed { tools: Vec<McpTool> = [], nextCursor: Option<str> = .None }
 
 /// Shakes hands and takes in what tools there are.
-priv fn Held.meet(mut h: Held, w: Works, seconds: i64) -> Vec<mcp.Tool> needs { Machine } fails { Refused } {
+priv fn Held.meet(mut h: Held, w: Works, seconds: i64) -> Vec<McpTool> needs { Machine } fails { Refused } {
     if unknown_in(h.what.how, known_to(w)) is .Some(k) { fail Refused { why: "its line names $k, and no key of that name is kept in this project" } }
     let _ = h.ask(w, "initialize", "{\"protocolVersion\":\"$SPOKEN\",\"capabilities\":{},\"clientInfo\":{\"name\":\"toron\",\"version\":\"1\"}}", seconds)?
     let ready = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"
     if !h.child.is_empty() { h.tell(ready)? } else { let _ = h.post(w, 0, ready, 20)? }
-    let out: Vec<mcp.Tool> = []
+    let out: Vec<McpTool> = []
     let from = "{}"
     for _ in 0..20 {
         let page = std.json.decode<Listed>(h.ask(w, "tools/list", from, seconds)?) catch { std.json.Bad { .. } => fail Refused { why: "what it says of its tools makes no sense" }, _ => ? }
@@ -250,7 +250,7 @@ priv fn Held.end(move h: Held) needs { Machine } {
 
 /// Starts what the settings name, all at the same time, and answers their tools as an agent sees
 /// them, and what did not come up. Whoever takes longer than `seconds` is left out this time.
-pub fn Lending.open(mut l: Lending, w: Works, seconds: i64) -> (Vec<mcp.Tool>, Vec<(str, str)>) needs { Machine } {
+pub fn Lending.open(mut l: Lending, w: Works, seconds: i64) -> (Vec<McpTool>, Vec<(str, str)>) needs { Machine } {
     let all = w.servers()
     if !all.is_empty() && all == l.whole { return (l.tools.clone(), []) }
     l.shut()
@@ -260,7 +260,7 @@ pub fn Lending.open(mut l: Lending, w: Works, seconds: i64) -> (Vec<mcp.Tool>, V
         l.ones.push(Held { what: what.clone(), child: move child, got: std.bytes.Bytes.new() })
     }
     let until = quick(seconds)
-    let out: Vec<mcp.Tool> = []
+    let out: Vec<McpTool> = []
     let taken: Vec<str> = []
     for i in 0..l.ones.len() {
         let name = l.ones[i].what.name.clone()
@@ -269,16 +269,16 @@ pub fn Lending.open(mut l: Lending, w: Works, seconds: i64) -> (Vec<mcp.Tool>, V
             let as_seen = lent_name(name, t.name, taken)
             taken.push(as_seen.clone())
             l.ones[i].tools.push((as_seen.clone(), t.name.clone()))
-            out.push(mcp.Tool { name: as_seen, description: .Some("${t.description ?? t.name} (from $name, outside this repository)"), input_schema: t.input_schema.clone() })
+            out.push(McpTool { name: as_seen, description: .Some("${t.description ?? t.name} (from $name, outside this repository)"), inputSchema: t.inputSchema.clone() })
         }
     }
     if faults.is_empty() { l.whole = all; l.tools = out.clone() }
     (out, faults)
 }
 
-/// Uses a tool of one of them, as long as the settings still name it as it was started. `None` for a
-/// tool that is none of theirs.
-pub fn Lending.call(mut l: Lending, w: Works, name: str, args: str) -> Option<mcp.CallToolResult> needs { Machine } {
+/// Uses a tool of one of them, as long as the settings still name it as it was started, and hands on
+/// what it said as it stands. `None` for a tool that is none of theirs.
+pub fn Lending.call(mut l: Lending, w: Works, name: str, args: str) -> Option<str> needs { Machine } {
     for i in 0..l.ones.len() {
         let real = ""
         for (seen, its) in l.ones[i].tools { if seen == name { real = its.clone() } }
@@ -290,14 +290,18 @@ pub fn Lending.call(mut l: Lending, w: Works, name: str, args: str) -> Option<mc
             return .Some(refusal("Not done: ${what.name} is not among the servers of this project any more."))
         }
         let said = l.ones[i].ask(w, "tools/call", "{\"name\":${std.json.encode(real)},\"arguments\":$args}", 600) catch { Refused { why } => return .Some(refusal("Not done, as far as toron can tell: ${what.name}: $why.")) }
-        return .Some(std.json.decode<mcp.CallToolResult>(said) ?? refusal("${what.name} said something that makes no sense."))
+        let whole = (try std.json.Value.parse(said)).ok() is .Some(v) && (try v.get("content")) is .Ok(c) && c.is_array()
+        return .Some(if whole { said } else { refusal("${what.name} said something that makes no sense.") })
     }
     .None
 }
 
-priv fn refusal(text: str) -> mcp.CallToolResult { mcp.CallToolResult { content: [mcp.text(text)], is_error: .Some(true) } }
+priv fn refusal(text: str) -> str { mcp_said([mcp_text(text)], true) }
 
 pub fn Lending.shut(mut l: Lending) needs { Machine } { l.whole = []; loop { let one = l.ones.pop() catch { _ => break }; one.end() } }
+
+/// Lets all of them go for good.
+fn Lending.end(move l: Lending) needs { Machine } { let Lending { ones, .. } = move l; for one in move ones { one.end() } }
 
 /// Starts what the settings name, to see what comes up, and lets it go again.
 pub fn try_servers(w: Works) -> Vec<core.Tried> needs { Machine } {
@@ -306,42 +310,6 @@ pub fn try_servers(w: Works) -> Vec<core.Tried> needs { Machine } {
     let out: Vec<core.Tried> = []
     for h in l.ones { if !faults.any({ f => f.0 == h.what.name }) { out.push(core.Tried { name: h.what.name.clone(), tools: [t.1.clone() for t in h.tools] }) } }
     for (name, why) in faults { out.push(core.Tried { name: name.clone(), why: why.clone() }) }
-    l.shut()
-    let Lending { ones, .. } = move l
-    for one in move ones { one.end() }
+    l.end()
     out
-}
-
-/// What an agent's tools ask of whoever keeps the servers: a tool to use, or with no name a new start.
-@derive(std.Json)
-priv struct Wanted { name: str = "", args: str = "{}" }
-@derive(std.Json)
-struct Given { tools: Vec<mcp.Tool> = [], faults: Vec<core.Mark> = [], said: Option<mcp.CallToolResult> = .None }
-
-/// Where the task that has an agent's servers is asked, one question at a time.
-fn ask_desk(words: std.sync.Shared<std.sync.Mutex<str>>, asked: std.sync.Shared<std.sync.Semaphore>, given: std.sync.Shared<std.sync.Semaphore>, name: str, args: str) -> Given {
-    words.with_mutex({ mut t => t = std.json.encode(Wanted { name: name.clone(), args: args.clone() }) })
-    asked.with({ s => s.release(1) })
-    given.with({ s => s.acquire(1) })
-    std.json.decode<Given>(words.with_mutex({ mut t => t.clone() })) ?? Given {}
-}
-
-/// The servers of one agent: answers until nobody asks any more, and lets all of them go then.
-pub fn keep_servers(w: Works, words: view std.sync.Shared<std.sync.Mutex<str>>, asked: view std.sync.Shared<std.sync.Semaphore>, given: view std.sync.Shared<std.sync.Semaphore>) needs { Machine } {
-    let l = Lending { ones: [] }
-    loop {
-        asked.with({ s => s.acquire(1) })
-        let want = std.json.decode<Wanted>(words.with_mutex({ mut t => t.clone() })) catch { _ => break }
-        let out = Given {}
-        if want.name == "" {
-            let (tools, faults) = l.open(w, 25)
-            out.tools = tools
-            for (name, why) in faults { out.faults.push(core.Mark { key: name.clone(), value: why.clone() }) }
-        } else { out.said = l.call(w, want.name, want.args) }
-        words.with_mutex({ mut t => t = std.json.encode(out) })
-        given.with({ s => s.release(1) })
-    }
-    l.shut()
-    let Lending { ones, .. } = move l
-    for one in move ones { one.end() }
 }

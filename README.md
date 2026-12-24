@@ -4,6 +4,16 @@ Captains that you talk to, each with a crew of coding agents, landing on one mai
 
     toron app                           open the address it prints
 
+To get it, take the program for your machine (`darwin_arm64`, `linux_amd64` or `linux_arm64`) and the page of the app from the
+[releases](https://github.com/bangedorrunt/toron/releases) into one folder:
+
+    mkdir -p ~/.local/share/toron && cd ~/.local/share/toron
+    from=https://github.com/bangedorrunt/toron/releases/latest/download
+    curl -fL -o toron "$from/toron-darwin_arm64" && chmod +x toron
+    curl -fL "$from/toron-web.tar.gz" | tar xz
+
+`SHA256SUMS` there has the sums. With Blood 0.0.19 and Clang 19 or newer, `tools/build.sh` builds the same from here.
+
 There you add a project (a new one, a folder, a clone from GitHub, or one on another machine), give it a captain and
 say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
 looks after all your projects at once, on a phone too. `toron boot on` starts it whenever you sign in.
@@ -110,7 +120,7 @@ program, in the app and in the model checker.
 | `flow` | Cron lines, intervals and clocks that change; needs nothing of toron, so anything can use it |
 | `core` | The rules, their laws and models |
 | `code` | Finds names, readers and places in a repository, in any language |
-| `daemon` | The program: log, server, panes, agents' tools (served by blood-mcp), the tip, the tree that lands |
+| `daemon` | The program: log, server, panes, agents' tools, the tip, the tree that lands |
 | `app`, `web` | The app, and the page it runs in |
 | `play` | Agents that follow a script inside the page, to try the app with nothing installed (`tools/try.py`) |
 | `tools` | Building, and the checks below |

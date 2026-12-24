@@ -29,36 +29,6 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
-      name: "http.tls"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.19"
-      commit: "2d107f137191b2c89b36998034017627a48fbf34"
-      hash: "blake3:a4aa63dd738f610b70f97a58ad8d2f91d365c25a44f70529037a0205f664a6c0"
-      path: "pkg/http/tls"
-      deps: ["http", "tls", "tls.io"]
-      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    }
-    LockedDep {
-      name: "jose"
-      url: "https://github.com/jamesward/blood-jwt"
-      version: "0.1.0"
-      ref: "refs/heads/main"
-      commit: "8a773e9d487028b79db658f486c6f995c9d217bb"
-      hash: "blake3:3fc51e0d2bb06e0609237577f4c20cf41e44e75d2165ed65c906cdde1c560d80"
-      deps: ["http", "http.tls", "tls"]
-      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    }
-    LockedDep {
-      name: "mcp"
-      url: "https://github.com/jamesward/blood-mcp"
-      version: "0.1.0"
-      commit: "c1156f21a7ea6545b9ad6497167c2f9b8931a1b5"
-      hash: "blake3:862b0e3de771c2018f713e8ca035731e81645b218999f09fe041575dfef29dcd"
-      deps: ["http", "http.tls", "jose", "yaml"]
-      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    }
-    LockedDep {
       name: "md"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -90,7 +60,6 @@ Lock {
       name: "tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.19"
       commit: "2d107f137191b2c89b36998034017627a48fbf34"
       hash: "blake3:f06aba0b3034235ea78c944cfdff9bde10d9b826d486ea9fab8526b195b26ad3"
       path: "pkg/tls"
@@ -115,15 +84,6 @@ Lock {
       hash: "blake3:bb86ae2aaf9c1f2d3bfd1e104877c48ea7acab8fa62a836935cc54aeada63147"
       path: "pkg/verify"
       test_only: true
-    }
-    LockedDep {
-      name: "yaml"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.19"
-      commit: "2d107f137191b2c89b36998034017627a48fbf34"
-      hash: "blake3:0249d3242745dc12c2c260cfdb229b2821ca400fd64f6e3bbe8418b2ff8d9753"
-      path: "pkg/yaml"
     }
   ]
 }

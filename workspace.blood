@@ -1,8 +1,6 @@
 Workspace {
     members: ["flow", "core", "code", "daemon", "app", "play"]
     grants: [
-        Grant { via: ["mcp", "jose"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["mcp", "http.tls"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }

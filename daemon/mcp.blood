@@ -1,0 +1,68 @@
+/// The Model Context Protocol, as far as an agent's tools need it: JSON-RPC, a line each way, over a
+/// process's own input and output. Tools are all there is: <https://modelcontextprotocol.io>.
+namespace toron
+
+@derive(std.Json)
+pub struct McpTool { pub name: str, pub description: Option<str> = .None, pub inputSchema: std.json.Value }
+
+/// Leaves out what is not there: some clients take no null.
+fn McpTool.shown(t: McpTool) -> str { "{\"name\":${std.json.encode(t.name)},\"description\":${std.json.encode(t.description ?? t.name)},\"inputSchema\":${t.inputSchema.encode()}}" }
+
+/// The versions it can go by, the newest last.
+priv const VERSIONS: [str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
+
+/// What a client wants with one line.
+enum McpWant {
+    /// This is the whole answer.
+    Say(str)
+    List { id: str }
+    Call { id: str, name: str, args: str }
+    /// It only tells something.
+    Nothing
+}
+
+fn mcp_want(line: str) -> McpWant {
+    let v = std.json.Value.parse(line) catch { _ => return .Say(mcp_error("null", -32700, "that is no JSON")) }
+    let method = mcp_word(v, "method")
+    let .Some(its) = (try v.get("id")).ok() else { return if method != "" { .Nothing } else { .Say(mcp_error("null", -32600, "that is no request")) } }
+    let id = its.encode()
+    // An answer to something that toron never asked.
+    if method == "" { return .Nothing }
+    let params = (try v.get("params")).ok() ?? std.json.Value.Null
+    match method {
+        "initialize" => {
+            let want = mcp_word(params, "protocolVersion")
+            let spoken = if VERSIONS.any({ x => x == want }) { want } else { VERSIONS[VERSIONS.len() - 1].clone() }
+            .Say(mcp_result(id, "{\"protocolVersion\":\"$spoken\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"toron\",\"version\":\"${core.VERSION}\"}}"))
+        }
+        "ping" => .Say(mcp_result(id, "{}"))
+        "tools/list" => .List { id }
+        "tools/call" => { let args = (try params.get("arguments")).ok() ?? std.json.Value.Null; .Call { id, name: mcp_word(params, "name"), args: if args.is_null() { "{}" } else { args.encode() } } }
+        _ => .Say(mcp_error(id, -32601, "toron does not do $method"))
+    }
+}
+
+priv fn mcp_word(v: std.json.Value, name: str) -> str { (try v.get(name)).ok().and_then({ move m => m.as_str() }) ?? "" }
+fn mcp_result(id: str, json: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$json}" }
+fn mcp_error(id: str, code: i64, why: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(why)}}}" }
+fn mcp_tools(all: Vec<McpTool>) -> str { "{\"tools\":[${std.text.join([t.shown() for t in all], ",")}]}" }
+fn mcp_text(text: str) -> str { "{\"type\":\"text\",\"text\":${std.json.encode(text)}}" }
+/// What a tool came to: parts as JSON.
+fn mcp_said(parts: Vec<str>, bad: bool) -> str { "{\"content\":[${std.text.join(parts, ",")}],\"isError\":$bad}" }
+
+/// The next whole line of this process's input; nothing when that has ended.
+fn next_line(mut got: std.bytes.Bytes) -> Option<str> needs { std.sys.Stdio } {
+    let looked = 0u64
+    loop {
+        for i in looked..got.len() {
+            if got.view_of()[i] != '\n' { continue }
+            let line = std.text.from_utf8_lossy(got.view_of()[..i])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(got.view_of()[i + 1..])
+            got = rest
+            return .Some(line)
+        }
+        looked = got.len()
+        if ((try std.sys.Stdio.read_in(mut got)).ok() ?? 0) == 0 { return .None }
+    }
+}

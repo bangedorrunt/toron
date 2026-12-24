@@ -5,6 +5,7 @@ name: Release
 on: workflow_dispatch
 
 permissions:
+  actions: read
   contents: write
 
 env:
@@ -20,8 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         run: |
+          # Only what every check has passed goes out.
+          test "$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" -q .total_count)" != 0
           tag="v$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' core/places.blood)" && test "$tag" != v
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "toron $tag" --notes-file CHANGELOG.md
+          awk '/^## \[/ { n++; next } n == 1' CHANGELOG.md > notes.md
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "toron $tag" --notes-file notes.md
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
@@ -56,7 +60,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          gh release download ${{ needs.draft.outputs.tag }} --pattern 'toron-*'
+          # toron holds parts of Blood, whose licenses go with it.
+          for f in LICENSE UNICODE-LICENSE.txt THIRD-PARTY-NOTICES.md; do curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/2d107f137191b2c89b36998034017627a48fbf34/$f"; echo; done > toron-NOTICES.txt
+          gh release upload ${{ needs.draft.outputs.tag }} toron-NOTICES.txt
+          gh release download ${{ needs.draft.outputs.tag }} --pattern 'toron-*' --clobber
           sha256sum toron-* > SHA256SUMS
           gh release upload ${{ needs.draft.outputs.tag }} SHA256SUMS
           gh release edit ${{ needs.draft.outputs.tag }} --draft=false

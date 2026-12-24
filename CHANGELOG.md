@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] — 2026-12-24
 
 ### Changed
 - **toron is one program in Blood**, for what toron, flywheel and beads did together: asks in place of mail, jobs and
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - The Rust version, with its crates, docs, specs and scripts. Commit `e834941e` is the last one that has it, and what
-  still builds against its crates can go on doing so from there. The entries below are about that version.
+  still builds against its crates can go on doing so from there. Older entries are about that version.
 
 ## [1.7.1] — 2026-11-09
 

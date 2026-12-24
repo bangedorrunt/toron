@@ -5,7 +5,7 @@ test "every tool is on offer, with what it takes" {
     let names = ""
     for t in tool_list() {
         names = "$names ${t.name}"
-        assert t.input_schema.contains("\"properties\"")
+        assert t.inputSchema.encode().contains("\"properties\"")
     }
     assert names == " inbox ask answer look change send drop"
 }
@@ -16,4 +16,20 @@ test "arguments that do not fit are told which one, and what it should be" {
         let _ = std.json.decode<AskArgs>(args) catch { std.json.Bad { field, expected, found, .. } => { said.push(unfit("ask", field, expected, found is .Missing)); continue } }
     }
     assert said == ["The arguments do not fit ask: \"kind\" is missing, and is text.", "The arguments do not fit ask: \"asks\" should be a list.", "The arguments of ask are not whole JSON."]
+}
+
+test "a client is answered as the protocol has it" {
+    assert mcp_want("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}") is .Say(a) && a.contains("\"id\":1,") && a.contains("\"protocolVersion\":\"2025-06-18\"") && a.contains("\"tools\":{}")
+    // One it has never heard of gets the newest that toron speaks.
+    assert mcp_want("{\"id\":\"x\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"3000-01-01\"}}") is .Say(b) && b.contains("\"id\":\"x\",") && b.contains("2025-11-25")
+    assert mcp_want("{\"method\":\"notifications/initialized\"}") is .Nothing && mcp_want("{\"id\":7,\"result\":{}}") is .Nothing
+    assert mcp_want("{\"id\":2,\"method\":\"ping\"}") is .Say(p) && p == "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"
+    assert mcp_want("{\"id\":3,\"method\":\"tools/list\"}") is .List(id) && id == "3"
+    assert mcp_want("{\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"look\",\"arguments\":{\"what\":[\"a\"]}}}") is .Call { id: i, name, args } && i == "4" && name == "look" && args == "{\"what\":[\"a\"]}"
+    assert mcp_want("{\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"inbox\"}}") is .Call { args: none, .. } && none == "{}"
+    assert mcp_want("{\"id\":6,\"method\":\"prompts/list\"}") is .Say(n) && n.contains("-32601")
+    assert mcp_want("{\"id\":") is .Say(e) && e.contains("-32700") && mcp_want("[]") is .Say(f) && f.contains("-32600")
+    // Nothing in it is null, and all of it is JSON.
+    let all = mcp_tools(tool_list())
+    assert (try std.json.Value.parse(all)) is .Ok(_) && !all.contains("null") && !mcp_said([mcp_text("a\"\n")], false).contains("null")
 }

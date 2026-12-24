@@ -64,50 +64,42 @@ pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs {
     std.json.decode<Said>(said) ?? Said { text: said }
 }
 
-pub fn tool_list() -> Vec<mcp.Tool> { std.json.decode<Vec<mcp.Tool>>(TOOLS) ?? [] }
-
-/// The tools as MCP has them.
-priv layer Toolbox(c: Caller, w: Works, words: std.sync.Shared<std.sync.Mutex<str>>, asked: std.sync.Shared<std.sync.Semaphore>, given: std.sync.Shared<std.sync.Semaphore>): mcp.Tools needs { Machine } {
-    fn list() -> Vec<mcp.Tool> {
-        // Claude Code takes them in a moment after it asked.
-        let _ = try c.call("POST", "/tools", "")
-        let out = tool_list()
-        if w.servers().is_empty() { return out }
-        let more = ask_desk(words, asked, given, "", "")
-        for t in more.tools { out.push(t.clone()) }
-        for f in more.faults { let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: std.time.wall_ns() / 1_000_000, id: "server ${f.key}", kind: "text", text: "${f.key} is one of this project's servers and did not come up: ${f.value}." })) }
-        out
-    }
-    fn call(_ctx: mcp.Ctx, name: str, args: std.json.Value) -> mcp.CallToolResult fails { mcp.ToolError, mcp.RpcError } {
-        if !tool_list().any({ t => t.name == name }) && ask_desk(words, asked, given, name, if args.is_null() { "{}" } else { args.encode() }).said is .Some(theirs) { return theirs }
-        let said = w.use_tool(c, name, if args.is_null() { "{}" } else { args.encode() })
-        let content: Vec<mcp.Content> = [mcp.text(said.text)]
-        // A picture is seen, not read.
-        if name == "look" && (try std.json.decode<LookArgs>(args.encode())) is .Ok(a) {
-            for q in a.what { if kept(w.house, q.trim()) is .Some(one) && picture(one) is .Some(kind) && (try std.sys.Fs.read(q.trim())) is .Ok(bytes) { content.push(.Image { data: std.enc.base64_str(bytes, .Standard), mime_type: kind }) } }
-        }
-        mcp.CallToolResult { content, is_error: .Some(said.bad) }
-    }
-}
+pub fn tool_list() -> Vec<McpTool> { std.json.decode<Vec<McpTool>>(TOOLS) ?? [] }
 
 /// Serves them on this process's own input and output, one call after the other: each leaves what
-/// the next one goes by.
-pub fn tools(c: Caller, w: Works) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let words = std.sync.Shared.new_mutex<str>("")
-    let asked = std.sync.Shared.new<std.sync.Semaphore>(std.sync.Semaphore.new(0))
-    let given = std.sync.Shared.new<std.sync.Semaphore>(std.sync.Semaphore.new(0))
-    scope {
-        let keeper = fork { keep_servers(w, words, asked, given) }
-        provide { mcp.Sessions.Memory, Toolbox(c.clone(), w.clone(), words, asked, given), mcp.Resources.None, mcp.Prompts.None, mcp.Completions.None, mcp.Events.None, mcp.Webhooks.None } {
-            mcp.serve_stdio(mcp.Server { info: mcp.Implementation { name: "toron", version: "1" } }, 1)
+/// the next one goes by. What this project lends from outside comes after toron's own.
+pub fn tools(c: Caller, w: Works) -> u8 needs { std.sys.Host } {
+    let l = Lending { ones: [] }
+    let got = std.bytes.Bytes.new()
+    loop {
+        let line = next_line(mut got) ?? break
+        if line.trim() == "" { continue }
+        let answer = match mcp_want(line) {
+            .Nothing => continue
+            .Say(text) => text.clone()
+            .List(id) => {
+                // Claude Code takes them in a moment after it asked.
+                let _ = try c.call("POST", "/tools", "")
+                let out = tool_list()
+                let (more, faults) = l.open(w, 25)
+                for t in more { out.push(t.clone()) }
+                for (name, why) in faults { let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: std.time.wall_ns() / 1_000_000, id: "server $name", kind: "text", text: "$name is one of this project's servers and did not come up: $why." })) }
+                mcp_result(id, mcp_tools(out))
+            }
+            .Call { id, name, args } => mcp_result(id, if tool_list().any({ t => t.name == name }) { w.used(c, name, args) } else { l.call(w, name, args) ?? mcp_said([mcp_text("There is no tool called $name.")], true) })
         }
-        // Nobody asks any more: the servers go.
-        words.with_mutex({ mut t => t = "" })
-        asked.with({ s => s.release(1) })
-        std.tasks.Task.join_ok(move keeper)
+        std.sys.Stdio.write_out(std.bytes.of_str("$answer\n")) catch { _ => break }
     }
-    std.sync.Shared.release_mutex(move words)
-    std.sync.Shared.release(move asked)
-    std.sync.Shared.release(move given)
+    l.end()
     0
+}
+
+/// What tool `name` came to. A picture is seen, not read.
+priv fn Works.used(w: Works, c: Caller, name: str, args: str) -> str needs { Machine } {
+    let said = w.use_tool(c, name, args)
+    let parts: Vec<str> = [mcp_text(said.text)]
+    if name == "look" && (try std.json.decode<LookArgs>(args)) is .Ok(a) {
+        for q in a.what { if kept(w.house, q.trim()) is .Some(one) && picture(one) is .Some(kind) && (try std.sys.Fs.read(q.trim())) is .Ok(bytes) { parts.push("{\"type\":\"image\",\"data\":\"${std.enc.base64_str(bytes, .Standard)}\",\"mimeType\":\"$kind\"}") } }
+    }
+    mcp_said(parts, said.bad)
 }
