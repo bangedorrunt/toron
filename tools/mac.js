@@ -6,12 +6,12 @@ ObjC.import('AppKit'); ObjC.import('Vision'); ObjC.import('CoreGraphics')
 const me = Application.currentApplication(); me.includeStandardAdditions = true
 const sh = (line, ...a) => me.doShellScript(line.replace(/\$(\d)/g, (_, n) => `'${String(a[n - 1]).replace(/'/g, `'\\''`)}'`))
 const run_ = (...a) => { try { return sh(...a) } catch { return null } }
-const until = (f, s) => { for (let i = 0; i < s * 4; i++) { const x = f(); if (x) return x; delay(0.25) } return null }
+const until = (f, s) => { const end = Date.now() + s * 1000; do { const x = f(); if (x) return x; delay(0.25) } while (Date.now() < end); return null }
 
 function run([app, out]) {
-  const told = [], bad = [], home = sh('echo ~'), work = sh('mktemp -d')
-  const need = (what, ok, more = '') => { told.push(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) bad.push(what) }
-  const ask = (path, body) => run_(`read port key < $1/.toron/door; curl -fs -m 20 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, home, path, body ? JSON.stringify(body) : '')
+  const bad = [], home = sh('echo ~'), work = sh('mktemp -d')
+  const need = (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) { bad.push(what); console.log(run_('ps -axo pid,ppid,etime,stat,%cpu,command | grep [t]oron; for p in $(pgrep toron); do sample $p 1 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -60; done; true')) } }
+  const ask = (path, body) => run_(`read port key < $1/.toron/door; curl -fs -m 5 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, home, path, body ? JSON.stringify(body) : '')
   // read fails at the end of a file without a newline, and the door has none
   const up = () => ask('ready') !== null
   let n = 0, words = []
@@ -78,6 +78,5 @@ done
   need('it quits', until(() => run_('pgrep -x toron-app') === null, 10), run_('ps -axo pid,ppid,etime,stat,command | grep [t]oron'))
   need('and ends the toron it started', until(() => !up(), 10))
   run_('cd $2 && $1/Contents/MacOS/toron down', app, work + '/lantern')
-  if (bad.length) throw new Error('\n' + told.join('\n'))
-  return told.join('\n')
+  if (bad.length) throw new Error(`${bad.length} did not work`)
 }
