@@ -15,11 +15,11 @@ priv const U: str = "core/cues.blood"
 /// What has to notice a bug in `file`.
 priv fn tests(file: str) -> Vec<str> {
     match file {
-        x if x == R => ["core.a routine may have a captain of its own, on a model of its own, who leaves with it", "core.a routine asks when its time has come, one at a time, and no time twice", "core.worlds where something comes back", "core.worlds with strangers at the door", "core.a stranger's words come to you first, and go on as you saw them"]
+        x if x == R => ["core.no more in a day than you want, and what was missed only if you want it", "core.a routine may have a captain of its own, on a model of its own, who leaves with it", "core.a routine asks when its time has come, one at a time, and no time twice", "core.worlds where something comes back", "core.worlds with strangers at the door", "core.a stranger's words come to you first, and go on as you saw them"]
         x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
         x if x == F => ["flow/", "core.worlds where a workflow runs"]
         x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
-        x if x == K => ["core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
+        x if x == K => ["core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
         // Every test of the rules.
         _ => ["core/"]
     }
@@ -70,7 +70,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "sessions lost long ago count, answers aside", file: W, has: "            w.did(by)\n        }\n        .Drop", gets: "        }\n        .Drop" }
         Bug { name: "sessions lost long ago count, sending aside", file: W, has: "            w.did(by)\n            for a in asks", gets: "            for a in asks" }
         Bug { name: "what waits while other work gets done is given up on", file: W, has: "    for a in w.duties(seat) { w.asks[a].nudges = 0 }\n", gets: "" }
-        Bug { name: "sessions lost long ago count, turns aside", file: W, has: "            w.seats[seat].crashes = 0\n            if !w.hand", gets: "            if !w.hand" }
+        Bug { name: "sessions lost long ago count, turns aside", file: W, has: "            w.seats[seat].crashes = 0\n            // On", gets: "            // On" }
         Bug { name: "sessions lost never count", file: W, has: "w.seats[seat].crashes += 1", gets: "w.seats[seat].crashes = 0" }
         Bug { name: "a neighbour is given work", file: W, has: "            if to is .Some(s) && w.seats[s].role is .Neighbour && !(kind is .Reply { .. }) { return .Some(.Elsewhere) }\n", gets: "" }
         Bug { name: "a neighbour reviews", file: W, has: "w.seats[s].at is .Gone || w.seats[s].role is .Neighbour { continue }", gets: "w.seats[s].at is .Gone { continue }" }

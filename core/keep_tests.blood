@@ -318,3 +318,13 @@ priv fn kept(name: str, m: Close, most: u64) needs { std.sys.Stdio, std.test.Ass
 test "a captain, its processes and all that can happen to both" { provide { std.sys.Host } { kept("captain", Close { asks: 1 }, 700_000) } }
 test "a captain with a stand-in, its processes and all that can happen to both" { provide { std.sys.Host } { kept("stand-in", Close { asks: 1, stand: true }, 700_000) } }
 test "a captain, its crew, their processes and all that can happen to them" { provide { std.sys.Host } { kept("crew", Close { asks: 2, crew: true }, 700_000) } }
+
+test "a process of an earlier launch has to end, whatever its agent does now" {
+    let w = World.new()
+    assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big" } }) is .None
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
+    assert w.step(.Called(1)) is .None && w.step(.Off { seat: 1, epoch: 1, why: "" }) is .None && w.step(.Called(1)) is .None
+    let now = w.seats[1].epoch
+    assert w.over(Life { seat: 1, epoch: now - 1 }) && !w.over(Life { seat: 1, epoch: now })
+    assert w.step(.TurnStart { seat: 1, epoch: now }) is .None && w.over(Life { seat: 1, epoch: now - 1 }) && !w.over(Life { seat: 1, epoch: now })
+}
