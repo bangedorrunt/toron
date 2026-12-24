@@ -6,7 +6,7 @@ fn example(args: Vec<str>) -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop
     let d = Desk.new("web") catch { _ => { std.sys.Stdio.eprintln("toron: web/app.css is not here"); return 1 } }
     let press: Vec<str> = []
     let sizes: Vec<f32> = []
-    for a in args[1..] { if a == "light" || a == "dark" { d.dark = a == "dark" } else if std.text.is_ascii_digit(a.byte(0)) { sizes.push(number(a)) } else { press.push(a.clone()) } }
+    for a in args[1..] { if a == "light" || a == "dark" { d.dark = a == "dark" } else if std.text.is_ascii_digit(a.byte(a.len() - 1)) { sizes.push(number(a)) } else { press.push(a.clone()) } }
     if sizes.len() == 2 { d.wide = sizes[0]; d.tall = sizes[1] }
     d.mac = true
     d.play()
@@ -32,7 +32,7 @@ fn Desk.middle(d: Desk, words: str) -> Option<(f32, f32)> {
         for i in 0..d.page.bits.len() {
             let b = d.page.bits[i]
             if b.w <= 0.0 || !(if way == 0 { b.label == words } else if way == 1 { b.text.trim() == words } else { b.text.starts_with(words) }) { continue }
-            let (x, y, w, h) = d.page.rect(i.to_u32())
+            let (x, y, w, h) = d.page.rect(if b.runs.is_empty() { i.to_u32() } else { b.runs[0] })
             return .Some((x + w / 2.0, y + h / 2.0))
         }
     }
@@ -53,7 +53,7 @@ fn Desk.play(mut d: Desk) needs { std.sys.Clock } {
     p.tick(now)
     for path in ["~/lantern", "~/code/quay"] { let _ = p.ask("wish", "{\"Folder\":{\"path\":\"$path\",\"begin\":false}}") }
     d.hear(mut p)
-    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":\"opencode:opencode/muse-ember-1.1-free\",\"most\":3,\"panes\":\"rex\",\"stand\":\"\",\"crew_stand\":\"\",\"first\":false}}}"
+    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/muse-ember-1.1-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
     let want = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"
     let _ = p.ask("p/1/tell", tell.replace("NAME", "ada").replace("MODEL", "claude:opus").replace("WORDS", "No new dependencies. Ask me before anything that changes the database."))
     let _ = p.ask("p/2/tell", tell.replace("NAME", "june").replace("MODEL", "opencode:opencode/muse-ember-1.1-free").replace("WORDS", ""))

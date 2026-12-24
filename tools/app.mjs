@@ -108,23 +108,27 @@ try {
   need('the level stands in the form', $$('.form .thinks')[0]?.querySelector('.tab.on')?.textContent === 'High', txt('.form').slice(0, 400)); keep('2b-level')
   await press('Muse Ember 1.1 Free', '.form'); await type('.runs input', 'muse'); need('a search looks through all of them', await until(() => $$('.runs .bd .pair').length === 1), txt('.runs')); await hit('.runs input', 'Enter'); await press('Max', '.runs .thinks'); await hit('body', 'Escape')
   await type('[aria-label=Name]', 'ada'); await type('textarea.inp', 'No new files without a reason.')
-  await press('One more'); await sees('the crew grows by one', '4', '.num3'); await press('One less')
+  const MUSE = 'Muse Ember 1.1 Free'
+  await press('One more on ' + MUSE); await sees('the crew grows by one', '4', '.num3'); await press('One less on ' + MUSE); await press('One less on ' + MUSE)
+  await press('Add another kind', '.form'); need('another harness joins the crew', await until(() => $$('.form .hands').length === 2 && $$('.form .hands')[1].textContent.includes('Claude Code'))); await sees('and how many that makes', 'At most 3 at work at once', '.form'); keep('2c-kinds')
   await press('Ask me first', '.page'); keep('3-captain')
   await press('Create ada', '.page'); await wait(600); if ($('.word')) console.log(txt('.word'))
   await sees('then it asks for the first thing', 'What should ada do in lantern?')
   await sees('the captain stands at the side', 'ada', '.caps')
   let w = await world()
-  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && w.seats[1].crew === 'opencode:opencode/muse-ember-1.1-free#max' && w.seats[1].model === 'claude:opus#high' && w.seats[1].most === 3, JSON.stringify(w.seats[1]))
+  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && JSON.stringify(w.seats[1].crew) === JSON.stringify([{ on: 'opencode:opencode/muse-ember-1.1-free#max', most: 2, stand: '' }, { on: 'claude', most: 1, stand: '' }]) && w.seats[1].model === 'claude:opus#high', JSON.stringify(w.seats[1]))
   // The box you write in says it too, and changes it.
   await sees('the box shows model and level', 'Opus 9.1', '.hero .pk.model'); await sees('beside each other', 'High', '.hero .think'); await press('High', '.hero'); await sees('its levels open by themselves', 'How hard Opus 9.1 thinks', '.menu'); keep('3b-effort'); await press('Extra high', '.menu')
   need('and it reaches the captain', await until(async () => (await world()).seats[1].model === 'claude:opus#xhigh'))
+  // The crew, from the same box: one more of a kind, and none of the other.
+  await press('3 crew', '.hero'); await sees('its menu has both kinds', 'Add another kind', '.menu'); await press('One more on ' + MUSE, '.menu'); need('one more reaches the captain', await until(async () => (await world()).seats[1].crew[0].most === 3)); await press('One less on Claude Code', '.menu'); need('none of a kind, and it is gone', await until(async () => (await world()).seats[1].crew.length === 1)); keep('3d-crew'); await hit('body', 'Escape')
   await hit('body', 'm'); need('a key opens the models', await until(() => $('.menu.runs'))); await hit('body', 'Escape')
   // What counts for every project: a check, and no commands of the agents' own.
   await press('Settings', '.foot'); await press('Work and landing', '.setnav'); keep('3c-work')
   await leave('[aria-label="What everything has to pass"]', 'test ! -e bad.txt'); need('a setting is kept by the machine', await until(() => kept()['set/check'] === '=test ! -e bad.txt'), JSON.stringify(kept()))
   await leave('[aria-label="What every agent is told"]', 'Speak plainly.'); await press('New thread', '.side')
   // From here on this script speaks for the agents.
-  await tell({ Lead: { seat: 1, post: { name: 'ada', model: 'sh:mine', words: 'No new files without a reason.', crew: 'sh:mine', most: 3, panes: 'none', first: true } } })
+  await tell({ Lead: { seat: 1, post: { name: 'ada', model: 'sh:mine', words: 'No new files without a reason.', crew: [{ on: 'sh:mine', most: 3 }], panes: 'none', first: true } } })
 
   // Plan first, with a key in the words.
   await type('.hero textarea', 'Use sk-demo-0000000000000000abcd to fetch the weather')
@@ -272,7 +276,7 @@ try {
   // Ringing it: the way there, the ticket, and what it asks when it was rung.
   const bell = 'https://web.push.apple.com/QExample', name = await (await its('alerts')).text()
   need('nothing is rung at an address nobody knows', (await its('alerts', { method: 'POST', body: JSON.stringify({ at: 'https://example.com/x' }) })).status === 400); need('a phone can ask to be rung', (await its('alerts', { method: 'POST', body: JSON.stringify({ at: bell }) })).ok)
-  await tell({ Lead: { seat: null, post: { name: 'mia', model: 'sh:mine', words: '', crew: '', most: 0, panes: 'none', first: false } } }); const at = (await world()).seats.findIndex(s => s.name === 'mia'); await tell({ Ask: { by: 0, epoch: 0, parent: null, to: at, kind: { Reply: { choices: [] } }, text: 'Pick a color', after: [] } })
+  await tell({ Lead: { seat: null, post: { name: 'mia', model: 'sh:mine', words: '', crew: [], panes: 'none', first: false } } }); const at = (await world()).seats.findIndex(s => s.name === 'mia'); await tell({ Ask: { by: 0, epoch: 0, parent: null, to: at, kind: { Reply: { choices: [] } }, text: 'Pick a color', after: [] } })
   const mia = new Seat('mia'); await mia.start(); await mia.tool('ask', { asks: [{ kind: 'question', text: 'Red or blue?', choices: ['red', 'blue'] }] })
   need('a question rings it', await until(() => fs.readFileSync(top + '/rang', 'utf8').includes(bell), 20000)); const rang = fs.readFileSync(top + '/rang', 'utf8')
   const [, jwt, k] = /vapid t=(\S+), k=([\w-]+)/.exec(rang) ?? [], [head, claims, sign] = (jwt ?? '..').split('.'), point = Buffer.from(k ?? '', 'base64url')

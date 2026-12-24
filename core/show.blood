@@ -43,7 +43,7 @@ priv fn World.show_line(w: World, a: u64, depth: u64) -> str {
 pub fn World.says(w: World, x: In) -> str {
     match x {
         .Join { name, role, model } => "$name joins as ${role_word(role)}, $model"
-        .Lead { seat, post } => "${post.name} ${if seat is .None { "is a new captain" } else { "is changed" }}: ${post.model}${if post.most > 0 { ", with up to ${post.most} crew on ${post.crew}" } else { "" }}"
+        .Lead { seat, post } => "${post.name} ${if seat is .None { "is a new captain" } else { "is changed" }}: ${post.model}${if post.crew.is_empty() { "" } else { ", with a crew of up to ${std.text.join(["${p.most} on ${p.on}" for p in post.crew], " and ")}" }}"
         .Hire { of, name } => "$name comes into the crew of ${w.name(.Some(of))}"
         .Take { seat, asks } => "${w.seat_name(seat)} takes ${numbers(asks)}"
         .Called(seat) => "${w.seat_name(seat)} is called"
@@ -146,5 +146,5 @@ pub fn World.stands(w: World, seat: u64) -> str {
 }
 
 pub fn at_word(a: At) -> str {
-    match a { .Busy => "working", .Called => "starting", .Capped => "out of allowance", .Off | .Idle => "resting", .Gone => "gone" }
+    match a { .Busy => "working", .Called => "starting", .Capped => "waits", .Off | .Idle => "resting", .Gone => "gone" }
 }

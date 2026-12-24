@@ -61,7 +61,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
         since += 1
         try {
             if std.bytes.starts_with(text, std.bytes.of_str(core.SNAPSHOT_MARK)) {
-                let s = std.json.decode_bytes<core.Snapshot>(text)?
+                let s = std.json.decode<core.Snapshot>(renewed(text)?)?
                 w = s.world
                 w.count()
                 times = core.Times.new(s.raised, s.ended)
@@ -71,7 +71,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
                 whole.push(n)
                 return
             }
-            let e = std.json.decode_bytes<core.Entry>(text)?
+            let e = std.json.decode<core.Entry>(renewed(text)?)?
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
             if w.step(e.x) is .Some(no) && hand == by { bad = .Some(.Replay { line: n, why: "$no" }) }
@@ -170,3 +170,30 @@ pub fn House.uuid(h: House, what: str) -> str {
 
 /// Tells one build of toron from another.
 pub fn short_hash(bytes: [u8]) -> str { hex(std.crypto.sha256(bytes)[..8]) }
+
+/// A line in today's words, also where toron 2.1 or an older one wrote it: a crew was one model then, how
+/// many of it, and what stood in.
+fn renewed(line: [u8]) -> str fails { std.json.Bad } {
+    let text = std.text.from_utf8_lossy(line)
+    if text.contains("\"crew_stand\":") { renewed_value(std.json.Value.parse(text)?) } else { text }
+}
+priv fn renewed_value(v: std.json.Value) -> str {
+    match v {
+        .List { items } => "[${std.text.join([renewed_value(items[i]) for i in 0..items.len()], ",")}]"
+        .Object { keys, values } => {
+            let old = v.get_view("crew_stand") is .Some(_)
+            let out: Vec<str> = []
+            for i in 0..keys.len() {
+                if !old || !["crew", "most", "crew_stand"].any({ k => k == keys[i] }) { out.push("${std.json.encode(keys[i])}:${renewed_value(values[i])}"); continue }
+                if keys[i] != "crew" { continue }
+                let on = values[i].as_str() ?? ""
+                let most = if v.get_view("most") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+                let stand = if v.get_view("crew_stand") is .Some(s) { s.as_str() ?? "" } else { "" }
+                let crew: Vec<core.Hands> = if on == "" || most == 0 { [] } else { [core.Hands { on, most, stand }] }
+                out.push("\"crew\":${std.json.encode(crew)}")
+            }
+            "{${std.text.join(out, ",")}}"
+        }
+        _ => v.encode()
+    }
+}

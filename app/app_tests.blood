@@ -7,7 +7,7 @@ priv fn started(first: str = "") -> Model fails { std.json.Bad } {
     m.out = []
     assert m.feed("1 @0")
     assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
-    m.log("1", 1000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: "opencode:x/y", most: 2 } })
+    m.log("1", 1000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [core.Hands { on: "opencode:x/y", most: 2 }] } })
     m.log("1", 1000, .Join { name: "bo", role: .Crew, model: "pi" })
     m.on(.New)
     m.out = []
@@ -204,16 +204,59 @@ test "a captain is made from what is there, and nothing that costs by the call i
     let asks = m.out.clone()
     for o in asks { if (o.body ?? "").contains("opencode") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opencode/big", name: "Big" }, core.Model { id: "opencode/ember", name: "Ember", free: true }] })) } }
     let post = m.form.clone().map({ move f => f.post }) ?? core.Post { name: "", model: "" }
-    assert post.model == "claude" && post.crew == "opencode:opencode/ember" && post.panes == "rex" && post.stand == "" && post.name == "otto"
+    assert post.model == "claude" && post.crew == [core.Hands { on: "opencode:opencode/ember", most: 3 }] && post.panes == "rex" && post.stand == "" && post.name == "otto"
     assert m.says("Ember") && m.says("Claude Code") && m.says("Wait until it opens")
     m.on(.Took { slot: .Form("stand"), on: "opencode:opencode/ember" })
     m.on(.Set { field: "first", value: "yes" })
-    m.on(.Took { slot: .Form("crew"), on: "claude" })
+    m.on(.Took { slot: .Form("crew/0"), on: "claude" })
     m.out = []
     m.on(.Save)
     m.sent(3000)?
     let s = m.w().seats[3].clone()
-    assert s.name == "otto" && s.stand == "opencode:opencode/ember" && s.first && s.crew == "claude" && m.at == .Home { room: "1", seat: 3 }
+    assert s.name == "otto" && s.stand == "opencode:opencode/ember" && s.first && s.crew == [core.Hands { on: "claude", most: 3 }] && m.at == .Home { room: "1", seat: 3 }
+}
+
+priv fn some(on: str, most: u64) -> core.Hands { core.Hands { on: on.clone(), most } }
+
+test "a crew is made of as many kinds as you want, in the order they get work" {
+    let m = started("x")?
+    m.on(.Go(.Fresh { room: "1" }))
+    for o in m.out.clone() { if o.path == "wish" { m.reply(o.id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude", "opencode"], panes: ["rex"], github: true })) } }
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    m.on(.Hire { slot: .Form("crew/1"), most: 1 })
+    assert m.form is .Some(f) && f.post.crew == [some("opencode:x/y", 2), some("claude", 1)]
+    m.on(.Took { slot: .Form("crew/1"), on: "pi:p#high" })
+    m.on(.Took { slot: .Form("crew_stand/1"), on: "claude" })
+    assert m.says("Move up") && m.says("At most 3 at work at once") && m.says("Pi is not installed on")
+    m.on(.Ahead(.Form("crew/1")))
+    m.out = []
+    m.on(.Save)
+    m.sent(3000)?
+    assert m.w().seats[1].crew == [core.Hands { on: "pi:p#high", stand: "claude" }, some("opencode:x/y", 2)]
+    // From the message box, at once.
+    let at = Slot.Seat { room: "1", seat: 1, field: "crew" }
+    m.on(.Go(.Home { room: "1", seat: 1 }))
+    assert m.says("3 crew")
+    m.on(.Menu(.Crew))
+    assert m.says("p, high") && m.says("Add another kind")
+    m.out = []
+    m.on(.Hire { slot: at.with("crew/1"), most: 3 })
+    m.sent(3100)?
+    assert core.size(m.w().seats[1].crew) == 4
+    // On the same as another it is one with that; the last one less, and there is no crew.
+    m.on(.Took { slot: at.with("crew/0"), on: "opencode:x/y" })
+    m.sent(3200)?
+    assert m.w().seats[1].crew == [some("opencode:x/y", 4)]
+    m.on(.Hire { slot: at.with("crew/0"), most: 0 })
+    m.sent(3300)?
+    assert m.w().seats[1].crew.is_empty() && m.says("no crew")
+    // For new captains it is a setting, also as toron 2.1 kept it.
+    let s = Slot.Put { spot: .Every, key: "crew" }
+    assert m.crew_in(s) == [some("", 3)] && crew_said("pi:p", "2", "claude") == [core.Hands { on: "pi:p", most: 2, stand: "claude" }] && crew_said("", "0", "").is_empty()
+    m.out = []
+    m.on(.Hire { slot: s.with("crew/0"), most: 5 })
+    let kept = std.json.decode<core.Mark>(m.out[0].body ?? "")?
+    assert kept.key == "set/crew" && crew_said(kept.value[1..].clone(), "", "") == [some("", 5)]
 }
 
 test "a captain is changed in place, and gone when you say so" {
@@ -522,7 +565,7 @@ test "a setting holds at once, stays in this browser, and one press takes it bac
     assert m.pref("theme") == "paper" && std.json.decode<Kept>(m.keep())?.set.len() == 1
     m.on(.Unset { spot: .Here, key: "theme" })
     assert m.pref("theme") == "toron"
-    for p in prefs() { assert p.kind is .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.key == "panes" || preset(p.key) != "" }
+    for p in prefs() { assert p.kind is .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.kind is .Crew { .. } || p.key == "panes" || preset(p.key) != "" }
     // Every page of the settings draws, and the search finds in all of them.
     for (key, _, _, _, _) in pages() { m.on(.Go(.Settings { tab: key.clone() })); let _ = view(m) }
     m.on(.Sift("glass"))
@@ -535,7 +578,7 @@ test "what is set for every project holds in each that has nothing of its own" {
     s.marks = [core.Mark { key: "set/most", value: "=5" }, core.Mark { key: "1/set/first", value: "=yes" }, core.Mark { key: "1/set/name", value: "=Lamp" }]
     assert m.feed("0 ${std.json.encode(s)}")
     let r = m.rooms[0].clone()
-    assert r.name == "Lamp" && m.ours(r, "most") == "5" && m.ours(r, "first") == "yes" && m.there("", 0, "first") is .None && m.ours(r, "tidy") == "0"
+    assert r.name == "Lamp" && m.ours(r, "first") == "yes" && m.there("", 0, "first") is .None && m.ours(r, "tidy") == "0"
     m.out = []
     m.on(.Put { spot: .Project("1"), key: "check", value: "npm test" })
     assert m.marks()? == core.Mark { key: "1/set/check", value: "=npm test" }
@@ -688,7 +731,7 @@ test "an automation is made, started by hand, paused, changed and deleted" {
     m.times()
     m.on(.Plot { field: "to", value: "own" })
     m.on(.Set { field: "model", value: "claude:haiku#low" })
-    m.on(.Set { field: "crew", value: "pi" })
+    m.on(.Took { slot: .Form("crew/0"), on: "pi" })
     m.on(.Plotted)
     m.sent(8000)?
     let y = m.w().routines[0]

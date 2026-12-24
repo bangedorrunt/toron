@@ -56,8 +56,6 @@ pub enum Msg {
     Menu { what: Menu }
     /// Goes on with a captain for a new thread.
     Who { room: str, seat: u64 }
-    /// Changes the captain that is chosen, without going to its page.
-    Turn { room: str, seat: u64, field: str, value: str }
     Ask { kind: Asking, hub: str, back: bool }
     /// What is typed into a dialog.
     Type { text: str }
@@ -66,7 +64,9 @@ pub enum Msg {
     Spot { name: str }
     Ok
     Set { field: str, value: str }
-    Crews { by: i64 }
+    /// So many of one part of a crew, and that part before the one above it.
+    Hire { slot: Slot, most: u64 }
+    Ahead { slot: Slot }
     Save
     /// Sets something, or lets it be as it was; `Toggle` has `one` in a list or takes it out.
     Put { spot: Spot, key: str, value: str }
@@ -306,7 +306,7 @@ fn Model.go(mut m: Model, move place: Place) {
             m.keys_of(room)
             // What its agents run on goes by the names that their harnesses give it.
             let r = m.room_of(room)
-            if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { for on in [r.world.seats[s].model.clone(), r.world.seats[s].crew.clone(), r.world.seats[s].stand.clone()] { if on != "" { m.list(r.hub, harness_of(on)) } } } }
+            if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { m.lists_of(r.hub, post_of(r.world.seats[s])) } }
         }
         .Agents(_) | .Routines(_) => {}
         .Routine { room, id } => m.plot_of(room, id)
@@ -320,7 +320,7 @@ fn Model.anew(mut m: Model, room: str) {
     let r = m.room_of(room)
     let name = "ada"
     for n in ["ada", "otto", "june", "ines", "milo", "vera", "hugo", "nora"] { if !m.rooms.any({ x => x.captains().any({ s => x.world.seats[s].name == n }) }) { name = n.clone(); break } }
-    m.form = .Some(Form { room: room.clone(), seat: .None, post: core.Post { name, model: m.ours(r, "captain"), words: m.ours(r, "words"), crew: m.ours(r, "crew"), most: std.text.parse_u64(m.ours(r, "most")) ?? 3, panes: m.ours(r, "panes"), stand: m.ours(r, "stand"), crew_stand: m.ours(r, "crew_stand"), first: m.ours(r, "first") == "yes" } })
+    m.form = .Some(Form { room: room.clone(), seat: .None, post: core.Post { name, model: m.ours(r, "captain"), words: m.ours(r, "words"), crew: m.crew_ours(r), panes: m.ours(r, "panes"), stand: m.ours(r, "stand"), first: m.ours(r, "first") == "yes" } })
     if m.hubs[m.hub(r.hub)].have is .None { m.wish(r.hub, .Have) }
     m.settle()
 }
@@ -340,7 +340,7 @@ fn Model.chosen(m: Model, room: str, seat: u64) -> (str, u64) {
 }
 
 fn post_of(s: core.Seat) -> core.Post {
-    core.Post { name: s.name.clone(), model: s.model.clone(), words: s.words.clone(), crew: s.crew.clone(), most: s.most, panes: s.panes.clone(), stand: s.stand.clone(), crew_stand: s.crew_stand.clone(), first: s.first }
+    core.Post { name: s.name.clone(), model: s.model.clone(), words: s.words.clone(), crew: s.crew.clone(), panes: s.panes.clone(), stand: s.stand.clone(), first: s.first }
 }
 
 /// Fills in what a new captain runs on from what is there, and asks for the lists its page shows.
@@ -353,14 +353,18 @@ fn Model.settle(mut m: Model) {
         let offered = m.offered(hub)
         let first = if offered.is_empty() { "" } else { offered[0].clone() }
         if f.post.model == "" && first != "" { f.post.model = first.clone() }
-        if f.post.crew == "" && f.post.most > 0 && first != "" { f.post.crew = if offered.contains("opencode") { "opencode" } else { first } }
+        for i in 0..f.post.crew.len() { if f.post.crew[i].on == "" && first != "" { f.post.crew[i].on = if offered.contains("opencode") { "opencode" } else { first.clone() } } }
         if f.post.panes == "" && !have.panes.is_empty() { f.post.panes = have.panes[0].clone() }
     }
-    for on in [f.post.model.clone(), f.post.crew.clone(), f.post.stand.clone(), f.post.crew_stand.clone()] { if on != "" { m.list(hub, harness_of(on)) } }
-    if f.seat is .None && f.post.crew == "opencode" {
-        for l in m.hubs[m.hub(hub)].lists { if l.harness == "opencode" && f.post.crew == "opencode" { for one in l.models { if one.free { f.post.crew = "opencode:${one.id}"; break } } } }
-    }
+    m.lists_of(hub, f.post)
+    if f.seat is .None && m.free_one(hub) is .Some(free) { for i in 0..f.post.crew.len() { if f.post.crew[i].on == "opencode" && !f.post.crew.any({ p => p.on == free }) { f.post.crew[i].on = free.clone() } } }
     m.form = .Some(f)
+}
+/// Asks for the lists of all that `p` names, so that its models go by their names.
+fn Model.lists_of(mut m: Model, hub: str, p: core.Post) {
+    let all: Vec<str> = [p.model.clone(), p.stand.clone()]
+    for h in p.crew { all.push(h.on.clone()); all.push(h.stand.clone()) }
+    for on in all { if on != "" { m.list(hub, harness_of(on)) } }
 }
 
 /// What a field of a captain becomes.
@@ -369,17 +373,13 @@ priv fn refit(mut p: core.Post, field: str, value: str) {
         "name" => p.name = value.clone()
         "words" => p.words = value.clone()
         "model" => p.model = value.clone()
-        "crew" => p.crew = value.clone()
         "stand" => p.stand = value.clone()
-        "crew_stand" => p.crew_stand = value.clone()
         "panes" => p.panes = value.clone()
         "first" => p.first = value == "yes"
-        "most" => p.most = std.text.parse_u64(value) ?? p.most
         _ => {}
     }
     // The same model is at the same limit, however hard it thinks.
     if core.bare(p.stand) == core.bare(p.model) { p.stand = "" }
-    if core.bare(p.crew_stand) == core.bare(p.crew) { p.crew_stand = "" }
 }
 
 /// Who goes on in a thread: whoever had it, or a captain that is still here.
@@ -476,6 +476,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let (hub, _, _) = m.slot(slot)
             if m.efforts(hub, on).is_empty() || m.menu != .Some(.Runs) { m.menu = .None; m.slot = .None }
             m.sift = ""
+            if part_in(slot.field()) is .Some(_) { m.puts(slot, on); return }
             match slot {
                 .Form(field) => m.on(.Set { field, value: on })
                 .Seat { room, seat, field } => {
@@ -551,12 +552,6 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.panel = true
         }
         .Who { room, seat } => { m.menu = .None; m.kept.room = room.clone(); m.kept.seat = seat; m.at = .Home { room: room.clone(), seat }; m.keys_of(room) }
-        .Turn { room, seat, field, value } => {
-            m.menu = .None
-            let post = post_of(m.room_of(room).world.seats[seat])
-            refit(mut post, field, value)
-            m.tell(room, .Lead { seat: .Some(seat), post })
-        }
         .Ask { kind, hub, back } => m.ask(kind, hub, back)
         .Type(text) => if m.dialog.clone() is .Some(d) {
             d.q = text.clone()
@@ -574,15 +569,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.form = .Some(f)
             m.settle()
         }
-        .Crews(by) => if m.form.clone() is .Some(f) {
-            let n = f.post.most.to_i64() + by
-            if n >= 0 && n <= core.CREWS.to_i64() {
-                f.post.most = n.to_u64()
-                if n == 0 { f.post.crew = ""; f.post.crew_stand = "" } else if f.post.crew == "" { f.post.crew = harness_of(f.post.model) }
-                m.form = .Some(f)
-                m.settle()
-            }
-        }
+        .Hire { slot, most } => m.hire(slot, most)
+        .Ahead(slot) => m.ahead(slot)
         .Save => if m.form.clone() is .Some(f) {
             f.post.name = f.post.name.trim()
             f.post.words = f.post.words.trim()

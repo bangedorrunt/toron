@@ -17,7 +17,7 @@ priv fn in_a_pane(all: Vec<str>) -> Finding needs { std.sys.Host } {
     let dir = "${app_home()}/doctor-${std.sys.Process.pid()}"
     defer { let _ = runs(["rm", "-r", "-f", dir.clone()]) }
     let kind = pane_kind("") ?? .Hidden
-    let name = if kind is .Rex { "Rex" } else { kind.word() }
+    let name = kind.name()
     let look: Vec<str> = ["sh", "-c", "for h; do command -v \"$$h\" >/dev/null && echo \"$$h\"; done > \"$$0.part\"; mv \"$$0.part\" \"$$0\"", "$dir/found"]
     for h in all { look.push(h.clone()) }
     if (Panes { kind, session: "toron-doctor" }).put("$dir/pane", "doctor", "/", look) is .Some(why) { return Finding { health: .Bad, text: why } }

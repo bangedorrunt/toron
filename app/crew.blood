@@ -1,0 +1,151 @@
+/// Who is in a crew: some on this and some on that, the first of whom get work first. The same rows
+/// stand on a captain's page, in the menu of the message box and in the settings.
+namespace app
+
+/// The crew that `said` sets; toron 2.1 kept one kind there, and its number and its stand-in elsewhere.
+/// Whoever has nothing in `on` runs on what toron finds.
+priv fn crew_said(said: str, most: str, stand: str) -> Vec<core.Hands> {
+    if said.starts_with("[") { return std.json.decode<Vec<core.Hands>>(said) ?? [] }
+    let n = std.text.parse_u64(most) ?? 3
+    if n == 0 { [] } else { [core.Hands { on: said.clone(), most: n, stand: stand.clone() }] }
+}
+/// The crew a new captain of this project has, and of any project of that machine.
+fn Model.crew_ours(m: Model, r: Room) -> Vec<core.Hands> { crew_said(m.ours(r, "crew"), m.ours(r, "most"), m.ours(r, "crew_stand")) }
+priv fn Model.crew_there(m: Model, hub: str) -> Vec<core.Hands> { crew_said(m.there(hub, 0, "crew") ?? "", m.there(hub, 0, "most") ?? "", m.there(hub, 0, "crew_stand") ?? "") }
+
+/// `crew/2` and `crew_stand/2` speak of the third part of a crew: which it is, and whether of what stands in.
+fn part_in(field: str) -> Option<(u64, bool)> {
+    let i = std.text.find(field, "/") ?? return .None
+    .Some((std.text.parse_u64(field[i + 1..]) ?? return .None, field[..i] == "crew_stand"))
+}
+fn Slot.field(s: Slot) -> str { match s { .Form(field) | .Seat { field, .. } => field.clone(), .Put { key, .. } => key.clone() } }
+/// The same place, another thing in it.
+fn Slot.with(s: Slot, field: str) -> Slot {
+    match s { .Form(_) => .Form(field.clone()), .Seat { room, seat, .. } => .Seat { room: room.clone(), seat, field: field.clone() }, .Put { spot, .. } => .Put { spot: spot.clone(), key: field.clone() } }
+}
+
+/// The crew that `s` is about.
+fn Model.crew_in(m: Model, s: Slot) -> Vec<core.Hands> {
+    match s {
+        .Form(_) => if m.form is .Some(f) { f.post.crew.clone() } else { [] }
+        .Seat { room, seat, .. } => { let r = m.room_of(room); if seat < r.world.seats.len() { r.world.seats[seat].crew.clone() } else { [] } }
+        .Put { spot, .. } => match spot { .Project(room) => m.crew_ours(m.room_of(room)), .Hub(hub) => m.crew_there(hub), _ => m.crew_there("") }
+    }
+}
+priv fn Model.crew_to(mut m: Model, s: Slot, crew: Vec<core.Hands>) {
+    if core.size(crew) > core.CREWS { return }
+    match s {
+        .Form(_) => if m.form.clone() is .Some(f) { f.post.crew = crew.clone(); m.form = .Some(f); m.settle() }
+        .Seat { room, seat, .. } => { let post = post_of(m.room_of(room).world.seats[seat]); post.crew = crew.clone(); m.tell(room, .Lead { seat: .Some(seat), post }) }
+        .Put { spot, .. } => m.on(.Put { spot: spot.clone(), key: "crew", value: std.json.encode(crew) })
+    }
+}
+
+priv fn without(crew: Vec<core.Hands>, n: u64) -> Vec<core.Hands> { [crew[i].clone() for i in 0..crew.len() if i != n] }
+
+/// So many of the part that `s` names; one more part when it is not there yet, and none of it with 0.
+fn Model.hire(mut m: Model, s: Slot, most: u64) {
+    let crew = m.crew_in(s)
+    let (n, _) = part_in(s.field()) ?? return
+    if n < crew.len() { if most == 0 { crew = without(crew, n) } else { crew[n].most = most } } else {
+        let (hub, _, _) = m.slot(s)
+        let on = m.other_kind(hub, crew)
+        if on == "" && !crew.is_empty() { return }
+        crew.push(core.Hands { on, most })
+    }
+    m.crew_to(s, crew)
+}
+/// The part that `s` names gets work before the one it stood behind.
+fn Model.ahead(mut m: Model, s: Slot) {
+    let crew = m.crew_in(s)
+    let (n, _) = part_in(s.field()) ?? return
+    if n == 0 || n >= crew.len() { return }
+    let one = crew[n].clone()
+    crew[n] = crew[n - 1].clone()
+    crew[n - 1] = one
+    m.crew_to(s, crew)
+}
+/// The part that `s` names runs on `on`, or has it stand in. On what others run on already, it is one with them.
+fn Model.puts(mut m: Model, s: Slot, on: str) {
+    let crew = m.crew_in(s)
+    let (n, stands) = part_in(s.field()) ?? return
+    if n >= crew.len() { return }
+    if stands { crew[n].stand = on.clone() } else {
+        crew[n].on = on.clone()
+        for i in 0..crew.len() { if i != n && crew[i].on == on { crew[i].most += crew[n].most; crew = without(crew, n); break } }
+    }
+    // The same model is at the same limit, however hard it thinks.
+    for i in 0..crew.len() { if core.bare(crew[i].stand) == core.bare(crew[i].on) { crew[i].stand = "" } }
+    m.crew_to(s, crew)
+}
+
+/// Something that nobody in `crew` runs on yet: another harness, or else another model. Nothing that costs
+/// money by the call is chosen for you.
+priv fn Model.other_kind(m: Model, hub: str, crew: Vec<core.Hands>) -> str {
+    let all = m.offered(hub)
+    let used = [if p.on == "" { "opencode" } else { harness_of(p.on) } for p in crew]
+    for h in all { if !used.contains(h) { return if h == "opencode" { m.free_one(hub) ?? h.clone() } else { h.clone() } } }
+    for h in all { for one in m.models_of(hub, h) { let on = "$h:${one.id}"; if (one.free || h != "opencode") && !crew.any({ p => core.bare(p.on) == on }) { return on } } }
+    ""
+}
+/// A model of OpenCode that costs nothing.
+fn Model.free_one(m: Model, hub: str) -> Option<str> {
+    for l in m.hubs[m.hub(hub)].lists { if l.harness == "opencode" { for one in l.models { if one.free { return .Some("opencode:${one.id}") } } } }
+    .None
+}
+
+// How it is drawn
+
+priv fn count_of(m: Model, s: Slot, hub: str, p: core.Hands, room: bool) -> Node {
+    let who = if p.on == "" { "the crew" } else { m.model_words(hub, core.bare(p.on)) }
+    el("span", "num3", [
+        words("button", "", "−").with("aria-label", "One less on $who").when("click", .Hire { slot: s.clone(), most: p.most - 1 })
+        words("span", "num", "${p.most}")
+        words("button", if room { "" } else { "off" }, "+").with("aria-label", "One more on $who").when("click", if room { .Hire { slot: s.clone(), most: p.most + 1 } } else { .Stay })
+    ])
+}
+
+/// Every part of the crew that `s` is about, with what it runs on, how many, and what stands in; `none` is
+/// what a part says that runs on nothing yet.
+fn crew_rows(m: Model, s: Slot, none: str) -> Vec<Node> {
+    let (hub, _, _) = m.slot(s)
+    let crew = m.crew_in(s)
+    let room = core.size(crew) < core.CREWS
+    let have = m.hubs[m.hub(hub)].have.clone()
+    let out: Vec<Node> = []
+    for n in 0..crew.len() {
+        let p = crew[n]
+        let at = s.with("crew/$n")
+        let kids: Vec<Node> = []
+        let runs = runs_field(m, at, none)
+        let more = runs[1..].to_vec()
+        kids.push(el("div", "of", [runs[0].clone(), count_of(m, at, hub, p, room)]))
+        for x in more { kids.push(x.clone()) }
+        let h = harness_of(p.on)
+        if p.on != "" && have is .Some(x) && !x.harnesses.contains(h) { kids.push(words("small", "", "${harness_name(h)} is not installed on ${m.machine(hub)}. ${if crew.len() > 1 { "The others get its work until it is." } else { "Nobody comes until it is." }}")) }
+        let stand = runs_field(m, s.with("crew_stand/$n"), if crew.len() > 1 { "The others go on" } else { "Wait until it opens" })
+        let levels = stand[1..].to_vec()
+        kids.push(el("div", "of", [words("span", "small mute", "At its limit"), stand[0].clone()]))
+        for x in levels { kids.push(x.clone()) }
+        if n > 0 { kids.push(el("div", "", [btn("Move up", "sm", .Ahead { slot: at })])) }
+        out.push(el("div", "hands", kids).keyed("hands$n"))
+    }
+    if room && (crew.is_empty() || m.other_kind(hub, crew) != "") { out.push(btn(if crew.is_empty() { "Give it a crew" } else { "Add another kind" }, "sm", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
+    let n = core.size(crew)
+    out.push(words("small", "", if n == 0 { "Without a crew it only answers and plans." } else if crew.len() == 1 { "They come when there is work and go when there is none." } else { "At most $n at work at once. They come when there is work, the upper ones first, and take over from each other at a limit." }))
+    out
+}
+
+/// The same in a menu, where only how many and on what fits.
+fn crew_menu(m: Model, s: Slot) -> Vec<Node> {
+    let (hub, _, _) = m.slot(s)
+    let crew = m.crew_in(s)
+    let room = core.size(crew) < core.CREWS
+    let out: Vec<Node> = [words("div", "lab", if crew.is_empty() { "It has no crew" } else { "At work at once, at most" })]
+    for n in 0..crew.len() {
+        let at = s.with("crew/$n")
+        out.push(el("div", "pair", [el("button", "pick", [mark_of(harness_of(crew[n].on)), words("span", "grow cut", m.model_words(hub, crew[n].on))]).with("title", "What these run on, and how hard it thinks").when("click", .Runs(at.clone())), count_of(m, at, hub, crew[n], room)]).keyed("hands$n"))
+    }
+    if room && (crew.is_empty() || m.other_kind(hub, crew) != "") { out.push(el("button", "pick", [icon("plus"), words("span", "grow", if crew.is_empty() { "Give it a crew" } else { "Add another kind" })]).when("click", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
+    out
+}

@@ -27,13 +27,9 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
     kids.push(field("When its limit is reached", runs_field(m, .Form("stand"), "Wait until it opens")))
     kids.push(field("What $name always keeps in mind", [entry("textarea", "words", p.words, "For example: no new dependencies. Ask me before anything that changes the database.", "What it keeps in mind").with("rows", "3"), words("small", "", "Its crew is told this too.")]))
     kids.push(words("h2", "", "Its crew"))
-    kids.push(field("At work at once, at most", [el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Crews(-1)), words("span", "num", "${p.most}"), words("button", "", "+").with("aria-label", "One more").when("click", .Crews(1))]), words("small", "", if p.most == 0 { "Without a crew it only answers and plans." } else { "They come when there is work and go when there is none." })]))
-    if p.most > 0 {
-        kids.push(field("Runs on", runs_field(m, .Form("crew"), "Choose what it runs on")))
-        let stand = runs_field(m, .Form("crew_stand"), "Wait until it opens")
-        stand.push(words("small", "", "Only what you choose here ever stands in. One that costs money does so only because you chose it."))
-        kids.push(field("When the crew’s limit is reached", stand))
-    }
+    let crew = crew_rows(m, .Form("crew"), "Choose what it runs on")
+    if !p.crew.is_empty() { crew.push(words("small", "", "Only what you choose here ever stands in. One that costs money does so only because you chose it.")) }
+    kids.push(el("div", "fld", crew))
     let kinds: Vec<(str, str, str)> = []
     for k in ["rex", "herd-core", "tmux"] { let there = have is .Some(h) && h.panes.any({ x => x == k }); if there || k != "tmux" { kinds.push((k.clone(), panes_name(k), if there { "Ready on ${m.machine(r.hub)}" } else { "Not installed there" })) } }
     kids.push(field("They work in panes of", [seg("panes", p.panes, kinds)]))

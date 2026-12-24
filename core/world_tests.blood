@@ -216,7 +216,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     }
     if m.lead {
         // The captains are alike, so one of them is changed.
-        for most in [0u64, 1] { out.push(.Lead { seat: .Some(1), post: Post { name: "one", model: "b:big", crew: if most == 0 { "" } else { "b:small" }, most } }) }
+        for crew in crews("|b:small|b:small a:small") { out.push(.Lead { seat: .Some(1), post: Post { name: "one", model: "b:big", crew: crew.clone() } }) }
         for c in [1u64, 2] { out.push(.Hire { of: c, name: "new${w.seats.len()}" }) }
         if w.staff() is .Some(x) { out.push(x) }
     }
@@ -344,11 +344,14 @@ priv fn doors() -> Vec<In> {
     ]
 }
 
+/// Crews, with a `|` between them, of one on each of what stands there.
+fn crews(all: str) -> Vec<Vec<Hands>> { [[Hands { on: x.clone() } for x in one.split(" ") if x != ""] for one in all.split("|")] }
+
 /// You and two captains with an objective each, who hire for themselves.
 priv fn two() -> Vec<In> {
     [
-        .Lead { seat: .None, post: Post { name: "one", model: "a:big", crew: "a:small", most: 1 } }
-        .Lead { seat: .None, post: Post { name: "two", model: "a:big", crew: "a:small", most: 1 } }
+        .Lead { seat: .None, post: Post { name: "one", model: "a:big", crew: [Hands { on: "a:small", most: 1 }] } }
+        .Lead { seat: .None, post: Post { name: "two", model: "a:big", crew: [Hands { on: "a:small", most: 1 }] } }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "", after: [] }
     ]
@@ -358,7 +361,7 @@ priv fn two() -> Vec<In> {
 /// model to stand in.
 priv fn shy(m: Small) -> Vec<In> {
     [
-        .Lead { seat: .None, post: Post { name: "captain", model: "a:big", crew: "a:small", most: 1, stand: if m.stand { "b:big" } else { "" }, crew_stand: if m.stand { "b:small" } else { "" }, first: m.talk } }
+        .Lead { seat: .None, post: Post { name: "captain", model: "a:big", crew: [Hands { on: "a:small", stand: if m.stand { "b:small" } else { "" } }], stand: if m.stand { "b:big" } else { "" }, first: m.talk } }
         .Join { name: "crew", role: .Crew, model: "a:small" }
         .Join { name: "other", role: .Crew, model: "a:small" }
         .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [], plan: m.talk }
@@ -488,7 +491,7 @@ test "a name is one word that nobody here has, and whoever had it before keeps i
 test "a captain hires for its own work alone, side by side, and lets go of whom it no longer may have" {
     let w = World.new()
     for x in two() { does(mut w, x) }
-    does(mut w, .Lead { seat: .Some(1), post: Post { name: "one", model: "a:big", words: "No new dependencies.", crew: "a:small", most: 3 } })
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "one", model: "a:big", words: "No new dependencies.", crew: [Hands { on: "a:small", most: 3 }] } })
     for n in 0..3 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }
     for _ in 0..9 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
     // Three pieces, three crew, one each; the other captain has nothing to hand out and hired nobody.
@@ -496,7 +499,7 @@ test "a captain hires for its own work alone, side by side, and lets go of whom 
     for a in 2..5 { assert w.asks[a].to is .Some(s) && w.seats[s].of == .Some(1) && w.duties(s).len() == 1 }
     assert w.brief(3).contains("Always keep in mind: No new dependencies.") && w.brief(3).contains("work for one")
     // On another model all of them start anew; with fewer, whoever is free goes.
-    does(mut w, .Lead { seat: .Some(1), post: Post { name: "uno", model: "b:big", crew: "b:small", most: 1 } })
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "uno", model: "b:big", crew: [Hands { on: "b:small", most: 1 }] } })
     for s in w.crew_of(1) { assert w.seats[s].model == "b:small" }
     assert w.staff() is .None && w.handle(1) == "one"
     does(mut w, .Drop { by: YOU, epoch: 0, ask: 0, why: "" })
@@ -504,7 +507,69 @@ test "a captain hires for its own work alone, side by side, and lets go of whom 
     assert w.crew_of(1).len() == 1
     does(mut w, .Retire(1))
     assert w.crew_of(1).is_empty() && w.step(.Lead { seat: .Some(1), post: Post { name: "one", model: "x" } }) == .Some(.Ended)
-    assert w.step(.Lead { seat: .Some(2), post: Post { name: "two", model: "x", crew: "y", most: 0 } }) == .Some(.NotNow)
+    assert w.step(.Lead { seat: .Some(2), post: Post { name: "two", model: "x", crew: [Hands { on: "y", most: 0 }] } }) == .Some(.NotNow)
+}
+
+priv fn hands(a: u64, b: u64) -> Vec<Hands> { [Hands { on: "a:small", most: a }, Hands { on: "b:small", most: b, stand: "c:small" }] }
+priv fn work(mut w: World) needs { std.test.Asserts } { does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "y", after: [] }) }
+priv fn staffed(mut w: World) needs { std.test.Asserts } { for _ in 0..9 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } } }
+
+test "a crew of two kinds: the first gets work first, a limit on one leaves the other, and a change moves whom it has to" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: hands(2, 1) } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
+    assert w.brief(1).contains("up to 2 more crew on a:small") && w.brief(1).contains("up to 1 more crew on b:small")
+    // One of the first kind has work and meets the limit, with nobody else there yet: somebody of the other
+    // comes for it, also with another of the first at rest, who would only be refused as well.
+    for two in [false, true] {
+        let few = w.clone()
+        work(mut few)
+        staffed(mut few)
+        if two { work(mut few); staffed(mut few); does(mut few, .Drop { by: YOU, epoch: 0, ask: few.duties(3)[0], why: "" }) }
+        does(mut few, .Called(2))
+        does(mut few, .Cap { seat: 2, epoch: 1, until: 9_000_000, why: "limit" })
+        assert few.next([], 0, false, []) == .Some(.Release(2))
+        does(mut few, .Release(2))
+        staffed(mut few)
+        let last = few.seats.len() - 1
+        assert few.seats[last].model == "b:small" && few.duties(last).len() == 1 && few.crew_of(1).len() == (if two { 3 } else { 2 })
+    }
+    for _ in 0..3 { work(mut w) }
+    staffed(mut w)
+    assert [w.seats[s].model.clone() for s in w.crew_of(1)] == ["a:small", "a:small", "b:small"] && w.pool().is_empty()
+    // A limit on the first: nobody on it takes what comes, and the other kind does.
+    let shut = w.clone()
+    does(mut shut, .Drop { by: YOU, epoch: 0, ask: shut.duties(4)[0], why: "" })
+    does(mut shut, .Called(2))
+    does(mut shut, .Cap { seat: 2, epoch: 1, until: 9_000_000, why: "limit" })
+    assert shut.next([], 0, false, []) == .Some(.Release(2))
+    does(mut shut, .Release(2))
+    staffed(mut shut)
+    assert shut.duties(2).is_empty() && shut.duties(4).len() == 1
+    // One is free on each: the first in your order is taken.
+    let one = w.clone()
+    for s in [3u64, 4] { does(mut one, .Drop { by: YOU, epoch: 0, ask: one.duties(s)[0], why: "" }) }
+    work(mut one)
+    staffed(mut one)
+    assert one.duties(3).len() == 1 && one.duties(4).is_empty()
+    // The other way round, nobody has to change.
+    let turned = w.clone()
+    does(mut turned, .Lead { seat: .Some(1), post: Post { name: "ada", model: "a:big", crew: [hands(2, 1)[1].clone(), hands(2, 1)[0].clone()] } })
+    assert [turned.seats[s].model.clone() for s in turned.crew_of(1)] == ["a:small", "a:small", "b:small"]
+    // Of whom there are too many now, those at rest move first, and what is at work and wanted stays.
+    let less = w.clone()
+    does(mut less, .Drop { by: YOU, epoch: 0, ask: less.duties(2)[0], why: "" })
+    does(mut less, .Lead { seat: .Some(1), post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small" }, Hands { on: "a:other", most: 2 }] } })
+    assert [less.seats[s].model.clone() for s in less.crew_of(1)] == ["a:other", "a:small", "a:other"] && less.seats[4].stand == ""
+    // Fewer in all: the last stays until its work is done.
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "ada", model: "a:big", crew: hands(1, 1) } })
+    assert w.crew_of(1).len() == 3 && w.staff() is .None
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: w.duties(3)[0], why: "" })
+    staffed(mut w)
+    assert [w.seats[s].model.clone() for s in w.crew_of(1)] == ["a:small", "b:small"]
+    for bad in [hands(12, 1), hands(1, 0), [Hands { on: "a:small" }, Hands { on: "a:small" }], [Hands { on: "a:small", stand: "a:small" }]] {
+        assert w.step(.Lead { seat: .Some(1), post: Post { name: "ada", model: "a:big", crew: bad.clone() } }) == .Some(.NotNow)
+    }
 }
 
 test "a captain on a new model is not rung in its old session" {
@@ -697,7 +762,7 @@ test "news arrives though panes are closed and do not open" { provide { std.sys.
 
 test "a captain shows its plan, and nothing starts before your yes" {
     let w = World.new()
-    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 2 } })
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 2 }] } })
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Make it fast", after: [], plan: true })
     assert w.brief(1).contains("wants to see the plan")
     // A question alone is no plan yet.
@@ -728,7 +793,7 @@ test "a captain shows its plan, and nothing starts before your yes" {
 
 test "a stand-in goes on where a limit stopped the work, and gives way when that opens" {
     let w = World.new()
-    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 2, crew_stand: "b:small" } })
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 2, stand: "b:small" }] } })
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
     for n in 0..2 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "$n", review: false }, text: "$n", after: [] }) }
     for _ in 0..4 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
@@ -763,7 +828,7 @@ test "a stand-in goes on where a limit stopped the work, and gives way when that
 test "what you want to see lands after your look, also when an agent judged it before" {
     for review in [false, true] {
         let w = World.new()
-        does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: "a:small", most: 1, first: true } })
+        does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 1 }], first: true } })
         does(mut w, .Join { name: "rev", role: .Reviewer, model: "b" })
         does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
         does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review }, text: "y", after: [] })

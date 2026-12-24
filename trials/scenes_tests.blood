@@ -164,6 +164,24 @@ test "a captain's own crew comes when there is work for it, knows its words, and
     assert crew_of(h.world()?, 1).is_empty()
 } }
 
+test "a crew of two kinds, one of which does not start: the other does its work" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/mine", "#!/bin/sh\nexec me ${h.top}/$$TORON_SEAT\n")?
+    program("${h.top}/bin/broken", "#!/bin/sh\nexit 1\n")?
+    assert h.cmd(["captain", "ada", "sh:mine", "--crew", "1", "sh:broken", "--crew", "2", "sh:mine", "--crew-stand-in", "claude"]).ok
+    assert h.world()?.seats[1].crew == [core.Hands { on: "sh:broken" }, core.Hands { on: "sh:mine", most: 2, stand: "claude" }]
+    let ada = h.seat("ada")
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\"}]}")
+    assert until(60_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
+    let w = h.world()?
+    assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
+    let other = h.seat(w.seats[3].name)
+    assert other.start()?.contains("one is ten") && h.status().contains("waits: its program ended")
+} }
+
 test "SC-24 what comes back by the clock and was missed comes once" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()

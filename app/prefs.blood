@@ -15,6 +15,8 @@ pub enum Kind {
     Long { hint: str }
     /// A harness, its model and how hard that thinks; `none` is what it says without one.
     Runs { none: str }
+    /// Who is in a crew.
+    Crew { none: str }
 }
 
 pub struct Pref { page: str, reach: Reach, key: str, name: str, about: str, kind: Kind }
@@ -26,7 +28,7 @@ fn preset(key: str) -> str {
         "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "used" => "yes"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes"
-        "most" => "3", "first" => "no", "tidy" => "0", "resume" => "yes", "awake" => "no", "run" => "any", "pin" => "no"
+        "first" => "no", "tidy" => "0", "resume" => "yes", "awake" => "no", "run" => "any", "pin" => "no"
         _ => ""
     }
 }
@@ -76,9 +78,7 @@ fn prefs() -> Vec<Pref> {
         a("fresh", .Each, "captain", "A new captain runs on", "", .Runs { none: "The first that is installed" })
         a("fresh", .Each, "stand", "When its limit is reached", "Only what you choose here ever stands in", .Runs { none: "Wait until it opens" })
         a("fresh", .Each, "words", "What a new captain keeps in mind", "It stands in each new captain, where you can change it", .Long { hint: "For example: no new dependencies." })
-        a("fresh", .Each, "most", "Crew at work at once, at most", "", .Number { low: 0, high: core.CREWS, by: 1, unit: "" })
-        a("fresh", .Each, "crew", "Its crew runs on", "", .Runs { none: "A free model of OpenCode, or as the captain" })
-        a("fresh", .Each, "crew_stand", "When the crew’s limit is reached", "", .Runs { none: "Wait until it opens" })
+        a("fresh", .Each, "crew", "Its crew", "", .Crew { none: "A free model of OpenCode, or as the captain" })
         a("fresh", .Each, "panes", "They work in panes of", "", .Pick { all: [("", "The first there is"), ("rex", "Rex"), ("herd-core", "Herdr-Core"), ("tmux", "tmux")] })
         a("fresh", .Each, "first", "Look before anything goes to main", "", .Switch)
 
@@ -165,7 +165,7 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     let name: Vec<Node> = [text(p.name)]
     if yours { name.push(tool("rotate-ccw", if inherits { "${p.name}: as for every project" } else { "${p.name}: as it was" }, .Unset { spot: spot.clone(), key: p.key.clone() }, "undo")) }
     let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
-    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. }
+    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. }
     kids.push(control(m, p, spot, now))
     el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
 }
@@ -201,6 +201,7 @@ priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
         .Words(hint) => typed_in("input", now, hint, p.name, to)
         .Long(hint) => typed_in("textarea", now, hint, p.name, to).with("rows", "3")
         .Runs(none) => el("div", "", runs_field(m, .Put { spot: spot.clone(), key: p.key.clone() }, none))
+        .Crew(none) => el("div", "", crew_rows(m, .Put { spot: spot.clone(), key: p.key.clone() }, none))
     }
 }
 

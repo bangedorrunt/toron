@@ -5,7 +5,7 @@ namespace app
 /// What is being chosen for.
 @derive(Eq)
 pub enum Slot {
-    /// The captain on the page: its `model`, `stand`, `crew` or `crew_stand`.
+    /// The captain on the page: its `model` or `stand`, or of the parts of its crew `crew/0`, `crew_stand/0` and on.
     Form { field: str }
     /// The same of a captain that is at work, from the message box.
     Seat { room: str, seat: u64, field: str }
@@ -16,6 +16,11 @@ const HARNESSES: [str; 3] = ["claude", "opencode", "pi"]
 
 /// The machine a slot speaks of, what stands in it now, and what it is for.
 fn Model.slot(m: Model, s: Slot) -> (str, str, str) {
+    if part_in(s.field()) is .Some((n, stands)) {
+        let hub = match s { .Form(_) => if m.form is .Some(f) { m.room_of(f.room).hub } else { "" }, .Seat { room, .. } => m.room_of(room).hub, .Put { spot, .. } => match spot { .Project(room) => m.room_of(room).hub, .Hub(hub) => hub.clone(), _ => "" } }
+        let crew = m.crew_in(s)
+        return (hub, if n >= crew.len() { "" } else if stands { crew[n].stand.clone() } else { crew[n].on.clone() }, if stands { "Stands in for these" } else { "These of the crew run on" })
+    }
     match s {
         .Form(field) => if m.form is .Some(f) { (m.room_of(f.room).hub, on_of(f.post, field), slot_name(field)) } else { ("", "", "") }
         .Seat { room, seat, field } => { let r = m.room_of(room); if seat < r.world.seats.len() { (r.hub.clone(), on_of(post_of(r.world.seats[seat]), field), slot_name(field)) } else { ("", "", "") } }
@@ -27,8 +32,8 @@ fn Model.slot(m: Model, s: Slot) -> (str, str, str) {
     }
 }
 
-priv fn on_of(p: core.Post, field: str) -> str { match field { "stand" => p.stand.clone(), "crew" => p.crew.clone(), "crew_stand" => p.crew_stand.clone(), _ => p.model.clone() } }
-priv fn slot_name(field: str) -> str { match field { "stand" => "Stands in at a limit", "crew" => "The crew runs on", "crew_stand" => "Stands in for the crew", _ => "Runs on" } }
+priv fn on_of(p: core.Post, field: str) -> str { match field { "stand" => p.stand.clone(), _ => p.model.clone() } }
+priv fn slot_name(field: str) -> str { match field { "stand" => "Stands in at a limit", _ => "Runs on" } }
 
 // What there is
 
@@ -190,11 +195,11 @@ priv fn model_row(m: Model, slot: Slot, hub: str, h: str, one: core.Model, star:
 }
 
 /// Whether a slot may stand empty, and what that means there.
-priv fn may_be_none(s: Slot) -> bool { match s { .Form(field) | .Seat { field, .. } => field == "stand" || field == "crew_stand", .Put { .. } => true } }
+priv fn may_be_none(s: Slot) -> bool { match s { .Form(field) | .Seat { field, .. } => field.contains("stand"), .Put { .. } => true } }
 priv fn none_word(s: Slot) -> str {
     match s {
         .Form { .. } | .Seat { .. } => "Wait until it opens"
-        .Put { spot, key } => if key == "stand" || key == "crew_stand" { "Wait until it opens" } else if spot is .Project(_) { "As for every project" } else { "Let toron choose" }
+        .Put { spot, key } => if key.contains("stand") { "Wait until it opens" } else if spot is .Project(_) { "As for every project" } else { "Let toron choose" }
     }
 }
 

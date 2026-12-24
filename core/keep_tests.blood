@@ -21,8 +21,11 @@ priv struct Shop {
 @derive(Copy)
 priv struct Close {
     asks: u64
-    /// Whether a crew works under the captain.
+    /// Whether a crew works under the captain, and whether it is of two kinds.
     crew: bool = false
+    mixed: bool = false
+    /// Whether you may want fewer. Whoever comes and goes then uses up seats, of which there are few here.
+    fewer: bool = false
     /// Whether another model stands in.
     stand: bool = false
 }
@@ -60,21 +63,22 @@ priv fn Shop.lives(s: Shop) -> Vec<Life> {
 
 priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
     let w = s.w
-    let out: Vec<Go> = [.Next, .Fall, .Back]
+    let out: Vec<Go> = if m.mixed { [.Next] } else { [.Next, .Fall, .Back] }
     for n in s.unseen { out.push(.Again(n)) }
     for n in 1..w.seats.len() {
         let one = w.seats[n]
-        if one.at is .Called && !s.procs.any({ p => p.seat == n && p.epoch == one.epoch }) { out.push(.Come(n)); out.push(.Unseen(n)) }
+        if one.at is .Called && !s.procs.any({ p => p.seat == n && p.epoch == one.epoch }) { out.push(.Come(n)); if !m.mixed { out.push(.Unseen(n)) } }
         if one.at is .Called | .Busy | .Idle && s.settled && !s.lives().any({ l => l.seat == n && l.epoch == one.epoch }) { out.push(.Lost(n)) }
         out.push(.Say(.Uncap(n)))
-        out.push(.Say(.Cap { seat: n, epoch: one.epoch, until: HELD, why: "" }))
-        out.push(.Say(.Retire(n)))
+        // What you do to one agent is the same whatever its crew is made of.
+        if !m.mixed { out.push(.Say(.Cap { seat: n, epoch: one.epoch, until: HELD, why: "" })); out.push(.Say(.Retire(n))) }
         if one.role is .Captain {
             for model in ["a:big", "b:big"] { for panes in ["", "rex"] {
                 // For two seats at once the panes say nothing that the models do not.
                 if m.crew && panes != "" { continue }
-                for most in 0..(if m.crew { 2u64 } else { 1u64 }) {
-                    out.push(.Say(.Lead { seat: .Some(n), post: Post { name: "ada", model: model.clone(), panes: panes.clone(), crew: if most == 0 { "" } else if model == "a:big" { "a:small" } else { "b:small" }, most, stand: if m.stand { "c:big" } else { "" } } }))
+                if m.mixed && model == "b:big" { continue }
+                for crew in crews(if m.mixed { if m.fewer { "|a:small|b:small a:small|a:small c:small" } else { "a:small b:small|b:small a:small|a:small c:small" } } else if !m.crew { "" } else if model == "a:big" { "|a:small" } else { "|b:small" }) {
+                    out.push(.Say(.Lead { seat: .Some(n), post: Post { name: "ada", model: model.clone(), panes: panes.clone(), crew: crew.clone(), stand: if m.stand { "c:big" } else { "" } } }))
                 }
             } }
             if w.asks.len() < m.asks { out.push(.Say(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(n), kind: .Reply { choices: [] }, text: "", after: [] })) }
@@ -82,7 +86,7 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
     }
     for p in s.procs {
         out.push(.Gone(p))
-        out.push(.Alone(p))
+        if !m.mixed { out.push(.Alone(p)) }
         // Whatever a process still says before it is gone.
         let (seat, epoch) = (p.seat, p.epoch)
         if w.seats[seat].at is .Called { out.push(.Say(.TurnStart { seat, epoch })) }
@@ -182,11 +186,12 @@ priv fn Shop.settle(mut s: Shop) {
 @derive(Copy, Eq)
 priv struct Pick { nth: u32, law: Option<Push> }
 @derive(Copy, Eq)
-priv enum Push { Next, Come { seat: u64 }, Start { seat: u64 }, End { seat: u64 }, Ends { seat: u64 }, Uncap { seat: u64 }, Back, Lost { seat: u64 }, Again { seat: u64 } }
+priv enum Push { Next, Calls { seat: u64 }, Come { seat: u64 }, Start { seat: u64 }, End { seat: u64 }, Ends { seat: u64 }, Uncap { seat: u64 }, Back, Lost { seat: u64 }, Again { seat: u64 } }
 
-priv fn push_of(s: Shop, g: Go) -> Option<Push> {
+priv fn push_of(m: Close, s: Shop, g: Go) -> Option<Push> {
     match g {
-        .Next => .Some(.Next)
+        // toron does what is next until nothing is left to do, so nobody waits behind another crew for ever.
+        .Next => { if m.mixed && s.w.next(s.lives(), 0, false, []) is .Some(x) && x is .Called(n) { .Some(.Calls(n)) } else { .Some(.Next) } }
         .Back => .Some(.Back)
         .Come(seat) => .Some(.Come(seat))
         .Lost(seat) => .Some(.Lost(seat))
@@ -203,14 +208,18 @@ priv fn push_of(s: Shop, g: Go) -> Option<Push> {
 impl verify.Model<Shop, Pick> for Close {
     fn init(m: Self, mut out: Vec<Shop>) {
         let w = World.new()
-        assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: if m.crew { "a:small" } else { "" }, most: if m.crew { 1 } else { 0 }, stand: if m.stand { "c:big" } else { "" } } }) is .None
+        assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: crews(if m.mixed { "a:small b:small" } else if m.crew { "a:small" } else { "" })[0].clone(), stand: if m.stand { "c:big" } else { "" } } }) is .None
+        if m.mixed {
+            assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
+            for _ in 1..m.asks { assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] }) is .None }
+        }
         out.push(Shop { w: move w })
     }
     fn actions(m: Self, s: Shop, mut out: Vec<Pick>) {
         let all = m.moves(s)
         for i in 0..all.len() {
             let now = s.clone()
-            if now.does(all[i]) && now.w.asks.len() <= m.asks && now.w.seats.len() <= 3 { out.push(Pick { nth: i.to_u32(), law: push_of(s, all[i]) }) }
+            if now.does(all[i]) && now.w.asks.len() <= m.asks && now.w.seats.len() <= (if m.fewer { 5 } else if m.mixed { 4 } else { 3 }) { out.push(Pick { nth: i.to_u32(), law: push_of(m, s, all[i]) }) }
         }
     }
     fn step(m: Self, s: Shop, act: Pick) -> Option<Shop> {
@@ -251,23 +260,23 @@ impl verify.Temporal<Shop, Pick, Want, Push> for Close {
     }
     fn law(_m: Self, a: Pick) -> Option<Push> { a.law }
     fn law_bit(_m: Self, law: Push) -> u8 {
-        let bit = match law { .Next => 0, .Back => 1, .Come(s) => 2 + s, .Start(s) => 4 + s, .End(s) => 6 + s, .Ends(s) => 8 + s, .Uncap(s) => 10 + s, .Lost(s) => 12 + s, .Again(s) => 14 + s }
+        let bit = match law { .Next => 0, .Back => 1, .Come(s) => 1 + s, .Start(s) => 4 + s, .End(s) => 7 + s, .Ends(s) => 10 + s, .Uncap(s) => 13 + s, .Lost(s) => 16 + s, .Again(s) => 19 + s, .Calls(s) => 22 + s }
         bit.to_u8()
     }
-    fn properties(_m: Self, mut props: Vec<verify.Property<Want>>, mut fair: Vec<verify.Fairness<Push>>) {
+    fn properties(m: Self, mut props: Vec<verify.Property<Want>>, mut fair: Vec<verify.Fairness<Push>>) {
         // As long as toron stays up, panes open and agents begin, now and then.
         fair.push(.Strong { law: .Next })
-        fair.push(.Weak { law: .Back })
-        for seat in 1..3 {
+        if !m.mixed { fair.push(.Weak { law: .Back }) }
+        for seat in 1..(if m.mixed { 4u64 } else { 3 }) {
             for pred in [Want.Told(seat), Want.Fits(seat), Want.Over(seat)] { props.push(.AlwaysEventually { pred }) }
-            for law in [Push.Come(seat), Push.Start(seat), Push.End(seat), Push.Ends(seat), Push.Uncap(seat), Push.Lost(seat), Push.Again(seat)] { fair.push(.Strong { law }) }
+            for law in [Push.Come(seat), Push.Start(seat), Push.End(seat), Push.Ends(seat), Push.Uncap(seat), Push.Lost(seat), Push.Again(seat), Push.Calls(seat)] { fair.push(.Strong { law }) }
         }
     }
 }
 
 priv fn Go.word(g: Go) -> str {
     match g {
-        .Say(x) => "${x.word()} ${x.detail()}${if x is .Lead { post, .. } { "${post.model} in '${post.panes}' crew ${post.most}" } else { "" }}"
+        .Say(x) => "${x.word()} ${x.detail()}${if x is .Lead { post, .. } { "${post.model} in '${post.panes}' crew ${std.text.join([p.on.clone() for p in post.crew], " and ")}" } else { "" }}"
         .Next => "toron does what is next"
         .Come(s) => "the process of $s comes"
         .Gone(p) => "process ${p.epoch} of ${p.seat} ends"
@@ -312,12 +321,14 @@ priv fn kept(name: str, m: Close, most: u64) needs { std.sys.Stdio, std.test.Ass
     let sp = verify.spec<Close, Shop, Pick>(m)
     let found = sp.try_explore(.{ name: name.clone(), max_states: .Some(most) })
     told(name, m, found.verdict.clone())
-    told("$name, in the end,", m, sp.try_liveness(found.space, .{ name: name.clone() }))
+    if !m.fewer { told("$name, in the end,", m, sp.try_liveness(found.space, .{ name: name.clone() })) }
 }
 
 test "a captain, its processes and all that can happen to both" { provide { std.sys.Host } { kept("captain", Close { asks: 1 }, 700_000) } }
 test "a captain with a stand-in, its processes and all that can happen to both" { provide { std.sys.Host } { kept("stand-in", Close { asks: 1, stand: true }, 700_000) } }
 test "a captain, its crew, their processes and all that can happen to them" { provide { std.sys.Host } { kept("crew", Close { asks: 2, crew: true }, 700_000) } }
+test "a captain and a crew of two kinds that change under it" { provide { std.sys.Host } { kept("two kinds", Close { asks: 3, crew: true, mixed: true }, 700_000) } }
+test "a crew of two kinds of which you want fewer" { provide { std.sys.Host } { kept("fewer", Close { asks: 3, crew: true, mixed: true, fewer: true }, 700_000) } }
 
 test "a process of an earlier launch has to end, whatever its agent does now" {
     let w = World.new()

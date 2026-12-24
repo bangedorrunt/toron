@@ -39,7 +39,10 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said
                     let _ = try std.sys.Fs.remove(h.session_file(seat))
                     h.give_up(now, seat, epoch, "its context was full")?
                 }
-                .Broken => h.give_up(now, seat, epoch, clip(said))?
+                .Ended => h.give_up(now, seat, epoch, clip(said))?
+                // What fails again and again gives as little as at a limit, and the others go on; with
+                // nobody else, whoever asked is asked.
+                .Broken => if h.world.seats[seat].crashes + 1 >= h.world.limits.crashes && h.world.instead(seat) { h.tell(now, .Cap { seat, epoch, until: now + LIMIT_MS, why: clip(said) })? } else { h.give_up(now, seat, epoch, clip(said))? }
             }
             ""
         }
@@ -60,11 +63,14 @@ priv enum Trouble {
     Weather
     /// More context than the model takes.
     Full
-    /// Anything a new try does not mend by itself: no sign-in, no such model.
+    /// Somebody ended it, and that says nothing about the next.
+    Ended
+    /// Anything a new try does not mend by itself: no sign-in, no such model, nothing that starts.
     Broken
 }
 
 priv fn trouble(said: str) -> Trouble {
+    if said == "its pane was closed" || said == "its program was ended" { return .Ended }
     let low = std.text.lower(said)
     if any(low, ["context length", "context window", "context_length", "contextoverflow", "too many tokens", "prompt is too long"]) { return .Full }
     if any(low, ["rate limit", "rate_limit", "ratelimit", "too many requests", "usage limit", "usage exceeded", "limit reached", "usagelimit", "quota", "billing", "insufficient", "credit balance", "payment required"]) || code(low, ["429", "402"]) { return .Limit }

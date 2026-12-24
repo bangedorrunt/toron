@@ -262,7 +262,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
         let effort = core.runs_of(one.model).effort
         bar.push(el("button", "pk model", [words("span", "cut", m.model_words(r.hub, core.bare(one.model))), if all.is_empty() { icon("chevron-down") } else { el("span", "phoneonly", [bars(effort, all)]) }]).with("title", "What ${one.name} runs on").with("aria-haspopup", "dialog").when("click", .Runs(slot)))
         if !all.is_empty() { bar.push(el("button", "pk wide think", [bars(effort, all), words("span", "lvl", if effort == "" { "Thinks" } else { effort_word(effort) }), icon("chevron-down")]).with("title", "How hard ${one.name} thinks: ${std.text.lower(effort_word(effort))}").when("click", .Menu(.Effort))) }
-        bar.push(el("button", "pk crewed", [icon("users"), words("span", "wide", if one.most == 0 { "no crew" } else { "${one.most} crew" }), words("span", "phoneonly", "${one.most}")]).with("title", "How many work at once").when("click", .Menu(.Crew)))
+        bar.push(el("button", "pk crewed", [icon("users"), words("span", "wide", if one.crew.is_empty() { "no crew" } else { "${core.size(one.crew)} crew" }), words("span", "phoneonly", "${core.size(one.crew)}")]).with("title", "How many work at once, and on what").when("click", .Menu(.Crew)))
         if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
     } else { bar.push(el("span", "grow", [])) }
     if !stop { bar.push(el("button", if draft.trim() == "" { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
@@ -298,11 +298,9 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             if seat != 0 { rows.push(pick("Settings of ${r.world.seats[seat].name}", "", false, .Go(.Captain { room: room.clone(), seat }))) }
         }
         .Crew => if seat != 0 {
-            let one = r.world.seats[seat]
-            if one.crew == "" { rows.push(pick("Give ${one.name} a crew", "in its settings", false, .Go(.Captain { room: room.clone(), seat }))) } else { for n in [1u64, 2, 3, 5, 8] { rows.push(pick("$n crew", if n == 1 { "one after the other" } else { "" }, one.most == n, .Turn { room: room.clone(), seat, field: "most", value: "$n" })) }
-                rows.push(el("hr", "", []))
-                rows.push(pick("On ${m.on_words(r, one.crew)}", "What the crew runs on, and how hard it thinks", false, .Runs(.Seat { room: room.clone(), seat, field: "crew" })))
-            }
+            for x in move crew_menu(m, Slot.Seat { room: room.clone(), seat, field: "crew" }) { rows.push(x) }
+            rows.push(el("hr", "", []))
+            rows.push(pick("All about its crew", "Stand-ins, and who gets work first", false, .Go(.Captain { room: room.clone(), seat })))
         }
         .Later => if m.at is .Thread { ask, .. } {
             rows.push(words("div", "lab", "Show this thread again"))

@@ -265,7 +265,7 @@ fn piece(r: Room, a: u64) -> (str, str, str) {
             if w.asks[a].to is .Some(s) && s != core.YOU {
                 let one = w.seats[s]
                 if r.held(s) { return ("faint", "circle-stop", "stopped by you") }
-                if one.at is .Capped { return ("warn", "hourglass", "its limit is reached") }
+                if one.at is .Capped { return ("warn", "hourglass", "it waits") }
                 if one.at is .Busy | .Called { return ("run", "loader-circle", "") }
             }
             if !w.may_start(a) { ("faint", "clock", "comes after what it needs") } else if w.asks[a].to is .None { ("faint", "clock", "waits for somebody") } else if w.has_open_child(a) { ("run", "clock", "waits for an answer") } else { ("run", "clock", "about to start") }
@@ -328,7 +328,7 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
         told.push(one.model.clone())
         let what = m.on_words(r, one.model)
         out.push(el("div", "ask small msg", [
-            el("p", "", [words("b", "", "$what gives nothing just now. "), text(if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else { "${one.name} goes on by itself ${opens(m.now, one.until)}. ${if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" })])
+            el("p", "", [words("b", "", "$what gives nothing just now. "), text(if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else { "${one.name} goes on by itself ${opens(m.now, one.until)}. ${if one.of is .Some(c) && r.world.seats[c].crew.len() > 1 { "The others in the crew take over what it had." } else if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" })])
             words("p", "mute small", first_line(one.why))
         ]).keyed("limit$s"))
     }

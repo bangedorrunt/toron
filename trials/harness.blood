@@ -203,7 +203,7 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
 /// The captain is to run on `model` from now on, in `panes`.
 priv fn Bench.leads(b: Bench, model: str, panes: str) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
     let s = b.h.world()?.seats[1]
-    b.h.tell(.Lead { seat: .Some(1), post: core.Post { name: s.name, words: s.words, crew: s.crew, most: s.most, panes: panes.clone(), stand: s.stand, crew_stand: s.crew_stand, first: s.first, model: model.clone() } })?
+    b.h.tell(.Lead { seat: .Some(1), post: core.Post { name: s.name, words: s.words, crew: s.crew, panes: panes.clone(), stand: s.stand, first: s.first, model: model.clone() } })?
 }
 /// Another harness that is here; none is empty.
 priv fn Bench.other(b: Bench) -> str needs { std.sys.Process } {

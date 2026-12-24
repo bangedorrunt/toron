@@ -6,7 +6,7 @@ brings them together, whatever happened and in whatever order: `World.next` and 
 toron does next and which process has to end, from the world and the processes it hears. Asking again is all it takes.
 
 **Proved** is walked whole in a small world (`core/keep_tests.blood`): one captain with one ask, the same with a stand-in,
-and a captain with one of a crew and two asks. Every line below marked so can happen there at any moment of a turn and
+a captain with one of a crew and two asks, and a captain with a crew of two kinds. Every line below marked so can happen there at any moment of a turn and
 together with every other one. The laws: an agent never has two processes, what is owed is told in the end, what runs
 is in the end what you chose, no process stays that has to go, and nobody who left or whom you stopped comes back by itself.
 In the end means: as long as toron comes back up, panes open and agents begin their turns now and then.
@@ -55,7 +55,9 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | The same while it works | It finishes its turn on the old one and gets nothing more there. The app says so, with a button to have it at once | proved, storm |
 | You press that button | The turn ends now, and what it was at goes on in the new process | proved, storm |
 | You choose other panes | The same, for the place | proved, storm, harness |
-| You change the crew's model, or how many there may be | The same for each of the crew; whoever is one too many leaves after its work | proved, storm |
+| You change what some of the crew run on, or how many there may be | Whoever is on something still wanted stays on it, those at work before the others. The rest change over, each at the end of its turn, and whoever is one too many leaves after its work | proved, storm |
+| One kind of the crew reaches its limit | The others take over what it had not sent, and more of them come if you allow more. Only when all are at their limits does work wait | proved, scenes |
+| One kind of the crew cannot be started: not installed, not signed in, no such model | After three tries the same as at a limit, and it is tried again ten minutes later. With nobody else to do it, toron asks | scenes |
 | You give the captain other words or another name | It keeps its process, and has the words from its next brief on | storm |
 | A limit was met on the old model, and you choose another | Nobody waits for it any longer | proved, storm |
 | You name a stand-in while a limit lasts | It goes on there, and back when the limit is over | proved |

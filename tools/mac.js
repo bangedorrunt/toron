@@ -54,7 +54,7 @@ done
   need('its buttons stand by the name', place.length === 3 && place.every(([x, y]) => x > 14 && x < 84 && y > 18 && y < 36), JSON.stringify(place))
 
   need('a project', ask('wish', { Folder: { path: work + '/lantern', begin: true } }) !== null)
-  const up1 = until(() => ask('p/1/tell', { Lead: { seat: null, post: { name: 'ada', model: `sh:${work}/lamp`, words: '', crew: '', most: 0, panes: 'none', stand: '', crew_stand: '', first: false } } }) !== null, 20)
+  const up1 = until(() => ask('p/1/tell', { Lead: { seat: null, post: { name: 'ada', model: `sh:${work}/lamp`, words: '', crew: [], panes: 'none', stand: '', first: false } } }) !== null, 20)
   need('a captain', up1)
   need('a wish', ask('p/1/tell', { Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: 'Light the first lamp', after: [], plan: false } }) !== null)
   sees('sidebar', 'lantern', 'ada', 'Light the first lamp')

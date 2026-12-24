@@ -207,3 +207,11 @@ test "what is new comes in, the mark goes along, and all of it ends where the pa
 test "an answer is copied as words" {
     assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
 }
+
+test "the crew is chosen from the message box" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1300.0, 900.0)?
+        assert d.clicks("3 crew") && d.model.menu is .Some(.Crew)
+        assert d.clicks("All about its crew") && d.model.at is .Captain { .. } && d.model.menu is .None
+    } }
+}

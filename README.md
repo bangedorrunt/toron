@@ -34,7 +34,7 @@ The same from a terminal, for the repository you are in:
 
     toron doctor                                        whether everything is here
     toron up
-    toron captain ada claude --crew 3 opencode:MODEL    who talks to you, and what her crew runs on
+    toron captain ada claude --crew 2 opencode:MODEL --crew 1 pi:MODEL    who talks to you, and what her crew runs on
     toron ask "What you want done"                      with --plan, you see how before anybody starts
     toron status
 

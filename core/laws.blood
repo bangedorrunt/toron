@@ -29,7 +29,12 @@ pub fn World.broken(w: World) -> Option<str> {
     }
     if open && !movable { return .Some("while anything is open, somebody can act") }
     for s in 1..w.seats.len() {
-        if w.seats[s].of is .Some(c) && !(w.seats[s].at is .Gone) && (w.seats[c].at is .Gone || w.seats[s].model != w.seats[c].crew && w.seats[c].crew != "") { return .Some("a crew has a captain, and runs on what that says") }
+        let c = w.seats[s].of ?? continue
+        if w.seats[s].at is .Gone { continue }
+        let one = w.seats[c]
+        if one.at is .Gone || !one.crew.is_empty() && !one.crew.any({ p => p.on == w.seats[s].model && p.stand == w.seats[s].stand }) { return .Some("a crew has a captain, and runs on what that says") }
+        if w.crew_of(c).len() > size(one.crew) { continue }
+        for p in one.crew { let n: u64 = 0; for x in w.crew_of(c) { if w.seats[x].model == p.on { n += 1 } }; if n > p.most { return .Some("no part of a crew has more than it may while another has room") } }
     }
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
     for s in w.seats { if s.stood && s.stand == "" { return .Some("only what you named stands in") } }

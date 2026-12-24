@@ -25,6 +25,8 @@ pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
 }
 
 fn PaneKind.word(k: PaneKind) -> str { match k { .Rex => "rex", .Herd => "herd-core", .Tmux => "tmux", .Hidden => "none" } }
+/// The same as people write it.
+fn PaneKind.name(k: PaneKind) -> str { match k { .Rex => "Rex", .Herd => "Herdr-Core", _ => k.word() } }
 
 /// Where a seat works that wants `kind` and no other.
 fn Panes.of(p: Panes, kind: str) -> Panes needs { std.sys.Process } { Panes { kind: if kind == "" { p.kind } else { pane_kind(kind) ?? p.kind }, session: p.session.clone() } }
@@ -71,7 +73,7 @@ fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Opt
     let _ = try std.sys.Fs.remove("$record.pid")
     let all: Vec<str> = ["env", "TORON_PATH=1", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
     for a in argv { all.push(a.clone()) }
-    let said = p.opened(label, cwd, all) catch { Refused { why } => return .Some("No pane opens in ${if p.kind is .Rex { "Rex" } else { p.kind.word() }}: $why") }
+    let said = p.opened(label, cwd, all) catch { Refused { why } => return .Some("No pane opens in ${p.kind.name()}: $why") }
     let _ = try std.sys.Fs.write_atomic(record, std.bytes.of_str("${p.kind.word()} $said"))
     .None
 }

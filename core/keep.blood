@@ -51,9 +51,25 @@ pub fn World.next(w: World, lives: Vec<Life>, now: i64, waits: bool, rests: Vec<
     .None
 }
 
+/// Whether the work of `seat` goes on without what it runs on now: on what stands in, or with another part of
+/// the crew it is in.
+pub fn World.instead(w: World, seat: u64) -> bool {
+    let s = w.seats[seat]
+    if s.stand != "" && !s.stood && !w.shut(s.stand) { return true }
+    let c = s.of ?? return false
+    let mine = w.part_of(seat)
+    for i in 0..w.seats[c].crew.len() { if mine != .Some(i) && !w.idle(w.seats[c].crew[i]) { return true } }
+    false
+}
+
+/// Whether somebody else could do what `seat` holds, or could come for it.
 priv fn World.others_free(w: World, seat: u64) -> bool {
-    for s in 1..w.seats.len() {
-        if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped | .Gone) && !w.spent(s) && !w.works(s) { return true }
+    for a in 0..w.asks.len() {
+        if w.asks[a].to != .Some(seat) || !w.open(a) || !(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }
+        for s in 1..w.seats.len() {
+            if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped | .Gone) && !w.spent(s) && !w.works(s) && w.suits(s, a) { return true }
+        }
+        if w.leader(a) is .Some(c) && !(w.seats[c].at is .Gone) && w.room(c) is .Some(_) { return true }
     }
     false
 }

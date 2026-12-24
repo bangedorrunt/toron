@@ -37,7 +37,7 @@ export async function played(wasm) {
     // Three projects with something going on, as after a morning's work.
     fill() {
       const tell = (room, x) => ask(room + '/tell', JSON.stringify(x))
-      const lead = (room, post) => tell(room, { Lead: { seat: null, post: { words: '', crew: 'opencode:opencode/muse-ember-1.1-free', most: 3, panes: 'rex', stand: '', crew_stand: '', first: false, ...post } } })
+      const lead = (room, post) => tell(room, { Lead: { seat: null, post: { words: '', crew: [{ on: 'opencode:opencode/muse-ember-1.1-free', most: 2 }, { on: 'pi', most: 1 }], panes: 'rex', stand: '', first: false, ...post } } })
       const want = (room, text, more = {}) => tell(room, { Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text, after: [], plan: false, ...more } })
       const world = room => JSON.parse(ask(room + '/world')[1])
       let now = Date.now() - 47 * 60_000
@@ -50,7 +50,7 @@ export async function played(wasm) {
       tick(now)
       ask('wish', JSON.stringify({ Folder: { path: '~/lantern' } })); ask('wish', JSON.stringify({ Folder: { path: '~/code/quay' } })); ask('reach/studio'); ask('reach/attic'); ask('m/studio/wish', JSON.stringify({ Folder: { path: '~/code/tidepool' } }))
       const rooms = JSON.parse(ask('rooms')[1]), [lantern, quay, tidepool] = ['lantern', 'quay', 'tidepool'].map(n => rooms[n])
-      lead(quay, { name: 'june', model: 'opencode:opencode/muse-ember-1.1-free', most: 2 }); lead(lantern, { name: 'ada', model: 'claude:opus', words: 'No new dependencies. Ask me before anything that changes the database.', first: true }); lead(tidepool, { name: 'otto', model: 'claude:opus', most: 2, panes: 'herd-core', crew_stand: 'claude:haiku' })
+      lead(quay, { name: 'june', model: 'opencode:opencode/muse-ember-1.1-free' }); lead(lantern, { name: 'ada', model: 'claude:opus', words: 'No new dependencies. Ask me before anything that changes the database.', first: true }); lead(tidepool, { name: 'otto', model: 'claude:opus', most: 2, panes: 'herd-core', crew_stand: 'claude:haiku' })
       want(quay, 'Limit public search to 60 calls a minute'); goes(70, { [quay]: 'Only public ones' })
       // Done again and again, one after the other in one thread; and one that comes in the morning.
       const daily = (room, set) => tell(room, { Routine: { does: { Set: { id: null, set: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, to: 1, ...set }, post: null } } } })

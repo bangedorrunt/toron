@@ -94,7 +94,7 @@ priv fn all_sheets() -> Vec<(str, app.Msg)> {
     let menus: Vec<app.Menu> = []
     menus.push(app.Menu.Thread); menus.push(app.Menu.Who); menus.push(app.Menu.Effort); menus.push(app.Menu.Crew); menus.push(app.Menu.Later); menus.push(app.Menu.Acts)
     for n in 0..menus.len() { out.push(("menu $n", app.Msg.Menu { what: menus[n] })) }
-    let fields: Vec<str> = ["model", "stand", "crew", "crew_stand"]
+    let fields: Vec<str> = ["model", "stand", "crew/0", "crew_stand/1"]
     for f in fields { out.push(("models for $f", app.Msg.Runs { slot: app.Slot.Seat { room: "1", seat: 1, field: f.clone() } })) }
     out.push(("find", app.Msg.Find))
     out

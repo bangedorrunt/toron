@@ -132,3 +132,11 @@ test "an agent goes on when its limit opens, or waits for your word if you want 
         }
     }
 }
+
+test "a captain that toron 2.1 wrote down keeps its crew" {
+    let was = "{\"at\":3,\"x\":{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"claude\",\"words\":\"Say \\\"hi\\\"\",\"crew\":\"pi:x\",\"most\":2,\"panes\":\"rex\",\"stand\":\"\",\"crew_stand\":\"opencode:y\",\"first\":true}}}}"
+    let now = std.json.decode<core.Entry>(renewed(std.bytes.of_str(was))?)?
+    assert now.at == 3 && now.x is .Lead { post, .. } && post.crew == [core.Hands { on: "pi:x", most: 2, stand: "opencode:y" }] && post.words == "Say \"hi\"" && post.first
+    let none = std.json.decode<core.Entry>(renewed(std.bytes.of_str(was.replace("pi:x", "").replace("\"most\":2", "\"most\":0")))?)?
+    assert none.x is .Lead { post, .. } && post.crew.is_empty()
+}

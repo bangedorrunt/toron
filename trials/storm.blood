@@ -87,13 +87,15 @@ fn Storm.count(mut s: Storm, what: str) {
 
 /// You make the captain, or change your mind about it.
 fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
-    let most = s.rng.below(3)
+    // None, some of one kind, or some of both.
+    let crew: Vec<core.Hands> = []
+    for on in CREWS { let most = s.rng.below(3); if most > 0 { crew.push(core.Hands { on: on.clone(), most }) } }
+    if s.rng.below(2) == 0 { crew.reverse() }
     let post = core.Post {
         name: s.one<str>(["ada", "eve", "ida"]) ?? "ada"
         model: s.one(MODELS.to_vec()) ?? ""
         panes: s.one(s.kinds) ?? ""
-        most
-        crew: if most == 0 { "" } else { s.one(CREWS.to_vec()) ?? "" }
+        crew
     }
     s.h.tell(.Lead { seat, post })?
 }

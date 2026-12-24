@@ -12,7 +12,7 @@ priv fn begun(post: core.Post) -> Play {
     p.tells(.Lead { seat: .None, post: post.clone() })
     p
 }
-const ADA: core.Post = .{ name: "ada", model: "claude:opus", crew: "opencode:x", most: 3, panes: "rex" }
+const ADA: core.Post = .{ name: "ada", model: "claude:opus", crew: [core.Hands { on: "opencode:x", most: 3 }], panes: "rex" }
 priv fn goal(text: str, plan: bool = false) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [], plan } }
 
 test "the crew comes, asks you once, lands all of it, and the captain says so" {
@@ -50,7 +50,7 @@ test "a plan waits for your word, and a change for your look" {
 
 test "a stand-in goes on for a crew that is at its limit, and nobody is stuck" {
     let post = ADA
-    post.crew_stand = "claude:haiku"
+    post.crew[0].stand = "claude:haiku"
     let p = begun(post)
     p.tells(goal("Make it work offline"))
     p.goes(16)

@@ -261,7 +261,7 @@ priv fn Scene.leads(mut s: Scene, now: i64, k: u64, epoch: u64) {
     for b in 0..s.world.asks.len() { if s.world.asks[b].parent == .Some(g) { if s.world.asks[b].kind is .Work { .. } { handed += 1 } else if s.world.asks[b].to == .Some(core.YOU) { asked = .Some(b) } } }
     let held = s.world.asks[g].held
     let again = !s.world.asks[g].after.is_empty()
-    let crew = s.world.seats[k].crew != "" && s.world.seats[k].most > 0
+    let crew = !s.world.seats[k].crew.is_empty()
     if handed == 0 && crew && !again {
         if s.hands[k].step == 0 { s.uses(now, k, "mcp__toron__look", "{\"what\":[${std.json.encode(story.pieces[0].file)}]}", 1600); return }
         if s.hands[k].step == 1 {

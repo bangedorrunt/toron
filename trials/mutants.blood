@@ -3,7 +3,7 @@ namespace trials
 
 pub const MUTANTS: str = "mutants [WORDS IN THE NAME OF A BUG]     from the folder of the repository"
 
-priv struct Bug { name: str, file: str, has: str, gets: str }
+priv struct Bug { name: str, file: str, has: str, gets: str, crew: bool = false }
 
 priv const W: str = "core/world.blood"
 priv const K: str = "core/keep.blood"
@@ -27,6 +27,16 @@ priv fn tests(file: str) -> Vec<str> {
 
 priv fn bugs() -> Vec<Bug> {
     [
+        Bug { name: "a part of a crew has more than it may", file: W, has: "if w.has(c, i) < crew[i].most && !w.idle(crew[i]) { return .Some(i) }", gets: "if !w.idle(crew[i]) { return .Some(i) }", crew: true }
+        Bug { name: "one more on what gives nothing", file: W, has: "if w.has(c, i) < crew[i].most && !w.idle(crew[i]) { return .Some(i) }", gets: "if w.has(c, i) < crew[i].most { return .Some(i) }", crew: true }
+        Bug { name: "work goes to the last kind first", file: W, has: "known == most && mine < place", gets: "known == most && mine > place", crew: true }
+        Bug { name: "a changed crew forgets who was where", file: W, has: "if crew[i].on == w.seats[s].model && left[i] > 0 { to = .Some(i) }", gets: "if crew[i].on == w.seats[s].model && false { to = .Some(i) }", crew: true }
+        Bug { name: "a changed crew moves those at work first", file: W, has: "let all = [s for s in w.crew_of(c) if w.works(s)]", gets: "let all = [s for s in w.crew_of(c) if !w.works(s)]", crew: true }
+        Bug { name: "two parts of a crew are the same", file: W, has: "|| crew[..i].any({ q => q.on == p.on })", gets: "", crew: true }
+        Bug { name: "too many of one kind stay", file: W, has: "w.has(c, i) > w.seats[c].crew[i].most", gets: "false", crew: true }
+        Bug { name: "a limit on one kind stops the crew", file: W, has: "(w.seats[s].of ?? c) == c && !w.spent(s) && !w.works(s) { return .None }", gets: "(w.seats[s].of ?? c) == c && !w.works(s) { return .None }", crew: true }
+        Bug { name: "work stays with who is at a limit", file: K, has: "if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped | .Gone) && !w.spent(s) && !w.works(s) && w.suits(s, a) { return true }", gets: "", crew: true }
+        Bug { name: "nobody comes for work at a limit", file: K, has: "if w.leader(a) is .Some(c) && !(w.seats[c].at is .Gone) && w.room(c) is .Some(_) { return true }", gets: "", crew: true }
         Bug { name: "parent ready over an open child", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.in_flight(a) && w.may_start(a)" }
         Bug { name: "work ready while with the tree", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.has_open_child(a) && w.may_start(a)" }
         Bug { name: "order ignored", file: W, has: "    for b in w.asks[a].after {\n        if w.open(b) { return false }\n    }\n", gets: "" }
@@ -169,7 +179,7 @@ priv fn planted(bug: Option<Bug>) -> str needs { std.sys.Host } fails { Broken }
         let parts = read(path).split(b.has)
         if parts.len() != 2 { return "not planted, its place is there ${parts.len() - 1} times" }
         write(path, "${parts[0]}${b.gets}${parts[1]}")?
-        which = tests(b.file)
+        which = if b.crew { ["core.a crew of two kinds: the first gets work first, a limit on one leaves the other, and a change moves whom it has to", "core.a captain and a crew of two kinds that change under it", "core.a crew of two kinds of which you want fewer"] } else { tests(b.file) }
     }
     let argv: Vec<str> = ["blood", "test", "--release", "--fail-fast", "--show-output", "--timeout", if bug is .None { "900" } else { "400" }]
     for t in which { argv.push(t.clone()) }

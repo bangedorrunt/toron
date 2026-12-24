@@ -48,9 +48,11 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
         if how is .Gone && std.time.wall_ns() - from < 5_000_000_000 {
             // Where it says no by itself, the session it was to go on with may be gone: the next begins
             // another. From 128 on, it was told to end.
-            let no = ((try child.wait_within(0)).ok() ?? .None) is .Some(.Code { code }) && code > 0 && code < 128
+            let end = (try child.wait_within(0)).ok() ?? .None
+            let own = end is .Some(.Code { code }) && code < 128
+            let no = own && !(end is .Some(.Code { code: 0 }))
             for e in launch.env { if no && e.starts_with("TORON_SESSION_FILE=") { let _ = try std.sys.Fs.remove(e["TORON_SESSION_FILE=".len()..].clone()) } }
-            let _ = try c.call("POST", "/turn/fail", "its program ended as soon as it was started: does it run in a new terminal here?")
+            let _ = try c.call("POST", "/turn/fail", if own { "its program ended as soon as it was started: does it run in a new terminal here?" } else { "its program was ended" })
         }
         if how is .Shut { let _ = try c.call("POST", "/turn/fail", "its pane was closed") }
         // toron hears that it is over once nothing is left of it.
