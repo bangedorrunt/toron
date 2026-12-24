@@ -1,6 +1,9 @@
 /// What the app and the machines say to each other about projects, apart from the work in them.
 namespace core
 
+/// This toron. Machines may run different ones.
+pub const VERSION: str = "2.0.0"
+
 /// Something to have done on a machine.
 @derive(std.Json, Eq)
 pub enum Wish {
@@ -19,6 +22,10 @@ pub enum Wish {
     Hosts
     /// Gives rex a name for the machine at `at`.
     Host { label: str, at: str }
+    /// Reaches a machine by these addresses, the best one first.
+    Ways { label: str, ways: Vec<str> }
+    /// What to type elsewhere to reach this machine.
+    Mine
     /// What is installed on this machine.
     Have
     /// The models a harness offers, asked from itself.
@@ -38,6 +45,8 @@ pub enum Done {
     /// which toron this is and whether it starts at a sign-in.
     Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<Mark> = [], build: str = "", boot: bool = false }
     Hosts { labels: Vec<str> }
+    /// Addresses this machine can be reached by, and why there is none on a tailnet, if so.
+    Mine { ways: Vec<str>, why: str }
     /// `why` when these are from the last time it answered.
     Models { models: Vec<Model>, why: str = "" }
     /// Without an address `why` says what is missing, if something is; not `ready` when there is no Tailscale.
@@ -82,7 +91,7 @@ pub enum Stand { Up, Coming, No { why: str } }
 
 /// All that one machine's app looks after.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [] }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "" }
 
 /// Where a setting is kept: for project `id`, or with 0 for every one.
 pub fn set_key(id: u64, key: str) -> str { if id == 0 { "set/$key" } else { "$id/set/$key" } }
@@ -97,7 +106,7 @@ pub fn set_of(marks: Vec<Mark>, id: u64, key: str) -> Option<str> {
 }
 /// A phone or another computer that was let in.
 @derive(std.Json, Eq)
-pub struct Guest { pub id: u64, pub name: str, pub since: i64 }
+pub struct Guest { pub id: u64, pub name: str, pub since: i64, pub used: i64 = 0 }
 /// A code that lets one in, until then.
 @derive(std.Json, Eq)
 pub struct Invited { pub code: str, pub until: i64 }
@@ -106,12 +115,50 @@ pub struct Invited { pub code: str, pub until: i64 }
 pub struct Mark { pub key: str, pub value: str }
 @derive(std.Json, Eq)
 pub struct Project { pub id: u64, pub path: str, pub name: str, pub stand: Stand = .Coming }
+/// How far the way to a machine has come: to rex there, to toron there, and to its door.
+@derive(std.Json, Copy, Eq)
+pub enum Leg { Rex, Toron, Way }
+
+/// Another machine of yours, as the one you are at reaches it.
 @derive(std.Json, Eq)
-pub struct Reached { pub label: str, pub stand: Stand }
+pub struct Reached {
+    /// What rex calls it, and what you do.
+    pub label: str
+    pub name: str = ""
+    pub stand: Stand = .Coming
+    /// Where it is, or stopped, on its way there.
+    pub leg: Leg = .Rex
+    /// Nobody answered there: it is off, asleep or in another network, which is no fault.
+    pub away: bool = false
+    /// You closed the way.
+    pub off: bool = false
+    /// The addresses it goes by, the best one first, and the one in use.
+    pub ways: Vec<str> = []
+    pub way: str = ""
+    /// The rex there, and what it runs on.
+    pub rex: str = ""
+    pub kind: str = ""
+    /// When it was last there.
+    pub seen: i64 = 0
+}
+
+/// Something you do about a machine.
+@derive(std.Json, Eq)
+pub enum Steer {
+    Name { name: str }
+    /// Opens or closes the way to it.
+    Open { on: bool }
+    /// Tries it now, without waiting for the next time.
+    Now
+    /// Puts this toron there in place of the one it has.
+    Renew
+}
+@derive(std.Json, Eq)
+pub struct Steered { pub label: str, pub does: Steer }
 
 /// What an app can let go of. The files stay.
 @derive(std.Json, Eq)
-pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 } }
+pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 }, Guests }
 
 /// An MCP server of yours as it answered when it was tried: its tools, or why there are none.
 @derive(std.Json, Eq)
@@ -120,3 +167,11 @@ pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "" }
 /// The next times of a schedule, as one asks for them and as they come back.
 @derive(std.Json, Eq)
 pub struct Coming { pub when: str, pub zone: str, pub times: Vec<i64> = [] }
+
+/// `linux_arm64` for people.
+pub fn kind_words(kind: str) -> str {
+    let p = kind.split("_")
+    let os = match p[0] { "darwin" => "macOS", "linux" => "Linux", "windows" => "Windows", "freebsd" => "FreeBSD", other => other.clone() }
+    let cpu = if p.len() < 2 { "" } else if p[1] == "arm64" { if os == "macOS" { "Apple silicon" } else { "ARM" } } else if p[1] == "amd64" { if os == "macOS" { "Intel" } else { "x86" } } else { p[1].clone() }
+    if cpu == "" { os } else { "$os on $cpu" }
+}

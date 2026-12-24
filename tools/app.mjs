@@ -238,7 +238,7 @@ for l in sys.stdin:
   await press('Delete', '.page'); await sees('it asks before', 'Delete ada?', '.dlg'); keep('15-sure'); await press('Delete', '.dlg .ft'); need('the captain is gone', await until(() => !has('ada', '.caps'))); await sees('its thread stays', 'fetch the weather', '.thrs')
 
   // Letting a phone in: it speaks to the app like any device that has no key.
-  await press('Settings', '.foot'); await press('Phone', '.setnav'); await sees('no phone gets in before you say so', 'Closed', '.page')
+  await press('Settings', '.foot'); await press('Who gets in', '.setnav'); await sees('no phone gets in before you say so', 'Closed', '.page')
   await press('Open', '.page'); await sees('the app has an address in your tailnet', 'https://studio.tail1.ts.net', '.page'); keep('17-way')
   const site = 'https://studio.tail1.ts.net', guest = (p, o = {}) => real(new URL(p, base), { ...o, headers: { origin: site, 'x-forwarded-proto': 'https', ...o.headers } })
   await press('Add a phone', '.page'); await until(() => $('.told b')); need('a picture to scan and a code show', $('.qr img')?.src.startsWith('data:image/svg')); keep('18-code')
@@ -268,7 +268,12 @@ for l in sys.stdin:
   const rings = () => fs.readFileSync(top + '/rang', 'utf8').split(bell).length - 1, before = rings()
   execFile(top + '/bin/toron', ['ring', 'Which attic?'], { env: { ...env, TORON_HOME: far } })
   need('what needs you there rings your phone as well', await until(() => rings() > before)); await wait(1500); need('once', rings() === before + 1, `${rings() - before}`); need('with its words', (await (await its('need')).text()) === 'Which attic?')
-  await fetch('gone', { method: 'POST', body: '{"Machine":{"label":"attic"}}' }); attic.kill()
+  await press('Machines', '.setnav'); await sees('it stands under the machines, as connected', 'attic', '.page'); await sees('and that it is there', 'Connected', '.page'); keep('20-machines')
+  await press('attic', '.page'); await sees('with who can work there', 'Agents to work with', '.page')
+  await press('Rename', '.page'); await type('.dlg input', 'Upstairs'); await press('Rename', '.dlg .ft'); await sees('it goes by the name you give it', 'Upstairs', '.page'); keep('21-machine')
+  await press('Disconnect', '.page'); await sees('you can leave it alone for a while', 'Disconnected', '.page'); need('and then nothing goes there', await until(async () => !(await fetch('m/attic/ready')).ok))
+  await press('Remove Upstairs', '.page'); await press('Remove', '.dlg .ft'); await sees('and forget it', 'Add a machine', '.page'); need('it is off the list', await until(() => !txt('.page').includes('Upstairs'))); attic.kill()
+  await press('Who gets in', '.setnav')
 
   await press('Put out', '.page'); await press('Put out', '.dlg .ft'); need('put out, it gets nowhere', await until(async () => (await its('ready')).status === 401)); need('and hears nothing more', await until(() => ended))
   await press('Close', '.page'); await sees('the way closes', 'Closed', '.page')

@@ -29,15 +29,15 @@ fn dialog(m: Model, d: Dialog) -> Node {
     let q = d.q.trim()
     match d.kind {
         .Add | .On => {
-            let rows: Vec<Node> = [words("div", "lab", if d.hub == "" { "Add a project" } else { "What is on ${d.hub}?" })]
-            // A machine shows what is there once it answers.
-            if d.hub != "" && m.hubs[0].state is .Some(s) { for x in s.machines { if x.label == d.hub { match x.stand { .Coming => rows.push(el("div", "who", [icon("loader-circle", "spin"), text("Reaching ${d.hub} through Rex, and putting toron there if it is not")])), .No { why } => rows.push(el("div", "ask small", [text(why)])), .Up => {} } } } }
+            let rows: Vec<Node> = [words("div", "lab", if d.hub == "" { "Add a project" } else { "What is on ${m.machine(d.hub)}?" })]
+            // A machine shows how far it is until it answers.
+            if d.hub != "" && m.far(d.hub) is .Some(x) && !(x.stand is .Up && m.hubs[m.hub(d.hub)].label == d.hub) { return sheet("Add a project", [el("div", "bd", [words("div", "lab", m.machine(d.hub)), steps(m, x)]), feet(d, "", true)]) }
             for (kind, picture, name, about) in ways(m, d.hub) { if d.hub != "" && kind is .Far { continue }; rows.push(line(picture, name, about, .Ask { kind: kind.clone(), hub: d.hub.clone(), back: true })) }
             sheet("Add a project", [el("div", "bd", rows), feet(d, "", true)])
         }
         .New => {
             let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "my-project"), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
-            let rows: Vec<Node> = [el("div", "fld", [words("span", "l", "Name"), input, words("small", "", "A folder of that name where your projects are${if d.hub == "" { "" } else { " on ${d.hub}" }}, with a readme and a first commit.")])]
+            let rows: Vec<Node> = [el("div", "fld", [words("span", "l", "Name"), input, words("small", "", "A folder of that name where your projects are${if d.hub == "" { "" } else { " on ${m.machine(d.hub)}" }}, with a readme and a first commit.")])]
             if m.hubs[m.hub(d.hub)].have is .Some(h) && h.github { rows.push(el("button", "pick", [icon("github"), words("span", "grow", "Also make a private repository on GitHub"), if d.github { icon("check") } else { text("") }]).with("aria-pressed", if d.github { "true" } else { "false" }).when("click", .Github)) }
             rows.push(news(d))
             sheet("New project", [el("div", "bd", rows), feet(d, "Create project", q != "")])
@@ -63,17 +63,17 @@ fn dialog(m: Model, d: Dialog) -> Node {
         }
         .Far => {
             let rows: Vec<Node> = [words("div", "lab", "Which machine?")]
-            if m.hubs[0].state is .Some(s) { for x in s.machines { rows.push(line("monitor", x.label, match x.stand { .Up => "connected", .Coming => "connecting", .No { why } => why.clone() }, .Ask { kind: .On, hub: x.label.clone(), back: true })) } }
-            rows.push(line("plus", "Add a machine", "One that Rex reaches: over ssh, or on your tailnet", .Ask { kind: .Machine, hub: "", back: true }))
+            if m.hubs[0].state is .Some(s) { for x in s.machines { rows.push(line("server", m.machine(x.label), if x.off { "closed" } else { match x.stand { .Up => "connected", .Coming => "connecting", .No { why } => if x.away { "away" } else { why.clone() } } }, .Ask { kind: .On, hub: x.label.clone(), back: true })) } }
+            rows.push(line("plus", "Add a machine", "One that Rex reaches: on your tailnet, or over ssh", .Ask { kind: .Machine, hub: "", back: true }))
             sheet("On another machine", [el("div", "bd", rows), feet(d, "", true)])
         }
         .Machine => {
             let rows: Vec<Node> = [news(d)]
             if !d.labels.is_empty() { rows.push(words("div", "lab", "Rex knows these")) }
             for l in d.labels { if std.text.lower(l).contains(std.text.lower(q)) { rows.push(line("server", l, "", .Spot(l.clone()))) } }
-            if q != "" && !d.labels.any({ l => l == q }) { rows.push(line("plus", q, "Tell Rex of this one", .Ok)) }
-            rows.push(words("div", "lab", "toron uses the link that Rex makes and opens nothing to the internet. toron itself is put there if it is not."))
-            sheet("Add a machine", [head(d, "you@studio, or its name on your tailnet"), el("div", "bd", rows)])
+            if q != "" && !d.labels.any({ l => l == q }) { rows.push(line("plus", name_in(q), "Over ${road(if q.contains("@") || q.contains(".") || q.contains(":") { q } else { "ssh://$q" })}", .Ok)) }
+            rows.push(words("div", "lab", "In Rex on that machine, its settings show the address: like https://studio.your-tailnet.ts.net. Or give a login for ssh. toron is put there by itself, and nothing is opened to the internet."))
+            sheet("Add a machine", [head(d, "Paste its address, or you@studio"), el("div", "bd", rows)])
         }
         .Join { room, role } => {
             let r = m.room_of(room)
@@ -98,6 +98,14 @@ fn dialog(m: Model, d: Dialog) -> Node {
         .Name { .. } => {
             let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
             sheet("Rename", [el("div", "bd", [el("div", "fld", [words("span", "l", "Call this thread"), input, words("small", "", "Empty, and it goes by the first words you wrote in it.")])]), feet(d, "Rename", true)])
+        }
+        .Called(_) => {
+            let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
+            sheet("Rename", [el("div", "bd", [el("div", "fld", [words("span", "l", "Call this machine"), input])]), feet(d, "Rename", true)])
+        }
+        .Road(_) => {
+            let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "ssh://you@studio"), ("aria-label", "Address"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
+            sheet("Add an address", [el("div", "bd", [el("div", "fld", [words("span", "l", "Another way to the same machine"), input, words("small", "", "Used when the ones before it do not answer.")])]), feet(d, "Add", q != "")])
         }
         .Sure { title, about, yes, .. } => sheet(title, [el("div", "bd", [el("div", "sure", [words("b", "", title), words("p", "mute", about)])]), feet(d, yes, true, true)])
     }

@@ -340,7 +340,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     paper(top(m, [icon("alarm-clock"), words("span", "cut", if there is .Some(x) { x.name } else { r.name })], acts), kids, "form")
 }
 
-priv fn sentence(s: str) -> str { if s == "" { "" } else { "${capital(s)}${if s.ends_with(".") { "" } else { "." }}" } }
+fn sentence(s: str) -> str { if s == "" { "" } else { "${capital(s)}${if s.ends_with(".") { "" } else { "." }}" } }
 
 priv fn fld(name: str, move kids: Vec<Node>) -> Node { let all: Vec<Node> = [words("span", "l", name)]; for k in move kids { all.push(k) }; el("div", "fld", all) }
 

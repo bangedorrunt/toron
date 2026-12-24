@@ -5,17 +5,89 @@ namespace toron
 
 /// The session over there that holds the app and this way to it.
 priv const OVER_THERE: str = "toron-app"
+/// Where a toron for another kind of machine comes from.
+priv const BUILDS: str = "https://github.com/bangedorrunt/toron/releases/download"
 
-/// Asks rex on `label`.
-priv fn rex(label: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
-    let argv: Vec<str> = ["rex", "-S", label.clone()]
+/// How far a way has come, kept in a file for the app here to show.
+struct Trip { want: str, now: core.Reached, wait: i64 = 0 }
+
+fn trip_file(want: str) -> str { "$want.trip" }
+
+priv fn Trip.say(mut t: Trip, leg: core.Leg, stand: core.Stand, away: bool = false) needs { std.sys.Fs } {
+    let next = core.Reached { leg, stand: stand.clone(), away, ..t.now.clone() }
+    if next == t.now { return }
+    t.now = next
+    let _ = try std.sys.Fs.write_atomic(trip_file(t.want), std.bytes.of_str(std.json.encode(t.now)))
+}
+
+// What rex says
+
+/// Asks rex at the address `at`.
+priv fn rex(at: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let argv: Vec<str> = ["rex", "-S", at.clone()]
     for a in args { argv.push(a.clone()) }
     ran("/", argv)?
 }
 
+@derive(std.Json)
+priv struct Checked { hosts: Vec<OneHost> = [] }
+@derive(std.Json)
+priv struct OneHost { status: str = "", endpoint: str = "", detail: str = "", attempts: Vec<Attempt> = [] }
+@derive(std.Json)
+priv struct Attempt { endpoint: str = "", error: str = "" }
+@derive(std.Json)
+priv struct Version { platform: str, rex_version: str = "" }
+@derive(std.Json)
+priv struct Known { hosts: Vec<OneKnown> = [] }
+@derive(std.Json)
+priv struct OneKnown { host: Endpoints }
+@derive(std.Json)
+priv struct Endpoints { label: str = "", endpoints: Vec<str> = [] }
+
+/// The addresses of `label`, the best one first.
+priv fn ways_to(label: str) -> Vec<str> needs { std.sys.Process } {
+    for h in ((try std.json.decode<Known>(says(["rex", "hosts", "--json"], 20) ?? "")).ok() ?? Known {}).hosts { if h.host.label == label { return h.host.endpoints.clone() } }
+    []
+}
+
+/// What came of looking for a machine.
+@derive(Eq)
+enum Look {
+    There { way: str }
+    /// Nobody answers, or somebody does and will not let us in or is not rex.
+    Away
+    Shut { why: str }
+}
+
+/// What a check of rex's comes to, in words that say what to do about it.
+fn look_of(said: str) -> Look {
+    let all = (try std.json.decode<Checked>(said)).ok() ?? Checked {}
+    if all.hosts.is_empty() { return .Shut { why: "rex no longer knows this machine: add it again" } }
+    let h = all.hosts[0]
+    if h.status == "reachable" && h.detail.contains("different machine") { return .Shut { why: "its address leads to another machine now: remove it and add it again if that is right" } }
+    if h.status == "reachable" { return .There { way: h.endpoint.clone() } }
+    // The first that says something other than silence counts.
+    for a in h.attempts {
+        let e = std.text.lower("${a.error} ${h.detail}")
+        if e.contains("permission denied") || e.contains("publickey") { return .Shut { why: "ssh does not let you in there: that machine has to know a key of this one, or its key agent has to be unlocked" } }
+        if e.contains("host key") { return .Shut { why: "ssh does not know that machine yet, or it has a new key: connect to it once with ssh in a terminal" } }
+        if e.contains("command not found") || e.contains("no such file") && a.endpoint.starts_with("ssh://") || e.contains("not installed") { return .Shut { why: "rex is not installed there: get it from superlogical.com/rex on that machine" } }
+        if e.contains("could not resolve") || e.contains("no such host") { return .Shut { why: "nobody goes by ${a.endpoint} from here: the name is wrong, or this machine is not on the same tailnet now" } }
+        if e.contains("status 403") || e.contains("forbidden") || e.contains("not allowed") { return .Shut { why: "rex there does not let you in: sign in to the same Tailscale account on both, or allow this one there" } }
+        if e.contains("certificate") { return .Shut { why: "its certificate is not right: turn on HTTPS certificates in the settings of your tailnet" } }
+    }
+    if h.status == "down" { return .Shut { why: "that machine answers, but rex is not running there" } }
+    .Away
+}
+
+/// How long until the next look at a machine that is not there: longer each time, a minute at most.
+fn next_wait(now: i64) -> i64 { if now == 0 { 4_000 } else { std.num.min(now * 2, 60_000) } }
+
+// toron over there
+
 /// Where the app over there says it is.
-priv fn far_door(label: str, at: str) -> Option<(u64, str)> needs { std.sys.Host } {
-    let _ = (try ran("/", ["rex", "cp", "$label:.toron/door", at.clone()])).ok()?
+priv fn far_door(way: str, at: str) -> Option<(u64, str)> needs { std.sys.Host } {
+    let _ = rex(way, ["cp", ":.toron/door", at.clone()]) catch { Refused { .. } => return .None }
     let text = std.sys.Fs.read_text(at) ?? return .None
     let _ = try std.sys.Fs.remove(at)
     let i = text.find(" ") ?? return .None
@@ -23,43 +95,71 @@ priv fn far_door(label: str, at: str) -> Option<(u64, str)> needs { std.sys.Host
 }
 
 /// Our session over there, made when there is none.
-priv fn over_there(label: str) -> str needs { std.sys.Process } fails { Refused } {
+priv fn over_there(way: str) -> str needs { std.sys.Process } fails { Refused } {
     for _ in 0..2 {
-        if rex_session(["-S", label.clone()], OVER_THERE) is .Some(id) { return id }
-        let _ = rex(label, ["new", OVER_THERE.clone(), "--json"])?
+        if rex_session(["-S", way.clone()], OVER_THERE) is .Some(id) { return id }
+        let _ = rex(way, ["new", OVER_THERE.clone(), "--json"])?
     }
-    fail Refused { why: "rex on $label opens no session" }
+    fail Refused { why: "rex there opens no session" }
 }
 
-/// Has the app run over there. This very program is put there when that machine is of the same kind;
-/// on another kind toron has to be installed already.
-priv fn wake_up(label: str) needs { std.sys.Host } fails { Refused } {
-    let me = std.sys.Process.self_path() ?? fail Refused { why: "toron does not know where it is" }
-    let build = short_hash(std.sys.Fs.read(me) catch { e => fail Refused { why: "$me: $e" } })
-    let there = kind(rex(label, ["version", "--json"])?)
-    let here = kind(ran("/", ["rex", "version", "--json"])?)
-    let place = over_there(label)?
-    let program = "toron"
-    if there == here {
-        program = "$$HOME/.toron/bin/$build"
-        // It says so when it is there, since a run over there answers with no more than yes or no.
-        let probe: Vec<str> = ["run", "-s", place.clone(), "--focus=false", "--wait", "--", "sh", "-c", "mkdir -p \"$$HOME/.toron/bin\"; test -x \"$program\""]
-        if (try rex(label, probe)) is .Err(_) { let _ = ran("/", ["rex", "cp", me, "$label:.toron/bin/$build"])? }
-    }
-    let line = "exec \"$program\" app || { echo \"toron is not installed on this machine\"; sleep 5; }"
-    let _ = rex(label, ["window", "new", "-s", place.clone(), "app", "--focus=false", "--json", "--", "sh", "-c", line])?
+/// What the rex at `way` runs on, or the one here.
+priv fn kind(way: Option<str>) -> Version needs { std.sys.Process } fails { Refused } {
+    let ask: Vec<str> = ["api", "call", "server.version"]
+    let said = if way is .Some(w) { rex(w, ask)? } else { ran("/", ["rex", "api", "call", "server.version"])? }
+    std.json.decode<Version>(said) catch { std.json.Bad { .. } => fail Refused { why: "that rex is too old to say what it runs on: update it" } }
 }
 
-/// What kind of machine rex says it runs on.
-priv fn kind(said: str) -> str { (try std.json.decode<Version>(said)).ok().map({ move v => v.platform.clone() }) ?? "" }
-@derive(std.Json)
-priv struct Version { platform: str }
+/// A toron that runs on `there`: this very one, or the one of the same version for that kind, which is
+/// fetched once and checked against its sum.
+fn program_for(there: str, here: str) -> str needs { std.sys.Host } fails { Refused } {
+    if there == here { return std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } } }
+    let dir = "${app_home()}/builds/${core.VERSION}"
+    let name = "toron-$there"
+    if folder_name(name) != .Some(name.clone()) { fail Refused { why: "toron does not know that kind of machine" } }
+    if std.sys.Fs.exists("$dir/$name") ?? false { return "$dir/$name" }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let from = "$BUILDS/v${core.VERSION}"
+    let part = "$dir/$name.part"
+    for (what, to) in [("SHA256SUMS", "$dir/SHA256SUMS"), (name.clone(), part.clone())] {
+        let _ = ran("/", ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o", to.clone(), "$from/$what"], 300) catch { Refused { .. } => fail Refused { why: "that machine is ${core.kind_words(there)}, and toron ${core.VERSION} for it can't be had right now" } }
+    }
+    let sums = std.sys.Fs.read_text("$dir/SHA256SUMS") ?? ""
+    let sum = hex(std.crypto.sha256(std.sys.Fs.read(part) catch { e => fail Refused { why: "$part: $e" } })[..])
+    if !sums.split("\n").any({ l => l == "$sum  $name" }) { let _ = try std.sys.Fs.remove(part); fail Refused { why: "what came for that machine is not what was made for it, so toron did not use it" } }
+    let _ = ran("/", ["chmod", "755", part.clone()])?
+    let _ = ran("/", ["mv", part, "$dir/$name"])?
+    "$dir/$name"
+}
+
+/// Has the app run over there, from a toron of this version that is put there first. With `anew` the
+/// one that is up is ended before; its projects go on.
+priv fn wake_up(way: str, there: str, anew: bool) needs { std.sys.Host } fails { Refused } {
+    let mine = program_for(there, kind(.None)?.platform)?
+    let build = short_hash(std.sys.Fs.read(mine) catch { e => fail Refused { why: "$mine: $e" } })
+    let place = over_there(way)?
+    let program = "$$HOME/.toron/bin/$build"
+    // It says so when it is there, since a run over there answers with no more than yes or no.
+    let probe: Vec<str> = ["run", "-s", place.clone(), "--focus=false", "--wait", "--", "sh", "-c", "mkdir -p \"$$HOME/.toron/bin\"; test -x \"$program\""]
+    if (try rex(way, probe)) is .Err(_) { let _ = rex(way, ["cp", mine, ":.toron/bin/$build"])? }
+    let line = "${if anew { "\"$program\" app down; sleep 1; " } else { "" }}exec \"$program\" app"
+    let _ = rex(way, ["window", "new", "-s", place.clone(), "app", "--focus=false", "--json", "--", "sh", "-c", line])?
+}
+
+// The way
 
 /// A port that nobody listens at right now: `last` once more if it can be.
 priv fn free_port(last: u16) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(last), .{}) catch { e => if last == 0 { fail e } else { return free_port(0)? } }
     defer { let _ = try std.sys.Net.close(move fd) }
     std.sys.Net.local_port(fd)?
+}
+
+/// Takes a word that was left for this way, if there is one.
+priv fn left_word(want: str, word: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$want.$word") ?? false) { return false }
+    let _ = try std.sys.Fs.remove("$want.$word")
+    true
 }
 
 /// Keeps a way to `label` open, for as long as the app here wants it.
@@ -69,44 +169,77 @@ pub fn reach(label: str) -> u8 needs { std.sys.Host } {
     defer std.sys.Fs.close_quiet(move lock)
     // Somebody keeps it already.
     if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(_) { return 0 }
+    let t = Trip { want, now: core.Reached { label: label.clone() } }
     // The same port again, so that rex takes over the way it had and leaves none behind.
-    let last = std.text.parse_u64((std.sys.Fs.read_text("$want.port") ?? "").trim()) ?? 0
+    let last = std.text.parse_u64((std.sys.Fs.read_text("${t.want}.port") ?? "").trim()) ?? 0
     let asleep = false
-    while there(want) && app_door() is .Some(_) {
-        asleep = !(lead(label, want, mut last, asleep) catch { Refused { why } => { std.sys.Stdio.eprintln(why); std.time.sleep(std.time.seconds(4)); false } })
-        std.time.sleep(std.time.seconds(1))
+    while there(t.want) && app_door() is .Some(_) {
+        t.now.ways = ways_to(label)
+        match look_of(says(["rex", "hosts", "check", label.clone(), "--json"], 40) ?? "{}") {
+            .There { way } => {
+                t.now.way = way.clone()
+                t.say(.Toron, .Coming)
+                match (try lead(mut t, way, mut last, asleep)) {
+                    .Ok(led) => { asleep = !led; if led { t.wait = 0 }; std.time.sleep(std.time.seconds(1)) }
+                    .Err(Refused { why }) => { let leg = t.now.leg; t.say(leg, .No(why)); t.wait = next_wait(t.wait); t.rest() }
+                }
+            }
+            .Shut { why } => { t.say(.Rex, .No(why)); t.wait = next_wait(t.wait); t.rest() }
+            .Away => { t.say(.Rex, .No("it does not answer"), true); t.wait = next_wait(t.wait); t.rest() }
+        }
     }
     0
+}
+
+/// Waits for the next try, or until you want it now.
+priv fn Trip.rest(mut t: Trip) needs { std.sys.Host } {
+    let until = now_ms() + t.wait
+    while now_ms() < until && there(t.want) { if left_word(t.want, "now") { t.wait = 0; return }; std.time.sleep(std.time.millis(250)) }
 }
 
 /// Opens the way once and stays until it is of no more use. Answers whether it ever led anywhere: the
 /// door of an app that is gone may still be written down, and then the app is started again, which
 /// does nothing to one that is there.
-priv fn lead(label: str, want: str, mut last: u64, asleep: bool) -> bool needs { std.sys.Host } fails { Refused } {
-    let found: Option<(u64, str)> = if asleep { .None } else { far_door(label, "$want.door") }
+priv fn lead(mut t: Trip, way: str, mut last: u64, asleep: bool) -> bool needs { std.sys.Host } fails { Refused } {
+    let v = kind(.Some(way.clone()))?
+    t.now.rex = v.rex_version.clone()
+    t.now.kind = v.platform.clone()
+    let anew = left_word(t.want, "renew")
+    let found: Option<(u64, str)> = if asleep || anew { .None } else { far_door(way, "${t.want}.door") }
     if found is .None {
-        wake_up(label)?
-        for _ in 0..20 { std.time.sleep(std.time.millis(500)); found = far_door(label, "$want.door"); if found is .Some(_) { break } }
+        wake_up(way, v.platform, anew)?
+        for _ in 0..20 { std.time.sleep(std.time.millis(500)); found = far_door(way, "${t.want}.door"); if found is .Some(_) { break } }
     }
-    let .Some((port, key)) = found else { fail Refused { why: "toron does not come up on $label" } }
-    let place = over_there(label)?
+    let .Some((port, key)) = found else { fail Refused { why: "toron does not come up there" } }
+    t.say(.Way, .Coming)
+    let place = over_there(way)?
     let near = free_port(last.to_u16()) catch { e => fail Refused { why: "no free port: $e" } }
     last = near.to_u64()
-    let _ = try std.sys.Fs.write_atomic("$want.port", std.bytes.of_str("$near"))
-    let cmd = std.sys.argv_command(["rex", "-S", label.clone(), "forward", "new", "-s", place, "-L", "$near:127.0.0.1:$port"])
-    let way = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { e => fail Refused { why: "rex: $e" } }
-    let _ = try std.sys.Fs.write_atomic(want, std.bytes.of_str("$near $key"))
+    let _ = try std.sys.Fs.write_atomic("${t.want}.port", std.bytes.of_str("$near"))
+    let cmd = std.sys.argv_command(["rex", "-S", way.clone(), "forward", "new", "-s", place, "-L", "$near:127.0.0.1:$port"])
+    let line = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { e => fail Refused { why: "rex: $e" } }
+    let _ = try std.sys.Fs.write_atomic(t.want, std.bytes.of_str("$near $key"))
     let c = Caller { port: near, key }
     let led = false
     let silent: u64 = 0
-    // One that has led there may take longer: rex finds its way back by itself.
-    while silent < (if led { 20 } else { 6 }) && there(want) && app_door() is .Some(_) {
-        if ((try way.wait_within(1_500_000_000)).ok() ?? .None) is .Some(_) { break }
-        if c.there(1_500) { led = true; silent = 0 } else { silent += 1 }
+    let better = now_ms() + BETTER_MS
+    // rex finds its way back by itself from a short break. After a longer one all ways are looked at again.
+    while silent < (if led { 6 } else { 3 }) && there(t.want) && app_door() is .Some(_) {
+        if ((try line.wait_within(1_500_000_000)).ok() ?? .None) is .Some(_) { break }
+        if c.there(1_500) { if !led { t.say(.Way, .Up) }; led = true; silent = 0 } else { silent += 1 }
+        if there("${t.want}.renew") || left_word(t.want, "now") && silent > 0 { break }
+        // Back to a better way once that is open; what is asked meanwhile is asked again, and counts once.
+        if t.now.ways.len() > 1 && way != t.now.ways[0] && now_ms() > better {
+            better = now_ms() + BETTER_MS
+            if (try rex(t.now.ways[0], ["whoami", "--json"])) is .Ok(_) { break }
+        }
     }
     // Asked nicely, rex takes its end over there away as well.
-    let _ = try std.sys.Process.kill(way.pid().to_u64(), 2)
-    let _ = try way.wait_within(3_000_000_000)
-    way.abort()
+    let _ = try std.sys.Process.kill(line.pid().to_u64(), 2)
+    let _ = try line.wait_within(3_000_000_000)
+    line.abort()
+    if led && there(t.want) { t.say(.Rex, .Coming) }
     led
 }
+/// How often a better way is looked for while another is in use.
+priv const BETTER_MS: i64 = 120_000

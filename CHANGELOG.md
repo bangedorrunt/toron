@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the git archive; automations in place of cron files; and an app in place of the terminal dashboard. Agents have five
   tools in place of 83.
 
+### Added
+- Other machines, over your tailnet or ssh, through Rex: a page for each with how far it is and what stops it, several ways to
+  one machine, and toron put there by itself. Phones have to be let in anew after 30 days away.
+
 ### Removed
 - The Rust version, with its crates, docs, specs and scripts. Commit `e834941e` is the last one that has it, and what
   still builds against its crates can go on doing so from there. The entries below are about that version.

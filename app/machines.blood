@@ -1,0 +1,136 @@
+/// Your other machines, and who gets in to this one.
+namespace app
+
+/// By what road an address leads there.
+fn road(at: str) -> str {
+    if at.starts_with("ssh://") || at.contains("@") && !at.contains("://") { "SSH" } else if at.contains(".ts.net") { "your tailnet" } else if at.starts_with("unix://") { "a socket" } else { "the network" }
+}
+
+/// An address without what every one of its kind has.
+priv fn bare_road(at: str) -> str { at.replace("https://", "").replace("ssh://", "") }
+
+/// How a machine stands: a color, a picture and a word, and what there is to say of it.
+priv fn stands(m: Model, x: core.Reached) -> (str, str, str, str) {
+    let last = if x.seen == 0 { "" } else { "last here ${since(m.now, x.seen)}" }
+    if x.off { return ("faint", "unplug", "Disconnected", if last == "" { "You disconnected it" } else { "You disconnected it, $last" }) }
+    match x.stand {
+        .Up => ("ok", "circle-check", "Connected", "Over ${road(x.way)}")
+        .Coming => ("run", "loader-circle", "Connecting", match x.leg { .Rex => "Looking for it", .Toron => "Getting toron up there", .Way => "Opening the way" })
+        .No { .. } if x.away => ("faint", "moon", "Away", if last == "" { "Nobody answers. It may be off or asleep" } else { capital(last) })
+        .No { why } => ("warn", "circle-help", "Stopped", sentence(why))
+    }
+}
+
+priv fn state_of(m: Model, x: core.Reached) -> Node { let (class, picture, word, _) = stands(m, x); el("span", "st $class", [if class == "run" { icon(picture, "spin") } else { icon(picture) }, text(word)]) }
+
+/// The machine this page comes from, then the others.
+fn machines_page(m: Model) -> Vec<Node> {
+    let kids: Vec<Node> = [el("div", "set", [icon("laptop"), el("span", "grow", [text(m.machine("")), words("small", "", "This machine")]), stood("ok", "circle-check", "Here")])]
+    let all = if m.hubs[0].state is .Some(s) { s.machines.clone() } else { [] }
+    for x in all {
+        let (_, _, _, about) = stands(m, x)
+        kids.push(el("button", "set row-like", [icon("server"), el("span", "grow", [text(m.machine(x.label)), words("small", "", about)]), state_of(m, x), icon("chevron-right", "faint")]).when("click", .Go(.Settings { tab: "machine", room: x.label.clone() })).keyed("m${x.label}"))
+    }
+    kids.push(el("div", "btns more", [btn("Add a machine", "main", .Ask { kind: .Machine, hub: "", back: false })]))
+    kids.push(words("p", "faint", "toron, the code and the agents of a project live on its machine. When the link drops, work there goes on, and this page catches up when it is back."))
+    kids
+}
+
+/// How far it is to being at work there, one step a line, with what is wrong at the one that stops it.
+fn steps(m: Model, x: core.Reached) -> Node {
+    let h = m.hubs[m.hub(x.label)]
+    let up = x.stand is .Up && h.label == x.label
+    let leg: u64 = if up { 3 } else { match x.leg { .Rex => 0, .Toron => 1, .Way => 2 } }
+    let there = if h.label == x.label && h.state is .Some(s) { s.version.clone() } else { "" }
+    let agents: Vec<str> = []
+    if up && h.have is .Some(a) { for one in a.harnesses { agents.push(harness_name(one)) } }
+    let none = up && h.have is .Some(_) && agents.is_empty()
+    let rows: Vec<Node> = []
+    for n in 0u64..4 {
+        let name = match n { 0 => "Reach it", 1 => "Get toron there", 2 => "Open the way", _ => "Agents to work with" }
+        let done = match n {
+            0 => if x.way == "" { "" } else { "Over ${road(x.way)}, with Rex ${x.rex}" }
+            1 => "${if there == "" { "toron" } else { "toron $there" }}${if x.kind == "" { "" } else { " for ${core.kind_words(x.kind)}" }}"
+            2 => "Only this machine can use it"
+            _ => if none { "None of Claude Code, OpenCode and Pi is installed there" } else if agents.is_empty() { "Asking" } else { std.text.join(agents, ", ") }
+        }
+        let (picture, class, about) = if n < leg || n == 3 && up && !agents.is_empty() { ("circle-check", "ok", done) }
+            else if n == 3 && none { ("circle-help", "warn", done) }
+            else if n > leg || x.off { ("circle-dot", "faint", "") }
+            else if x.stand is .No { why } { (if x.away { "moon" } else { "circle-help" }, if x.away { "faint" } else { "warn" }, sentence(why)) }
+            else { ("loader-circle", "run", "") }
+        let line: Vec<Node> = [text(name)]
+        if about != "" { line.push(words("small", "", about)) }
+        rows.push(el("div", "step $class", [if class == "run" { icon(picture, "spin") } else { icon(picture) }, el("span", "grow", line)]).keyed("s$n"))
+    }
+    el("div", "steps", rows)
+}
+
+fn machine_page(m: Model, label: str) -> Vec<Node> {
+    let .Some(x) = m.far(label) else { return [] }
+    let (_, _, _, about) = stands(m, x)
+    let kids: Vec<Node> = [el("div", "set", [icon("server"), el("span", "grow", [text(m.machine(label)), words("small", "", about)]), state_of(m, x)])]
+    let acts: Vec<Node> = []
+    if x.off { acts.push(btn("Connect", "main", .Steer { hub: label.clone(), does: .Open(true) })) } else {
+        if x.stand is .No { .. } { acts.push(btn("Try now", "main", .Steer { hub: label.clone(), does: .Now })) }
+        if x.stand is .Up { acts.push(btn("Add a project there", "main", .Ask { kind: .On, hub: label.clone(), back: false })) }
+        acts.push(btn("Disconnect", "", .Steer { hub: label.clone(), does: .Open(false) }))
+    }
+    acts.push(btn("Rename", "", .Ask { kind: .Called(label.clone()), hub: "", back: false }))
+    kids.push(steps(m, x))
+    let h = m.hubs[m.hub(label)]
+    if x.stand is .Up && h.label == label && h.state is .Some(s) && s.version != core.VERSION {
+        kids.push(set_line("Another toron runs there", "${if s.version == "" { "An older one" } else { s.version }} there, ${core.VERSION} here. Its projects go on; each takes the new one when it starts next.", btn("Put ${core.VERSION} there", "sm main", .Steer { hub: label.clone(), does: .Renew })))
+    }
+    kids.push(el("div", "btns more", acts))
+    kids.push(words("h2", "", "Ways to it"))
+    for i in 0..x.ways.len() {
+        let at = x.ways[i]
+        let others = x.ways.clone()
+        let _ = try others.remove(i)
+        let first: Vec<str> = [at.clone()]
+        for o in others { first.push(o.clone()) }
+        let ends: Vec<Node> = []
+        if x.stand is .Up { ends.push(if at == x.way { stood("ok", "circle-check", "In use") } else { stood("faint", "circle-dot", "Standing by") }) }
+        if i > 0 { ends.push(tool("arrow-up", "Use ${bare_road(at)} first", .Ways { hub: label.clone(), ways: first })) }
+        if x.ways.len() > 1 { ends.push(tool("trash-2", "Forget ${bare_road(at)}", .Ways { hub: label.clone(), ways: others })) }
+        kids.push(el("div", "set", [el("span", "grow", [text(capital(road(at))), words("small", "cut", bare_road(at))]), el("span", "ends", ends)]).keyed("w$at"))
+    }
+    kids.push(el("div", "btns more", [btn("Add an address", "", .Ask { kind: .Road(label.clone()), hub: "", back: false })]))
+    kids.push(words("p", "faint", "The first that answers is used, and toron goes back to a better one when that is there again. What you say while it changes over is said once."))
+    kids.push(words("h2", "", "Projects there"))
+    let any = false
+    for r in m.rooms { if r.hub == label { any = true; kids.push(el("button", "set row-like", [badge(m, r), el("span", "grow", [text(r.name), words("small", "cut", r.path)]), icon("chevron-right", "faint")]).when("click", .Go(.Settings { tab: "project", room: r.who.clone() })).keyed("p${r.who}")) } }
+    if !any { kids.push(words("p", "mute", "None yet.")) }
+    kids.push(el("div", "btns more", [btn("Remove ${m.machine(label)}", "bad", .Ask { kind: .Sure { title: "Take ${m.machine(label)} off the list?", about: "Work there goes on. Only the way to it from here is closed.", yes: "Remove", does: .Machine { hub: label.clone() } }, hub: "", back: false })]))
+    kids
+}
+
+/// Who gets in to this machine: phones and browsers over a tailnet, and other machines of yours through Rex.
+fn doors_page(m: Model) -> Vec<Node> {
+    let kids: Vec<Node> = [words("h2", "", "Phones and browsers")]
+    let busy = m.asked.any({ x => x.1 is .Wish { wish: .Way(_), .. } })
+    let wait = el("span", "st", [icon("loader-circle", "spin"), text("One moment")])
+    let open = false
+    match m.way {
+        .None => kids.push(set_line("The way in", "Looking for Tailscale", wait))
+        .Some(w) => if w.at != "" {
+            open = true
+            kids.push(set_line(w.at, "Open to your own tailnet, and to nobody else", if busy { wait } else { btn("Close", "sm", .Way(false)) }))
+        } else if !w.ready {
+            kids.push(set_line("A private way in", if w.why != "" { w.why } else { "A phone gets here over Tailscale, a network of your own devices. Install it on this machine and on the phone, sign in to both with the same account, and come back here." }, if busy { wait } else { btn("Look again", "sm", .Go(.Settings { tab: "phone" })) }))
+        } else { kids.push(set_line("Closed", if w.why != "" { w.why } else { "Your devices can open toron over your tailnet once you say so. The internet can't." }, if busy { wait } else if w.why == "" { btn("Open", "main sm", .Way(true)) } else { stood("warn", "circle-help", "Not yet") })) }
+    }
+    let guests = if m.hubs[0].state is .Some(s) { s.guests.clone() } else { [] }
+    for g in guests { kids.push(el("div", "set", [icon("smartphone"), el("span", "grow", [text(g.name), words("small", "", "Let in ${since(m.now, g.since)}, last here ${since(m.now, g.used)}")]), btn("Put out", "sm", .Ask { kind: .Sure { title: "Put ${g.name} out?", about: "It can't open toron any more until you let it in again.", yes: "Put out", does: .Guest { id: g.id } }, hub: "", back: false })]).keyed("g${g.id}")) }
+    let acts: Vec<Node> = []
+    if open { acts.push(btn("Add a phone", "main", .Ask { kind: .Phone, hub: "", back: false })) }
+    if guests.len() > 1 { acts.push(btn("Put all out", "", .Ask { kind: .Sure { title: "Put all ${guests.len()} out?", about: "None of them can open toron until you let it in again.", yes: "Put all out", does: .Guests }, hub: "", back: false })) }
+    if !acts.is_empty() { kids.push(el("div", "btns more", acts)) }
+    kids.push(words("p", "faint", "On the phone, choose Add to Home Screen, and toron opens there like an app. Whoever you let in can do what you can, except let others in, and has to be let in again after 30 days away. It rings there when something needs you. Apple or Google carries the ring, and learns nothing of what it is about."))
+    kids.push(words("h2", "", "Other machines of yours"))
+    kids.push(words("p", "mute", "In toron there, choose Add a machine and give it one of these. Rex decides who gets in: you, by your Tailscale account or your SSH key."))
+    for at in m.mine { kids.push(el("div", "set", [el("span", "grow", [text(capital(road(at))), el("small", "cut", [words("code", "", at)])]), el("button", "tool copy", [icon("copy")]).with("aria-label", "Copy $at").with("title", "Copy")]).keyed("a$at")) }
+    if m.mine_why != "" { kids.push(words("p", "faint", "${m.mine_why}.")) }
+    kids
+}

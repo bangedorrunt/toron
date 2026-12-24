@@ -151,6 +151,10 @@ test "only what landed can be taken back, and that is work like any other" {
     let x = w.undo(0) ?? .Shown
     assert w.step(x) is .None
     assert w.asks[1].to is .None && w.asks[1].text.starts_with("Take back: Speak loudly\n") && w.asks[1].text.contains("git show abc123")
+    // By the number of what you asked, all that landed for it goes, the newest first.
+    let _ = w.add(ask(.None, .Some(1), .Reply { choices: [] }, "Make it loud"))
+    for end in [End.Paid("aaa"), .Paid("bbb"), .Dropped("not needed")] { let n = w.add(ask(.Some(2), .Some(1), .Work { check: "true", review: false }, "a part")); w.asks[n].end = end.clone() }
+    assert w.undo(2) is .Some(.Ask { text, .. }) && text.starts_with("Take back: Make it loud\n") && text.contains("git show bbb aaa`")
 }
 
 test "a captain is told that it leads and with whom, a crew is not" {

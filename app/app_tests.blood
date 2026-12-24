@@ -402,7 +402,7 @@ test "a phone is let in by a code that runs out" {
     // Once it is in, the code is gone from the screen.
     let s = state([])
     s.guests = [core.Guest { id: 1, name: "iPhone", since: 2000 }]
-    assert m.feed("0 ${std.json.encode(s)}") && m.dialog is .None && m.says("iPhone") && m.says("let in just now")
+    assert m.feed("0 ${std.json.encode(s)}") && m.dialog is .None && m.says("iPhone") && m.says("Let in just now, last here just now")
 }
 
 test "a code for the camera is the one another reader could read" {
@@ -670,4 +670,31 @@ test "a time that cannot be says why, and is not taken" {
     m.out = []
     m.on(.Plotted)
     assert m.out.any({ o => o.path == "p/1/key/API_KEY" }) && m.out.any({ o => o.path == "p/1/tell" && !(o.body ?? "").contains("abcdefgh") })
+}
+
+test "a machine shows how far it is, what stops it, and which way is in use" {
+    let m = started()?
+    m.now = 50_000_000
+    let s = state(["lantern"])
+    let x = core.Reached { label: "attic", kind: "linux_arm64", rex: "1.1.0", ways: ["https://attic.t.ts.net", "ssh://you@attic"], way: "https://attic.t.ts.net" }
+    s.machines = [core.Reached { stand: .Coming, leg: .Toron, ..x.clone() }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Settings { tab: "machines" }))
+    assert m.says("Connecting") && m.says("Getting toron up there")
+    m.on(.Go(.Settings { tab: "machine", room: "attic" }))
+    assert m.says("Over your tailnet, with Rex 1.1.0") && m.says("SSH")
+    // Asleep is no fault, and says when it was there.
+    s.machines = [core.Reached { stand: .No("it does not answer"), away: true, seen: m.now - 7_200_000, ..x.clone() }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.says("Away") && m.says("Last here 2 h ago") && m.says("Try now") && !m.says("Stopped")
+    s.machines = [core.Reached { stand: .No("ssh does not let you in there"), ..x.clone() }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.says("Stopped") && m.says("Ssh does not let you in there.")
+    // There, with another toron than here.
+    s.machines = [core.Reached { stand: .Up, leg: .Way, name: "Upstairs", ..x.clone() }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.feed("attic/0 ${std.json.encode(core.State { name: "attic", projects: [], machines: [], version: "1.9.0" })}")
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "attic", harnesses: ["opencode"], panes: [], github: false }))
+        assert m.says("Linux on ARM") && m.says("Upstairs") && m.says("OpenCode") && m.says("In use") && m.says("Standing by") && m.says("1.9.0 there") && m.says("Put ${core.VERSION} there")
+    assert name_in("ssh://you@Studio.lan:22/x") == "studio" && name_in("https://studio.t.ts.net") == "studio" && name_in("you@attic") == "attic"
 }

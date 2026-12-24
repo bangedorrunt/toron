@@ -22,7 +22,7 @@ struct Scene {
 /// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
 struct Hand { step: u64 = 0, at: i64 = 0, said: str = "", capped: bool = false }
 
-struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false }
+struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
 
 pub struct Play {
     now: i64 = 0
@@ -45,8 +45,9 @@ pub fn Play.feed(mut p: Play) -> str {
     let out = ""
     for i in 0..p.machines.len() {
         let front = if i == 0 { "" } else { "${p.machines[i].label}/" }
-        if !p.machines[i].told { p.machines[i].told = true; out.push("${front}0 ${std.json.encode(p.state(i))}\n") }
+        if !p.machines[i].told && p.machines[i].x.stand is .Up { p.machines[i].told = true; out.push("${front}0 ${std.json.encode(p.state(i))}\n") }
         for s in 0..p.machines[i].scenes.len() {
+            if !(p.machines[i].x.stand is .Up) { break }
             for l in p.machines[i].scenes[s].news { out.push("$front${p.machines[i].scenes[s].id} $l\n") }
             p.machines[i].scenes[s].news = []
         }
@@ -58,8 +59,8 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     let projects: Vec<core.Project> = []
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
-    if i == 0 { for m in p.machines[1..] { machines.push(core.Reached { label: m.label.clone(), stand: .Up }) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] } }
+    if i == 0 { for m in p.machines[1..] { machines.push(m.x.clone()) } }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -78,6 +79,7 @@ priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
         "wish" => { let wish = std.json.decode<core.Wish>(body) ?? return no("not something to do"); return p.wish(i, wish) }
         "pair" => { p.knock = p.now + 6000; return fine(std.json.encode(core.Invited { code: "TRY2PLAY", until: p.now + 300_000 })) }
         "reach" => { p.reach(parts[1]); return fine() }
+        "steer" => { let s = std.json.decode<core.Steered>(body) ?? return no("do what?"); p.steer(s); return fine() }
         // Where each project is, by its name.
         "rooms" => {
             let all: Vec<str> = []
@@ -98,6 +100,7 @@ priv fn Play.at(mut p: Play, i: u64, path: str, body: str) -> Said {
             match part {
                 .Project(id) => for k in 0..p.machines[i].scenes.len() { if p.machines[i].scenes[k].id == id { let _ = try p.machines[i].scenes.remove(k); break } }
                 .Machine(label) => p.machines.retain({ m => m.label != label })
+                .Guests => p.guests = []
                 .Guest(id) => p.guests.retain({ g => g.id != id })
             }
             for k in 0..p.machines.len() { p.machines[k].told = false }
@@ -115,7 +118,48 @@ priv fn spot(name: str, git: bool, about: str) -> core.Spot { core.Spot { name: 
 
 /// The machine called `label`, which is there from now on.
 priv fn Play.reach(mut p: Play, label: str) {
-    if !p.machines.any({ m => m.label == label }) { p.machines.push(Machine { label: label.clone() }) }
+    if !p.machines.any({ m => m.label == label }) {
+        let x = core.Reached { label: label.clone(), kind: if label == "attic" { "linux_arm64" } else { "darwin_arm64" }, rex: "1.1.0", ways: ["https://$label.example.ts.net", "ssh://you@$label"] }
+        p.machines.push(Machine { label: label.clone(), x, since: p.now })
+        // The page begins with one that is there already.
+        if p.now == 0 { p.machines[p.machines.len() - 1].since = -20_000 }
+        p.comes(p.machines.len() - 1)
+    }
+    p.machines[0].told = false
+}
+
+/// The way to machine `i` as far as it has come by now. The attic is asleep.
+priv fn Play.comes(mut p: Play, i: u64) {
+    let x = p.machines[i].x.clone()
+    if x.off || x.stand is .Up { return }
+    let took = p.now - p.machines[i].since
+    if x.label == "attic" {
+        x.away = took > 1500
+        x.stand = if x.away { .No("it does not answer") } else { .Coming }
+        x.seen = if p.now > 0 { p.now - 5 * 3_600_000 } else { 0 }
+        if p.machines[i].x.away == x.away && p.machines[i].x.seen > 0 { return }
+    } else {
+        x.leg = if took < 1500 { .Rex } else if took < 5000 { .Toron } else { .Way }
+        x.way = if took < 1500 { "" } else { x.ways[0].clone() }
+        x.stand = if took < 6500 { .Coming } else { .Up }
+        x.seen = p.now
+        if p.machines[i].x.leg == x.leg && !(x.stand is .Up) { return }
+    }
+    p.machines[i].x = x
+    p.machines[i].told = false
+    p.machines[0].told = false
+}
+
+/// What you do about a machine.
+priv fn Play.steer(mut p: Play, s: core.Steered) {
+    for i in 1..p.machines.len() {
+        if p.machines[i].label != s.label { continue }
+        match s.does {
+            .Name(name) => p.machines[i].x.name = name.clone()
+            .Open(on) => { p.machines[i].x.off = !on; p.machines[i].x.stand = .Coming; p.machines[i].x.leg = .Rex; p.machines[i].x.away = false; p.machines[i].since = p.now }
+            .Now | .Renew => if !(p.machines[i].x.stand is .Up) { p.machines[i].x.stand = .Coming; p.machines[i].x.away = false; p.machines[i].since = p.now }
+        }
+    }
     p.machines[0].told = false
 }
 
@@ -142,6 +186,12 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
         .Look(at) => if at == "~" || at == "~/" { .Spots { at: "~", spots: [spot("code", false, ""), spot("lantern", true, ""), spot("notes", false, "")] } } else if at.ends_with("code") || at.ends_with("code/") { .Spots { at: "~/code", spots: [spot("quay", true, ""), spot("tidepool", true, "")] } } else { .Spots { at: at.clone(), spots: [] } }
         .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }
         .Hosts => .Hosts { labels: ["studio", "attic"] }
+        .Ways { label, ways } => {
+            for k in 1..p.machines.len() { if p.machines[k].label == label { p.machines[k].x.ways = ways.clone(); p.machines[k].x.way = ways[0].clone() } }
+            p.machines[0].told = false
+            .Hosts { labels: [label.clone()] }
+        }
+        .Mine => .Mine { ways: ["https://this-page.example.ts.net", "you@this-page"], why: "" }
         .Host { label, .. } => .Hosts { labels: ["studio", "attic", label.clone()] }
         .Have => .Here { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, harnesses: ["claude", "opencode", "pi"], panes: ["rex", "herd-core"], github: true, versions: [core.Mark { key: "claude", value: "version 2.1.357" }, core.Mark { key: "opencode", value: "version 1.19.6" }, core.Mark { key: "pi", value: "version 1.11.0" }], build: "to play with", boot: p.boot }
         .Boot(on) => { p.boot = on; return p.wish(i, .Have) }
@@ -176,7 +226,8 @@ priv fn models(harness: str) -> Vec<core.Model> {
 pub fn Play.tick(mut p: Play, now: i64) {
     p.now = now
     // The phone in this example comes by itself.
-    if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now }); p.machines[0].told = false }
+    if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now, used: now }); p.machines[0].told = false }
+    for i in 1..p.machines.len() { p.comes(i) }
     for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { p.machines[i].scenes[k].zone.first = p.clocks; p.machines[i].scenes[k].tick(now) } }
 }
 

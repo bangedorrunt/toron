@@ -154,7 +154,7 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     if how is .Done { acts.push(tool(if mark == "away" { "rotate-ccw" } else { "archive" }, if mark == "away" { "Bring back" } else { "Put away" }, .Away { room: who.clone(), ask: first, on: mark != "away" })) }
     let on = m.at == .Thread { room: who.clone(), ask: first }
     let below: Vec<Node> = if r.captain_of(t) is .Some(s) { let name = r.world.seats[s].name; [face(name, "s"), words("span", "grow cut", name)] } else { [words("span", "grow cut", "no captain any more")] }
-    if r.hub != "" { below.push(words("span", "cut", r.hub)) }
+    if r.hub != "" { below.push(words("span", "cut", m.machine(r.hub))) }
     el("div", "swipe", [
         el("div", "acts", acts)
         el("button", "card${if on { " on" } else { "" }}${if how is .Done && mark != "" { " done" } else { "" }}", [

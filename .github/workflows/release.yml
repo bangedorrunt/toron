@@ -1,0 +1,62 @@
+name: Release
+
+# Only by hand: it puts toron for every kind of machine on the releases page, for all to see. A toron that is
+# to go on a machine of another kind fetches the one for it there, and checks it against SHA256SUMS.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  # Nobody sees it before all of it is there.
+  draft:
+    runs-on: ubuntu-24.04
+    outputs: { tag: "${{ steps.v.outputs.tag }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        run: |
+          tag="v$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' core/places.blood)" && test "$tag" != v
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "toron $tag" --notes-file CHANGELOG.md
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, kind: linux_amd64 }
+          - { os: ubuntu-24.04-arm, kind: linux_arm64 }
+          - { os: macos-26, kind: darwin_arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood build daemon -o toron-${{ matrix.kind }}
+      - run: gh release upload ${{ needs.draft.outputs.tag }} toron-${{ matrix.kind }}
+      # The page of the app is the same for all: the folder web, to lie beside the program.
+      - if: matrix.kind == 'linux_amd64'
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang-20 lld-20
+          BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm
+          tar czf toron-web.tar.gz --exclude=try.js web
+          gh release upload ${{ needs.draft.outputs.tag }} toron-web.tar.gz
+
+  show:
+    needs: [draft, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          gh release download ${{ needs.draft.outputs.tag }} --pattern 'toron-*'
+          sha256sum toron-* > SHA256SUMS
+          gh release upload ${{ needs.draft.outputs.tag }} SHA256SUMS
+          gh release edit ${{ needs.draft.outputs.tag }} --draft=false

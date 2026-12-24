@@ -1,0 +1,29 @@
+/// What rex says of a machine, and what is made of it.
+namespace toron
+
+priv fn rex_said(status: str, error: str, at: str = "ssh://studio") -> str { "{\"hosts\":[{\"label\":\"x\",\"status\":\"$status\",\"attempts\":[{\"endpoint\":\"$at\",\"error\":\"$error\"}]}]}" }
+
+test "a machine that is off is away, and one that turns you down says why" {
+    assert look_of("{\"hosts\":[{\"status\":\"reachable\",\"endpoint\":\"https://a.ts.net\"}]}") == .There { way: "https://a.ts.net" }
+    for quiet in ["context deadline exceeded", "dial tcp: i/o timeout", "no route to host", "connection refused"] { assert look_of(rex_said("unreachable_from_here", quiet)) == .Away }
+    for (error, word) in [("Permission denied (publickey)", "key"), ("Host key verification failed", "ssh once"), ("sh: rex: command not found", "not installed"), ("lookup studio: no such host", "nobody goes by"), ("status 403", "let you in"), ("tls: failed to verify certificate", "certificate")] {
+        let l = look_of(rex_said("unreachable_from_here", error))
+        assert l is .Shut { why } && (why.contains(word) || word == "ssh once" && why.contains("connect to it once"))
+    }
+    assert look_of(rex_said("down", "")) is .Shut { .. } && look_of("nonsense") is .Shut { .. }
+    // An address that has gone to somebody else is not followed.
+    assert look_of("{\"hosts\":[{\"status\":\"reachable\",\"detail\":\"this address now leads to a different machine\",\"endpoint\":\"https://a\"}]}") is .Shut { .. }
+}
+
+test "a machine that is not there is asked less and less often" {
+    let waits: Vec<i64> = []
+    let w = 0i64
+    for _ in 0..7 { w = next_wait(w); waits.push(w) }
+    assert waits == [4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
+}
+
+test "what is typed for a machine is an address and nothing else" {
+    for good in ["you@studio", "studio.tail1.ts.net", "https://studio.tail1.ts.net", "ssh://you@studio:2222", "unix:///tmp/x.sock"] { assert machine_address(good) }
+    for bad in ["", "-S", "a b", "file:///etc/passwd", "x;`id`", "x$$HOME", "\"x"] { assert !machine_address(bad) }
+    assert core.kind_words("darwin_arm64") == "macOS on Apple silicon" && core.kind_words("linux_arm64") == "Linux on ARM"
+}

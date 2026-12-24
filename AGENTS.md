@@ -13,7 +13,7 @@ Rust version it replaced, are in the history: commit `e834941e` is the last one 
 | Asks, wakes, limits, panes | `daemon/hands.blood` |
 | Changes, the shared tip, landing | `daemon/works.blood`, `daemon/tree.blood` |
 | Ways in: HTTP, the app over many projects, the command line | `daemon/serve.blood`, `hub.blood`, `owner.blood` |
-| Projects on other machines | `daemon/reach.blood` |
+| Projects on other machines | `daemon/reach.blood` is the way there, `app/machines.blood` its pages |
 | What you see | `app` (model and view), `web` (the page, its styles, touch) |
 | Times that come again | `flow`, `core/routines.blood`, `daemon/clock.blood` |
 

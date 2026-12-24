@@ -90,6 +90,9 @@ pub enum Msg {
     Act { room: str, name: str }
     Remove { room: str }
     Forget { hub: str }
+    /// About another machine, and by which addresses it is reached.
+    Steer { hub: str, does: core.Steer }
+    Ways { hub: str, ways: Vec<str> }
     KeepKey { to: To }
     LeaveKey { to: To }
     DropKey { room: str, name: str }
@@ -122,11 +125,14 @@ pub enum Asking {
     Join { room: str, role: core.Role }
     /// What to call a thread.
     Name { room: str, ask: u64 }
+    /// What to call a machine, and another address for it.
+    Called { hub: str }
+    Road { hub: str }
     /// Before something goes that you may want back.
     Sure { title: str, about: str, yes: str, does: Doom }
 }
 @derive(Eq)
-pub enum Doom { Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 } }
+pub enum Doom { Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
 
 pub struct Dialog {
     kind: Asking
@@ -280,7 +286,7 @@ fn Model.go(mut m: Model, move place: Place) {
             if room != "" { m.keys_of(room) }
             if tab == "fresh" || tab == "project" { for h in m.hubs.clone() { for one in m.offered(h.label) { m.list(h.label, one) } } }
             if tab == "usage" { for r in m.rooms.clone() { m.send("${r.base()}/said/0", .None, .Spent(r.who.clone())) } }
-            if tab == "phone" { m.wish("", .Way(.None)) }
+            if tab == "phone" { m.wish("", .Way(.None)); m.wish("", .Mine) }
             if tab == "agents" { for h in m.hubs.clone() { m.wish(h.label, .Have); if h.have is .Some(x) { for one in x.harnesses { m.list(h.label, one) } } } }
         }
         .Thread { room, ask } => {
@@ -562,6 +568,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.word = ""
         }
         .Remove(room) => { let r = m.room_of(room); m.send(hub_path(r.hub, "gone"), .Some(std.json.encode(core.Part.Project { id: r.id })), .Any) }
+        .Steer { hub, does } => m.send("steer", .Some(std.json.encode(core.Steered { label: hub, does })), .Any)
+        .Ways { hub, ways } => { m.wish("", .Ways { label: hub.clone(), ways }); m.send("steer", .Some(std.json.encode(core.Steered { label: hub, does: .Now })), .Any) }
         .Forget(hub) => m.send("gone", .Some(std.json.encode(core.Part.Machine { label: hub })), .Any)
         .KeepKey(to) => {
             let text = m.draft(to)
@@ -675,6 +683,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Machine => { d.busy = "Asking Rex"; m.wish("", .Hosts) }
         .Join { room, .. } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
         .Name { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) { d.q = m.title(r, t) } }
+        .Called(label) => d.q = m.machine(label)
         .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
         _ => {}
     }
@@ -692,8 +701,7 @@ priv fn Model.ok(mut m: Model) {
         .Machine => if q != "" {
             if d.labels.any({ l => l == q }) { m.reach(q); return }
             // It gets the name it has in its address.
-            let host = q.split("@")
-            let label = host[host.len() - 1].split(".")[0].split(":")[0].clone()
+            let label = name_in(q)
             d.busy = "Telling Rex"
             m.wish("", .Host { label, at: q })
             m.dialog = .Some(d)
@@ -719,14 +727,24 @@ priv fn Model.ok(mut m: Model) {
                 .Routine { room, id } => m.on(.Unplot { room, id })
                 .Machine(hub) => m.on(.Forget(hub))
                 .Thread { room, ask } => m.on(.Drop { room, ask })
+                .Guests => m.send("gone", .Some(std.json.encode(core.Part.Guests)), .Any)
                 .Guest(id) => m.send("gone", .Some(std.json.encode(core.Part.Guest { id })), .Any)
             }
             m.sure = false
         }
         .Phone => m.ask(.Phone, "", false)
+        .Called(label) => { m.dialog = .None; m.on(.Steer { hub: label, does: .Name(q) }) }
+        .Road(label) => if q != "" { let ways = if m.far(label) is .Some(x) { x.ways } else { [] }; if !ways.contains(q) { ways.push(q) }; m.dialog = .None; m.on(.Ways { hub: label, ways }) }
         .Name { room, ask } => m.on(.Note { room, ask, key: "name", value: q })
         .Add | .Far | .On => {}
     }
+}
+
+/// The name of a machine in its address: `studio` in `ssh://you@studio.lan:22` and `https://studio.tail1.ts.net`.
+fn name_in(at: str) -> str {
+    let rest = if (try std.text.find(at, "://")) is .Ok(i) { at[i + 3..].clone() } else { at.clone() }
+    let host = rest.split("/")[0].split("@")
+    std.text.lower(host[host.len() - 1].split(".")[0].split(":")[0])
 }
 
 /// Whether you stopped `seat`.

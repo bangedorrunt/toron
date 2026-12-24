@@ -74,6 +74,27 @@ priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refuse
 fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
 /// Does it, here.
+/// Whether rex can take `at` for a machine: a login for ssh, a web address, or a name alone.
+fn machine_address(at: str) -> bool { at != "" && at.len() < 300 && !at.starts_with("-") && std.bytes.of_str(at).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' && b != '`' && b != 36 }) && (!at.contains("://") || ["ssh://", "https://", "http://", "unix://"].any({ x => at.starts_with(x) })) }
+
+/// What the rex here says of itself, as far as it matters to others.
+@derive(std.Json)
+priv struct Served { tailscale: Tailnet = Tailnet {} }
+@derive(std.Json)
+priv struct Tailnet { state: str = "disabled", https: Https = Https {} }
+@derive(std.Json)
+priv struct Https { url: str = "" }
+
+/// The addresses this machine can be reached by from others of yours.
+priv fn mine() -> core.Done needs { std.sys.Host } {
+    let s = (try std.json.decode<Served>(says(["rex", "server", "status", "--json"], 10) ?? "{}")).ok() ?? Served {}
+    let ways: Vec<str> = []
+    if s.tailscale.https.url != "" { ways.push(s.tailscale.https.url.clone()) }
+    let user = std.sys.Env.var("USER") ?? ""
+    if user != "" { ways.push("$user@${says(["hostname"]) ?? "this-machine"}") }
+    .Mine { ways, why: if s.tailscale.https.url != "" { "" } else { match s.tailscale.state { "disabled" => "Rex here is not on your tailnet: `rex server tailscale on` puts it there", "needs_login" => "Rex waits for you to sign in to Tailscale", "needs_machine_approval" => "This machine waits to be let in to your tailnet", _ => "Rex is on its way to your tailnet" } } }
+}
+
 fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
     match d {
         .New { name, github } => {
@@ -133,10 +154,18 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             .Hosts { labels }
         }
         .Host { label, at } => {
-            if folder_name(label) != .Some(label.clone()) || !(at.starts_with("ssh://") || at.starts_with("unix://") || at.contains(":")) || at.starts_with("-") || at.contains(" ") { fail Refused { why: "a machine is a short name and an address like ssh://you@studio" } }
+            if folder_name(label) != .Some(label.clone()) || !machine_address(at) { fail Refused { why: "that is no address of a machine: it looks like you@studio, or https://studio.your-tailnet.ts.net" } }
             let _ = ran("/", ["rex", "hosts", "add", label.clone(), at.clone()])?
             .Hosts { labels: [label.clone()] }
         }
+        .Ways { label, ways } => {
+            if ways.is_empty() || folder_name(label) != .Some(label.clone()) { fail Refused { why: "a machine needs one address at least" } }
+            let argv: Vec<str> = ["rex", "hosts", "edit", label.clone()]
+            for w in ways { if !machine_address(w) { fail Refused { why: "$w is no address of a machine: it looks like you@studio, or https://studio.your-tailnet.ts.net" } }; argv.push("--endpoint"); argv.push(w.clone()) }
+            let _ = ran("/", argv)?
+            .Hosts { labels: [label.clone()] }
+        }
+        .Mine => mine()
         .Models(harness) => {
             let last = "${app_home()}/models-${folder_name(harness) ?? "x"}"
             let all = models(harness) catch {

@@ -8,10 +8,17 @@ There you add a project (a new one, a folder, a clone from GitHub, or one on ano
 say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
 looks after all your projects at once, on a phone too. `toron boot on` starts it whenever you sign in.
 
-A phone reaches it over Tailscale, your own private network: Settings, Phone opens the app to your devices there and
-shows a code to scan, good once and for five minutes. Every phone gets a key of its own and can be put out again.
-Nothing is open to the internet. Kept on the home screen it rings when something needs you: Apple, Google, Mozilla or
-Microsoft carries the ring and learns nothing of what it is about (this needs `openssl` and `curl`).
+A phone reaches it over Tailscale, your own private network: Settings, Who gets in opens the app to your devices there
+and shows a code to scan, good once and for five minutes. Every phone gets a key of its own, can be put out again, and
+has to be let in anew after 30 days away. Nothing is open to the internet. Kept on the home screen it rings when
+something needs you: Apple, Google, Mozilla or Microsoft carries the ring and learns nothing of what it is about (this
+needs `openssl` and `curl`).
+
+Other machines are under Settings, Machines. Paste the address that Rex shows over there, or a login for ssh, and toron
+goes there through Rex, puts itself on it and shows its projects beside yours. The code, the agents and the log of a
+project stay on its machine, and work there goes on without you. With more than one way to a machine the first that
+answers is used, and toron goes back to a better one when that is there again; what you say meanwhile counts once. A
+laptop that sleeps is away, not broken. Over there it takes Rex and the agents you want to use, signed in.
 
 The same from a terminal, for the repository you are in:
 

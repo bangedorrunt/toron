@@ -356,6 +356,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
         h.with_mutex({ mut h =>
             if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
+            h.bake(now)
             for d in deeds {
                 match d {
                     .Tend => {

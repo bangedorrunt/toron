@@ -119,3 +119,9 @@ test "a schedule is a cron line, an interval, one time, or none" {
     assert When.of("at 2026-07-01 09:30")?.due(z, ms(2026, 7, 1, 7, 30), ms(2026, 8, 1, 0, 0)) == (ms(2026, 7, 1, 7, 30), 0, 0) && When.of(" ")? is .Never
     for bad in ["at 2026-02-30 09:30", "at noon", "every 0", "every day", "often"] { assert (try When.of(bad)) is .Err(_) }
 }
+
+test "a time shows as the wall there has it" {
+    let berlin = Zone.of([]) ?? Zone { turns: [], first: 3600, tail: .None }
+    assert Zone.utc().shows(1_798_102_800_000) == "2026-12-24 09:00" && berlin.shows(1_798_066_860_000) == "2026-12-24 00:01"
+    assert Zone.utc().shows(951_782_400_000) == "2000-02-29 00:00"
+}

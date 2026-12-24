@@ -22,7 +22,7 @@ priv fn step_dir(house: str, job: u64, step: u64, nth: u64) -> str { "$house/ste
 
 /// Moves every run on that time has something for, starts the scripts that have just begun, and hands in what came
 /// of those that have ended.
-fn House.bake(mut h: House, now: i64) needs { std.sys.Host } {
+fn House.bake(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     if now - h.hands.baked < 300 { return }
     h.hands.baked = now
     for j in 0..h.world.jobs.len() {
@@ -54,7 +54,7 @@ fn House.bake(mut h: House, now: i64) needs { std.sys.Host } {
 }
 
 /// Ends what still runs for a step that is over, and takes away the folders of runs that are.
-priv fn House.sweeps(mut h: House) needs { std.sys.Host } {
+priv fn House.sweeps(mut h: House) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     for e in std.sys.Fs.list("${h.dir}/steps") ?? [] {
         let p = e.name.split("-")
         if p.len() != 3 || p[2].ends_with(".sh") { continue }
@@ -97,7 +97,7 @@ priv fn alive(at: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
 
 /// Starts try `nth` of a script, on main as it is when the first script of its run starts; the later
 /// ones find what the earlier ones left there.
-priv fn House.sets_off(h: House, j: u64, i: u64, nth: u64, script: str) needs { std.sys.Host } fails { Refused } {
+priv fn House.sets_off(h: House, j: u64, i: u64, nth: u64, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Refused } {
     let at = step_dir(h.dir, j, i, nth)
     let _ = try std.sys.Fs.make_dir_all("${h.dir}/steps")
     std.sys.Fs.write_atomic("$at.sh", std.bytes.of_str(script)) catch { e => fail Refused { why: "its script could not be written: $e" } }

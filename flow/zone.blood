@@ -150,3 +150,13 @@ pub fn Zone.when(z: Zone, m: i64) -> (i64, i64) {
     while high - low > 1000 { let mid = low + (high - low) / 2000 * 1000; if mid == low { break }; if z.offset(mid) == before { low = mid } else { high = mid } }
     (high, high)
 }
+
+/// What calendar and clock show there at `ms`, as `2026-12-24 09:00`.
+pub fn Zone.shows(z: Zone, ms: i64) -> str {
+    let at = ms / 1000 + z.offset(ms)
+    let (year, month, day, _) = date_of(at / 86_400)
+    let m = at % 86_400 / 60
+    "$year-${two(month)}-${two(day)} ${two(m / 60)}:${two(m % 60)}"
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

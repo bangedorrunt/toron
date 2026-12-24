@@ -64,7 +64,14 @@ test "another machine is there once it is reached, and its projects are its own"
     let p = Play {}
     assert !p.ask("m/studio/wish", "\"Have\"").ok
     assert p.ask("reach/studio", "").ok && p.ask("m/studio/wish", "{\"Folder\":{\"path\":\"~/code/tidepool\"}}").ok
+    // It gets there step by step, and the attic is asleep.
+    p.tick(1)
+    assert p.ask("reach/cellar", "").ok && p.ask("reach/attic", "").ok
+    let early = p.feed()
+    assert early.contains("studio/1 @0") && !early.contains("cellar/0")
+    for now in [2000i64, 5500, 7000] { p.tick(now) }
+    assert p.machines[2].x.stand is .Up && p.machines[3].x.away
     let feed = p.feed()
-    assert feed.contains("studio/1 @0") && feed.contains("\"label\":\"studio\"") && p.machines[0].scenes.is_empty()
+    assert feed.contains("cellar/0") && feed.contains("\"label\":\"studio\"") && p.machines[0].scenes.is_empty()
     assert p.ask("m/studio/p/1/keys", "").ok && p.ask("gone", "{\"Machine\":{\"label\":\"studio\"}}").ok && !p.ask("m/studio/p/1/keys", "").ok
 }

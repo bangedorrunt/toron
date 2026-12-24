@@ -163,6 +163,9 @@ pub struct Model {
     last: str = ""
     /// What did not work, in words.
     pub word: str = ""
+    /// What to type on another machine to reach this one, and why not over a tailnet.
+    mine: Vec<str> = []
+    mine_why: str = ""
     /// A project that is on its way: its machine and folder.
     coming: Option<(str, str)> = .None
     /// A thread you just began: its project and your words.
@@ -218,10 +221,17 @@ fn Model.hub(m: Model, label: str) -> u64 {
     0
 }
 
-/// What the machine `label` calls itself.
+/// What the machine `label` is called: by you, or by itself.
 fn Model.machine(m: Model, label: str) -> str {
-    if label != "" { return label.clone() }
+    if label != "" { return if m.far(label) is .Some(x) && x.name != "" { x.name } else { label.clone() } }
     if m.hubs[0].state is .Some(s) { s.name.clone() } else { "this machine" }
+}
+
+/// Another machine, as this one reaches it.
+fn Model.far(m: Model, label: str) -> Option<core.Reached> {
+    let .Some(s) = m.hubs[0].state else { return .None }
+    for x in s.machines { if x.label == label { return .Some(x.clone()) } }
+    .None
 }
 
 // What comes in
@@ -502,6 +512,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
         .Hosts(labels) => if m.dialog.clone() is .Some(d) && d.kind is .Machine | .Far { d.busy = ""; d.labels = labels; if wish is .Host { label, .. } { m.reach(label.clone()) } else { m.dialog = .Some(d) } }
         .No(why) => if m.dialog.clone() is .Some(d) { d.busy = ""; d.why = why; m.dialog = .Some(d) } else if !(wish is .Have) { m.word = why }
         .Models { .. } => {}
+        .Mine { ways, why } => { m.mine = ways; m.mine_why = why }
         .Way { at, why, ready } => m.way = .Some(Way { at, why, ready })
     }
 }

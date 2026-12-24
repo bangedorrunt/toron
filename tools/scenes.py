@@ -95,7 +95,7 @@ def _(h):
     return made.returncode == 0 and before == 2 and came and "No new files" in led and all("No new files" in t and " is ten" in t for t in told) and len(kept) == 2 and not crew(), " and ".join(s["name"] for s in kept)
 @scene("SC-24 what comes back by the clock and was missed comes once")
 def _(h):
-    h.cmd("captain", "ada", "sh:mine", "--crew", "0"); made = h.cmd("every", "1", "Read the news"); h.kill(); time.sleep(65); h.up(); h.until(lambda: h.asks()); time.sleep(1); return made.returncode == 0 and sum(a["text"] == "Read the news" for a in h.asks()) == 1 == len(h.world()["routines"][0]["runs"])
+    h.cmd("captain", "ada", "sh:mine", "--crew", "0"); made = h.cmd("every", "1", "Read the news"); shown = h.cmd("status").stdout; h.kill(); time.sleep(65); h.up(); h.until(lambda: h.asks()); time.sleep(1); return made.returncode == 0 and re.search(r"Automation 0  Read the news: next \d{4}-\d\d-\d\d \d\d:\d\d, for ada", shown) and sum(a["text"] == "Read the news" for a in h.asks()) == 1 == len(h.world()["routines"][0]["runs"])
 @scene("SC-25 one toron for a repository, from a folder in it and from a linked worktree")
 def _(h):
     a = h.ask(0, "Which is it?"); os.makedirs(f"{h.R}/deep/er"); h.git("worktree", "add", "-q", f"{h.top}/wt", "-b", "x"); h.cmd("down"); h.d.wait(); h.d = subprocess.Popen([f"{h.top}/bin/toron", "up", "--port", str(h.port), "--panes", "none"], cwd=f"{h.top}/wt", env=h.env, stderr=subprocess.PIPE, text=True); h.key = h.d.stderr.readline().split("key=")[1].strip(); return all("Which is it?" in h.cmd("status", cwd=d).stdout for d in (f"{h.R}/deep/er", f"{h.top}/wt"))

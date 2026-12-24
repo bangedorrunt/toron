@@ -84,12 +84,19 @@ pub fn World.says(w: World, x: In) -> str {
     }
 }
 
-/// What asks for the undoing of work `a`, once that is on main.
+/// What asks for the undoing of `a`, once something of it is on main: one piece of work, or all that landed
+/// for what you asked.
 pub fn World.undo(w: World, a: u64) -> Option<In> {
-    if a >= w.asks.len() || !(w.asks[a].kind is .Work { .. }) { return .None }
-    let .Paid(commit) = w.asks[a].end else { return .None }
-    let check = "git log -1 --format=%h $commit"
-    .Some(.Ask { by: YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check, review: false }, after: [], text: "Take back: ${short_line(w.asks[a].text)}\n\nTake out of the code again what commit $commit put in for ask $a: `$ git show $commit` shows it. Leave alone what other asks of that commit did, and keep what was built since working." })
+    let commits: Vec<str> = []
+    // The newest first, as they come out again without getting in each other's way.
+    for i in 0..w.asks.len() {
+        let one = w.asks[w.asks.len() - 1 - i]
+        if one.kind is .Work { .. } && w.within(w.asks.len() - 1 - i, a) && one.end is .Paid(commit) && !commits.contains(commit) { commits.push(commit.clone()) }
+    }
+    if commits.is_empty() { return .None }
+    let all = std.text.join(commits, " ")
+    let what = if commits.len() == 1 { "commit $all" } else { "these commits, the newest first, $all," }
+    .Some(.Ask { by: YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "git log --no-walk --format=%h $all", review: false }, after: [], text: "Take back: ${short_line(w.asks[a].text)}\n\nTake out of the code again what $what put in for ask $a: `$$ git show $all` shows it. Leave alone what other asks did there, and keep what was built since working." })
 }
 
 /// How run `job` stands, in a line.

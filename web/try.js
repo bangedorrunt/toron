@@ -48,7 +48,7 @@ export async function played(wasm) {
         }
       }
       tick(now)
-      ask('wish', JSON.stringify({ Folder: { path: '~/lantern' } })); ask('wish', JSON.stringify({ Folder: { path: '~/code/quay' } })); ask('reach/studio'); ask('m/studio/wish', JSON.stringify({ Folder: { path: '~/code/tidepool' } }))
+      ask('wish', JSON.stringify({ Folder: { path: '~/lantern' } })); ask('wish', JSON.stringify({ Folder: { path: '~/code/quay' } })); ask('reach/studio'); ask('reach/attic'); ask('m/studio/wish', JSON.stringify({ Folder: { path: '~/code/tidepool' } }))
       const rooms = JSON.parse(ask('rooms')[1]), [lantern, quay, tidepool] = ['lantern', 'quay', 'tidepool'].map(n => rooms[n])
       lead(quay, { name: 'june', model: 'opencode:opencode/muse-ember-1.1-free', most: 2 }); lead(lantern, { name: 'ada', model: 'claude:opus', words: 'No new dependencies. Ask me before anything that changes the database.', first: true }); lead(tidepool, { name: 'otto', model: 'claude:opus', most: 2, panes: 'herd-core', crew_stand: 'claude:haiku' })
       want(quay, 'Limit public search to 60 calls a minute'); goes(70, { [quay]: 'Only public ones' })

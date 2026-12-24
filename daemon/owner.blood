@@ -8,7 +8,7 @@ toron go N                            let the plan for N start
 toron watch                           your inbox in this terminal, answered by key
 toron answer N TEXT                   answer what was asked of you
 toron drop N [WHY]                    take back what you asked, with all under it
-toron undo N                          have what landed for N taken out again
+toron undo N                          have what landed for N, an ask or a part of one, taken out again
 toron every WHEN TEXT [--to NAME]     have the captain do it again and again; WHEN is a cron line in quotes, like
                                       \"0 9 * * mon-fri\", or a number of minutes; or: toron every never N
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
@@ -170,7 +170,7 @@ priv fn captain_of(w: core.World) -> u64 fails { WireError } {
 }
 
 /// What waits on you, who is at work, and the tree of what is open.
-fn status(w: core.World) -> str {
+fn status(w: core.World) -> str needs { std.sys.Fs } {
     let s = ""
     for a in w.duties(core.YOU) {
         s.push("Needs you, $a: ${w.asks[a].text}\n")
@@ -183,6 +183,13 @@ fn status(w: core.World) -> str {
         let one = w.seats[i]
         if one.at is .Gone { continue }
         s.push("${one.name}  ${core.at_word(one.at)}${if one.why == "" { "" } else { ": ${one.why}" }}\n")
+    }
+    for i in 0..w.routines.len() {
+        let one = w.routines[i]
+        if one.gone { continue }
+        let next = if !one.on { "paused" } else if one.next == 0 { "by hand" } else { "next ${(zone_named(one.zone) ?? flow.Zone.utc()).shows(one.next)}${if one.zone == "" { "" } else { " ${one.zone}" }}" }
+        let to = if one.recipe is .Some(r) { "the workflow ${w.recipes[r].name}" } else { w.seats[one.to].name.clone() }
+        s.push("Automation $i  ${one.name}: $next, for $to\n")
     }
     "$s\n${w.show()}"
 }

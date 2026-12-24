@@ -76,12 +76,14 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
 // Settings
 
 /// Every page of the settings: which there are, and the one that is open. On a phone one of the two shows.
-fn settings(m: Model, tab: str, room: str) -> Vec<Node> {
+fn settings(m: Model, at: str, room: str) -> Vec<Node> {
+    // A machine that was taken off the list leaves the list.
+    let tab = if at == "machine" && m.far(room) is .None { "machines" } else { at.clone() }
     let q = std.text.lower(m.sift.trim())
     let nav: Vec<Node> = []
     let find = El { tag: "input", attrs: [("class", "inp"), ("autocomplete", "off"), ("placeholder", "Search the settings"), ("aria-label", "Search the settings"), ("value", m.sift.clone())], on: [("input", .Sift("")), ("Escape", .Sift(""))] }
     nav.push(el("div", "seek", [icon("search", "faint"), Node.El(find)]))
-    let open = if tab == "" { "general" } else if tab == "project" { "projects" } else { tab.clone() }
+    let open = if tab == "" { "general" } else if tab == "project" { "projects" } else if tab == "machine" { "machines" } else { tab.clone() }
     let title = "Settings"
     for (key, picture, name, about, group) in pages() {
         if group != "" { nav.push(words("div", "lab", group)) }
@@ -90,6 +92,7 @@ fn settings(m: Model, tab: str, room: str) -> Vec<Node> {
     }
     let kids: Vec<Node> = if q != "" { found(m, q) } else { page_of(m, open, tab, room) }
     if q == "" && tab == "project" { title = m.room_of(room).name }
+    if q == "" && tab == "machine" { title = m.machine(room) }
     let body: Vec<Node> = [words("h1", "", if q != "" { "What fits “${m.sift.trim()}”" } else { title })]
     for k in move kids { body.push(k) }
     let bar = top(m, [text(if tab == "" && q == "" { "Settings" } else { title })], [])
@@ -119,6 +122,7 @@ priv fn found(m: Model, q: str) -> Vec<Node> {
 priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     let kids: Vec<Node> = []
     if tab == "project" { return project_page(m, m.room_of(room)) }
+    if tab == "machine" { return machine_page(m, room) }
     let any = false
     for p in prefs() { if p.page == open { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
     if any {
@@ -140,29 +144,8 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
             for r in m.rooms { kids.push(el("button", "set row-like", [badge(m, r), el("span", "grow", [text(r.name), words("small", "cut", "${r.path} · ${m.machine(r.hub)} · ${standing(r.stand)}")]), icon("chevron-right", "faint")]).when("click", .Go(.Settings { tab: "project", room: r.who.clone() })).keyed("p${r.who}")) }
             kids.push(el("div", "btns more", [btn("Add project", "main", .Ask { kind: .Add, hub: "", back: false })]))
         }
-        "machines" => {
-            kids.push(set_line(m.machine(""), "toron runs here", stood("ok", "circle-check", "Here")))
-            if m.hubs[0].state is .Some(s) { for x in s.machines { kids.push(el("div", "set", [el("span", "grow", [text(x.label), words("small", "", match x.stand { .No { why } => why.clone(), _ => "reached through Rex; toron and the agents run there" })]), match x.stand { .Up => stood("ok", "circle-check", "Connected"), .Coming => el("span", "st", [icon("loader-circle", "spin"), text("Connecting")]), .No { .. } => stood("warn", "circle-help", "Not there") }, btn("Remove", "sm", .Ask { kind: .Sure { title: "Take ${x.label} off the list?", about: "Work there goes on. Only the way to it from here is closed.", yes: "Remove", does: .Machine { hub: x.label.clone() } }, hub: "", back: false })]).keyed("m${x.label}")) } }
-            kids.push(el("div", "btns more", [btn("Add a machine", "main", .Ask { kind: .Machine, hub: "", back: false })]))
-            kids.push(words("p", "faint", "When the link drops, work there goes on, and this page catches up when it is back."))
-        }
-        "phone" => {
-            let busy = m.asked.any({ x => x.1 is .Wish { wish: .Way(_), .. } })
-            let wait = el("span", "st", [icon("loader-circle", "spin"), text("One moment")])
-            let open = false
-            match m.way {
-                .None => kids.push(set_line("The way in", "Looking for Tailscale", wait))
-                .Some(w) => if w.at != "" {
-                    open = true
-                    kids.push(set_line(w.at, "Open to your own tailnet, and to nobody else", if busy { wait } else { btn("Close", "sm", .Way(false)) }))
-                } else if !w.ready {
-                    kids.push(set_line("A private way in", if w.why != "" { w.why } else { "A phone gets here over Tailscale, a network of your own devices. Install it on this machine and on the phone, sign in to both with the same account, and come back here." }, if busy { wait } else { btn("Look again", "sm", .Go(.Settings { tab: "phone" })) }))
-                } else { kids.push(set_line("Closed", if w.why != "" { w.why } else { "Your devices can open toron over your tailnet once you say so. The internet can't." }, if busy { wait } else if w.why == "" { btn("Open", "main sm", .Way(true)) } else { stood("warn", "circle-help", "Not yet") })) }
-            }
-            if m.hubs[0].state is .Some(s) { for g in s.guests { kids.push(set_line(g.name, "let in ${since(m.now, g.since)}", btn("Put out", "sm", .Ask { kind: .Sure { title: "Put ${g.name} out?", about: "It can't open toron any more until you let it in again.", yes: "Put out", does: .Guest { id: g.id } }, hub: "", back: false })).keyed("g${g.id}")) } }
-            if open { kids.push(el("div", "btns more", [btn("Add a phone", "main", .Ask { kind: .Phone, hub: "", back: false })])) }
-            kids.push(words("p", "faint", "On the phone, choose Add to Home Screen, and toron opens there like an app. Whoever you let in can do what you can, except let others in. It rings there when something needs you. Apple or Google carries the ring, and learns nothing of what it is about."))
-        }
+        "machines" => for n in machines_page(m) { kids.push(n.clone()) }
+        "phone" => for n in doors_page(m) { kids.push(n.clone()) }
         "usage" => {
             let any = false
             for (i, t, _) in m.threads() { let r = m.rooms[i]; let took = r.spent(t); if took == "" { continue }; any = true; let (plus, minus) = r.size(t); kids.push(set_line(m.title(r, t), "${r.name}, +$plus -$minus", words("span", "mute num", took))) }
