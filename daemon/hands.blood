@@ -251,6 +251,7 @@ priv fn House.news(mut h: House) -> Vec<str> {
     if h.world.halt != "" { all.push(h.world.halt.clone()) }
     for a in h.world.duties(core.YOU) { all.push(h.world.asks[a].text.clone()) }
     for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push("The plan is there: ${h.world.asks[a].text}") } }
+    for (j, i) in h.world.stuck() { let r = h.world.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push("${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why") } }
     let old = h.hands.noted.clone() ?? all.clone()
     let new: Vec<str> = []
     for t in all { if !old.contains(t) { new.push(t.clone()) } }

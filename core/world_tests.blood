@@ -217,7 +217,11 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     out
 }
 
-impl verify.Model<World, In> for Small {
+/// A move by its place among `moves`: the walks keep millions of them, and one in full is large.
+@derive(Copy, Eq)
+priv struct Act { nth: u32, law: Option<Law> }
+
+impl verify.Model<World, Act> for Small {
     fn init(m: Self, mut out: Vec<World>) {
         let w = World.new()
         w.limits = Limits { nudges: 0, reds: 1, crashes: 1 }
@@ -226,14 +230,18 @@ impl verify.Model<World, In> for Small {
         assert no is .None
         out.push(move w)
     }
-    fn actions(m: Self, s: World, mut out: Vec<In>) {
-        for x in m.moves(s) {
+    fn actions(m: Self, s: World, mut out: Vec<Act>) {
+        let all = m.moves(s)
+        for i in 0..all.len() {
+            let x = all[i]
             let now = s.clone()
             let no = now.step(x)
-            if no is .Some(_) && now != s || no is .None && now.asks.len() <= m.asks && now.seats.len() <= 5 { out.push(x.clone()) }
+            if no is .Some(_) && now != s || no is .None && now.asks.len() <= m.asks && now.seats.len() <= 5 { out.push(Act { nth: i.to_u32(), law: law_of(x) }) }
         }
     }
-    fn step(m: Self, s: World, a: In) -> Option<World> {
+    fn step(m: Self, s: World, act: Act) -> Option<World> {
+        let all = m.moves(s)
+        let a = all[act.nth.to_u64()]
         let now = s.clone()
         if now.step(a) is .Some(_) {
             if now == s { return .None }
@@ -260,17 +268,22 @@ impl verify.Model<World, In> for Small {
     }
 }
 
-impl verify.Named<In> for Small {
-    fn action_name(_m: Self, a: In) -> str { a.word() }
+impl verify.Named<Act> for Small {
+    fn action_name(_m: Self, a: Act) -> str { "${a.nth}" }
 }
 
-priv fn short(p: verify.Proof<In>) -> str {
+priv fn short(m: Small, p: verify.Proof<Act>) -> str {
     match p {
         .Proved { stats: .Graph { states, edges, depth, .. } } => "proved: $states states, $edges steps, depth $depth"
         .Bounded { states, edges, depth, .. } => "no failure in the first $states states, $edges steps, depth $depth"
         .Violated { id, witness, .. } => {
             let t = "BROKEN ${id.text()}:"
-            if witness is .Trace { steps, .. } { for s in steps { t.push("\n  ${s.word()} ${s.detail()}") } }
+            if witness is .Trace { steps, .. } {
+                let from: Vec<World> = []
+                verify.Model.init(m, mut from)
+                let w = from[0].clone()
+                for s in steps { let x = m.moves(w)[s.nth.to_u64()].clone(); t.push("\n  ${x.word()} ${x.detail()}"); w = verify.Model.step(m, w, s) ?? break }
+            }
             t
         }
         _ => "unknown"
@@ -278,8 +291,8 @@ priv fn short(p: verify.Proof<In>) -> str {
 }
 
 /// Prints what the walk found; fails unless nothing broke.
-priv fn show(name: str, p: verify.Proof<In>) needs { std.sys.Stdio, std.test.Asserts } {
-    let line = short(p)
+priv fn show(name: str, m: Small, p: verify.Proof<Act>) needs { std.sys.Stdio, std.test.Asserts } {
+    let line = short(m, p)
     std.sys.Stdio.eprintln("$name $line")
     if p is .Violated { .. } | .Unknown { .. } { std.test.fail_msg("$name broke") }
 }
@@ -333,8 +346,8 @@ priv fn shy(m: Small) -> Vec<In> {
 
 /// Walks every state of the worlds `m` allows, or the first `most` of them.
 priv fn walk(name: str, m: Small, most: u64) needs { std.sys.Stdio, std.test.Asserts } {
-    let sp = verify.spec<Small, World, In>(m)
-    show(name, sp.try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict)
+    let sp = verify.spec<Small, World, Act>(m)
+    show(name, m, sp.try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict)
 }
 
 test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, halts: true }, 700_000) } }
@@ -601,7 +614,7 @@ test "a routine may have a captain of its own, on a model of its own, who leaves
 // Bigger worlds than can be walked whole: random runs, shrunk when one fails.
 
 test "long random runs" {
-    let sp = verify.spec<Small, World, In>(Small { asks: 9, epochs: 6, programs: 5, review: true, notes: true, split: true, ears: true })
+    let sp = verify.spec<Small, World, Act>(Small { asks: 9, epochs: 6, programs: 5, review: true, notes: true, split: true, ears: true })
     let p = sp.try_campaign(.{ name: "long", trials: 60, max_steps: 150 })
     match p {
         .Violated { id, .. } => std.test.fail_msg(id.text())
@@ -617,19 +630,21 @@ priv enum Pred { Told { seat: u64 } }
 @derive(Copy, Eq)
 priv enum Law { Call { seat: u64 }, Start { seat: u64 }, Tool { seat: u64 }, Uncap { seat: u64 } }
 
-impl verify.Temporal<World, In, Pred, Law> for Small {
+priv fn law_of(a: In) -> Option<Law> {
+    match a {
+        .Called(seat) => .Some(.Call(seat))
+        .TurnStart { seat, .. } => .Some(.Start(seat))
+        .ToolEnd { seat, .. } => .Some(.Tool(seat))
+        .Uncap(seat) => .Some(.Uncap(seat))
+        _ => .None
+    }
+}
+
+impl verify.Temporal<World, Act, Pred, Law> for Small {
     fn holds(_m: Self, p: Pred, s: World) -> bool {
         match p { .Told(seat) => s.duties(seat).all { a => s.asks[a].told } }
     }
-    fn law(_m: Self, a: In) -> Option<Law> {
-        match a {
-            .Called(seat) => .Some(.Call(seat))
-            .TurnStart { seat, .. } => .Some(.Start(seat))
-            .ToolEnd { seat, .. } => .Some(.Tool(seat))
-            .Uncap(seat) => .Some(.Uncap(seat))
-            _ => .None
-        }
-    }
+    fn law(_m: Self, a: Act) -> Option<Law> { a.law }
     fn law_bit(_m: Self, law: Law) -> u8 {
         let bit = match law { .Call(s) => s, .Start(s) => 4 + s, .Tool(s) => 8 + s, .Uncap(s) => 12 + s }
         bit.to_u8()
@@ -643,10 +658,10 @@ impl verify.Temporal<World, In, Pred, Law> for Small {
 }
 
 priv fn arrives(name: str, m: Small) needs { std.sys.Stdio, std.test.Asserts } {
-    let sp = verify.spec<Small, World, In>(m)
+    let sp = verify.spec<Small, World, Act>(m)
     let found = sp.try_explore(.{ name: name.clone(), max_states: .Some(400_000) })
-    show("$name, walked,", found.verdict.clone())
-    show("$name, news arrives,", sp.try_liveness(found.space, .{ name: name.clone() }))
+    show("$name, walked,", m, found.verdict.clone())
+    show("$name, news arrives,", m, sp.try_liveness(found.space, .{ name: name.clone() }))
 }
 
 test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true, ears: true }) } }

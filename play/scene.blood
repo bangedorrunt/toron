@@ -89,6 +89,7 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
         "tell" => {
             let x = std.json.decode<core.In>(body) ?? return no("not something to say")
             if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: s.world.timed(now, id, set, s.zone) catch { flow.NoTime { why } => return no(why) }, post: post.clone() }) }
+            if x is .Recipe(does) && s.world.objects(does) is .Some(why) { return no(why) }
             if s.log(now, x) { fine() } else { no("That is not possible any more.") }
         }
         "world" => fine(std.json.encode(s.world))
@@ -144,6 +145,8 @@ priv fn Scene.spent(s: Scene) -> str {
 /// Whoever's time has come does the next thing.
 fn Scene.tick(mut s: Scene, now: i64) {
     for i in 0..s.world.routines.len() { if s.world.ripe(i, now) { if s.world.strikes(i, now, s.zone) is .Some(x) { let _ = s.log(now, x) } } }
+    for i in 0..s.world.recipes.len() { if s.world.arranges(i) is .Some((id, set)) { let timed = s.world.timed(now, id, set, s.zone) catch { flow.NoTime { .. } => continue }; let _ = s.log(now, .Routine(.Set { id, set: timed })) } }
+    s.bakes(now)
     for _ in 0..8 {
         if s.world.staff() is .Some(x) { if s.log(now, x) { continue } }
         if s.world.deal() is .Some(x) { if s.log(now, x) { continue } }
@@ -173,6 +176,21 @@ fn Scene.tick(mut s: Scene, now: i64) {
             // Whatever is new reaches it between two steps.
             if s.world.news_for(k) != "" { let _ = s.log(now, .ToolEnd { seat: k, epoch }) }
             if s.world.seats[k].role is .Captain { s.leads(now, k, epoch) } else { s.works(now, k, epoch) }
+        }
+    }
+}
+
+/// Moves the workflows on. Their scripts only pretend: each takes a moment and says something.
+priv fn Scene.bakes(mut s: Scene, now: i64) {
+    for j in 0..s.world.jobs.len() {
+        if s.world.jobs[j].run.over is .Some(_) { continue }
+        if s.world.jobs[j].run.stirs(now) { let _ = s.log(now, .Recipe(.Tick { job: j, at: now })) }
+        for i in 0..s.world.jobs[j].run.at.len() {
+            let r = s.world.jobs[j].run.clone()
+            if r.recipe.steps[i].does is .Code { script } && r.at[i] is .On { nth, since } && now >= since + 2600 {
+                let said = if script.contains("test") { "24 passed, 0 failed\n(In this example nothing is run.)" } else { "Out it went, for show" }
+                let _ = s.log(now, .Recipe(.Came { job: j, step: i, nth, ok: true, said }))
+            }
         }
     }
 }
@@ -225,6 +243,12 @@ priv fn Scene.leads(mut s: Scene, now: i64, k: u64, epoch: u64) {
     let goal: Option<u64> = .None
     for a in 0..s.world.asks.len() { if s.world.asks[a].to == .Some(k) && s.world.open(a) && s.world.asks[a].parent is .None && s.world.asks[a].kind is .Reply { .. } { if goal is .None { goal = .Some(a) } } }
     let .Some(g) = goal else { let _ = s.log(now, .TurnEnd { seat: k, epoch }); return }
+    if s.world.jobs.any({ j => j.links.any({ l => l.ask == g }) }) {
+        if s.hands[k].step == 0 { s.uses(now, k, "bash", "{\"command\":\"git log --oneline\"}", 1800); return }
+        let _ = s.log(now, .Answer { by: k, epoch, ask: g, ok: true, text: "- Notes written without a connection are kept and sent later\n- A badge shows how many wait\n\n(An example. Your own captain does what the step says.)" })
+        s.hands[k].step = 0
+        return
+    }
     let story = story_of(s.world.asks[g].text)
     if story.pieces.is_empty() {
         if s.hands[k].step == 0 { s.uses(now, k, "bash", "{\"command\":\"gh run list --status failure\"}", 1800); return }

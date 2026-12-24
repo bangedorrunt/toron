@@ -11,6 +11,12 @@ toron drop N [WHY]                    take back what you asked, with all under i
 toron undo N                          have what landed for N, an ask or a part of one, taken out again
 toron every WHEN TEXT [--to NAME]     have the captain do it again and again; WHEN is a cron line in quotes, like
                                       \"0 9 * * mon-fri\", or a number of minutes; or: toron every never N
+toron workflow                        your workflows, and how their runs stand
+toron workflow keep FILE              keep the recipe in FILE, or its new wording; toron workflow help shows how to write one
+toron workflow run NAME [WHAT=IS ...] [--to NAME]
+toron workflow again|skip N STEP      your word on a step of run N that did not work
+toron workflow signal N NAME [WORDS]  what run N waits for has come
+toron workflow stop N                 end run N; and to be rid of a recipe: toron workflow forget NAME
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
 toron captain NAME HARNESS[:MODEL] [--crew N HARNESS[:MODEL]] [--mind WORDS] [--panes rex|herd-core|tmux]
               [--stand-in HARNESS:MODEL] [--crew-stand-in HARNESS:MODEL] [--look first|never]
@@ -49,7 +55,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "tell", "join", "captain", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "workflow", "tell", "join", "captain", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     if args[0] == "watch" { return .Some(watch_page(c)) }
     let said = c.owner_says(args) catch {
@@ -113,6 +119,36 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
                 .Routine(.Set { id: .None, set: core.Routine { name: args[2][..std.text.floor_char_boundary(args[2], std.num.min(args[2].len(), 40))].clone(), words: args[2].clone(), when: if minutes is .Some(n) { "every $n" } else { args[1].clone() }, to } })
             }
         }
+        "workflow" if args.len() == 1 => return .Some(workflows(w))
+        "workflow" if args.len() == 2 && args[1] == "help" => return .Some(RECIPE_HELP.clone())
+        "workflow" if args.len() >= 3 => .Recipe(match args[1] {
+            "keep" if args.len() == 3 => {
+                let text = std.sys.Fs.read_text(args[2]) catch { _ => fail .Status { code: 404, text: "${args[2]} cannot be read" } }
+                let r = flow.Recipe.of(text) catch { flow.Wrong { line, why } => fail .Status { code: 400, text: "${args[2]}, line $line: $why" } }
+                .Keep { id: w.recipe_of(r.name), text }
+            }
+            "run" => {
+                let given: Vec<flow.Given> = []
+                let to: Option<u64> = .None
+                let i: u64 = 3
+                while i < args.len() {
+                    if args[i] == "--to" && i + 1 < args.len() { to = .Some(seat_of(w, args[i + 1])?); i += 2; continue }
+                    let at = std.text.find(args[i], "=") ?? return .None
+                    given.push(flow.Given { name: args[i][..at].clone(), is: args[i][at + 1..].clone() })
+                    i += 1
+                }
+                .Start { id: recipe_in(w, args[2])?, given, to }
+            }
+            "forget" if args.len() == 3 => .Gone(recipe_in(w, args[2])?)
+            "stop" if args.len() == 3 => .Stop(run_in(w, args[2])?)
+            "again" | "skip" if args.len() == 4 => {
+                let job = run_in(w, args[2])?
+                let step = w.jobs[job].run.recipe.step(args[3]) ?? fail .Status { code: 404, text: "that run has no step called ${args[3]}" }
+                if args[1] == "again" { .Again { job, step } } else { .Skip { job, step } }
+            }
+            "signal" if args.len() == 4 || args.len() == 5 => .Signal { job: run_in(w, args[2])?, name: args[3].clone(), id: "${now_ms()}", said: if args.len() == 5 { args[4].clone() } else { "" } }
+            _ => return .None
+        })
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
         "join" if args.len() == 4 && args[2] == "neighbour" => {
             let dir = std.path.resolve(args[3]) ?? return .None
@@ -177,6 +213,12 @@ fn status(w: core.World) -> str needs { std.sys.Fs } {
         if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${i + 1}  ${choices[i]}\n") } }
     }
     for a in 0..w.asks.len() { if w.planned(a) { s.push("Needs you, $a: the plan for ${w.asks[a].text}\n  toron go $a, or toron say $a WHAT TO CHANGE\n") } }
+    for (j, i) in w.stuck() {
+        let r = w.jobs[j].run
+        let why = if r.at[i] is .Stuck { why, .. } { why.clone() } else { "" }
+        let n = w.jobs[j].head
+        s.push("Needs you, $n: ${r.recipe.steps[i].name} of the workflow ${r.recipe.name} did not work: $why\n  toron workflow again $n \"${r.recipe.steps[i].name}\", or skip, or: toron workflow stop $n\n")
+    }
     if w.halt != "" { s.push("In the way: ${w.halt}\n") }
     if s != "" { s.push("\n") }
     for i in 1..w.seats.len() {
@@ -192,6 +234,58 @@ fn status(w: core.World) -> str needs { std.sys.Fs } {
         s.push("Automation $i  ${one.name}: $next, for $to\n")
     }
     "$s\n${w.show()}"
+}
+
+/// What is kept, and the runs that are not over.
+priv fn workflows(w: core.World) -> str {
+    let s = ""
+    for r in w.recipes {
+        if r.gone { continue }
+        let one = flow.Recipe.of(r.text) ?? continue
+        s.push("${r.name}  ${one.steps.len()} steps${if one.when == "" { "" } else { ", by itself at ${one.when}" }}${if one.needs.is_empty() { "" } else { ", needs ${std.text.join([n.name.clone() for n in one.needs], ", ")}" }}\n")
+    }
+    if s == "" { s = "No workflow is kept here yet: toron workflow help\n" }
+    for j in 0..w.jobs.len() { if w.jobs[j].run.over is .None { s.push("Run ${w.jobs[j].head}  ${w.job_word(j)}\n") } }
+    s.trim_end()
+}
+
+priv const RECIPE_HELP: str = "# Release
+What this is for, in a line. Below the name stand the schedule and what has to be given, if any.
+
+When: 0 9 * * mon
+Needs: branch = main
+
+## Notes
+Words for the captain. Write what changed on {branch} since the last tag, in ten lines at most.
+
+## Tests
+Tries: 3, 5 minutes apart
+Within: 20 minutes
+```sh
+make test
+```
+
+## Ship it?
+Ask: Ship this? {Notes}
+Choices: Ship, Hold
+Stop if: Hold
+
+## Publish
+If: Ship it? is Ship
+```sh
+make publish NOTES=\"$$NOTES\"
+```
+
+A step begins when the one before it is done, or those that After: names (After: nothing begins at once).
+What a step came to stands for its name later on: {Notes} in words, $$NOTES in a script.
+Wait: 10 minutes lets time go by, Wait for: deploy waits for: toron workflow signal N deploy
+If: takes is, is not, has and has not. Scripts run in a folder of their own, on main."
+
+priv fn recipe_in(w: core.World, name: str) -> u64 fails { WireError } { w.recipe_of(name) ?? fail .Status { code: 404, text: "no workflow is called $name" } }
+priv fn run_in(w: core.World, n: str) -> u64 fails { WireError } {
+    let a: Option<u64> = try std.text.parse_u64(n)
+    if a is .Some(head) && w.job_of(head) is .Some(j) { return j }
+    fail .Status { code: 404, text: "no run has the number $n: toron workflow lists them" }
 }
 
 /// What one model did, or what one thing you asked for took.

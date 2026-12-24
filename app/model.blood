@@ -61,6 +61,8 @@ pub enum Place {
     /// What captains do again and again, of one project or of all; and one of them, or a new one.
     Routines { room: str }
     Routine { room: str, id: Option<u64> }
+    /// A workflow, or a new one.
+    Recipe { room: str, id: Option<u64> }
     /// A page of the settings, of one project where it is `project`; without one, on a phone, the list of them.
     Settings { tab: str, room: str = "" }
 }
@@ -130,6 +132,8 @@ pub struct Model {
     form: Option<Form> = .None
     /// The routine that is being made or changed. When a captain of its own does it, that is in `form`.
     plot: Option<Plot> = .None
+    /// The recipe on the page.
+    dish: Option<Dish> = .None
     /// Where you are, as the clocks of the world name it.
     pub zone: str = ""
     pub twelve: bool = false
@@ -197,6 +201,8 @@ priv enum About {
     /// When something is due next, and whether a routine was taken.
     Coming { when: str }
     Plotted { room: str }
+    /// A recipe was kept.
+    Kept { room: str }
     Any
 }
 
@@ -270,6 +276,11 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         m.coming_thread = .None
         m.go(.Thread { room: who.clone(), ask: m.rooms[i].world.asks.len() - 1 })
     }
+    // A workflow that you start is followed in its thread.
+    if e.x is .Recipe(.Start { id, .. }) && m.at.clone() is .Recipe { room, id: .Some(on) } && room == who && on == id {
+        let all = m.rooms[i].world.jobs
+        m.go(.Thread { room, ask: all[all.len() - 1].head })
+    }
     if e.x is .Lead { seat, .. } && m.form is .Some(f) && f.room == who && f.seat == seat {
         let its = seat ?? m.rooms[i].world.seats.len() - 1
         if seat is .None { m.go(.Home { room: who.clone(), seat: its }) } else { m.form = .Some(Form { room: who.clone(), seat, post: post_of(m.rooms[i].world.seats[its]) }) }
@@ -308,7 +319,7 @@ priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
         for r in m.rooms.clone() { if r.hub == hub && r.path == path { m.coming = .None; m.dialog = .None; m.go(if r.captains().is_empty() { .Fresh { room: r.who.clone() } } else { .Home { room: r.who.clone(), seat: r.captains()[0] } }) } }
     }
     // What is on screen may be gone.
-    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Routine { room, .. } => m.room(room) is .None && m.knows(room) }
+    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .None && m.knows(room) }
     if gone { m.at = .Home { room: "", seat: 0 } }
 }
 
@@ -471,6 +482,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             m.plot = .Some(p)
         }
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
+        .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
         .Code { room, path } => if ok && m.at is .File { room: x, path: y } && x == room && y == path { m.body = .Some((path, text.clone())) }
         .Spent(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].costs = []
@@ -599,6 +611,8 @@ fn Room.waits(r: Room) -> Vec<u64> {
 }
 
 fn Room.stands(r: Room, t: Vec<u64>, waits: Vec<u64>) -> How {
+    // Between two steps of a workflow nothing may be open.
+    if r.job(t) is .Some(j) && r.world.jobs[j].run.over is .None { return if !r.world.jobs[j].run.stuck().is_empty() || t.any({ a => waits.contains(a) }) { .Ask } else { .Work } }
     if t.any({ a => waits.contains(a) || r.world.planned(a) }) { .Ask } else if t.any({ a => r.world.open(a) }) { .Work } else { .Done }
 }
 
@@ -633,7 +647,9 @@ fn Room.seats_of(r: Room, t: Vec<u64>) -> Vec<u64> {
 
 /// Whose thread it is, while that one is here.
 fn Room.captain_of(r: Room, t: Vec<u64>) -> Option<u64> {
-    if r.world.asks[t[t.len() - 1]].to is .Some(s) && s != core.YOU && !(r.world.seats[s].at is .Gone) { .Some(s) } else { .None }
+    // What a workflow asks of you is yours, and its thread still the captain's.
+    for i in 0..t.len() { if r.world.asks[t[t.len() - 1 - i]].to is .Some(s) && s != core.YOU { return if r.world.seats[s].at is .Gone { .None } else { .Some(s) } } }
+    .None
 }
 
 fn Room.captains(r: Room) -> Vec<u64> {

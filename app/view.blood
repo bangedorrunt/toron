@@ -27,7 +27,7 @@ priv fn vars(m: Model) -> str {
 priv fn page_key(at: Place) -> str {
     match at {
         .Home { .. } => "home", .Thread { room, ask } => "t$room/$ask", .Captain { room, seat } => "c$room/$seat", .Fresh(room) => "f$room"
-        .Agents(room) => "a$room", .Routines(_) => "routines", .Routine { room, id } => "r$room/${id ?? 0}", .File { room, path } => "$room $path", .Settings { .. } => "settings"
+        .Agents(room) => "a$room", .Routines(_) => "routines", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path } => "$room $path", .Settings { .. } => "settings"
     }
 }
 
@@ -39,6 +39,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Agents(room) => agents_page(m, m.room_of(room))
         .Routines(room) => routines_page(m, room)
         .Routine { room, id } => routine_page(m, m.room_of(room), id)
+        .Recipe { room, id } => recipe_page(m, m.room_of(room), id)
         .File { room, path } => file_page(m, m.room_of(room), path)
         .Settings { tab, room } => settings(m, tab, room)
     }

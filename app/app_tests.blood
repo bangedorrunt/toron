@@ -698,3 +698,52 @@ test "a machine shows how far it is, what stops it, and which way is in use" {
         assert m.says("Linux on ARM") && m.says("Upstairs") && m.says("OpenCode") && m.says("In use") && m.says("Standing by") && m.says("1.9.0 there") && m.says("Put ${core.VERSION} there")
     assert name_in("ssh://you@Studio.lan:22/x") == "studio" && name_in("https://studio.t.ts.net") == "studio" && name_in("you@attic") == "attic"
 }
+
+test "a workflow is written, run and followed in its thread" {
+    let m = started()?
+    m.now = 50_000
+    m.on(.Go(.Routines { room: "" }))
+    assert m.says("Workflows") && m.says("Night check")
+    m.on(.Recipe { room: "1", text: "# Ship\nNeeds: version\n## Notes\nWhat is new in {version}?\n## Tests\n" })
+    assert m.at == .Recipe { room: "1", id: .None } && m.says("Tests says nothing to do")
+    let text = "# Ship\nNeeds: version\n## Notes\nWhat is new in {version}?\n## Tests\nTries: 2\n```sh\nmake test\n```\n## Ship it?\nAsk: Ship it? {Tests}\nChoices: Ship, Hold\nStop if: Hold\n"
+    m.on(.Dish { field: "text", value: text.clone() })
+    assert m.says("A script · 2 tries") && m.says("You are asked · ends it at Hold")
+    m.on(.Dished)
+    let kept = std.json.decode<core.In>(m.out[m.out.len() - 1].body ?? "")?
+    assert kept is .Recipe(.Keep { id: .None, text: t }) && t == text
+    m.log("1", 50_000, kept)
+    m.reply(m.out[m.out.len() - 1].id, true, "ok")
+    assert m.at is .Routines { .. } && m.says("3 steps") && !m.says("Night check")
+    // What it needs is asked for.
+    m.on(.Go(.Recipe { room: "1", id: .Some(0) }))
+    m.on(.Dish { field: "version", value: "1.2" })
+    let start = core.In.Recipe(.Start { id: 0, given: [flow.Given { name: "version", is: "1.2" }], to: .None })
+    m.log("1", 51_000, start)
+    assert m.at is .Thread { room: "1", .. } && m.says("version: 1.2")
+    let r = m.rooms[0]
+    let j = r.world.jobs.len() - 1
+    let t = r.threads()[r.threads().len() - 1].clone()
+    assert r.stands(t, r.waits()) is .Work
+    // Its words to the captain do not look like yours.
+    m.log("1", 51_100, .Recipe(.Tick { job: j, at: 51_100 }))
+    assert m.says("What is new in 1.2?") && m.says("Your captain")
+    let a = m.rooms[0].world.jobs[j].links[0].ask
+    let e = m.wakes(1)
+    m.log("1", 51_200, .Answer { by: 1, epoch: e, ask: a, ok: true, text: "All of it" })
+    m.log("1", 51_200, .Recipe(.Tick { job: j, at: 51_200 }))
+    m.log("1", 51_300, .Recipe(.Came { job: j, step: 1, nth: 1, ok: false, said: "one\ntwo" }))
+    m.log("1", 51_400, .Recipe(.Tick { job: j, at: 51_400 }))
+    m.log("1", 51_500, .Recipe(.Came { job: j, step: 1, nth: 2, ok: false, said: "one\ntwo" }))
+    // Stuck, it is yours, and all it said can be read.
+    m.log("1", 51_600, .Recipe(.Tick { job: j, at: 51_600 }))
+    assert m.says("Needs you") && m.says("Try again") && !m.says("one two") && a > 0
+    m.on(.Fold("ran 1/$j/1"))
+    assert m.says("two")
+    m.log("1", 52_000, .Recipe(.Skip { job: j, step: 1 }))
+    m.log("1", 52_100, .Recipe(.Tick { job: j, at: 52_100 }))
+    let q = m.rooms[0].world.asks.len() - 1
+    assert m.says("Left out") && m.says("Waits for you") && m.rooms[0].world.asks[q].to == .Some(core.YOU)
+    m.log("1", 52_200, .Answer { by: core.YOU, epoch: 0, ask: q, ok: true, text: "Hold" })
+    assert m.says("Ended at Ship it?")
+}

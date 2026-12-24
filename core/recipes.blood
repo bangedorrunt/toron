@@ -47,6 +47,8 @@ fn World.cook(mut w: World, does: Cook) -> Option<No> {
             if id is .Some(i) {
                 if i >= w.recipes.len() || w.recipes[i].gone { return .Some(.Unknown) }
                 w.recipes[i] = one
+                // Without a schedule in it, what came of the old one ends.
+                if r.when == "" { for k in 0..w.routines.len() { if w.routines[k].recipe == .Some(i) && w.routines[k].from != "" { if !w.routines[k].gone { let _ = w.turn(.End(k)) }; w.routines[k].from = "" } } }
             } else { w.recipes.push(one) }
             .None
         }
@@ -109,7 +111,7 @@ priv fn World.begins(mut w: World, job: u64, i: u64) {
     let .On { nth, .. } = j.run.at[i] else { return }
     let s = j.run.recipe.steps[i]
     let (to, kind, text) = match s.does {
-        .Agent { words } => (if w.seats[j.to].at is .Gone { w.captain() } else { j.to }, Kind.Reply { choices: [] }, "${j.run.fill(words)}\n\n(This is the step \"${s.name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.)")
+        .Agent { words } => (if w.seats[j.to].at is .Gone { w.captain() } else { j.to }, Kind.Reply { choices: [] }, j.run.fill(words))
         .Ask { words, choices } => (YOU, Kind.Reply { choices: choices.clone() }, j.run.fill(words))
         _ => return
     }
@@ -134,4 +136,51 @@ fn World.served(mut w: World, a: u64, ok: bool, said: str) {
 pub fn World.job_of(w: World, head: u64) -> Option<u64> {
     for j in 0..w.jobs.len() { if w.jobs[j].head == head { return .Some(j) } }
     .None
+}
+
+/// The steps that did not work and wait for your word, with their runs.
+pub fn World.stuck(w: World) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for j in 0..w.jobs.len() { for i in w.jobs[j].run.stuck() { out.push((j, i)) } }
+    out
+}
+
+/// The recipe kept as `name`.
+pub fn World.recipe_of(w: World, name: str) -> Option<u64> {
+    for i in 0..w.recipes.len() { if !w.recipes[i].gone && same(w.recipes[i].name, name) { return .Some(i) } }
+    .None
+}
+
+/// What has to be set for recipe `i` to come at the times it says itself, when that is not so yet: `When:`
+/// in one is an automation like any other, that you can pause, change and delete. One that you deleted
+/// stays so until the recipe says another time, and without a captain it waits for one.
+pub fn World.arranges(w: World, i: u64) -> Option<(Option<u64>, Routine)> {
+    if w.recipes[i].gone { return .None }
+    let r = flow.Recipe.of(w.recipes[i].text) ?? return .None
+    if r.when == "" { return .None }
+    let last: Option<u64> = .None
+    for k in 0..w.routines.len() { if w.routines[k].recipe == .Some(i) && w.routines[k].from != "" { last = .Some(k) } }
+    let set = Routine { name: r.name.clone(), words: "", recipe: .Some(i), to: w.captain() }
+    let id: Option<u64> = .None
+    if last is .Some(k) {
+        if w.routines[k].from == r.when { return .None }
+        if !w.routines[k].gone { id = .Some(k); set = w.routines[k].clone() }
+    }
+    set.when = r.when.clone()
+    set.from = r.when.clone()
+    if set.to == YOU { .None } else { .Some((id, set)) }
+}
+
+/// What is wrong with a recipe or with the start of one, in words that help to put it right.
+pub fn World.objects(w: World, does: Cook) -> Option<str> {
+    match does {
+        .Keep { text, .. } => { let _ = flow.Recipe.of(text) catch { flow.Wrong { line, why } => return .Some("line $line: $why") }; .None }
+        .Start { id, given, .. } if id < w.recipes.len() => {
+            let r = flow.Recipe.of(w.recipes[id].text) ?? return .None
+            if w.captain() == YOU && r.steps.any({ s => s.does is .Agent { .. } }) { return .Some("a step of it is for a captain, and there is none") }
+            let _ = flow.Run.of(r, given) catch { flow.NoRun { why } => return .Some(why) }
+            .None
+        }
+        _ => .None
+    }
 }

@@ -180,6 +180,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 // When a routine is due only the clocks here can say.
                 if x is .Routine(.Set { id, set, post }) { let timed = try { h.with_mutex({ mut h => h.timed(now, id, set)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)) }; x = .Routine(.Set { id, set: timed, post: post.clone() }) }
                 if x is .Routine(.Now { id, .. }) { x = .Routine(.Now { id, at: now }) }
+                if x is .Recipe(does) && h.with_mutex({ mut h => h.world.objects(does) }) is .Some(why) { return .Reply(http.Response.text(409, why)) }
                 try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     _ => return .Reply(http.Response.status(503))
@@ -339,6 +340,7 @@ priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
         .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Go(_) | .Shown => true
+        .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         .Cap { until, .. } => until == core.HELD
         _ => false
     }

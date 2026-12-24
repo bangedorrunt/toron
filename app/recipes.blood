@@ -1,0 +1,224 @@
+/// Workflows: how you write one, and how a run of it stands in its thread.
+namespace app
+
+/// A recipe while you write it, and what a run of it is given.
+struct Dish { room: str, id: Option<u64>, text: str, given: Vec<flow.Given> = [] }
+
+/// Recipes to begin with.
+const DISHES: [(str, str, str); 3] = [
+    ("Release", "Notes by your captain, the tests, your yes, and out it goes", "# Release\nPuts a new version out.\n\nNeeds: version\n\n## Notes\nWrite what changed since the last tag, for the people who use it. Ten lines at most.\n\n## Tests\nTries: 2, 1 minute apart\nWithin: 30 minutes\n```sh\nmake test\n```\n\n## Ship it?\nAfter: Notes, Tests\nAsk: Ship {version}?\n\n{Notes}\nChoices: Ship, Hold\nStop if: Hold\n\n## Publish\n```sh\nmake publish VERSION=\"$$VERSION\"\n```\n")
+    ("Night check", "Every weekday morning: run it all, and look into what broke", "# Night check\nRuns everything once a day and looks into what broke.\n\nWhen: 0 6 * * 1-5\n\n## Run it all\nWithin: 1 hour\n```sh\nmake test 2>&1 | tail -n 60 || true\n```\n\n## Look into it\nThis is what the checks said this morning:\n\n{Run it all}\n\nIf something broke, find out why and mend it. If all is well, say so in one sentence.\n")
+    ("Two views", "The same question to your captain twice, and a choice for you", "# Two views\nFor a decision that is hard to take back.\n\nNeeds: question\n\n## For\nMake the strongest case for this, with what it rests on: {question}\n\n## Against\nAfter: nothing\nMake the strongest case against this, with what it rests on: {question}\n\n## Your choice\nAfter: For, Against\nAsk: {question}\nChoices: Yes, No\n")
+]
+
+fn Model.dish_of(mut m: Model, room: str, id: Option<u64>) {
+    let r = m.room_of(room)
+    let text = if id is .Some(i) && i < r.world.recipes.len() { r.world.recipes[i].text.clone() } else { "" }
+    m.dish = .Some(Dish { room: room.clone(), id, text })
+}
+
+/// What you type, into the recipe or into what a run needs.
+fn Model.dishes(mut m: Model, field: str, value: str) {
+    let .Some(d) = m.dish.clone() else { return }
+    match field {
+        "text" => d.text = value.clone()
+        "room" => { d.room = value.clone(); m.at = .Recipe { room: value.clone(), id: .None } }
+        _ => { d.given.retain({ g => g.name != field }); d.given.push(flow.Given { name: field.clone(), is: value.clone() }) }
+    }
+    m.dish = .Some(d)
+}
+
+fn Model.dished(mut m: Model) {
+    let .Some(d) = m.dish.clone() else { return }
+    while secret_in(d.text) is .Some(key) { d.text = m.kept_out(d.room, d.text, key) }
+    m.dish = .Some(d.clone())
+    m.send("${m.room_of(d.room).base()}/tell", .Some(std.json.encode(core.In.Recipe(.Keep { id: d.id, text: d.text }))), .Kept(d.room.clone()))
+}
+
+/// How a step looks: a picture, and what kind of thing it is.
+priv fn kind_of(d: flow.Does) -> (str, str) {
+    match d {
+        .Agent { .. } => ("user-round", "Your captain")
+        .Code { .. } => ("square-terminal", "A script")
+        .Ask { .. } => ("circle-help", "You are asked")
+        .Wait { ms } => ("clock", "Waits ${lasts(ms)}")
+        .Signal { name } => ("bell", "Waits for $name")
+    }
+}
+
+priv fn lasts(ms: i64) -> str {
+    let s = ms / 1000
+    if s % 86_400 == 0 { count((s / 86_400).to_u64(), "day", "days") } else if s % 3600 == 0 { count((s / 3600).to_u64(), "hour", "hours") } else if s % 60 == 0 { count((s / 60).to_u64(), "minute", "minutes") } else { count(s.to_u64(), "second", "seconds") }
+}
+
+/// What a step says of itself before anything ran.
+priv fn step_about(r: flow.Recipe, i: u64) -> str {
+    let s = r.steps[i]
+    let all: Vec<str> = [kind_of(s.does).1]
+    if i > 0 && s.after != [i - 1] { all.push(if s.after.is_empty() { "at once" } else { "after ${std.text.join([r.steps[b].name.clone() for b in s.after], ", ")}" }) }
+    if s.only is .Some(h) { all.push("only if ${h.name} ${if h.holds { if h.no { "has not" } else { "has" } } else if h.no { "is not" } else { "is" }} ${h.word}") }
+    if s.tries > 1 { all.push("${s.tries} tries${if s.pause > 0 { ", ${lasts(s.pause)} apart" } else { "" }}") }
+    if s.within > 0 { all.push("${lasts(s.within)} at most") }
+    if !s.stop.is_empty() { all.push("ends it at ${std.text.join(s.stop, " or ")}") }
+    std.text.join(all, " · ")
+}
+
+// The pages
+
+/// The recipes and a way to a new one, on the page of what comes again and again.
+fn recipe_lines(m: Model, room: str) -> Vec<Node> {
+    let kids: Vec<Node> = [words("h2", "", "Workflows"), words("p", "mute", "Something that goes the same way each time: words for a captain, scripts, questions to you, one after the other.")]
+    let none = true
+    for r in m.rooms {
+        if room != "" && r.who != room { continue }
+        for i in 0..r.world.recipes.len() { if !r.world.recipes[i].gone { none = false; kids.push(recipe_line(m, r, i)) } }
+    }
+    let where = if room != "" { room.clone() } else { m.newest() }
+    if none { kids.push(el("div", "ideas", [el("button", "set row-like", [icon("list-checks", "faint"), el("span", "grow", [text(name), words("small", "", about)]), icon("chevron-right", "faint")]).when("click", .Recipe { room: where.clone(), text: text_.clone() }) for (name, about, text_) in DISHES])) }
+    kids.push(el("div", "btns more", [btn("New workflow", "", .Go(.Recipe { room: where, id: .None }))]))
+    kids
+}
+
+/// The last run of recipe `i`.
+priv fn Room.last_job(r: Room, i: u64) -> Option<u64> {
+    let last: Option<u64> = .None
+    for j in 0..r.world.jobs.len() { if r.world.jobs[j].recipe == i { last = .Some(j) } }
+    last
+}
+
+priv fn recipe_line(m: Model, r: Room, i: u64) -> Node {
+    let one = flow.Recipe.of(r.world.recipes[i].text) ?? flow.Recipe { name: r.world.recipes[i].name.clone() }
+    let who = r.who.clone()
+    let last = r.last_job(i)
+    let about = "${count(one.steps.len(), "step", "steps")} · ${if one.when == "" { "" } else { "${when_words(one.when, m.twelve)} · " }}${r.name}"
+    let state = if last is .Some(j) { el("small", "faint", [text("${job_word(r, j)}, "), moment(r.times.raised[r.world.jobs[j].head])]) } else { words("small", "faint", "Has not run yet") }
+    let go = Msg.Go(.Recipe { room: who.clone(), id: .Some(i) })
+    el("div", "set routine", [
+        el("button", "grow", [el("span", "cut", [text(one.name)]), words("small", "", about), state]).when("click", go.clone())
+        // What it needs has to be said first.
+        tool("play", "Run ${one.name} now", if one.needs.any({ n => n.is is .None }) { go } else { .Cook { room: who, does: .Start { id: i, given: [], to: .None } } })
+    ]).keyed("w${r.who}/$i")
+}
+
+/// How a run stands, in a word or two.
+fn job_word(r: Room, j: u64) -> str {
+    let run = r.world.jobs[j].run
+    match run.over {
+        .Some(.Done) => "Done"
+        .Some(.Held { at }) => "Ended at ${run.recipe.steps[at].name}"
+        .Some(.Stopped) => "Stopped"
+        .None => if !run.stuck().is_empty() || r.world.jobs[j].links.any({ l => r.world.open(l.ask) && r.world.asks[l.ask].to == .Some(core.YOU) }) { "Needs you" } else { "At work" }
+    }
+}
+
+fn recipe_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
+    let .Some(d) = m.dish else { return paper(top(m, [text("Workflow")], []), [el("div", "who", [icon("loader-circle", "spin"), text("Coming")])]) }
+    let there: Option<core.Kept> = if id is .Some(i) && i < r.world.recipes.len() && !r.world.recipes[i].gone { .Some(r.world.recipes[i].clone()) } else { .None }
+    let kids: Vec<Node> = []
+    let acts: Vec<Node> = []
+    let wrong = ""
+    let one = flow.Recipe.of(d.text) catch { flow.Wrong { line, why } => { wrong = "Line $line: $why."; flow.Recipe { name: "" } } }
+    let kept = there is .Some(k) && k.text == d.text
+    if there is .Some(k) && id is .Some(i) {
+        acts.push(tool("trash-2", "Delete", .Ask { kind: .Sure { title: "Delete “${k.name}”?", about: "It can't be run any more, and its schedule ends. Runs under way go on, and the threads of old ones stay.", yes: "Delete", does: .Recipe { room: r.who.clone(), id: i } }, hub: "", back: false }))
+        kids.push(words("h1", "", k.name))
+        if one.when != "" { kids.push(words("p", "mute", "Starts by itself: ${when_words(one.when, m.twelve)}. You can pause that under Automations.")) }
+        if one.about != "" { kids.push(words("p", "mute", one.about)) }
+        // Running it.
+        if kept {
+            for n in one.needs { kids.push(field_of(n, d.given)) }
+            let lacks = one.needs.any({ n => n.is is .None && !d.given.any({ g => g.name == n.name && g.is.trim() != "" }) })
+            let run = btn("Run it", "main", .Cook { room: r.who.clone(), does: .Start { id: i, given: d.given.clone(), to: .None } })
+            kids.push(el("div", "btns more", [if lacks { run.with("disabled", "") } else { run }]))
+        }
+    } else {
+        kids.push(words("h1", "", "New workflow"))
+        if m.rooms.len() > 1 { let all: Vec<(str, str)> = []; for x in m.rooms { all.push((x.who.clone(), x.name.clone())) }; kids.push(el("div", "fld", [words("span", "l", "Project"), listed("Project", r.who, all, .Dish { field: "room", value: "" })])) }
+        if d.text == "" { kids.push(el("div", "slide pills", [words("button", "tab", name).when("click", .Dish { field: "text", value: text_.clone() }) for (name, _, text_) in DISHES])) }
+    }
+    kids.push(words("h2", "", "Recipe"))
+    kids.push(.El(El { tag: "textarea", attrs: [("class", "inp code"), ("rows", "${std.num.max(12u64, std.num.min(34u64, d.text.split("\n").len() + 1))}"), ("spellcheck", "false"), ("autocapitalize", "off"), ("aria-label", "Recipe"), ("placeholder", "# Its name\n\n## First step\nWords for your captain, or a script between ```sh and ```."), ("value", d.text.clone())], on: [("input", .Dish { field: "text", value: "" })] }))
+    if wrong != "" && d.text.trim() != "" { kids.push(words("p", "bad", wrong)) }
+    let save = btn(if there is .None { "Create" } else if kept { "Saved" } else { "Save" }, if wrong == "" && !kept { "main" } else { "" }, .Dished)
+    kids.push(el("div", "btns more", [if wrong == "" { save } else { save.with("disabled", "") }]))
+    if !one.steps.is_empty() {
+        kids.push(words("h2", "", "What it does"))
+        let rows: Vec<Node> = []
+        for i in 0..one.steps.len() { rows.push(el("div", "step", [icon(kind_of(one.steps[i].does).0), el("span", "grow", [text(one.steps[i].name), words("small", "", step_about(one, i))])]).keyed("s$i")) }
+        kids.push(el("div", "steps", rows))
+    }
+    kids.push(words("p", "faint", "Scripts run on the machine of the project, in a folder of their own with main in it. What a step came to stands for its name in the steps after it: {Notes} in words, $$NOTES in a script."))
+    if id is .Some(i) {
+        kids.push(words("h2", "", "History"))
+        let any = false
+        for n in 0..r.world.jobs.len() {
+            let j = r.world.jobs.len() - 1 - n
+            if r.world.jobs[j].recipe != i { continue }
+            any = true
+            let about = std.text.join(["${g.name}: ${g.is}" for g in r.world.jobs[j].run.given], ", ")
+            kids.push(el("button", "set row-like", [el("span", "grow", [text(job_word(r, j)), el("small", "", [moment(r.times.raised[r.world.jobs[j].head]), text(if about == "" { "" } else { " · $about" })])]), icon("chevron-right", "faint")]).when("click", .Go(.Thread { room: r.who.clone(), ask: r.world.jobs[j].head })))
+        }
+        if !any { kids.push(words("p", "mute", "Has not run yet.")) }
+    }
+    paper(top(m, [icon("list-checks"), words("span", "cut", if there is .Some(k) { k.name.clone() } else { r.name.clone() })], acts), kids, "form")
+}
+
+/// Where you say what a run needs.
+priv fn field_of(n: flow.Need, given: Vec<flow.Given>) -> Node {
+    let now = ""
+    for g in given { if g.name == n.name { now = g.is.clone() } }
+    el("div", "fld", [words("span", "l", capital(n.name)), .El(El { tag: "input", attrs: [("class", "inp"), ("placeholder", (n.is.clone()) ?? ""), ("aria-label", capital(n.name)), ("value", now)], on: [("input", .Dish { field: n.name.clone(), value: "" })] })])
+}
+
+// In its thread
+
+/// The run that `t` is the thread of.
+fn Room.job(r: Room, t: Vec<u64>) -> Option<u64> {
+    for j in 0..r.world.jobs.len() { if t.contains(r.world.jobs[j].head) { return .Some(j) } }
+    .None
+}
+
+/// The step that ask `a` is for, if a run asked it.
+fn Room.step_of(r: Room, a: u64) -> Option<str> {
+    for j in r.world.jobs { for l in j.links { if l.ask == a { return .Some(j.run.recipe.steps[l.step].name.clone()) } } }
+    .None
+}
+
+/// A run at a glance: every step, how it stands, and what it came to.
+fn run_card(m: Model, r: Room, j: u64) -> Node {
+    let job = r.world.jobs[j]
+    let run = job.run
+    let rows: Vec<Node> = []
+    for i in 0..run.recipe.steps.len() {
+        let s = run.recipe.steps[i]
+        let (picture, kind) = kind_of(s.does)
+        let live = run.over is .None
+        let (sign, class, about) = match run.at[i] {
+            .Before => ("circle-dot", "faint", "")
+            .On { .. } if !live => ("circle-stop", "faint", "")
+            .On { nth, .. } => if s.does is .Ask { .. } { ("circle-help", "warn", "Waits for you") } else { ("loader-circle", "run", "$kind${if nth > 1 { ", try $nth" } else { "" }}") }
+            .Down { why, .. } => ("loader-circle", "run", first_line(why))
+            .Rests { nth, until, why } => ("clock", "run", "Try $nth did not work: ${first_line(why)}. Again in ${span(std.num.max(1000, until - m.now))}")
+            .Stuck { why, .. } => ("circle-help", "warn", "It did not work: ${first_line(why)}")
+            .Done(said) => { let one = first_line(said); ("circle-check", "ok", if one.starts_with("- ") { one[2..].clone() } else { one }) }
+            .Out => ("circle-stop", "faint", "Left out")
+        }
+        let line: Vec<Node> = [text(s.name)]
+        if about != "" { line.push(words("small", "cut", about)) }
+        let key = "ran ${r.who}/$j/$i"
+        // What a script said is worth a look in full, also when it failed.
+        let said = match run.at[i] { .Done(x) if s.does is .Code { .. } => x.clone(), .Stuck { why, .. } | .Rests { why, .. } => why.clone(), _ => "" }
+        let long = said.trim().contains("\n") || said.len() > 90
+        let shown = long && m.open.contains(key)
+        if shown { line.push(words("pre", "said", said)) }
+        if run.at[i] is .Stuck { .. } && live { line.push(el("div", "btns", [btn("Try again", "sm main", .Cook { room: r.who.clone(), does: .Again { job: j, step: i } }), btn("Go on without it", "sm", .Cook { room: r.who.clone(), does: .Skip { job: j, step: i } })])) }
+        if run.at[i] is .On { .. } && live && s.does is .Signal { name } { line.push(el("div", "btns", [btn("It has come", "sm", .Cook { room: r.who.clone(), does: .Signal { job: j, name: name.clone(), id: "${m.now}", said: "" } })])) }
+        rows.push(el("div", "step $class", [if class == "run" && sign == "loader-circle" { icon(sign, "spin") } else { icon(sign) }, el("span", "grow", line), if long { tool(if shown { "chevron-down" } else { "chevron-right" }, if shown { "Less of ${s.name}" } else { "All of what ${s.name} said" }, .Fold(key)) } else { icon(picture, "faint") }]).keyed("s$i"))
+    }
+    let head: Vec<Node> = [icon("list-checks"), words("b", "grow cut", run.recipe.name), words("span", "mute", job_word(r, j))]
+    if run.over is .None { head.push(btn("Stop", "sm", .Cook { room: r.who.clone(), does: .Stop(j) })) }
+    let kids: Vec<Node> = [el("div", "run-head", head)]
+    if !run.given.is_empty() { kids.push(words("p", "mute small", std.text.join(["${g.name}: ${g.is}" for g in run.given], " · "))) }
+    kids.push(el("div", "steps", rows))
+    el("div", "msg", kids)
+}

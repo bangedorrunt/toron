@@ -101,7 +101,10 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     let to = r.times.ended[a]
     let open = w.open(a)
     let name = r.name_of(w.asks[a].to)
-    out.push(Bit { at: from, node: said_by_you(m, r, a).keyed("q$a") })
+    // A run says what it is by its steps; what one of them asked of you is a question.
+    if r.job([a]) is .Some(j) { out.push(Bit { at: from, node: run_card(m, r, j).keyed("q$a") }); return }
+    if w.asks[a].to == .Some(core.YOU) && w.asks[a].kind is .Reply { choices } { out.push(Bit { at: from, node: question(m, r, a, choices).keyed("q$a") }); return }
+    out.push(Bit { at: from, node: (if r.step_of(a) is .Some(step) { asked_by_step(r, a, step) } else { said_by_you(m, r, a) }).keyed("q$a") })
     let work: Vec<u64> = []
     for b in r.work(t) { if w.root(b) == a { work.push(b) } }
     // What the captain wrote on the way: in sight while it goes on, folded away once it is over.
@@ -176,10 +179,15 @@ priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
     el("div", "msg", [el("div", "say", [html("div", "md bubble", r.asked[a].text)]), words("div", "when", { let s = ago(m.now, r.times.raised[a]); if s == "now" { "just now" } else if s == "" { "" } else { "$s ago" } })])
 }
 
+/// What a workflow asks of the captain is not yours, so it does not look like it.
+priv fn asked_by_step(r: Room, a: u64, step: str) -> Node { el("div", "msg", [step_line(step), html("div", "md mute", r.asked[a].text)]) }
+
+priv fn step_line(step: str) -> Node { el("div", "who", [icon("list-checks"), words("b", "", step)]) }
+
 /// Something only you can settle.
 priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
     let w = r.world
-    let who = who_line(r.name_of(w.asker(a)), if w.asker(a) is .Some(s) { core.role_word(w.seats[s].role) } else { "toron" })
+    let who = if r.step_of(a) is .Some(step) { step_line(step) } else { who_line(r.name_of(w.asker(a)), if w.asker(a) is .Some(s) { core.role_word(w.seats[s].role) } else { "toron" }) }
     if w.asks[a].end is .Paid { said } { return el("div", "msg", [who, html("div", "md", r.asked[a].text), el("p", "md mute", [text("You said: "), words("b", "", first_line(said))])]) }
     if !w.open(a) { return el("div", "msg", [who, html("div", "md mute", r.asked[a].text), words("p", "mute", "That is settled without you.")]) }
     let rows: Vec<Node> = []

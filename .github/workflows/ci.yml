@@ -29,7 +29,9 @@ jobs:
       - run: blood pkg fetch
       # Only what is ours: blood-mcp also brings programs that toron has no use for and gives no rights to.
       - run: blood check flow core code app daemon play
-      - run: blood test flow core code app daemon play --timeout 300
+      - run: blood test flow code app daemon play --timeout 300
+      # The models of the rules keep millions of worlds in memory: two at a time is what this machine holds.
+      - run: taskset -c 0,1 blood test core --release --timeout 900
       - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
       - run: tools/build.sh /tmp/toron
         env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }

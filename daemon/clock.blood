@@ -28,3 +28,12 @@ fn House.strike(mut h: House, now: i64) needs { std.sys.Fs } {
         if h.world.strikes(i, now, zone) is .Some(x) { let _ = try h.tell(now, x) }
     }
 }
+
+/// Keeps what recipes say of their own times.
+fn House.arrange(mut h: House, now: i64) needs { std.sys.Fs } {
+    for i in 0..h.world.recipes.len() {
+        let .Some((id, set)) = h.world.arranges(i) else { continue }
+        let timed = h.timed(now, id, set) catch { Refused { .. } => continue }
+        let _ = try h.tell(now, .Routine(.Set { id, set: timed }))
+    }
+}

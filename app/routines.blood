@@ -225,6 +225,7 @@ fn routines_page(m: Model, room: str) -> Vec<Node> {
         kids.push(el("div", "ideas", [idea(m, room_for, "eye", "0 9 * * 1-5", "See what broke overnight: failed checks, new issues, anything that stopped. Say what is worth doing first."), idea(m, room_for, "key-round", "30 9 * * 1", "Look through the dependencies for known holes and for what is out of date. Bring one change that puts the worst of it right."), idea(m, room_for, "list-checks", "0 18 * * *", "Sum up what landed today and what is still open, in five lines.")]))
     }
     kids.push(el("div", "btns more", [btn("New automation", "main", fresh.clone())]))
+    for n in move recipe_lines(m, room) { kids.push(n) }
     kids.push(words("p", "faint", "They run on the machine that has the project, so they come only while it is awake and toron is up there. What it slept through is made up for once, unless you say otherwise."))
     paper(top(m, [icon("alarm-clock"), words("span", "cut", "Automations")], [tool("plus", "New automation", fresh)]), kids, "form")
 }

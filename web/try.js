@@ -56,6 +56,9 @@ export async function played(wasm) {
       const daily = (room, set) => tell(room, { Routine: { does: { Set: { id: null, set: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, to: 1, ...set }, post: null } } } })
       daily(quay, { name: 'Watch the checks', words: 'See what broke since the last time, and say so only if something did.', when: 'every 15', same: true, most: 40 })
       daily(lantern, { name: 'Monday dependencies', words: 'Look through the dependencies for known holes and for what is out of date. Bring one change that puts the worst of it right.', when: '30 9 * * 1', plan: true })
+      const cook = (room, does) => tell(room, { Recipe: { does } })
+      cook(quay, { Keep: { id: null, text: '# Release\nPuts a new version out.\n\nNeeds: version\n\n## Notes\nWrite what changed since the last tag, for the people who use it. Ten lines at most.\n\n## Tests\nTries: 2, 1 minute apart\n```sh\nmake test\n```\n\n## Ship it?\nAfter: Notes, Tests\nAsk: Ship {version}?\n\n{Notes}\nChoices: Ship, Hold\nStop if: Hold\n\n## Publish\n```sh\nmake publish VERSION="$VERSION"\n```\n' } })
+      cook(quay, { Start: { id: 0, given: [{ name: 'version', is: '2.4' }], to: null } }); goes(30, { [quay]: 'Ship' })
       for (let k = 0; k < 2; k++) { tick(now += 15 * 60_000); goes(8) }
       tick(now = Date.now() - 34_000)
       want(tidepool, 'Move the nightly job off the old queue'); goes(8); want(lantern, 'Queue edits made offline and send them when the connection is back'); goes(24)

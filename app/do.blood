@@ -30,6 +30,12 @@ pub enum Msg {
     /// Sets one thing of the routine on the page, and takes it all.
     Plot { field: str, value: str }
     Plotted
+    /// What you type into a recipe or for a run of it; keep it; begin a new one with `text`; and whatever you
+    /// want of a workflow.
+    Dish { field: str, value: str }
+    Dished
+    Recipe { room: str, text: str }
+    Cook { room: str, does: core.Cook }
     /// Starts a routine now, lets it rest or go on, and ends it.
     Run { room: str, id: u64 }
     Rest { room: str, id: u64, on: bool }
@@ -132,7 +138,7 @@ pub enum Asking {
     Sure { title: str, about: str, yes: str, does: Doom }
 }
 @derive(Eq)
-pub enum Doom { Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
+pub enum Doom { Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Recipe { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
 
 pub struct Dialog {
     kind: Asking
@@ -161,6 +167,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Seek { .. } => .Seek { text: value.clone() }
         .Type { .. } => .Type { text: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
+        .Dish { field, .. } => .Dish { field, value: value.clone() }
         .Set { field, .. } => .Set { field, value: value.clone() }
         .Put { spot, key, .. } => .Put { spot, key, value: value.clone() }
         .Toggle { hub, key, .. } => .Toggle { hub, key, one: value.clone() }
@@ -297,6 +304,7 @@ fn Model.go(mut m: Model, move place: Place) {
         }
         .Agents(_) | .Routines(_) => {}
         .Routine { room, id } => m.plot_of(room, id)
+        .Recipe { room, id } => { m.keys_of(room); m.dish_of(room, id) }
     }
     m.look()
 }
@@ -413,6 +421,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Sketch { room, to, when, words } => { m.go(.Routine { room, id: .None }); m.sketch(to, when, words) }
         .Plot { field, value } => m.replot(field, value)
         .Plotted => m.plotted()
+        .Dish { field, value } => m.dishes(field, value)
+        .Dished => m.dished()
+        .Recipe { room, text } => { m.go(.Recipe { room, id: .None }); m.dishes("text", text) }
+        .Cook { room, does } => m.tell(room, .Recipe(does))
         .Run { room, id } => m.tell(room, .Routine(.Now { id, at: m.now }))
         .Rest { room, id, on } => m.tell(room, .Routine(.Set { id: .Some(id), set: core.Routine { on, runs: [], ..m.room_of(room).world.routines[id].clone() } }))
         .Unplot { room, id } => { m.tell(room, .Routine(.End(id))); m.go(.Routines { room: "" }) }
@@ -725,6 +737,7 @@ priv fn Model.ok(mut m: Model) {
                 .Project(room) => m.on(.Remove(room))
                 .Captain { room, seat } => m.on(.Leave { room, seat })
                 .Routine { room, id } => m.on(.Unplot { room, id })
+                .Recipe { room, id } => { m.tell(room, .Recipe(.Gone(id))); m.go(.Routines { room: "" }) }
                 .Machine(hub) => m.on(.Forget(hub))
                 .Thread { room, ask } => m.on(.Drop { room, ask })
                 .Guests => m.send("gone", .Some(std.json.encode(core.Part.Guests)), .Any)

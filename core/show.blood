@@ -100,7 +100,7 @@ pub fn World.undo(w: World, a: u64) -> Option<In> {
 }
 
 /// How run `job` stands, in a line.
-fn World.job_word(w: World, job: u64) -> str {
+pub fn World.job_word(w: World, job: u64) -> str {
     let r = w.jobs[job].run
     if r.over is .Some(o) { return "${r.recipe.name} is over${match o { .Done => "", .Held { at } => ", ended by ${r.recipe.steps[at].name}", .Stopped => ", stopped" }}" }
     let on: Vec<str> = []

@@ -237,6 +237,14 @@ for l in sys.stdin:
   await press('ada', '.caps'); await sees('a captain has its page', 'Delete ada', '.page'); await type('textarea.inp', 'Small steps.'); await press('Save', '.page'); need('what it keeps in mind changes', await until(async () => (await world()).seats[1].words === 'Small steps.')); keep('14-captain')
   await press('Delete', '.page'); await sees('it asks before', 'Delete ada?', '.dlg'); keep('15-sure'); await press('Delete', '.dlg .ft'); need('the captain is gone', await until(() => !has('ada', '.caps'))); await sees('its thread stays', 'fetch the weather', '.thrs')
 
+  // A workflow: written, run, stuck, helped along, and answered.
+  await press('Automations', '.side'); await press('New workflow', '.page')
+  await type('.inp.code', '# Ship\n## Tests\n'); await sees('a recipe says what is wrong with it', 'Tests says nothing to do', '.page'); need('and cannot be kept like that', $('.page .btns .btn[disabled]')?.textContent === 'Create')
+  await type('.inp.code', '# Ship\nNeeds: version\n\n## Tests\n```sh\necho "one"; echo "two $VERSION"; test -e ' + top + '/fine\n```\n\n## Ship it?\nAsk: Ship {version}? {Tests}\nChoices: Ship, Hold\n'); await sees('a good one shows its steps', 'You are asked', '.page'); keep('22-recipe')
+  await press('Create', '.page'); await sees('it is on the list', '2 steps', '.page'); await press('Ship', '.page'); await type('[aria-label="Version"]', '1.2'); await press('Run it', '.page')
+  await sees('its thread opens and says what is stuck', 'It did not work', '.chat'); await press('All of what Tests said', '.chat'); await sees('with all it said', 'two 1.2', '.chat'); keep('23-run')
+  fs.writeFileSync(top + '/fine', ''); await press('Try again', '.chat'); await sees('tried again it goes on to the question', 'Ship 1.2?', '.chat'); await press('Ship', '.chat .opts'); await sees('and is done with your word', 'Done', '.run-head')
+
   // Letting a phone in: it speaks to the app like any device that has no key.
   await press('Settings', '.foot'); await press('Who gets in', '.setnav'); await sees('no phone gets in before you say so', 'Closed', '.page')
   await press('Open', '.page'); await sees('the app has an address in your tailnet', 'https://studio.tail1.ts.net', '.page'); keep('17-way')

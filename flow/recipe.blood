@@ -144,8 +144,8 @@ pub fn Recipe.of(text: str) -> Recipe fails { Wrong } {
             fence = true
             continue
         }
-        // The lines that say how come first.
-        if !all[s].fenced && all[s].body.all({ x => x.trim() == "" }) && keyed(l, KEYS) is .Some((key, value)) {
+        // The lines that say how come first; a question goes on above its choices, too.
+        if !all[s].fenced && (all[s].body.all({ x => x.trim() == "" }) || all[s].keys.any({ k => k.0 == "Ask" })) && keyed(l, KEYS) is .Some((key, value)) {
             if all[s].keys.any({ k => k.0 == key }) { fail Wrong { line: n, why: "$key stands here twice" } }
             all[s].keys.push((key, value, n))
             continue
@@ -250,7 +250,7 @@ priv fn Recipe.add(mut r: Recipe, d: Draft) fails { Wrong } {
 
 priv fn Draft.has(d: Draft, key: str) -> bool { d.keys.any({ k => k.0 == key }) }
 
-fn Recipe.step(r: Recipe, name: str) -> Option<u64> {
+pub fn Recipe.step(r: Recipe, name: str) -> Option<u64> {
     for i in 0..r.steps.len() { if same(r.steps[i].name, name) { return .Some(i) } }
     .None
 }

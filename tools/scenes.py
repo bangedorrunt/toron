@@ -144,6 +144,17 @@ def _(h):
     assert h.until(lambda: len(h.world()["seats"]) == 3); b = Seat(h, f"{h.top}/{h.world()['seats'][2]['name']}"); b.start(); a = 1; b.land(a, "return 1\n", "return 10\n"); mine = lambda: [i for i, x in enumerate(h.asks()) if x["to"] == 0 and x["end"] == "Open"]
     waits = h.until(lambda: len(mine()) == 1); time.sleep(.5); held = not paid(h, a) and "return 10" not in h.git("show", "main:a.py"); h.tell({"Answer": {"by": 0, "epoch": 0, "ask": mine()[0], "ok": False, "text": "Say why"}}); back = b.turn("tool") or b.turn("rest", 5)
     b.land(a, "return 10\n", "return 10  # as asked\n"); again = h.until(lambda: len(mine()) == 1); h.cmd("answer", str(mine()[0]), "fine"); return waits and held and "Say why" in back and again and h.until(lambda: paid(h, a)) and "as asked" in h.git("show", "main:a.py")
+@scene("a workflow: a word of its captain, a script, your say, and what each came to goes on to the next")
+def _(h):
+    c = h.seat("ada", "Captain"); f = f"{h.top}/release.md"
+    open(f, "w").write("# Release\nNeeds: version\n\n## Notes\nWhat is new in {version}?\n\n## Tests\n```sh\ntest -e a.py && test -e $PWD/ready && echo \"green, $NOTES\"\n```\n\n## Ship it?\nAsk: Ship {version}? {Tests}\nChoices: Ship, Hold\nStop if: Hold\n\n## Publish\n```sh\necho \"$VERSION: $NOTES, $SHIP_IT\" > \"%s/out\"\n```\n" % h.top)
+    wrong = h.cmd("workflow", "keep", h.R + "/a.py").stderr; kept = h.cmd("workflow", "keep", f); lacks = h.cmd("workflow", "run", "release").stderr; began = h.cmd("workflow", "run", "release", "version=1.2 $(id)")
+    asked = c.start(); mine = next(i for i, a in enumerate(h.asks()) if a["to"] == 1 and a["end"] == "Open"); c.tool("answer", ask=mine, ok=True, text="Quicker `starts`"); c.turn("rest", 1)
+    stuck = lambda: "Tests of the workflow Release did not work" in h.cmd("status").stdout
+    fell = h.until(stuck); open(f"{h.R}/.toron/job-0/ready", "w").close(); h.kill(); h.up(); h.cmd("workflow", "again", "0", "tests")
+    say = lambda: re.search(r"Needs you, (\d+): Ship 1.2 \$\(id\)\? green, Quicker `starts`", h.cmd("status").stdout)
+    came = h.until(say); h.cmd("answer", say().group(1), "1"); done = h.until(lambda: os.path.exists(f"{h.top}/out") and h.world()["jobs"][0]["run"]["over"] == "Done")
+    return "line" in wrong and kept.returncode == 0 and "it needs version" in lacks and began.returncode == 0 and "What is new in 1.2 $(id)?" in asked and fell and came and done and open(f"{h.top}/out").read() == "1.2 $(id): Quicker `starts`, Ship\n", open(f"{h.top}/out").read().strip()
 @scene("a kept key is there for commands, and blanked out where one prints it")
 def _(h):
     subprocess.run([f"{h.top}/bin/toron", "key", "WEATHER_KEY"], cwd=h.R, env=h.env, input="sk-demo-0123456789abcdef", text=True, capture_output=True); b = h.seat("bo"); h.ask(1, "work"); b.start(); said = b.tool("look", what=["$ echo got $WEATHER_KEY; printf %s $WEATHER_KEY | wc -c"])

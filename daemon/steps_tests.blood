@@ -71,3 +71,48 @@ test "a script that is cut off is not run again unasked, and one that is stopped
         assert !works(pid) && !std.sys.Fs.exists("$repo/.toron/job-0")?
     }
 }
+
+test "scripts side by side share the folder that the first of them makes" {
+    provide { std.sys.Host } {
+        let repo = begun("# R\n## One\nAfter: nothing\n```sh\necho 1 > one\n```\n## Two\nAfter: nothing\n```sh\necho 2 > two\n```\n## Three\nAfter: nothing\n```sh\necho 3 > three\n```\n## All\nAfter: One, Two, Three\n```sh\ncat one two three\n```")?
+        for _ in 0..4 { let _ = goes(repo, 2)?; std.time.sleep(std.time.millis(100)) }
+        let r = goes(repo, 200)?.jobs[0].run
+        assert r.over == .Some(.Done) && r.at[3] == .Done("1\n2\n3")
+    }
+}
+
+test "a recipe with a schedule comes by itself, is yours to pause, and says when it says another" {
+    provide { std.sys.Host } {
+        let repo = begun("# R\n## One\n```sh\ntrue\n```")?
+        let h = House.open("$repo/.toron", repo, "x", 1)?
+        defer House.close(move h)
+        // Nobody is there for it yet.
+        h.tell(2, .Recipe(.Keep { id: .Some(0), text: "# R\nWhen: every 60\n## One\n```sh\ntrue\n```" }))?
+        h.arrange(2)
+        assert h.world.routines.is_empty()
+        h.tell(3, .Join { name: "ada", role: .Captain, model: "sh:x" })?
+        h.arrange(3); h.arrange(4)
+        assert h.world.routines.len() == 1 && h.world.routines[0].next == 3_600_003 && h.world.routines[0].recipe == .Some(0)
+        // It starts the workflow when its time has come.
+        h.strike(3_600_003)
+        assert h.world.jobs.len() == 2 && h.world.routines[0].runs.len() == 1
+        // Paused by you it stays paused, until the recipe says another time.
+        h.tell(5, .Routine(.Set { id: .Some(0), set: core.Routine { on: false, ..h.world.routines[0].clone() } }))?
+        h.arrange(5)
+        assert !h.world.routines[0].on
+        // Deleted by you it stays away.
+        h.tell(6, .Routine(.End(0)))?
+        h.arrange(6)
+        assert h.world.routines.len() == 1
+        h.tell(7, .Recipe(.Keep { id: .Some(0), text: "# R\nWhen: every 30\n## One\n```sh\ntrue\n```" }))?
+        h.arrange(7)
+        assert h.world.routines.len() == 2 && h.world.routines[1].on && h.world.routines[1].next == 1_800_007
+        // Without one in it, it is gone.
+        h.tell(8, .Recipe(.Keep { id: .Some(0), text: "# R\n## One\n```sh\ntrue\n```" }))?
+        h.arrange(8)
+        assert h.world.routines[1].gone
+        h.tell(9, .Recipe(.Keep { id: .Some(0), text: "# R\nWhen: every 30\n## One\n```sh\ntrue\n```" }))?
+        h.arrange(9)
+        assert h.world.routines.len() == 3
+    }
+}

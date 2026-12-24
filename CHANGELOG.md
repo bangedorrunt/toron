@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Other machines, over your tailnet or ssh, through Rex: a page for each with how far it is and what stops it, several ways to
   one machine, and toron put there by itself. Phones have to be let in anew after 30 days away.
+- Workflows: recipes in Markdown, of words for a captain, scripts, questions to you and waits, by hand or on a schedule.
 
 ### Removed
 - The Rust version, with its crates, docs, specs and scripts. Commit `e834941e` is the last one that has it, and what

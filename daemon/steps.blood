@@ -14,7 +14,7 @@ priv const RUNNER: str = "mkdir \"$$1\" 2>/dev/null || exit 0
 end() { echo \"$$1\" > \"$$at/end.new\"; mv \"$$at/end.new\" \"$$at/end\"; exit; }
 at=$$1
 echo $$$$ > \"$$at/pid.new\"; mv \"$$at/pid.new\" \"$$at/pid\"
-if [ ! -e \"$$4/.git\" ]; then { git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\"; } > \"$$at/out\" 2>&1 || end 1; fi
+if [ ! -e \"$$4.ok\" ]; then { git -C \"$$3\" worktree remove --force \"$$4\"; git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\" && : > \"$$4.ok\"; } > \"$$at/out\" 2>&1 || end 1; fi
 cd \"$$4\" || end 1
 "
 
@@ -25,6 +25,7 @@ priv fn step_dir(house: str, job: u64, step: u64, nth: u64) -> str { "$house/ste
 fn House.bake(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     if now - h.hands.baked < 300 { return }
     h.hands.baked = now
+    h.arrange(now)
     for j in 0..h.world.jobs.len() {
         let job = h.world.jobs[j].clone()
         if job.run.over is .None && job.run.stirs(now) { let _ = try h.tell(now, .Recipe(.Tick { job: j, at: now })); job = h.world.jobs[j].clone() }
@@ -35,8 +36,10 @@ fn House.bake(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.s
                 let at = step_dir(h.dir, j, i, nth)
                 if ended(at) is .Some((ok, said)) { let _ = try h.tell(now, .Recipe(.Came { job: j, step: i, nth, ok, said })); continue }
                 if !(std.sys.Fs.exists(at) ?? false) {
+                    // The first script of a run makes its folder, and those beside it wait for that.
+                    if !(std.sys.Fs.exists("${h.dir}/job-$j.ok") ?? false) && h.others_make(j, i, now) { continue }
                     // Nobody has begun it: this one may have died between saying so and doing it.
-                    if !h.hands.sent.any({ x => x.0 == at && now - x.1 < SHOW_MS }) {
+                    if!h.hands.sent.any({ x => x.0 == at && now - x.1 < SHOW_MS }) {
                         h.hands.sent.retain({ x => x.0 != at })
                         h.hands.sent.push((at.clone(), now))
                         if (try h.sets_off(j, i, nth, script)) is .Err(Refused { why }) { let _ = try h.tell(now, .Recipe(.Came { job: j, step: i, nth, ok: false, said: why })) }
@@ -51,6 +54,18 @@ fn House.bake(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.s
         }
     }
     h.sweeps()
+}
+
+/// Whether another script of run `j` than that of step `i` has begun, or is about to.
+priv fn House.others_make(h: House, j: u64, i: u64, now: i64) -> bool needs { std.sys.Fs } {
+    let run = h.world.jobs[j].run
+    for k in 0..run.at.len() {
+        if k == i || !(run.recipe.steps[k].does is .Code { .. }) { continue }
+        let .On { nth, .. } = run.at[k] else { continue }
+        let at = step_dir(h.dir, j, k, nth)
+        if (std.sys.Fs.exists(at) ?? false) || h.hands.sent.any({ x => x.0 == at && now - x.1 < SHOW_MS }) { return true }
+    }
+    false
 }
 
 /// Ends what still runs for a step that is over, and takes away the folders of runs that are.
@@ -69,6 +84,7 @@ priv fn House.sweeps(mut h: House) needs { std.sys.Fs, std.sys.Process, std.sys.
             let _ = try std.sys.Fs.remove_tree(at)
             let _ = try std.sys.Fs.remove("$at.sh")
             if std.sys.Fs.exists("${h.dir}/job-$j") ?? false { let _ = try git(h.repo, ["worktree", "remove", "--force", "${h.dir}/job-$j"]) }
+            let _ = try std.sys.Fs.remove("${h.dir}/job-$j.ok")
         }
     }
 }

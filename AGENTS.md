@@ -16,6 +16,7 @@ Rust version it replaced, are in the history: commit `e834941e` is the last one 
 | Projects on other machines | `daemon/reach.blood` is the way there, `app/machines.blood` its pages |
 | What you see | `app` (model and view), `web` (the page, its styles, touch) |
 | Times that come again | `flow`, `core/routines.blood`, `daemon/clock.blood` |
+| Workflows | `flow/recipe.blood` how one is written, `flow/run.blood` how a run goes on, `core/recipes.blood` its asks, `daemon/steps.blood` its scripts |
 
 ## How to change it
 
@@ -32,10 +33,11 @@ Rust version it replaced, are in the history: commit `e834941e` is the last one 
 ## Checks
 
     blood check flow core code app daemon play
-    blood test flow core code app daemon play --release
+    blood test flow code app daemon play --release
+    taskset -c 0,1 blood test core --release
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     python3 tools/scenes.py ./toron
     python3 tools/landing.py ./toron 14 1
 
-The models want about 8 GB; run nothing heavy beside them. `README.md` lists the other checks.
+The models of `core` want up to 12 GB, two at a time as here; run nothing heavy beside them. `README.md` lists the other checks.
 Tests start agents only as scripts. Never point one at a signed-in harness or at a repository that matters.

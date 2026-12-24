@@ -57,6 +57,7 @@ pub fn World.brief_of(w: World, a: u64) -> str {
         .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. What you look at has it in. Answer with ok false and what has to change, or with ok true when nothing does. The change itself:\n${w.programs[p].patch}\n")
         .Note => {}
     }
+    for j in w.jobs { for l in j.links { if l.ask == a { s.push("  It is the step \"${j.run.recipe.steps[l.step].name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.\n") } } }
     if ask.held { s.push("  The person wants to see the plan before anything is built. Raise its parts as work, each with its goal and its check, and say in a few words how it goes together; nobody starts on them until the person says yes. toron shows the plan and asks for that yes itself, so do not ask whether to go ahead; ask only what you need for the plan. Then end your turn.\n") }
     if ask.yours { s.push("  The person said this while you were at it. Take it in: change what is under way where it has to change, then answer in a sentence or two.\n") }
     for b in ask.after { if ask.parent is .None && w.asks[b].end is .Paid { said } { s.push("  It follows ask $b: ${w.asks[b].text}\n    which ended with: $said\n") } }

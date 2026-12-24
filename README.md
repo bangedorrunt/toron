@@ -68,6 +68,15 @@ while the one before is still at work is skipped, and of those that passed while
 is made up for, if you want that. They come only while the machine is awake and toron is up. In a terminal:
 `toron every "0 9 * * 1-5" "See what broke overnight"`.
 
+**Workflows** are for what goes the same way each time: a recipe in Markdown, whose steps are words for a captain, scripts,
+questions to you, and waits. What a step came to stands for its name in the steps after it, a script that fails is tried
+again as the recipe says and then waits for your word, and with a schedule in it the recipe starts by itself. Each step
+is written down before and after it is done, so toron goes on where it was when it was ended in between, and no script
+runs a second time without a new try being counted. `toron workflow help` shows how one is written:
+
+    toron workflow keep release.md
+    toron workflow run Release version=1.2
+
 What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
 
 ## How it works
