@@ -9,9 +9,9 @@ const run_ = (...a) => { try { return sh(...a) } catch { return null } }
 const until = (f, s) => { const end = Date.now() + s * 1000; do { const x = f(); if (x) return x; delay(0.25) } while (Date.now() < end); return null }
 
 function run([app, out]) {
-  const bad = [], home = sh('echo ~'), work = sh('mktemp -d')
+  const bad = [], work = sh('mktemp -d')
   const need = (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) { bad.push(what); console.log(run_('ps -axo pid,ppid,etime,stat,%cpu,command | grep [t]oron; for p in $(pgrep toron); do sample $p 1 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -60; done; true')) } }
-  const ask = (path, body) => run_(`read port key < $1/.toron/door; curl -fs -m 5 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, home, path, body ? JSON.stringify(body) : '')
+  const ask = (path, body) => run_(`read port key < $1/home/door; curl -fs -m 5 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, work, path, body ? JSON.stringify(body) : '')
   // read fails at the end of a file without a newline, and the door has none
   const up = () => ask('ready') !== null
   let n = 0, words = []
@@ -32,7 +32,7 @@ function run([app, out]) {
   const press = text => { const w = find(text); if (w) for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
   const events = Application('System Events'), mine = () => events.processes.byName('toron-app')
 
-  sh(`mkdir -p $1/lantern; git config --global user.name >/dev/null || git config --global user.name you; git config --global user.email >/dev/null || git config --global user.email you@localhost`, work)
+  sh(`mkdir -p $1/lantern $1/home; git config --global user.name >/dev/null || git config --global user.name you; git config --global user.email >/dev/null || git config --global user.email you@localhost`, work)
   sh('printf %s $1 > $2; chmod +x $2', `#!/bin/sh
 b=${work}/brief; t=${app}/Contents/MacOS/toron; $t turn start > $b 2>&1
 while true; do
@@ -42,7 +42,7 @@ while true; do
 done
 `, work + '/lamp')
 
-  sh('open $1', app)
+  sh('open --env TORON_HOME=$2 $1', app, work + '/home')
   need('toron is up by itself', until(up, 30))
   need('the app is there', run_('pgrep -x toron-app'))
   sees('empty', 'toron', 'What should we work on?', 'From GitHub')

@@ -108,8 +108,8 @@ jobs:
           ../MacOS/toron-app --example /tmp/look/thread-light.png 1440 900 light "Queue edits made offline"
           ../MacOS/toron-app --example /tmp/look/settings.png 1280 820 dark Settings
       - name: The app opens, starts toron, shows a thread that a script answers, and ends what it started
-        timeout-minutes: 6
-        run: osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look
+        timeout-minutes: 12
+        run: for _ in 1 2 3 4 5 6; do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look; done
       - run: cd /tmp && ditto -c -k --keepParent toron.app toron-app.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
