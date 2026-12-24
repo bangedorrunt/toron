@@ -1,3 +1,7 @@
 .bv/
 .beads/beads.db-wal-cert
 .beads/beads.db-wal-cert-head
+.blood/
+web/app.wasm
+/toron
+__pycache__/

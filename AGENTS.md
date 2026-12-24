@@ -8,14 +8,14 @@ Rust version it replaced, are in the history: commit `e834941e` is the last one 
 
 | Question | Place |
 | --- | --- |
-| What may happen, and what may never | `blood/core`: `world.blood` is one step, `laws.blood` what holds after it, `world_tests.blood` the small worlds that are walked whole |
-| What agents are told, and their tools | `blood/core/brief.blood`, `blood/daemon/turn.blood`, `blood/daemon/tools.blood` |
-| Asks, wakes, limits, panes | `blood/daemon/hands.blood` |
-| Changes, the shared tip, landing | `blood/daemon/works.blood`, `blood/daemon/tree.blood` |
-| Ways in: HTTP, the app over many projects, the command line | `blood/daemon/serve.blood`, `hub.blood`, `owner.blood` |
-| Projects on other machines | `blood/daemon/reach.blood` |
-| What you see | `blood/app` (model and view), `blood/web` (the page, its styles, touch) |
-| Times that come again | `blood/flow`, `blood/core/routines.blood`, `blood/daemon/clock.blood` |
+| What may happen, and what may never | `core`: `world.blood` is one step, `laws.blood` what holds after it, `world_tests.blood` the small worlds that are walked whole |
+| What agents are told, and their tools | `core/brief.blood`, `daemon/turn.blood`, `daemon/tools.blood` |
+| Asks, wakes, limits, panes | `daemon/hands.blood` |
+| Changes, the shared tip, landing | `daemon/works.blood`, `daemon/tree.blood` |
+| Ways in: HTTP, the app over many projects, the command line | `daemon/serve.blood`, `hub.blood`, `owner.blood` |
+| Projects on other machines | `daemon/reach.blood` |
+| What you see | `app` (model and view), `web` (the page, its styles, touch) |
+| Times that come again | `flow`, `core/routines.blood`, `daemon/clock.blood` |
 
 ## How to change it
 
@@ -31,7 +31,6 @@ Rust version it replaced, are in the history: commit `e834941e` is the last one 
 
 ## Checks
 
-    cd blood
     blood check flow core code app daemon play
     blood test flow core code app daemon play --release
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron

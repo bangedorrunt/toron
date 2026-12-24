@@ -85,7 +85,7 @@ program, in the app and in the model checker.
 
 ## Layout
 
-| Folder, in `blood` | What is in it |
+| Folder | What is in it |
 | --- | --- |
 | `flow` | Cron lines, intervals and clocks that change; needs nothing of toron, so anything can use it |
 | `core` | The rules, their laws and models |
@@ -97,7 +97,7 @@ program, in the app and in the model checker.
 
 ## Building and checking
 
-Blood 0.0.19, and Clang 19 or newer for the app. All of this in `blood`.
+Blood 0.0.19, and Clang 19 or newer for the app.
 
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
