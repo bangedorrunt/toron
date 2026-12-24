@@ -24,6 +24,11 @@ pub struct Routine {
     /// One that was missed is made up for, once.
     pub late: bool = true
     pub on: bool = true
+    /// It starts a workflow instead, with this given; `from` is the schedule that stands in the recipe
+    /// itself, when it comes from there.
+    pub recipe: Option<u64> = .None
+    pub given: Vec<flow.Given> = []
+    pub from: str = ""
     /// When it is due, in Unix milliseconds, or 0.
     pub next: i64 = 0
     pub gone: bool = false
@@ -88,7 +93,8 @@ fn World.turn(mut w: World, does: Turn) -> Option<No> {
 /// Sets routine `id`, or a new one. With `post` it has a captain of its own, set the same way.
 priv fn World.keep(mut w: World, id: Option<u64>, set: Routine, post: Option<Post>) -> Option<No> {
     if id is .Some(i) && (i >= w.routines.len() || w.routines[i].gone) { return .Some(.Unknown) }
-    if set.name.trim() == "" || set.words.trim() == "" { return .Some(.BadName) }
+    if set.name.trim() == "" || set.words.trim() == "" && set.recipe is .None { return .Some(.BadName) }
+    if set.recipe is .Some(c) && (c >= w.recipes.len() || w.recipes[c].gone) { return .Some(.Unknown) }
     if set.most > DAILY || set.next < 0 || set.on && (set.next == 0) != (set.when == "") { return .Some(.NotNow) }
     let old: Option<Routine> = if id is .Some(i) { .Some(w.routines[i].clone()) } else { .None }
     let its: Option<u64> = if old is .Some(o) && o.own && !(w.seats[o.to].at is .Gone) { .Some(o.to) } else { .None }
@@ -148,7 +154,7 @@ priv fn World.by_hand(mut w: World, id: u64, at: i64) -> Option<No> {
 pub fn World.whose(w: World, id: u64) -> u64 { let s = w.routines[id].to; if w.seats[s].at is .Gone { w.captain() } else { s } }
 
 /// Whether the last one is still open.
-pub fn World.at_it(w: World, id: u64) -> bool { w.last_of(id) is .Some(a) && w.open(a) }
+pub fn World.at_it(w: World, id: u64) -> bool { w.last_of(id) is .Some(a) && (w.open(a) || w.job_of(a) is .Some(j) && w.jobs[j].run.over is .None) }
 
 /// The ask of the last time that made one.
 pub fn World.last_of(w: World, id: u64) -> Option<u64> {
@@ -157,10 +163,14 @@ pub fn World.last_of(w: World, id: u64) -> Option<u64> {
     last
 }
 
-priv fn World.went(mut w: World, id: u64, at: i64, why: Why, missed: u64, hand: bool) {
+priv fn World.went(mut w: World, id: u64, at: i64, how: Why, missed: u64, hand: bool) {
+    let why = how
     let r = w.routines[id].clone()
     let ask: Option<u64> = .None
-    if why is .Went {
+    if why is .Went && r.recipe is .Some(c) {
+        ask = w.starts(c, r.given, .Some(r.to))
+        if ask is .None { why = .Nobody }
+    } else if why is .Went {
         let after: Vec<u64> = if r.same && w.last_of(id) is .Some(a) { [a] } else { [] }
         ask = .Some(w.add(Ask { parent: .None, after, to: .Some(w.whose(id)), kind: .Reply { choices: [] }, text: r.words.clone(), held: r.plan }))
     }

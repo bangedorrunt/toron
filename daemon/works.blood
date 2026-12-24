@@ -872,7 +872,7 @@ fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { 
     let pane = act_pane(name)
     let mark = "$house/$pane.pid"
     let pid = std.text.parse_u64(((try std.sys.Fs.read_text(mark)).ok() ?? "").trim()) ?? 0
-    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -- -$pid 2>/dev/null || kill -TERM $pid"]) }
+    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
     let dir = "$house/run"
     lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
     let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))

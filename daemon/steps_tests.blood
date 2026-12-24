@@ -1,0 +1,73 @@
+/// What a script comes to, also when toron dies beside it.
+namespace toron
+
+/// A repository, and in it a run of `recipe`, told as far as its beginning.
+priv fn begun(recipe: str) -> str needs { std.sys.Host } fails { Refused, HouseError, std.sys.IoError } {
+    let repo = ran("/tmp", ["mktemp", "-d"])?
+    let _ = git(repo, ["init", "-q", "-b", "main"])?
+    let _ = git(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"])?
+    let h = House.open("$repo/.toron", repo, "x", 1)?
+    defer House.close(move h)
+    h.tell(1, .Recipe(.Keep { id: .None, text: recipe.clone() }))?
+    h.tell(1, .Recipe(.Start { id: 0, given: [], to: .Some(core.YOU) }))?
+    repo
+}
+
+/// Another toron goes on with it for a few looks, or until the run is over or stuck.
+priv fn goes(repo: str, looks: u64) -> core.World needs { std.sys.Host } fails { HouseError } {
+    let h = House.open("$repo/.toron", repo, "x", std.time.wall_ns() / 1_000_000)?
+    defer House.close(move h)
+    for _ in 0..looks {
+        h.hands.baked = 0
+        h.bake(std.time.wall_ns() / 1_000_000)
+        if h.world.jobs[0].run.over is .Some(_) || !h.world.jobs[0].run.stuck().is_empty() { break }
+        std.time.sleep(std.time.millis(50))
+    }
+    let w = h.world.clone()
+    w
+}
+
+test "scripts hand on what they say and leave, and a toron that dies beside one finds it done once" {
+    provide { std.sys.Host } {
+        let count = "${ran("/tmp", ["mktemp", "-d"])?}/n"
+        let repo = begun("# R\n## First\n```sh\necho begun >> \"$$HOME_OF_IT\"\nsleep 1; echo left > here; echo \"it's \\$$5\"\n```\n## Second\n```sh\ncat here; printf '%s' \"$$FIRST\"\n```".replace("$$HOME_OF_IT", count))?
+        // Each toron lives for two looks.
+        for _ in 0..12 { let _ = goes(repo, 2)?; std.time.sleep(std.time.millis(150)) }
+        let r = goes(repo, 100)?.jobs[0].run
+        assert r.over == .Some(.Done) && r.at[1] == .Done("left\nit's $$5")
+        assert std.sys.Fs.read_text(count)? == "begun\n"
+        // Nothing of it stays.
+        let _ = goes(repo, 1)?
+        assert std.sys.Fs.list("$repo/.toron/steps")?.is_empty() && !std.sys.Fs.exists("$repo/.toron/job-0")? && !git(repo, ["worktree", "list"])?.contains("job-0")
+    }
+}
+
+/// Whether anything of that group is there and not only waits to be swept up.
+priv fn works(group: str) -> bool needs { std.sys.Host } { runs(["sh", "-c", "ps -eo pgid=,stat= | grep -v Z | grep -q \"^ *$group \""]) }
+
+test "a script that is cut off is not run again unasked, and one that is stopped ends with all it began" {
+    provide { std.sys.Host } {
+        let repo = begun("# R\n## Long\n```sh\nsleep 300 & sleep 300\n```\n## Then\n```sh\ntrue\n```")?
+        let _ = goes(repo, 6)?
+        let pid = std.sys.Fs.read_text("$repo/.toron/steps/0-0-1/pid")?.trim()
+        assert works(pid)
+        let h = House.open("$repo/.toron", repo, "x", 1)?
+        defer House.close(move h)
+        let now = std.time.wall_ns() / 1_000_000
+        assert runs(["sh", "-c", "kill -KILL -$pid"])
+        std.time.sleep(std.time.millis(100))
+        h.hands.baked = 0; h.bake(now)
+        assert h.world.jobs[0].run.stuck().is_empty()
+        h.bake(now + 20_000)
+        h.bake(now + 20_400)
+        assert h.world.jobs[0].run.stuck() == [0] && h.world.jobs[0].run.at[0] is .Stuck { why, .. } && why.contains("cut off")
+        // You have it tried again, and think better of it.
+        h.tell(now, .Recipe(.Again { job: 0, step: 0 }))?
+        for i in 0i64..6 { h.bake(now + 21_000 + i * 400); std.time.sleep(std.time.millis(60)) }
+        let pid = std.sys.Fs.read_text("$repo/.toron/steps/0-0-2/pid")?.trim()
+        assert works(pid)
+        h.tell(now, .Recipe(.Stop(0)))?
+        for i in 0i64..6 { h.bake(now + 30_000 + i * 400); std.time.sleep(std.time.millis(60)) }
+        assert !works(pid) && !std.sys.Fs.exists("$repo/.toron/job-0")?
+    }
+}

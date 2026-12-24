@@ -1,0 +1,307 @@
+/// A recipe: what is to be done, step by step, written the way one writes it down for somebody else.
+///
+///     # Release
+///     Puts a new version out.
+///
+///     Needs: version, branch = main
+///
+///     ## Notes
+///     Write what changed on {branch} since the last tag, in ten lines at most.
+///
+///     ## Tests
+///     Tries: 3, 5 minutes apart
+///     ```sh
+///     make test
+///     ```
+///
+///     ## Ship it?
+///     Ask: Ship {version}? {Notes}
+///     Choices: Ship, Hold
+///     Stop if: Hold
+///
+///     ## Publish
+///     ```sh
+///     make publish VERSION="$VERSION"
+///     ```
+///
+/// With `When: 0 9 * * 1` it starts by itself, and then all it needs has to stand there.
+///
+/// A step begins when the one before it has ended, or those that `After:` names. What it came to stands
+/// for its name in the steps after it: `{Notes}` in words, `$NOTES` in a script, where it is a variable
+/// and never becomes part of the script.
+namespace flow
+
+@derive(Eq, Hash, std.Json)
+pub struct Recipe {
+    pub name: str
+    pub about: str = ""
+    /// What has to be given at the start, with what it is when nobody says.
+    pub needs: Vec<Need> = []
+    /// A schedule as `When.of` takes it, or nothing.
+    pub when: str = ""
+    pub steps: Vec<Step> = []
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Need { pub name: str, pub is: Option<str> = .None }
+
+@derive(Eq, Hash, std.Json)
+pub struct Step {
+    pub name: str
+    pub does: Does
+    /// The steps that end before it begins, all earlier ones.
+    pub after: Vec<u64> = []
+    /// It is left out unless this holds.
+    pub only: Option<Holds> = .None
+    /// What it may come to that ends the whole run there.
+    pub stop: Vec<str> = []
+    /// How often it is tried, and how long after the first time that fails; twice as long each time
+    /// after that, an hour at most.
+    pub tries: u64 = 1
+    pub pause: i64 = 0
+    /// How long it may take, in milliseconds, 0 for as long as it likes.
+    pub within: i64 = 0
+}
+
+@derive(Eq, Hash, std.Json)
+pub enum Does {
+    /// Somebody does what the words say, and what they answer is what it came to.
+    Agent { words: str }
+    /// A script; what it prints is what it came to.
+    Code { script: str }
+    /// You are asked.
+    Ask { words: str, choices: Vec<str> }
+    /// Time goes by.
+    Wait { ms: i64 }
+    /// Somebody outside says that `name` has come.
+    Signal { name: str }
+}
+
+/// Whether what `name` came to is `word`, or holds it, or not.
+@derive(Eq, Hash, std.Json)
+pub struct Holds { pub name: str, pub word: str, pub holds: bool = false, pub no: bool = false }
+
+/// What is wrong in a recipe, and in which line.
+@derive(Eq)
+pub struct Wrong { pub line: u64, pub why: str }
+
+pub const STEPS: u64 = 50
+pub const TRIES: u64 = 20
+
+priv struct Draft { name: str, line: u64, body: Vec<str> = [], keys: Vec<(str, str, u64)> = [], fenced: bool = false, scripts: u64 = 0 }
+
+pub fn Recipe.of(text: str) -> Recipe fails { Wrong } {
+    let r = Recipe { name: "" }
+    let all: Vec<Draft> = []
+    let fence = false
+    let n = 0u64
+    let about: Vec<str> = []
+    for raw in text.replace("\r", "").split("\n") {
+        n += 1
+        let l = raw.trim_end()
+        if fence {
+            if l.trim() == "```" { fence = false } else { all[all.len() - 1].body.push(raw.clone()) }
+            continue
+        }
+        if l.starts_with("## ") {
+            let name = l[3..].trim()
+            if name.contains("{") || name.contains("}") || variable(name) == "" { fail Wrong { line: n, why: "a step is called by words, like \"## Run the tests\"" } }
+            if taken(name) { fail Wrong { line: n, why: "$name means something to every script already; call it something else" } }
+            all.push(Draft { name, line: n })
+            continue
+        }
+        if all.is_empty() {
+            if l.starts_with("# ") {
+                if r.name != "" { fail Wrong { line: n, why: "there is a name already; a step begins with ##" } }
+                r.name = l[2..].trim()
+                continue
+            }
+            if keyed(l, ["Needs", "When"]) is .Some((key, value)) {
+                if key == "When" {
+                    let _ = When.of(value) catch { NoTime { why } => fail Wrong { line: n, why } }
+                    r.when = value
+                } else { for one in value.split(",") {
+                    let i = std.text.find(one, "=") ?? one.len()
+                    let name = one[..i].trim()
+                    let is: Option<str> = if i < one.len() { .Some(one[i + 1..].trim()) } else { .None }
+                    if variable(name) == "" || name.contains("{") || name.contains("}") { fail Wrong { line: n, why: "what is needed goes by words, like Needs: version, branch = main" } }
+                    if taken(name) { fail Wrong { line: n, why: "$name means something to every script already; call it something else" } }
+                    r.needs.push(Need { name, is })
+                } }
+                continue
+            }
+            about.push(l)
+            continue
+        }
+        let s = all.len() - 1
+        if l.trim().starts_with("```") {
+            if l.trim() != "```" && !["sh", "bash", "shell"].any({ x => x == l.trim()[3..].trim() }) { fail Wrong { line: n, why: "a script is sh: begin it with ```sh" } }
+            all[s].fenced = true
+            all[s].scripts += 1
+            if all[s].scripts > 1 { fail Wrong { line: n, why: "a step has one script; put the next in a step of its own" } }
+            if all[s].body.any({ x => x.trim() != "" }) { fail Wrong { line: n, why: "a step is words for an agent or a script, not both" } }
+            all[s].body = []
+            fence = true
+            continue
+        }
+        // The lines that say how come first.
+        if !all[s].fenced && all[s].body.all({ x => x.trim() == "" }) && keyed(l, KEYS) is .Some((key, value)) {
+            if all[s].keys.any({ k => k.0 == key }) { fail Wrong { line: n, why: "$key stands here twice" } }
+            all[s].keys.push((key, value, n))
+            continue
+        }
+        if all[s].fenced && l.trim() != "" { fail Wrong { line: n, why: "nothing comes after the script of a step but the next step" } }
+        if !all[s].fenced { all[s].body.push(l) }
+    }
+    if fence { fail Wrong { line: n, why: "the script does not end: it needs a line with ``` after it" } }
+    if r.name == "" { fail Wrong { line: 1, why: "it begins with its name: # Release" } }
+    if all.is_empty() { fail Wrong { line: n, why: "it has no step yet: ## and its name begin one" } }
+    if all.len() > STEPS { fail Wrong { line: all[STEPS].line, why: "$STEPS steps are the most there can be" } }
+    if r.when != "" && r.needs.any({ x => x.is is .None }) { fail Wrong { line: 1, why: "it starts by itself, so all it needs has to stand here: Needs: branch = main" } }
+    r.about = std.text.join(about, "\n").trim()
+    for d in all { r.add(d)? }
+    r
+}
+
+const KEYS: [str; 9] = ["After", "If", "Stop if", "Tries", "Within", "Ask", "Choices", "Wait", "Wait for"]
+
+/// `Key: value` when `l` is one of those.
+priv fn keyed(l: str, keys: [str]) -> Option<(str, str)> {
+    let i = std.text.find(l, ":") ?? return .None
+    for k in keys { if same(k, l[..i]) { return .Some((k.clone(), l[i + 1..].trim())) } }
+    .None
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.lower(a.trim()) == std.text.lower(b.trim()) }
+
+/// Names a script or what it starts goes by already.
+priv fn taken(name: str) -> bool {
+    let v = variable(name)
+    ["PATH", "HOME", "SHELL", "IFS", "ENV", "USER", "LOGNAME", "PWD", "OLDPWD", "TERM", "LANG", "TMPDIR", "CDPATH", "PS4"].any({ x => x == v }) || ["LD_", "DYLD_", "GIT_", "LC_", "BASH_", "TORON_"].any({ x => v.starts_with(x) })
+}
+
+/// How a script calls what goes by `name`: `Ship it?` is `$SHIP_IT`.
+pub fn variable(name: str) -> str {
+    let out = ""
+    for c in std.text.upper(name).chars() {
+        if c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' { std.text.push_char(mut out, c) } else if out != "" && !out.ends_with("_") { out.push("_") }
+    }
+    let end = if out.ends_with("_") { out[..out.len() - 1].clone() } else { out }
+    if end != "" && end[..1] >= "0" && end[..1] <= "9" { "_$end" } else { end }
+}
+
+priv fn Recipe.add(mut r: Recipe, d: Draft) fails { Wrong } {
+    let at = d.line
+    for s in r.steps { if variable(s.name) == variable(d.name) { fail Wrong { line: at, why: "two steps are called ${d.name}" } } }
+    for x in r.needs { if variable(x.name) == variable(d.name) { fail Wrong { line: at, why: "${d.name} is the name of something it needs too" } } }
+    let s = Step { name: d.name.clone(), does: .Agent { words: "" }, after: if r.steps.is_empty() { [] } else { [r.steps.len() - 1] } }
+    let body = std.text.join(d.body, "\n")
+    let ways = 0u64
+    if d.fenced { ways += 1 }
+    for key in ["Ask", "Wait", "Wait for"] { if d.has(key) { ways += 1 } }
+    if ways > 1 { fail Wrong { line: at, why: "${d.name} is one thing: a script, a question or a wait" } }
+    if d.fenced {
+        if body.trim() == "" { fail Wrong { line: at, why: "the script of ${d.name} is empty" } }
+        s.does = .Code { script: body.clone() }
+    } else if ways == 0 {
+        if body.trim() == "" { fail Wrong { line: at, why: "${d.name} says nothing to do" } }
+        s.does = .Agent { words: body.trim() }
+    } else if d.has("Wait") || d.has("Wait for") { if body.trim() != "" { fail Wrong { line: at, why: "${d.name} waits; words for an agent go in a step of their own" } } }
+    let ask = ""
+    let choices: Vec<str> = []
+    for (key, value, line) in d.keys {
+        if value == "" { fail Wrong { line, why: "$key says nothing" } }
+        match key {
+            "Ask" => ask = if body.trim() == "" { value.clone() } else { "$value\n\n${body.trim()}" }
+            "Choices" => for c in value.split(",") { if c.trim() != "" { choices.push(c.trim()) } }
+            "Wait" => s.does = .Wait { ms: how_long(value) ?? fail Wrong { line, why: "a wait is a time, like 10 minutes or 2 hours" } }
+            "Wait for" => s.does = .Signal { name: value.clone() }
+            "Within" => s.within = how_long(value) ?? fail Wrong { line, why: "how long it may take is a time, like 20 minutes" }
+            "Tries" => {
+                let parts = value.split(",")
+                s.tries = std.text.parse_u64(parts[0].trim()) ?? 0
+                if s.tries == 0 || s.tries > TRIES { fail Wrong { line, why: "a step is tried 1 to $TRIES times: Tries: 3, 5 minutes apart" } }
+                if parts.len() > 1 { s.pause = how_long(parts[1].replace("apart", "").trim()) ?? fail Wrong { line, why: "a step is tried again after a time: Tries: 3, 5 minutes apart" } }
+            }
+            "Stop if" => for c in value.split(",") { if c.trim() != "" { s.stop.push(c.trim()) } }
+            "If" => s.only = .Some(holds(value) ?? fail Wrong { line, why: "a condition is like If: Ship it? is Ship, or is not, has, has not" })
+            "After" => {
+                s.after = []
+                if same(value, "nothing") { continue }
+                for one in value.split(",") {
+                    let i = r.step(one) ?? fail Wrong { line, why: "no step before ${d.name} is called ${one.trim()}" }
+                    if !s.after.contains(i) { s.after.push(i) }
+                }
+            }
+            _ => {}
+        }
+    }
+    if d.has("Ask") { s.does = .Ask { words: ask, choices } } else if d.has("Choices") { fail Wrong { line: at, why: "${d.name} has choices and no question: Ask: Ship it?" } }
+    if s.does is .Ask { choices: c, .. } && !c.is_empty() { for w in s.stop { if !c.any({ x => same(x, w) }) { fail Wrong { line: at, why: "${d.name} stops at $w, which is none of its choices" } } } }
+    if s.does is .Ask { .. } | .Wait { .. } && s.tries > 1 { fail Wrong { line: at, why: "a question and a wait are not tried again" } }
+    r.steps.push(s)
+    // Whatever it speaks of has to be there by then.
+    let i = r.steps.len() - 1
+    let named: Vec<str> = []
+    if r.steps[i].only is .Some(h) { named.push(h.name.clone()) }
+    match r.steps[i].does { .Agent { words } | .Ask { words, .. } => for x in braced(words) { named.push(x.clone()) }, _ => {} }
+    for x in named { if !r.needs.any({ n => same(n.name, x) }) && !r.before(i).any({ b => same(r.steps[b].name, x) }) { fail Wrong { line: at, why: "${d.name} speaks of $x, which is nothing that ends before it" } } }
+}
+
+priv fn Draft.has(d: Draft, key: str) -> bool { d.keys.any({ k => k.0 == key }) }
+
+fn Recipe.step(r: Recipe, name: str) -> Option<u64> {
+    for i in 0..r.steps.len() { if same(r.steps[i].name, name) { return .Some(i) } }
+    .None
+}
+
+/// Every step that has ended when `i` begins.
+fn Recipe.before(r: Recipe, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let look = r.steps[i].after.clone()
+    while (try look.pop()) is .Ok(b) { if !out.contains(b) { out.push(b); for a in r.steps[b].after { look.push(a) } } }
+    out
+}
+
+/// The names in braces in `words`. Braces around anything else are only braces.
+fn braced(words: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    loop {
+        let i = std.text.find(words[at..], "{") ?? break
+        let from = at + i + 1
+        let j = std.text.find(words[from..], "}") ?? break
+        let name = words[from..from + j].clone()
+        at = from
+        if name.len() > 0 && name.len() <= 60 && name == name.trim() && !name.contains("\n") && !name.contains("{") && !name.contains("\"") && !name.contains(":") { out.push(name) }
+    }
+    out
+}
+
+/// `10 minutes`, `2 h` or `1 day` in milliseconds.
+pub fn how_long(text: str) -> Option<i64> {
+    let i = 0u64
+    let bytes = std.bytes.of_str(text)
+    while i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9' { i += 1 }
+    let n = std.text.parse_i64(text[..i]) ?? return .None
+    let unit: i64 = match std.text.lower(text[i..].trim()) {
+        "s" | "sec" | "second" | "seconds" => 1000
+        "m" | "min" | "minute" | "minutes" => 60_000
+        "h" | "hour" | "hours" => 3_600_000
+        "d" | "day" | "days" => 86_400_000
+        _ => return .None
+    }
+    if n < 1 || n > 1000 { .None } else { .Some(n * unit) }
+}
+
+priv fn holds(text: str) -> Option<Holds> {
+    for (way, has, no) in [(" is not ", false, true), (" has not ", true, true), (" is ", false, false), (" has ", true, false)] {
+        let i = std.text.find(text, way) ?? continue
+        let word = text[i + way.len()..].trim()
+        if text[..i].trim() == "" || word == "" { return .None }
+        return .Some(Holds { name: text[..i].trim(), word, holds: has, no })
+    }
+    .None
+}
+
+fn Holds.fits(h: Holds, said: str) -> bool { (if h.holds { std.text.lower(said).contains(std.text.lower(h.word)) } else { same(said, h.word) }) != h.no }

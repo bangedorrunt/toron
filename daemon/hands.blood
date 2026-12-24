@@ -133,6 +133,9 @@ pub struct Hands {
     /// How long the log was at the last look, and when that was.
     looked: u64 = 0
     looked_at: i64 = 0
+    /// When the scripts of workflows were last seen to, and those just begun: folder, time.
+    baked: i64 = 0
+    sent: Vec<(str, i64)> = []
 }
 
 /// What to do next.
@@ -189,6 +192,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
     h.strike(now)
+    h.bake(now)
     while h.world.staff() is .Some(x) { h.tell(now, x)?; while h.world.deal() is .Some(take) { h.tell(now, take)? } }
     while h.world.deal() is .Some(take) { h.tell(now, take)? }
     for s in 1..h.world.seats.len() {

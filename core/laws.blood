@@ -55,6 +55,14 @@ pub fn World.broken(w: World) -> Option<str> {
         }
         if prog.stage is .Gating | .Landed && prog.review is .Some(r) && w.open(r) { return .Some("nothing lands before its review") }
     }
+    for j in w.jobs {
+        for k in 0..j.links.len() {
+            let l = j.links[k]
+            if w.open(l.ask) && !j.under_way(l) { return .Some("what a workflow asks is open only while that step is under way") }
+            if j.links[..k].any({ x => x.step == l.step && x.nth == l.nth }) { return .Some("each try of a step is one ask") }
+        }
+        if j.run.over is .None { for i in 0..j.run.at.len() { if j.run.at[i] is .On { nth, .. } && j.run.recipe.steps[i].does is .Agent { .. } | .Ask { .. } && !j.links.any({ l => l.step == i && l.nth == nth && w.open(l.ask) }) { return .Some("a step that is somebody's is asked of them") } } }
+    }
     for r in w.routines {
         let open: u64 = 0
         let last: i64 = -1
@@ -82,7 +90,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     for a in 0..was.asks.len() {
         if !was.open(a) && was.asks[a].end != now.asks[a].end { return .Some("what ended stays as it ended") }
         if was.open(a) && !now.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Paid { .. } && was.open_work_below(a) { return .Some("nothing closes over open work") }
-        if was.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Dropped { .. } && !(x is .Drop { .. }) { return .Some("work is only ever dropped by somebody") }
+        if was.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Dropped { .. } && !(x is .Drop { .. }) && !now.jobs.any({ j => j.links.any({ l => l.ask == now.root(a) && !j.under_way(l) }) }) { return .Some("work is only ever dropped by somebody") }
         if !was.asks[a].told && now.asks[a].told && now.idle_hand(a) { return .Some("what is handed over can be worked on") }
         if was.open(a) && was.asks[a].to == .Some(YOU) && now.asks[a].to != .Some(YOU) { return .Some("what is yours stays yours") }
     }

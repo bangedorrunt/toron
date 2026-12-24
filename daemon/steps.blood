@@ -1,0 +1,110 @@
+/// The scripts of workflows. Each try is a process of its own that toron can die beside: it leaves what
+/// it said and how it ended in a folder, and whoever is toron by then finds it there. The folder is made
+/// by the process itself before anything else and can only be made once, so no try runs twice; one that
+/// has a folder, no end and no process was cut off, and that is said instead of trying again unasked.
+namespace toron
+
+/// How long a process may take to show itself.
+priv const SHOW_MS: i64 = 15_000
+/// The most of what a script says that goes on to the next step, and into its environment.
+priv const GOES_ON: u64 = 30_000
+
+/// $$1 its folder, $$2 the script, $$3 the repository, $$4 where it runs, $$5 what it runs on.
+priv const RUNNER: str = "mkdir \"$$1\" 2>/dev/null || exit 0
+end() { echo \"$$1\" > \"$$at/end.new\"; mv \"$$at/end.new\" \"$$at/end\"; exit; }
+at=$$1
+echo $$$$ > \"$$at/pid.new\"; mv \"$$at/pid.new\" \"$$at/pid\"
+if [ ! -e \"$$4/.git\" ]; then { git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\"; } > \"$$at/out\" 2>&1 || end 1; fi
+cd \"$$4\" || end 1
+"
+
+priv fn step_dir(house: str, job: u64, step: u64, nth: u64) -> str { "$house/steps/$job-$step-$nth" }
+
+/// Moves every run on that time has something for, starts the scripts that have just begun, and hands in what came
+/// of those that have ended.
+fn House.bake(mut h: House, now: i64) needs { std.sys.Host } {
+    if now - h.hands.baked < 300 { return }
+    h.hands.baked = now
+    for j in 0..h.world.jobs.len() {
+        let job = h.world.jobs[j].clone()
+        if job.run.over is .None && job.run.stirs(now) { let _ = try h.tell(now, .Recipe(.Tick { job: j, at: now })); job = h.world.jobs[j].clone() }
+        let live = job.run.over is .None
+        for i in 0..job.run.at.len() {
+            let .Code { script } = job.run.recipe.steps[i].does else { continue }
+            if live && job.run.at[i] is .On { nth, since } {
+                let at = step_dir(h.dir, j, i, nth)
+                if ended(at) is .Some((ok, said)) { let _ = try h.tell(now, .Recipe(.Came { job: j, step: i, nth, ok, said })); continue }
+                if !(std.sys.Fs.exists(at) ?? false) {
+                    // Nobody has begun it: this one may have died between saying so and doing it.
+                    if !h.hands.sent.any({ x => x.0 == at && now - x.1 < SHOW_MS }) {
+                        h.hands.sent.retain({ x => x.0 != at })
+                        h.hands.sent.push((at.clone(), now))
+                        if (try h.sets_off(j, i, nth, script)) is .Err(Refused { why }) { let _ = try h.tell(now, .Recipe(.Came { job: j, step: i, nth, ok: false, said: why })) }
+                    }
+                    continue
+                }
+                if alive(at) is .Some(_) || now - since < SHOW_MS { continue }
+                // It may have ended just now.
+                let (ok, said) = ended(at) ?? (false, "it was cut off: this machine went down while it ran, or somebody ended it")
+                let _ = try h.tell(now, .Recipe(.Came { job: j, step: i, nth, ok, said }))
+            }
+        }
+    }
+    h.sweeps()
+}
+
+/// Ends what still runs for a step that is over, and takes away the folders of runs that are.
+priv fn House.sweeps(mut h: House) needs { std.sys.Host } {
+    for e in std.sys.Fs.list("${h.dir}/steps") ?? [] {
+        let p = e.name.split("-")
+        if p.len() != 3 || p[2].ends_with(".sh") { continue }
+        let (Option.Some(j), Option.Some(i), Option.Some(nth)) = (try_u64(p[0]), try_u64(p[1]), try_u64(p[2])) else { continue }
+        if j >= h.world.jobs.len() || i >= h.world.jobs[j].run.at.len() { continue }
+        let r = h.world.jobs[j].run
+        if r.over is .None && r.at[i] is .On { nth: n, .. } && n == nth { continue }
+        let at = step_dir(h.dir, j, i, nth)
+        if !(std.sys.Fs.exists("$at/end") ?? true) && alive(at) is .Some(pid) { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
+        if r.over is .Some(_) {
+            // What it said is in the log. A folder with no run left to need it goes.
+            let _ = try std.sys.Fs.remove_tree(at)
+            let _ = try std.sys.Fs.remove("$at.sh")
+            if std.sys.Fs.exists("${h.dir}/job-$j") ?? false { let _ = try git(h.repo, ["worktree", "remove", "--force", "${h.dir}/job-$j"]) }
+        }
+    }
+}
+
+priv fn try_u64(s: str) -> Option<u64> { let n: Option<u64> = try std.text.parse_u64(s); n }
+
+/// What the try in `at` came to, when it has ended: the last of what it said, with no key in it.
+priv fn ended(at: str) -> Option<(bool, str)> needs { std.sys.Fs } {
+    let code = std.sys.Fs.read_text("$at/end") ?? return .None
+    let out = std.sys.Fs.read("$at/out") ?? return .None
+    let said = masked(std.text.from_utf8_lossy(out[..]), std.path.parent(at) ?? return .None)
+    if said.len() > GOES_ON {
+        let from = said.len() - GOES_ON
+        while !std.text.is_char_boundary(said, from) { from += 1 }
+        said = "... ${said[from..]}"
+    }
+    .Some((code.trim() == "0", if code.trim() == "0" || said.trim() != "" { said.trim() } else { "it ended with ${code.trim()} and said nothing" }))
+}
+
+/// The process of the try in `at`, while it is there. Its number may be somebody else's by now, so it
+/// has to know the folder.
+priv fn alive(at: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
+    let pid = try_u64((std.sys.Fs.read_text("$at/pid") ?? return .None).trim()) ?? return .None
+    if runs(["sh", "-c", "ps -ww -o args= -p \"$$1\" | grep -qF -- \"$$2\"", "sh", "$pid", at.clone()]) { .Some(pid) } else { .None }
+}
+
+/// Starts try `nth` of a script, on main as it is when the first script of its run starts; the later
+/// ones find what the earlier ones left there.
+priv fn House.sets_off(h: House, j: u64, i: u64, nth: u64, script: str) needs { std.sys.Host } fails { Refused } {
+    let at = step_dir(h.dir, j, i, nth)
+    let _ = try std.sys.Fs.make_dir_all("${h.dir}/steps")
+    std.sys.Fs.write_atomic("$at.sh", std.bytes.of_str(script)) catch { e => fail Refused { why: "its script could not be written: $e" } }
+    let argv: Vec<str> = ["env"]
+    for (name, value) in h.world.jobs[j].run.variables() { argv.push("$name=${value[..std.text.floor_char_boundary(value, std.num.min(value.len(), GOES_ON))]}") }
+    // A group of its own, so that all it starts can be ended with it.
+    let line = "if command -v setsid >/dev/null; then setsid sh -c \"$$0\" \"$$@\" & else set -m; nohup sh -c \"$$0\" \"$$@\" & fi >/dev/null 2>&1 </dev/null"
+    for a in ["sh", "-c", line.clone(), "$RUNNER${KEYS_OUT}sh \"$$2\" > \"$$at/out\" 2>&1; end $$?\n", "toron-step", at.clone(), "$at.sh", h.repo.clone(), "${h.dir}/job-$j", trunk(h.dir) ?? "HEAD"] { argv.push(a.clone()) }
+    let _ = ran(h.repo, argv)?
+}

@@ -1,0 +1,137 @@
+/// Workflows: a recipe kept here, and its runs. What a step asks of somebody is an ask like any other,
+/// so it waits, moves on and shows like any other; the scripts are run by whoever keeps this log, who
+/// says what came of them. How a run goes on is `flow`'s to say.
+namespace core
+
+@derive(Eq, Hash, std.Json)
+pub struct Kept { pub name: str, pub text: str, pub gone: bool = false }
+
+/// One run of recipe `recipe`, in the thread that `head` began.
+@derive(Eq, Hash, std.Json)
+pub struct Job {
+    pub recipe: u64
+    pub run: flow.Run
+    pub head: u64
+    /// The captain its words go to.
+    pub to: u64
+    pub links: Vec<Link> = []
+}
+
+/// Try `nth` of `step` is ask `ask`.
+@derive(Eq, Hash, std.Json)
+pub struct Link { pub step: u64, pub nth: u64, pub ask: u64 }
+
+@derive(Eq, Hash, std.Json)
+pub enum Cook {
+    /// You keep a recipe, or a new wording of one. Runs under way keep the old.
+    Keep { id: Option<u64>, text: str }
+    Gone { id: u64 }
+    Start { id: u64, given: Vec<flow.Given>, to: Option<u64> }
+    /// Time has moved run `job` on.
+    Tick { job: u64, at: i64 }
+    /// What a script came to.
+    Came { job: u64, step: u64, nth: u64, ok: bool, said: str }
+    Signal { job: u64, name: str, id: str, said: str }
+    /// Your word on a step that did not work, and on all of it.
+    Again { job: u64, step: u64 }
+    Skip { job: u64, step: u64 }
+    Stop { job: u64 }
+}
+
+fn World.cook(mut w: World, does: Cook) -> Option<No> {
+    match does {
+        .Keep { id, text } => {
+            let r = flow.Recipe.of(text) catch { flow.Wrong { .. } => return .Some(.NotNow) }
+            for i in 0..w.recipes.len() { if !w.recipes[i].gone && same(w.recipes[i].name, r.name) && id != .Some(i) { return .Some(.BadName) } }
+            let one = Kept { name: r.name.clone(), text: text.clone() }
+            if id is .Some(i) {
+                if i >= w.recipes.len() || w.recipes[i].gone { return .Some(.Unknown) }
+                w.recipes[i] = one
+            } else { w.recipes.push(one) }
+            .None
+        }
+        .Gone(id) => {
+            if id >= w.recipes.len() || w.recipes[id].gone { return .Some(.Unknown) }
+            w.recipes[id].gone = true
+            for r in 0..w.routines.len() { if w.routines[r].recipe == .Some(id) && !w.routines[r].gone { let _ = w.turn(.End(r)) } }
+            .None
+        }
+        .Start { id, given, to } => if w.starts(id, given, to) is .Some(_) { .None } else { .Some(.NotNow) }
+        .Tick { job, at } => {
+            if job >= w.jobs.len() { return .Some(.Unknown) }
+            if !w.jobs[job].run.stirs(at) { return .Some(.NotNow) }
+            for i in w.jobs[job].run.tick(at) { w.begins(job, i) }
+            w.swept(job)
+            .None
+        }
+        .Came { job, step, nth, ok, said } => {
+            if job >= w.jobs.len() || step >= w.jobs[job].run.at.len() || !(w.jobs[job].run.recipe.steps[step].does is .Code { .. }) { return .Some(.Unknown) }
+            if !w.jobs[job].run.came(step, nth, ok, said) { return .Some(.NotNow) }
+            w.swept(job)
+            .None
+        }
+        // Your word on one of them, or somebody's from outside.
+        .Signal { job, .. } | .Again { job, .. } | .Skip { job, .. } | .Stop(job) => {
+            if job >= w.jobs.len() { return .Some(.Unknown) }
+            let took = match does {
+                .Signal { name, id, said, .. } => w.jobs[job].run.signal(name, id, said)
+                .Again { step, .. } => w.jobs[job].run.again(step)
+                .Skip { step, .. } => w.jobs[job].run.skip(step)
+                _ => w.jobs[job].run.stop()
+            }
+            if !took { return .Some(.NotNow) }
+            w.swept(job)
+            .None
+        }
+    }
+}
+
+/// Begins a run and answers the ask that is its beginning; nothing when something is missing for it, or
+/// nobody is there for its words.
+fn World.starts(mut w: World, id: u64, given: Vec<flow.Given>, to: Option<u64>) -> Option<u64> {
+    if id >= w.recipes.len() || w.recipes[id].gone { return .None }
+    let run = flow.Run.of(flow.Recipe.of(w.recipes[id].text) ?? return .None, given) ?? return .None
+    let who = to ?? w.captain()
+    if who >= w.seats.len() || who != YOU && !(w.seats[who].role is .Captain) { return .None }
+    if w.seats[who].at is .Gone { who = w.captain() }
+    if who == YOU && run.recipe.steps.any({ s => s.does is .Agent { .. } }) { return .None }
+    let text = w.recipes[id].name.clone()
+    for g in run.given { text.push("\n${g.name}: ${g.is}") }
+    let head = w.add(Ask { parent: .None, to: .Some(who), kind: .Reply { choices: [] }, text })
+    w.finish(head, .Paid(""))
+    w.jobs.push(Job { recipe: id, run, head, to: who })
+    .Some(head)
+}
+
+/// Step `i` of run `job` is somebody's now.
+priv fn World.begins(mut w: World, job: u64, i: u64) {
+    let j = w.jobs[job].clone()
+    let .On { nth, .. } = j.run.at[i] else { return }
+    let s = j.run.recipe.steps[i]
+    let (to, kind, text) = match s.does {
+        .Agent { words } => (if w.seats[j.to].at is .Gone { w.captain() } else { j.to }, Kind.Reply { choices: [] }, "${j.run.fill(words)}\n\n(This is the step \"${s.name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.)")
+        .Ask { words, choices } => (YOU, Kind.Reply { choices: choices.clone() }, j.run.fill(words))
+        _ => return
+    }
+    let ask = w.add(Ask { parent: .None, after: [j.head], to: .Some(to), kind, text })
+    w.jobs[job].links.push(Link { step: i, nth, ask })
+}
+
+/// Lets go of what a run asked for that is over, or whose step is.
+priv fn World.swept(mut w: World, job: u64) {
+    for l in w.jobs[job].links.clone() { if w.open(l.ask) && !w.jobs[job].under_way(l) { w.dropped(l.ask, "the workflow went on without it") } }
+}
+
+/// Whether the step of `l` is still at that try.
+pub fn Job.under_way(j: Job, l: Link) -> bool { j.run.over is .None && j.run.at[l.step] is .On { nth, .. } && nth == l.nth }
+
+/// Ask `a` has ended, `ok` or not: if it was a step of a run, that goes on.
+fn World.served(mut w: World, a: u64, ok: bool, said: str) {
+    for j in 0..w.jobs.len() { for l in w.jobs[j].links.clone() { if l.ask == a && w.jobs[j].run.came(l.step, l.nth, ok, said) { w.swept(j) } } }
+}
+
+/// The run that `head` began.
+pub fn World.job_of(w: World, head: u64) -> Option<u64> {
+    for j in 0..w.jobs.len() { if w.jobs[j].head == head { return .Some(j) } }
+    .None
+}

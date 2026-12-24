@@ -165,6 +165,8 @@ pub struct World {
     pub asks: Vec<Ask>
     pub programs: Vec<Program>
     pub routines: Vec<Routine> = []
+    pub recipes: Vec<Kept> = []
+    pub jobs: Vec<Job> = []
     /// The group on the build tree, and how many groups were ever opened.
     pub gating: Vec<u64> = []
     pub group: u64 = 0
@@ -224,6 +226,8 @@ pub enum In {
     Drop { by: u64, epoch: u64, ask: u64, why: str }
     /// About something that is done again and again.
     Routine { does: Turn }
+    /// About a workflow.
+    Recipe { does: Cook }
     /// Nobody answered in time.
     Late { ask: u64 }
     Send { by: u64, epoch: u64, asks: Vec<u64>, patch: str }
@@ -564,7 +568,19 @@ pub fn World.count(mut w: World) {
     for p in 0..w.programs.len() { if w.programs[p].stage is .Waiting | .Gating { for a in w.programs[p].asks.clone() { w.asks[a].flying = true } } }
 }
 
-priv fn World.finish(mut w: World, a: u64, move end: End) {
+/// Ends `ask` with all under it, unanswered.
+fn World.dropped(mut w: World, ask: u64, why: str) {
+    w.finish(ask, .Dropped(why.clone()))
+    // What was dropped does not land: its program goes back, for the rest to be sent again.
+    for p in 0..w.programs.len() {
+        if !(w.programs[p].stage is .Waiting | .Gating) || w.all_open(w.programs[p].asks) { continue }
+        w.pull(p, .Back)
+        w.programs[p].why = "some of its work was dropped"
+        for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }
+    }
+}
+
+fn World.finish(mut w: World, a: u64, move end: End) {
     w.close(a, end)
     if w.asks[a].parent is .Some(p) { w.news(p) }
     w.end_below(a)
@@ -885,6 +901,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
                     w.finish(ask, .Paid(text.clone()))
                     if !ok { w.fell(ask) }
+                    w.served(ask, ok, text)
                 }
                 .Review(program) => {
                     w.finish(ask, .Paid(text.clone()))
@@ -899,16 +916,11 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if !w.open(ask) { return .Some(.Ended) }
             if w.asker(ask) != .Some(by) && by != YOU { return .Some(.NotYours) }
             if w.asks[ask].kind is .Review { .. } { return .Some(.NotNow) }
-            w.finish(ask, .Dropped(why.clone()))
-            // What was dropped does not land: its program goes back, for the rest to be sent again.
-            for p in 0..w.programs.len() {
-                if !(w.programs[p].stage is .Waiting | .Gating) || w.all_open(w.programs[p].asks) { continue }
-                w.pull(p, .Back)
-                w.programs[p].why = "some of its work was dropped"
-                for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }
-            }
+            w.dropped(ask, why)
+            w.served(ask, false, if why == "" { "it was taken back" } else { why })
         }
         .Routine(does) => return w.turn(does)
+        .Recipe(does) => return w.cook(does)
         .Late(ask) => {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }

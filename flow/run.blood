@@ -1,0 +1,207 @@
+/// One run of a recipe: where each of its steps stands. It has no clock and does nothing itself. Whoever
+/// does the steps says what came of them, and asks what is next as time goes by; the same words in the
+/// same order always come to the same run, so a log of them is all there is to keep.
+namespace flow
+
+@derive(Eq, Hash, std.Json)
+pub struct Run {
+    /// The recipe as it was when this began: changing it later changes nothing here.
+    pub recipe: Recipe
+    pub given: Vec<Given> = []
+    pub at: Vec<Stand> = []
+    /// How many tries each step had when you last had it tried anew: a number is never given twice.
+    pub past: Vec<u64> = []
+    pub over: Option<Over> = .None
+    /// The signals that came, whether anything waited for them yet or not.
+    pub heard: Vec<Heard> = []
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Given { pub name: str, pub is: str }
+
+@derive(Eq, Hash, std.Json)
+pub struct Heard { pub name: str, pub id: str, pub said: str, pub used: bool = false }
+
+/// Where a step stands. `nth` counts its tries, all it ever had.
+@derive(Eq, Hash, std.Json)
+pub enum Stand {
+    Before
+    On { nth: u64, since: i64 }
+    /// It did not work, and what is next has not been settled.
+    Down { nth: u64, why: str }
+    /// It is tried again then.
+    Rests { nth: u64, until: i64, why: str }
+    /// It did not work, and waits for a word: again, or go on without it.
+    Stuck { nth: u64, why: str }
+    Done { said: str }
+    /// Left out, by its condition or by your word.
+    Out
+}
+
+@derive(Eq, Hash, std.Json)
+pub enum Over {
+    Done
+    /// Step `at` came to something that ends it all.
+    Held { at: u64 }
+    Stopped
+}
+
+/// Begins a run, or says what is missing.
+pub fn Run.of(r: Recipe, given: Vec<Given>) -> Run fails { NoRun } {
+    let all: Vec<Given> = []
+    for n in r.needs {
+        let is = n.is.clone()
+        for g in given { if same(g.name, n.name) && g.is.trim() != "" { is = .Some(g.is.trim()) } }
+        all.push(Given { name: n.name.clone(), is: is ?? fail NoRun { why: "it needs ${n.name}" } })
+    }
+    let at: Vec<Stand> = []
+    let past: Vec<u64> = []
+    for _ in r.steps { at.push(.Before); past.push(0) }
+    Run { recipe: r.clone(), given: all, at, past }
+}
+pub struct NoRun { pub why: str }
+
+/// What goes by `name` here: something given, or what a step came to; nothing for one left out.
+pub fn Run.value(r: Run, name: str) -> str {
+    for g in r.given { if same(g.name, name) { return g.is.clone() } }
+    if r.recipe.step(name) is .Some(i) && r.at[i] is .Done { said } { return said.clone() }
+    ""
+}
+
+/// `words` with what each name in braces stands for.
+pub fn Run.fill(r: Run, words: str) -> str {
+    let out = ""
+    let rest = words.clone()
+    for name in braced(words) {
+        if !r.given.any({ g => same(g.name, name) }) && r.recipe.step(name) is .None { continue }
+        // What is filled in is not looked at again: braces in it stay as they are.
+        let i = std.text.find(rest, "{$name}") ?? continue
+        out.push(rest[..i])
+        out.push(r.value(name))
+        rest = rest[i + name.len() + 2..].clone()
+    }
+    "$out$rest"
+}
+
+/// The same for a script: the variables it finds.
+pub fn Run.variables(r: Run) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for g in r.given { out.push((variable(g.name), g.is.clone())) }
+    for i in 0..r.at.len() { if r.at[i] is .Done { said } { out.push((variable(r.recipe.steps[i].name), said.clone())) } }
+    out
+}
+
+pub fn Run.ended(r: Run, i: u64) -> bool { r.at[i] is .Done { .. } | .Out }
+
+/// How long to wait after try `nth` of a step whose first wait is `pause`: twice as long each time, an
+/// hour at most unless the first is longer.
+pub fn backoff(pause: i64, nth: u64) -> i64 {
+    let most = if pause > HOUR_MS { pause } else { HOUR_MS }
+    let ms = pause
+    for _ in 1..nth { if ms >= most { return most }; ms = ms * 2 }
+    if ms > most { most } else { ms }
+}
+priv const HOUR_MS: i64 = 3_600_000
+
+/// Whether time or the end of another step moves step `i` on now.
+priv fn Run.moves(r: Run, i: u64, now: i64) -> bool {
+    let s = r.recipe.steps[i]
+    match r.at[i] {
+        .Before => s.after.all({ b => r.ended(b) })
+        .Down { .. } => true
+        .Rests { until, .. } => now >= until
+        .On { since, .. } => match s.does { .Wait { ms } => now >= since + ms, .Signal { name } => r.latched(name) is .Some(_) || r.late(i, now), _ => r.late(i, now) }
+        _ => false
+    }
+}
+
+priv fn Run.late(r: Run, i: u64, now: i64) -> bool { r.recipe.steps[i].within > 0 && r.at[i] is .On { since, .. } && now >= since + r.recipe.steps[i].within }
+
+/// The oldest signal called `name` that nothing has taken.
+priv fn Run.latched(r: Run, name: str) -> Option<u64> {
+    for k in 0..r.heard.len() { if same(r.heard[k].name, name) && !r.heard[k].used { return .Some(k) } }
+    .None
+}
+
+/// Whether anything is to be done now.
+pub fn Run.stirs(r: Run, now: i64) -> bool {
+    if r.over is .Some(_) { return false }
+    for i in 0..r.at.len() { if r.moves(i, now) { return true } }
+    false
+}
+
+/// Moves on whatever `now` moves on, and answers the steps that begin with it: whoever keeps this run
+/// has them done, and says what came of each with `came`.
+pub fn Run.tick(mut r: Run, now: i64) -> Vec<u64> {
+    let begun: Vec<u64> = []
+    // A step that is left out lets the next one begin in the same breath.
+    while r.stirs(now) {
+        for i in 0..r.at.len() {
+            if r.over is .Some(_) || !r.moves(i, now) { continue }
+            let s = r.recipe.steps[i].clone()
+            match r.at[i].clone() {
+                .Before if s.only is .Some(h) && !h.fits(r.value(h.name)) => r.at[i] = .Out
+                .Before => { r.at[i] = .On { nth: r.past[i] + 1, since: now }; begun.push(i) }
+                .Rests { nth, .. } => { r.at[i] = .On { nth: nth + 1, since: now }; begun.push(i) }
+                .Down { nth, why } => r.at[i] = if nth - r.past[i] < s.tries { .Rests { nth, until: now + backoff(s.pause, nth - r.past[i]), why } } else { .Stuck { nth, why } }
+                .On { nth, .. } => match s.does {
+                    .Wait { .. } => r.at[i] = .Done { said: "" }
+                    .Signal { name } => if r.latched(name) is .Some(k) { r.heard[k].used = true; r.ends(i, r.heard[k].said.clone()) } else { r.at[i] = .Down { nth, why: "it did not come in time" } }
+                    _ => r.at[i] = .Down { nth, why: "it took longer than it may" }
+                }
+                _ => {}
+            }
+        }
+        r.settle()
+    }
+    begun
+}
+
+priv fn Run.ends(mut r: Run, i: u64, said: str) {
+    r.at[i] = .Done { said: said.trim() }
+    if r.recipe.steps[i].stop.any({ w => same(w, said) }) { r.over = .Some(.Held { at: i }) }
+}
+
+priv fn Run.settle(mut r: Run) { if r.over is .None { for i in 0..r.at.len() { if !r.ended(i) { return } }; r.over = .Some(.Done) } }
+
+/// Try `nth` of step `i` came to `said`, or did not work. False for one that is not under way: said twice,
+/// or too late.
+pub fn Run.came(mut r: Run, i: u64, nth: u64, ok: bool, said: str) -> bool {
+    if r.over is .Some(_) || i >= r.at.len() || !(r.at[i] is .On { nth: n, .. } && n == nth) || r.recipe.steps[i].does is .Wait { .. } | .Signal { .. } { return false }
+    if ok { r.ends(i, said) } else { r.at[i] = .Down { nth, why: said.clone() } }
+    r.settle()
+    true
+}
+
+/// `name` has come, with something to say. The same `id` counts once.
+pub fn Run.signal(mut r: Run, name: str, id: str, said: str) -> bool {
+    if r.over is .Some(_) || r.heard.any({ h => h.id == id && same(h.name, name) }) || !r.recipe.steps.any({ s => s.does is .Signal { name: n } && same(n, name) }) { return false }
+    r.heard.push(Heard { name: name.clone(), id: id.clone(), said: said.clone() })
+    true
+}
+
+/// Your word on a step that is stuck or rests: it is tried anew, or the run goes on without it.
+pub fn Run.again(mut r: Run, i: u64) -> bool {
+    if r.over is .Some(_) || i >= r.at.len() { return false }
+    r.past[i] = match r.at[i] { .Stuck { nth, .. } => nth, .Rests { nth, .. } => nth, _ => return false }
+    r.at[i] = .Before
+    true
+}
+pub fn Run.skip(mut r: Run, i: u64) -> bool {
+    if r.over is .Some(_) || i >= r.at.len() || !(r.at[i] is .Stuck { .. } | .Rests { .. }) { return false }
+    r.at[i] = .Out
+    r.settle()
+    true
+}
+pub fn Run.stop(mut r: Run) -> bool {
+    if r.over is .Some(_) { return false }
+    r.over = .Some(.Stopped)
+    true
+}
+
+/// The steps that wait for your word.
+pub fn Run.stuck(r: Run) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if r.over is .None { for i in 0..r.at.len() { if r.at[i] is .Stuck { .. } { out.push(i) } } }
+    out
+}

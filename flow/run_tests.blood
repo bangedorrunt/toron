@@ -1,0 +1,214 @@
+/// Recipes read, and every order in which things can happen to a run.
+namespace flow
+
+priv const RELEASE: str = "# Release
+Puts a new version out.
+
+Needs: version, branch = main
+
+## Notes
+Write what changed on {branch} since {version}, as {\"json\": 1} if you like.
+
+## Tests
+Tries: 3, 5 minutes apart
+After: nothing
+```sh
+make test {not} a name
+```
+
+## Ship it?
+After: Notes, Tests
+Ask: Ship {version}? {Notes}
+Choices: Ship, Hold
+Stop if: Hold
+
+## Publish
+If: ship it? is Ship
+Within: 20 min
+```
+make publish
+```
+"
+
+priv fn wrong(text: str) -> str { match (try Recipe.of(text)) { .Ok(_) => "", .Err(Wrong { line, why }) => "$line: $why" } }
+
+test "a recipe reads as it is written" {
+    let r = Recipe.of(RELEASE)?
+    assert r.name == "Release" && r.about == "Puts a new version out." && r.when == ""
+    assert Recipe.of("# R\nNeeds: branch = main\nWhen: 0 9 * * 1\n## A\nx")?.when == "0 9 * * 1"
+    assert r.needs == [Need { name: "version" }, Need { name: "branch", is: .Some("main") }]
+    assert r.steps.len() == 4 && r.steps[1].after.is_empty() && r.steps[2].after == [0, 1] && r.steps[3].after == [2]
+    assert r.steps[1].does is .Code { script } && script == "make test {not} a name" && r.steps[1].tries == 3 && r.steps[1].pause == 300_000
+    assert r.steps[2].does is .Ask { choices, .. } && choices == ["Ship", "Hold"] && r.steps[2].stop == ["Hold"] && r.steps[3].within == 1_200_000
+    assert variable("Ship it?") == "SHIP_IT" && variable("2nd try") == "_2ND_TRY" && variable("...") == ""
+}
+
+test "what is wrong is said with its line" {
+    for (text, why) in [
+        ("## A\nx", "1: it begins with its name")
+        ("# R", "1: it has no step yet")
+        ("# R\n## A\n", "2: A says nothing to do")
+        ("# R\n## A\nx\n## a\ny", "4: two steps are called a")
+        ("# R\n## A\nsay {B}\n## B\ny", "2: A speaks of B, which is nothing that ends before it")
+        ("# R\n## A\nx\n## B\nAfter: C\ny", "5: no step before B is called C")
+        ("# R\n## A\nTries: 0\nx", "3: a step is tried 1 to 20 times")
+        ("# R\n## A\n```sh\nx", "4: the script does not end")
+        ("# R\n## A\n```python\nx\n```", "3: a script is sh")
+        ("# R\n## A\nwords\n```sh\nx\n```", "4: a step is words for an agent or a script")
+        ("# R\nWhen: 61 * * * *\n## A\nx", "2: ")
+        ("# R\n## A\nWait: soon", "3: a wait is a time")
+        ("# R\n## A\nChoices: a\nx", "2: A has choices and no question")
+        ("# R\n## A\nIf: B\nx", "3: a condition is like")
+        ("# R\n## A\nAsk: ok?\nChoices: yes, no\nStop if: never", "2: A stops at never")
+        ("# R\nNeeds: path\n## A\nx", "2: path means something to every script")
+        ("# R\n## Git dir\nx", "2: Git dir means something")
+        ("# R\nNeeds: branch\nWhen: 0 9 * * *\n## A\nx", "1: it starts by itself")
+    ] { assert wrong(text).starts_with(why) }
+}
+
+test "what a step came to stands for its name, once, and never inside a script" {
+    let r = Run.of(Recipe.of(RELEASE)?, [Given { name: "Version", is: "1.2" }])?
+    assert (try Run.of(r.recipe, [])) is .Err(NoRun { why }) && why == "it needs version"
+    assert r.tick(0) == [0, 1] && r.fill("on {branch} since {version}, {nobody}") == "on main since 1.2, {nobody}"
+    assert r.came(0, 1, true, " fixed {branch} \n") && r.came(1, 1, true, "")
+    assert r.tick(0) == [2] && r.fill("Ship {version}? {Notes}") == "Ship 1.2? fixed {branch}"
+    assert r.variables() == [("VERSION", "1.2"), ("BRANCH", "main"), ("NOTES", "fixed {branch}"), ("TESTS", "")]
+    let held = r.clone()
+    assert held.came(2, 1, true, "hold") && held.over == .Some(.Held { at: 2 }) && held.tick(9) == []
+    assert r.came(2, 1, true, "Ship") && r.tick(0) == [3] && r.came(3, 1, true, "") && r.over == .Some(.Done)
+}
+
+test "a step that fails rests, is tried as often as it says, and then waits for a word" {
+    let r = Run.of(Recipe.of("# R\n## A\nTries: 3, 5 min apart\n```sh\nx\n```\n## B\ny")?, [])?
+    assert r.tick(0) == [0] && r.came(0, 1, false, "red") && !r.came(0, 1, true, "late word")
+    assert r.tick(1000) == [] && r.at[0] == .Rests { nth: 1, until: 301_000, why: "red" } && r.tick(300_999) == [] && r.tick(301_000) == [0]
+    assert !r.came(0, 1, false, "the first one again") && r.came(0, 2, false, "red") && r.tick(301_000) == [] && r.at[0] == .Rests { nth: 2, until: 901_000, why: "red" }
+    assert r.tick(901_000) == [0] && r.came(0, 3, false, "still red") && r.tick(901_000) == [] && r.stuck() == [0] && !r.stirs(99_999_999)
+    let on = r.clone()
+    assert on.skip(0) && on.tick(0) == [1] && !on.skip(0)
+    assert r.again(0) && r.tick(5) == [0] && !r.came(0, 1, true, "of long ago") && r.came(0, 4, true, "green") && r.tick(5) == [1]
+}
+
+// From the retry tests of elm-effect-durable.
+test "waits double up to an hour, and never run over" {
+    let all: Vec<i64> = []
+    for n in 1u64..9 { all.push(backoff(60_000, n)) }
+    assert all == [60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_600_000, 3_600_000]
+    assert backoff(0, 20) == 0 && backoff(86_400_000, 20) == 86_400_000 && backoff(1, 1_000) == 3_600_000
+}
+
+// From its signal tests: a signal that comes before anything waits for it is not lost, comes once, and
+// those of one name are taken in the order they came.
+test "a signal is kept until it is waited for, and counts once" {
+    let r = Run.of(Recipe.of("# R\n## A\nx\n## B\nWait for: deployed\nWithin: 1 min\n## C\nWait for: deployed\n## D\nsay {B} {C}")?, [])?
+    let _ = r.tick(0)
+    assert r.signal("Deployed", "1", "one") && !r.signal("deployed", "1", "again") && !r.signal("other", "1", "") && r.signal("deployed", "2", "two")
+    assert r.came(0, 1, true, "") && r.tick(1) == [1, 2, 3] && r.fill("{B} {C}") == "one two" && !r.signal("deployed", "1", "once more")
+    let late = Run.of(Recipe.of("# R\n## B\nWait for: x\nWithin: 1 min")?, [])?
+    let _ = late.tick(0)
+    assert !late.stirs(59_999) && late.tick(60_000) == [] && late.stuck() == [0]
+}
+
+// From its long sleep tests: a month is a time like any other, and what is asked twice changes nothing.
+test "a long wait ends at its time and not before" {
+    let r = Run.of(Recipe.of("# R\n## A\nWait: 30 days\n## B\nx")?, [])?
+    assert r.tick(7) == [0] && r.tick(2_592_000_006) == [] && r.tick(2_592_000_006) == [] && r.tick(2_592_000_007) == [1]
+}
+
+/// A small recipe with all kinds of steps, side by side and after each other.
+priv struct Kitchen { recipe: Recipe }
+
+@derive(Eq, Hash)
+priv enum Act { Tick { by: i64 }, Came { i: u64, nth: u64, ok: bool, said: str }, Signal { id: str }, Again { i: u64 }, Skip { i: u64 }, Stop }
+
+@derive(Eq, Hash)
+priv struct Table { r: Run, bad: str = "" }
+
+impl verify.Model<Table, Act> for Kitchen {
+    fn init(m: Self, mut out: Vec<Table>) { out.push(Table { r: Run.of(m.recipe, []) ?? return }) }
+    fn actions(_m: Self, s: Table, mut out: Vec<Act>) {
+        for by in [0i64, 1] { out.push(.Tick { by }) }
+        for i in 0..s.r.at.len() {
+            // Word of every try there can be, also of one that is over.
+            for nth in 1u64..4 { for said in ["go", "no"] { out.push(.Came { i, nth, ok: true, said: said.clone() }) }; out.push(.Came { i, nth, ok: false, said: "" }) }
+            out.push(.Again { i }); out.push(.Skip { i })
+        }
+        for id in ["1", "2"] { out.push(.Signal { id: id.clone() }) }
+        out.push(.Stop)
+    }
+    fn step(_m: Self, s: Table, a: Act) -> Option<Table> {
+        let r = s.r.clone()
+        let begun: Vec<u64> = []
+        let took = true
+        match a {
+            .Tick { by } => begun = r.tick(by)
+            .Came { i, nth, ok, said } => took = r.came(i, nth, ok, said)
+            .Signal { id } => took = r.signal("bell", id, id)
+            .Again { i } => took = r.again(i)
+            .Skip { i } => took = r.skip(i)
+            .Stop => took = r.stop()
+        }
+        if !took { return if r == s.r { .None } else { .Some(Table { r, bad: "what is not taken changes nothing" }) } }
+        let bad = broken(s.r, a, begun, r)
+        // Of the tries before you had it tried anew the last is enough.
+        for i in 0..r.at.len() { if r.past[i] > 1 {
+            let less = r.past[i] - 1
+            r.past[i] = 1
+            r.at[i] = match r.at[i].clone() { .On { nth, since } => .On { nth: nth - less, since }, .Down { nth, why } => .Down { nth: nth - less, why }, .Rests { nth, until, why } => .Rests { nth: nth - less, until, why }, .Stuck { nth, why } => .Stuck { nth: nth - less, why }, x => x }
+        } }
+        // Every clock starts over: only how long is left matters, here none or one.
+        for i in 0..r.at.len() {
+            if r.at[i] is .On { nth, since } && since != 0 { let left = if a is .Tick { by } && since == by { 0i64 } else { -1 }; r.at[i] = .On { nth, since: left } }
+            if r.at[i] is .Rests { nth, until, why } && until != 0 { let left = if a is .Tick { by } && until <= by { 0i64 } else { 1 }; r.at[i] = .Rests { nth, until: left, why: why.clone() } }
+        }
+        if r == s.r && bad == "" { return .None }
+        .Some(Table { r, bad })
+    }
+    fn check(m: Self, s: Table, mut out: Vec<verify.FailureId>) {
+        if s.bad != "" { out.push(verify.FailureId.invariant("step", .Custom(s.bad.clone()))) }
+        if s.r.recipe != m.recipe { out.push(verify.FailureId.invariant("run", .Custom("a run keeps the recipe it began with"))) }
+    }
+}
+impl verify.Named<Act> for Kitchen { fn action_name(_m: Self, a: Act) -> str { match a { .Tick { .. } => "tick", .Came { .. } => "came", .Signal { .. } => "signal", .Again { .. } => "again", .Skip { .. } => "skip", .Stop => "stop" } } }
+
+/// How many tries step `i` has had.
+priv fn tries(r: Run, i: u64) -> u64 { match r.at[i] { .On { nth, .. } => nth, .Down { nth, .. } => nth, .Rests { nth, .. } => nth, .Stuck { nth, .. } => nth, _ => r.past[i] } }
+
+/// Which law one step of a run breaks.
+priv fn broken(was: Run, a: Act, begun: Vec<u64>, now: Run) -> str {
+    for i in 0..was.at.len() {
+        let (x, y) = (was.at[i].clone(), now.at[i].clone())
+        if x is .Done { .. } | .Out && x != y { return "a step that has ended stays as it is" }
+        if was.over is .Some(_) && x != y { return "nothing moves in a run that is over" }
+        let begins = y is .On { .. } && x != y
+        if begins != begun.contains(i) && !(was.recipe.steps[i].does is .Wait { .. } | .Signal { .. }) { return "whoever does the steps is told of each that begins" }
+        if begins && !was.recipe.steps[i].after.all({ b => now.ended(b) }) { return "a step begins when those before it have ended" }
+        if begins && y is .On { nth, .. } && nth <= tries(was, i) { return "no two tries of a step have one number" }
+        if begins && y is .On { nth, .. } && nth > now.past[i] + was.recipe.steps[i].tries { return "a step is not tried more often than it says" }
+        if y is .Stuck { .. } && !(x is .Stuck { .. }) && x is .Down { nth, .. } && nth < was.past[i] + was.recipe.steps[i].tries { return "a step has all its tries before it asks for a word" }
+        if was.recipe.steps[i].only is .Some(h) && begins && !(x is .Rests { .. }) && !h.fits(now.value(h.name)) { return "a step is left out unless its condition holds" }
+    }
+    if now.over is .Some(.Done) && !now.at.all({ s => s is .Done { .. } | .Out }) { return "a run is done when all its steps have ended" }
+    if now.over is .None && now.at.all({ s => s is .Done { .. } | .Out }) { return "a run whose steps have all ended is done" }
+    if a is .Tick { .. } && now.stirs(match a { .Tick { by } => by, _ => 0 }) { return "a tick leaves nothing for the same moment" }
+    let used = 0u64
+    for h in now.heard { if h.used { used += 1 } }
+    let took = 0u64
+    for i in 0..now.at.len() { if now.recipe.steps[i].does is .Signal { .. } && now.at[i] is .Done { .. } { took += 1 } }
+    if used != took { return "a signal ends one wait, and none is lost" }
+    ""
+}
+
+test "whatever happens to a run in whatever order, no step is done twice and none gets lost" {
+    let r = Recipe.of("# R\n## A\nTries: 2\n```sh\nx\n```\n## B\nAfter: nothing\nAsk: go on?\nStop if: no\n## C\nAfter: A, B\nIf: A is go\nWait for: bell\n## D\nAfter: B\nwords\n## E\nAfter: C, D\nWait for: bell")?
+    r.steps[0].pause = 1
+    provide { std.sys.Host } {
+        let sp = verify.spec<Kitchen, Table, Act>(Kitchen { recipe: r })
+        let v = sp.try_explore(.{ name: "run", max_states: .Some(600_000) }).verdict
+        match v {
+            .Proved { stats: .Graph { states, edges, depth, .. } } => std.sys.Stdio.eprintln("run proved: $states states, $edges steps, depth $depth")
+            .Violated { id, witness, .. } => { std.sys.Stdio.eprintln("BROKEN ${id.text()}"); if witness is .Trace { steps, .. } { for s in steps { std.sys.Stdio.eprintln("  ${Kitchen.action_name(Kitchen { recipe: Recipe { name: "" } }, s)}") } }; std.test.fail_msg("broke") }
+            _ => std.test.fail_msg("not all of it was walked")
+        }
+    }
+}

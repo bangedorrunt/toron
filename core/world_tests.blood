@@ -22,6 +22,9 @@ pub fn In.word(x: In) -> str {
         .Behind { .. } => "behind"
         .Answer { .. } => "answer"
         .Drop { .. } => "drop"
+        .Recipe(.Tick { .. }) => "tick"
+        .Recipe(.Came { .. }) => "came"
+        .Recipe(_) => "recipe"
         .Routine(.Set { .. }) => "routine"
         .Routine(.End(_)) => "unroutine"
         .Routine(.Due { .. }) => "due"
@@ -79,6 +82,8 @@ priv struct Small {
     halts: bool = false
     /// Whether you have something come back.
     again: bool = false
+    /// Whether a workflow runs.
+    cook: bool = false
     /// Whether there is a second captain, and both are changed and hire their own crew.
     lead: bool = false
     /// Whether you talk to a captain that is at it, want to see its plan, and look before things land.
@@ -102,7 +107,8 @@ priv const OTHER: u64 = 3
 
 priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     let out: Vec<In> = []
-    let room = w.asks.len() < m.asks
+    // Under what a workflow asks one more is enough.
+    let room = w.asks.len() < m.asks && !(m.cook && w.asks.any({ a => a.parent is .Some(_) }))
     for s in 1..w.seats.len() {
         let at = w.seats[s].at
         let epoch = w.seats[s].epoch
@@ -168,6 +174,18 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         out.push(.Ungate)
     }
     if can.len() > 1 { out.push(.Gate(move can)) }
+    if m.cook {
+        for j in 0..w.jobs.len() {
+            out.push(.Recipe(.Tick { job: j, at: 9 }))
+            for step in 0..w.jobs[j].run.at.len() {
+                for nth in [1u64, 2, 3] { for ok in [true, false] { out.push(.Recipe(.Came { job: j, step, nth, ok, said: "" })) } }
+                out.push(.Recipe(.Again { job: j, step }))
+                out.push(.Recipe(.Skip { job: j, step }))
+            }
+            out.push(.Recipe(.Stop(j)))
+        }
+        for a in 0..w.asks.len() { if w.asks[a].to == .Some(YOU) { out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: true, text: "no" }) } }
+    }
     if m.again {
         // The clock goes in whole steps, and whoever has it may say an old one again.
         for r in 0..w.routines.len() {
@@ -204,7 +222,7 @@ impl verify.Model<World, In> for Small {
         let w = World.new()
         w.limits = Limits { nudges: 0, reds: 1, crashes: 1 }
         let no: Option<No> = .None
-        for x in if m.lead { two() } else if m.again { daily() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
+        for x in if m.lead { two() } else if m.again { daily() } else if m.cook { cooks() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
         assert no is .None
         out.push(move w)
     }
@@ -229,6 +247,8 @@ impl verify.Model<World, In> for Small {
         }
         // The clock starts over at each step, and only what is still open of earlier times matters.
         for r in 0..now.routines.len() { if now.routines[r].next != 0 { now.routines[r].next = 5 }; now.routines[r].runs = [Ran { at: 1, ..x.clone() } for x in now.routines[r].runs if x.ask is .Some(a) && now.open(a)] }
+        // So does the clock of a workflow. Of asks that have ended only the last of each step is kept.
+        for j in 0..now.jobs.len() { for i in 0..now.jobs[j].run.at.len() { match now.jobs[j].run.at[i].clone() { .On { nth, .. } => now.jobs[j].run.at[i] = .On { nth, since: 0 }, .Rests { nth, why, .. } => now.jobs[j].run.at[i] = .Rests { nth, until: 0, why }, _ => {} } } }
         // Only a name for commits: no rule reads it, and it would count for ever.
         now.group = 0
         if m.loops { for i in 1..now.seats.len() { if now.seats[i].epoch > 1 { now.seats[i].epoch = 1 } } }
@@ -281,6 +301,15 @@ priv fn daily() -> Vec<In> {
     out
 }
 
+/// You and a captain, and a workflow that has begun: a step for the captain, a script, a question.
+priv fn cooks() -> Vec<In> {
+    [
+        .Join { name: "captain", role: .Captain, model: "a:big" }
+        .Recipe(.Keep { id: .None, text: "# R\n## A\nTries: 2\nwords\n## B\nAfter: nothing\n```sh\nx\n```\n## C\nAfter: A, B\nAsk: go on?\nStop if: no" })
+        .Recipe(.Start { id: 0, given: [], to: .Some(CAPTAIN) })
+    ]
+}
+
 /// You and two captains with an objective each, who hire for themselves.
 priv fn two() -> Vec<In> {
     [
@@ -315,6 +344,7 @@ test "faulty worlds with a question" { provide { std.sys.Host } { walk("faulty 3
 test "reviewed worlds" { provide { std.sys.Host } { walk("reviewed", Small { asks: 3, epochs: 1, programs: 1, review: true }, 1_500_000) } }
 test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, epochs: 1, programs: 1, notes: true, faults: false }, 700_000) } }
 test "worlds where something comes back" { provide { std.sys.Host } { walk("again", Small { asks: 3, epochs: 1, programs: 1, faults: false, again: true }, 700_000) } }
+test "worlds where a workflow runs" { provide { std.sys.Host } { walk("cook", Small { asks: 5, epochs: 1, programs: 0, faults: false, cook: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
@@ -457,6 +487,43 @@ test "a captain on a new model is not rung in its old session" {
         does(mut at, .Called(1))
         assert at.seats[1].epoch == epoch
     }
+}
+
+test "a workflow is a thread: its steps are asks and scripts, and its schedule starts it" {
+    let w = World.new()
+    does(mut w, .Join { name: "ada", role: .Captain, model: "a" })
+    assert w.step(.Recipe(.Keep { id: .None, text: "# R\n## A" })) == .Some(.NotNow)
+    does(mut w, .Recipe(.Keep { id: .None, text: "# Release\nNeeds: version, on = main\n## Notes\nWhat is new in {version}?\n## Test\n```sh\nx\n```\n## Ship?\nAsk: Ship {version}? {Notes}\nChoices: yes, no\nStop if: no\n## Tell\nTell everybody." }))
+    assert w.step(.Recipe(.Start { id: 0, given: [], to: .None })) == .Some(.NotNow)
+    does(mut w, .Recipe(.Start { id: 0, given: [flow.Given { name: "version", is: "2.0" }], to: .None }))
+    assert w.asks[0].text == "Release\nversion: 2.0\non: main" && !w.open(0)
+    does(mut w, .Recipe(.Tick { job: 0, at: 5 }))
+    assert w.asks[1].to == .Some(1) && w.asks[1].after == [0] && w.asks[1].text.starts_with("What is new in 2.0?\n\n(This is the step \"Notes\"") && w.step(.Recipe(.Tick { job: 0, at: 5 })) == .Some(.NotNow)
+    // Another wording in between is for the next run.
+    does(mut w, .Recipe(.Keep { id: .Some(0), text: "# Release\n## Only\nthis" }))
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "a lot" })
+    does(mut w, .Recipe(.Tick { job: 0, at: 6 }))
+    assert w.asks.len() == 2 && w.step(.Recipe(.Came { job: 0, step: 0, nth: 1, ok: true, said: "" })) == .Some(.Unknown)
+    does(mut w, .Recipe(.Came { job: 0, step: 1, nth: 1, ok: false, said: "red" }))
+    does(mut w, .Recipe(.Tick { job: 0, at: 7 }))
+    assert w.jobs[0].run.stuck() == [1]
+    does(mut w, .Recipe(.Skip { job: 0, step: 1 }))
+    does(mut w, .Recipe(.Tick { job: 0, at: 8 }))
+    assert w.asks[2].to == .Some(YOU) && w.asks[2].text == "Ship 2.0? a lot" && w.asks[2].kind is .Reply { choices } && choices.len() == 2
+    let no = w.clone()
+    does(mut no, .Answer { by: YOU, epoch: 0, ask: 2, ok: true, text: "no" })
+    assert no.jobs[0].run.over == .Some(.Held { at: 2 }) && no.step(.Recipe(.Tick { job: 0, at: 9 })) == .Some(.NotNow)
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 2, ok: true, text: "yes" })
+    does(mut w, .Recipe(.Tick { job: 0, at: 9 }))
+    does(mut w, .Recipe(.Stop(0)))
+    assert w.asks[3].end is .Dropped { .. } && w.jobs[0].run.over == .Some(.Stopped)
+    // By the clock, one at a time like anything else.
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Release", words: "", recipe: .Some(0), when: "every 1", to: 1, next: 10 } }))
+    does(mut w, .Routine(.Due { id: 0, slot: 10, next: 20, missed: 0, late: false }))
+    does(mut w, .Routine(.Due { id: 0, slot: 20, next: 30, missed: 0, late: false }))
+    assert went(w) == "4 busy " && w.jobs[1].run.recipe.steps[0].name == "Only"
+    does(mut w, .Recipe(.Gone(0)))
+    assert w.routines[0].gone && w.jobs[1].run.over is .None
 }
 
 /// What each time of routine 0 came to.
