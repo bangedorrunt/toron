@@ -27,7 +27,7 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check flow core code app daemon play trials
+      - run: blood check flow core code app daemon play desk trials
       - run: blood test flow code app daemon play --timeout 300
       # The models of the rules keep millions of worlds in memory: two at a time is what this machine holds.
       - run: taskset -c 0,1 blood test core --release --timeout 900
@@ -83,5 +83,40 @@ jobs:
           launchctl bootstrap "gui/$(id -u)" "$file"
           for _ in $(seq 50); do there && break; sleep 0.2; done
           there && /tmp/toron app down && sleep 12
-          ! there
+          if there; then exit 1; fi
           /tmp/toron boot off && test ! -e "$file"
+
+  # toron as an app of the Mac: built, signed for no one, drawn into pictures, and opened as you would.
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch && blood test desk --timeout 300
+      - run: tools/mac.sh /tmp/toron.app
+      - name: Pages drawn without a window
+        run: |
+          mkdir /tmp/look && cd /tmp/toron.app/Contents/Resources
+          ../MacOS/toron-app --example /tmp/look/thread-dark.png 1440 900 dark "Queue edits made offline"
+          ../MacOS/toron-app --example /tmp/look/thread-light.png 1440 900 light "Queue edits made offline"
+          ../MacOS/toron-app --example /tmp/look/settings.png 1280 820 dark Settings
+      - name: The app opens, starts toron, and ends what it started
+        run: |
+          there() { read -r port key < ~/.toron/door && curl -fs -H "Authorization: Bearer $key" "http://localhost:$port/ready"; }
+          open /tmp/toron.app
+          for _ in $(seq 100); do there && break; sleep 0.2; done
+          there && sleep 8 && pgrep -x toron-app
+          screencapture -x /tmp/look/screen.png || true
+          osascript -e 'tell application "toron" to quit' || kill "$(pgrep -x toron-app)"
+          sleep 5
+          if pgrep -x toron-app; then exit 1; fi
+          if there; then exit 1; fi
+      - run: cd /tmp && ditto -c -k --keepParent toron.app toron-app.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: toron-app, path: "/tmp/toron-app.zip\n/tmp/look", retention-days: 7, if-no-files-found: ignore }

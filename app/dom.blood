@@ -160,6 +160,7 @@ pub fn Node.meant(n: Node, place: [u64], event: str) -> Option<Msg> {
 
 // Writing views
 
+pub fn El.node(move e: El) -> Node { .El(e) }
 pub fn text(s: str) -> Node { .Text(s.clone()) }
 
 pub fn el(tag: str, class: str, move kids: Vec<Node>) -> Node {

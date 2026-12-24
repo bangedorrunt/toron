@@ -1,0 +1,383 @@
+/// What hands do to the window: where the pointer goes, what is pressed, scrolled and typed. What it means
+/// is the app's to say; here it is only brought to the right place, as a browser does it for the page.
+namespace desk
+
+/// Brings something that happened on box `i` to the app. Whether it wanted that.
+fn Desk.tell(mut d: Desk, i: u32, event: str, value: str = "") -> bool needs { std.sys.Clock } {
+    let way = d.page.way(i)
+    let msg = d.shown.meant(way.view_of(), event) ?? return false
+    d.does(if event == "input" || event == "change" { msg.saying(value) } else { msg })
+    true
+}
+fn Desk.does(mut d: Desk, move msg: app.Msg) needs { std.sys.Clock } {
+    d.model.now = std.time.wall_ns() / 1_000_000
+    d.model.on(msg)
+    d.stale = true
+}
+fn Desk.key_means(mut d: Desk, name: str) -> bool needs { std.sys.Clock } {
+    let msg = d.model.key(name) ?? return false
+    d.does(msg)
+    true
+}
+
+/// The element that a way leads to, and what is around it, from the inside out.
+fn path_to(top: app.Node, way: Vec<u64>) -> Vec<app.El> {
+    let out: Vec<app.El> = []
+    let at = top.clone()
+    for n in 0..way.len() + 1 {
+        let .El(e) = at.clone() else { break }
+        out.push(e.clone())
+        if n == way.len() || way[n] >= e.kids.len() { break }
+        at = e.kids[way[n]].clone()
+    }
+    out.reverse()
+    out
+}
+fn said_of(e: app.El, name: str) -> Option<str> { for (k, v) in e.attrs { if k == name { return .Some(v.clone()) } }; .None }
+
+pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    match say {
+        .Move { x, y } => { d.x = x; d.y = y; d.pull(x, y) }
+        .Down { x, y, clicks, shift } => { d.x = x; d.y = y; d.takes(x, y, clicks, shift) }
+        .Up { x, y } => {
+            d.x = x; d.y = y
+            let held = d.page.down
+            d.page.down = .None
+            d.pulls = .Nothing
+            if held is .Some(i) && d.page.hit(x, y) is .Some(k) && d.page.chain(k).contains(i) { d.press(i) }
+        }
+        .Leave => { d.page.over = [] }
+        .Wheel { x, y, dy } => {
+            let at: Option<u32> = if d.page.hit(x, y) is .Some(k) { d.page.scroller(k) } else { .None }
+            if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy) }
+        }
+        .Key { key, mods } => d.key(key, mods)
+        .Text { text } => d.letters(text)
+        .Mark { text } => { if d.typing is .Some(t) { let t = t.clone(); t.mark = text.clone(); d.typing = .Some(t); d.stale = true } }
+        .Beat => {}
+        .Turn => { d.page.turn = ((std.time.wall_ns() / 1_000_000) % 1000).to_f32() / 1000.0 }
+        .Sized { w, h, front } => { if w != d.wide || h != d.tall { d.wide = w; d.tall = h; d.stale = true }; d.front = front }
+        .Close => { d.quit = true }
+    }
+}
+
+fn Desk.roll(mut d: Desk, i: u32, to: f32) {
+    let b = d.page.bits[i.to_u64()]
+    let to = std.num.max(0.0, std.num.min(to, b.full - b.h))
+    d.page.bits[i.to_u64()].rolled = to
+    d.rolled.insert(d.page.name(i), to)
+    d.point()
+}
+
+/// Sees anew what the pointer is over.
+fn Desk.point(mut d: Desk) { d.page.over = if d.page.hit(d.x, d.y) is .Some(k) { d.page.chain(k) } else { [] } }
+
+fn Desk.takes(mut d: Desk, x: f32, y: f32, clicks: u32, shift: bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    d.point()
+    d.page.ring = .None
+    let hit = d.page.hit(x, y)
+    if hit is .Some(k) && d.page.near(k, { b => b.kind is .Field && b.tag != "select" && !b.off }) is .Some(i) {
+        d.enter(i)
+        if d.typing is .Some(t) {
+            let t = t.clone()
+            let to = d.spot_at(i, x, y)
+            if clicks == 1 { t.go(to, shift) } else { t.pick(to, clicks > 2) }
+            t.goal = .None
+            d.typing = .Some(t)
+            d.pulls = .Words
+            d.stale = true
+        }
+        return
+    }
+    // A press on what belongs to the field leaves you in it.
+    let stays = hit is .Some(k) && d.page.near(k, { b => b.has("comp") || b.has("menu") }) is .Some(_)
+    if !stays { d.leave() }
+    d.page.down = if hit is .Some(k) { d.page.near(k, { b => b.press || b.link != "" || b.tag == "select" || b.tag == "button" }) } else { .None }
+}
+
+/// The pointer goes on while the button is held.
+fn Desk.pull(mut d: Desk, x: f32, y: f32) needs { ui.WindowHost } {
+    d.point()
+    if d.pulls is .Words && d.typing is .Some(t) && d.page.at(t.way) is .Some(i) {
+        let t = t.clone()
+        t.go(d.spot_at(i, x, y), true)
+        d.typing = .Some(t)
+        d.stale = true
+    }
+}
+
+/// The place in the words of a field that lies at `x`, `y` of the window.
+fn Desk.spot_at(mut d: Desk, i: u32, x: f32, y: f32) -> u64 needs { ui.WindowHost } {
+    let b = d.page.bits[i.to_u64()]
+    let l = d.page.look(i)
+    if b.rows.is_empty() { return 0 }
+    let (left, top, w, _) = d.page.rect(i)
+    let tall = l.size * l.line
+    let above = if b.tag == "textarea" { side(l.pad.t, w) + l.edges[0] - b.rolled } else { (b.h - tall) / 2.0 }
+    let row = std.num.min(std.num.max((y - top - above) / tall, 0.0).to_u64(), b.rows.len() - 1)
+    let shift = if d.page.typed is .Some(t) && t.bit == i { t.shift } else { 0.0 }
+    let (text, rows) = (b.text.clone(), b.rows[row])
+    let to = d.ruler.near(text, rows, x - left - side(l.pad.l, w) - l.edges[3] + shift, l)
+    // Before the gap that ends a row, unless it is the last.
+    if to == rows.1 && row + 1 < b.rows.len() && to > rows.0 { before(text, to) } else { to }
+}
+
+/// Goes into a field.
+fn Desk.enter(mut d: Desk, i: u32) needs { std.sys.Clock } {
+    let way = d.page.way(i)
+    if d.typing is .Some(t) && t.way == way { return }
+    d.leave()
+    let b = d.page.bits[i.to_u64()]
+    d.typing = .Some(Typing.new(way, b.text, b.tag == "textarea"))
+    d.stale = true
+}
+/// Leaves the field; one of the settings counts from then on.
+fn Desk.leave(mut d: Desk) needs { std.sys.Clock } {
+    let .Some(t) = d.typing.clone() else { return }
+    d.typing = .None
+    d.stale = true
+    if t.text != t.given && d.page.at(t.way) is .Some(i) { let _ = d.tell(i, "change", t.text) }
+}
+
+/// Presses what is there.
+pub fn Desk.press(mut d: Desk, i: u32) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let b = d.page.bits[i.to_u64()].clone()
+    if b.off { return }
+    let way = d.page.way(i)
+    let some = path_to(d.shown, way)
+    let e = if some.is_empty() { return } else { some[0].clone() }
+    if !(d.page.near(i, { b => b.has("menu") }) is .Some(_)) { d.last = d.page.rect(i) }
+    let was = d.choice is .Some(_)
+    d.choice = .None
+    if b.link != "" { let _ = try ui.desktop.open_url(b.link); return }
+    if b.tag == "select" { if !was { d.choose(e) }; return }
+    if said_of(e, "data-copy") is .Some(_) || b.has("copy") {
+        for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { let _ = ui.engine.host_clipboard_write(d.window, plain(x)); break } }
+        return
+    }
+    if said_of(e, "data-quote") is .Some(_) { for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { d.quote(plain(x)); break } }; return }
+    if said_of(e, "data-attach") is .Some(to) { d.attach(to); return }
+    if was { d.stale = true }
+    d.pressed = d.tell(i, "click")
+}
+
+/// The answer in a message, as words alone.
+fn plain(e: app.El) -> str {
+    for k in e.kids { if k is .El(x) && x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" md ") }) { for (n, v) in x.attrs { if n == "html" { return words_of(nodes_of(v)) } }; return words_in(k) } }
+    for k in e.kids { if k is .El(x) { let s = plain(x); if s != "" { return s } } }
+    ""
+}
+priv fn words_of(all: Vec<app.Node>) -> str {
+    let out = ""
+    for n in all {
+        match n {
+            .Text(s) => out.push(s)
+            .El(e) => {
+                let block = ["p", "li", "pre", "h1", "h2", "h3", "h4", "tr", "blockquote", "br", "ul", "ol"].any({ t => t == e.tag })
+                if e.tag == "li" { out.push("- ") }
+                out.push(words_of(e.kids))
+                if block && !out.ends_with("\n") { out.push("\n") }
+            }
+        }
+    }
+    out
+}
+
+/// The composer, where there is one.
+fn Desk.composer(d: Desk) -> Option<u32> { for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "textarea" && d.page.near(i.to_u32(), { b => b.has("comp") }) is .Some(_) { return .Some(i.to_u32()) } }; .None }
+
+fn Desk.quote(mut d: Desk, said: str) needs { std.sys.Clock } {
+    let i = d.composer() ?? return
+    d.enter(i)
+    let .Some(t) = d.typing.clone() else { return }
+    let lines = [if l == "" { ">" } else { "> $l" } for l in said.trim().clone().split("\n")]
+    t.go(0, false)
+    t.put("${std.text.join(lines, "\n")}\n\n")
+    d.typed(t)
+}
+
+/// Lets you pick files, which toron keeps; the field gets the words that speak of them.
+fn Desk.attach(mut d: Desk, to: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.desktop.Host } {
+    let i = d.composer() ?? return
+    let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true }) catch { _ => return }
+    let .Some(files) = picked else { return }
+    d.enter(i)
+    for f in files {
+        let bytes = std.sys.Fs.read(f) catch { _ => { d.model.word = "$f cannot be read."; continue } }
+        let name = ""
+        for c in std.bytes.of_str(std.path.file_name(f) ?? "file") { name.push(if std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' || c == '_' { std.text.from_utf8_lossy([c]) } else { "_" }) }
+        match d.line.ask("POST", "$to/files/$name", bytes) {
+            .Some((code, said)) => if code / 100 == 2 {
+                let .Some(t) = d.typing.clone() else { return }
+                t.put("${if t.at > 0 && t.text.byte(t.at - 1) != '\n' { "\n" } else { "" }}$said\n")
+                d.typed(t)
+            } else { d.model.word = if code == 413 { "$name is too big: 20 MB is the most." } else { said.clone() } }
+            .None => { d.model.word = "toron does not answer. The file is not attached." }
+        }
+    }
+    d.stale = true
+}
+
+/// Shows what there is to choose, as the app's own menus look.
+fn Desk.choose(mut d: Desk, e: app.El) {
+    let kids: Vec<app.Node> = []
+    for o in e.kids {
+        let .El(x) = o else { continue }
+        let on: Vec<(str, app.Msg)> = []
+        for (name, msg) in e.on { if name == "change" || name == "input" { on.push(("click", msg.clone().saying(said_of(x, "value") ?? words_in(o)))) } }
+        let mark = if has(x.attrs, "selected") { "check" } else { "" }
+        kids.push(.El(app.El { tag: "button", attrs: [("class", "pick")], on, kids: [app.words("span", "grow", words_in(o)), app.El { tag: "i", attrs: [("class", "i"), ("icon", mark)] }.node()] }))
+    }
+    d.choice = .Some(app.el("div", "float", [app.el("div", "menu g thick", kids)]))
+    d.stale = true
+}
+
+// Keys
+
+/// What was typed reaches the app.
+fn Desk.typed(mut d: Desk, move t: Typing) needs { std.sys.Clock } {
+    let way = t.way.clone()
+    let text = t.text.clone()
+    d.typing = .Some(t)
+    d.stale = true
+    if d.page.at(way) is .Some(i) { let _ = d.tell(i, "input", text) }
+}
+
+fn Desk.letters(mut d: Desk, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(text); return }
+    let .Some(t) = d.typing.clone() else { let _ = d.key_means(text); return }
+    t.mark = ""
+    t.put(text)
+    let (tall, at, whole) = (t.tall, t.at, t.text.clone())
+    d.typed(t)
+    let .Some(i) = d.page.at(d.typing_way()) else { return }
+    // An `@` after a gap names something, and a `/` alone asks what can be done from here.
+    if tall && text == "@" && (at == 1 || whole.byte(at - 2) == ' ' || whole.byte(at - 2) == '\n') { let _ = d.tell(i, "mention") }
+    if tall && whole == "/" { let _ = d.tell(i, "slash") }
+}
+fn Desk.typing_way(d: Desk) -> Vec<u64> { if d.typing is .Some(t) { t.way.clone() } else { [] } }
+
+/// A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
+fn named(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let name = match key {
+        .Tab => "Tab", .Enter => "Enter", .Escape => "Escape", .Backspace => "Backspace", .Space => " ", .Delete => "Delete", .Home => "Home", .End => "End"
+        .PageUp => "PageUp", .PageDown => "PageDown", .Left => "ArrowLeft", .Right => "ArrowRight", .Up => "ArrowUp", .Down => "ArrowDown"
+        .F { n } => "F$n", .Char { ch } => { let b = std.bytes.Bytes.new(); let _ = b.push_scalar(ch); std.text.from_utf8_lossy(b.view_of()) }, _ => ""
+    }
+    let mod = mods.cmd || mods.ctrl
+    "${if mod { "mod+" } else { "" }}${if mods.opt { "alt+" } else { "" }}${if mods.shift && (name.len() > 1 || mod) { "shift+" } else { "" }}${if mod && name.len() == 1 { std.text.ascii_lower_str(name) } else { name }}"
+}
+
+fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let name = named(key, mods)
+    let mod = mods.cmd || mods.ctrl
+    // Letters come as text, with what the keyboard makes of them.
+    if key is .Space && !mod && d.typing is .Some(_) { d.letters(" "); return }
+    if (key is .Char { .. }) && !mod { return }
+    if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(name); return }
+    if d.choice is .Some(_) && key is .Escape { d.choice = .None; d.stale = true; return }
+    if key is .Tab { d.next(mods.shift); return }
+    // Through a menu with the arrows.
+    if (key is .Up | .Down) && d.page.first("menu") is .Some(m) {
+        let picks: Vec<u32> = []
+        for i in 0..d.page.bits.len() { if d.page.bits[i].has("pick") && d.page.chain(i.to_u32()).contains(m) { picks.push(i.to_u32()) } }
+        if !picks.is_empty() {
+            let at: Option<u64> = .None
+            for n in 0..picks.len() { if d.page.ring == .Some(picks[n]) { at = .Some(n) } }
+            let n = match at { .Some(n) => if key is .Down { (n + 1) % picks.len() } else { (n + picks.len() - 1) % picks.len() }, .None => if key is .Down { 0u64 } else { picks.len() - 1 } }
+            d.page.ring = .Some(picks[n])
+            d.see(picks[n])
+            return
+        }
+    }
+    if (key is .Enter | .Space) && !mod && d.page.ring is .Some(i) { d.press(i); return }
+    if d.typing.clone() is .Some(t) && d.page.at(t.way) is .Some(i) {
+        if key is .Enter && mod { let _ = d.tell(i, "mod+Enter"); return }
+        if !mod && !mods.shift && d.tell(i, name) { return }
+        if key is .Escape { if !d.key_means("Escape") { d.leave() }; return }
+        if d.edits(t, i, key, mods) { return }
+        if !mod { return }
+    }
+    let _ = d.key_means(name)
+}
+
+/// What a key does in a field. Whether it does anything there.
+fn Desk.edits(mut d: Desk, move t: Typing, i: u32, key: ui.KeyIn, mods: ui.Mods) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost } {
+    let mac = std.os.target() is .MacOs
+    let edge = if mac { mods.cmd } else { false }
+    let word = if mac { mods.opt } else { mods.cmd }
+    let l = d.page.look(i)
+    let rows = d.page.bits[i.to_u64()].rows.clone()
+    let (row, x) = d.ruler.spot(t.text, rows, t.at, l)
+    let last = rows.len() - 1
+    let end = if row < last && rows[row].1 > rows[row].0 && t.text.byte(rows[row].1 - 1) == ' ' { before(t.text, rows[row].1) } else { rows[row].1 }
+    let changed = t.text.clone()
+    match key {
+        .Left => t.go(if edge { rows[row].0 } else if word { word_before(t.text, t.at) } else if t.from != t.at && !mods.shift { t.span().0 } else { before(t.text, t.at) }, mods.shift)
+        .Right => t.go(if edge { end } else if word { word_after(t.text, t.at) } else if t.from != t.at && !mods.shift { t.span().1 } else { after(t.text, t.at) }, mods.shift)
+        .Up | .Down => {
+            let goal = t.goal ?? x
+            let up = key is .Up
+            let to = if edge { if up { 0u64 } else { t.text.len() } } else if up && row == 0 { 0u64 } else if !up && row == last { t.text.len() } else { let text = t.text.clone(); d.ruler.near(text, rows[if up { row - 1 } else { row + 1 }], goal, l) }
+            t.go(to, mods.shift)
+            t.goal = .Some(goal)
+            d.typing = .Some(t)
+            d.stale = true
+            return true
+        }
+        .Home => t.go(rows[row].0, mods.shift)
+        .End => t.go(end, mods.shift)
+        .Backspace => t.drop(if edge { rows[row].0 } else if word { word_before(t.text, t.at) } else { before(t.text, t.at) })
+        .Delete => t.drop(if word { word_after(t.text, t.at) } else { after(t.text, t.at) })
+        .Enter => { if !t.tall { return false }; t.put("\n") }
+        .Char { ch } => {
+            if !(mods.cmd || mods.ctrl) { return false }
+            match if ch < 128 { std.text.ascii_lower(ch.to_u8()) } else { 0u8 } {
+                'a' => { if mods.ctrl && mac { t.go(rows[row].0, mods.shift) } else { t.from = 0; t.at = t.text.len() } }
+                'e' => { if !(mods.ctrl && mac) { return false }; t.go(end, mods.shift) }
+                'c' | 'x' => {
+                    if t.from == t.at { return true }
+                    let kept = ui.engine.host_clipboard_write(d.window, t.marked())
+                    if ch == 'x' && kept { t.put("") } else { return true }
+                }
+                'v' => { if ui.engine.host_clipboard_read(d.window) is .Some(s) { t.put(s.replace("\r\n", "\n")) } else { return true } }
+                'z' => { if mods.shift { t.redo() } else { t.undo() } }
+                _ => { return false }
+            }
+        }
+        _ => { return false }
+    }
+    t.goal = .None
+    if t.text != changed { d.typed(t) } else { d.typing = .Some(t); d.stale = true }
+    true
+}
+
+/// On to the next thing that takes keys, within what lies on top.
+fn Desk.next(mut d: Desk, back: bool) needs { std.sys.Clock } {
+    let top: Option<u32> = if d.page.first("float") is .Some(t) { .Some(t) } else { d.page.first("veil") }
+    let all: Vec<u32> = []
+    for i in 1..d.page.bits.len() {
+        let b = d.page.bits[i]
+        let l = d.page.looks[b.look.to_u64()]
+        if b.off || !l.shown || l.through || b.w <= 0.0 || !(b.kind is .Field || b.tag == "button" || b.link != "") { continue }
+        if top is .Some(t) && !d.page.chain(i.to_u32()).contains(t) { continue }
+        all.push(i.to_u32())
+    }
+    if all.is_empty() { return }
+    let now: Option<u32> = if d.page.ring is .Some(i) { .Some(i) } else if d.typing is .Some(t) { d.page.at(t.way) } else { .None }
+    let at: Option<u64> = .None
+    for n in 0..all.len() { if now == .Some(all[n]) { at = .Some(n) } }
+    let n = match at { .Some(n) => if back { (n + all.len() - 1) % all.len() } else { (n + 1) % all.len() }, .None => if back { all.len() - 1 } else { 0u64 } }
+    d.page.ring = .None
+    if d.page.bits[all[n].to_u64()].kind is .Field && d.page.bits[all[n].to_u64()].tag != "select" { d.enter(all[n]) } else { d.leave(); d.page.ring = .Some(all[n]); d.see(all[n]) }
+}
+
+/// Scrolls until `i` can be seen.
+fn Desk.see(mut d: Desk, i: u32) {
+    let s = d.page.scroller(i) ?? return
+    if s == i { return }
+    let (_, y, _, h) = d.page.rect(i)
+    let (_, top, _, tall) = d.page.rect(s)
+    let rolled = d.page.bits[s.to_u64()].rolled
+    if y < top + 8.0 { d.roll(s, rolled - (top + 8.0 - y)) } else if y + h > top + tall - 8.0 { d.roll(s, rolled + y + h - top - tall + 8.0) }
+}

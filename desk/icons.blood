@@ -1,0 +1,143 @@
+/// The icons of `web/icons.js` as lines and curves, for a window that knows no pictures of that kind.
+namespace desk
+
+/// A curve from where the one before it ended; a line is one whose middle points lie on it.
+@derive(Copy)
+pub struct Curve { ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32, straight: bool }
+
+pub struct Icons { all: std.Map<str, Vec<Curve>> }
+
+/// `js` is the file with one icon to a line.
+pub fn Icons.new(js: str) -> Icons {
+    let all: std.Map<str, Vec<Curve>> = std.Map.new()
+    for line in js.split("\n") {
+        let from = std.text.find_from(line, ": '<", 0) ?? continue
+        let to = std.text.rfind(line, "'") ?? continue
+        let name = line[..from].clone().replace("'", "")
+        all.insert(std.text.trim(name).clone(), drawn(line[from + 3..to].clone()))
+    }
+    Icons { all }
+}
+pub fn Icons.of(i: Icons, name: str) -> Vec<Curve> { i.all.get_cloned(name) ?? [] }
+
+priv fn attr(e: app.El, name: str) -> f32 { for (k, v) in e.attrs { if k == name { return number(v) } }; 0.0 }
+
+fn drawn(svg: str) -> Vec<Curve> {
+    let out: Vec<Curve> = []
+    for n in nodes_of(svg) {
+        let e = match n { .El(e) => e, _ => continue }
+        match e.tag {
+            "path" => { for (k, v) in e.attrs { if k == "d" { path(v, mut out) } } }
+            "circle" => round(attr(e, "cx"), attr(e, "cy"), attr(e, "r"), attr(e, "r"), mut out)
+            "ellipse" => round(attr(e, "cx"), attr(e, "cy"), attr(e, "rx"), attr(e, "ry"), mut out)
+            "line" => out.push(line(attr(e, "x1"), attr(e, "y1"), attr(e, "x2"), attr(e, "y2")))
+            "rect" => {
+                let (x, y, w, h, r) = (attr(e, "x"), attr(e, "y"), attr(e, "width"), attr(e, "height"), attr(e, "rx"))
+                path("M${x + r} ${y}H${x + w - r}A$r $r 0 0 1 ${x + w} ${y + r}V${y + h - r}A$r $r 0 0 1 ${x + w - r} ${y + h}H${x + r}A$r $r 0 0 1 $x ${y + h - r}V${y + r}A$r $r 0 0 1 ${x + r} ${y}", mut out)
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn line(ax: f32, ay: f32, dx: f32, dy: f32) -> Curve { Curve { ax, ay, bx: ax, by: ay, cx: dx, cy: dy, dx, dy, straight: true } }
+priv fn round(x: f32, y: f32, rx: f32, ry: f32, mut out: Vec<Curve>) {
+    let k: f32 = 0.5522848
+    out.push(Curve { ax: x + rx, ay: y, bx: x + rx, by: y + ry * k, cx: x + rx * k, cy: y + ry, dx: x, dy: y + ry, straight: false })
+    out.push(Curve { ax: x, ay: y + ry, bx: x - rx * k, by: y + ry, cx: x - rx, cy: y + ry * k, dx: x - rx, dy: y, straight: false })
+    out.push(Curve { ax: x - rx, ay: y, bx: x - rx, by: y - ry * k, cx: x - rx * k, cy: y - ry, dx: x, dy: y - ry, straight: false })
+    out.push(Curve { ax: x, ay: y - ry, bx: x + rx * k, by: y - ry, cx: x + rx, cy: y - ry * k, dx: x + rx, dy: y, straight: false })
+}
+
+/// The next number at `at`, past what stands before it. The flags of an arc may stand without anything between.
+priv fn next(d: str, mut at: u64, flag: bool = false) -> f32 {
+    while at < d.len() && (d.byte(at) == ' ' || d.byte(at) == ',') { at += 1 }
+    if flag && at < d.len() { at += 1; return if d.byte(at - 1) == '1' { 1.0 } else { 0.0 } }
+    let from = at
+    let dot = false
+    while at < d.len() {
+        let c = d.byte(at)
+        let sign = (c == '-' || c == '+') && at == from
+        if c == '.' { if dot { break }; dot = true } else if !sign && !std.text.is_ascii_digit(c) { break }
+        at += 1
+    }
+    number(d[from..at])
+}
+
+fn path(d: str, mut out: Vec<Curve>) {
+    let at: u64 = 0
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    let (sx, sy): (f32, f32) = (0.0, 0.0)
+    // Where the last curve pulled, for one that goes on smoothly.
+    let (px, py): (f32, f32) = (0.0, 0.0)
+    let how: u8 = 'M'
+    while at < d.len() {
+        while at < d.len() && (d.byte(at) == ' ' || d.byte(at) == ',') { at += 1 }
+        if at >= d.len() { break }
+        if std.text.is_ascii_alpha(d.byte(at)) { how = d.byte(at); at += 1 }
+        let near = how >= 'a'
+        let (ox, oy): (f32, f32) = if near { (x, y) } else { (0.0, 0.0) }
+        let curved = false
+        match std.text.ascii_lower(how) {
+            'z' => { if (x - sx).abs() + (y - sy).abs() > 0.01 { out.push(line(x, y, sx, sy)) }; x = sx; y = sy }
+            'm' => { x = ox + next(d, mut at); y = oy + next(d, mut at); sx = x; sy = y; how = if near { 'l' } else { 'L' } }
+            'l' => { let nx = ox + next(d, mut at); let ny = oy + next(d, mut at); out.push(line(x, y, nx, ny)); x = nx; y = ny }
+            'h' => { let nx = ox + next(d, mut at); out.push(line(x, y, nx, y)); x = nx }
+            'v' => { let ny = oy + next(d, mut at); out.push(line(x, y, x, ny)); y = ny }
+            'c' | 's' => {
+                let (bx, by) = if std.text.ascii_lower(how) == 'c' { (ox + next(d, mut at), oy + next(d, mut at)) } else { (2.0 * x - px, 2.0 * y - py) }
+                let cx = ox + next(d, mut at); let cy = oy + next(d, mut at)
+                let nx = ox + next(d, mut at); let ny = oy + next(d, mut at)
+                out.push(Curve { ax: x, ay: y, bx, by, cx, cy, dx: nx, dy: ny, straight: false })
+                px = cx; py = cy; x = nx; y = ny; curved = true
+            }
+            'q' => {
+                let qx = ox + next(d, mut at); let qy = oy + next(d, mut at)
+                let nx = ox + next(d, mut at); let ny = oy + next(d, mut at)
+                let t: f32 = 0.6666667
+                out.push(Curve { ax: x, ay: y, bx: x + (qx - x) * t, by: y + (qy - y) * t, cx: nx + (qx - nx) * t, cy: ny + (qy - ny) * t, dx: nx, dy: ny, straight: false })
+                x = nx; y = ny
+            }
+            'a' => {
+                let rx = next(d, mut at); let ry = next(d, mut at); let _ = next(d, mut at)
+                let large = next(d, mut at, true) > 0.5; let sweep = next(d, mut at, true) > 0.5
+                let nx = ox + next(d, mut at); let ny = oy + next(d, mut at)
+                arc(x, y, rx, ry, large, sweep, nx, ny, mut out)
+                x = nx; y = ny
+            }
+            _ => { return }
+        }
+        if !curved { px = x; py = y }
+    }
+}
+
+/// A part of an ellipse whose axes lie straight, as curves of at most a quarter each.
+priv fn arc(x0: f32, y0: f32, rx: f32, ry: f32, large: bool, sweep: bool, x1: f32, y1: f32, mut out: Vec<Curve>) {
+    let (rx, ry) = (rx.abs(), ry.abs())
+    if rx < 0.001 || ry < 0.001 || (x0 - x1).abs() + (y0 - y1).abs() < 0.0001 { out.push(line(x0, y0, x1, y1)); return }
+    let (hx, hy) = ((x0 - x1) / 2.0, (y0 - y1) / 2.0)
+    let need = (hx * hx) / (rx * rx) + (hy * hy) / (ry * ry)
+    let grow: f32 = if need > 1.0 { need.sqrt() } else { 1.0 }
+    let (rx, ry) = (rx * grow, ry * grow)
+    let top = rx * rx * ry * ry - rx * rx * hy * hy - ry * ry * hx * hx
+    let k = (std.num.max(top, 0.0) / (rx * rx * hy * hy + ry * ry * hx * hx)).sqrt() * if large == sweep { -1.0 } else { 1.0 }
+    let (cx, cy) = (k * rx * hy / ry + (x0 + x1) / 2.0, 0.0 - k * ry * hx / rx + (y0 + y1) / 2.0)
+    let from = std.f32.atan2((y0 - cy) / ry, (x0 - cx) / rx)
+    let to = std.f32.atan2((y1 - cy) / ry, (x1 - cx) / rx)
+    let turn: f32 = 6.2831855
+    let span = to - from
+    if sweep && span < 0.0 { span += turn }
+    if !sweep && span > 0.0 { span -= turn }
+    let n = std.num.max((span.abs() / 1.5708).ceil(), 1.0)
+    let step = span / n
+    let pull = 4.0 / 3.0 * (step / 4.0).tan()
+    for i in 0..n.to_u64() {
+        let a = from + step * i.to_f32()
+        let b = a + step
+        out.push(Curve {
+            ax: cx + rx * a.cos(), ay: cy + ry * a.sin(), bx: cx + rx * (a.cos() - pull * a.sin()), by: cy + ry * (a.sin() + pull * a.cos())
+            cx: cx + rx * (b.cos() + pull * b.sin()), cy: cy + ry * (b.sin() - pull * b.cos()), dx: cx + rx * b.cos(), dy: cy + ry * b.sin(), straight: false
+        })
+    }
+}

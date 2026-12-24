@@ -1,0 +1,16 @@
+/// toron as an app of the machine itself: its own windows, drawn by Blood's `ui`, with the same rules, pages and
+/// style sheet as in the browser. It starts toron where it isn't at work yet.
+Package {
+    name: "desk"
+    entry: "desk.main"
+    test_caps: [.Clock, .Fs, .Net, .Stdio]
+    deps: [
+        Dep { name: "app", source: .Path { path: "../app" } }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "play", source: .Path { path: "../play" } }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

@@ -1,0 +1,208 @@
+/// toron as an app of this computer: `toron-app` opens its window, and starts toron where that is not at
+/// work. `toron-app --example OUT.png` draws a page of an example into a picture, with no window.
+namespace desk
+
+/// All that the window knows.
+pub struct Desk {
+    pub model: app.Model = app.Model {}
+    pub line: Line = Line {}
+    /// What it shows, and the same as boxes.
+    shown: app.Node = .Text { s: "" }
+    page: Page
+    sheet: Sheet
+    icons: Icons
+    ruler: Ruler
+    window: u64 = 0
+    wide: f32 = 1280.0
+    tall: f32 = 820.0
+    dark: bool = true
+    /// Whether the window is the one you are at.
+    front: bool = true
+    stale: bool = true
+    quit: bool = false
+    /// When the line has to be looked at again, by the window's clock.
+    again: u64 = 0
+    /// Whether anything on the page goes round.
+    moves: bool = false
+    // Hands
+    x: f32 = -1.0
+    y: f32 = -1.0
+    pulls: Pull = .Nothing
+    typing: Option<Typing> = .None
+    /// Where you were typing before something was laid over it.
+    held: Option<Typing> = .None
+    /// The fields that have had their first focus.
+    met: Vec<str> = []
+    pressed: bool = false
+    /// The menu of a field with fixed choices.
+    choice: Option<app.Node> = .None
+    /// The box that was pressed last: menus grow out of it.
+    last: (f32, f32, f32, f32)
+    /// How far everything is scrolled, by name, and how tall it was then.
+    rolled: std.Map<str, f32>
+    grown: std.Map<str, f32>
+}
+@derive(Copy, Eq)
+enum Pull { Nothing, Words }
+
+@derive(Copy, Eq)
+pub enum Win { Main }
+
+pub fn Desk.new(web: str) -> Desk needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    Desk { page: Page.new(), sheet: Sheet.new(std.sys.Fs.read_text("$web/app.css")?), icons: Icons.new(std.sys.Fs.read_text("$web/icons.js")?), ruler: Ruler.new(0), last: (20.0, 60.0, 40.0, 30.0), rolled: std.Map.new(), grown: std.Map.new() }
+}
+
+/// Makes the page anew from what the app knows, for a window whose words `window` can measure.
+pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock } {
+    if d.ruler.window != window { d.ruler = Ruler.new(window) }
+    d.window = window
+    d.stale = false
+    d.model.now = std.time.wall_ns() / 1_000_000
+    d.shown = app.view(d.model)
+    let html: Vec<(str, str)> = []
+    let more: Vec<app.Node> = []
+    if d.choice is .Some(c) { more.push(c.clone()) }
+    let why = if d.line.odd { "This app and the toron at work here are of different versions. Quit both and open this one again." } else if d.line.lost > 2 { "toron does not answer. Work goes on without this window; it looks again by itself." } else { "" }
+    if why != "" { more.push(app.words("div", "off-line", why)) }
+    match move d.shown {
+        .El(e) => { for (k, v) in e.attrs { if k.starts_with("data-") { html.push((k.clone(), v.clone())) } }; for n in more { e.kids.push(n.clone()) }; d.shown = .El(e) }
+        t => { d.shown = t }
+    }
+    let look = ""
+    for (k, v) in html { if k == "data-look" { look = v.clone() } }
+    d.sheet.at(d.wide, d.tall, if look == "light" { false } else if look == "dark" { true } else { d.dark })
+    let now = page_of(mut d.sheet, d.shown, html)
+    let was = std.mem.replace(mut d.page, now)
+    d.page.down = if was.down is .Some(i) { d.page.at(was.way(i)) } else { .None }
+    d.page.ring = if was.ring is .Some(i) { d.page.at(was.way(i)) } else { .None }
+    d.goes_in(was)
+    d.page.lay(mut d.ruler, d.wide, d.tall)
+    d.menus()
+    d.scrolls()
+    d.caret()
+    d.point()
+    d.moves = d.page.bits.any({ b => d.page.looks[b.look.to_u64()].spins || d.page.looks[b.look.to_u64()].shines })
+    d.model.shown()
+}
+
+/// Puts you into the field that wants it, and keeps you in the one you are in.
+priv fn Desk.goes_in(mut d: Desk, was: Page) {
+    let fresh: Option<u32> = .None
+    let met: Vec<str> = []
+    for i in 0..d.page.bits.len() {
+        if !d.page.bits[i].first { continue }
+        let name = "${d.page.name(i.to_u32())} ${d.page.bits[i].hint}"
+        // A press may have taken you out of it, and left the page as it was.
+        if !d.met.contains(name) || d.pressed && d.typing is .None { fresh = .Some(i.to_u32()) }
+        met.push(name)
+    }
+    d.met = met
+    d.pressed = false
+    let over = d.page.first("veil") is .Some(_) || d.page.first("float") is .Some(_)
+    let before = was.first("veil") is .Some(_) || was.first("float") is .Some(_)
+    if over && !before { d.held = d.typing; d.typing = .None; if fresh is .None { if d.page.first("menu") is .Some(m) { for i in 0..d.page.bits.len() { if fresh is .None && d.page.bits[i].tag == "input" && d.page.chain(i.to_u32()).contains(m) { fresh = .Some(i.to_u32()) } } } } }
+    if before && !over { if d.typing is .None { d.typing = d.held }; d.held = .None; d.page.ring = .None }
+    if fresh is .Some(i) { let b = d.page.bits[i.to_u64()]; d.typing = .Some(Typing.new(d.page.way(i), b.text, b.tag == "textarea")) }
+    let .Some(t) = d.typing else { return }
+    let t = t.clone()
+    match d.page.at(t.way) {
+        .Some(i) if d.page.bits[i.to_u64()].kind is .Field && !d.page.bits[i.to_u64()].off => {
+            let given = d.page.bits[i.to_u64()].text.clone()
+            if given != t.given {
+                if given != t.text { t.text = given.clone(); t.at = given.len(); t.from = t.at }
+                t.given = given
+            }
+            d.page.bits[i.to_u64()].text = if t.mark == "" { t.text.clone() } else { "${t.text[..t.at]}${t.mark}${t.text[t.at..]}" }
+            d.typing = .Some(t)
+        }
+        _ => { d.typing = .None }
+    }
+}
+
+/// A menu stands by what was pressed for it.
+priv fn Desk.menus(mut d: Desk) {
+    for i in 0..d.page.bits.len() {
+        if !d.page.bits[i].has("menu") { continue }
+        let (x, y, w, h) = d.last
+        let (mw, mh) = (d.page.bits[i].w, d.page.bits[i].h)
+        d.page.bits[i].x = std.num.max(10.0, std.num.min(x, d.wide - mw - 10.0))
+        d.page.bits[i].y = std.num.max(10.0, if y > d.tall / 2.0 { y - 6.0 - mh } else { std.num.min(y + h + 6.0, d.tall - mh - 10.0) })
+        let _ = w
+    }
+}
+
+/// Everything stays scrolled as it was; a thread stays at its end when you are there, and begins there.
+priv fn Desk.scrolls(mut d: Desk) {
+    for i in 0..d.page.bits.len() {
+        let b = d.page.bits[i]
+        if !d.page.looks[b.look.to_u64()].scrolls && !b.has("chat") { continue }
+        let name = d.page.name(i.to_u32())
+        let most = std.num.max(b.full - b.h, 0.0)
+        let was = d.rolled.lookup(name)
+        let low = b.has("chat") && (was is .None || was is .Some(at) && d.grown.lookup(name) is .Some(end) && end - at < 90.0)
+        let to = if low { most } else { std.num.min(was ?? 0.0, most) }
+        d.page.bits[i].rolled = to
+        d.rolled.insert(name.clone(), to)
+        d.grown.insert(name, most)
+    }
+}
+
+/// Where you are in the field you type in, and what is marked there.
+priv fn Desk.caret(mut d: Desk) needs { ui.WindowHost } {
+    let .Some(t) = d.typing else { let _ = ui.WindowHost.set_ime_cursor(d.window, [ui.ImeCursor.inactive()]); return }
+    let i = d.page.at(t.way) ?? return
+    let b = d.page.bits[i.to_u64()].clone()
+    let l = d.page.look(i)
+    let at = t.at + t.mark.len()
+    let (row, x) = d.ruler.spot(b.text, b.rows, at, l)
+    let room = b.w - side(l.pad.l, b.w) - side(l.pad.r, b.w) - l.edges[1] - l.edges[3]
+    let typed = Typed { bit: i, row, x, shift: if t.tall { 0.0 } else { std.num.max(x - room + 2.0, 0.0) } }
+    let (a, z) = t.span()
+    if a != z && t.mark == "" { typed.marks = d.across(b.text, b.rows, a, z, l) }
+    if t.mark != "" { typed.marks = d.across(b.text, b.rows, t.at, at, l) }
+    let shift = typed.shift
+    d.page.typed = .Some(typed)
+    // The row you are in stays in sight.
+    if t.tall {
+        let tall = l.size * l.line
+        let (y, high) = (side(l.pad.t, b.w) + row.to_f32() * tall, b.h)
+        let r = b.rolled
+        d.page.bits[i.to_u64()].rolled = std.num.max(0.0, std.num.min(if y < r { y } else if y + tall > r + high { y + tall - high + 4.0 } else { r }, b.full - high))
+    }
+    // Where the letters that are being put together are shown, for keyboards that do that.
+    let (bx, by, _, _) = d.page.rect(i)
+    let _ = ui.WindowHost.set_ime_cursor(d.window, [ui.ImeCursor.at(ui.Rect.new(bx + side(l.pad.l, b.w) + x - shift, by + side(l.pad.t, b.w) + row.to_f32() * l.size * l.line - d.page.bits[i.to_u64()].rolled, 1.5, l.size * l.line), 0, 0)])
+}
+/// What of each row lies between `a` and `z`.
+priv fn Desk.across(mut d: Desk, text: str, rows: Vec<(u64, u64)>, a: u64, z: u64, l: Look) -> Vec<(u64, f32, f32)> needs { ui.WindowHost } {
+    let out: Vec<(u64, f32, f32)> = []
+    for n in 0..rows.len() {
+        let (from, to) = rows[n]
+        if z < from || a > to || a == z { continue }
+        let one: Vec<(u64, u64)> = [rows[n]]
+        let (_, x0) = d.ruler.spot(text, one, std.num.max(a, from), l)
+        let (_, x1) = d.ruler.spot(text, one, std.num.min(z, to), l)
+        out.push((n, x0, if z > to && n + 1 < rows.len() { std.num.max(x1, x0 + 5.0) } else { x1 }))
+    }
+    out
+}
+
+fn shell(d: Desk, mut sh: ui.app.Shell<Win, Say>) {
+    sh.window_with(.Main, "toron", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(d.wide, d.tall), min: .Some(ui.app.Size.new(480.0, 420.0)) }, theme: if d.dark { .Dark } else { .Light }, capacity: 4096 })
+    sh.on_change { w => .Sized { w: w.w, h: w.h, front: w.focused } }
+    sh.on_close(.Close)
+    // Only the Mac wakes the window when something comes; anywhere else it looks by itself.
+    if std.os.target() is .MacOs { sh.every("beat", std.time.seconds(1), .Beat); for s in d.line.socks() { sh.fd(s, .Beat) } } else { sh.every("beat", std.time.millis(150), .Beat) }
+    if d.moves && d.front { sh.every("turn", std.time.millis(33), .Turn) }
+    if d.again > 0 { sh.at("again", d.again, .Beat) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    provide { ui.WindowHost, ui.desktop.DesktopSys } {
+        provide { ui.desktop.Host.Live } {
+            if args.len() > 1 && args[0] == "--example" { return example(args[1..].to_vec()) }
+            open()
+        }
+    }
+}

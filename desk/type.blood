@@ -1,0 +1,145 @@
+/// Typing: the words in a field, where in them you are, and what the keys do to them. Places are bytes,
+/// always at the start of a character.
+namespace desk
+
+pub struct Typing {
+    /// Which field it is: the way to it from the top of the page.
+    pub way: Vec<u64> = []
+    pub tall: bool = false
+    pub text: str = ""
+    /// What is marked goes from here to where you are.
+    pub from: u64 = 0
+    pub at: u64 = 0
+    /// Letters that are still being put together, as in Vietnamese or Japanese. They are not in `text` yet.
+    pub mark: str = ""
+    /// What the app gave for the field last, to know when it gives something else.
+    pub given: str = ""
+    /// Where up and down want to go, while they are pressed one after the other.
+    pub goal: Option<f32> = .None
+    back: Vec<(str, u64)> = []
+    ahead: Vec<(str, u64)> = []
+    /// Whether the last change was a letter, so that a word is undone at once.
+    letters: bool = false
+}
+
+pub fn Typing.new(way: Vec<u64>, text: str, tall: bool) -> Typing { Typing { way: way.clone(), tall, text: text.clone(), given: text.clone(), from: text.len(), at: text.len() } }
+
+/// The next and the last place where a character begins.
+fn after(s: str, i: u64) -> u64 { let i = std.num.min(i + 1, s.len()); while i < s.len() && s.byte(i) & 0xc0 == 0x80 { i += 1 }; i }
+fn before(s: str, i: u64) -> u64 { if i == 0 { return 0 }; let i = i - 1; while i > 0 && s.byte(i) & 0xc0 == 0x80 { i -= 1 }; i }
+
+priv fn gap(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
+priv fn letter(b: u8) -> bool { b >= 0x80 || std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '_' }
+/// Over the words' gaps and one word, to the right or to the left.
+fn word_after(s: str, i: u64) -> u64 { let i = i; while i < s.len() && !letter(s.byte(i)) { i += 1 }; while i < s.len() && letter(s.byte(i)) { i += 1 }; i }
+fn word_before(s: str, i: u64) -> u64 { let i = i; while i > 0 && !letter(s.byte(i - 1)) { i -= 1 }; while i > 0 && letter(s.byte(i - 1)) { i -= 1 }; i }
+
+pub fn Typing.span(t: Typing) -> (u64, u64) { (std.num.min(t.from, t.at), std.num.max(t.from, t.at)) }
+pub fn Typing.marked(t: Typing) -> str { let (a, z) = t.span(); t.text[a..z].clone() }
+
+priv fn Typing.keep(mut t: Typing, letters: bool) {
+    if !(letters && t.letters) { t.back.push((t.text.clone(), t.at)); if t.back.len() > 200 { let _ = try t.back.remove(0) } }
+    t.letters = letters
+    t.ahead = []
+}
+
+/// Puts `s` where what is marked was.
+pub fn Typing.put(mut t: Typing, s: str) {
+    let s = if t.tall { s.clone() } else { s.replace("\r", "").replace("\n", " ").replace("\t", " ") }
+    if s == "" && t.from == t.at { return }
+    t.keep(s.len() <= 4 && s != " " && s != "\n" && t.from == t.at)
+    let (a, z) = t.span()
+    t.text = "${t.text[..a]}$s${t.text[z..]}"
+    t.at = a + s.len()
+    t.from = t.at
+    t.goal = .None
+}
+
+/// Takes away what is marked, or else what lies between here and `to`.
+pub fn Typing.drop(mut t: Typing, to: u64) {
+    if t.from == t.at { t.from = to }
+    if t.from != t.at { t.letters = false; t.put("") }
+}
+
+pub fn Typing.go(mut t: Typing, to: u64, marks: bool) {
+    t.at = to
+    if !marks { t.from = to }
+    t.letters = false
+}
+
+pub fn Typing.undo(mut t: Typing) { if (try t.back.pop()) is .Ok((text, at)) { t.ahead.push((t.text.clone(), t.at)); t.set(text, at) } }
+pub fn Typing.redo(mut t: Typing) { if (try t.ahead.pop()) is .Ok((text, at)) { t.back.push((t.text.clone(), t.at)); t.set(text, at) } }
+priv fn Typing.set(mut t: Typing, text: str, at: u64) { t.text = text.clone(); t.at = std.num.min(at, text.len()); t.from = t.at; t.letters = false }
+
+/// Marks the word that `i` is in, or the line.
+pub fn Typing.pick(mut t: Typing, i: u64, line: bool) {
+    let (a, z) = (i, i)
+    if line {
+        while a > 0 && t.text.byte(a - 1) != '\n' { a -= 1 }
+        while z < t.text.len() && t.text.byte(z) != '\n' { z += 1 }
+    } else {
+        while a > 0 && letter(t.text.byte(a - 1)) { a -= 1 }
+        while z < t.text.len() && letter(t.text.byte(z)) { z += 1 }
+        if a == z { z = after(t.text, z) }
+    }
+    t.from = a
+    t.at = z
+}
+
+priv fn Ruler.part(mut r: Ruler, text: str, from: u64, to: u64, l: Look) -> f32 needs { ui.WindowHost } { let s = text[from..to].clone(); r.wide(s, l) }
+
+/// How the words of a field stand in rows of `w`: each from where to where. A gap at the end of a row
+/// belongs to it.
+pub fn Ruler.rows(mut r: Ruler, text: str, l: Look, w: f32) -> Vec<(u64, u64)> needs { ui.WindowHost } {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    loop {
+        let end = std.text.find_from(text, "\n", from) ?? text.len()
+        let start = from
+        while start < end || start == from {
+            // Word by word, as long as they fit; a word that is longer than a row is cut.
+            let to = start
+            while to < end {
+                let next = to
+                while next < end && !gap(text.byte(next)) { next += 1 }
+                if r.part(text, start, next, l) > w && to > start { break }
+                if r.part(text, start, next, l) > w {
+                    next = after(text, start)
+                    while next < end && r.part(text, start, after(text, next), l) <= w { next = after(text, next) }
+                    to = next
+                    break
+                }
+                while next < end && gap(text.byte(next)) { next += 1 }
+                to = next
+            }
+            out.push((start, to))
+            if to == start { break }
+            start = to
+        }
+        if end == text.len() { break }
+        from = end + 1
+    }
+    out
+}
+
+/// The row of a place, and how far in it is.
+pub fn Ruler.spot(mut r: Ruler, text: str, rows: Vec<(u64, u64)>, i: u64, l: Look) -> (u64, f32) needs { ui.WindowHost } {
+    let row: u64 = 0
+    for n in 0..rows.len() { if rows[n].0 <= i { row = n } }
+    (row, r.part(text, rows[row].0, std.num.min(i, rows[row].1), l))
+}
+
+/// The place in `row` that is nearest to `x`.
+pub fn Ruler.near(mut r: Ruler, text: str, row: (u64, u64), x: f32, l: Look) -> u64 needs { ui.WindowHost } {
+    let (from, end) = row
+    let i = from
+    let was: f32 = 0.0
+    while i < end {
+        let next = after(text, i)
+        let now = r.part(text, from, next, l)
+        if x < (was + now) / 2.0 { return i }
+        was = now
+        i = next
+    }
+    i
+}

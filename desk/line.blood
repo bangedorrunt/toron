@@ -1,0 +1,187 @@
+/// The window's side of toron's door: what a browser does by itself for the page. Nothing here waits, so
+/// the window goes on while toron thinks; what came is looked at in between.
+namespace desk
+
+pub enum What {
+    /// All that happens in all projects, from where the app stands.
+    Feed
+    /// What an agent on screen says, from byte `from`.
+    Said { path: str, from: u64 }
+    /// Something to look at every now and then.
+    Look { path: str }
+    /// What the app asks. Under `once` it counts once, however often it goes there.
+    Ask { id: u64, path: str, body: Option<str>, once: str, tries: u64 }
+}
+
+/// One request that is under way. The connection is a number, so that it can lie beside others.
+struct Talk { what: What, sock: i32, got: std.bytes.Bytes, body: Option<u64> = .None, code: u64 = 0, over: bool = false }
+
+pub struct Line {
+    pub port: u16 = 0
+    key: str = ""
+    talks: Vec<Talk> = []
+    /// What goes there again, and when.
+    later: Vec<(i64, What)> = []
+    looked: i64 = 0
+    /// How often the feed was not there, one after the other.
+    pub lost: u64 = 0
+    /// toron speaks of things that this app does not know: they are not of one build.
+    pub odd: bool = false
+}
+
+/// Where toron's app says that it is.
+pub fn door() -> Option<(u16, str)> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("TORON_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.toron"
+    let text = std.sys.Fs.read_text("$home/door") ?? return .None
+    let i = std.text.find(text, " ") ?? return .None
+    .Some(((std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), text[i + 1..].trim().clone()))
+}
+
+priv fn Line.dial(l: Line, method: str, path: str, body: [u8]) -> Option<i32> needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(l.port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { _ => return .None }
+    // HTTP/1.0: the answer ends when the connection does.
+    let head = "$method /$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${l.key}\r\nContent-Length: ${body.len()}\r\n\r\n"
+    let sent = (try std.sys.Net.send(fd, std.bytes.of_str(head))) is .Ok(_) && (body.is_empty() || (try std.sys.Net.send(fd, body)) is .Ok(_))
+    if !sent || (try std.sys.Net.set_nonblocking(fd, true)) is .Err(_) { let _ = try std.sys.Net.close(move fd); return .None }
+    .Some(std.os.into_raw(move fd))
+}
+
+/// Asks and waits for the whole answer, for the little that is asked before there is a window or after it.
+pub fn Line.ask(l: Line, method: str, path: str, body: [u8]) -> Option<(u64, str)> needs { std.sys.Net, std.sys.Clock } {
+    let t = Talk { what: .Feed, sock: l.dial(method, path, body)?, got: std.bytes.Bytes.new() }
+    for _ in 0..1000 { t.take(); if t.over { break }; std.time.sleep(std.time.millis(5)) }
+    t.end()
+    if !t.over || t.code == 0 { return .None }
+    .Some((t.code, t.said()))
+}
+
+priv fn Talk.end(t: Talk) needs { std.sys.Net } { let _ = try std.sys.Net.close(std.os.from_raw(t.sock)) }
+
+/// Takes what has come so far.
+priv fn Talk.take(mut t: Talk) needs { std.sys.Net } {
+    let fd = std.os.from_raw(t.sock)
+    for _ in 0..64 {
+        match (try std.sys.Net.recv_upto(fd, mut t.got, 65536)) {
+            .Ok(n) => if n == 0 { t.over = true; break }
+            .Err(std.sys.IoError { kind: .WouldBlock, .. }) => break
+            .Err(_) => { t.over = true; break }
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    if t.body is .None {
+        let text = std.text.from_utf8_lossy(t.got.view_of()[..std.num.min(t.got.len(), 4096)])
+        if (try std.text.find(text, "\r\n\r\n")) is .Ok(i) { t.body = .Some(i + 4); t.code = std.text.parse_u64(text[9..12].clone()) ?? 0 }
+    }
+}
+priv fn Talk.said(t: Talk) -> str { if t.body is .Some(from) { std.text.from_utf8_lossy(t.got.view_of()[from..]) } else { "" } }
+
+/// The whole lines that have come since the last time.
+priv fn Talk.lines(mut t: Talk) -> Vec<str> {
+    let .Some(from) = t.body else { return [] }
+    let out: Vec<str> = []
+    let all = t.got.view_of()
+    let at = from
+    for i in from..all.len() { if all[i] == '\n' { out.push(std.text.from_utf8_lossy(all[at..i])); at = i + 1 } }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(all[at..])
+    t.got = rest
+    t.body = .Some(0)
+    out
+}
+
+/// The numbers of the connections, for a window that sleeps until something comes.
+pub fn Line.socks(l: Line) -> Vec<i32> { [t.sock for t in l.talks] }
+/// When it has to be looked at again, in Unix milliseconds, whatever comes.
+pub fn Line.soonest(l: Line) -> Option<i64> { let out: Option<i64> = .None; for (at, _) in l.later { if out is .None || out is .Some(o) && at < o { out = .Some(at) } }; out }
+
+/// Goes to the door that is there now, and begins again.
+pub fn Line.open(mut l: Line, port: u16, key: str) needs { std.sys.Net } {
+    for t in l.talks { t.end() }
+    l = Line { port, key: key.clone(), later: [(0, What.Feed)] }
+}
+
+priv fn Line.start(mut l: Line, what: What, m: app.Model, now: i64) needs { std.sys.Net } {
+    let sock = match what {
+        .Feed => l.dial("GET", "feed?at=${spelled(m.spot())}", [])
+        .Said { path, from } => l.dial("GET", "$path?from=$from", [])
+        .Look { path } => l.dial("GET", path, [])
+        .Ask { path, body, once, .. } => l.dial(if body is .Some(_) { "POST" } else { "GET" }, if path.ends_with("/tell") { "$path?once=$once" } else { path }, std.bytes.of_str(body ?? ""))
+    }
+    if sock is .Some(sock) { l.talks.push(Talk { what: what.clone(), sock, got: std.bytes.Bytes.new() }) } else { l.again(what, now) }
+}
+
+/// It did not come to its end, so it goes there again after a while.
+priv fn Line.again(mut l: Line, what: What, now: i64) {
+    match what {
+        .Feed => { l.lost += 1; l.later.push((now + std.num.min<i64>(5000, 300 * l.lost.to_i64()), .Feed)) }
+        .Said { .. } => l.later.push((now + 1000, what.clone()))
+        .Look { .. } => {}
+        .Ask { id, path, body, once, tries } => l.later.push((now + 250 * (tries + 1).to_i64(), .Ask { id, path: path.clone(), body: body.clone(), once: once.clone(), tries: tries + 1 }))
+    }
+}
+
+/// Gives the app what has come and sends what it asks. Whether anything on the page may have changed.
+pub fn Line.turn(mut l: Line, mut m: app.Model, now: i64) -> bool needs { std.sys.Net, std.sys.Random } {
+    let news = false
+    let due: Vec<What> = [w.clone() for (at, w) in l.later if at <= now]
+    l.later.retain({ x => x.0 > now })
+    for w in due { l.start(w, m, now) }
+    for o in m.out {
+        let once = ""
+        for b in std.sys.Random.bytes(12) ?? [] { once.push("$b") }
+        l.start(.Ask { id: o.id, path: o.path.clone(), body: o.body.clone(), once, tries: 0 }, m, now)
+    }
+    m.out = []
+    // What agents on screen say is followed for as long as they are there.
+    let wants = m.wants()
+    let gone: Vec<u64> = []
+    for i in 0..l.talks.len() { if l.talks[i].what is .Said { path, .. } && !wants.contains(path) { gone.push(i) } }
+    gone.reverse()
+    for i in gone { l.talks[i].end(); let _ = try l.talks.swap_remove(i) }
+    l.later.retain({ x => !(x.1 is .Said { path, .. } && !wants.contains(path)) })
+    for w in wants { if !l.talks.any({ t => t.what is .Said { path, .. } && path == w }) && !l.later.any({ x => x.1 is .Said { path, .. } && path == w }) { l.start(.Said { path: w.clone(), from: 0 }, m, now) } }
+    if now - l.looked >= 2000 {
+        l.looked = now
+        for p in m.polls() { if !l.talks.any({ t => t.what is .Look { path } && path == p }) { l.start(.Look { path: p.clone() }, m, now) } }
+    }
+    let done: Vec<u64> = []
+    for i in 0..l.talks.len() {
+        l.talks[i].take()
+        let what = l.talks[i].what.clone()
+        let over = l.talks[i].over
+        let ok = l.talks[i].code / 100 == 2
+        match what {
+            .Feed => {
+                if ok { for line in l.talks[i].lines() { l.lost = 0; news = true; if !m.feed(line) { l.odd = true } } }
+                if over { l.again(.Feed, now) }
+            }
+            .Said { path, from } => {
+                let from = from
+                if ok { for line in l.talks[i].lines() { from += line.len() + 1; if (try std.json.decode<core.Said>(line)) is .Ok(s) { news = true; m.hear(path, s) } } }
+                l.talks[i].what = .Said { path: path.clone(), from }
+                if over { l.again(.Said { path: path.clone(), from }, now) }
+            }
+            .Look { path } => if over && ok { news = true; m.polled(path, l.talks[i].said()) }
+            // A project that is just coming up says 503 until it is there.
+            .Ask { id, path, body, tries, .. } => if over {
+                let code = l.talks[i].code
+                if (code == 0 || code == 503) && tries < (if path.ends_with("/tell") || body is .None { 8 } else { 1 }) { l.again(what, now) } else { news = true; m.reply(id, ok, l.talks[i].said().trim()) }
+            }
+        }
+        if over { done.push(i) }
+    }
+    done.reverse()
+    for i in done { l.talks[i].end(); let _ = try l.talks.swap_remove(i) }
+    news
+}
+
+/// `s` as a part of an address.
+fn spelled(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    let bytes: [u8] = s
+    for b in bytes {
+        if std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '-' || b == '_' || b == '.' { out.push(std.text.from_utf8_lossy([b])) } else { let (h, l) = ((b / 16).to_u64(), (b % 16).to_u64()); out.push("%"); out.push(hex[h..h + 1]); out.push(hex[l..l + 1]) }
+    }
+    out
+}

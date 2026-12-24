@@ -1,0 +1,211 @@
+/// One page as boxes: each element of the app's view with its look, and where it comes to stand.
+namespace desk
+
+@derive(Copy, Eq)
+pub enum Kind { Box, Words, Icon, Field, Drawing }
+
+pub struct Bit {
+    pub kind: Kind = .Box
+    pub tag: str = ""
+    /// The words, the name of the icon, or what is in the field.
+    pub text: str = ""
+    pub hint: str = ""
+    pub label: str = ""
+    /// The number in `Page.looks`.
+    pub look: u32 = 0
+    pub up: u32 = 0
+    /// Which child it is of the element it is in, for what happens on it. What toron made of words has none.
+    pub nth: Option<u64> = .None
+    pub key: str = ""
+    pub kids: Vec<u32> = []
+    /// Something happens when it is pressed.
+    pub press: bool = false
+    pub off: bool = false
+    pub link: str = ""
+    /// Against the box it is in.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// How tall what is in it is, where it scrolls.
+    pub full: f32 = 0.0
+    /// The lines of words that came of its children, and what stands among them. Those children don't stand by themselves.
+    pub runs: Vec<u32> = []
+    pub lined: bool = false
+    /// The one that is chosen among its like, and the mark that lies under it.
+    pub on: bool = false
+    pub class: str = ""
+    /// It wants to be typed in as soon as it is there.
+    pub first: bool = false
+    pub secret: bool = false
+    /// How far it is scrolled.
+    pub rolled: f32 = 0.0
+    /// The rows of a field, as they stand in it.
+    pub rows: Vec<(u64, u64)> = []
+    pub slide: bool = false
+}
+
+pub struct Page {
+    pub bits: Vec<Bit> = []
+    pub looks: Vec<Look> = []
+    /// What the pointer is over, from the innermost out, and what is held down.
+    pub over: Vec<u32> = []
+    pub down: Option<u32> = .None
+    /// Where the keys go, when that is no field.
+    pub ring: Option<u32> = .None
+    pub typed: Option<Typed> = .None
+    /// How far all that goes round is, from 0 to 1.
+    pub turn: f32 = 0.0
+    of: std.Map<u32, u32>
+}
+
+/// The field that is typed in, as it is drawn: where you are in it, and what is marked.
+pub struct Typed { bit: u32, row: u64, x: f32, shift: f32, marks: Vec<(u64, f32, f32)> = [], busy: Option<(u64, f32, f32)> = .None }
+
+pub fn Page.new() -> Page { Page { of: std.Map.new() } }
+
+/// Every box of `view`, not yet laid out.
+pub fn page_of(mut s: Sheet, view: app.Node, html: Vec<(str, str)>) -> Page {
+    let p = Page.new()
+    // The page itself, which the settings of how it looks are said to.
+    let root = s.spot(.None, .None, "html", html, true, true, false)
+    let body = s.spot(.Some(root), .None, "body", [], true, true, false)
+    let look = p.look_of(s, body)
+    p.bits.push(Bit { tag: "body", look, key: "body" })
+    p.grow(mut s, view, 0, body, .None, 0, false, true, true)
+    p
+}
+
+priv fn Page.look_of(mut p: Page, s: Sheet, spot: u32) -> u32 {
+    if p.of.lookup(spot) is .Some(i) { return i }
+    let i = p.looks.len().to_u32()
+    p.looks.push(s.look(spot))
+    p.of.insert(spot, i)
+    i
+}
+fn Page.look(p: Page, i: u32) -> Look { p.looks[p.bits[i.to_u64()].look.to_u64()].clone() }
+
+/// Adds `node` as a child of `up`, and answers its place for the one after it.
+priv fn Page.grow(mut p: Page, mut s: Sheet, node: app.Node, up: u32, within: u32, before: Option<u32>, nth: u64, made: bool, first: bool, end: bool) -> Option<u32> {
+    let me = p.bits.len().to_u32()
+    let e = match node {
+        .Text(t) => {
+            if t == "" { return before }
+            let look = p.bits[up.to_u64()].look
+            p.bits.push(Bit { kind: .Words, text: t.clone(), look, up, nth: if made { .None } else { .Some(nth) } })
+            p.bits[up.to_u64()].kids.push(me)
+            return before
+        }
+        .El(e) => e
+    }
+    let spot = s.spot(.Some(within), before, e.tag, e.attrs, first, end, e.kids.is_empty() && !has(e.attrs, "html"))
+    let look = p.look_of(s, spot)
+    if p.looks[look.to_u64()].flow is .Gone { return .Some(spot) }
+    let b = Bit { tag: e.tag.clone(), look, up, nth: if made { .None } else { .Some(nth) }, key: e.key.clone() }
+    let html = ""
+    for (k, v) in e.attrs {
+        match k {
+            "icon" => { b.kind = .Icon; b.text = v.clone() }
+            "html" => { html = v.clone() }
+            "moment" => { html = v.clone() }
+            "value" => { if e.tag != "option" { b.text = v.clone() } }
+            "placeholder" => { b.hint = v.clone() }
+            "aria-label" | "title" => { b.label = v.clone() }
+            "disabled" => { b.off = true }
+            "autofocus" => { b.first = true }
+            "type" => { b.secret = v == "password" }
+            "class" => { let all = " $v "; b.class = all.clone(); b.on = all.contains(" on "); b.slide = all.contains(" slide ") }
+            "href" => { b.link = v.clone() }
+            _ => {}
+        }
+    }
+    for (k, _) in e.on { b.press = b.press || k == "click" }
+    if e.tag == "textarea" || e.tag == "input" { b.kind = .Field }
+    if e.tag == "select" {
+        b.kind = .Field
+        for o in e.kids { if o is .El(x) && (has(x.attrs, "selected") || b.hint == "") { b.hint = words_in(o) } }
+    }
+    if e.tag == "svg" { b.kind = .Drawing }
+    p.bits.push(b)
+    p.bits[up.to_u64()].kids.push(me)
+    if e.tag == "select" || e.tag == "svg" || e.tag == "textarea" || e.tag == "input" { return .Some(spot) }
+    p.extra(mut s, me, spot, .Before)
+    let last: Option<u32> = .None
+    let inner = if html == "" { [] } else { nodes_of(html) }
+    for (kids, own) in [(e.kids.clone(), made), (inner, true)] {
+        let (first, end): (u64, u64) = (kids.len(), 0)
+        for n in 0..kids.len() { if kids[n] is .El(_) { first = std.num.min(first, n); end = n + 1 } }
+        for n in 0..kids.len() { last = p.grow(mut s, kids[n], me, spot, last, n, own, n == first, n + 1 == end) }
+    }
+    p.extra(mut s, me, spot, .After)
+    .Some(spot)
+}
+
+priv fn Page.extra(mut p: Page, mut s: Sheet, up: u32, spot: u32, part: Part) {
+    let x = s.extra(spot, part) ?? return
+    if x.flow is .Gone { return }
+    let me = p.bits.len().to_u32()
+    p.looks.push(x)
+    p.bits.push(Bit { look: (p.looks.len() - 1).to_u32(), up, slide: part is .Before && p.bits[up.to_u64()].slide })
+    p.bits[up.to_u64()].kids.push(me)
+}
+
+priv fn has(attrs: Vec<(str, str)>, name: str) -> bool { for (k, _) in attrs { if k == name { return true } }; false }
+
+fn words_in(n: app.Node) -> str {
+    match n { .Text(s) => s.clone(), .El(e) => { let out = ""; for k in e.kids { out.push(words_in(k)) }; out } }
+}
+
+/// The way to bit `i`, as a list of child numbers, for the app.
+pub fn Page.way(p: Page, i: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = i
+    while at != 0 {
+        match p.bits[at.to_u64()].nth { .Some(n) => out.push(n), .None => out.clear() }
+        at = p.bits[at.to_u64()].up
+    }
+    out.reverse()
+    // The app's own element is the first there is.
+    if !out.is_empty() { let _ = try out.remove(0) }
+    out
+}
+
+// HTML, as toron makes it of words and code
+
+/// The elements of `html`. It is toron's own, so it is well formed.
+fn nodes_of(html: str) -> Vec<app.Node> {
+    let at: u64 = 0
+    kids_of(html, mut at)
+}
+priv fn kids_of(s: str, mut at: u64) -> Vec<app.Node> {
+    let out: Vec<app.Node> = []
+    while at < s.len() {
+        if s.byte(at) != '<' {
+            let end = std.text.find_from(s, "<", at) ?? s.len()
+            out.push(.Text { s: unescaped(s[at..end].clone()) })
+            at = end
+            continue
+        }
+        let close = std.text.find_from(s, ">", at) ?? return out
+        if s.byte(at + 1) == '/' { at = close + 1; return out }
+        let inside = s[at + 1..close].clone()
+        at = close + 1
+        let alone = inside.ends_with("/")
+        if alone { inside = inside[..inside.len() - 1].trim().clone() }
+        let words = parts_of(inside, ' ')
+        if words.is_empty() { continue }
+        let e = app.El { tag: words[0].trim().clone() }
+        for w in words[1..] {
+            let two = parts_of(w.trim(), '=')
+            if two.is_empty() { continue }
+            e.attrs.push((two[0].clone(), if two.len() > 1 { unescaped(two[1].replace("\"", "").replace("'", "")) } else { "" }))
+        }
+        if !alone && !["br", "img", "input", "hr"].any({ t => t == e.tag }) { e.kids = kids_of(s, mut at) }
+        out.push(.El(e))
+    }
+    out
+}
+priv fn unescaped(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+}

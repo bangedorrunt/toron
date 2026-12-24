@@ -1,0 +1,66 @@
+/// A page of the example that `play` runs, as a picture: how it looks can be seen where no window opens.
+namespace desk
+
+/// `OUT.png [WIDTH HEIGHT] [light|dark] [WORDS TO PRESS]...`
+fn example(args: Vec<str>) -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
+    let d = Desk.new("web") catch { _ => { std.sys.Stdio.eprintln("toron: web/app.css is not here"); return 1 } }
+    let press: Vec<str> = []
+    let sizes: Vec<f32> = []
+    for a in args[1..] { if a == "light" || a == "dark" { d.dark = a == "dark" } else if std.text.is_ascii_digit(a.byte(0)) { sizes.push(number(a)) } else { press.push(a.clone()) } }
+    if sizes.len() == 2 { d.wide = sizes[0]; d.tall = sizes[1] }
+    d.play()
+    let r = ui.app.Runner.open_headless<Win, Say>()
+    defer { r.close() }
+    let step: u64 = 0
+    let done = false
+    while step < press.len() + 4 && r.next(mut d, { d, mut sh => shell(d, mut sh) }, { _, d, mut v => d.page.show(d.icons, mut v) }, { mut d, move say, mut _c => d.on(say) }) {
+        let window = r.window_handle(.Main)
+        if step > 0 && step <= press.len() && !d.clicks(press[step - 1]) { std.sys.Stdio.eprintln("nothing says ${press[step - 1]}") }
+        d.draw(window)
+        r.invalidate_all()
+        step += 1
+        if step == press.len() + 4 { let _ = r.with_window(.Main) { mut w => done = w.screenshot(args[0]) } }
+    }
+    if done { 0 } else { std.sys.Stdio.eprintln("toron: no picture came of it"); 1 }
+}
+
+/// The box with these words, and the middle of it in the window.
+fn Desk.middle(d: Desk, words: str) -> Option<(f32, f32)> {
+    for way in 0..3 {
+        for i in 0..d.page.bits.len() {
+            let b = d.page.bits[i]
+            if b.w <= 0.0 || !(if way == 0 { b.label == words } else if way == 1 { b.text.trim() == words } else { b.text.starts_with(words) }) { continue }
+            let (x, y, w, h) = d.page.rect(i.to_u32())
+            return .Some((x + w / 2.0, y + h / 2.0))
+        }
+    }
+    .None
+}
+/// Puts the pointer there and presses.
+fn Desk.clicks(mut d: Desk, words: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let (x, y) = d.middle(words) ?? return false
+    d.on(.Down { x, y, clicks: 1, shift: false })
+    d.on(.Up { x, y })
+    if d.stale { d.draw(d.window) }
+    true
+}
+/// Fills the app with the projects of the example, as after a morning's work.
+fn Desk.play(mut d: Desk) needs { std.sys.Clock } {
+    let p = play.Play {}
+    let now = std.time.wall_ns() / 1_000_000 - 90_000
+    p.tick(now)
+    for path in ["~/lantern", "~/code/quay"] { let _ = p.ask("wish", "{\"Folder\":{\"path\":\"$path\",\"begin\":false}}") }
+    d.hear(mut p)
+    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":\"opencode:opencode/muse-ember-1.1-free\",\"most\":3,\"panes\":\"rex\",\"stand\":\"\",\"crew_stand\":\"\",\"first\":false}}}"
+    let want = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"
+    let _ = p.ask("p/1/tell", tell.replace("NAME", "ada").replace("MODEL", "claude:opus").replace("WORDS", "No new dependencies. Ask me before anything that changes the database."))
+    let _ = p.ask("p/2/tell", tell.replace("NAME", "june").replace("MODEL", "opencode:opencode/muse-ember-1.1-free").replace("WORDS", ""))
+    let _ = p.ask("p/2/tell", want.replace("TEXT", "Limit public search to 60 calls a minute"))
+    for k in 0..60 { p.tick(now + (k * 500).to_i64()) }
+    let _ = p.ask("p/1/tell", want.replace("TEXT", "Queue edits made offline and send them when the connection is back"))
+    for k in 60..150 { p.tick(now + (k * 500).to_i64()) }
+    d.hear(mut p)
+    d.model.now = std.time.wall_ns() / 1_000_000
+    for path in d.model.wants() { for l in p.said(path).split("\n") { if (try std.json.decode<core.Said>(l)) is .Ok(s) { d.model.hear(path, s) } } }
+}
+priv fn Desk.hear(mut d: Desk, mut p: play.Play) { for l in p.feed().split("\n") { if l != "" { let _ = d.model.feed(l) } } }

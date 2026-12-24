@@ -1,0 +1,84 @@
+/// What lies where on a page that is laid out.
+namespace desk
+
+/// Where `i` stands in the window: left, top, wide and high.
+pub fn Page.rect(p: Page, i: u32) -> (f32, f32, f32, f32) {
+    let b = p.bits[i.to_u64()]
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    let at = i
+    let first = true
+    while at != 0 {
+        let c = p.bits[at.to_u64()]
+        let l = p.looks[c.look.to_u64()]
+        if !first { y -= c.rolled }
+        x += c.x
+        y += c.y
+        if !(c.kind is .Words) { x += l.moved.x + l.moved_of.x * c.w; y += l.moved.y + l.moved_of.y * c.h }
+        at = c.up
+        first = false
+    }
+    (x, y, b.w, b.h)
+}
+
+/// What a pointer at `x`, `y` is over: the innermost of what lies on top.
+pub fn Page.hit(p: Page, x: f32, y: f32) -> Option<u32> {
+    let best: Option<u32> = .None
+    if !p.bits.is_empty() { p.seek(0, x, y, mut best) }
+    best
+}
+priv fn Page.seek(p: Page, i: u32, x: f32, y: f32, mut best: Option<u32>) {
+    for k in p.order(i) {
+        let b = p.bits[k.to_u64()]
+        let l = p.looks[b.look.to_u64()]
+        if !l.shown { continue }
+        let words = b.kind is .Words
+        let (bx, by) = (x - b.x - if words { 0.0 } else { l.moved.x + l.moved_of.x * b.w }, y - b.y - if words { 0.0 } else { l.moved.y + l.moved_of.y * b.h })
+        let in_it = bx >= 0.0 && by >= 0.0 && bx < b.w && by < b.h
+        if in_it && !l.through && (!words || b.runs.is_empty()) { best = .Some(k) }
+        if in_it || !(l.cuts || l.scrolls) { p.seek(k, bx, by + b.rolled, mut best) }
+    }
+}
+
+/// The children that are drawn, the topmost last.
+fn Page.order(p: Page, i: u32) -> Vec<u32> {
+    let b = p.bits[i.to_u64()]
+    let low: Vec<u32> = []
+    let high: Vec<u32> = []
+    for k in b.kids { if !p.bits[k.to_u64()].lined { low.push(k) } }
+    for k in b.runs { low.push(k) }
+    for k in low { if p.looks[p.bits[k.to_u64()].look.to_u64()].over > 0 || p.looks[p.bits[k.to_u64()].look.to_u64()].stand is .Window { high.push(k) } }
+    low.retain({ k => !high.contains(k) })
+    high.sort_by({ a, b => p.looks[p.bits[a.to_u64()].look.to_u64()].over.cmp(p.looks[p.bits[b.to_u64()].look.to_u64()].over) })
+    for k in high { low.push(k) }
+    low
+}
+
+/// `i` and what it stands in, from the inside out.
+pub fn Page.chain(p: Page, i: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = i
+    while at != 0 { out.push(at); at = p.bits[at.to_u64()].up }
+    out
+}
+/// The innermost from `i` out that `is`.
+pub fn Page.near(p: Page, i: u32, is: |Bit| -> bool) -> Option<u32> { for k in p.chain(i) { if is(p.bits[k.to_u64()]) { return .Some(k) } }; .None }
+pub fn Page.scroller(p: Page, i: u32) -> Option<u32> { for k in p.chain(i) { let b = p.bits[k.to_u64()]; if p.looks[b.look.to_u64()].scrolls && b.full > b.h + 0.5 { return .Some(k) } }; .None }
+
+pub fn Bit.has(b: Bit, class: str) -> bool { b.class.contains(" $class ") }
+/// The first there is with this class.
+pub fn Page.first(p: Page, class: str) -> Option<u32> { for i in 0..p.bits.len() { if p.bits[i].has(class) { return .Some(i.to_u32()) } }; .None }
+
+/// The box at the end of a way from the top of the page.
+pub fn Page.at(p: Page, way: Vec<u64>) -> Option<u32> {
+    let at: u32 = 0
+    for k in p.bits[0].kids { at = k; break }
+    for n in way {
+        let next: Option<u32> = .None
+        for k in p.bits[at.to_u64()].kids { if p.bits[k.to_u64()].nth == .Some(n) { next = .Some(k) } }
+        at = next?
+    }
+    .Some(at)
+}
+
+/// What names a place on the page however it is drawn: the keys of all that it stands in.
+pub fn Page.name(p: Page, i: u32) -> str { let out = p.bits[i.to_u64()].class.clone(); for k in p.chain(i) { if p.bits[k.to_u64()].key != "" { out.push("/"); out.push(p.bits[k.to_u64()].key) } }; out }

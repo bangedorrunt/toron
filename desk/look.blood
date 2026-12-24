@@ -1,0 +1,466 @@
+/// What the rules come to for one element: sizes, colors and how it lays out what is in it.
+namespace desk
+
+/// A length: so many points, and a share of what it is measured against.
+@derive(Copy, Eq)
+pub struct Len { pub pt: f32 = 0.0, pub of: f32 = 0.0 }
+fn Len.at(l: Len, whole: f32) -> f32 { l.pt + l.of * whole }
+
+/// A color as the sheet writes it.
+@derive(Copy, Eq)
+pub struct Ink { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub enum Flow { Block, Row, Column, Grid, Inline, Gone, Through }
+@derive(Copy, Eq)
+pub enum Spare { Start, Center, End, Between, Stretch }
+@derive(Copy, Eq)
+pub enum Track { Pt { n: f32 }, Share { n: f32 }, Auto }
+/// Where it stands: in line with the others, or by itself against the box it is in, or the window.
+@derive(Copy, Eq)
+pub enum Stand { InLine, Box, Free, Window }
+
+/// Four sides, from the top round to the left.
+@derive(Copy, Eq)
+pub struct Sides { pub t: Option<Len> = .None, pub r: Option<Len> = .None, pub b: Option<Len> = .None, pub l: Option<Len> = .None }
+priv fn Sides.none() -> Sides { let z = Option.Some(Len {}); Sides { t: z, r: z, b: z, l: z } }
+
+/// Between columns, and between rows.
+@derive(Copy, Eq)
+pub struct Two { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+pub struct Look {
+    // What is handed down.
+    pub color: Ink = Ink { a: 1.0 }
+    pub size: f32 = 14.5
+    pub weight: f32 = 400.0
+    pub mono: bool = false
+    pub even: bool = false
+    pub line: f32 = 1.5
+    pub to: Spare = .Start
+    pub nowrap: bool = false
+    pub pre: bool = false
+    /// How far it stands from where it would, and by which part of its own size.
+    pub moved: Two = Two {}
+    pub moved_of: Two = Two {}
+    pub shown: bool = true
+    /// A pointer goes through it, to what lies under it.
+    pub through: bool = false
+    pub struck: bool = false
+    pub under: bool = false
+    // What is its own.
+    pub flow: Flow = .Inline
+    pub back: bool = false
+    /// A row or a box that stands among words.
+    pub inline: bool = false
+    pub wrap: bool = false
+    pub gap: Two = Two {}
+    pub along: Spare = .Start
+    pub across: Spare = .Stretch
+    pub cols: Vec<Track> = []
+    /// Which columns it takes, from one; none when it goes where there is room.
+    pub col_from: u64 = 0
+    pub col_to: u64 = 0
+    pub grow: f32 = 0.0
+    pub shrink: bool = true
+    pub basis: Option<Len> = .None
+    pub w: Option<Len> = .None
+    pub h: Option<Len> = .None
+    pub min_w: Option<Len> = .None
+    pub min_h: Option<Len> = .None
+    pub max_w: Option<Len> = .None
+    pub max_h: Option<Len> = .None
+    pub pad: Sides = Sides.none()
+    pub out: Sides = Sides.none()
+    pub stand: Stand = .InLine
+    pub at: Sides = Sides {}
+    pub over: u64 = 0
+    pub fill: Ink = Ink {}
+    /// Colors that run from one side to the other: from the top down, or from a spot.
+    pub fades: Option<(Ink, Ink)> = .None
+    pub glows: Vec<(Ink, f32, f32, f32, f32)> = []
+    pub round: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub whole_round: bool = false
+    /// Lines at the sides, and a ring round it.
+    pub edges: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub edge: Ink = Ink {}
+    pub ring_w: f32 = 0.0
+    pub ring: Ink = Ink {}
+    pub cast_dy: f32 = 0.0
+    pub cast_blur: f32 = 0.0
+    pub cast: Ink = Ink {}
+    pub glass: bool = false
+    pub dim: f32 = 1.0
+    pub cuts: bool = false
+    pub scrolls: bool = false
+    pub dots: bool = false
+    pub turned: f32 = 0.0
+    pub content: bool = false
+    pub marks: bool = false
+    /// It goes round all the time, or light runs over its words.
+    pub spins: bool = false
+    pub shines: bool = false
+    pub ratio: f32 = 0.0
+    /// While the pointer is over it.
+    pub hot: Option<(Ink, Ink, f32)> = .None
+    vars: Option<u32> = .None
+}
+
+/// What a browser gives an element before any rule.
+priv fn born(tag: str, up: Look) -> Look {
+    let l = Look { color: up.color, size: up.size, weight: up.weight, mono: up.mono, even: up.even, line: up.line, to: up.to, nowrap: up.nowrap, pre: up.pre, shown: up.shown, through: up.through, struck: up.struck, under: up.under, marks: up.marks }
+    l.flow = if ["span", "b", "i", "small", "code", "a", "kbd", "time", "strong", "em", "del", "br", "button", "select", "input", "label"].any({ t => t == tag }) { .Inline } else { .Block }
+    match tag {
+        "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "th" => { l.weight = 700.0 }
+        "small" => { l.size = up.size * 0.833 }
+        "del" => { l.struck = true }
+        "a" => { l.under = true }
+        "pre" => { l.pre = true; l.mono = true }
+        "table" => { l.flow = .Block }
+        "tr" => { l.flow = .Row }
+        "button" | "select" | "input" => { l.to = .Start; l.across = .Center }
+        "option" | "script" | "style" | "datalist" => { l.flow = .Gone }
+        _ => {}
+    }
+    match tag { "h1" => { l.size = up.size * 2.0 }, "h2" => { l.size = up.size * 1.5 }, "h3" => { l.size = up.size * 1.17 }, _ => {} }
+    if ["p", "ul", "ol", "h1", "h2", "h3", "h4", "pre", "blockquote"].any({ t => t == tag }) { let m = Option.Some(Len { pt: l.size }); l.out.t = m; l.out.b = m }
+    if tag == "ul" || tag == "ol" { l.pad.l = .Some(Len { pt: 40.0 }) }
+    l
+}
+
+/// The look of `spot`, or of the box a rule puts in it, from what it is handed.
+fn Sheet.worked_out(mut s: Sheet, spot: u32, up: Look, part: Part) -> Look {
+    s.over = false
+    let calm = s.once(spot, up, part, true)
+    s.over = true
+    let hot = s.once(spot, up, part, false)
+    s.over = false
+    if hot.fill != calm.fill || hot.color != calm.color || hot.dim != calm.dim { calm.hot = .Some((hot.fill, hot.color, hot.dim)) }
+    calm
+}
+
+priv fn Sheet.once(mut s: Sheet, spot: u32, up: Look, part: Part, first: bool) -> Look {
+    let tag = if part is .Whole { s.spots[spot.to_u64()].tag.clone() } else { "span" }
+    let l = born(tag, up)
+    let order = s.rules_for(spot, part)
+    let style = ""
+    if part is .Whole { for a in s.spots[spot.to_u64()].attrs { if a.name == "style" || a.name == "data-vars" { style.push(a.value); style.push(";") } } }
+    let own: Vec<Set> = []
+    let sets: Vec<Set> = []
+    for i in order { for x in s.rules[i].sets { if x.name.starts_with("--") { own.retain({ o => o.name != x.name }); own.push(x.clone()) } else { sets.push(x.clone()) } } }
+    for one in parts_of(style, ';') {
+        let colon = one.find(":") ?? continue
+        let x = Set { name: one[..colon].trim().clone(), value: one[colon + 1..].trim().clone() }
+        if x.name.starts_with("--") { own.retain({ o => o.name != x.name }); own.push(x) } else { sets.push(x) }
+    }
+    if first && part is .Whole {
+        // What it calls by name is settled here, for all that stand within.
+        s.spots[spot.to_u64()].vars = own.clone()
+        for i in 0..own.len() { let settled = s.said(own[i].value, spot, own[i].name); s.spots[spot.to_u64()].vars[i].value = settled }
+    }
+    for loud in [false, true] {
+        for x in sets { if x.loud == loud { let v = if x.value.contains("var(") || x.value.contains("light-dark(") { s.said(x.value, spot, "") } else { x.value.clone() }; s.set(mut l, x.name, v, up) } }
+    }
+    if l.shines { l.color = up.color; l.fades = .None; l.fill = Ink {} }
+    l
+}
+
+/// `value` with each name in it replaced by what it stands for there.
+priv fn Sheet.said(s: Sheet, value: str, spot: u32, not: str) -> str {
+    let out = value.clone()
+    for _ in 0..40 {
+        let from = out.find("var(") ?? break
+        let end = closing(out, from + 3)
+        let inner = out[from + 4..end].clone()
+        let comma = inner.find(",") ?? inner.len()
+        let name = inner[..comma].trim().clone()
+        let with = s.called(name, spot, name == not) ?? if comma < inner.len() { inner[comma + 1..].clone() } else { "" }
+        out = "${out[..from]}$with${out[end + 1..]}"
+    }
+    for _ in 0..20 {
+        let from = out.find("light-dark(") ?? break
+        let end = closing(out, from + 10)
+        let two = parts_of(out[from + 11..end], ',')
+        out = "${out[..from]}${(if s.dark && two.len() > 1 { two[1] } else { two[0] }).trim()}${out[end + 1..]}"
+    }
+    out
+}
+priv fn Sheet.called(s: Sheet, name: str, spot: u32, above: bool) -> Option<str> {
+    let at = if above { s.spots[spot.to_u64()].up } else { Option.Some(spot) }
+    while at is .Some(i) {
+        for v in s.spots[i.to_u64()].vars { if v.name == name { return .Some(v.value.clone()) } }
+        at = s.spots[i.to_u64()].up
+    }
+    .None
+}
+
+/// One thing a rule says.
+priv fn Sheet.set(s: Sheet, mut l: Look, name: str, v: str, up: Look) {
+    let w = parts_of(v, ' ')
+    if w.is_empty() { return }
+    match name {
+        "color" => { if v == "inherit" { l.color = up.color } else if s.ink(v, l) is .Some(c) { l.color = c } }
+        "font-size" => { l.size = if v.ends_with("em") && !v.ends_with("rem") { up.size * number(v) } else { s.len(v, up.size).at(up.size) } }
+        "font-weight" => { l.weight = number(v) }
+        "font-family" => { l.mono = v.contains("mono") }
+        "font" => {
+            if v == "inherit" { l.size = up.size; l.weight = up.weight; l.mono = up.mono; l.line = up.line; return }
+            for x in w {
+                let slash = parts_of(x, '/')
+                let f = slash[0]
+                if ["400", "500", "600", "700"].any({ n => n == f }) { l.weight = number(f); continue }
+                if f.contains("px") || f.starts_with("calc") { l.size = s.len(f, up.size).pt; if slash.len() > 1 { l.line = number(slash[1]) }; continue }
+                if f.contains("mono") { l.mono = true }
+            }
+        }
+        "font-variant-numeric" => { l.even = true }
+        "line-height" => { l.line = number(v) }
+        "text-align" => { l.to = match v { "center" => .Center, "right" | "end" => .End, _ => .Start } }
+        "white-space" => { l.nowrap = v == "nowrap" || v == "pre"; l.pre = v.starts_with("pre") }
+        "pointer-events" => { l.through = v == "none" }
+        "visibility" => { l.shown = v != "hidden" }
+        "text-decoration" => { l.struck = v.contains("line-through"); l.under = v.contains("underline") }
+        "text-overflow" => { l.dots = v == "ellipsis" }
+        "display" => { l.inline = v.starts_with("inline-"); l.flow = match v { "none" => .Gone, "flex" | "inline-flex" => if l.flow is .Column { .Column } else { .Row }, "grid" | "inline-grid" => .Grid, "block" => .Block, "contents" => .Through, "inline-block" => .Block, _ => .Inline } }
+        "flex-direction" => { l.flow = if v.starts_with("column") { .Column } else { .Row }; l.back = v.ends_with("reverse") }
+        "flex-wrap" => { l.wrap = v == "wrap" }
+        "gap" => { let a = s.len(w[0], l.size).pt; l.gap = if w.len() > 1 { Two { x: s.len(w[1], l.size).pt, y: a } } else { Two { x: a, y: a } } }
+        "justify-content" => { l.along = spare(v) }
+        "align-items" => { l.across = spare(v) }
+        "justify-items" => { l.along = spare(v) }
+        "place-items" => { l.along = .Center; l.across = .Center }
+        "align-content" => { l.across = spare(v) }
+        "grid-template-columns" => { l.cols = s.tracks(v, l.size) }
+        "grid-column" => { let p = v.split("/"); let a = number(p[0]).to_u64(); l.col_from = a; l.col_to = if p.len() > 1 { number(p[1]).to_u64() } else { a + 1 } }
+        "flex" => {
+            if v == "none" { l.grow = 0.0; l.shrink = false } else {
+                l.grow = number(w[0]); l.shrink = w.len() < 2 || w[1] != "0"
+                l.basis = if w.len() > 2 && w[2] != "auto" { .Some(s.len(w[2], l.size)) } else if w.len() > 2 { .None } else { .Some(Len {}) }
+            }
+        }
+        "width" => { l.w = s.may(v, l.size) }
+        "height" => { l.h = s.may(v, l.size) }
+        "min-width" => { l.min_w = s.may(v, l.size) }
+        "min-height" => { l.min_h = s.may(v, l.size) }
+        "max-width" => { l.max_w = s.may(v, l.size) }
+        "max-height" => { l.max_h = s.may(v, l.size) }
+        "aspect-ratio" => { l.ratio = number(v) }
+        "padding" => { l.pad = s.sides(w, l.size) }
+        "padding-top" => { l.pad.t = s.may(v, l.size) }
+        "padding-right" => { l.pad.r = s.may(v, l.size) }
+        "padding-bottom" => { l.pad.b = s.may(v, l.size) }
+        "padding-left" => { l.pad.l = s.may(v, l.size) }
+        "margin" => { l.out = s.sides(w, l.size) }
+        "margin-top" => { l.out.t = s.may(v, l.size) }
+        "margin-right" => { l.out.r = s.may(v, l.size) }
+        "margin-bottom" => { l.out.b = s.may(v, l.size) }
+        "margin-left" => { l.out.l = s.may(v, l.size) }
+        "position" => { l.stand = match v { "relative" | "sticky" => .Box, "absolute" => .Free, "fixed" => .Window, _ => .InLine } }
+        "inset" => { l.at = s.sides(w, l.size) }
+        "top" => { l.at.t = s.may(v, l.size) }
+        "right" => { l.at.r = s.may(v, l.size) }
+        "bottom" => { l.at.b = s.may(v, l.size) }
+        "left" => { l.at.l = s.may(v, l.size) }
+        "animation" => { l.spins = v.starts_with("spin"); l.shines = v.starts_with("shine") }
+        "translate" => { let a = s.sides(w, l.size); l.moved = Two { x: side(a.t, 0.0), y: if w.len() > 1 { side(a.r, 0.0) } else { 0.0 } }; l.moved_of = Two { x: if a.t is .Some(x) { x.of } else { 0.0 }, y: if a.r is .Some(y) && w.len() > 1 { y.of } else { 0.0 } } }
+        "z-index" => { l.over = number(v).to_u64() }
+        "background" | "background-color" => {
+            l.fill = Ink {}; l.fades = .None; l.glows = []
+            for x in parts_of(v, ',') {
+                let x = x.trim()
+                if x.starts_with("radial-gradient(") { if s.glow(x, l) is .Some(g) { l.glows.push(g) }; continue }
+                if x.starts_with("linear-gradient(") { l.fades = s.fade(x, l); continue }
+                if s.ink(parts_of(x, ' ')[0], l) is .Some(c) { l.fill = c }
+            }
+        }
+        "border-radius" => {
+            if v == "inherit" { l.round = up.round; return }
+            if v == "50%" { l.whole_round = true; return }
+            l.whole_round = false
+            let r = [s.len(x, l.size).pt for x in w]
+            l.round = match r.len() { 1 => [r[0], r[0], r[0], r[0]], 2 => [r[0], r[1], r[0], r[1]], 3 => [r[0], r[1], r[2], r[1]], _ => [r[0], r[1], r[2], r[3]] }
+        }
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let n = number(w[0])
+            match name { "border" => { l.edges = [n, n, n, n] }, "border-top" => { l.edges[0] = n }, "border-right" => { l.edges[1] = n }, "border-bottom" => { l.edges[2] = n }, _ => { l.edges[3] = n } }
+            if w.len() > 2 && s.ink(w[2], l) is .Some(c) { l.edge = c }
+        }
+        "border-color" => { if s.ink(v, l) is .Some(c) { l.edge = c } }
+        "box-shadow" => {
+            l.ring_w = 0.0; l.cast = Ink {}
+            for x in parts_of(v, ',') {
+                let p = parts_of(x.trim(), ' ')
+                if p.len() < 4 || p[0] == "inset" { continue }
+                let c = s.ink(p[p.len() - 1], l) ?? continue
+                let wide = if p.len() > 4 { number(p[3]) } else { 0.0 }
+                if number(p[2]) == 0.0 { l.ring_w = wide; l.ring = c } else if c.a > l.cast.a { l.cast_dy = number(p[1]); l.cast_blur = number(p[2]); l.cast = c }
+            }
+        }
+        "backdrop-filter" => { l.glass = v != "none" }
+        "opacity" => { l.dim = number(v) }
+        "overflow" => { l.cuts = v != "visible"; l.scrolls = v == "auto" }
+        "overflow-x" => { l.cuts = true }
+        "overflow-y" => { l.cuts = true; l.scrolls = v == "auto" }
+        "rotate" => { l.turned = number(v) }
+        "content" => { l.content = true }
+        "list-style" => { l.marks = false }
+        _ => {}
+    }
+}
+
+priv fn spare(v: str) -> Spare { match v { "center" => .Center, "end" | "flex-end" => .End, "space-between" => .Between, "stretch" => .Stretch, _ => .Start } }
+
+priv fn Sheet.sides(s: Sheet, w: Vec<str>, em: f32) -> Sides {
+    let a = [s.may(x, em) for x in w]
+    match a.len() { 1 => Sides { t: a[0], r: a[0], b: a[0], l: a[0] }, 2 => Sides { t: a[0], r: a[1], b: a[0], l: a[1] }, 3 => Sides { t: a[0], r: a[1], b: a[2], l: a[1] }, _ => Sides { t: a[0], r: a[1], b: a[2], l: a[3] } }
+}
+
+/// `None` for `auto` and `none`.
+fn Sheet.may(s: Sheet, v: str, em: f32) -> Option<Len> { if v == "auto" || v == "none" || v == "max-content" { .None } else { .Some(s.len(v, em)) } }
+
+fn Sheet.len(s: Sheet, v: str, em: f32) -> Len {
+    let v = v.trim()
+    if v.starts_with("calc(") { return s.sum(v[5..closing(v, 4)], em) }
+    for (name, least) in [("min(", true), ("max(", false)] {
+        if !v.starts_with(name) { continue }
+        let out: Option<Len> = .None
+        for x in parts_of(v[4..closing(v, 3)], ',') {
+            let n = s.sum(x.trim(), em)
+            // A share is not known here; a number of points is the closer answer.
+            out = match out { .Some(o) => if (n.pt < o.pt) == least && n.of == 0.0 || o.of > 0.0 { .Some(n) } else { .Some(o) }, .None => .Some(n) }
+        }
+        return out ?? Len {}
+    }
+    if v.starts_with("(") { return s.sum(v[1..closing(v, 0)], em) }
+    if v.starts_with("env(") { return Len {} }
+    let n = number(v)
+    if v.ends_with("%") { Len { of: n / 100.0 } } else if v.ends_with("vw") { Len { pt: n * s.wide / 100.0 } } else if v.ends_with("dvh") || v.ends_with("vh") { Len { pt: n * s.tall / 100.0 } } else if v.ends_with("ch") { Len { pt: n * em * 0.55 } } else if v.ends_with("em") { Len { pt: n * em } } else { Len { pt: n } }
+}
+
+/// Lengths added up, with what multiplies and divides them.
+priv fn Sheet.sum(s: Sheet, v: str, em: f32) -> Len {
+    let at: u64 = 0
+    let deep: u64 = 0
+    let from: u64 = 0
+    let sign: f32 = 1.0
+    let out = Len {}
+    while at <= v.len() {
+        let c: u8 = if at < v.len() { v.byte(at) } else { '+' }
+        if c == '(' { deep += 1 }
+        if c == ')' { deep -= 1 }
+        let ends = at == v.len() || deep == 0 && (c == '+' || c == '-') && at > 0 && v.byte(at - 1) == ' '
+        if ends {
+            let part = v[from..at].trim()
+            if part.len() > 0 { let p = s.product(part, em); out.pt += sign * p.pt; out.of += sign * p.of }
+            sign = if c == '-' { -1.0 } else { 1.0 }
+            from = at + 1
+        }
+        at += 1
+    }
+    out
+}
+priv fn Sheet.product(s: Sheet, v: str, em: f32) -> Len {
+    let out: Option<Len> = .None
+    let by: f32 = 1.0
+    let deep: u64 = 0
+    let from: u64 = 0
+    let op: u8 = '*'
+    for at in 0..v.len() + 1 {
+        let c: u8 = if at < v.len() { v.byte(at) } else { '*' }
+        if c == '(' { deep += 1 }
+        if c == ')' { deep -= 1 }
+        if !(at == v.len() || deep == 0 && (c == '*' || c == '/')) { continue }
+        let part = v[from..at].trim()
+        let bare = part.len() > 0 && std.text.is_ascii_digit(part.byte(part.len() - 1))
+        if bare { let n = number(part); by = if op == '/' { by / n } else { by * n } } else { out = .Some(s.len(part, em)) }
+        op = c
+        from = at + 1
+    }
+    let l = out ?? Len { pt: 1.0 }
+    Len { pt: l.pt * by, of: l.of * by }
+}
+
+priv fn Sheet.tracks(s: Sheet, v: str, em: f32) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for x in parts_of(v, ' ') {
+        if x.starts_with("repeat(") {
+            let p = parts_of(x[7..closing(x, 6)], ',')
+            for _ in 0..number(p[0]).to_u64() { for t in s.tracks(std.text.join(p[1..].to_vec(), ","), em) { out.push(t) } }
+            continue
+        }
+        if x.starts_with("minmax(") { let p = parts_of(x[7..closing(x, 6)], ','); let top = p[1].trim(); out.push(if top.ends_with("fr") { .Share { n: number(top) } } else { .Pt { n: s.len(top, em).pt } }); continue }
+        out.push(if x == "auto" { .Auto } else if x.ends_with("fr") { .Share { n: number(x) } } else { .Pt { n: s.len(x, em).pt } })
+    }
+    out
+}
+
+// Colors
+
+priv fn hex(b: u8) -> f32 { (if b >= 'a' { b - 'a' + 10 } else if b >= 'A' { b - 'A' + 10 } else { b - '0' }).to_f32() }
+
+fn Sheet.ink(s: Sheet, v: str, l: Look) -> Option<Ink> {
+    let v = v.trim().clone()
+    if v == "none" || v == "transparent" { return .Some(Ink {}) }
+    if v == "currentColor" { return .Some(l.color) }
+    if v.starts_with("#") {
+        if v.len() < 7 { return .Some(Ink { r: hex(v.byte(1)) / 15.0, g: hex(v.byte(2)) / 15.0, b: hex(v.byte(3)) / 15.0, a: 1.0 }) }
+        return .Some(Ink { r: (hex(v.byte(1)) * 16.0 + hex(v.byte(2))) / 255.0, g: (hex(v.byte(3)) * 16.0 + hex(v.byte(4))) / 255.0, b: (hex(v.byte(5)) * 16.0 + hex(v.byte(6))) / 255.0, a: 1.0 })
+    }
+    if v.starts_with("rgb") {
+        let open = v.find("(") ?? return .None
+        let p = [number(x.trim()) for x in parts_of(v[open + 1..v.len() - 1], ',')]
+        if p.len() < 3 { return .None }
+        return .Some(Ink { r: p[0] / 255.0, g: p[1] / 255.0, b: p[2] / 255.0, a: if p.len() > 3 { p[3] } else { 1.0 } })
+    }
+    if v.starts_with("hsl") {
+        let open = v.find("(") ?? return .None
+        let halves = parts_of(v[open + 1..v.len() - 1], '/')
+        let p = parts_of(halves[0].trim(), ' ')
+        if p.len() < 3 { return .None }
+        return .Some(hsl(s.len(p[0], 1.0).pt, number(p[1]) / 100.0, number(p[2]) / 100.0, if halves.len() > 1 { s.len(halves[1], 1.0).pt } else { 1.0 }))
+    }
+    if v.starts_with("color-mix(") {
+        let p = parts_of(v[10..v.len() - 1], ',')
+        if p.len() < 3 { return .None }
+        let (a, b) = (parts_of(p[1].trim(), ' '), parts_of(p[2].trim(), ' '))
+        let x = s.ink(a[0], l)?
+        let y = s.ink(b[0], l)?
+        let share = if a.len() > 1 { number(a[1]) / 100.0 } else if b.len() > 1 { 1.0 - number(b[1]) / 100.0 } else { 0.5 }
+        return .Some(mixed(x, y, share))
+    }
+    .None
+}
+/// So much of `x`, and the rest of `y`.
+fn mixed(x: Ink, y: Ink, share: f32) -> Ink {
+    let a = x.a * share + y.a * (1.0 - share)
+    if a <= 0.0 { return Ink {} }
+    let k = x.a * share / a
+    Ink { r: x.r * k + y.r * (1.0 - k), g: x.g * k + y.g * (1.0 - k), b: x.b * k + y.b * (1.0 - k), a }
+}
+priv fn hsl(h: f32, s: f32, l: f32, a: f32) -> Ink {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s
+    let turn = h / 60.0
+    let turn = turn - (turn / 6.0).floor() * 6.0
+    let x = c * (1.0 - (turn - (turn / 2.0).floor() * 2.0 - 1.0).abs())
+    let m = l - c / 2.0
+    let none: f32 = 0.0
+    let (r, g, b) = if turn < 1.0 { (c, x, none) } else if turn < 2.0 { (x, c, none) } else if turn < 3.0 { (none, c, x) } else if turn < 4.0 { (none, x, c) } else if turn < 5.0 { (x, none, c) } else { (c, none, x) }
+    Ink { r: r + m, g: g + m, b: b + m, a }
+}
+
+/// A light with its color, how far it reaches and where it stands, as shares of the box.
+priv fn Sheet.glow(s: Sheet, v: str, l: Look) -> Option<(Ink, f32, f32, f32, f32)> {
+    let p = parts_of(v[16..closing(v, 15)], ',')
+    let at = parts_of(p[0], ' ')
+    if at.len() < 5 { return .None }
+    let c = s.ink(p[1], l)?
+    .Some((c, number(at[0]), number(at[1]), number(at[3]) / 100.0, number(at[4]) / 100.0))
+}
+priv fn Sheet.fade(s: Sheet, v: str, l: Look) -> Option<(Ink, Ink)> {
+    let p = parts_of(v[16..closing(v, 15)], ',')
+    // It may begin with the way it runs.
+    let first = if p.len() > 2 { p[1].clone() } else { p[0].clone() }
+    let a = s.ink(parts_of(first.trim(), ' ')[0], l)?
+    let b = s.ink(parts_of(p[p.len() - 1].trim(), ' ')[0], l)?
+    .Some((a, b))
+}

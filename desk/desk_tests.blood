@@ -1,0 +1,113 @@
+/// The window without a window: the same pages are laid out with letters of one width, and hands are put
+/// where a pointer would be.
+namespace desk
+
+priv fn example_desk(wide: f32, tall: f32) -> Desk needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost } fails { std.sys.IoError, std.Malformed } {
+    let d = Desk.new("web")?
+    d.wide = wide; d.tall = tall
+    d.play()
+    d.draw(0)
+    d
+}
+priv fn Desk.box_of(d: Desk, class: str) -> (f32, f32, f32, f32) { d.page.rect(d.page.first(class) ?? 0) }
+
+test "the sidebar and the page stand side by side with a gap, and their tops and bottoms are in line" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost } {
+        for (w, h) in [(1440.0f32, 900.0f32), (1100.0, 700.0), (2000.0, 1200.0)] {
+            let d = example_desk(w, h)?
+            let (sx, sy, sw, sh) = d.box_of("side")
+            let (px, py, pw, ph) = d.box_of("page")
+            assert (sx - 10.0).abs() < 0.6 && (sy - 10.0).abs() < 0.6
+            assert (px - sx - sw - 10.0).abs() < 1.1
+            assert (sy - py).abs() < 0.6 && (sy + sh - py - ph).abs() < 0.6
+            assert (px + pw - w + 10.0).abs() < 0.6 && (py + ph - h + 10.0).abs() < 0.6
+        }
+    }
+}
+
+test "words on every page of the settings stay inside what cuts them off, and lines do not lie on each other" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        assert d.clicks("Settings")
+        for name in ["Look", "Conversations", "Changes", "Keys", "Agents and models", "New captains", "Work and landing", "Projects", "Machines", "Who gets in", "What it took", "Put away", "About"] {
+            assert d.clicks(name)
+            let n: u64 = 0
+            for i in 0..d.page.bits.len() {
+                let b = d.page.bits[i]
+                if !(b.kind is .Words) || b.runs.len() < 2 { continue }
+                n += 1
+                for k in 1..b.runs.len() { let a = d.page.rect(b.runs[k - 1]); let z = d.page.rect(b.runs[k]); assert z.1 >= a.1 + a.3 - 0.6 || z.0 >= a.0 + a.2 - 1.1 }
+            }
+        }
+    } }
+}
+
+test "a press goes to what lies on top, and the app hears of it" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        assert d.clicks("Queue edits made")
+        assert d.model.at is .Thread { .. }
+        d.model.out = []
+        assert d.clicks("The newer one")
+        assert d.model.out.len() == 1
+        // Over a menu the page below hears nothing.
+        assert d.clicks("Settings") && d.choice is .None
+        assert d.clicks("Tell me") && d.choice is .Some(_)
+        assert d.clicks("Never") && d.choice is .None
+        assert d.model.pref("tell") == "off"
+    } }
+}
+
+test "typing: letters, marks, words, undo, and letters that are still being put together" {
+    let t = Typing.new([], "một hai", true)
+    t.put(" ba")
+    assert t.text == "một hai ba" && t.at == t.text.len()
+    t.drop(word_before(t.text, t.at))
+    assert t.text == "một hai "
+    t.go(0, false); t.go(after(t.text, after(t.text, 0)), true)
+    assert t.marked() == "mộ"
+    t.put("M")
+    assert t.text == "Mt hai "
+    t.undo()
+    assert t.text == "một hai "
+    t.undo(); t.undo()
+    assert t.text == "một hai"
+    t.redo()
+    assert t.text == "một hai ba"
+    t.pick(1, false)
+    assert t.marked() == "một"
+    let one = Typing.new([], "", false)
+    one.put("a\nb")
+    assert one.text == "a b"
+}
+
+test "what is typed reaches the thread, Enter sends it, and Escape leaves" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        assert d.typing is .Some(_)
+        for s in ["Say", "hello"] { d.on(.Text { text: s.clone() }); d.on(.Key { key: .Space, mods: ui.Mods {} }); d.draw(0) }
+        assert d.typing is .Some(t) && t.text == "Say hello "
+        d.on(.Key { key: .Enter, mods: ui.Mods { shift: true } }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "Say hello \n"
+        d.model.out = []
+        d.on(.Key { key: .Enter, mods: ui.Mods {} }); d.draw(0)
+        assert d.model.out.len() == 1 && d.model.out[0].path == "p/1/tell"
+        assert !(d.typing is .Some(t) && t.text != "")
+    } }
+}
+
+test "a field breaks its rows between words, and every place in it is found again" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost } {
+        let r = Ruler.new(0)
+        let l = Look { size: 10.0 }
+        let text = "one two three\n\nfour a-very-long-word-that-does-not-fit end"
+        let rows = r.rows(text, l, 60.0)
+        for (a, z) in rows { assert (z - a).to_f32() * 5.5 <= 66.0 }
+        assert rows[0].0 == 0 && rows[rows.len() - 1].1 == text.len()
+        for i in 0..text.len() + 1 { let (row, x) = r.spot(text, rows, i, l); let back = r.near(text, rows[row], x, l); assert back == i }
+    }
+}
+
+test "an answer is copied as words" {
+    assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
+}

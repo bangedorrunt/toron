@@ -1,0 +1,355 @@
+/// The app's own style sheet, `web/app.css`, read for a native window: one look for the browser, the
+/// phone and the Mac. It knows what that file uses and no more; what it doesn't know is passed over.
+namespace desk
+
+/// One rule: whom it is for, and what it says.
+priv struct Rule { sel: Vec<Step>, part: Part, weight: u64, media: str, sets: Vec<Set> }
+struct Set { name: str, value: str, loud: bool = false }
+
+/// The element itself, or a box that a rule puts at its start or end.
+@derive(Copy, Eq)
+pub enum Part { Whole, Before, After, Hint, Never }
+
+/// One step of a selector, and how it follows the one before it.
+priv struct Step { by: By, tests: Vec<Test> }
+@derive(Copy, Eq)
+priv enum By { Within, Child, Next }
+priv enum Test {
+    Tag { name: str }
+    Class { name: str }
+    Attr { name: str, value: str }
+    Not { steps: Vec<Vec<Step>> }
+    Is { steps: Vec<Vec<Step>> }
+    Root, First, Last, LastOfTag, Empty, Hover, Focus, Never
+}
+
+/// The sheet, and every look worked out so far. A look depends on the element, on what it stands in
+/// and on the one before it, so each kind of place is worked out once.
+pub struct Sheet {
+    rules: Vec<Rule>
+    /// Rules by the class, tag or `*` of their last step.
+    by: std.Map<str, Vec<u64>>
+    pub wide: f32 = 1200.0
+    pub tall: f32 = 800.0
+    pub dark: bool = true
+    spots: Vec<Spot> = []
+    /// The pointer is over everything, to learn what that would change.
+    over: bool = false
+    known: std.Map<str, u32>
+    pub looks: Vec<Look> = []
+}
+
+/// A place in the page as rules see it.
+struct Spot {
+    up: Option<u32>
+    before: Option<u32>
+    tag: str
+    classes: Vec<str>
+    attrs: Vec<Set>
+    first: bool
+    last: bool
+    empty: bool
+    /// What it sets for those within it.
+    vars: Vec<Set> = []
+    look: u32 = 0
+}
+
+pub fn Sheet.new(css: str) -> Sheet {
+    let s = Sheet { rules: [], by: std.Map.new(), known: std.Map.new() }
+    s.read(uncommented(css), "")
+    for i in 0..s.rules.len() {
+        let last = s.rules[i].sel[s.rules[i].sel.len() - 1]
+        let key = "*"
+        for t in last.tests { match t { .Class(name) => { key = ".$name" }, .Tag(name) if key == "*" => { key = name.clone() }, .Root => { key = "html" }, _ => {} } }
+        let all = s.by.lookup(key) ?? []
+        all.push(i)
+        s.by.insert(key, all)
+    }
+    s
+}
+
+/// The window is another size, or its colors are others: every look is worked out again.
+pub fn Sheet.at(mut s: Sheet, wide: f32, tall: f32, dark: bool) {
+    if s.wide == wide && s.tall == tall && s.dark == dark { return }
+    s.wide = wide; s.tall = tall; s.dark = dark
+    s.forget()
+}
+pub fn Sheet.forget(mut s: Sheet) { s.spots.clear(); s.looks.clear(); s.known = std.Map.new() }
+
+priv fn uncommented(css: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while (try std.text.find_from(css, "/*", at)) is .Ok(from) {
+        out.push(css[at..from])
+        at = (std.text.find_from(css, "*/", from) ?? css.len()) + 2
+    }
+    out.push(css[std.num.min(at, css.len())..])
+    out
+}
+
+/// The end of the block that opens at `from`, past its brace.
+priv fn block_end(css: str, from: u64) -> u64 {
+    let deep: u64 = 0
+    for i in from..css.len() {
+        if css.byte(i) == '{' { deep += 1 }
+        if css.byte(i) == '}' { deep -= 1; if deep == 0 { return i + 1 } }
+    }
+    css.len()
+}
+
+priv fn Sheet.read(mut s: Sheet, css: str, media: str) {
+    let at: u64 = 0
+    while (try std.text.find_from(css, "{", at)) is .Ok(open) {
+        let head = css[at..open].trim()
+        let end = block_end(css, open)
+        let body = css[open + 1..end - 1].clone()
+        at = end
+        if head.starts_with("@media") { s.read(body, if media == "" { head["@media".len()..].trim().clone() } else { "$media and ${head["@media".len()..].trim()}" }); continue }
+        // Where things come from and what moves on its own is the window's own affair.
+        if head.starts_with("@") { continue }
+        let sets = sets_of(body)
+        if sets.is_empty() { continue }
+        for one in parts_of(head, ',') {
+            let part = Part.Whole
+            let sel = steps_of(one.trim(), mut part)
+            if sel.is_empty() || part is .Never { continue }
+            let weight = weight_of(sel)
+            s.rules.push(Rule { sel, part, weight, media: media.clone(), sets: sets.clone() })
+        }
+    }
+}
+
+/// `text` cut at `by`, but not inside brackets or quotes.
+fn parts_of(text: str, by: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let deep: u64 = 0
+    let quote: u8 = 0
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if quote != 0 { if c == quote { quote = 0 }; continue }
+        if c == '"' || c == '\'' { quote = c }
+        if c == '(' || c == '[' { deep += 1 }
+        if (c == ')' || c == ']') && deep > 0 { deep -= 1 }
+        if c == by && deep == 0 { if i > from || by != ' ' { out.push(text[from..i].clone()) }; from = i + 1 }
+    }
+    if from < text.len() { out.push(text[from..].clone()) }
+    out
+}
+
+priv fn sets_of(body: str) -> Vec<Set> {
+    let out: Vec<Set> = []
+    for one in parts_of(body, ';') {
+        let colon = one.find(":") ?? continue
+        let value = one[colon + 1..].trim().clone()
+        let loud = value.ends_with("!important")
+        if loud { value = value[..value.len() - "!important".len()].trim().clone() }
+        out.push(Set { name: one[..colon].trim().clone(), value, loud })
+    }
+    out
+}
+
+/// A selector as steps, and which part of the element it is for.
+priv fn steps_of(sel: str, mut part: Part) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let by = By.Within
+    let at: u64 = 0
+    while at < sel.len() {
+        let c = sel.byte(at)
+        if c == ' ' { at += 1; continue }
+        if c == '>' { by = .Child; at += 1; continue }
+        if c == '+' { by = .Next; at += 1; continue }
+        let tests: Vec<Test> = []
+        while at < sel.len() && sel.byte(at) != ' ' && sel.byte(at) != '>' && sel.byte(at) != '+' {
+            let c = sel.byte(at)
+            if c == '.' { let end = word_end(sel, at + 1); tests.push(.Class { name: sel[at + 1..end].clone() }); at = end; continue }
+            if c == '[' {
+                let end = sel.find_from("]", at) ?? sel.len() - 1
+                let inner = sel[at + 1..end].clone()
+                let two = parts_of(inner, '=')
+                tests.push(.Attr { name: two[0].clone(), value: if two.len() > 1 { two[1].replace("\"", "") } else { "*" } })
+                at = end + 1
+                continue
+            }
+            if c == '*' { at += 1; continue }
+            if c == ':' {
+                if sel[at..].starts_with("::") {
+                    let end = word_end(sel, at + 2)
+                    part = if sel[at..end] == "::before" { .Before } else if sel[at..end] == "::after" { .After } else if sel[at..end] == "::placeholder" { .Hint } else { .Never }
+                    at = end
+                    continue
+                }
+                let end = word_end(sel, at + 1)
+                let name = sel[at + 1..end].clone()
+                let inner: Vec<Vec<Step>> = []
+                if end < sel.len() && sel.byte(end) == '(' {
+                    let close = closing(sel, end)
+                    let ignored = Part.Whole
+                    for x in parts_of(sel[end + 1..close], ',') { inner.push(steps_of(x.trim(), mut ignored)) }
+                    end = close + 1
+                }
+                if name == "not" { tests.push(.Not { steps: move inner }) } else if name == "is" { tests.push(.Is { steps: move inner }) } else {
+                    tests.push(match name {
+                        "root" => .Root, "first-child" => .First, "last-child" => .Last, "last-of-type" => .LastOfTag, "empty" => .Empty
+                        "hover" => .Hover, "focus" | "focus-visible" => .Focus, "disabled" => .Attr { name: "disabled", value: "*" }
+                        _ => .Never
+                    })
+                }
+                at = end
+                continue
+            }
+            let end = word_end(sel, at)
+            if end == at { tests.push(.Never); at += 1; continue }
+            tests.push(.Tag { name: sel[at..end].clone() })
+            at = end
+        }
+        out.push(Step { by, tests })
+        by = .Within
+    }
+    out
+}
+priv fn word_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (std.text.is_ascii_alnum(s.byte(i)) || s.byte(i) == '-' || s.byte(i) == '_' || s.byte(i) == '%') { i += 1 }
+    i
+}
+fn closing(s: str, open: u64) -> u64 {
+    let deep: u64 = 0
+    for i in open..s.len() {
+        if s.byte(i) == '(' { deep += 1 }
+        if s.byte(i) == ')' { deep -= 1; if deep == 0 { return i } }
+    }
+    s.len() - 1
+}
+priv fn weight_of(sel: Vec<Step>) -> u64 {
+    let n: u64 = 0
+    for s in sel { for t in s.tests { n += match t { .Tag(_) => 1, .Not { steps } | .Is { steps } => if steps.is_empty() { 0 } else { weight_of(steps[0]) }, _ => 1000 } } }
+    n
+}
+
+/// Whether what `media` asks for is so.
+priv fn Sheet.holds(s: Sheet, media: str) -> bool {
+    if media == "" { return true }
+    for any in media.split(",") {
+        let all = true
+        for one in any.split(" and ") {
+            let q = one.trim().replace("(", "").replace(")", "")
+            all = all && match q.split(":")[0].trim().clone() {
+                "max-width" => s.wide <= number(q.split(":")[1].trim())
+                "min-width" => s.wide >= number(q.split(":")[1].trim())
+                "hover" => q.ends_with("hover:hover") || q.ends_with("hover: hover")
+                "prefers-color-scheme" => q.ends_with("dark") == s.dark
+                _ => false
+            }
+        }
+        if all { return true }
+    }
+    false
+}
+
+/// The number at the start of `s`.
+fn number(s: str) -> f32 {
+    let end: u64 = 0
+    while end < s.len() && (std.text.is_ascii_digit(s.byte(end)) || s.byte(end) == '.' || (end == 0 && (s.byte(0) == '-' || s.byte(0) == '+'))) { end += 1 }
+    let whole: f32 = 0.0
+    let below: f32 = 0.0
+    for i in 0..end {
+        let c = s.byte(i)
+        if c == '.' { below = 1.0; continue }
+        if !std.text.is_ascii_digit(c) { continue }
+        let d = (c - '0').to_f32()
+        if below > 0.0 { below /= 10.0; whole += d * below } else { whole = whole * 10.0 + d }
+    }
+    if s.starts_with("-") { 0.0 - whole } else { whole }
+}
+
+// Whom a rule is for
+
+/// The place of an element with these attributes, and with it its look.
+pub fn Sheet.spot(mut s: Sheet, up: Option<u32>, before: Option<u32>, tag: str, attrs: Vec<(str, str)>, first: bool, last: bool, empty: bool) -> u32 {
+    let sign = "${up ?? 9999999}|${before.map({ move b => s.spots[b.to_u64()].classes.len().to_u32() * 1000000 + s.short(b) }) ?? 0}|$first$last$empty|$tag"
+    let kept: Vec<Set> = []
+    for (k, v) in attrs {
+        if ["class", "style", "disabled", "type", "open", "data-vars"].any({ x => x == k }) || k.starts_with("data-") { sign.push("|"); sign.push(k); sign.push("="); sign.push(v); kept.push(Set { name: k.clone(), value: v.clone() }) }
+    }
+    if s.known.lookup(sign) is .Some(i) { return i }
+    let class = ""
+    for a in kept { if a.name == "class" { class = a.value.clone() } }
+    let spot = Spot { up, before, tag: tag.clone(), classes: [c.clone() for c in class.split(" ") if c != ""], attrs: kept, first, last, empty }
+    let me = s.spots.len().to_u32()
+    s.spots.push(spot)
+    let base = match up { .Some(u) => s.looks[s.spots[u.to_u64()].look.to_u64()].clone(), .None => Look {} }
+    let look = s.worked_out(me, base, .Whole)
+    s.spots[me.to_u64()].look = s.looks.len().to_u32()
+    s.looks.push(move look)
+    s.known.insert(sign, me)
+    me
+}
+/// Two places are the same to the one after them when their tag and classes are.
+priv fn Sheet.short(s: Sheet, i: u32) -> u32 {
+    let h: u32 = 7
+    let x = s.spots[i.to_u64()]
+    for c in x.classes { for k in 0..c.len() { h = (h * 31 + c.byte(k).to_u32()) % 999983 } }
+    for k in 0..x.tag.len() { h = (h * 31 + x.tag.byte(k).to_u32()) % 999983 }
+    h
+}
+pub fn Sheet.look(s: Sheet, spot: u32) -> Look { s.looks[s.spots[spot.to_u64()].look.to_u64()].clone() }
+
+/// The look of the box a rule puts at the start or end of `spot`, where one does.
+pub fn Sheet.extra(mut s: Sheet, spot: u32, part: Part) -> Option<Look> {
+    let base = s.look(spot)
+    let out = s.worked_out(spot, base, part)
+    if out.content || part is .Hint { .Some(out) } else { .None }
+}
+
+priv fn Sheet.fits(s: Sheet, sel: Vec<Step>, upto: u64, spot: u32) -> bool {
+    if !s.passes(sel[upto].tests, spot) { return false }
+    if upto == 0 { return true }
+    let x = s.spots[spot.to_u64()]
+    match sel[upto].by {
+        .Child => { let u = x.up ?? return false; s.fits(sel, upto - 1, u) }
+        .Next => { let b = x.before ?? return false; s.fits(sel, upto - 1, b) }
+        .Within => {
+            let at = x.up
+            while at is .Some(u) { if s.fits(sel, upto - 1, u) { return true }; at = s.spots[u.to_u64()].up }
+            false
+        }
+    }
+}
+priv fn Sheet.passes(s: Sheet, tests: Vec<Test>, spot: u32) -> bool {
+    let x = s.spots[spot.to_u64()]
+    for t in tests {
+        let ok = match t {
+            .Tag(name) => x.tag == name
+            .Class(name) => x.classes.any({ c => c == name })
+            .Attr { name, value } => x.attrs.any({ a => a.name == name && (value == "*" || a.value == value) })
+            .Not { steps } => !steps.any({ one => s.fits(one, one.len() - 1, spot) })
+            .Is { steps } => steps.any({ one => s.fits(one, one.len() - 1, spot) })
+            .Root => x.up is .None
+            .First => x.first
+            .Last | .LastOfTag => x.last
+            .Empty => x.empty
+            .Hover => s.over
+            .Focus | .Never => false
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Every rule for `spot`, the strongest last.
+fn Sheet.rules_for(s: Sheet, spot: u32, part: Part) -> Vec<u64> {
+    let x = s.spots[spot.to_u64()]
+    let keys: Vec<str> = ["*", if x.up is .None { "html" } else { x.tag.clone() }]
+    for c in x.classes { keys.push(".$c") }
+    let out: Vec<(u64, u64)> = []
+    for k in keys {
+        for i in s.by.lookup(k) ?? [] {
+            let r = s.rules[i]
+            if r.part != part || !s.holds(r.media) || !s.fits(r.sel, r.sel.len() - 1, spot) { continue }
+            out.push((r.weight, i))
+        }
+    }
+    out.sort()
+    [i for (_, i) in out]
+}

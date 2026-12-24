@@ -1,0 +1,545 @@
+/// Where everything stands: lines of words, rows, columns and grids, as a style sheet means them. Sizes
+/// are of the whole box, with what it keeps free inside and without what it keeps free around it.
+namespace desk
+
+/// How wide words are, as the window sets them. Each is measured once.
+pub struct Ruler {
+    /// The window; none in a test, where every letter is as wide as every other.
+    pub window: u64 = 0
+    known: std.Map<str, f32>
+}
+pub fn Ruler.new(window: u64) -> Ruler { Ruler { window, known: std.Map.new() } }
+
+pub fn face_of(l: Look) -> u8 {
+    if l.mono { return ui.FACE_MONO }
+    if l.weight >= 640.0 { ui.FACE_BOLD } else if l.weight >= 540.0 { ui.FACE_SEMIBOLD } else if l.weight >= 460.0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+}
+
+fn Ruler.wide(mut r: Ruler, text: str, l: Look) -> f32 needs { ui.WindowHost } {
+    if text == "" { return 0.0 }
+    if r.window == 0 { return text.len().to_f32() * l.size * 0.55 }
+    let face = face_of(l)
+    let key = "$face ${(l.size * 8.0).to_u64()} $text"
+    if r.known.lookup(key) is .Some(w) { return w }
+    let bytes: [u8] = text
+    let w = ui.WindowHost.measure_text(r.window, bytes, l.size, face.to_u64(), bytes[0..0])
+    r.known.insert(key, w)
+    w
+}
+
+/// As much of `text` as fits, with dots after it.
+priv fn Ruler.cut(mut r: Ruler, text: str, l: Look, room: f32) -> (str, f32) needs { ui.WindowHost } {
+    let (from, to): (u64, u64) = (0, text.len())
+    while from < to {
+        let mid = (from + to + 1) / 2
+        while mid < text.len() && text.byte(mid) & 0xc0 == 0x80 { mid += 1 }
+        if r.wide("${text[..mid]}…", l) <= room { from = mid } else { to = mid - 1; while to > 0 && to < text.len() && text.byte(to) & 0xc0 == 0x80 { to -= 1 } }
+    }
+    let out = "${text[..from].trim_end()}…"
+    let w = r.wide(out, l)
+    (out, w)
+}
+
+/// Lays the page out in a window.
+pub fn Page.lay(mut p: Page, mut r: Ruler, w: f32, h: f32) needs { ui.WindowHost } {
+    let root = Around { w, h }
+    p.bits[0].w = w
+    p.bits[0].h = h
+    for k in p.bits[0].kids.clone() { let _ = p.set(mut r, k, w, .Some(h), root); p.bits[k.to_u64()].x = 0.0; p.bits[k.to_u64()].y = 0.0 }
+}
+
+/// The window, for what stands against it.
+@derive(Copy)
+struct Around { w: f32, h: f32 }
+
+fn side(l: Option<Len>, whole: f32) -> f32 { match l { .Some(x) => x.at(whole), .None => 0.0 } }
+
+/// Room inside, to the left and right, and above and below.
+priv fn Look.in_x(l: Look, whole: f32) -> f32 { side(l.pad.l, whole) + side(l.pad.r, whole) + l.edges[1] + l.edges[3] }
+priv fn Look.in_y(l: Look, whole: f32) -> f32 { side(l.pad.t, whole) + side(l.pad.b, whole) + l.edges[0] + l.edges[2] }
+priv fn Look.out_x(l: Look, whole: f32) -> f32 { side(l.out.l, whole) + side(l.out.r, whole) }
+priv fn Look.out_y(l: Look, whole: f32) -> f32 { side(l.out.t, whole) + side(l.out.b, whole) }
+
+/// What it keeps free above, below, left and right of it. Words keep nothing.
+priv fn Look.rim(l: Look, words: bool, w: f32) -> (f32, f32, f32, f32) { if words { (0.0, 0.0, 0.0, 0.0) } else { (side(l.out.t, w), side(l.out.b, w), side(l.out.l, w), side(l.out.r, w)) } }
+
+priv fn held(v: f32, least: Option<Len>, most: Option<Len>, whole: f32) -> f32 {
+    let v = if most is .Some(m) { std.num.min(v, m.at(whole)) } else { v }
+    if least is .Some(m) { std.num.max(v, m.at(whole)) } else { v }
+}
+
+/// Whether it takes part in the lines and rows of the box it is in.
+priv fn stands(l: Look) -> bool { l.stand is .InLine | .Box }
+
+/// The children that take part, with those of a box that is only there for its children in its place.
+priv fn Page.within(p: Page, i: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for k in p.bits[i.to_u64()].kids {
+        let l = p.look(k)
+        if p.bits[k.to_u64()].kind is .Box && l.flow is .Through { for x in p.within(k) { out.push(x) }; continue }
+        if p.bits[k.to_u64()].kind is .Words || stands(l) { out.push(k) }
+    }
+    out
+}
+
+priv fn Page.is_line(p: Page, k: u32) -> bool { p.bits[k.to_u64()].kind is .Words || p.look(k).flow is .Inline || p.look(k).inline || p.bits[k.to_u64()].kind is .Icon }
+
+/// How wide it would be with all the room there is, `least` how narrow it can be.
+priv fn Page.wish(mut p: Page, mut r: Ruler, i: u32, least: bool) -> f32 needs { ui.WindowHost } {
+    let b = p.bits[i.to_u64()].kind
+    let l = p.look(i)
+    if b is .Words {
+        let text = p.bits[i.to_u64()].text.clone()
+        if !least || l.nowrap { let w: f32 = 0.0; for line in text.split("\n") { w = std.num.max(w, r.wide(if l.pre { line } else { squeezed(line) }, l)) }; return w }
+        let w: f32 = 0.0
+        for x in text.split(" ") { w = std.num.max(w, r.wide(x.trim(), l)) }
+        return w
+    }
+    if l.w is .Some(w) && w.of == 0.0 { return held(w.pt, l.min_w, l.max_w, 0.0) }
+    let inner = p.content_wish(mut r, i, l, least)
+    let least_w = if l.min_w is .Some(m) && m.of > 0.0 { Option<Len>.None } else { l.min_w }
+    let most_w = if l.max_w is .Some(m) && m.of > 0.0 { Option<Len>.None } else { l.max_w }
+    held(inner + l.in_x(0.0), least_w, most_w, 0.0)
+}
+
+priv fn Page.content_wish(mut p: Page, mut r: Ruler, i: u32, l: Look, least: bool) -> f32 needs { ui.WindowHost } {
+    match p.bits[i.to_u64()].kind { .Icon => { return l.size * 1.2 }, .Drawing => { return 20.0 }, .Field => { return if p.bits[i.to_u64()].tag == "select" { let t = p.bits[i.to_u64()].hint.clone(); r.wide(t, l) + 6.0 } else { 160.0 } }, _ => {} }
+    let kids = p.within(i)
+    let n: u64 = 0
+    let sum: f32 = 0.0
+    let most: f32 = 0.0
+    let line: f32 = 0.0
+    let row = l.flow is .Row
+    let grid = l.flow is .Grid && l.cols.len() > 1
+    if grid {
+        let widths: Vec<f32> = [match t { .Pt { n } => n, _ => 0.0 } for t in l.cols]
+        let at: u64 = 0
+        for k in kids { let c = p.look(k); let to = if c.col_from > 0 { c.col_from - 1 } else { at }; let spans = c.col_to > c.col_from + 1; if to < widths.len() && !spans && !(l.cols[to] is .Pt { .. }) { widths[to] = std.num.max(widths[to], p.wish(mut r, k, least) + c.out_x(0.0)) }; at = (to + 1) % l.cols.len() }
+        for w in widths { sum += w }
+        return sum + l.gap.x * (l.cols.len() - 1).to_f32()
+    }
+    for k in kids {
+        let c = p.look(k)
+        let words = p.bits[k.to_u64()].kind is .Words
+        let w = p.wish(mut r, k, least) + if words { 0.0 } else { c.out_x(0.0) }
+        n += 1
+        sum += w
+        if !row && p.is_line(k) && !least { line += w; most = std.num.max(most, line) } else { line = 0.0; most = std.num.max(most, w) }
+    }
+    if row && !(least && l.wrap) { sum + if n > 1 { l.gap.x * (n - 1).to_f32() } else { 0.0 } } else { most }
+}
+
+/// Gives `i` this width, and this height where it is settled, lays out what is in it, and answers how tall it came out.
+priv fn Page.set(mut p: Page, mut r: Ruler, i: u32, w: f32, h: Option<f32>, around: Around) -> f32 needs { ui.WindowHost } {
+    let l = p.look(i)
+    let kind = p.bits[i.to_u64()].kind
+    p.bits[i.to_u64()].w = w
+    p.bits[i.to_u64()].runs = []
+    if kind is .Words { let t = p.lines(mut r, i, [i], l, w, 0.0, 0.0, around); p.bits[i.to_u64()].h = h ?? t; return h ?? t }
+    let tall: Option<f32> = if h is .Some(_) { h } else if l.h is .Some(x) && x.of == 0.0 { .Some(held(x.pt, l.min_h, l.max_h, 0.0)) } else if l.ratio > 0.0 { .Some(w / l.ratio) } else { .None }
+    let inner_w = std.num.max(w - l.in_x(w), 0.0)
+    let (left, above) = (side(l.pad.l, w) + l.edges[3], side(l.pad.t, w) + l.edges[0])
+    let inner_h: Option<f32> = if tall is .Some(t) { .Some(std.num.max(t - l.in_y(w), 0.0)) } else { .None }
+    let content: f32 = match kind {
+        .Icon | .Drawing => l.size * 1.2
+        .Field => if p.bits[i.to_u64()].tag == "textarea" { p.field_tall(mut r, i, l, inner_w) } else { l.size * l.line }
+        _ => match l.flow {
+            .Row => p.row(mut r, i, l, inner_w, inner_h, left, above, around)
+            .Column => p.column(mut r, i, l, inner_w, inner_h, left, above, around)
+            .Grid => p.grid(mut r, i, l, inner_w, inner_h, left, above, around)
+            _ => p.stack(mut r, i, l, inner_w, inner_h, left, above, around)
+        }
+    }
+    let full = content + l.in_y(w)
+    // What a button says stands in its middle.
+    if p.bits[i.to_u64()].tag == "button" && (l.flow is .Inline | .Block) && tall is .Some(t) && t > full + 1.0 {
+        for k in p.bits[i.to_u64()].kids.clone() { if !p.bits[k.to_u64()].lined && stands(p.look(k)) { p.bits[k.to_u64()].y += (t - full) / 2.0 } }
+        for k in p.bits[i.to_u64()].runs.clone() { p.bits[k.to_u64()].y += (t - full) / 2.0 }
+    }
+    let came = tall ?? held(full, l.min_h, if l.max_h is .Some(m) && m.of > 0.0 { .None } else { l.max_h }, 0.0)
+    p.bits[i.to_u64()].h = came
+    p.bits[i.to_u64()].full = std.num.max(full, came)
+    if kind is .Field { p.words_of(mut r, i, l, inner_w) }
+    p.free(mut r, i, w, came, around)
+    came
+}
+
+priv fn Page.field_tall(p: Page, mut r: Ruler, i: u32, l: Look, w: f32) -> f32 needs { ui.WindowHost } { std.num.min(r.rows(p.bits[i.to_u64()].text, l, w).len().to_f32() * l.size * l.line, 200.0) }
+
+/// The rows of a field, which know how far it can be scrolled.
+priv fn Page.words_of(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32) needs { ui.WindowHost } {
+    let b = p.bits[i.to_u64()]
+    let rows: Vec<(u64, u64)> = if b.tag == "textarea" { r.rows(b.text, l, w) } else { [(0u64, b.text.len())] }
+    p.bits[i.to_u64()].full = std.num.max(p.bits[i.to_u64()].h, rows.len().to_f32() * l.size * l.line + l.in_y(w))
+    p.bits[i.to_u64()].rows = rows
+}
+
+/// What stands by itself in `i`, against its sides or those of the window.
+priv fn Page.free(mut p: Page, mut r: Ruler, i: u32, w: f32, h: f32, around: Around) needs { ui.WindowHost } {
+    for k in p.bits[i.to_u64()].kids.clone() {
+        if p.bits[k.to_u64()].kind is .Words { continue }
+        let l = p.look(k)
+        if l.flow is .Through { p.free(mut r, k, w, h, around); continue }
+        if stands(l) { continue }
+        if p.bits[k.to_u64()].slide && !p.bits[i.to_u64()].kids.is_empty() && p.bits[i.to_u64()].slide {
+            for o in p.bits[i.to_u64()].kids.clone() {
+                let b = p.bits[o.to_u64()]
+                if !b.on { continue }
+                let (x, y, w, h) = (b.x, b.y, b.w, b.h)
+                let _ = p.set(mut r, k, w, .Some(h), around)
+                p.bits[k.to_u64()].x = x; p.bits[k.to_u64()].y = y
+            }
+            continue
+        }
+        let (ww, wh) = if l.stand is .Window { (around.w, around.h) } else { (w, h) }
+        let (t, rr, b, ll) = (l.at.t, l.at.r, l.at.b, l.at.l)
+        let mine = if l.w is .Some(x) { x.at(ww) } else if ll is .Some(a) && rr is .Some(c) { ww - a.at(ww) - c.at(ww) - l.out_x(ww) } else { std.num.min(p.wish(mut r, k, false) + 0.5, ww - side(ll, ww) - side(rr, ww)) }
+        mine = held(mine, l.min_w, l.max_w, ww)
+        let tall: Option<f32> = if l.h is .Some(x) { .Some(x.at(wh)) } else if t is .Some(a) && b is .Some(c) { .Some(wh - a.at(wh) - c.at(wh) - l.out_y(wh)) } else { .None }
+        let came = p.set(mut r, k, mine, tall, around)
+        if l.max_h is .Some(m) && came > m.at(wh) { came = p.set(mut r, k, mine, .Some(m.at(wh)), around) }
+        let x = if ll is .Some(a) { a.at(ww) + side(l.out.l, ww) } else if rr is .Some(c) { ww - c.at(ww) - mine - side(l.out.r, ww) } else { side(l.out.l, ww) }
+        let y = if t is .Some(a) { a.at(wh) + side(l.out.t, ww) } else if b is .Some(c) { wh - c.at(wh) - came - side(l.out.b, ww) } else { side(l.out.t, ww) }
+        p.bits[k.to_u64()].x = x
+        p.bits[k.to_u64()].y = y
+    }
+}
+
+/// How wide a block in a column of others comes out.
+priv fn Page.block_w(mut p: Page, mut r: Ruler, k: u32, l: Look, w: f32, fills: bool) -> f32 needs { ui.WindowHost } {
+    let room = w - l.out_x(w)
+    let mine = if l.w is .Some(x) { x.at(w) } else if fills && !(p.bits[k.to_u64()].kind is .Icon | .Drawing) { room } else { std.num.min(p.wish(mut r, k, false) + 0.5, room) }
+    held(mine, l.min_w, l.max_w, w)
+}
+
+/// Blocks one under the other, and lines of words between them.
+priv fn Page.stack(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<f32>, left: f32, above: f32, around: Around) -> f32 needs { ui.WindowHost } {
+    let y: f32 = 0.0
+    let owed: f32 = 0.0
+    let first = true
+    let line: Vec<u32> = []
+    let kids = p.within(i)
+    for at in 0..kids.len() + 1 {
+        let ends = at == kids.len()
+        if !ends && p.is_line(kids[at]) { line.push(kids[at]); continue }
+        if !line.is_empty() {
+            let t = p.lines(mut r, i, line, l, w, left, above + y + owed, around)
+            if t > 0.0 { y += owed + t; owed = 0.0; first = false }
+            line = []
+        }
+        if ends { break }
+        let k = kids[at]
+        let c = p.look(k)
+        let mine = p.block_w(mut r, k, c, w, true)
+        let top = side(c.out.t, w)
+        let gap = if first { top } else { std.num.max(owed, top) }
+        let came = p.set(mut r, k, mine, if c.h is .Some(x) && x.of > 0.0 && h is .Some(a) { .Some(x.at(a)) } else { .None }, around)
+        let spare = w - mine - c.out_x(w)
+        p.bits[k.to_u64()].x = left + side(c.out.l, w) + if c.out.l is .None && c.out.r is .None { spare / 2.0 } else if c.out.l is .None { spare } else { 0.0 }
+        p.bits[k.to_u64()].y = above + y + gap
+        y += gap + came
+        owed = side(c.out.b, w)
+        first = false
+    }
+    y + owed
+}
+
+/// A row, or several where it wraps.
+priv fn Page.row(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<f32>, left: f32, above: f32, around: Around) -> f32 needs { ui.WindowHost } {
+    let kids = p.within(i)
+    if l.back { kids.reverse() }
+    let base: Vec<f32> = []
+    for k in kids {
+        let c = p.look(k)
+        let words = p.bits[k.to_u64()].kind is .Words
+        let b = if words { p.wish(mut r, k, false) + 0.5 } else if c.basis is .Some(x) { std.num.max(x.at(w), c.in_x(w)) } else if c.w is .Some(x) { x.at(w) } else { p.wish(mut r, k, false) + 0.5 }
+        base.push(if words { b } else { held(b, c.min_w, c.max_w, w) })
+    }
+    let y: f32 = 0.0
+    let from: u64 = 0
+    while from < kids.len() {
+        // As many as go on this row.
+        let to = from
+        let used: f32 = 0.0
+        while to < kids.len() {
+            let c = p.look(kids[to])
+            let need = base[to] + (if p.bits[kids[to].to_u64()].kind is .Words { 0.0 } else { c.out_x(w) }) + if to > from { l.gap.x } else { 0.0 }
+            if l.wrap && to > from && used + need > w + 0.6 { break }
+            used += need
+            to += 1
+        }
+        let wide: Vec<f32> = [base[k] for k in from..to]
+        let room = w - used
+        if room > 0.0 {
+            let all: f32 = 0.0
+            for k in from..to { if !(p.bits[kids[k].to_u64()].kind is .Words) { all += p.look(kids[k]).grow } }
+            if all > 0.0 {
+                for k in from..to { let c = p.look(kids[k]); if c.grow > 0.0 && !(p.bits[kids[k].to_u64()].kind is .Words) { wide[k - from] = held(wide[k - from] + room * c.grow / all, .None, c.max_w, w) } }
+                room = 0.0
+            }
+        } else if room < -0.6 {
+            // Those that may give way do so as far as they can.
+            for _ in 0..3 {
+                let all: f32 = 0.0
+                let least: Vec<f32> = []
+                for k in from..to {
+                    let c = p.look(kids[k])
+                    let words = p.bits[kids[k].to_u64()].kind is .Words
+                    let m = if !words && !c.shrink { wide[k - from] } else if !words && c.min_w is .Some(x) { x.at(w) } else if !words && c.cuts { 0.0 } else { std.num.min(p.wish(mut r, kids[k], true), wide[k - from]) }
+                    least.push(m)
+                    if wide[k - from] > m + 0.1 { all += wide[k - from] }
+                }
+                if all <= 0.0 || room > -0.6 { break }
+                let short = room
+                for k in 0..wide.len() { if wide[k] > least[k] + 0.1 { let now = std.num.max(wide[k] + short * wide[k] / all, least[k]); room += wide[k] - now; wide[k] = now } }
+            }
+            room = 0.0
+        }
+        // Heights, then where each stands.
+        let tall: f32 = 0.0
+        let came: Vec<f32> = []
+        for k in from..to {
+            let c = p.look(kids[k])
+            let t = p.set(mut r, kids[k], wide[k - from], if c.h is .Some(x) && x.of > 0.0 && h is .Some(a) { .Some(x.at(a)) } else { .None }, around)
+            came.push(t)
+            tall = std.num.max(tall, t + if p.bits[kids[k].to_u64()].kind is .Words { 0.0 } else { c.out_y(w) })
+        }
+        if h is .Some(a) && !l.wrap { tall = a }
+        let n = (to - from).to_f32()
+        let x = left + match l.along { .Center => room / 2.0, .End => room, _ => 0.0 }
+        let between = l.gap.x + if l.along is .Between && n > 1.0 { room / (n - 1.0) } else { 0.0 }
+        for k in from..to {
+            let c = p.look(kids[k])
+            let me = kids[k]
+            let words = p.bits[me.to_u64()].kind is .Words
+            let (ot, ob, ol, or) = c.rim(words, w)
+            if l.across is .Stretch && !words && c.h is .None && tall > came[k - from] + ot + ob + 0.1 { came[k - from] = p.set(mut r, me, wide[k - from], .Some(tall - ot - ob), around) }
+            let spare = tall - came[k - from] - ot - ob
+            p.bits[me.to_u64()].x = x + ol
+            p.bits[me.to_u64()].y = above + y + ot + match l.across { .Center => spare / 2.0, .End => spare, _ => 0.0 }
+            x += ol + wide[k - from] + or + between
+        }
+        y += tall
+        from = to
+        if from < kids.len() { y += l.gap.y }
+    }
+    y
+}
+
+/// A column, where what may grow takes the room that is left.
+priv fn Page.column(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<f32>, left: f32, above: f32, around: Around) -> f32 needs { ui.WindowHost } {
+    let kids = p.within(i)
+    let wide: Vec<f32> = []
+    let tall: Vec<f32> = []
+    let used: f32 = 0.0
+    let grows: f32 = 0.0
+    for k in kids {
+        let words = p.bits[k.to_u64()].kind is .Words
+        let c = p.look(k)
+        let mine = if words { std.num.min(p.wish(mut r, k, false) + 0.5, w) } else { p.block_w(mut r, k, c, w, l.across is .Stretch) }
+        wide.push(mine)
+        let t = p.set(mut r, k, mine, .None, around)
+        if !words && c.basis is .Some(x) && c.grow > 0.0 && h is .Some(_) { t = held(x.pt, c.min_h, .None, 0.0) }
+        tall.push(t)
+        used += t + if words { 0.0 } else { c.out_y(w) }
+        if !words { grows += c.grow }
+    }
+    if kids.len() > 1 { used += l.gap.y * (kids.len() - 1).to_f32() }
+    let room = (h ?? used) - used
+    if h is .Some(_) && grows > 0.0 && room > 0.0 { for n in 0..kids.len() { let c = p.look(kids[n]); if c.grow > 0.0 { tall[n] += room * c.grow / grows } } }
+    if h is .Some(_) && room < -0.5 { for n in 0..kids.len() { let c = p.look(kids[n]); if c.cuts && c.shrink { tall[n] = std.num.max(tall[n] + room, 0.0); room = 0.0 } } }
+    let y: f32 = 0.0
+    if grows == 0.0 && room > 0.0 { y = match l.along { .Center => room / 2.0, .End => room, _ => 0.0 } }
+    for n in 0..kids.len() {
+        let k = kids[n]
+        let words = p.bits[k.to_u64()].kind is .Words
+        let c = p.look(k)
+        let (ot, ob, ol, or) = c.rim(words, w)
+        if (p.bits[k.to_u64()].h - tall[n]).abs() > 0.1 { let _ = p.set(mut r, k, wide[n], .Some(tall[n]), around) }
+        let spare = w - wide[n] - ol - or
+        p.bits[k.to_u64()].x = left + ol + match l.across { .Center => spare / 2.0, .End => spare, _ => if !words && c.out.l is .None && c.out.r is .None { spare / 2.0 } else { 0.0 } }
+        p.bits[k.to_u64()].y = above + y + ot
+        y += ot + tall[n] + ob + l.gap.y
+    }
+    used
+}
+
+/// Columns with a width each, filled row by row.
+priv fn Page.grid(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<f32>, left: f32, above: f32, around: Around) -> f32 needs { ui.WindowHost } {
+    let kids = p.within(i)
+    let tracks: Vec<Track> = if l.cols.is_empty() { [.Share { n: 1.0 }] } else { l.cols.clone() }
+    let n = tracks.len()
+    // Which row each goes in, and from which column to which.
+    let spots: Vec<(u64, u64, u64)> = []
+    let (row, col): (u64, u64) = (0, 0)
+    for k in kids {
+        let c = p.look(k)
+        let from = if c.col_from > 0 { c.col_from - 1 } else { col }
+        let to = if c.col_from > 0 { std.num.max(c.col_to, c.col_from + 1) - 1 } else { from + 1 }
+        if from < col { row += 1 }
+        spots.push((row, std.num.min(from, n - 1), std.num.min(to, n)))
+        col = to
+        if col >= n { col = 0; row += 1 }
+    }
+    let wide: Vec<f32> = [match t { .Pt { n } => n, _ => 0.0 } for t in tracks]
+    for x in 0..kids.len() {
+        let (_, from, to) = spots[x]
+        if to == from + 1 && tracks[from] is .Auto { wide[from] = std.num.max(wide[from], p.wish(mut r, kids[x], false) + 0.5 + p.look(kids[x]).out_x(0.0)) }
+    }
+    let room = w - l.gap.x * (n - 1).to_f32()
+    let shares: f32 = 0.0
+    for t in 0..n { room -= wide[t]; if tracks[t] is .Share { n } { shares += n } }
+    for t in 0..n { if tracks[t] is .Share { n } { wide[t] = std.num.max(room, 0.0) * n / shares } }
+    let y: f32 = 0.0
+    let x: u64 = 0
+    while x < kids.len() {
+        let this = spots[x].0
+        let end = x
+        let tall: f32 = 0.0
+        let widths: Vec<f32> = []
+        while end < kids.len() && spots[end].0 == this {
+            let (_, from, to) = spots[end]
+            let c = p.look(kids[end])
+            let cell = l.gap.x * (to - from - 1).to_f32()
+            for t in from..to { cell += wide[t] }
+            let words = p.bits[kids[end].to_u64()].kind is .Words
+            let mine = if words { std.num.min(p.wish(mut r, kids[end], false) + 0.5, cell) } else { p.block_w(mut r, kids[end], c, cell, !(l.along is .Center) && !(p.bits[kids[end].to_u64()].kind is .Icon)) }
+            widths.push(mine)
+            tall = std.num.max(tall, p.set(mut r, kids[end], mine, .None, around) + if words { 0.0 } else { c.out_y(w) })
+            end += 1
+        }
+        if h is .Some(a) && end == kids.len() && y == 0.0 { tall = a }
+        for k in x..end {
+            let (_, from, to) = spots[k]
+            let me = kids[k]
+            let c = p.look(me)
+            let words = p.bits[me.to_u64()].kind is .Words
+            let (ot, ob, ol, or) = c.rim(words, w)
+            let at: f32 = 0.0
+            for t in 0..from { at += wide[t] + l.gap.x }
+            let cell = l.gap.x * (to - from - 1).to_f32()
+            for t in from..to { cell += wide[t] }
+            if l.across is .Stretch && !words && c.h is .None && tall - ot - ob > p.bits[me.to_u64()].h + 0.1 { let _ = p.set(mut r, me, widths[k - x], .Some(tall - ot - ob), around) }
+            let spare = cell - widths[k - x] - ol - or
+            p.bits[me.to_u64()].x = left + at + ol + if l.along is .Center || c.out.l is .None && c.out.r is .None && !words { spare / 2.0 } else if l.along is .End { spare } else { 0.0 }
+            p.bits[me.to_u64()].y = above + y + ot + match l.across { .Center => (tall - p.bits[me.to_u64()].h - ot - ob) / 2.0, .End => tall - p.bits[me.to_u64()].h - ob, _ => 0.0 }
+        }
+        y += tall
+        x = end
+        if x < kids.len() { y += l.gap.y }
+    }
+    y
+}
+
+/// A piece of a line: a word, or a box that stands among words.
+priv struct Atom { text: str, bit: u32, look: u32, w: f32, spaced: bool, ends: bool = false }
+
+/// Lines of words, with what stands in them. The words become new boxes, one for each run on a line.
+priv fn Page.lines(mut p: Page, mut r: Ruler, i: u32, kids: Vec<u32>, l: Look, w: f32, left: f32, top: f32, around: Around) -> f32 needs { ui.WindowHost } {
+    let atoms: Vec<Atom> = []
+    let space = false
+    for k in kids { p.atoms(mut r, k, k, mut atoms, mut space, w, around) }
+    if p.bits[i.to_u64()].kind is .Words { p.bits[i.to_u64()].lined = false }
+    let y: f32 = 0.0
+    let from: u64 = 0
+    while from < atoms.len() {
+        let to = from
+        let used: f32 = 0.0
+        while to < atoms.len() {
+            let a = atoms[to]
+            let look = p.looks[a.look.to_u64()].clone()
+            let gap = if a.spaced && to > from { r.wide(" ", look) } else { 0.0 }
+            if to > from && !a.ends && used + gap + a.w > w + 0.6 && (a.spaced || a.text == "") && !l.nowrap && !fits(mut r, atoms[from..to + 1], look, w) { break }
+            used += gap + a.w
+            to += 1
+            if a.ends { break }
+        }
+        let tall = l.size * l.line
+        for a in atoms[from..to] { tall = std.num.max(tall, if a.text != "" || a.ends { let c = p.looks[a.look.to_u64()].clone(); c.size * c.line } else { p.bits[a.bit.to_u64()].h + p.look(a.bit).out_y(w) }) }
+        let x = left + match l.to { .Center => (w - used) / 2.0, .End => w - used, _ => 0.0 }
+        let at = from
+        while at < to {
+            let a = atoms[at]
+            let c = p.looks[a.look.to_u64()].clone()
+            if a.spaced && at > from { x += r.wide(" ", c) }
+            if a.text == "" {
+                if !a.ends { let o = p.look(a.bit); let b = a.bit.to_u64(); p.bits[b].x = x + side(o.out.l, w); p.bits[b].y = top + y + (tall - p.bits[b].h) / 2.0; p.bits[i.to_u64()].runs.push(a.bit); x += a.w }
+                at += 1
+                continue
+            }
+            // Words that look alike and belong together are set as one.
+            let run = a.text.clone()
+            let end = at + 1
+            while end < to && atoms[end].look == a.look && atoms[end].bit == a.bit && atoms[end].text != "" { if atoms[end].spaced { run.push(" ") }; run.push(atoms[end].text); end += 1 }
+            let wide = r.wide(run, c)
+            // What does not fit where it must stay on one line ends in dots.
+            if l.dots && x - left + wide > w + 0.6 { let (cut, now) = r.cut(run, c, w - (x - left)); run = cut; wide = now }
+            let me = p.bits.len().to_u32()
+            let (press, link, nth) = { let o = p.bits[a.bit.to_u64()]; (o.press, o.link.clone(), o.nth) }
+            p.bits.push(Bit { kind: .Words, text: run, look: a.look, up: i, nth, press, link, x, y: top + y + (tall - c.size * c.line) / 2.0, w: wide + 1.0, h: c.size * c.line })
+            p.bits[i.to_u64()].runs.push(me)
+            x += wide
+            at = end
+        }
+        y += tall
+        from = to
+    }
+    y
+}
+
+/// Words that belong together take a little less than each by itself.
+priv fn fits(mut r: Ruler, atoms: [Atom], l: Look, w: f32) -> bool needs { ui.WindowHost } {
+    let run = ""
+    for a in atoms { if a.text == "" || a.look != atoms[0].look { return false }; if a.spaced && run != "" { run.push(" ") }; run.push(a.text) }
+    r.wide(run, l) <= w + 0.6
+}
+
+/// The pieces that `k` puts on the line. `whose` is the element that a press on them is for.
+priv fn Page.atoms(mut p: Page, mut r: Ruler, k: u32, whose: u32, mut out: Vec<Atom>, mut space: bool, w: f32, around: Around) needs { ui.WindowHost } {
+    let b = k.to_u64()
+    let look = p.bits[b].look
+    let l = p.look(k)
+    p.bits[b].lined = true
+    if p.bits[b].kind is .Words {
+        let text = p.bits[b].text.clone()
+        if l.pre {
+            let rows = text.split("\n")
+            for n in 0..rows.len() {
+                if l.nowrap {
+                    if rows[n] != "" { out.push(Atom { text: rows[n].clone(), bit: whose, look, w: r.wide(rows[n], l), spaced: false }) }
+                } else {
+                    // More than one space in a row stays, with the word before it.
+                    let (held, first) = ("", true)
+                    for word in rows[n].split(" ") {
+                        if word == "" && !first { held.push(" "); continue }
+                        if held != "" { out.push(Atom { text: held.clone(), bit: whose, look, w: r.wide(held, l), spaced: false }); held = "" }
+                        if word != "" { out.push(Atom { text: word.clone(), bit: whose, look, w: r.wide(word, l), spaced: !first }) } else { held.push(" ") }
+                        first = false
+                    }
+                }
+                if n + 1 < rows.len() { out.push(Atom { text: "", bit: whose, look, w: 0.0, spaced: false, ends: true }) }
+            }
+            return
+        }
+        for word in text.replace("\n", " ").split(" ") {
+            if word == "" { space = true; continue }
+            out.push(Atom { text: word.clone(), bit: whose, look, w: r.wide(word, l), spaced: space })
+            space = true
+        }
+        space = text.ends_with(" ") || text.ends_with("\n")
+        return
+    }
+    if p.bits[b].tag == "br" { out.push(Atom { text: "", bit: k, look, w: 0.0, spaced: false, ends: true }); space = false; return }
+    // A box of its own among the words, unless it is only words of another look.
+    let plain = p.bits[b].kind is .Box && l.flow is .Inline && l.fill.a == 0.0 && l.in_x(0.0) == 0.0 && l.w is .None && !p.bits[b].press
+    if plain { for x in p.within(k) { p.atoms(mut r, x, if p.bits[b].link != "" { k } else { whose }, mut out, mut space, w, around) }; return }
+    let mine = p.block_w(mut r, k, l, w, false)
+    let _ = p.set(mut r, k, mine, .None, around)
+    out.push(Atom { text: "", bit: k, look, w: mine + l.out_x(w), spaced: space })
+    space = false
+}
+
+fn squeezed(s: str) -> str {
+    if !s.contains("  ") { return s.clone() }
+    std.text.join([x.clone() for x in s.split(" ") if x != ""], " ")
+}
