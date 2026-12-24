@@ -2,7 +2,7 @@
 namespace core
 
 /// This toron. Machines may run different ones.
-pub const VERSION: str = "2.0.0"
+pub const VERSION: str = "2.1.0"
 
 /// Something to have done on a machine.
 @derive(std.Json, Eq)

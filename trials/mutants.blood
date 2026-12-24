@@ -45,7 +45,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "lands before its review", file: W, has: "for a in w.programs[p].asks { held = held || w.has_open_child(a) }", gets: "" }
         Bug { name: "a question about a question", file: W, has: "if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {", gets: "if false {" }
         Bug { name: "the captain is asked for ever", file: W, has: "w.asks[n].to = .Some(line[at])", gets: "w.asks[n].to = .Some(line[0])" }
-        Bug { name: "idle over a duty", file: W, has: "if !w.hand(seat) { w.seats[seat].at = .Idle }", gets: "w.seats[seat].at = .Idle" }
+        Bug { name: "idle over a duty", file: W, has: "|| !w.hand(seat) { w.seats[seat].at = .Idle }", gets: "|| true { w.seats[seat].at = .Idle }" }
         Bug { name: "rings a busy seat", file: W, has: "seat != YOU && (w.seats[seat].at is .Off | .Idle)", gets: "seat != YOU && (w.seats[seat].at is .Off | .Idle | .Busy)" }
         Bug { name: "rings for nothing", file: W, has: "&& !w.duties(seat).is_empty()\n}", gets: "\n}" }
         Bug { name: "late takes it from you", file: W, has: "if w.asks[ask].to is .None | .Some(YOU) ||", gets: "if w.asks[ask].to is .None ||" }

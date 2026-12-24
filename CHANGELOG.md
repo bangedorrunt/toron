@@ -5,14 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-24
 
 ### Added
 - Automations that wait for something on GitHub: an issue, a label, a pull request, a comment, failed checks. What people
   wrote who may not write to the repository reaches an agent only after your yes to those very words.
 - The app says when a captain or its crew finishes a turn on what you chose before, with a button to have the change at
-  once, and what is in the way when no pane opens. [What can happen between the app and the terminal](trials/README.md) lists
-  each case, what toron does then, and how that is tried.
+  once, and what is in the way when no pane opens. `trials/README.md` lists what can happen between the app and a terminal,
+  what toron does then, and how each case is tried.
 
 ### Changed
 - Another model, harness, level or place for panes counts from the end of the turn at hand, for the crew too. Before, an agent
@@ -180,7 +180,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.0] — 2026-12-24
 - **herdr protocol v20 conformance (2026-08-20)** — herdr upgraded to 0.8.2
   (socket protocol 19→20). Wire structs verified field-for-field against the
   live `herdr api schema --json`: additive only from this client's
