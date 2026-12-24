@@ -1,7 +1,8 @@
 /// Runs a real harness in a real pane against a scripted model, so that what toron relies on in it is
 /// tried and not read about: it takes what toron hands it, thinks as hard as you chose, uses toron's
 /// tools and those of the server you named, rests, is woken without anything being typed, is left alone
-/// when somebody at its pane interrupts it, goes on with its session after its process was killed, ends
+/// when somebody at its pane interrupts it, goes on with its session after its process was killed and
+/// begins another when that one is gone, ends
 /// when toron is shut down, and waits when its provider says no.
 namespace trials
 
@@ -36,8 +37,10 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
     }
     if wrong.is_empty() {
         let more: u64 = if b.other() == "" { 0 } else { 1 }
-        if rings != asks + 6 + more { wrong.push("$rings rings for ${asks + 5 + more} asks and one limit") }
-        if exits != 3 + more { wrong.push("$exits processes ended, for one kill, one shutdown and ${1 + more} new choices") }
+        // Pi makes the session it does not find; the others end over it, and are started once more.
+        let over: u64 = if name == "pi" { 0 } else { 1 }
+        if rings != asks + 6 + more + over { wrong.push("$rings rings for ${asks + 5 + more} asks, one limit and $over lost sessions") }
+        if exits != 4 + more + over { wrong.push("$exits processes ended, for two kills, one shutdown, $over lost sessions and ${1 + more} new choices") }
         for t in b.offers() { if t.contains("stray") || t.contains("other") { wrong.push("it was offered $t, of a server that this project does not name") } }
         // All that you typed there, each once, and nothing that toron said to it.
         let typed = [field(l, "text") for l in read("${h.repo}/.toron/typed").split("\n") if l != ""]
@@ -141,6 +144,15 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             b.names("none")?
             if !b.asks("say hello again with the tool notes_say")?.contains("not among the servers") { fail Broken { why: "a server that was taken away still answers" } }
         }
+        if n == 4 {
+            // Its session is not there any more: it takes what is owed in another one.
+            let file = "${h.repo}/.toron/seats/ada/session-${b.name}"
+            let was = read(file)
+            if was == "" { fail Broken { why: "it did not say which session it is in" } }
+            write(file, if b.name == "opencode" { "ses_ffffffffffffffffffffffffffff" } else { "00000000-0000-4000-8000-000000000000" })?
+            for p in runs("/", [], ["pgrep", "-P", "${(h.pids("toron seat"))[0]}"]).said.split("\n") { slay(std.text.parse_u64(p) ?? 0) }
+            rest(1000)
+        }
         if n == asks / 2 {
             // The harness itself dies. The next ask starts it again, in the same session.
             for p in runs("/", [], ["pgrep", "-P", "${(h.pids("toron seat"))[0]}"]).said.split("\n") { slay(std.text.parse_u64(p) ?? 0) }
@@ -167,7 +179,7 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             b.settles(a, "it did not go on after the limit")?
         }
     }
-    if !read("${h.top}/raw/${b.heard()}.json").contains("ask number 0") { fail Broken { why: "the session did not go on after the kill" } }
+    if !read("${h.top}/raw/${b.heard()}.json").contains("ask number ${asks / 2}") { fail Broken { why: "the session did not go on after the kill" } }
     // You want another harness, in panes of another terminal: the one before ends, and that one goes on.
     let other = b.other()
     if other == "" { return }

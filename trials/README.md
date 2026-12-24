@@ -34,6 +34,7 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | The terminal, or whatever started toron, does not know where an agent's program is, and a new terminal of yours does | toron asks your shell, and gives each pane what it finds itself | scenes |
 | Two panes open at once in a terminal where nothing is open yet | One after the other, in one session | harness |
 | An agent's program is killed or crashes | Another process goes on with what is owed. Lost again and again over the same thing, toron asks you about it | proved, storm, harness |
+| The session an agent was in is not there any more | It begins another, with what is owed | harness |
 | The process that watches a program is killed, and the program lives on | The program is ended before another starts | proved, storm |
 
 ## toron itself

@@ -3,7 +3,7 @@
 namespace toron
 
 priv const PLUGIN: str = r#"// Written by toron at every launch.
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { execFile } from "node:child_process";
 const { TORON_SESSION: root, TORON_MODEL: model, TORON_EFFORT: variant, TORON_GO_ON: again } = process.env;
@@ -101,7 +101,11 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
   });
   // OpenCode tries again by itself, however far off that is: toron can use the time better.
   await session.hook("retry", (i) => { if (i.sessionID === root && (i.error.retryAfterMs ?? 0) > 60000) i.decision = { retry: false }; });
-  if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again).catch(() => {}), 0); }
+  if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again).catch(async () => {
+    // Its session is not there any more: the next process begins another.
+    rmSync(process.env.TORON_SESSION_FILE, { force: true });
+    await say("POST", "/turn/fail", "its session was gone").catch(() => {});
+  }), 0); }
   else if (now.resting) ring();
   return () => gone.abort();
 } };
