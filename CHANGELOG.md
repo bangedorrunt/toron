@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - toron finds programs where a new terminal of yours finds them, also when it was started by something that knows less, and
   gives every pane the same.
+- In the app, the page beside the list is a pane of its own, with round corners, a gap, and its top and bottom in line with
+  the list's.
 - A folder without git is looked into when you choose it in the app. A repository starts there only when you say so.
 
 ### Fixed

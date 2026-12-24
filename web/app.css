@@ -33,16 +33,16 @@ button{background:none;border:0;padding:0;cursor:pointer;text-align:left;touch-a
 button{transition:scale .6s var(--bounce),background-color .2s,color .2s,opacity .2s,box-shadow .2s}button.down{scale:.95;transition-duration:.09s,.05s,.05s,.2s,.2s}.row.down,.card.down,.crew.down,.pick.down,.opt.down,.start.down,.file.down,.seg button.down{scale:.985}
 .g>.down,.dock button.down,.go.down{scale:1.08}
 
-.app{flex:1;min-height:0;display:grid;grid-template-columns:288px minmax(0,1fr) 0;position:relative;transition:grid-template-columns .5s var(--spring);background:radial-gradient(700px 420px at 12% -8%,hsl(200 90% 55%/var(--light)),transparent 70%),radial-gradient(620px 500px at 4% 104%,hsl(265 80% 62%/calc(var(--light)*.7)),transparent 70%)}
+.app{flex:1;min-height:0;display:grid;grid-template-columns:288px minmax(0,1fr) 0;position:relative;transition:grid-template-columns .5s var(--spring);--beside:max(380px,34vw);--ground:color-mix(in srgb,var(--bg),var(--fg) 4%);background:radial-gradient(700px 420px at 12% -8%,hsl(200 90% 55%/var(--light)),transparent 70%),radial-gradient(620px 500px at 4% 104%,hsl(265 80% 62%/calc(var(--light)*.7)),transparent 70%),var(--ground)}
 .app>.side,.app>.page,.app>.beside{grid-row:1}.app>.side{grid-column:1}.app>.page{grid-column:2}.app>.beside{grid-column:3}.app{grid-template-rows:minmax(0,1fr)}
-.app.panel{grid-template-columns:288px minmax(0,1fr) minmax(380px,34vw)}
+.app.panel{grid-template-columns:288px minmax(0,1fr) var(--beside)}
 .app.bare{grid-template-columns:0 minmax(0,1fr) 0}.app.bare .side{display:none}
 .side{margin:10px 0 10px 10px;border-radius:24px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.page{min-width:0;min-height:0;position:relative;overflow:hidden}
-.beside{min-width:0;min-height:0;overflow:hidden;position:relative}.beside>.pin{position:absolute;inset:10px 10px 10px 0;width:calc(max(380px,34vw) - 10px);border-radius:24px;background:var(--card);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden}
+.page{min-width:0;min-height:0;position:relative;overflow:hidden;margin:10px;border-radius:24px;background:var(--bg);box-shadow:0 0 0 1px var(--line)}
+.beside{min-width:0;min-height:0;overflow:hidden;position:relative}.beside>.pin{position:absolute;inset:10px 10px 10px 0;width:calc(var(--beside) - 10px);border-radius:24px;background:var(--card);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden}
 
 .view{position:absolute;inset:0;transition:opacity .35s,translate .55s var(--spring)}@starting-style{.view{opacity:0;translate:0 10px}}
-.brand{height:56px;display:flex;align-items:center;gap:9px;padding:0 16px;font-weight:680;font-size:calc(16px*var(--ui,100)/100);letter-spacing:-.02em;flex:none}
+.brand{height:64px;display:flex;align-items:center;gap:9px;padding:0 16px;font-weight:680;font-size:calc(16px*var(--ui,100)/100);letter-spacing:-.02em;flex:none}
 .tool{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;color:var(--fg);flex:none}
 .tool.on{background:var(--fill2)}
 .find{display:flex;align-items:center;gap:2px;padding:0 10px 8px;flex:none}
@@ -167,7 +167,7 @@ kbd{font:500 11.5px ui-monospace,Menlo,monospace;border-radius:6px;min-width:21p
 
 @media (hover:hover){.tool:hover,.pk:hover,.row:not(.on):hover,.card:not(.on):hover,.crew:hover,.file:hover,.pick:hover{background:var(--fill)}.tab:hover,.fold:hover,.pk:hover{color:var(--fg)}.btn:hover,.opt:hover{background:var(--fill2)}.btn.main:hover{background:var(--main);filter:brightness(1.07)}.start:hover{background:color-mix(in srgb,var(--card),var(--fg) 3%)}}
 @media (hover:none){kbd{display:none}}
-@media (max-width:1120px) and (min-width:721px){.app.panel{grid-template-columns:0 minmax(0,1fr) minmax(360px,44vw)}.panel .side{opacity:0;pointer-events:none}}
+@media (max-width:1120px) and (min-width:721px){.app{--beside:max(360px,44vw)}.app.panel{grid-template-columns:0 minmax(0,1fr) var(--beside)}.panel .side{opacity:0;pointer-events:none}}
 
 /* ---- how you like it: each of these is one setting */
 :root{--font:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,sans-serif}
@@ -218,7 +218,7 @@ kbd{font:500 11.5px ui-monospace,Menlo,monospace;border-radius:6px;min-width:21p
 /* ---- phone: three sheets of paper that slide over each other, and follow the finger */
 @media (max-width:720px){
  body{font-size:calc(16px*var(--ui,100)/100)}
- .app,.app.panel,.app.bare{display:block;transition:none}
+ .app,.app.panel,.app.bare{display:block;transition:none;--ground:var(--bg)}
  .side,.page,.beside{position:absolute;inset:0;margin:0;border-radius:0}
  .side.g{background:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;overflow:visible}.side.g::before{display:none}
  .page,.beside{background:var(--bg);translate:calc(100% + 30px) 0;visibility:hidden;transition:translate .5s var(--spring),visibility 0s .5s;box-shadow:0 0 40px rgba(0,0,0,.25);touch-action:pan-y}

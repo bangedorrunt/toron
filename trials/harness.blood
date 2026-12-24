@@ -227,8 +227,12 @@ priv fn Bench.types(b: Bench, text: str) needs { std.sys.Process, std.sys.Clock 
 /// What the model does from now on instead of answering; empty for nothing.
 priv fn Bench.limit(b: Bench, how: str) needs { std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
 
-/// How many requests the model has heard.
-priv fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } { let n: u64 = 0; while there("${b.h.top}/raw/${n + 1}.json") { n += 1 }; n }
+/// The number of the last request that the model has answered. Those it refused have left no file.
+priv fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for e in std.sys.Fs.list("${b.h.top}/raw") ?? [] { n = std.num.max(n, std.text.parse_u64(e.name.split(".")[0]) ?? 0) }
+    n
+}
 /// How hard the harness last told its model to think, on the wire.
 priv fn Bench.effort(b: Bench) -> str needs { std.sys.Fs } {
     let n = b.heard()
