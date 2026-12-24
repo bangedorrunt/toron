@@ -256,6 +256,8 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     if rest == "!" { return true }
     if rest.starts_with("@") { m.rooms[i].at = std.text.parse_u64(rest[1..].trim()) ?? 0; return true }
     m.rooms[i].at += 1
+    // Nothing came of that one.
+    if rest == "" { return true }
     if rest.starts_with(core.SNAPSHOT_MARK) {
         let s = std.json.decode<core.Snapshot>(rest) catch { std.json.Bad { .. } => return false }
         m.rooms[i].world = s.world.clone()

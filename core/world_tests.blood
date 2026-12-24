@@ -886,3 +886,8 @@ test "what is forgotten of GitHub does not come again" {
     assert w.routines[0].seen.len() <= 300 && w.asks[0].text == "look\n\nThis is about issue #1 in o/r, by @ann."
     for at in 1..400i64 { assert w.step(cued(at, true, "")) == .Some(.NotNow) }
 }
+
+test "a program opened from a window starts with nothing of the pane it was opened from" {
+    let all = plain([("HOME", "/h"), ("PATH", "/private/x:/bin"), ("REX_BLOCK", "block:7"), ("TMUX", "x"), ("LC_ALL", "C"), ("TORON_HOME", "/t"), ("TORON_KEY", "1.2.x")])
+    assert all == ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/h", "LC_ALL=C", "TORON_HOME=/t"]
+}

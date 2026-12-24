@@ -46,6 +46,8 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | `toron down` | Every agent ends, and nothing is left behind. Up again, they go on where they were | storm, harness |
 | Ctrl-C in the terminal where the app runs | The app ends, and what it started goes on | the walk through the app |
 | `toron up` right after its end | It waits for the one before to let go of the log | storm |
+| A newer toron takes over a project | It reads what the older one wrote, and whoever follows the project sees it as this one does | the walk through the app, the Mac |
+| The app is opened from the Finder, the Dock or a shell in some pane | toron starts the same each time, and finds what your own shell finds, and Rex | scenes, the Mac |
 | A process of before still speaks | It is not heard | proved, storm |
 
 ## What you change

@@ -6,6 +6,9 @@ namespace toron
 /// What your shell may take to come up.
 priv const SHELL_SECONDS: u64 = 8
 
+/// Where Rex keeps its program on a Mac, from your home. Only the shells in its own windows are told.
+priv const REX: str = "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+
 /// The folders of `mine`, then those of `had` that it lacks; nothing when `had` has all of them.
 fn wider(had: str, mine: str) -> Option<str> {
     let old = had.split(":")
@@ -40,7 +43,10 @@ priv fn path_in(file: str) -> str needs { std.sys.Fs } {
 /// answers what came of it.
 fn again(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
     if std.sys.Env.var("TORON_PATH") is .Some(_) { return .None }
-    let path = wider(std.sys.Env.var("PATH") ?? "", shell_path(args[0] == "do"))?
+    let had = std.sys.Env.var("PATH") ?? ""
+    let mine = shell_path(args[0] == "do")
+    let rex = "${std.sys.Env.var("HOME") ?? ""}/$REX"
+    let path = wider(had, if there("$rex/rex") { "${if mine == "" { had } else { mine }}:$rex" } else { mine })?
     let cmd = std.sys.argv_command([std.sys.Process.self_path() ?? return .None])
     for a in args { cmd.args.push(a.clone()) }
     let env = [ "$k=$v" for (k, v) in std.sys.Env.vars() if k != "PATH" ]

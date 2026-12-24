@@ -13,6 +13,8 @@ pub linear struct House {
     by: str
     /// The lines that hold the whole world.
     whole: Vec<u64> = []
+    /// What another build allowed and this one does not: nothing came of it here.
+    void: Set<u64>
     /// The names under which something was said.
     once: Set<str>
     /// A commit failed, so the world is ahead of the disk: nothing more counts, and the daemon stops.
@@ -55,6 +57,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
     let hand = ""
     let since: u64 = 0
     let whole: Vec<u64> = []
+    let void = Set<u64>.new()
     let once = Set<str>.new()
     let (l, _) = log.Log.open("$dir/log") { n, text =>
         if bad is .Some(_) { return }
@@ -74,7 +77,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             let e = std.json.decode<core.Entry>(renewed(text)?)?
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
-            if w.step(e.x) is .Some(no) && hand == by { bad = .Some(.Replay { line: n, why: "$no" }) }
+            if w.step(e.x) is .Some(no) { if hand == by { bad = .Some(.Replay { line: n, why: "$no" }) } else { let _ = void.insert(n) } }
             times.see(w, e.at)
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
     } catch { e => fail .Log(e) }
@@ -82,7 +85,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
         l.close()
         fail why
     }
-    let h = House { world: move w, times: move times, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, once: move once }
+    let h = House { world: move w, times: move times, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, void: move void, once: move once }
     if since > LONG || hand != by {
         h.snapshot(now) catch { e => { h.close(); fail e } }
     }
@@ -99,6 +102,15 @@ priv fn House.snapshot(mut h: House, now: i64) needs { std.sys.Fs } fails { Hous
 pub fn House.first(h: House) -> u64 {
     for n in h.whole { if h.log.lines() - n <= LONG { return n } }
     h.whole[h.whole.len() - 1]
+}
+
+/// Adds line `n` to `out` for whoever follows the world, who then sees it as this build does: in today's
+/// words, and with nothing in it where nothing came of it.
+pub fn House.line(h: House, n: u64, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { HouseError } {
+    if h.void.contains(n) { return }
+    let text = std.bytes.Bytes.new()
+    h.log.read(n, mut text) catch { e => fail .Log(e) }
+    out.push_str(renewed(text.view_of()) catch { std.json.Bad { .. } => fail .Replay { line: n, why: "not an entry" } })
 }
 
 pub fn House.close(move h: House) needs { std.sys.Fs } {

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A folder without git is looked into when you choose it in the app. A repository starts there only when you say so.
 
 ### Fixed
+- Rex was not found on a Mac when toron or the app was opened from the Finder, from the Dock or at a sign-in: only the shells in
+  Rex's own windows know where it is. The app also starts toron without what is set in the shell it was opened from.
 - Shutting toron down within seconds of an agent's start no longer loses the session that agent was in.
 - With OpenCode 2, agents ran in the server that all of yours share, without toron's settings; they showed as starting while they
   worked, were started anew every two minutes in another session, and thought as hard as before when you chose another level.

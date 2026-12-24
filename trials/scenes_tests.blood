@@ -416,6 +416,19 @@ test "a pane finds what your own shell finds, whatever its terminal knows" { pro
     assert read("${h.top}/bo.brief0").contains("Say hello")
 } }
 
+test "Rex is found where it puts itself on a Mac, which no shell of yours knows" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let rex = "${h.top}/home/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+    let _ = h.run(["mkdir", "-p", rex.clone()])
+    // As a Mac starts what you open from the Finder.
+    h.vars = ["-i", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=${h.top}/home", "SHELL=/bin/sh"]
+    let have: Vec<str> = ["${h.top}/bin/toron", "do", std.json.encode(core.Wish.Have)]
+    assert !h.run(have).said.contains("\"rex\"")
+    program("$rex/rex", "#!/bin/sh\necho rex 9.9\n")?
+    assert h.run(have).said.contains("\"rex\"")
+} }
+
 test "a folder without git stays as it is until you say so" { provide { std.sys.Host } {
     let h = House.bare(toron()?)?
     defer h.end()

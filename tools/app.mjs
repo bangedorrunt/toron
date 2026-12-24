@@ -309,6 +309,12 @@ try {
   await press('Add project', '.find'); await until(() => $('.grab')); await swipe($('.grab'), 0, 50, 900); need('a small pull leaves the sheet', !!$('.app .veil')); await swipe($('.grab'), 0, 220, 300); need('a long one takes it down', await until(() => !$('.app .veil')))
   await swipe($('.swipe .card'), -140, 2, 300); need('a row opens to the left', !!$('.swipe.slid')); keep('16-phone')
 
+  // A project that toron 2.1.0 kept: its log goes on, and no line of it makes the page think that it is an old one.
+  const aged = env.HOME + '/code/aged'; fs.mkdirSync(aged + '/.toron', { recursive: true }); fs.writeFileSync(aged + '/.toron/.gitignore', '*\n'); fs.copyFileSync(here + '/trials/toron-2.1.0.log', aged + '/.toron/log')
+  for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'start']]) await new Promise(r => execFile('git', ['-C', aged, ...a], { env }, r))
+  await fetch('wish', { method: 'POST', body: JSON.stringify({ Folder: { path: aged } }) }); await sees('a project of an older toron shows what was said there', 'Add an option -l', '.thrs'); await wait(1800)
+  need('and the page is not taken for an old one', !errors.length, errors[0]?.slice(0, 200))
+
   // The phone's own page: it was not let in, the code it brings is old, and the one it types is right.
   const phone = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: base + '#pair=OLDCODE2', virtualConsole: vc }).window, near = globalThis.fetch
   const invite = async () => (await near('pair', { method: 'POST', body: '' })).json(), fresh = (await invite()).code

@@ -133,6 +133,37 @@ test "an agent goes on when its limit opens, or waits for your word if you want 
     }
 }
 
+test "whoever follows the world sees what an older toron wrote as this one does" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        // A world, a captain and a wish as 2.1 wrote them, and something that only it allowed.
+        let was: Vec<str> = [
+            "{\"by\":\"old\",\"at\":1,\"world\":{\"seats\":[{\"name\":\"you\",\"role\":\"You\",\"model\":\"\",\"at\":\"Idle\",\"epoch\":0,\"crashes\":0,\"ear\":false,\"until\":0,\"why\":\"\",\"words\":\"\",\"crew\":\"\",\"most\":0,\"panes\":\"\",\"of\":null,\"runs\":\"\",\"shown\":\"\",\"born\":\"\",\"stand\":\"\",\"stood\":false,\"crew_stand\":\"\",\"first\":false}],\"asks\":[],\"programs\":[],\"routines\":[],\"recipes\":[],\"jobs\":[],\"gating\":[],\"group\":0,\"halt\":\"\",\"limits\":{\"nudges\":3,\"reds\":3,\"crashes\":3,\"pack\":4}},\"raised\":[],\"ended\":[]}"
+            "{\"at\":2,\"x\":{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"x:\",\"words\":\"\",\"crew\":\"y:\",\"most\":2,\"panes\":\"\",\"stand\":\"\",\"crew_stand\":\"\",\"first\":false}}},\"once\":\"\"}"
+            std.json.encode(core.Entry { at: 3, x: .Ungate })
+            std.json.encode(core.Entry { at: 4, x: .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "well?", after: [] } })
+        ]
+        house_dir("/house")?
+        let (l, _) = log.Log.open("/house/log") { _, _ => {} }?
+        for x in was { let _ = try l.commit(std.bytes.of_str(x)) }
+        l.close()
+        let h = House.open("/house", "/repo", "new", 5)?
+        defer House.close(move h)
+        h.tell(6, .Join { name: "bob", role: .Crew, model: "x:" })?
+        // It begins with what is long past, for what was done lately, and so with the old words.
+        assert h.first() == 0 && h.log.lines() == 6
+        let w = core.World.new()
+        for n in 0..h.log.lines() {
+            let line = std.bytes.Bytes.new()
+            h.line(n, mut line)?
+            let text = std.text.from_utf8_lossy(line.view_of())
+            if n == 2 { assert text == ""; continue }
+            if text.starts_with(core.SNAPSHOT_MARK) { w = std.json.decode<core.Snapshot>(text)?.world; w.count(); continue }
+            assert w.step(std.json.decode<core.Entry>(text)?.x) is .None
+        }
+        assert w == h.world && w.seats[1].crew == [core.Hands { on: "y:", most: 2 }]
+    }
+}
+
 test "a captain that toron 2.1 wrote down keeps its crew" {
     let was = "{\"at\":3,\"x\":{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"claude\",\"words\":\"Say \\\"hi\\\"\",\"crew\":\"pi:x\",\"most\":2,\"panes\":\"rex\",\"stand\":\"\",\"crew_stand\":\"opencode:y\",\"first\":true}}}}"
     let now = std.json.decode<core.Entry>(renewed(std.bytes.of_str(was))?)?

@@ -11,7 +11,7 @@ const until = (f, s) => { const end = Date.now() + s * 1000; do { const x = f();
 function run([app, out]) {
   const bad = [], work = sh('mktemp -d')
   const need = (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'BAD '} ${what}${ok ? '' : ' ' + more}`); if (!ok) { bad.push(what); console.log(run_('ps -axo pid,ppid,etime,stat,%cpu,command | grep [t]oron; for p in $(pgrep toron); do sample $p 1 2>/dev/null | sed -n "/Call graph/,/Total number/p" | head -60; done; true')) } }
-  const ask = (path, body) => run_(`read port key < $1/home/door; curl -fs -m 5 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, work, path, body ? JSON.stringify(body) : '')
+  const ask = (path, body) => run_(`read port key < $1/house/.toron/door; curl -fs -m 5 -H "Authorization: Bearer $key" ${body ? '--data-binary $3' : ''} "http://localhost:$port/"$2`, work, path, body ? JSON.stringify(body) : '')
   // read fails at the end of a file without a newline, and the door has none
   const up = () => ask('ready') !== null
   let n = 0, words = []
@@ -32,7 +32,9 @@ function run([app, out]) {
   const press = text => { const w = find(text); if (w) for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
   const events = Application('System Events'), mine = () => events.processes.byName('toron-app')
 
-  sh(`mkdir -p $1/lantern $1/home; git config --global user.name >/dev/null || git config --global user.name you; git config --global user.email >/dev/null || git config --global user.email you@localhost`, work)
+  // A home of its own, with Rex where Rex puts itself, and a project that toron 2.1.0 kept.
+  const rex = work + '/house/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS'
+  sh('mkdir -p $1/lantern $1/attic/.toron $1/private $2; printf "[user]\nname = you\nemail = you@localhost\n" > $1/house/.gitconfig; printf "#!/bin/sh\necho rex 9.9\n" > $2/rex; chmod +x $2/rex; cp $3 $1/attic/.toron/log; echo "*" > $1/attic/.toron/.gitignore', work, rex, sh('pwd') + '/trials/toron-2.1.0.log')
   sh('printf %s $1 > $2; chmod +x $2', `#!/bin/sh
 b=${work}/brief; t=${app}/Contents/MacOS/toron; $t turn start > $b 2>&1
 while true; do
@@ -42,10 +44,16 @@ while true; do
 done
 `, work + '/lamp')
 
-  sh('open --env TORON_HOME=$2 $1', app, work + '/home')
+  // Opened from a shell in some pane, whose words are not for toron.
+  const opens = () => sh('REX_BLOCK=block:7 PATH=$2/private:$PATH open --env HOME=$2/house $1', app, work)
+  opens()
   need('toron is up by itself', until(up, 30))
   need('the app is there', run_('pgrep -x toron-app'))
   sees('empty', 'toron', 'What should we work on?', 'From GitHub')
+  const its = run_('ps eww -o command= -p $(pgrep -f "toron app" | head -1)') ?? ''
+  need('toron is started as from the Finder', its.includes('SHELL=') && !its.includes('REX_BLOCK') && !its.includes('/private:'), its)
+  need('and finds Rex', until(() => ask('wish', 'Have')?.includes('"rex"'), 20), its)
+  sh('rm $1/rex', rex)
   const bar = (() => { try { return mine().menuBars[0].menuBarItems.name() } catch (e) { return [String(e)] } })()
   need('it has a menu bar', ['Edit', 'View', 'Window'].every(x => bar.includes(x)), bar.join(', '))
 
@@ -57,7 +65,9 @@ done
   const up1 = until(() => ask('p/1/tell', { Lead: { seat: null, post: { name: 'ada', model: `sh:${work}/lamp`, words: '', crew: [], panes: 'none', stand: '', first: false } } }) !== null, 20)
   need('a captain', up1)
   need('a wish', ask('p/1/tell', { Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: 'Light the first lamp', after: [], plan: false } }) !== null)
-  sees('sidebar', 'lantern', 'ada', 'Light the first lamp')
+  need('a project of an older toron', ask('wish', { Folder: { path: work + '/attic', begin: true } }) !== null)
+  sees('sidebar', 'lantern', 'ada', 'Light the first lamp', 'Add an option')
+  need('nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
   press('Light the first lamp')
   sees('thread', 'is lit')
   const said = find('is lit')
@@ -77,6 +87,10 @@ done
   run_('osascript -e $1', 'tell application "toron" to quit')
   need('it quits', until(() => run_('pgrep -x toron-app') === null, 10), run_('ps -axo pid,ppid,etime,stat,command | grep [t]oron'))
   need('and ends the toron it started', until(() => !up(), 10))
-  run_('cd $2 && $1/Contents/MacOS/toron down', app, work + '/lantern')
+  opens()
+  sees('again', 'lantern', 'Light the first lamp')
+  need('still nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
+  run_('osascript -e $1', 'tell application "toron" to quit')
+  for (const p of ['lantern', 'attic']) run_('cd $2 && $1/Contents/MacOS/toron down', app, `${work}/${p}`)
   if (bad.length) throw new Error(`${bad.length} did not work`)
 }

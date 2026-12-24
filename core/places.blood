@@ -4,6 +4,16 @@ namespace core
 /// This toron. Machines may run different ones.
 pub const VERSION: str = "2.1.0"
 
+/// What a Mac starts a program with that you open from the Finder, out of all that is set in `vars`: a
+/// window may also be opened from a shell in some pane, whose words are meant for that pane alone.
+pub fn plain(vars: Vec<(str, str)>) -> Vec<str> {
+    let out: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
+    for (k, v) in vars {
+        if ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK", "LANG", "TORON_HOME", "TORON_WEB"].any({ x => x == k }) || k.starts_with("LC_") || k.starts_with("XDG_") || k.starts_with("__CF") { out.push("$k=$v") }
+    }
+    out
+}
+
 /// Something to have done on a machine.
 @derive(std.Json, Eq)
 pub enum Wish {

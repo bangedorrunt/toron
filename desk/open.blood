@@ -23,6 +23,7 @@ priv fn Desk.arrive(mut d: Desk, dir: str, web: str) -> bool needs { std.sys.Hos
     let own = "$dir/toron"
     let toron = if (try std.sys.Fs.exists(own)) is .Ok(true) { own } else { "toron" }
     let cmd = std.sys.argv_command(["sh", "-c", "\"$$0\" app --web \"$$1\" >/dev/null 2>&1 </dev/null &", toron, web.clone()])
+    cmd.env = .Some(core.plain(std.sys.Env.vars()))
     // It goes on by itself: what happens to this window is nothing to the agents.
     let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { _ => return false }
     let _ = try child.close_exit()

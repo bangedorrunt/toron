@@ -244,7 +244,7 @@ try {
                     match all[i].what {
                         .Log(next) => {
                             if next >= h.log.lines() { return http.PullStep.Wait }
-                            h.log.read(next, mut out) catch { _ => return http.PullStep.Abort }
+                            h.line(next, mut out) catch { _ => return http.PullStep.Abort }
                             out.push_byte('\n')
                             all[i].what = .Log(next + 1)
                             http.PullStep.More
