@@ -79,7 +79,7 @@ fn prefs() -> Vec<Pref> {
         a("fresh", .Each, "most", "Crew at work at once, at most", "", .Number { low: 0, high: core.CREWS, by: 1, unit: "" })
         a("fresh", .Each, "crew", "Its crew runs on", "", .Runs { none: "A free model of OpenCode, or as the captain" })
         a("fresh", .Each, "crew_stand", "When the crew’s limit is reached", "", .Runs { none: "Wait until it opens" })
-        a("fresh", .Each, "panes", "They work in panes of", "", .Pick { all: [("", "The first there is"), ("rex", "Rex"), ("herd-core", "herd-core"), ("tmux", "tmux")] })
+        a("fresh", .Each, "panes", "They work in panes of", "", .Pick { all: [("", "The first there is"), ("rex", "Rex"), ("herd-core", "Herdr-Core"), ("tmux", "tmux")] })
         a("fresh", .Each, "first", "Look before anything goes to main", "", .Switch)
 
         a("work", .Each, "rules", "What every agent is told", "Captains and crews, on top of what a captain keeps in mind. It counts from an agent’s next start", .Long { hint: "For example: write comments in English." })

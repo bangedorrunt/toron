@@ -150,6 +150,8 @@ priv fn Page.set(mut p: Page, mut r: Ruler, i: u32, w: f32, h: Option<f32>, arou
             _ => p.stack(mut r, i, l, inner_w, inner_h, left, above, around)
         }
     }
+    // A column that may not be as tall as what is in it: what may give way does.
+    if l.flow is .Column && tall is .None && l.max_h is .Some(m) && m.of == 0.0 && content + l.in_y(w) > m.pt + 0.5 { tall = .Some(m.pt); content = p.column(mut r, i, l, inner_w, .Some(std.num.max(m.pt - l.in_y(w), 0.0)), left, above, around) }
     let full = content + l.in_y(w)
     // What a button says stands in its middle.
     if p.bits[i.to_u64()].tag == "button" && (l.flow is .Inline | .Block) && tall is .Some(t) && t > full + 1.0 {
@@ -313,7 +315,7 @@ priv fn Page.row(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<f
             let me = kids[k]
             let words = p.bits[me.to_u64()].kind is .Words
             let (ot, ob, ol, or) = c.rim(words, w)
-            if l.across is .Stretch && !words && c.h is .None && tall > came[k - from] + ot + ob + 0.1 { came[k - from] = p.set(mut r, me, wide[k - from], .Some(tall - ot - ob), around) }
+            if l.across is .Stretch && !words && c.h is .None && (tall - came[k - from] - ot - ob).abs() > 0.1 { came[k - from] = p.set(mut r, me, wide[k - from], .Some(tall - ot - ob), around) }
             let spare = tall - came[k - from] - ot - ob
             p.bits[me.to_u64()].x = x + ol
             p.bits[me.to_u64()].y = above + y + ot + match l.across { .Center => spare / 2.0, .End => spare, _ => 0.0 }
@@ -408,7 +410,9 @@ priv fn Page.grid(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<
             tall = std.num.max(tall, p.set(mut r, kids[end], mine, .None, around) + if words { 0.0 } else { c.out_y(w) })
             end += 1
         }
-        if h is .Some(a) && end == kids.len() && y == 0.0 { tall = a }
+        // The only row is as tall as the box, also where one in it would be taller and may give way.
+        let given = h is .Some(_) && end == kids.len() && y == 0.0
+        if h is .Some(a) && given { tall = a }
         for k in x..end {
             let (_, from, to) = spots[k]
             let me = kids[k]
@@ -419,7 +423,7 @@ priv fn Page.grid(mut p: Page, mut r: Ruler, i: u32, l: Look, w: f32, h: Option<
             for t in 0..from { at += wide[t] + l.gap.x }
             let cell = l.gap.x * (to - from - 1).to_f32()
             for t in from..to { cell += wide[t] }
-            if l.across is .Stretch && !words && c.h is .None && tall - ot - ob > p.bits[me.to_u64()].h + 0.1 { let _ = p.set(mut r, me, widths[k - x], .Some(tall - ot - ob), around) }
+            if l.across is .Stretch && !words && c.h is .None && (tall - ot - ob > p.bits[me.to_u64()].h + 0.1 || given && c.cuts && tall - ot - ob < p.bits[me.to_u64()].h - 0.1) { let _ = p.set(mut r, me, widths[k - x], .Some(tall - ot - ob), around) }
             let spare = cell - widths[k - x] - ol - or
             p.bits[me.to_u64()].x = left + at + ol + if l.along is .Center || c.out.l is .None && c.out.r is .None && !words { spare / 2.0 } else if l.along is .End { spare } else { 0.0 }
             p.bits[me.to_u64()].y = above + y + ot + match l.across { .Center => (tall - p.bits[me.to_u64()].h - ot - ob) / 2.0, .End => tall - p.bits[me.to_u64()].h - ob, _ => 0.0 }

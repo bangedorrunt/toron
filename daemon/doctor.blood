@@ -86,7 +86,7 @@ pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
     }
     let panes: u64 = 0
     for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: ${said.split("\n")[0]}" }) } }
-    if panes == 0 { found.push(Finding { health: .Bad, text: "neither rex nor herd-core nor tmux is installed, so agents have no pane to work in" }) }
+    if panes == 0 { found.push(Finding { health: .Bad, text: "neither Rex nor Herdr-Core nor tmux is installed, so agents have no pane to work in" }) }
     let here: Vec<str> = []
     for h in ["claude", "opencode", "pi"] {
         let Some(said) = says([h.clone(), "--version"]) else { continue }

@@ -38,7 +38,7 @@ The same from a terminal, for the repository you are in:
     toron ask "What you want done"                      with --plan, you see how before anybody starts
     toron status
 
-`toron` alone lists the rest. Agents are Claude Code, OpenCode (version 2) or Pi, each in a pane of Rex, herd-core or tmux that you
+`toron` alone lists the rest. Agents are Claude Code, OpenCode (version 2) or Pi, each in a pane of Rex, Herdr-Core or tmux that you
 can watch and type into. Work lands on the branch that is open when toron first comes up. Go to another one whenever
 you like: agents go on landing there, and never on yours. It stays on this machine until you say
 `git config toron.push origin`: from then on what lands is pushed there, and what others push comes here, checked

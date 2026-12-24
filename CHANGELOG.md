@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worked, were started anew every two minutes in another session, and thought as hard as before when you chose another level.
 - An agent whose session its harness no longer has could not be started again. It begins another one now.
 - Ctrl-C in the terminal of `toron app` ended the toron of every project that the app had started.
+- The app writes Herdr-Core as its name is.
 
 ## [2.1.0] — 2026-12-24
 

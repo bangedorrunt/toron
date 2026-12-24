@@ -138,7 +138,7 @@ priv fn Desk.menus(mut d: Desk) {
         let (x, y, w, h) = d.last
         let (mw, mh) = (d.page.bits[i].w, d.page.bits[i].h)
         d.page.bits[i].x = std.num.max(10.0, std.num.min(x, d.wide - mw - 10.0))
-        d.page.bits[i].y = std.num.max(10.0, if y > d.tall / 2.0 { y - 6.0 - mh } else { std.num.min(y + h + 6.0, d.tall - mh - 10.0) })
+        d.page.bits[i].y = std.num.max(10.0, std.num.min(if y > d.tall / 2.0 { y - 6.0 - mh } else { y + h + 6.0 }, d.tall - mh - 10.0))
         let _ = w
     }
 }

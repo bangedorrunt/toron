@@ -1,0 +1,149 @@
+/// Whether a hand can get to everything there is, however much of it.
+namespace desk
+
+/// Much of everything: long lists of models, projects, threads and folders.
+priv fn Desk.fills(mut d: Desk) {
+    for h in 0..d.model.hubs.len() {
+        for l in 0..d.model.hubs[h].lists.len() {
+            for n in 0..40 { d.model.hubs[h].lists[l].models.push(core.Model { id: "a/model-$n", name: "Model $n with a name that goes on", efforts: ["low", "medium", "high"], room: 200_000 }) }
+        }
+    }
+    for n in 0..14 { let r = d.model.rooms[n % 2].clone(); r.who = "${n + 10}"; r.id = n + 10; r.name = "project $n"; d.model.rooms.push(r) }
+    if d.model.hubs[0].state.clone() is .Some(s) {
+        let s = s.clone()
+        for r in 1u64..3 { s.marks.push(core.Mark { key: core.set_key(r, "acts"), value: "=${std.text.join(["Thing $n: run $n" for n in 0..30], "\n")}" }) }
+        d.model.hubs[0].state = .Some(s)
+    }
+}
+
+/// What the page has to press or to read that no hand can bring into the window.
+priv fn Desk.lost(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 1..d.page.bits.len() {
+        let b = d.page.bits[i].clone()
+        if !(b.kind is .Words && b.runs.is_empty() && b.text.trim() != "" || b.kind is .Field || b.press) || b.w < 1.0 || b.h < 1.0 { continue }
+        let (from, to): (f32, f32) = (0.0, b.h)
+        let at = i.to_u32()
+        let seen = true
+        let gone = false
+        while at != 0 {
+            let a = d.page.bits[at.to_u64()].clone()
+            let l = d.page.look(at)
+            if !(a.kind is .Words) && (!l.shown || l.dim < 0.05) { seen = false; break }
+            let up = d.page.bits[a.up.to_u64()].clone()
+            let around = d.page.look(a.up)
+            from += a.y; to += a.y
+            if around.scrolls && up.full > up.h + 0.5 && a.up != 0 {
+                if from < 0.0 - 1.0 || to > up.full + 1.0 { gone = true; break }
+                to = std.num.min(to - from, up.h); from = 0.0
+            } else if around.cuts && a.up != 0 && to - from > 3.0 && (from < 0.0 - 2.0 || to > up.h + 3.0) && !(around.fades is .Some(_)) { gone = true; break }
+            at = a.up
+        }
+        if seen && (gone || from < 0.0 - 1.0 || to > d.tall + 1.0) { out.push("${d.page.name(i.to_u32())} “${if b.text == "" { b.label } else { b.text }}” $from to $to") }
+    }
+    out
+}
+/// Whether the wheel brings everything that scrolls and shows to its end.
+priv fn Desk.stuck(mut d: Desk) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let out: Vec<str> = []
+    let over = if d.page.first("veil") is .Some(o) { Option.Some(o) } else { d.page.first("float") }
+    for i in 1..d.page.bits.len() {
+        let b = d.page.bits[i].clone()
+        let k = i.to_u32()
+        if !d.page.look(k).scrolls || b.full < b.h + 1.0 || b.w < 1.0 || over is .Some(o) && !d.page.chain(k).contains(o) { continue }
+        if b.h < 24.0 { out.push("${d.page.name(k)} is only ${b.h} tall"); continue }
+        let (x, y, w, h) = d.page.rect(k)
+        // Something else may lie over it.
+        if !(d.page.hit(x + w / 2.0, y + h / 2.0) is .Some(t) && d.page.chain(t).contains(k)) { continue }
+        if y + h / 2.0 < 0.0 || y + h / 2.0 > d.tall { continue }
+        for _ in 0..4 { d.on(.Wheel { x: x + w / 2.0, y: y + h / 2.0, dx: 0.0, dy: 100000.0 }) }
+        let now = d.page.bits[i]
+        if (now.rolled - now.full + now.h).abs() > 1.0 { out.push("${d.page.name(k)} stands at ${now.rolled} of ${now.full - now.h}") }
+        for _ in 0..4 { d.on(.Wheel { x: x + w / 2.0, y: y + h / 2.0, dx: 0.0, dy: -100000.0 }) }
+    }
+    out
+}
+
+/// Every page there is.
+priv fn everywhere() -> Vec<(str, app.Place)> {
+    let out: Vec<(str, app.Place)> = []
+    let one: str = "1"
+    out.push(("home", app.Place.Home { room: one.clone(), seat: 1 }))
+    out.push(("a thread", app.Place.Thread { room: one.clone(), ask: 0 }))
+    out.push(("another thread", app.Place.Thread { room: "2", ask: 0 }))
+    out.push(("a captain", app.Place.Captain { room: one.clone(), seat: 1 }))
+    out.push(("a new captain", app.Place.Fresh { room: one.clone() }))
+    out.push(("agents", app.Place.Agents { room: one.clone() }))
+    out.push(("automations", app.Place.Routines { room: "" }))
+    out.push(("an automation", app.Place.Routine { room: one.clone(), id: .None }))
+    out.push(("a workflow", app.Place.Recipe { room: one.clone(), id: .None }))
+    out.push(("a project", app.Place.Settings { tab: "project", room: one.clone() }))
+    out.push(("settings", app.Place.Settings { tab: "", room: "" }))
+    for p in app.pages() { out.push((p.2.clone(), app.Place.Settings { tab: p.0.clone(), room: "" })) }
+    out
+}
+/// Every dialog and every menu.
+priv fn all_sheets() -> Vec<(str, app.Msg)> {
+    let out: Vec<(str, app.Msg)> = []
+    let kinds: Vec<app.Asking> = []
+    kinds.push(app.Asking.Add); kinds.push(app.Asking.New); kinds.push(app.Asking.Folder); kinds.push(app.Asking.Github); kinds.push(app.Asking.Far)
+    kinds.push(app.Asking.On); kinds.push(app.Asking.Machine); kinds.push(app.Asking.Phone)
+    kinds.push(app.Asking.Join { room: "1", role: core.Role.Reviewer }); kinds.push(app.Asking.Name { room: "1", ask: 0 })
+    kinds.push(app.Asking.Sure { title: "Really?", about: std.text.repeat("Words. ", 200), yes: "Yes", does: app.Doom.Guests })
+    for n in 0..kinds.len() { out.push(("dialog $n", app.Msg.Ask { kind: kinds[n].clone(), hub: "", back: false })) }
+    let menus: Vec<app.Menu> = []
+    menus.push(app.Menu.Thread); menus.push(app.Menu.Who); menus.push(app.Menu.Effort); menus.push(app.Menu.Crew); menus.push(app.Menu.Later); menus.push(app.Menu.Acts)
+    for n in 0..menus.len() { out.push(("menu $n", app.Msg.Menu { what: menus[n] })) }
+    let fields: Vec<str> = ["model", "stand", "crew", "crew_stand"]
+    for f in fields { out.push(("models for $f", app.Msg.Runs { slot: app.Slot.Seat { room: "1", seat: 1, field: f.clone() } })) }
+    out.push(("find", app.Msg.Find))
+    out
+}
+
+/// Goes over all of it in a window this big, and answers what is wrong.
+priv fn reach(w: f32, h: f32) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } fails { std.sys.IoError, std.Malformed } {
+    let bad: Vec<str> = []
+    let (places, sheets) = (everywhere(), all_sheets())
+    let d = example_desk(w, h)?
+    d.fills()
+    for (name, place) in places {
+        d.model.on(.Go { place: place.clone() })
+        d.draw(0)
+        for x in d.lost() { bad.push("$name: $x") }
+        for x in d.stuck() { bad.push("$name: $x") }
+        // Each field with fixed choices, opened.
+        let picks: Vec<Vec<u64>> = []
+        for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "select" { picks.push(d.page.way(i.to_u32())) } }
+        for way in picks {
+            let i = d.page.at(way) ?? continue
+            d.see(i); d.press(i); d.draw(0)
+            if d.choice is .None { bad.push("$name: a field opens nothing") }
+            for x in d.lost() { bad.push("$name, choices: $x") }
+            for x in d.stuck() { bad.push("$name, choices: $x") }
+            d.choice = .None; d.draw(0)
+        }
+    }
+    for (name, msg) in sheets {
+        d.model.on(.Go { place: .Thread { room: "1", ask: 0 } })
+        d.model.on(msg.clone())
+        if d.model.dialog is .Some(x) { let x = x.clone(); x.spots = [core.Spot { name: "folder-$n", git: n % 2 == 0, about: "about it" } for n in 0..60]; x.labels = ["machine-$n" for n in 0..40]; d.model.dialog = .Some(x) }
+        d.draw(0)
+        if d.page.first("veil") is .None && d.page.first("float") is .None { bad.push("$name did not open") }
+        for x in d.lost() { bad.push("$name: $x") }
+        for x in d.stuck() { bad.push("$name: $x") }
+        d.model.on(.Shut); d.draw(0)
+    }
+    bad
+}
+
+priv fn reached(w: f32, h: f32) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } fails { std.sys.IoError, std.Malformed } { let bad = reach(w, h)?; assert std.text.join(bad, "\n") == "" }
+
+test "in the smallest window there is nothing to press or read that cannot be reached, however long the lists" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } { reached(480.0, 420.0)? } }
+}
+test "in a low one there is nothing to press or read that cannot be reached, however long the lists" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } { reached(900.0, 560.0)? } }
+}
+test "in a usual one there is nothing to press or read that cannot be reached, however long the lists" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } { reached(1440.0, 800.0)? } }
+}

@@ -141,9 +141,9 @@ test "a change that waits for the end of a turn says so, and can be had at once"
     m.out = []
     m.on(.Save)
     m.sent(3500)?
-    assert m.says("moves to herd-core when this turn ends")
+    assert m.says("moves to Herdr-Core when this turn ends")
     m.on(.Go(.Thread { room: "1", ask: 0 }))
-    assert m.says("moves to herd-core when this turn ends") && m.says("Do it now")
+    assert m.says("moves to Herdr-Core when this turn ends") && m.says("Do it now")
     m.out = []
     m.on(.Switch { room: "1", seats: [1] })
     m.sent(4000)?

@@ -63,6 +63,8 @@ pub fn Page.chain(p: Page, i: u32) -> Vec<u32> {
 /// The innermost from `i` out that `is`.
 pub fn Page.near(p: Page, i: u32, is: |Bit| -> bool) -> Option<u32> { for k in p.chain(i) { if is(p.bits[k.to_u64()]) { return .Some(k) } }; .None }
 pub fn Page.scroller(p: Page, i: u32) -> Option<u32> { for k in p.chain(i) { let b = p.bits[k.to_u64()]; if p.looks[b.look.to_u64()].scrolls && b.full > b.h + 0.5 { return .Some(k) } }; .None }
+/// What goes up or down by `by` with the pointer over `i`: the innermost that isn't at its end that way yet.
+pub fn Page.roller(p: Page, i: u32, by: f32) -> Option<u32> { for k in p.chain(i) { let b = p.bits[k.to_u64()]; if p.looks[b.look.to_u64()].scrolls && (if by < 0.0 { b.rolled > 0.5 } else { b.rolled < b.full - b.h - 0.5 }) { return .Some(k) } }; .None }
 
 /// How far to the right goes what stands in `i`.
 fn Page.breadth(p: Page, i: u32) -> f32 {

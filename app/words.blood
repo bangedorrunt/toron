@@ -50,7 +50,7 @@ fn harness_of(on: str) -> str { core.runs_of(on).harness }
 fn model_of(on: str) -> str { core.runs_of(on).model }
 
 /// The same for where agents work.
-fn panes_name(kind: str) -> str { match kind { "rex" => "Rex", "" => "Rex, herd-core or tmux", _ => kind.clone() } }
+fn panes_name(kind: str) -> str { match kind { "rex" => "Rex", "herd-core" => "Herdr-Core", "" => "Rex, Herdr-Core or tmux", _ => kind.clone() } }
 
 /// What a seat runs on in words, with the name its harness gives the model where that is known.
 fn Model.on_words(m: Model, r: Room, on: str) -> str { m.model_words(r.hub, on) }

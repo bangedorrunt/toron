@@ -11,7 +11,7 @@ together with every other one. The laws: an agent never has two processes, what 
 is in the end what you chose, no process stays that has to go, and nobody who left or whom you stopped comes back by itself.
 In the end means: as long as toron comes back up, panes open and agents begin their turns now and then.
 
-**Storm** is the real program, with real processes, panes and kills at random (`trials storm`, in Rex, herd-core, tmux and with
+**Storm** is the real program, with real processes, panes and kills at random (`trials storm`, in Rex, Herdr-Core, tmux and with
 no panes). Afterwards the world that toron has, the one a reader of its log works out as the app does, the programs that
 exist and the panes that exist must be one.
 
@@ -28,7 +28,7 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | You close it while the agent rests | Nothing, until there is something for it to do; then a new pane opens | proved, storm |
 | You rename a pane or move it elsewhere | Nothing. It is known by its number, not by its name | storm |
 | You close your inbox | It stays closed | storm |
-| You end a session of the terminal, or all of Rex, herd-core or tmux | As if every pane in it was closed. Each opens again when its agent has something to do | proved, storm |
+| You end a session of the terminal, or all of Rex, Herdr-Core or tmux | As if every pane in it was closed. Each opens again when its agent has something to do | proved, storm |
 | Rex dies and brings its windows back with nothing in them | toron closes those it knows as its own | storm |
 | No pane opens: the terminal is not running, or not installed | What is owed waits. The thread and `toron status` say what is in the way, and toron tries again every 15 seconds | proved, storm |
 | The terminal, or whatever started toron, does not know where an agent's program is, and a new terminal of yours does | toron asks your shell, and gives each pane what it finds itself | scenes |
