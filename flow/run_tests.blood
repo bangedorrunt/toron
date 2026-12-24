@@ -219,7 +219,7 @@ test "a question goes on above its choices" {
 }
 
 test "a run that is over does nothing more" {
-    let r = Run.of(Recipe.of("# R\n## A\nx\nStop if: no\n## B\ny")?, [])?
+    let r = Run.of(Recipe.of("# R\n## A\nStop if: no\nx\n## B\ny")?, [])?
     let _ = r.tick(0)
     assert r.came(0, 1, true, "no") && r.over is .Some(.Held { .. }) && !r.stirs(1)
 }
