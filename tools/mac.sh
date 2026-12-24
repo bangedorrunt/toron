@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds toron as an app of the Mac: a window of its own, with toron itself and its pages inside.
 # $1 is where it goes (default: ./toron.app). Needs a Mac with Xcode's command line tools, and no account with
-# Apple: the signature names nobody, which is all that this Mac asks of a program made on it.
+# Apple: the signature names nobody, which is all that a Mac asks of a program that no browser fetched.
+# The page for your phone needs a Clang that knows WebAssembly: `brew install llvm lld`.
 set -eu
 cd "$(dirname "$0")/.."
 app="${1:-toron.app}"
@@ -10,6 +11,8 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build desk -o "$app/Contents/MacOS/toron-app"
 blood build daemon -o "$app/Contents/MacOS/toron"
+BLOOD_CC="$(brew --prefix llvm)/bin/clang" BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld" \
+  blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm
 cp -R web "$app/Contents/Resources/"
 icons=$(mktemp -d)/toron.iconset
 mkdir "$icons"

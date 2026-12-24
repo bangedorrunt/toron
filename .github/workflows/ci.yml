@@ -99,6 +99,7 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch && blood test desk --timeout 300
+      - run: brew install llvm lld
       - run: tools/mac.sh /tmp/toron.app
       - name: Pages drawn without a window
         run: |

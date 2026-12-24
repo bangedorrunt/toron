@@ -121,6 +121,16 @@ goes to the captain there, and what comes of it is the answer here.
 **One log.** What happened is a file that only grows. Everything else is worked out from it, by the same rules in the
 program, in the app and in the model checker.
 
+## On a Mac, as an app
+
+`tools/mac.sh` builds `toron.app`: the same pages in a window of its own, drawn by Blood with no browser in it, with an icon
+in the Dock that counts what needs you, a menu bar, notices and the Mac's own glass. It starts toron when you open it and
+ends what it started when you quit; the agents go on. It needs no account with Apple. A copy that a browser fetched has to be
+let in once, under System Settings, Privacy & Security, Open Anyway; one that `curl` or `gh` fetched just opens.
+
+Not there yet: VoiceOver, marking words of an answer with the pointer (its copy button works), and wide code that scrolls
+sideways.
+
 ## Layout
 
 | Folder | What is in it |
@@ -130,6 +140,7 @@ program, in the app and in the model checker.
 | `code` | Finds names, readers and places in a repository, in any language |
 | `daemon` | The program: log, server, panes, agents' tools, the tip, the tree that lands |
 | `app`, `web` | The app, and the page it runs in |
+| `desk` | The app of the Mac: reads `web/app.css`, lays out what `app` says, draws it, and takes keys and presses |
 | `play` | Agents that follow a script inside the page, to try the app with nothing installed (`trials page`) |
 | `trials` | toron tried from outside, and [what can happen between the app and the terminal](trials/README.md) |
 | `tools` | Building, and pressing through the app |
@@ -141,6 +152,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
     blood test flow core code app daemon play --release
+    blood test desk && sh tools/mac.sh       on a Mac: toron.app; tools/mac.js then uses it as you would
     JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
     TORON=$PWD/toron blood test trials --release    what toron has to do for people and agents, scene by scene
     blood build trials -o /tmp/trials

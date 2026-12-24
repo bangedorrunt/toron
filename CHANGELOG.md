@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - OpenCode 2. Version 1 is no longer supported: it is another program, with other plugins and settings, and `toron doctor` says
   so where it finds it.
+- An app for the Mac, with a window, a Dock icon, a menu bar and notices of its own, and no browser. `tools/mac.sh` builds it.
 - `toron doctor` opens a pane, and has it say which agents' programs it finds.
 
 ### Changed

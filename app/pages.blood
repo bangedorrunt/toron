@@ -130,7 +130,7 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     let any = false
     for p in prefs() { if p.page == open { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
     if any {
-        kids.push(words("p", "faint", match open { "fresh" | "work" => "This holds for every project${if m.hubs.len() > 1 { " on each of your machines" } else { "" }}. A project can have its own: open it under Projects.", _ => "These stay in this browser; each of your devices has its own." }))
+        kids.push(words("p", "faint", match open { "fresh" | "work" => "This holds for every project${if m.hubs.len() > 1 { " on each of your machines" } else { "" }}. A project can have its own: open it under Projects.", _ => "These stay on this device; each of your devices has its own." }))
         return kids
     }
     match open {
