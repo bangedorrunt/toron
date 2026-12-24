@@ -1,6 +1,6 @@
 namespace trials
 
-priv const USAGE: str = "$STORM\n$LANDING\n$NEIGHBOURS\n$HARNESS\n$MUTANTS\n$PAGE"
+priv const USAGE: str = "$STORM\n$LANDING\n$NEIGHBOURS\n$HARNESS\n$MIXED\n$MUTANTS\n$PAGE"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -17,6 +17,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "model" => return model((std.text.parse_u64(at(args, 1, "0")) ?? 0).to_u16(), at(args, 2, "."))
             "notes" => return notes(at(args, 1, "/dev/null"), (std.text.parse_u64(at(args, 2, "0")) ?? 0).to_u16())
             "harness" if args.len() > 2 => return harness(args[1], std.path.resolve(args[2]) ?? args[2].clone(), args[3..].to_vec())?
+            "mixed" if args.len() == 2 => return mixed(std.path.resolve(args[1]) ?? args[1].clone())?
             _ => {}
         }
         if args.len() < 2 { say(USAGE); return 1 }

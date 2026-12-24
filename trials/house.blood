@@ -63,8 +63,7 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
     let h = House.bare(toron()?)?
     write("${h.repo}/words.txt", "one = 1\n\n\n\n\ntwo = 2\n")?
     write("${h.repo}/.toron-check", "grep -q . words.txt\n")?
-    // An agent that this process speaks for: it keeps what it was handed, and who it is.
-    program("${h.top}/bin/me", "#!/bin/sh\nn=$$(ls \"$$1\".env* 2>/dev/null | wc -l | tr -d \" \")\ntoron turn start > \"$$1.brief$$n\"; env | grep ^TORON_ > \"$$1.new\"; mv \"$$1.new\" \"$$1.env$$n\"; exec sleep 9999\n")?
+    h.puppet()?
     let _ = h.git(["add", "-A"])
     let _ = h.git(["commit", "-qm", "start"])
     h.up()?
@@ -82,6 +81,11 @@ pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fa
     let _ = h.git(["config", "user.name", "you"])
     let _ = h.git(["config", "user.email", "you@localhost"])
     h
+}
+
+/// Lets agents be started that this process speaks for: such a one keeps what it was handed, and who it is.
+fn House.puppet(h: House) needs { std.sys.Host } fails { Broken } {
+    program("${h.top}/bin/me", "#!/bin/sh\nn=$$(ls \"$$1\".env* 2>/dev/null | wc -l | tr -d \" \")\ntoron turn start > \"$$1.brief$$n\"; env | grep ^TORON_ > \"$$1.new\"; mv \"$$1.new\" \"$$1.env$$n\"; exec sleep 9999\n")?
 }
 
 pub fn House.run(h: House, argv: Vec<str>) -> Ended needs { std.sys.Process } { runs(h.repo, h.vars, argv) }

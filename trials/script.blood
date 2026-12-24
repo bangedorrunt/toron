@@ -1,7 +1,8 @@
 /// A model that follows a script, for running real harnesses against toron without paying for one or
 /// hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
 /// it answers with toron's `answer` tool every ask it finds in what it was last handed. One that says
-/// "with the tool NAME" makes it use that first. And an MCP server, as people have them.
+/// "with the tool NAME" makes it use that first, and for work it makes a file and sends that. And an MCP
+/// server, as people have them.
 namespace trials
 
 /// One request to the model, as its log has it.
@@ -10,8 +11,9 @@ pub struct Said { pub tools: Vec<str>, pub tail: str }
 
 @derive(Copy)
 priv struct Wire { openai: bool, stream: bool, nth: u64 }
-/// How many requests there were, and the asks whose answer is to be what another tool says.
-priv struct Past { heard: u64 = 0, owed: Vec<str> = [] }
+/// How many requests there were, the asks whose answer is to be what another tool says, and the work whose
+/// file is made and not sent.
+priv struct Past { heard: u64 = 0, owed: Vec<str> = [], made: Vec<str> = [] }
 /// What it does next: uses a tool, or says a closing word.
 priv struct Use { name: str, args: str }
 
@@ -79,7 +81,7 @@ priv layer Model(dir: str): http.Exchange needs { std.sys.Host } {
         let tools = offered(body)
         let tail = last_said(body)
         let _ = try std.sys.Fs.write("$dir/model.log", std.bytes.of_str("${read("$dir/model.log")}${std.json.encode(Said { tools: tools.clone(), tail: tail.clone() })}\n"))
-        let next = past.with({ mut p => plan(tail, tools, mut p.owed) })
+        let next = past.with({ mut p => plan(tail, text, tools, mut p) })
         let w = Wire { openai, stream: body.get_view("stream") is .Some(.Bool(true)), nth: n }
         .Reply(if openai { w.chat(next) } else { w.message(next) })
     }
@@ -119,7 +121,7 @@ priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> { let out: Vec
 fn word(v: std.json.Value, key: str) -> str { if !v.is_object() { return "" }; if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
 /// The next step.
-priv fn plan(tail: str, tools: Vec<str>, mut owed: Vec<str>) -> Option<Use> {
+priv fn plan(tail: str, all: str, tools: Vec<str>, mut p: Past) -> Option<Use> {
     let asked: Vec<str> = []
     let parts = tail.split("Ask ")
     for i in 1..parts.len() { let n = parts[i].split(", ")[0].clone(); let is: Option<u64> = try std.text.parse_u64(n); if is is .Some(_) { asked.push(n) } }
@@ -127,10 +129,20 @@ priv fn plan(tail: str, tools: Vec<str>, mut owed: Vec<str>) -> Option<Use> {
     let wants = tail.split("with the tool ")
     if !asked.is_empty() {
         let last = asked[asked.len() - 1].clone()
-        if wants.len() > 1 && ending(tools, first_word(wants[1])) is .Some(tool) { owed.push(last); return .Some(Use { name: tool, args: "{\"text\":\"hello\"}" }) }
+        if tail.contains("Ask $last, work ") {
+            if ending(tools, "change") is .Some(change) { p.made.push(last.clone()); return .Some(Use { name: change, args: "{\"edits\":[{\"file\":\"made-$last\",\"replace\":\"$last\\n\"}],\"why\":\"it was asked for\"}" }) }
+        }
+        if wants.len() > 1 && ending(tools, first_word(wants[1])) is .Some(tool) { p.owed.push(last); return .Some(Use { name: tool, args: "{\"text\":\"hello\"}" }) }
         return .Some(Use { name: answer, args: "{\"ask\":$last,\"ok\":true,\"text\":\"done $last\"}" })
     }
-    let n = owed.pop() ?? return .None
+    // Several agents share this model: what one of them made shows in what it says.
+    for i in 0..p.made.len() {
+        let n = p.made[i].clone()
+        if !all.contains("Ask $n, work ") { continue }
+        p.made = [m.clone() for m in p.made if m != n]
+        return .Some(Use { name: ending(tools, "send") ?? return .None, args: "{\"asks\":[$n]}" })
+    }
+    let n = p.owed.pop() ?? return .None
     .Some(Use { name: answer, args: "{\"ask\":$n,\"ok\":true,\"text\":${std.json.encode(tail[..std.text.floor_char_boundary(tail, std.num.min(tail.len(), 2000))].clone())}}" })
 }
 priv fn ending(tools: Vec<str>, end: str) -> Option<str> { for t in tools { if t.ends_with(end) { return .Some(t.clone()) } }; .None }

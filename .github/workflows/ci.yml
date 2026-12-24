@@ -55,6 +55,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tmux && npm install -g ${{ matrix.package }}
       - run: blood pkg fetch && blood build daemon -o /tmp/toron && blood build trials -o /tmp/trials
       - run: ${{ matrix.name }} --version && /tmp/trials harness ${{ matrix.name }} /tmp/toron
+      # A crew of both, side by side.
+      - if: matrix.name == 'pi'
+        run: npm install -g @opencode/cli && /tmp/trials mixed /tmp/toron
 
   # The same program on a Mac, with real git, real processes and random kills, and the app of the Mac. One job,
   # since Macs are few: one may be waited for a long time.
