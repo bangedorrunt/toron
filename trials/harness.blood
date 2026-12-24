@@ -179,7 +179,10 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             b.settles(a, "it did not go on after the limit")?
         }
     }
-    if !read("${h.top}/raw/${b.heard()}.json").contains("ask number ${asks / 2}") { fail Broken { why: "the session did not go on after the kill" } }
+    // One request at least has both: a harness asks its model for other things as well, like a title.
+    let both = false
+    for n in 1..b.heard() + 1 { let x = read("${h.top}/raw/$n.json"); if x.contains("ask number ${asks - 2}") && x.contains("ask number ${asks / 2}") { both = true } }
+    if !both { fail Broken { why: "the session did not go on after the kill" } }
     // You want another harness, in panes of another terminal: the one before ends, and that one goes on.
     let other = b.other()
     if other == "" { return }
