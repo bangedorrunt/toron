@@ -66,8 +66,9 @@ pub struct Seat {
     pub crashes: u8 = 0
     /// Its session holds a line open to toron, so a ring needs no new process.
     pub ear: bool = false
-    /// While it is out of allowance: until when, and what the provider said.
+    /// While it is out of allowance: until when.
     pub until: i64 = 0
+    /// Why it is not at work: what the provider said, or what was in the way of its process.
     pub why: str = ""
     /// What it is to keep in mind all the time, in your words.
     pub words: str = ""
@@ -78,8 +79,9 @@ pub struct Seat {
     pub panes: str = ""
     /// Whose crew it is. Without a captain of its own it takes work from any.
     pub of: Option<u64> = .None
-    /// What its process was started on, which may no longer be what it is to run on.
+    /// What its process was started on, and in which panes: maybe no longer what you chose since.
     pub runs: str = ""
+    pub shown: str = ""
     /// What its files are called, if it was renamed since.
     pub born: str = ""
     /// What it goes on with, `harness:model`, while its own model gives nothing, and whether it does
@@ -194,7 +196,8 @@ pub struct Post {
 @derive(Eq, Hash, std.Json)
 pub enum In {
     Join { name: str, role: Role, model: str }
-    /// You make a captain, or change the one that `seat` is. A new model counts from its next start on.
+    /// You make a captain, or change the one that `seat` is. A new model or other panes count from the
+    /// end of its turn on.
     Lead { seat: Option<u64>, post: Post }
     /// One more in the crew of the captain `of`.
     Hire { of: u64, name: str }
@@ -210,6 +213,9 @@ pub enum In {
     Listen { seat: u64, epoch: u64, on: bool }
     /// The process ended by itself, or had to be ended.
     Exit { seat: u64, epoch: u64, why: str }
+    /// Its process ends or never came, which is not held against it: toron shuts down, no pane opens,
+    /// or you want it on something else at once.
+    Off { seat: u64, epoch: u64, why: str }
     /// Its provider gives it nothing until then.
     Cap { seat: u64, epoch: u64, until: i64, why: str }
     Uncap { seat: u64 }
@@ -377,7 +383,10 @@ pub fn World.rings(w: World, seat: u64) -> bool {
 }
 
 /// Whether the session of `seat` rests, can be rung, and still runs on what it is to run on.
-pub fn World.listens(w: World, seat: u64) -> bool { w.seats[seat].at is .Idle && w.seats[seat].ear && w.seats[seat].runs == w.next_model(seat) }
+pub fn World.listens(w: World, seat: u64) -> bool { w.seats[seat].at is .Idle && w.seats[seat].ear && w.fits(seat) }
+
+/// Whether you stopped `seat`.
+pub fn World.held(w: World, seat: u64) -> bool { w.seats[seat].at is .Capped && w.seats[seat].until == HELD }
 
 /// Whether `model` gives nobody anything now.
 priv fn World.shut(w: World, model: str) -> bool { w.shut_until(model) is .Some(_) }
@@ -441,7 +450,7 @@ pub fn World.crew_of(w: World, c: u64) -> Vec<u64> {
 }
 
 /// Whether `s` has work, sent or not.
-priv fn World.works(w: World, s: u64) -> bool { w.asks.any({ a => a.to == .Some(s) && a.end is .Open && a.kind is .Work { .. } }) }
+fn World.works(w: World, s: u64) -> bool { w.asks.any({ a => a.to == .Some(s) && a.end is .Open && a.kind is .Work { .. } }) }
 
 /// Whether the captain `c` has work waiting that nobody could take, and room for one who does.
 priv fn World.short(w: World, c: u64) -> bool {
@@ -729,19 +738,13 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if seat is .None { w.seats.push(Seat { name: name.clone(), role: .Captain, model: "" }) }
             if w.seats[s].name != name && w.seats[s].born == "" { w.seats[s].born = w.seats[s].name.clone() }
             w.seats[s].name = name.clone()
-            w.seats[s].model = model.clone()
             w.seats[s].words = words.clone()
             w.seats[s].crew = crew.clone()
             w.seats[s].most = most
-            w.seats[s].panes = panes.clone()
             w.seats[s].crew_stand = crew_stand.clone()
             w.seats[s].first = first
-            w.stand_in(s, stand)
-            for c in w.crew_of(s) {
-                if crew != "" { w.seats[c].model = crew.clone() }
-                w.seats[c].panes = panes.clone()
-                w.stand_in(c, crew_stand)
-            }
+            w.put_on(s, model, stand, panes)
+            for c in w.crew_of(s) { w.put_on(c, if crew != "" { crew.clone() } else { w.seats[c].model.clone() }, crew_stand, panes) }
         }
         .Hire { of, name } => {
             if of >= w.seats.len() { return .Some(.Unknown) }
@@ -773,8 +776,10 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 w.seats[seat].epoch += 1
                 w.seats[seat].ear = false
                 w.seats[seat].runs = on
+                w.seats[seat].shown = w.seats[seat].panes.clone()
             }
             w.seats[seat].at = .Called
+            if !w.seats[seat].stood { w.seats[seat].why = "" }
         }
         .TurnStart { seat, epoch } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
@@ -800,7 +805,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 }
             }
             w.seats[seat].crashes = 0
-            if !w.hand(seat) { w.seats[seat].at = .Idle }
+            // On something else from now on, it gets what is left there.
+            if !w.fits(seat) || !w.hand(seat) { w.seats[seat].at = .Idle }
         }
         .Listen { seat, epoch, on } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
@@ -823,9 +829,19 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 }
             }
         }
+        .Off { seat, epoch, why } => {
+            if w.live(seat, epoch) is .Some(no) { return .Some(no) }
+            if seat == YOU || w.seats[seat].at is .Off | .Capped { return .Some(.NotNow) }
+            w.seats[seat].at = .Off
+            w.seats[seat].ear = false
+            w.seats[seat].why = why.clone()
+            for a in w.duties(seat) { w.asks[a].told = false }
+        }
         .Cap { seat, epoch, until, why } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
+            // You stopped it, and what its process still says on its way out changes nothing about that.
+            if w.held(seat) { return .Some(.NotNow) }
             let one = w.seats[seat].clone()
             // What stood in may be spent after its own opened again: then its own goes on.
             let own = until != HELD && one.stand != "" && !one.stood
@@ -841,6 +857,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if seat >= w.seats.len() { return .Some(.Unknown) }
             if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped) && !w.seats[seat].stood { return .Some(.NotNow) }
             w.seats[seat].stood = false
+            w.seats[seat].why = ""
             // What it is at now it ends on what stands in.
             if !(w.seats[seat].at is .Capped) { return .None }
             w.seats[seat].at = .Off
@@ -1023,10 +1040,21 @@ priv fn World.gates(w: World, a: u64) -> bool {
     false
 }
 
-/// Names what goes on for `seat` when its own model gives nothing; empty for nothing.
-priv fn World.stand_in(mut w: World, seat: u64, stand: str) {
+/// What `seat` is to run on from now on, what goes on for it when that gives nothing, and where.
+priv fn World.put_on(mut w: World, seat: u64, model: str, stand: str, panes: str) {
+    let was = w.seats[seat].clone()
+    w.seats[seat].model = model.clone()
     w.seats[seat].stand = stand.clone()
-    if w.seats[seat].stood && (stand == "" || w.seats[seat].runs != stand) { w.seats[seat].stood = false }
+    w.seats[seat].panes = panes.clone()
+    let fresh = bare(was.model) != bare(model)
+    // The limit is the old model's, and on what stands in now nobody has met one.
+    if was.stood && (fresh || stand == "" || was.runs != stand) { w.seats[seat].stood = false }
+    if was.at is .Capped && was.until != HELD && (fresh || stand != "" && stand != was.stand) {
+        w.seats[seat].at = .Off
+        w.seats[seat].stood = !fresh
+        w.seats[seat].why = ""
+        for a in w.duties(seat) { w.asks[a].told = false }
+    }
 }
 
 /// Asks for a verdict on `p`.

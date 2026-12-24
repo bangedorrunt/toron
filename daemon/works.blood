@@ -876,5 +876,6 @@ fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { 
     let dir = "$house/run"
     lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
     let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))
-    panes.show(pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
+    let why = panes.put("$house/panes/$pane", pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
+    if why is .Some(why) { fail Refused { why } }
 }

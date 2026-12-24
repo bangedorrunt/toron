@@ -136,8 +136,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             NOW if seat == core.YOU => .Reply(http.Response.text(200, h.with_mutex({ mut h => h.doing() })))
             PANE if seat == core.YOU && epoch == 0 => {
                 let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
-                let (its, name) = h.with_mutex({ mut h => if who > 0 && who < h.world.seats.len() { (panes.of(h.world.seats[who].panes), h.world.seats[who].name.clone()) } else { (Panes { kind: .Hidden, session: "" }, "") } })
-                .Reply(http.Response.text(200, its.screen(name) ?? return .Reply(http.Response.text(404, "there is no such pane now"))))
+                let record = h.with_mutex({ mut h => if who > 0 && who < h.world.seats.len() { "${h.dir}/panes/${h.world.handle(who)}" } else { "" } })
+                .Reply(http.Response.text(200, (pane_at(record) ?? Pane { kind: .Hidden, id: "" }).screen() ?? return .Reply(http.Response.text(404, "there is no such pane now"))))
             }
             ACT if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
@@ -149,7 +149,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             ACTED if seat == core.YOU && epoch == 0 => {
                 let dir = h.with_mutex({ mut h => h.dir.clone() })
                 let name = (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""
-                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${panes.screen(act_pane(name)) ?? "It has ended, and its pane is closed."}" }))
+                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${(pane_at("$dir/panes/${act_pane(name)}") ?? Pane { kind: .Hidden, id: "" }).screen() ?? "It has ended, and its pane is closed."}" }))
             }
             WHEN if seat == core.YOU => {
                 let set = std.json.decode_bytes<core.Coming>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
@@ -185,6 +185,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     _ => return .Reply(http.Response.status(503))
                 }
+                // A captain's pane goes by its name, whatever that is now.
+                if x is .Lead { seat: .Some(s), .. } { h.with_mutex({ mut h => { let _ = try goes_on(h.repo, [me.clone(), "pane", "name", "${h.dir}/panes/${h.world.handle(s)}", h.world.seats[s].name.clone()], "/dev/null") } }) }
                 .Reply(http.Response.text(200, "ok"))
             }
             TOOL => {
@@ -212,6 +214,8 @@ try {
                 }
             }
             LAUNCH => {
+                // One that comes too late starts nothing.
+                if !h.with_mutex({ mut h => h.world.seats[seat].epoch == epoch && h.world.seats[seat].at is .Called }) { return .Reply(http.Response.status(409)) }
                 .Reply(http.Response.json(200, h.with_mutex({ mut h => h.launch(seat, port, me) })))
             }
             LIFE => {
@@ -259,9 +263,7 @@ try {
                         .Life { seat, epoch } => {
                             // The tree stays for as long as the daemon does.
                             if seat == core.YOU { return http.PullStep.Wait }
-                            // A newer process has the seat, or this one is given up on.
-                            let over = h.world.seats[seat].epoch != epoch || h.world.seats[seat].at is .Gone || h.hands.stop.any({ l => l.seat == seat && l.epoch == epoch })
-                            if !over { return http.PullStep.Wait }
+                            if !h.over(core.Life { seat, epoch }) { return http.PullStep.Wait }
                             out.push_str("stop")
                             http.PullStep.Done
                         }
@@ -317,13 +319,16 @@ priv fn stays(open: std.sync.Mutex<Vec<Open>>, meta: http.RequestMeta, what: Wha
 
 /// The other side of an open reply is gone. What that means is told to the rules, which know
 /// whether it still matters.
-priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Fs } {
+priv fn House.hung_up(mut h: House, now: i64, o: Open) needs { std.sys.Host } {
     match o.what {
         .Log(_) | .Round { .. } | .Said { .. } => {}
         .Life { seat, epoch } => {
             h.hands.lives.retain({ l => l.request != o.request })
-            h.hands.stop.retain({ l => l.seat != seat || l.epoch != epoch })
-            if seat != core.YOU && !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch, why: "" }) }
+            if seat == core.YOU { return }
+            // Its program may live on where only the one that watched it was ended.
+            let mark = std.sys.Fs.read_text("${h.dir}/seats/${h.world.handle(seat)}/pid") ?? ""
+            if mark != "" { let _ = try goes_on(h.repo, [std.sys.Process.self_path() ?? "toron", "pane", "end", mark], "/dev/null") }
+            if !h.hands.alive(seat, epoch) && !(h.world.seats[seat].at is .Off) { let _ = try h.tell(now, .Exit { seat, epoch, why: "" }) }
         }
         .Wait { seat, epoch } => if h.world.seats[seat].ear { let _ = try h.tell(now, .Listen { seat, epoch, on: false }) }
     }
@@ -342,6 +347,8 @@ priv fn yours(x: core.In) -> bool {
         .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         .Cap { until, .. } => until == core.HELD
+        // Whatever it is at: what you chose since counts at once.
+        .Off { .. } => true
         _ => false
     }
 }
@@ -360,11 +367,14 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
             h.bake(now)
             if h.hears(now) is .Some(wants) { let _ = try goes_on(h.repo, [me.clone(), "github", wants, "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
+            if now - h.hands.swept > 3_000 {
+                h.hands.swept = now
+                if !empty_panes("${h.dir}/panes").is_empty() { let _ = try goes_on(h.repo, [me.clone(), "pane", "sweep", "${h.dir}/panes"], "/dev/null") }
+            }
             for d in deeds {
                 match d {
                     .Tend => {
-                        let argv: Vec<str> = ["env", "TORON_KEY=${h.token(core.YOU, TREE)}", "TORON_PORT=$port", me.clone(), "tree", "--repo", h.repo.clone(), "--dir", h.dir.clone()]
-                        panes.show("tree", h.repo, argv)
+                        panes.show(me, h.dir, "tree", "tree", h.repo, ["TORON_KEY=${h.token(core.YOU, TREE)}", "TORON_PORT=$port"], [me.clone(), "tree", "--repo", h.repo.clone(), "--dir", h.dir.clone()])
                     }
                     .Tell(text) => {
                         // The app here has phones to ring.
@@ -378,9 +388,8 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                         let _ = try goes_on(h.repo, if std.sys.Fs.exists("/usr/bin/caffeinate") ?? false { ["/usr/bin/caffeinate", "-i", "-t", "90"] } else { ["systemd-inhibit", "--what=idle:sleep", "--who=toron", "--why=agents are at work", "sleep", "90"] }, "/dev/null")
                     }
                     .Launch { seat, epoch } => {
-                        let argv: Vec<str> = ["env", "TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port", me.clone(), "seat"]
-                        // A pane that does not open shows as a seat that never came.
-                        panes.of(h.world.seats[seat].panes).show(h.world.seats[seat].name, h.repo, argv)
+                        let one = h.world.seats[seat]
+                        panes.of(one.shown).show(me, h.dir, h.world.handle(seat), one.name, h.repo, ["TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port"], [me.clone(), "seat"])
                     }
                 }
             }
@@ -422,7 +431,18 @@ priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Fs, std.sys.Proce
 pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys.Host } {
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
-    let house = House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch { e => return failed("toron: $e") }
+    let tries: u64 = 0
+    let house = loop {
+        break House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch {
+            e => {
+                // The one before may be on its way out.
+                tries += 1
+                if !(e is .Log(.Busy)) || tries > 60 { return failed("toron: $e") }
+                std.time.sleep(std.time.millis(50))
+                continue
+            }
+        }
+    }
     // The key in it speaks for you, so no other user of this machine may look.
     if !runs(["chmod", "700", dir.clone()]) { house.close(); return failed("toron: $dir cannot be closed to others") }
     if (try settle(repo, dir, house.world.asks.is_empty())) is .Err(Refused { why }) { house.close(); return failed("toron: $why") }
@@ -439,7 +459,7 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     if (try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $dir/door cannot be written: toron status and the like will not find this daemon") }
     std.sys.Stdio.eprintln("toron: at work on $repo. Open it with toron app; other programs reach it at http://localhost:$port with key=$key")
     // Your inbox is the first pane beside the agents.
-    if panes.kind != .Hidden { panes.show("inbox", repo, [me.clone(), "watch"]) }
+    if panes.kind != .Hidden { panes.show(me, dir, "inbox", "inbox", repo, [], [me.clone(), "watch"]) }
     provide { Door(h, panes, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
             std.sys.IoError { .. } => return failed("toron: the server stopped")

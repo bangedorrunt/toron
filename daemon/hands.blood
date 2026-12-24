@@ -3,105 +3,17 @@
 /// its session holds open or by a new process in a pane; whoever's process is gone is written off.
 namespace toron
 
-/// How panes are opened: the command, with the seat's name and its own command put in.
-pub struct Panes { pub kind: PaneKind, pub session: str }
-@derive(Copy, Eq)
-pub enum PaneKind { Rex, Herd, Tmux, Hidden }
-
-/// The kind called `name`, or for no name the first that is installed here.
-pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
-    match name {
-        "rex" => .Some(.Rex)
-        "herd-core" => .Some(.Herd)
-        "tmux" => .Some(.Tmux)
-        "none" => .Some(.Hidden)
-        "" => .Some(if says(["rex", "version"]) is .Some(_) { .Rex } else if says(["hc", "--version"]) is .Some(_) { .Herd } else if says(["tmux", "-V"]) is .Some(_) { .Tmux } else { .Hidden })
-        _ => .None
-    }
-}
-
-/// Where a seat works that wants `kind` and no other.
-fn Panes.of(p: Panes, kind: str) -> Panes needs { std.sys.Process } { Panes { kind: if kind == "" { p.kind } else { pane_kind(kind) ?? p.kind }, session: p.session.clone() } }
-
-/// What the pane called `name` shows now.
-fn Panes.screen(p: Panes, name: str) -> Option<str> needs { std.sys.Process } {
-    match p.kind {
-        .Rex => says(["rex", "capture", "-s", rex_session([], p.session) ?? return .None, "-w", name.clone(), "--trim"])
-        .Tmux => says(["tmux", "capture-pane", "-p", "-t", "=${p.session}:$name"])
-        .Herd => says(["hc", "read", herd_name(name, p.session)])
-        .Hidden => .None
-    }
-}
-
-/// Names in herd-core are for all of it, small, and no longer than 32.
-priv fn herd_name(name: str, session: str) -> str {
-    let one = ""
-    for b in std.bytes.of_str(std.text.lower("$name-$session")) { one.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
-    one[..std.num.min(one.len(), 32)].clone()
-}
-
-/// The command that shows `argv` in a pane called `name`.
-pub fn Panes.open(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = match p.kind {
-        .Rex => ["rex", "window", "new", "-s", p.session.clone(), name.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"]
-        .Tmux => ["tmux", "new-window", "-d", "-t", "${p.session}:", "-n", name.clone(), "-c", cwd.clone(), "--"]
-        .Herd => ["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", herd_name(name, p.session), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"]
-        // No pane at all, for machines nobody watches.
-        .Hidden => ["sh", "-c", "exec \"$@\" </dev/null >/dev/null 2>&1 &", "sh"]
-    }
-    for a in move argv { out.push(a) }
-    out
-}
-
-/// Opens the pane; the first one makes the session, and the session goes with the last. rex and
-/// tmux answer in some ten milliseconds, and a launch is rare.
-pub fn Panes.show(p: Panes, name: str, cwd: str, argv: Vec<str>) needs { std.sys.Process } {
-    // Several sessions may have the same name in rex, and then only a number tells them apart.
-    if p.kind is .Rex && rex_session([], p.session) is .Some(id) { let _ = runs(Panes { kind: .Rex, session: id }.open(name, cwd, argv.clone())); return }
-    if runs(p.open(name, cwd, argv.clone())) { return }
-    if p.make(name, cwd, argv.clone()) is .Some(first) { let _ = runs(first) }
-}
-
-/// The first session of rex called `name`, on the server that `at` leads to.
-fn rex_session(at: Vec<str>, name: str) -> Option<str> needs { std.sys.Process } {
-    let argv: Vec<str> = ["rex"]
-    for a in at { argv.push(a.clone()) }
-    for a in ["session", "ls", "--json"] { argv.push(a.clone()) }
-    for s in (std.json.decode<RexSessions>(says(argv) ?? return .None) ?? return .None).sessions { if s.label == name { return .Some(s.session_id.clone()) } }
-    .None
-}
-@derive(std.Json)
-priv struct RexSessions { sessions: Vec<RexSession> = [] }
-@derive(std.Json)
-priv struct RexSession { session_id: str, label: str = "" }
-
-fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
-    let c = std.sys.argv_command(argv)
-    c.timeout_ns = 5_000_000_000
-    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
-    out.status is .Code { code: 0 }
-}
-
-/// The same where there is no session yet.
-pub fn Panes.make(p: Panes, name: str, cwd: str, move argv: Vec<str>) -> Option<Vec<str>> {
-    let out: Vec<str> = match p.kind {
-        .Rex => ["rex", "new", p.session.clone(), "--window", name.clone(), "--json", "-c", cwd.clone(), "--"]
-        .Tmux => ["tmux", "new-session", "-d", "-s", p.session.clone(), "-n", name.clone(), "-c", cwd.clone(), "--"]
-        .Herd | .Hidden => return .None
-    }
-    for a in move argv { out.push(a) }
-    .Some(out)
-}
-
 /// How long a session may be without a line before it counts as gone, and how long a launch or
 /// ring may take to become a turn.
 priv const LOST_MS: i64 = 15_000
 priv const SLOW_MS: i64 = 120_000
-/// How long a turn may go without a word, how long a question may lie with one agent, and how long
-/// a cap must last to be worth moving its work.
+/// How long a turn may go without a word, and how long a question may lie with one agent.
 priv const SILENT_MS: i64 = 2_700_000
 priv const LATE_MS: i64 = 1_200_000
-priv const MOVE_MS: i64 = 300_000
+/// How long after toron came up a session at rest has to say that it is still there, and how long
+/// until a pane is tried again after none opened.
+priv const BACK_MS: i64 = 2_500
+priv const UNSEEN_MS: i64 = 15_000
 /// toron looks many times a second; when it did not for this long, it was not running.
 priv const SLEPT_MS: i64 = 5_000
 
@@ -115,8 +27,8 @@ pub struct Hands {
     now: Vec<(u64, str)> = []
     /// Since when each question has been with whoever has it now: ask, seat, time.
     asked: Vec<(u64, u64, i64)> = []
-    /// Seats whose session must stop: their line is told so.
-    pub stop: Vec<Life> = []
+    /// Seats that are left alone until then.
+    rests: Vec<(u64, i64)> = []
     /// Seats started here, by epoch, and when their session asked for its tools.
     pub green: Vec<(u64, u64, Option<i64>)> = []
     /// You are shutting toron down: sessions end, and go on from there when it is up again.
@@ -133,9 +45,12 @@ pub struct Hands {
     /// How long the log was at the last look, and when that was.
     looked: u64 = 0
     looked_at: i64 = 0
+    began: i64 = 0
     /// When the scripts of workflows were last seen to, and those just begun: folder, time.
     baked: i64 = 0
     sent: Vec<(str, i64)> = []
+    /// When panes without a process were last looked for.
+    pub swept: i64 = 0
     /// When GitHub was last asked.
     listened: i64 = 0
 }
@@ -152,6 +67,9 @@ pub enum Deed {
 }
 
 pub fn Hands.alive(d: Hands, seat: u64, epoch: u64) -> bool { d.lives.any { l => l.seat == seat && l.epoch == epoch } }
+
+/// Whether the process `l` has to end now.
+fn House.over(h: House, l: core.Life) -> bool { h.hands.closing || h.world.over(l) }
 
 /// `seat`'s session asked for its tools.
 pub fn Hands.tooled(mut d: Hands, seat: u64, epoch: u64, now: i64) {
@@ -175,9 +93,8 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     if h.hands.closing {
         for s in 1..h.world.seats.len() {
             let seat = h.world.seats[s].clone()
-            if seat.at is .Called | .Busy | .Idle { h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: now, why: "toron is shut down" })? }
+            if seat.at is .Called | .Busy | .Idle { h.tell(now, .Off { seat: s, epoch: seat.epoch, why: "toron is shut down" })? }
         }
-        for l in h.hands.lives { if l.seat != core.YOU && !h.hands.stop.any({ x => x.seat == l.seat && x.epoch == l.epoch }) { h.hands.stop.push(l) } }
         return deeds
     }
     // The tree is watched like a seat: started when there is something to land, and again when it
@@ -194,40 +111,21 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     for text in h.news() { deeds.push(.Tell(text.clone())) }
     h.watch_questions(now)?
     h.strike(now)
-    while h.world.staff() is .Some(x) { h.tell(now, x)?; while h.world.deal() is .Some(take) { h.tell(now, take)? } }
-    while h.world.deal() is .Some(take) { h.tell(now, take)? }
+    if h.hands.began == 0 { h.hands.began = now }
+    h.hands.rests.retain({ x => x.1 > now })
+    let lives = [core.Life { seat: l.seat, epoch: l.epoch } for l in h.hands.lives if l.seat != core.YOU]
+    let rests = [x.0 for x in h.hands.rests]
+    if now - h.hands.began < BACK_MS { for s in 1..h.world.seats.len() { if h.world.seats[s].at is .Idle && !h.hands.alive(s, h.world.seats[s].epoch) { rests.push(s) } } }
+    while h.world.next(lives, now, h.hands.waits, rests) is .Some(x) {
+        h.tell(now, x)?
+        let .Called(s) = x else { continue }
+        let epoch = h.world.seats[s].epoch
+        if h.hands.alive(s, epoch) { continue }
+        h.hands.green.retain({ g => g.0 != s })
+        h.hands.green.push((s, epoch, .None))
+        deeds.push(.Launch { seat: s, epoch })
+    }
     for s in 1..h.world.seats.len() {
-        let seat = h.world.seats[s].clone()
-        if seat.at is .Capped {
-            h.hands.forget(s)
-            if seat.until == core.HELD {
-                // You stopped it: its process ends, and its session goes on when you say so.
-                if h.hands.alive(s, seat.epoch) && !h.hands.stop.any({ l => l.seat == s && l.epoch == seat.epoch }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: seat.epoch }) }
-            } else if now >= seat.until && h.hands.waits {
-                h.tell(now, .Cap { seat: s, epoch: seat.epoch, until: core.HELD, why: "its limit is open again, and it waits for your word" })?
-            } else if now >= seat.until {
-                h.tell(now, .Uncap(s))?
-            } else if seat.until - now > MOVE_MS && h.others_free(s) && h.world.holds(s) {
-                // Somebody else can do it meanwhile.
-                h.tell(now, .Release(s))?
-            }
-            continue
-        }
-        if seat.stood && now >= seat.until { h.tell(now, .Uncap(s))? }
-        if h.world.rings(s) && !h.world.spent(s) {
-            // One process to a session: an older one goes first.
-            if h.hands.older(s, seat.epoch) is .Some(old) && !h.world.listens(s) {
-                if !h.hands.stop.any({ l => l.seat == s && l.epoch == old }) { h.hands.stop.push(Life { request: 0, seat: s, epoch: old }) }
-                continue
-            }
-            h.tell(now, .Called(s))?
-            let epoch = h.world.seats[s].epoch
-            if !h.hands.alive(s, epoch) {
-                h.hands.green.retain({ g => g.0 != s })
-                h.hands.green.push((s, epoch, .None))
-                deeds.push(.Launch { seat: s, epoch })
-            }
-        }
         let epoch = h.world.seats[s].epoch
         let why = ""
         let silent = now - h.hands.last_word(s, now) > SILENT_MS
@@ -254,6 +152,7 @@ priv fn House.news(mut h: House) -> Vec<str> {
     for a in h.world.duties(core.YOU) { all.push(h.world.asks[a].text.clone()) }
     for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push("The plan is there: ${h.world.asks[a].text}") } }
     for (j, i) in h.world.stuck() { let r = h.world.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push("${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why") } }
+    for s in 1..h.world.seats.len() { if h.world.unseen(s) && !all.any({ x => x == h.world.seats[s].why }) { all.push(h.world.seats[s].why.clone()) } }
     let old = h.hands.noted.clone() ?? all.clone()
     let new: Vec<str> = []
     for t in all { if !old.contains(t) { new.push(t.clone()) } }
@@ -278,18 +177,8 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
     h.hands.asked = asked
 }
 
-priv fn House.others_free(h: House, seat: u64) -> bool {
-    for s in 1..h.world.seats.len() {
-        if s == seat || !(h.world.seats[s].role is .Crew) || h.world.seats[s].at is .Capped | .Gone || h.world.spent(s) { continue }
-        if !h.world.asks.any({ a => a.to == .Some(s) && a.end is .Open && a.kind is .Work { .. } }) { return true }
-    }
-    false
-}
-
-priv fn Hands.older(d: Hands, seat: u64, epoch: u64) -> Option<u64> {
-    for l in d.lives { if l.seat == seat && l.epoch <= epoch { return .Some(l.epoch) } }
-    .None
-}
+/// No pane opened for `seat`: it is left alone for a while.
+pub fn Hands.unseen(mut d: Hands, seat: u64, now: i64) { d.rests.push((seat, now + UNSEEN_MS)) }
 
 pub fn Hands.heard(mut d: Hands, seat: u64, now: i64) {
     d.last.retain({ x => x.0 != seat })

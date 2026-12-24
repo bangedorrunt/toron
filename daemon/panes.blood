@@ -1,0 +1,231 @@
+/// The panes that agents work in, in rex, herd-core or tmux. What was opened is written down by the
+/// id it has there, so it is found again under any name and in any window it was moved to, and
+/// closed when the one after it opens: a terminal that comes back after a restart brings back its
+/// panes too, with an empty shell in each. Those are swept away.
+namespace toron
+
+/// How panes are opened, and the session they are kept under.
+pub struct Panes { pub kind: PaneKind, pub session: str }
+@derive(Copy, Eq)
+pub enum PaneKind { Rex, Herd, Tmux, Hidden }
+
+/// What a call to one of them may take; they answer in some ten milliseconds.
+priv const PANE_SECONDS: u64 = 4
+
+/// The kind called `name`, or for no name the first that is installed here.
+pub fn pane_kind(name: str) -> Option<PaneKind> needs { std.sys.Process } {
+    match name {
+        "rex" => .Some(.Rex)
+        "herd-core" => .Some(.Herd)
+        "tmux" => .Some(.Tmux)
+        "none" => .Some(.Hidden)
+        "" => .Some(if says(["rex", "version"]) is .Some(_) { .Rex } else if says(["hc", "--version"]) is .Some(_) { .Herd } else if says(["tmux", "-V"]) is .Some(_) { .Tmux } else { .Hidden })
+        _ => .None
+    }
+}
+
+priv fn PaneKind.word(k: PaneKind) -> str { match k { .Rex => "rex", .Herd => "herd-core", .Tmux => "tmux", .Hidden => "none" } }
+
+/// Where a seat works that wants `kind` and no other.
+fn Panes.of(p: Panes, kind: str) -> Panes needs { std.sys.Process } { Panes { kind: if kind == "" { p.kind } else { pane_kind(kind) ?? p.kind }, session: p.session.clone() } }
+
+/// Has `argv` run in a pane called `label`, in place of the one `name` had before. Another process
+/// does it, `toron pane`, so that a terminal that does not answer holds up nobody; with the key in
+/// `env` it says so when none opens.
+fn Panes.show(p: Panes, me: str, dir: str, name: str, label: str, cwd: str, env: Vec<str>, argv: Vec<str>) needs { std.sys.Process } {
+    let all: Vec<str> = ["env"]
+    for e in env { all.push(e.clone()) }
+    if p.kind != .Hidden { for a in [me.clone(), "pane", p.kind.word(), p.session.clone(), "$dir/panes/$name", label.clone()] { all.push(a.clone()) } }
+    for a in argv { all.push(a.clone()) }
+    // Not kept from hearing that a terminal closes, as what goes on by itself is: a terminal that is
+    // started on the way would hand that down to every pane.
+    let argv: Vec<str> = ["sh", "-c", "\"$$@\" </dev/null >/dev/null 2>&1 &", "sh"]
+    for a in all { argv.push(a.clone()) }
+    let _ = try ran(cwd, argv)
+}
+
+/// `toron pane KIND SESSION RECORD LABEL ARGV…`
+pub fn pane_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let p = Panes { kind: pane_kind(args[0]) ?? .Hidden, session: args[1].clone() }
+    sweep(std.path.parent(args[2]) ?? "", args[2])
+    let argv: Vec<str> = ["env", "TORON_PANE=${args[2]}"]
+    for k in ["TORON_KEY", "TORON_PORT"] { if std.sys.Env.var(k) is .Some(v) { argv.push("$k=$v") } }
+    for a in args[4..] { argv.push(a.clone()) }
+    let why = p.put(args[2], args[3], std.path.resolve(".") ?? "/", argv) ?? return 0
+    let c = Caller.here() ?? return 1
+    // Landing is nobody's in particular: that it stands still shows on top of the project.
+    if args[4..].any({ a => a == "tree" }) { let _ = try c.call("POST", "/tell", std.json.encode(core.In.Halt { why })) } else { let _ = try c.call("POST", "/turn/away", why) }
+    1
+}
+
+/// Opens the pane here and now; why it could not, if so.
+fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Option<str> needs { std.sys.Host } {
+    let dir = std.path.parent(record) ?? "."
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    // One after the other: of two first panes, each would make a session.
+    let turn = std.sys.Fs.open("$dir/lock", std.sys.OpenHow.ReadWriteCreate) catch { e => return .Some("No pane opens: $dir/lock: $e") }
+    defer std.sys.Fs.close_quiet(move turn)
+    let _ = try std.sys.Fs.lock(turn, .Exclusive)
+    if pane_at(record) is .Some(old) { let _ = old.close(); forget_pane(dir, old) }
+    let _ = try std.sys.Fs.remove("$record.pid")
+    let said = p.opened(label, cwd, argv) catch { Refused { why } => return .Some("No pane opens in ${if p.kind is .Rex { "Rex" } else { p.kind.word() }}: $why") }
+    let _ = try std.sys.Fs.write_atomic(record, std.bytes.of_str("${p.kind.word()} $said"))
+    .None
+}
+
+/// The process in a pane says that it is there, for as long as it lives.
+fn moved_in() needs { std.sys.Host } {
+    let record = std.sys.Env.var("TORON_PANE") ?? return
+    let _ = try std.sys.Fs.write_atomic("$record.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
+}
+
+/// The panes under `dir` whose process is gone: by record. One that opens now has yet to say so.
+fn empty_panes(dir: str) -> Vec<str> needs { std.sys.Host } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if !e.name.ends_with(".pid") { continue }
+        let pid = std.text.parse_u64(((try std.sys.Fs.read_text("$dir/${e.name}")).ok() ?? "").split(" ")[0]) ?? continue
+        if (try std.sys.Process.kill(pid, 0)) is .Err(_) { out.push("$dir/${e.name[..e.name.len() - 4]}") }
+    }
+    out
+}
+
+/// How many closed panes are remembered.
+priv const CLOSED: u64 = 60
+
+/// The pane `p` is no more. A terminal that dies may bring back what it had a while ago, that too.
+priv fn forget_pane(dir: str, p: Pane) needs { std.sys.Fs } {
+    if !(p.kind is .Rex) { return }
+    let all = [x.clone() for x in ((std.sys.Fs.read_text("$dir/closed") ?? "").split("\n")) if x != "" && x != p.id]
+    all.push(p.id.clone())
+    let from = all.len() - std.num.min(all.len(), CLOSED)
+    let _ = try std.sys.Fs.write_atomic("$dir/closed", std.bytes.of_str(std.text.join(all[from..].to_vec(), "\n")))
+}
+
+/// Closes what a terminal brought back without its process. Your inbox, which you did not close
+/// yourself then, opens again.
+fn sweep(dir: str, but: str) needs { std.sys.Host } {
+    let old = std.sys.Fs.read_text("$dir/closed") ?? ""
+    let there = if old == "" { "" } else { says(["rex", "block", "ls", "-A", "-q", "--short=false", "--autostart=false"], PANE_SECONDS) ?? "" }
+    for id in there.split("\n") { if old.split("\n").any({ x => x == id }) { let _ = Pane { kind: .Rex, id: id.clone() }.close() } }
+    for record in empty_panes(dir) {
+        if record == but { continue }
+        let Some(p) = pane_at(record) else { continue }
+        if !p.up() { continue }
+        let back = p.close() && record.ends_with("/inbox")
+        forget_pane(dir, p)
+        let _ = try std.sys.Fs.remove("$record.pid")
+        if back {
+            let me = std.sys.Process.self_path() ?? return
+            let repo = std.path.parent(std.path.parent(dir) ?? "") ?? "/"
+            let _ = Panes { kind: p.kind, session: panes_under(app_home(), repo) }.put(record, "inbox", repo, ["env", "TORON_PANE=$record", me, "watch"])
+        } else { let _ = try std.sys.Fs.remove(record) }
+    }
+}
+
+/// Opens it and answers the id it has there. The first pane makes the session, which goes with the last.
+priv fn Panes.opened(p: Panes, label: str, cwd: str, argv: Vec<str>) -> str needs { std.sys.Host } fails { Refused } {
+    match p.kind {
+        .Rex => {
+            // Several sessions may have the same name in rex, and then only a number tells them apart.
+            let said = if rex_session([], p.session) is .Some(id) { p.ran(["rex", "window", "new", "-s", id, label.clone(), "--focus=false", "--json", "-c", cwd.clone(), "--"], argv)? } else { p.ran(["rex", "new", p.session.clone(), "--window", label.clone(), "--json", "-c", cwd.clone(), "--"], argv)? }
+            let id = quoted_from(said, "block:")
+            if id == "" { fail Refused { why: "its answer names no pane" } }
+            id
+        }
+        .Herd => {
+            let name = herd_name(label, p.session)
+            let _ = p.ran(["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", name.clone(), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"], argv)?
+            name
+        }
+        .Tmux => {
+            let shows: Vec<str> = ["-P", "-F", "#{pid} #{pane_id}", "-c", cwd.clone(), "--"]
+            let there = says(["tmux", "has-session", "-t", "=${p.session}"]) is .Some(_)
+            let first: Vec<str> = if there { ["tmux", "new-window", "-d", "-t", "=${p.session}:", "-n", label.clone()] } else { ["tmux", "new-session", "-d", "-s", p.session.clone(), "-n", label.clone()] }
+            for a in shows { first.push(a.clone()) }
+            p.ran(first, argv)?
+        }
+        .Hidden => ""
+    }
+}
+
+priv fn Panes.ran(p: Panes, first: Vec<str>, argv: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+    let all = first.clone()
+    for a in argv { all.push(a.clone()) }
+    ran("/", all, PANE_SECONDS)?
+}
+
+/// A pane that was opened, by the id it has there.
+struct Pane { kind: PaneKind, id: str }
+
+/// The one that `record` tells of, if it can still be there.
+fn pane_at(record: str) -> Option<Pane> needs { std.sys.Host } {
+    let words = (std.sys.Fs.read_text(record) ?? return .None).split(" ")
+    if words.len() < 2 { return .None }
+    let kind = pane_kind(words[0]) ?? return .None
+    // tmux begins to count anew with each server, and then the number is somebody else's.
+    if kind is .Tmux && (words.len() < 3 || says(["tmux", "display-message", "-p", "#{pid}"]) != .Some(words[1].clone())) { return .None }
+    .Some(Pane { kind, id: words[words.len() - 1].clone() })
+}
+
+/// Whether it was there to be closed. A terminal that was ended is not started for that.
+priv fn Pane.close(p: Pane) -> bool needs { std.sys.Process } {
+    runs(match p.kind { .Rex => ["rex", "block", "close", "--autostart=false", p.id.clone()], .Herd => ["hc", "kill", p.id.clone()], .Tmux => ["tmux", "kill-pane", "-t", p.id.clone()], .Hidden => ["true"] })
+}
+
+/// Gives it another name to go by, where that can be.
+fn Pane.call(p: Pane, name: str) needs { std.sys.Process } {
+    let its = if p.kind is .Rex { says(["rex", "block", "inspect", p.id.clone(), "--json"], PANE_SECONDS) ?? "" } else { "" }
+    let _ = runs(match p.kind { .Rex => ["rex", "window", "rename", quoted_from(its, "window:"), name.clone()], .Tmux => ["tmux", "rename-window", "-t", p.id.clone(), name.clone()], .Herd | .Hidden => ["true"] })
+}
+
+/// Brings it to the front; false where that is not to be had.
+fn Pane.focus(p: Pane) -> bool needs { std.sys.Process } {
+    match p.kind { .Rex => runs(["rex", "focus", p.id.clone()]), .Tmux => runs(["tmux", "select-window", "-t", p.id.clone()]), .Herd | .Hidden => false }
+}
+
+/// Whether the terminal it is in is there to be asked.
+priv fn Pane.up(p: Pane) -> bool needs { std.sys.Process } { !(p.kind is .Rex) || runs(["rex", "session", "ls", "--autostart=false"]) }
+
+/// What it shows now.
+fn Pane.screen(p: Pane) -> Option<str> needs { std.sys.Process } {
+    match p.kind {
+        .Rex => says(["rex", "capture", "-b", p.id.clone(), "--trim"], PANE_SECONDS)
+        .Herd => says(["hc", "read", p.id.clone()], PANE_SECONDS)
+        .Tmux => says(["tmux", "capture-pane", "-p", "-t", p.id.clone()], PANE_SECONDS)
+        .Hidden => .None
+    }
+}
+
+/// The first text in quotes in `said` that starts with `mark`.
+priv fn quoted_from(said: str, mark: str) -> str {
+    for part in said.split("\"") { if part.starts_with(mark) { return part.clone() } }
+    ""
+}
+
+/// Names in herd-core are for all of it, small, and no longer than 32.
+priv fn herd_name(name: str, session: str) -> str {
+    let one = ""
+    for b in std.bytes.of_str(std.text.lower("$name-$session")) { one.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
+    one[..std.num.min(one.len(), 32)].clone()
+}
+
+/// The first session of rex called `name`, on the server that `at` leads to.
+fn rex_session(at: Vec<str>, name: str) -> Option<str> needs { std.sys.Process } {
+    let argv: Vec<str> = ["rex"]
+    for a in at { argv.push(a.clone()) }
+    for a in ["session", "ls", "--json"] { argv.push(a.clone()) }
+    for s in (std.json.decode<RexSessions>(says(argv, PANE_SECONDS) ?? return .None) ?? return .None).sessions { if s.label == name { return .Some(s.session_id.clone()) } }
+    .None
+}
+@derive(std.Json)
+priv struct RexSessions { sessions: Vec<RexSession> = [] }
+@derive(std.Json)
+priv struct RexSession { session_id: str, label: str = "" }
+
+fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.argv_command(argv)
+    c.timeout_ns = 5_000_000_000
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return false }
+    out.status is .Code { code: 0 }
+}

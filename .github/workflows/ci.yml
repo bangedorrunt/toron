@@ -27,7 +27,7 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check flow core code app daemon play
+      - run: blood check flow core code app daemon play trials
       - run: blood test flow code app daemon play --timeout 300
       # The models of the rules keep millions of worlds in memory: two at a time is what this machine holds.
       - run: taskset -c 0,1 blood test core --release --timeout 900
@@ -49,9 +49,11 @@ jobs:
       - run: blood pkg fetch
       - run: blood build daemon -o /tmp/toron
       - run: blood test daemon code --release --trials 3 --timeout 600
-      - run: python3 tools/chaos.py /tmp/toron 30 1
-      - run: python3 tools/scenes.py /tmp/toron
-      - run: python3 tools/landing.py /tmp/toron 8 1
+      - run: blood test trials --release --timeout 300
+        env: { TORON: /tmp/toron }
+      - run: blood build trials -o /tmp/trials
+      - run: /tmp/trials storm /tmp/toron 30 1
+      - run: /tmp/trials landing /tmp/toron 8 1
       - name: Starts when you sign in, and stays down when it was shut down
         run: |
           there() { read -r port key < ~/.toron/door && curl -fs -H "Authorization: Bearer $key" "http://localhost:$port/ready"; }

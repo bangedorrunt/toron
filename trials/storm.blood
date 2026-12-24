@@ -1,0 +1,278 @@
+/// Everything that can happen to agents, their panes, the terminals these are in and toron itself, at
+/// random, while you ask for things and change your mind. Then all is left to settle, and what the
+/// app shows, what the log says, and the processes and panes that really exist have to agree.
+namespace trials
+
+pub const STORM: str = "storm TORON [SECONDS] [SEED] [rex|herd-core|tmux|none]"
+
+/// What the captain can run on, and its crew.
+priv const MODELS: [str; 2] = ["sh:agent a", "sh:agent b"]
+priv const CREWS: [str; 2] = ["sh:agent c", "sh:agent d"]
+
+struct Storm {
+    h: House
+    rng: std.rand.Rng
+    /// Where agents work to begin with, and where else you may put them.
+    kinds: Vec<str>
+    did: Vec<(str, u64)> = []
+    /// For how long no pane opens anywhere.
+    blind: i64 = 0
+}
+
+pub fn storm(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let seconds = std.text.parse_i64(at(args, 0, "30")) ?? 30
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let kind = at(args, 2, "none")
+    let h = House.bare(toron)?
+    h.panes = kind.clone()
+    h.vars.push("TMUX_TMPDIR=${h.top}/home")
+    let me = std.sys.Process.self_path() ?? "trials"
+    let _ = runs("/", [], ["ln", "-s", me, "${h.top}/bin/trials"])
+    program("${h.top}/bin/agent", "#!/bin/sh\nexec '${h.top}/bin/trials' agent \"$$@\"\n")?
+    // Now and then a terminal opens nothing.
+    for name in ["rex", "hc", "tmux"] {
+        let real = runs("/", [], ["sh", "-c", "command -v $name"]).said.trim()
+        if real != "" { program("${h.top}/bin/$name", "#!/bin/sh\n[ -e '${h.top}/blind' ] && { echo 'it does not answer' >&2; exit 1; }\nexec $real \"$$@\"\n")? }
+    }
+    write("${h.repo}/.toron-check", "true\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    h.up()?
+    let s = Storm { h, rng: std.rand.seeded(seed), kinds: if kind == "none" { ["none"] } else { [kind.clone(), kind.clone(), "tmux"] } }
+    s.lead(.None)?
+    let _ = s.h.join("bo", .Crew, "sh:agent bo")?
+    let end = now() + seconds * 1000
+    while now() < end {
+        rest(s.rng.range_i64(10, 120))
+        s.something()?
+    }
+    s.calm()?
+    let from = now()
+    let left: Vec<str> = []
+    // As long as it gets on with it, it is given time.
+    let quiet = now()
+    let open: u64 = ~0
+    loop {
+        s.answers()?
+        left = s.amiss()?
+        let w = s.h.world()?
+        let still = [a for a in 0..w.asks.len() if w.open(a)].len()
+        if left.is_empty() && still == 0 { break }
+        if still != open { open = still; quiet = now() }
+        if now() - quiet > 40_000 { if still > 0 { left.push("$still asks never ended, the first: ${w.show()[..std.num.min(w.show().len(), 300)]}") }; break }
+        rest(300)
+    }
+    for x in s.answered() { left.push(x.clone()) }
+    let w = s.h.world()?
+    let did = ""
+    for (what, n) in s.did { did.push("$what $n, ") }
+    say("seed $seed in $kind: ${w.asks.len()} asks, ${w.programs.len()} programs, ${s.lines()} lines; ${did}settled in ${(now() - from) / 1000} s, ${left.len()} wrong")
+    say("  the longest wait: ${s.longest()}")
+    for x in left { say("  $x") }
+    if left.is_empty() { s.h.end(); return 0 }
+    say("  kept ${s.h.top}")
+    let _ = s.h.cmd(["down"])
+    1
+}
+
+pub fn at(args: Vec<str>, i: u64, none: str) -> str { if i < args.len() { args[i].clone() } else { none.clone() } }
+pub fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) }
+
+fn Storm.one<T: std.Clone>(mut s: Storm, xs: Vec<T>) -> Option<T> { if xs.is_empty() { .None } else { .Some(xs[s.rng.below(xs.len())].clone()) } }
+
+fn Storm.count(mut s: Storm, what: str) {
+    for i in 0..s.did.len() { if s.did[i].0 == what { s.did[i].1 += 1; return } }
+    s.did.push((what.clone(), 1))
+}
+
+/// You make the captain, or change your mind about it.
+fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    let most = s.rng.below(3)
+    let post = core.Post {
+        name: s.one<str>(["ada", "eve", "ida"]) ?? "ada"
+        model: s.one(MODELS.to_vec()) ?? ""
+        panes: s.one(s.kinds) ?? ""
+        most
+        crew: if most == 0 { "" } else { s.one(CREWS.to_vec()) ?? "" }
+    }
+    s.h.tell(.Lead { seat, post })?
+}
+
+/// The seats that are here.
+fn Storm.seats(s: Storm) -> Vec<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; [n for n in 1..w.seats.len() if !(w.seats[n].at is .Gone)] }
+fn Storm.captain(s: Storm) -> Option<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; for n in 1..w.seats.len() { if w.seats[n].role is .Captain && !(w.seats[n].at is .Gone) { return .Some(n) } }; .None }
+
+/// Something happens.
+fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
+    let h = s.h.clone()
+    if s.blind != 0 && now() > s.blind { s.blind = 0; let _ = try std.sys.Fs.remove("${h.top}/blind") }
+    let captain = s.captain()?
+    let what = s.rng.below(100)
+    if what < 45 {
+        let _ = h.ask(if s.rng.below(3) == 0 { .Some(2u64) } else { captain }, if s.rng.below(3) == 0 { "build it" } else { "say when" })?
+    } else if what < 55 { s.answers()? }
+    else if what < 61 { if captain is .Some(c) { s.lead(.Some(c))?; s.count("changed") } }
+    else if what < 63 {
+        // You want it on what you chose at once.
+        let w = h.world()?
+        if captain is .Some(c) && !w.fits(c) { let _ = h.call("/tell", .Some(std.json.encode(core.In.Off { seat: c, epoch: w.seats[c].epoch, why: "" }))) ?? ""; s.count("at once") }
+    } else if what < 66 {
+        if s.one(s.seats()?) is .Some(n) {
+            let w = h.world()?
+            let _ = h.call("/tell", .Some(std.json.encode(if w.held(n) { core.In.Uncap(n) } else { core.In.Cap { seat: n, epoch: w.seats[n].epoch, until: core.HELD, why: "you stopped it" } }))) ?? ""
+            s.count("stopped or let go on")
+        }
+    } else if what < 67 {
+        if captain is .Some(c) { h.tell(.Retire(c))?; s.count("let go") }
+        s.lead(.None)?
+    } else if what < 70 { if s.one(h.pids(" agent ")) is .Some(p) { slay(p); s.count("agent killed") } }
+    else if what < 73 { if s.one(h.pids("toron seat")) is .Some(p) { slay(p); s.count("watcher killed") } }
+    else if what < 74 { h.kill(); h.up()?; s.count("toron killed") }
+    else if what < 75 { let _ = h.cmd(["down"]); h.up()?; s.count("toron down and up") }
+    else if what < 76 { if h.panes != "none" { let _ = try std.sys.Fs.write("${h.top}/blind", []); s.blind = now() + s.rng.range_i64(200, 3000); s.count("no pane opens") } }
+    else if what < 82 { if s.one(h.all_panes()) is .Some(p) { h.shut(p); s.count("pane closed") } }
+    else if what < 84 { if s.one(h.all_panes()) is .Some(p) { h.shift(p, "mine"); s.count("pane renamed or moved") } }
+    else if what < 85 { if s.one(s.kinds) is .Some(k) { h.quit(k, s.rng.below(3)); s.count("$k ended") } }
+}
+
+/// You answer what waits for you.
+fn Storm.answers(s: Storm) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    for a in s.h.mine()? { let _ = s.h.call("/tell", .Some(std.json.encode(core.In.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "again" }))) ?? "" }
+}
+
+/// Nothing goes wrong from here on, and nobody is stopped.
+fn Storm.calm(mut s: Storm) needs { std.sys.Host } fails { Broken } {
+    write("${s.h.top}/calm", "")?
+    let _ = try std.sys.Fs.remove("${s.h.top}/blind")
+    let w = s.h.world()?
+    for n in 1..w.seats.len() { if w.held(n) { s.h.tell(.Uncap(n))? } }
+}
+
+/// Everything that does not agree.
+fn Storm.amiss(s: Storm) -> Vec<str> needs { std.sys.Host } fails { Broken } {
+    let h = s.h
+    let out: Vec<str> = []
+    let w = h.world()?
+    if w.broken() is .Some(law) { out.push("the world breaks its law: $law") }
+    if h.told()? != w { out.push("whoever follows the log sees another world") }
+    let all = h.agents()
+    let panes = h.all_panes()
+    for n in 1..w.seats.len() {
+        let one = w.seats[n]
+        let its = [a.clone() for a in all if a.seat == n]
+        if its.len() > 1 { out.push("${one.name} has ${its.len()} programs") }
+        if its.is_empty() { if one.at is .Called | .Busy | .Idle { out.push("${one.name} is ${core.at_word(one.at)} and has no program") }; continue }
+        if one.at is .Gone | .Off || w.held(n) { out.push("${one.name} is ${core.at_word(one.at)} and has a program") ; continue }
+        if one.epoch != its[0].epoch { out.push("${one.name} is at ${one.epoch} and its program at ${its[0].epoch}") }
+        if one.model != "sh:agent ${its[0].runs}" { out.push("${one.name} is to run on ${one.model} and runs on ${its[0].runs}") }
+        if h.panes == "none" { continue }
+        let kind = if one.panes == "" { h.panes.clone() } else { one.panes.clone() }
+        if its[0].pane.kind != kind { out.push("${one.name} is to work in $kind and works in ${its[0].pane.kind}") }
+        if !panes.any({ p => p == its[0].pane }) { out.push("the pane of ${one.name} is not there") }
+        let shown = h.call("/pane/$n") ?? ""
+        if !shown.contains("process ${its[0].pid}") { out.push("the app does not show the pane of ${one.name}: $shown") }
+    }
+    for a in all { if a.seat >= w.seats.len() { out.push("a program of nobody") } }
+    let mine: Vec<str> = []
+    for l in runs("/", [], ["ps", "-Awwo", "command="]).said.split("\n") { for word in ["seat", "tree", "watch"] { if l.starts_with("${h.top}/bin/toron $word") { mine.push(l.clone()) } } }
+    let lives = mine.len()
+    if h.panes != "none" && panes.len() != lives {
+        out.push("there are ${panes.len()} panes for $lives processes: ${std.text.join(["${p.kind} ${p.id}" for p in panes], ", ")}")
+        for l in mine { out.push(l.clone()) }
+    }
+    out
+}
+
+/// What the log says of each ask: answered once at most.
+fn Storm.answered(s: Storm) -> Vec<str> needs { std.sys.Fs } {
+    let times: Vec<u64> = []
+    for l in read("${s.h.repo}/.toron/log").split("\n") {
+        let i = std.text.find(l, "{") ?? continue
+        let e = std.json.decode<core.Entry>(l[i..]) ?? continue
+        if e.x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 }
+    }
+    ["ask $a was answered ${times[a]} times" for a in 0..times.len() if times[a] > 1]
+}
+/// The longest that nothing happened while there was something to do, and what ended it.
+fn Storm.longest(s: Storm) -> str needs { std.sys.Fs } {
+    let w = core.World.new()
+    let (last, most, what) = (0i64, 0i64, "")
+    for l in read("${s.h.repo}/.toron/log").split("\n") {
+        let i = std.text.find(l, "{") ?? continue
+        if l[i..].starts_with(core.SNAPSHOT_MARK) { if (try std.json.decode<core.Snapshot>(l[i..])) is .Ok(x) { w = x.world; w.count(); last = x.at }; continue }
+        let e = std.json.decode<core.Entry>(l[i..]) ?? continue
+        let busy = [a for a in 0..w.asks.len() if w.open(a)].len() > 0
+        let _ = w.step(e.x)
+        if busy && last > 0 && e.at - last > most { most = e.at - last; what = w.says(e.x) }
+        last = e.at
+    }
+    "$most ms before: $what"
+}
+fn Storm.lines(s: Storm) -> u64 needs { std.sys.Fs } { read("${s.h.repo}/.toron/log").split("\n").len() }
+
+// An agent that a storm can be run with
+
+/// One that is alive, as it said itself when it began.
+@derive(Eq)
+pub struct Alive { pub pid: u64, pub seat: u64, pub epoch: u64, pub runs: str, pub pane: Pane }
+@derive(Eq)
+pub struct Pane { pub kind: str, pub id: str }
+
+pub fn House.agents(h: House) -> Vec<Alive> needs { std.sys.Host } {
+    let out: Vec<Alive> = []
+    let there = h.pids(" agent ")
+    for e in std.sys.Fs.list("${h.top}/alive") ?? [] {
+        let pid = std.text.parse_u64(e.name) ?? continue
+        if !there.contains(pid) { continue }
+        let w = read("${h.top}/alive/${e.name}").split(" ")
+        if w.len() < 5 { continue }
+        out.push(Alive { pid, seat: std.text.parse_u64(w[0]) ?? 0, epoch: std.text.parse_u64(w[1]) ?? 0, runs: w[2].clone(), pane: Pane { kind: w[3].clone(), id: w[4].clone() } })
+    }
+    out
+}
+
+/// `agent LABEL`: does what it is asked, now fast and now slowly, and now and then meets a limit, has
+/// too much in mind, or ends.
+pub fn agent(label: str) -> u8 needs { std.sys.Host } fails { Broken } {
+    let house = std.sys.Env.var("TORON_HOUSE") ?? ""
+    let top = std.path.parent(std.path.parent(house) ?? "") ?? ""
+    let key = (std.sys.Env.var("TORON_KEY") ?? "").split(".")
+    let pid = std.sys.Process.pid()
+    let (kind, id) = if std.sys.Env.var("TMUX_PANE") is .Some(p) { ("tmux", p) } else if std.sys.Env.var("HC_TERMINAL_ID") is .Some(p) { ("herd-core", p) } else if std.sys.Env.var("REX_BLOCK") is .Some(p) { ("rex", p) } else { ("none", "-") }
+    let _ = try std.sys.Fs.make_dir_all("$top/alive")
+    write("$top/alive/$pid", "${key[0]} ${key[1]} $label $kind $id")?
+    say("$label is here, process $pid")
+    let rng = std.rand.seeded(pid.to_u64())
+    let said = toron_says(["turn", "start"])
+    loop {
+        let calm = there("$top/calm")
+        rest(if rng.below(10) == 0 { rng.range_i64(300, 1200) } else { rng.range_i64(5, 60) })
+        let what = if calm { 100 } else { rng.below(100) }
+        if what < 3 || what == 3 {
+            let _ = toron_says(["turn", "fail"], if what == 3 { "too many tokens for the context window" } else { "rate limit reset=${now() + rng.range_i64(200, 1500)}" })
+            // As a harness does: it stays, and says nothing more.
+            rest(9_999_000)
+        }
+        if what < 6 { return 0 }
+        for n in asks_in(said.said) {
+            let text = said.said
+            if text.contains("Ask $n, work ") {
+                let _ = toron_says(["call", "change", "{\"edits\":[{\"file\":\"made-$n\",\"replace\":\"$n\\n\"}],\"why\":\"it was asked for\"}"])
+                let _ = toron_says(["call", "send", "{\"asks\":[$n]}"])
+            } else if text.contains("Ask $n, question for you: build it") && text.contains("You lead") && !text.contains("settled, ask") && !there("$top/built-$n") {
+                write("$top/built-$n", "")?
+                let _ = toron_says(["call", "ask", "{\"under\":$n,\"asks\":[{\"kind\":\"work\",\"text\":\"make a file\",\"check\":\"true\"}]}"])
+                break
+            } else { let _ = toron_says(["call", "answer", "{\"ask\":$n,\"ok\":true,\"text\":\"done $n\"}"]); break }
+        }
+        let _ = toron_says(["turn", "tool"])
+        said = toron_says(["turn", "rest"])
+        if !said.ok { return 0 }
+    }
+}
+
+priv fn toron_says(args: Vec<str>, text: str = "") -> Ended needs { std.sys.Host } {
+    let argv: Vec<str> = if text == "" { ["toron"] } else { ["sh", "-c", "curl -s -X POST -H \"Authorization: Bearer $$TORON_KEY\" \"localhost:$$TORON_PORT/turn/fail\" -d \"$$0\"", text.clone()] }
+    if text == "" { for a in args { argv.push(a.clone()) } }
+    runs(".", [], argv)
+}

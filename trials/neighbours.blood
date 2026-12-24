@@ -1,0 +1,57 @@
+/// Two repositories whose torons ask each other, while everything on both sides is killed at random:
+/// every question gets its own answer from the other side, and is asked there once.
+namespace trials
+
+pub const NEIGHBOURS: str = "neighbours TORON [QUESTIONS] [SEED]"
+
+pub fn neighbours(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let many = std.text.parse_u64(at(args, 0, "30")) ?? 30
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let rng = std.rand.seeded(seed)
+    let sides: Vec<House> = [House.bare(toron)?, House.bare(toron)?]
+    for h in sides {
+        h.link("sayer")?
+        let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+        h.up()?
+    }
+    for i in 0..2 {
+        sides[i].tell(.Join { name: "ada", role: .Captain, model: "sh:sayer" })?
+        sides[i].tell(.Join { name: "next", role: .Neighbour, model: "toron:${sides[1 - i].repo}" })?
+    }
+    let from = now()
+    let (asked, seats, daemons) = (0u64, 0u64, 0u64)
+    while now() - from < 170_000 {
+        rest(400)
+        if asked < many { let _ = sides[asked % 2].ask(.Some(2u64), "say w$asked")?; asked += 1 }
+        else if at_rest(sides[0].world()?) && at_rest(sides[1].world()?) { break }
+        if asked < many && rng.below(5) == 0 {
+            let h = sides[rng.below(2)]
+            let its = h.pids("toron seat")
+            for p in h.pids("trials sayer") { its.push(p) }
+            if rng.below(10) < 7 && !its.is_empty() { slay(its[rng.below(its.len())]); seats += 1 } else { h.kill(); h.up()?; daemons += 1 }
+        }
+    }
+    let took = now() - from
+    let wrong: Vec<str> = []
+    let worlds = [sides[0].world()?, sides[1].world()?]
+    for i in 0..many {
+        let mine = [a.clone() for a in worlds[i % 2].asks if a.text == "say w$i"]
+        if mine.len() != 1 { wrong.push("w$i is there ${mine.len()} times") }
+        else if !(mine[0].end is .Paid { said } && said == "${std.path.parent(sides[1 - i % 2].repo) ?? ""} says w$i") { wrong.push("w$i ended as ${std.json.encode(mine[0].end)}") }
+        let there = [a.text.len() for a in worlds[1 - i % 2].asks if a.text.starts_with("say w$i\n")].len()
+        if there != 1 { wrong.push("w$i was asked $there times there") }
+    }
+    say("seed $seed: $many questions between two repositories, killed $seats times an agent and $daemons times a toron, ${took / 1000} s, ${wrong.len()} wrong")
+    if wrong.is_empty() { sides[1].end() } else { say("  kept ${sides[1].top}"); let _ = sides[1].cmd(["down"]) }
+    sides[0].verdict(wrong)
+}
+
+/// `sayer`: answers after a while, and says whose answer it is.
+pub fn sayer(brief: str) needs { std.sys.Host } {
+    for a in asked(brief) {
+        let mark = "question for you: say "
+        if !a.said.starts_with(mark) { continue }
+        rest(200)
+        let _ = tool("answer", "{\"ask\":${a.n},\"ok\":true,\"text\":\"${std.path.parent(std.sys.Env.var("TORON_REPO") ?? "") ?? ""} says ${a.said[mark.len()..]}\"}")
+    }
+}

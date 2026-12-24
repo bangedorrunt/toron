@@ -101,8 +101,8 @@ priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
         let one = r.world.seats[s]
         let screen = ""
         for (path, said) in m.screens { if path == "${r.base()}/pane/$s" { screen = said.clone() } }
-        out.push(el("div", "head", [words("b", "grow", one.name), words("span", "h", panes_name(one.panes))]).keyed("h$s"))
-        out.push(words("pre", if screen == "" { "pane faint" } else { "pane" }, if screen == "" { if one.at is .Off { "No pane now: ${one.name} rests." } else { "Its pane does not show here." } } else { screen }).keyed("p$s"))
+        out.push(el("div", "head", [words("b", "grow", one.name), words("span", "h", panes_name(if one.at is .Off { one.panes } else { one.shown }))]).keyed("h$s"))
+        out.push(words("pre", if screen == "" { "pane faint" } else { "pane" }, if screen == "" { if r.world.unseen(s) { "${one.why}. toron keeps trying." } else if one.at is .Off { "No pane now: ${one.name} rests." } else { "Its pane does not show here." } } else { screen }).keyed("p$s"))
     }
     if out.is_empty() { out.push(words("p", "mute", "Nobody is at work in it.")) }
     out

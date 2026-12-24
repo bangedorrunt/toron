@@ -135,7 +135,7 @@ try {
   need('the log has no key in it', !JSON.stringify(await world()).includes('sk-demo'))
   const ada = new Seat('ada'); const brief = await ada.start()
   need('the captain knows it is to plan', /plan/i.test(brief) && brief.includes('$API_KEY'), brief.slice(0, 600))
-  await ada.tool('ask', { asks: [{ text: 'Write one.py with one()', kind: 'work', check: 'python3 -c "import one"' }, { text: 'Write two.py with two()', kind: 'work', check: 'python3 -c "import two"' }, { text: 'Paint it blue', kind: 'work', check: 'true' }] })
+  await ada.tool('ask', { asks: [{ text: 'Write one.js with one()', kind: 'work', check: 'grep -q one one.js' }, { text: 'Write two.js with two()', kind: 'work', check: 'grep -q two two.js' }, { text: 'Paint it blue', kind: 'work', check: 'true' }] })
   const resting = ada.turn('rest', 60000)
   await sees('the plan stands there', 'The plan', '.chat'); await sees('and waits for you', 'Start it', '.chat'); await sees('the thread needs you', 'Needs you', '.side')
   need('nobody of the crew has come', (await world()).seats.length === 2); keep('5-plan')
@@ -143,7 +143,7 @@ try {
   await press('Start it', '.chat')
   await sees('the crew works', 'Crew', '.box'); need('two came', await until(async () => (await world()).seats.filter(s => s.of === 1).length === 2), JSON.stringify((await world()).seats.map(s => s.name)))
   const crew = []; for (const s of (await world()).seats.filter(s => s.of === 1)) { const c = new Seat(s.name); c.brief = await c.start(); crew.push(c) }
-  need('each has its piece', crew.some(c => c.brief.includes('one.py')) && crew.some(c => c.brief.includes('two.py'))); await sees('the thread says it works', 'Working', '.side'); keep('6-work')
+  need('each has its piece', crew.some(c => c.brief.includes('one.js')) && crew.some(c => c.brief.includes('two.js'))); await sees('the thread says it works', 'Working', '.side'); keep('6-work')
 
   // The settings hold for who is at work.
   const it = crew[0]; need('the check you added counts for every change', (await it.tool('change', { edits: [{ file: 'bad.txt', find: '', replace: 'x' }], why: 'to see' })).includes('RED')); await it.tool('change', { edits: [{ file: 'bad.txt', remove: true }], why: 'away again' })
@@ -156,23 +156,23 @@ try {
   need('and reaches the captain at once', (await resting).includes('Keep the functions small'))
   await ada.tool('answer', { ask: await asked('Keep the functions small'), ok: true, text: 'I told them.' }); await sees('its answer comes back', 'I told them.', '.chat')
   const later = ada.turn('rest', 60000)
-  await press('Crew', '.det'); await sees('the panel shows the crew', 'one.py', '.beside'); keep('7-crew')
-  await press('one.py', '.beside'); await type('.beside textarea', 'Only one line'); await press('Send', '.beside'); need('a note reaches one agent', await until(async () => (await world()).asks.some(a => a.text.includes('Only one line') && a.kind === 'Note')))
-  await press('Panes', '.beside'); await sees('panes are named', crew[0].name, '.beside'); await press('Mail', '.beside'); await sees('the mail is there', 'Write two.py', '.beside'); keep('8-mail')
+  await press('Crew', '.det'); await sees('the panel shows the crew', 'one.js', '.beside'); keep('7-crew')
+  await press('one.js', '.beside'); await type('.beside textarea', 'Only one line'); await press('Send', '.beside'); need('a note reaches one agent', await until(async () => (await world()).asks.some(a => a.text.includes('Only one line') && a.kind === 'Note')))
+  await press('Panes', '.beside'); await sees('panes are named', crew[0].name, '.beside'); await press('Mail', '.beside'); await sees('the mail is there', 'Write two.js', '.beside'); keep('8-mail')
 
   // Changes, a look first, main.
-  const send = async (c, name, body) => { const a = await asked(`Write ${name}.py`); await c.tool('change', { edits: [{ file: `${name}.py`, find: '', replace: body }], why: 'a new file' }); return [a, await c.tool('send', { asks: [a], readers: [{ reader: 'a test', word: 'a new file only' }] })] }
-  const one = crew.find(c => c.brief.includes('one.py')), two = crew.find(c => c.brief.includes('two.py'))
-  const [a1, said1] = await send(one, 'one', 'def one():\n    return 1\n')
+  const send = async (c, name, body) => { const a = await asked(`Write ${name}.js`); await c.tool('change', { edits: [{ file: `${name}.js`, find: '', replace: body }], why: 'a new file' }); return [a, await c.tool('send', { asks: [a], readers: [{ reader: 'a test', word: 'a new file only' }] })] }
+  const one = crew.find(c => c.brief.includes('one.js')), two = crew.find(c => c.brief.includes('two.js'))
+  const [a1, said1] = await send(one, 'one', 'exports.one = () => 1\n')
   await sees('a change waits for your look', 'is ready for main', '.chat', 20000); if (!has('is ready for main', '.chat')) console.log(said1.slice(0, 900))
-  await press('Changes', '.beside'); await sees('its lines are there', 'return 1', '.beside'); keep('9-look')
-  $$('.beside .l').find(l => l.textContent.includes('return 1'))?.click(); await type('.remark textarea', 'Say what it is for'); await press('Send', '.remark')
+  await press('Changes', '.beside'); await sees('its lines are there', '=> 1', '.beside'); keep('9-look')
+  $$('.beside .l').find(l => l.textContent.includes('=> 1'))?.click(); await type('.remark textarea', 'Say what it is for'); await press('Send', '.remark')
   need('a word about a line sends it back', await until(async () => { const p = (await world()).programs[0]; return p.stage.Back !== undefined || p.stage === 'Back' }), JSON.stringify((await world()).programs[0]).slice(0, 300))
-  await one.tool('change', { edits: [{ file: 'one.py', find: 'def one():\n', replace: 'def one():\n    "The first."\n' }], why: 'what it is for' }); await one.tool('send', { asks: [a1], readers: [{ reader: 'a test', word: 'a new file only' }] })
+  await one.tool('change', { edits: [{ file: 'one.js', find: 'exports.one', replace: '// The first.\nexports.one' }], why: 'what it is for' }); await one.tool('send', { asks: [a1], readers: [{ reader: 'a test', word: 'a new file only' }] })
   await press('Put it on main', '.chat'); await until(async () => (await world()).asks[a1].end.Paid, 20000); await sees('one is on main', 'on main', '.chat')
-  await send(two, 'two', 'def two():\n    return 2\n'); await press('Put it on main', '.chat')
+  await send(two, 'two', 'exports.two = () => 2\n'); await press('Put it on main', '.chat')
   const last = await later
-  need('the captain hears of both', /one\.py|two\.py/.test(last), last.slice(0, 500))
+  need('the captain hears of both', /one\.js|two\.js/.test(last), last.slice(0, 500))
 
   // A question with a key, the end, and what comes after.
   await ada.tool('ask', { asks: [{ kind: 'question', text: 'Celsius or Fahrenheit?', choices: ['Celsius', 'Fahrenheit'] }] })
@@ -188,13 +188,13 @@ try {
   // Settings, the finder, a second project, and letting go.
   await press('Settings', '.foot'); await press('Projects', '.setnav'); await sees('the project is listed', 'lantern', '.sets .form'); keep('12-projects'); await press('lantern', '.sets .form'); await sees('it has its page, and its key by name', 'API_KEY', '.sets .form'); await sees('and what it does its own way', 'As for every project', '.sets .form'); keep('12a-project')
   // Servers of your own, for this project alone: tried from here, with a key that was put in by hand.
-  fs.writeFileSync(top + '/notes.py', `import json, os, sys
-for l in sys.stdin:
-    m = json.loads(l)
-    if "id" in m: print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [{"name": "say_" + os.environ.get("NOTES", "nothing"), "inputSchema": {"type": "object"}}]} if m["method"] == "tools/list" else {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "n", "version": "1"}}}), flush=True)
+  fs.writeFileSync(top + '/notes.js', `require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l), it = m.method === 'tools/list' ? { tools: [{ name: 'say_' + (process.env.NOTES || 'nothing'), inputSchema: { type: 'object' } }] } : { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'n', version: '1' } }
+  if ('id' in m) console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: it }))
+})
 `)
   await type('[aria-label="What the key is called"]', 'NOTES'); { const f = $('[aria-label="The key itself"]'); f.value = 'hush-hush'; f.dispatchEvent(new window.Event('change', { bubbles: true })) } await sees('a key can be put in by hand', 'NOTES', '.sets .form'); need('and is not shown again', !$('.sets').outerHTML.includes('hush-hush') && $('[aria-label="The key itself"]').value === '')
-  { const f = $('[aria-label="MCP servers agents may use"]'); f.value = `notes: NOTES=$NOTES python3 ${top}/notes.py\nlost: no-such-program`; f.dispatchEvent(new window.Event('change', { bubbles: true })) } await press('Try', '.sets .form')
+  { const f = $('[aria-label="MCP servers agents may use"]'); f.value = `notes: NOTES=$NOTES ${process.execPath} ${top}/notes.js\nlost: no-such-program`; f.dispatchEvent(new window.Event('change', { bubbles: true })) } await press('Try', '.sets .form')
   await sees('a server says what it can do', 'say_[NOTES]', '.sets .form'); await sees('and one that does not come up says why', 'Did not come up: it ended with', '.sets .form'); keep('12b-servers')
   await leave('[aria-label="Name"]', 'Lantern app'); await sees('it goes by the name you give it', 'Lantern app', '.thrs'); await within('Color', 'Color: Pink'); need('and in its color', await until(() => $('.card .sq')?.dataset.dye === 'pink'))
   await leave('[aria-label="What everything has to pass"]', ''); need('a project can have none of what all have', await until(() => kept()['1/set/check'] === '=')); await within('What everything has to pass', 'What everything has to pass: as for every project'); need('and be as all the others again', await until(() => !('1/set/check' in kept())))

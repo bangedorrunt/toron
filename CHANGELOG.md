@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Automations that wait for something on GitHub: an issue, a label, a pull request, a comment, failed checks. What people
   wrote who may not write to the repository reaches an agent only after your yes to those very words.
+- The app says when a captain or its crew finishes a turn on what you chose before, with a button to have the change at
+  once, and what is in the way when no pane opens. [What can happen between the app and the terminal](trials/README.md) lists
+  each case, what toron does then, and how that is tried.
+
+### Changed
+- Another model, harness, level or place for panes counts from the end of the turn at hand, for the crew too. Before, an agent
+  at work could get more to do on the old one, and other panes waited for the next start.
+- What tries toron from outside is written in Blood as well, with no Python left in it.
+
+### Fixed
+- An agent that you stopped could go on after a late message of its own about a limit.
+- After you chose another model, an agent still waited for the limit of the old one.
+- No pane opening looked like an agent that keeps crashing. Now it is no fault of the agent, and holds nobody else up.
+- A program could live on unseen when its watcher was killed, or when a pane closed around something that ignores it.
+- Rex brings its windows back after a crash with nothing in them. toron closes those that were its own.
+- A pane that you renamed was lost to the app. Panes are known by their number now.
+- `toron up` right after `toron down` said that another toron has the log open.
+- The first two panes in tmux could get in each other's way, which cost a new agent 15 seconds.
 
 ## [2.0.0] — 2026-12-24
 

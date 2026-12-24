@@ -25,6 +25,11 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said
             h.tell(now, .TurnEnd { seat, epoch })?
             if h.world.seats[seat].at is .Busy { "There is more to do. (Without toron's tools: toron call NAME JSON)" } else { "" }
         }
+        "away" => {
+            h.hands.unseen(seat, now)
+            h.tell(now, .Off { seat, epoch, why: clip(said) })?
+            ""
+        }
         "fail" => {
             match trouble(said) {
                 .Limit => h.tell(now, .Cap { seat, epoch, until: resets(said, now) ?? now + LIMIT_MS, why: clip(said) })?
@@ -108,9 +113,8 @@ priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
 
 priv fn clip(said: str) -> str { if said.len() > 300 { said[..std.text.floor_char_boundary(said, 300)].clone() } else { said.clone() } }
 
-/// Ends `seat`'s process: its line is told so, and the seat is free to be started again.
+/// Gives up on `seat`'s process: it is told to end, and the seat is free to be started again.
 pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) needs { std.sys.Fs } fails { HouseError } {
-    if h.hands.alive(seat, epoch) { h.hands.stop.push(Life { request: 0, seat, epoch }) }
     h.tell(now, .Exit { seat, epoch, why: why.clone() })?
 }
 

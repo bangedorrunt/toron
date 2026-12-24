@@ -1,0 +1,243 @@
+/// Runs a real harness in a real pane against a scripted model, so that what toron relies on in it is
+/// tried and not read about: it takes what toron hands it, thinks as hard as you chose, uses toron's
+/// tools and those of the server you named, rests, is woken without anything being typed, is left alone
+/// when somebody at its pane interrupts it, goes on with its session after its process was killed, ends
+/// when toron is shut down, and waits when its provider says no.
+namespace trials
+
+pub const HARNESS: str = "harness claude|opencode|pi TORON [ASKS]     needs tmux and the harness"
+
+/// The key of a server, which may show nowhere.
+priv const HIDDEN: str = "kept-out-of-sight-1"
+priv const PROXIES: [str; 15] = ["http_proxy", "https_proxy", "no_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "npm_config_proxy", "npm_config_https_proxy", "npm_config_noproxy", "npm_config_cafile", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+
+struct Bench { h: House, name: str, home: str, model: str, script: u16, far: u16 }
+
+pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let asks = std.text.parse_u64(at(args, 0, "10")) ?? 10
+    let b = Bench.new(name, toron)?
+    let h = b.h.clone()
+    let _ = h.run(["sh", "-c", "\"$$0\" model ${b.script} \"$$1\" </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", h.top.clone()])
+    if b.far != 0 { let _ = h.run(["sh", "-c", "\"$$0\" notes \"$$1\" ${b.far} </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", "${h.top}/notes-ran"]) }
+    let wrong: Vec<str> = []
+    try { h.up()?; b.goes(asks)? } catch { Broken { why } => wrong.push(why) }
+    let past = h.past()
+    let (rings, exits, turns, answers) = (0u64, 0u64, 0u64, 0u64)
+    let (lag, asked): (Vec<i64>, i64) = ([], 0)
+    for e in past {
+        match e.x {
+            .Called(_) => rings += 1
+            .Exit { .. } => exits += 1
+            .Answer { .. } => answers += 1
+            .Ask { .. } => asked = e.at
+            .TurnStart { .. } => { turns += 1; if asked != 0 { lag.push(e.at - asked); asked = 0 } }
+            _ => {}
+        }
+    }
+    if wrong.is_empty() {
+        let more: u64 = if b.other() == "" { 0 } else { 1 }
+        if rings != asks + 6 + more { wrong.push("$rings rings for ${asks + 5 + more} asks and one limit") }
+        if exits != 3 + more { wrong.push("$exits processes ended, for one kill, one shutdown and ${1 + more} new choices") }
+        for t in b.offers() { if t.contains("stray") || t.contains("other") { wrong.push("it was offered $t, of a server that this project does not name") } }
+        // All that you typed there, each once, and nothing that toron said to it.
+        let typed = [field(l, "text") for l in read("${h.repo}/.toron/typed").split("\n") if l != ""]
+        if typed != ["go on", "are you there", "and be quick"] { wrong.push("what was typed at its pane is not what shows: ${std.text.join(typed, ", ")}") }
+    }
+    if there("${h.top}/other-ran") || read("${h.top}/stray-ran").contains("used") { wrong.push("a server that this project does not name was at work") }
+    if there("${h.top}/stray-ran") { say("  $name starts servers of its own settings, and offers none of them") }
+    for f in runs("/", [], ["grep", "-rlF", "--exclude-dir=keys", HIDDEN, "${h.repo}/.toron"]).said.split("\n") { if f != "" { wrong.push("the key stands in $f") } }
+    if !wrong.is_empty() { say(h.run(["tmux", "capture-pane", "-p", "-t", "repo:ada"]).said.trim()) }
+    lag.sort()
+    let (middle, most) = if lag.is_empty() { (0i64, 0i64) } else { (lag[lag.len() / 2], lag[lag.len() - 1]) }
+    say("$name: $answers asks answered, $rings rings, $turns turns, $exits ends of a process; from ask to turn $middle ms in the middle, $most at most, ${wrong.len()} wrong")
+    let _ = h.run(["tmux", "kill-server"])
+    let _ = h.run(["rex", "server", "stop"])
+    let out = h.verdict(wrong)
+    for p in h.pids("trials") { slay(p) }
+    out
+}
+
+fn model_of(harness: str) -> str { if harness == "claude" { "claude" } else { "$harness:script/script" } }
+
+/// A house with a home in which `name` is set up to run on the script.
+priv fn Bench.new(name: str, toron: str) -> Bench needs { std.sys.Host } fails { Broken } {
+    // A space, as people have in their folders.
+    let h = House.bare(toron, "of $name ")?
+    h.link("model")?
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    h.panes = "tmux"
+    let b = Bench { h: h.clone(), name: name.clone(), home: "${h.top}/home", model: model_of(name), script: free_port()?, far: if name == "opencode" { free_port()? } else { 0 } }
+    // On its first start OpenCode fetches packages into its home, for a minute or so: that is kept.
+    if name == "opencode" { b.home = "/tmp/toron-harness-opencode"; let _ = runs("/", [], ["rm", "-r", "-f", "/tmp/toron-harness-opencode/.local/share"]) }
+    let env: Vec<str> = ["-i", "PATH=${h.top}/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=${b.home}", "TERM=xterm-256color", "LANG=C.UTF-8", "TMUX_TMPDIR=${h.top}"]
+    for p in PROXIES.to_vec() { if std.sys.Env.var(p) is .Some(v) { env.push("$p=$v") } }
+    let home = b.home.clone()
+    let _ = runs("/", [], ["mkdir", "-p", "$home/.toron", "$home/.pi/agent", "$home/.config/opencode", "${h.top}/raw", "${h.repo}/.toron/keys"])
+    let url = "http://127.0.0.1:${b.script}"
+    // The harness itself is set up with a server that this project does not name.
+    let me = std.json.encode("${h.top}/bin/trials")
+    let args = "\"notes\",${std.json.encode("${h.top}/stray-ran")}"
+    // Each is set up, since you may change your mind about which it is to be.
+    for v in ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_API_KEY=script", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_RETRIES=0", "PI_OFFLINE=1"] { env.push(v.clone()) }
+    write("$home/.claude.json", "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"customApiKeyResponses\":{\"approved\":[\"script\"],\"rejected\":[]},\"projects\":{${std.json.encode(h.repo)}:{\"hasTrustDialogAccepted\":true,\"hasCompletedProjectOnboarding\":true}},\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
+    write("$home/.pi/agent/models.json", "{\"providers\":{\"script\":{\"baseUrl\":\"$url/v1\",\"api\":\"openai-completions\",\"apiKey\":\"x\",\"models\":[{\"id\":\"script\",\"reasoning\":true}]}}}")?
+    write("$home/.pi/agent/mcp.json", "{\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
+    write("$home/.config/opencode/opencode.json", "{\"provider\":{\"script\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Script\",\"options\":{\"baseURL\":\"$url/v1\",\"apiKey\":\"x\"},\"models\":{\"script\":{\"name\":\"Script\",\"reasoning\":true,\"limit\":{\"context\":200000,\"output\":8000}}}}},\"mcp\":{\"stray\":{\"type\":\"local\",\"command\":[$me,$args]}}}")?
+    b.h.vars = env
+    write("${h.repo}/.toron/keys/NOTES_KEY", HIDDEN)?
+    b.names(if b.far != 0 { "notes: http://127.0.0.1:${b.far}/mcp Authorization: Bearer $$NOTES_KEY" } else { "notes: NOTES_KEY=$$NOTES_KEY '${h.top}/bin/trials' notes '${h.top}/notes-ran'" })?
+    b
+}
+
+/// This project names the server `line`, and another project another one.
+priv fn Bench.names(b: Bench, line: str) needs { std.sys.Fs } fails { Broken } {
+    let other = "=other: '${b.h.top}/bin/trials' notes '${b.h.top}/other-ran'"
+    write("${b.home}/.toron/projects", "{\"next\":3,\"projects\":[{\"id\":1,\"path\":${std.json.encode(b.h.repo)},\"name\":\"a\"},{\"id\":2,\"path\":${std.json.encode("${b.h.top}/other")},\"name\":\"b\"}],\"marks\":[{\"key\":\"1/set/servers\",\"value\":${std.json.encode("=$line")}},{\"key\":\"2/set/servers\",\"value\":${std.json.encode(other)}}]}")?
+}
+
+priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } {
+    let h = b.h
+    h.tell(.Join { name: "ada", role: .Captain, model: "${b.model}#high" })?
+    for n in 0..asks {
+        b.asks("ask number $n")?
+        if n == 0 {
+            // It thinks as hard as you chose, and after you choose again.
+            if b.effort() != "high" { fail Broken { why: "told to think high, it asked its model for ${b.effort()}" } }
+            b.leads("${b.model}#low", "")?
+        }
+        if n == 1 {
+            if b.effort() != "low" { fail Broken { why: "told to think low, it asked its model for ${b.effort()}" } }
+            // You stop it in its pane, look, and then tell it to go on. Nobody ends it meanwhile.
+            b.limit("slow")?
+            let a = h.ask(.Some(1u64), "while you watch")?
+            rest(3000)
+            let epoch = h.world()?.seats[1].epoch
+            b.keys(["Escape"]); rest(500); b.keys(["Escape"]); rest(3000)
+            if !(h.world()?.seats[1].at is .Busy) || h.world()?.seats[1].epoch != epoch { fail Broken { why: "it was not left alone when it was interrupted" } }
+            b.limit("")?
+            b.types("go on")
+            b.settles(a, "it did not go on after it was interrupted")?
+        }
+        if n == 2 {
+            // You speak to it at its own pane, while it rests and while it is at work.
+            b.types("are you there")
+            rest(4000)
+            b.rests()?
+            b.limit("slow")?
+            let a = h.ask(.Some(1u64), "while you type")?
+            rest(4000)
+            b.types("and be quick")
+            rest(1000)
+            b.limit("")?
+            b.settles(a, "it did not go on after you typed")?
+            rest(3000)
+            b.rests()?
+        }
+        if n == 3 {
+            // It uses the server that this project names, and has it no more once you take the line away.
+            let said = b.asks("say hello with the tool notes_say")?
+            if !said.contains("it says hello") || !said.contains("[NOTES_KEY]") || !said.contains("toron nobody") { fail Broken { why: "what the server said came as $said" } }
+            b.names("none")?
+            if !b.asks("say hello again with the tool notes_say")?.contains("not among the servers") { fail Broken { why: "a server that was taken away still answers" } }
+        }
+        if n == asks / 2 {
+            // The harness itself dies. The next ask starts it again, in the same session.
+            for p in runs("/", [], ["pgrep", "-P", "${(h.pids("toron seat"))[0]}"]).said.split("\n") { slay(std.text.parse_u64(p) ?? 0) }
+            rest(1000)
+        }
+        if n == asks / 2 + 1 {
+            // Shut down on purpose: nothing stays behind, and it goes on when toron is up again.
+            let _ = h.cmd(["down"])
+            if !until(15_000, { => (try std.sys.Process.kill(h.pid(), 0)) is .Err(_) }) { fail Broken { why: "it does not shut down" } }
+            rest(500)
+            if h.run(["tmux", "list-windows"]).ok { fail Broken { why: "a pane stayed behind" } }
+            h.up()?
+        }
+        if n + 2 == asks {
+            // The provider says no for a while. The next ask waits for it and is then answered.
+            b.limit("70")?
+            let a = h.ask(.Some(1u64), "while there is a limit")?
+            let _ = until(20_000, { => (h.world() catch { _ => return false }).seats[1].at is .Capped })
+            let s = h.world()?.seats[1]
+            if !(s.at is .Capped) { fail Broken { why: "a used up allowance was not noticed" } }
+            if s.until < now() + 30_000 || s.until > now() + 700_000 { fail Broken { why: "it waits for ${(s.until - now()) / 1000} s, not as told" } }
+            b.limit("")?
+            h.tell(.Uncap(1))?
+            b.settles(a, "it did not go on after the limit")?
+        }
+    }
+    if !read("${h.top}/raw/${b.heard()}.json").contains("ask number 0") { fail Broken { why: "the session did not go on after the kill" } }
+    // You want another harness, in panes of another terminal: the one before ends, and that one goes on.
+    let other = b.other()
+    if other == "" { return }
+    let panes = if h.run(["rex", "--version"]).ok { "rex" } else { "" }
+    b.leads("${model_of(other)}#low", panes)?
+    b.asks("ask number $asks")?
+    let s = h.world()?.seats[1]
+    if s.runs != "${model_of(other)}#low" || s.shown != panes { fail Broken { why: "told to go on as $other in $panes, it runs as ${s.runs} in ${s.shown}" } }
+    if h.pids("toron seat").len() != 1 { fail Broken { why: "${h.pids("toron seat").len()} programs are there for one agent" } }
+    // Your inbox alone is still where it was.
+    let left = [p.id.clone() for p in h.all_panes() if p.kind == "tmux"]
+    if panes != "" && left.len() != 1 { fail Broken { why: "the pane of before stayed open" } }
+}
+
+/// The captain is to run on `model` from now on, in `panes`.
+priv fn Bench.leads(b: Bench, model: str, panes: str) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    let s = b.h.world()?.seats[1]
+    b.h.tell(.Lead { seat: .Some(1), post: core.Post { name: s.name, words: s.words, crew: s.crew, most: s.most, panes: panes.clone(), stand: s.stand, crew_stand: s.crew_stand, first: s.first, model: model.clone() } })?
+}
+/// Another harness that is here; none is empty.
+priv fn Bench.other(b: Bench) -> str needs { std.sys.Process } {
+    let n = if b.name == "pi" { "claude" } else { "pi" }
+    if b.h.run([n.clone(), "--version"]).ok { n } else { "" }
+}
+
+/// Asks it `text`, waits until that is answered and it rests again, and says what the answer was.
+priv fn Bench.asks(b: Bench, text: str) -> str needs { std.sys.Host } fails { Broken } {
+    let a = b.h.ask(.Some(1u64), text)?
+    b.settles(a, "it did not answer: $text")?
+    if b.h.world()?.asks[a].end is .Paid { said } { said.clone() } else { "" }
+}
+priv fn Bench.settles(b: Bench, a: u64, why: str) needs { std.sys.Host } fails { Broken } {
+    if !until(30_000, { => b.h.paid(a) ?? false }) { fail Broken { why: why.clone() } }
+    b.rests()?
+}
+/// It rests with its line open, so that the next ask has to wake it.
+priv fn Bench.rests(b: Bench) needs { std.sys.Host } fails { Broken } {
+    if !until(10_000, { => (b.h.world() catch { _ => return false }).seats[1].ear }) { fail Broken { why: "it does not come to rest" } }
+}
+priv fn Bench.keys(b: Bench, keys: Vec<str>) needs { std.sys.Process } { let argv: Vec<str> = ["tmux", "send-keys", "-t", "repo:ada"]; for k in keys { argv.push(k.clone()) }; let _ = b.h.run(argv) }
+priv fn Bench.types(b: Bench, text: str) needs { std.sys.Process, std.sys.Clock } { b.keys([text.clone()]); rest(500); b.keys(["Enter"]) }
+/// What the model does from now on instead of answering; empty for nothing.
+priv fn Bench.limit(b: Bench, how: str) needs { std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
+
+/// How many requests the model has heard.
+priv fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } { let n: u64 = 0; while there("${b.h.top}/raw/${n + 1}.json") { n += 1 }; n }
+/// How hard the harness last told its model to think, on the wire.
+priv fn Bench.effort(b: Bench) -> str needs { std.sys.Fs } {
+    let n = b.heard()
+    while n > 0 {
+        let text = read("${b.h.top}/raw/$n.json")
+        n -= 1
+        if !text.contains("ask number") { continue }
+        let v = std.json.Value.parse(text) catch { _ => continue }
+        if offered(v).is_empty() { continue }
+        let how = if v.get_view("output_config") is .Some(c) { word(c, "effort") } else { word(v, "reasoning_effort") }
+        return if how == "" { "nothing" } else { how }
+    }
+    "nothing"
+}
+/// Every tool it ever offered its model.
+priv fn Bench.offers(b: Bench) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for l in read("${b.h.top}/model.log").split("\n") { let s = std.json.decode<Said>(l) ?? continue; for t in s.tools { if !out.contains(t) { out.push(t.clone()) } } }
+    out
+}
+priv fn field(json: str, key: str) -> str { word(std.json.Value.parse(json) ?? std.json.Value.Null, key) }
+
+/// What the log has.
+pub fn House.past(h: House) -> Vec<core.Entry> needs { std.sys.Fs } {
+    let out: Vec<core.Entry> = []
+    for l in read("${h.repo}/.toron/log").split("\n") { let i = std.text.find(l, "{") ?? continue; out.push(std.json.decode<core.Entry>(l[i..]) ?? continue) }
+    out
+}

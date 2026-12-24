@@ -43,6 +43,8 @@ pub enum Msg {
     /// Ends the turns of everybody in a thread and keeps them still, or lets them go on.
     Stop { room: str, seats: Vec<u64> }
     Resume { room: str, seats: Vec<u64> }
+    /// Does not wait for the end of a turn to put them on what they are to run on.
+    Switch { room: str, seats: Vec<u64> }
     Leave { room: str, seat: u64 }
     /// Puts a thread away, or brings it back.
     Away { room: str, ask: u64, on: bool }
@@ -441,6 +443,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room)
             for s in seats { if r.held(s) { m.tell(room, .Uncap(s)) } }
         }
+        .Switch { room, seats } => {
+            let r = m.room_of(room)
+            for s in seats { if r.world.changes(s) { m.tell(room, .Off { seat: s, epoch: r.world.seats[s].epoch, why: "" }) } }
+        }
         .Leave { room, seat } => { m.tell(room, .Retire(seat)); if m.at is .Captain { .. } { m.go(.Home { room: "", seat: 0 }) } }
         .Away { room, ask, on } if on && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put this thread away?", about: "It goes under Put away in the list, where you can bring it back.", yes: "Put away", does: .Away { room, ask } }, "", false)
         .Away { room, ask, on } => {
@@ -764,7 +770,21 @@ fn name_in(at: str) -> str {
 }
 
 /// Whether you stopped `seat`.
-fn Room.held(r: Room, seat: u64) -> bool { r.world.seats[seat].at is .Capped && r.world.seats[seat].until == core.HELD }
+fn Room.held(r: Room, seat: u64) -> bool { r.world.held(seat) }
+
+/// Who of `seats` still works on what you chose before, and what comes at the end of the turn.
+fn changing(m: Model, r: Room, seats: Vec<u64>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for s in seats {
+        if !r.world.changes(s) { continue }
+        let one = r.world.seats[s]
+        let on = r.world.next_model(s)
+        let to = if one.runs == on { "" } else { "changes to ${m.on_words(r, on)}" }
+        if one.shown != one.panes { to = "${if to == "" { "" } else { "$to and " }}moves to ${panes_name(one.panes)}" }
+        out.push(el("div", "who small msg", [icon("hourglass"), text("${one.name} $to when this turn ends."), btn("Do it now", "sm", .Switch { room: r.who.clone(), seats: [s] })]).keyed("chg$s"))
+    }
+    out
+}
 
 /// Asks for the names of the files of the project that is on screen.
 priv fn Model.files_of(mut m: Model) {

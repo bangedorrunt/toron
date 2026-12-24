@@ -1,0 +1,59 @@
+/// Which processes there should be. The world says what is owed and what you chose; `lives` are the
+/// processes toron hears. Both answers follow from those two alone, so whatever closes, dies or is
+/// changed, and in whatever order, asking again is all it takes to get back in step.
+namespace core
+
+/// A session's process, as long as its line to toron is open.
+@derive(Copy, Eq, Hash)
+pub struct Life { pub seat: u64, pub epoch: u64 }
+
+/// How long a limit must last to be worth moving its work.
+priv const MOVE_MS: i64 = 300_000
+
+/// Whether what `seat` was started on, and where, is still what you chose.
+pub fn World.fits(w: World, seat: u64) -> bool { w.seats[seat].runs == w.next_model(seat) && w.seats[seat].shown == w.seats[seat].panes }
+
+/// Whether `seat` is at work on what you chose before.
+pub fn World.changes(w: World, seat: u64) -> bool { w.seats[seat].at is .Called | .Busy && !w.fits(seat) }
+
+/// Whether `seat` has something to do and no pane opens for it; `why` says what is in the way.
+pub fn World.unseen(w: World, seat: u64) -> bool { let s = w.seats[seat]; s.at is .Off && s.why != "" && !s.stood && !w.duties(seat).is_empty() }
+
+/// Whether the process `l` has to end: somebody else's seat now, stopped, given up on, or at rest on
+/// what you no longer want it to run on.
+pub fn World.over(w: World, l: Life) -> bool {
+    let s = w.seats[l.seat]
+    if s.epoch != l.epoch { return true }
+    match s.at {
+        .Gone | .Off => true
+        .Capped => s.until == HELD
+        .Idle => !w.fits(l.seat) || w.rings(l.seat) && !s.ear
+        .Called | .Busy => false
+    }
+}
+
+/// What toron does next, unasked, at `now`. With `waits` nobody goes on after a limit before you say
+/// so. Whoever `rests` is left alone for now: no pane opens for it, or toron just came up and it has
+/// yet to say that it is still there.
+pub fn World.next(w: World, lives: Vec<Life>, now: i64, waits: bool, rests: Vec<u64>) -> Option<In> {
+    if w.staff() is .Some(x) { return .Some(x) }
+    if w.deal() is .Some(x) { return .Some(x) }
+    // Every limit that is over first, so that nobody is started on what stands in for no reason.
+    for s in 1..w.seats.len() {
+        let one = w.seats[s]
+        if one.at is .Gone || one.until == HELD || !(one.at is .Capped) && !one.stood { continue }
+        if now >= one.until { return .Some(if waits && one.at is .Capped { .Cap { seat: s, epoch: one.epoch, until: HELD, why: "its limit is open again, and it waits for your word" } } else { .Uncap(s) }) }
+        // Somebody else can do it meanwhile.
+        if one.at is .Capped && one.until - now > MOVE_MS && w.holds(s) && w.others_free(s) { return .Some(.Release(s)) }
+    }
+    // One process to a session: an older one goes first.
+    for s in 1..w.seats.len() { if !rests.contains(s) && w.rings(s) && !w.spent(s) && (w.listens(s) || !lives.any({ l => l.seat == s })) { return .Some(.Called(s)) } }
+    .None
+}
+
+priv fn World.others_free(w: World, seat: u64) -> bool {
+    for s in 1..w.seats.len() {
+        if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped | .Gone) && !w.spent(s) && !w.works(s) { return true }
+    }
+    false
+}

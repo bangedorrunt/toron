@@ -1,0 +1,187 @@
+/// Plants one bug at a time in a copy of the rules, and expects the tests to notice it.
+namespace trials
+
+pub const MUTANTS: str = "mutants [WORDS IN THE NAME OF A BUG]     from the folder of the repository"
+
+priv struct Bug { name: str, file: str, has: str, gets: str }
+
+priv const W: str = "core/world.blood"
+priv const K: str = "core/keep.blood"
+priv const R: str = "core/routines.blood"
+priv const F: str = "flow/run.blood"
+priv const C: str = "core/recipes.blood"
+priv const U: str = "core/cues.blood"
+
+/// What has to notice a bug in `file`.
+priv fn tests(file: str) -> Vec<str> {
+    match file {
+        x if x == R => ["core.a routine may have a captain of its own, on a model of its own, who leaves with it", "core.a routine asks when its time has come, one at a time, and no time twice", "core.worlds where something comes back", "core.worlds with strangers at the door", "core.a stranger's words come to you first, and go on as you saw them"]
+        x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
+        x if x == F => ["flow/", "core.worlds where a workflow runs"]
+        x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
+        // Every test of the rules.
+        _ => ["core/"]
+    }
+}
+
+priv fn bugs() -> Vec<Bug> {
+    [
+        Bug { name: "parent ready over an open child", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.in_flight(a) && w.may_start(a)" }
+        Bug { name: "work ready while with the tree", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.has_open_child(a) && w.may_start(a)" }
+        Bug { name: "order ignored", file: W, has: "    for b in w.asks[a].after {\n        if w.open(b) { return false }\n    }\n", gets: "" }
+        Bug { name: "order on a later sibling", file: W, has: "if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }", gets: "if b >= w.asks.len() { return .Some(.BadOrder) }" }
+        Bug { name: "told work kept after a red", file: W, has: "priv fn World.red(mut w: World, a: u64) {\n    w.news(a)", gets: "priv fn World.red(mut w: World, a: u64) {" }
+        Bug { name: "children outlive their parent", file: W, has: "    w.end_below(a)\n}\n\n/// Ends", gets: "}\n\n/// Ends" }
+        Bug { name: "answer over open work", file: W, has: "if w.open_work_below(ask) { return .Some(.OpenWork) }", gets: "" }
+        Bug { name: "send over open work", file: W, has: "if w.open_work_below(a) { return .Some(.OpenWork) }", gets: "" }
+        Bug { name: "ask under work with the tree", file: W, has: "|| w.in_flight(p) { return .Some(.NotNow) }", gets: "{ return .Some(.NotNow) }" }
+        Bug { name: "two programs for one work", file: W, has: "if w.in_flight(a) || !w.may_start(a) { return .Some(.NotNow) }", gets: "if !w.may_start(a) { return .Some(.NotNow) }" }
+        Bug { name: "replaced seat still owes", file: W, has: "                w.vacate(s)\n", gets: "" }
+        Bug { name: "replaced seat's program stays", file: W, has: "&& w.owner(p) is .None { w.pull(p, .Back) }", gets: "&& false { w.pull(p, .Back) }" }
+        Bug { name: "replaced seat still speaks", file: W, has: "if w.seats[seat].at is .Gone || w.seats[seat].epoch != epoch", gets: "if w.seats[seat].epoch != epoch" }
+        Bug { name: "landing closes every work", file: W, has: "if done.contains(a) { w.finish", gets: "if true { w.finish" }
+        Bug { name: "dropped work keeps its program", file: W, has: "|| w.all_open(w.programs[p].asks) { continue }", gets: "|| true { continue }" }
+        Bug { name: "lands before its review", file: W, has: "for a in w.programs[p].asks { held = held || w.has_open_child(a) }", gets: "" }
+        Bug { name: "a question about a question", file: W, has: "if !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) {", gets: "if false {" }
+        Bug { name: "the captain is asked for ever", file: W, has: "w.asks[n].to = .Some(line[at])", gets: "w.asks[n].to = .Some(line[0])" }
+        Bug { name: "idle over a duty", file: W, has: "if !w.hand(seat) { w.seats[seat].at = .Idle }", gets: "w.seats[seat].at = .Idle" }
+        Bug { name: "rings a busy seat", file: W, has: "seat != YOU && (w.seats[seat].at is .Off | .Idle)", gets: "seat != YOU && (w.seats[seat].at is .Off | .Idle | .Busy)" }
+        Bug { name: "rings for nothing", file: W, has: "&& !w.duties(seat).is_empty()\n}", gets: "\n}" }
+        Bug { name: "late takes it from you", file: W, has: "if w.asks[ask].to is .None | .Some(YOU) ||", gets: "if w.asks[ask].to is .None ||" }
+        Bug { name: "questions fall to the pool", file: W, has: "            _ => .Some(w.up(a))\n", gets: "            _ => .None\n" }
+        Bug { name: "words close work", file: W, has: ".Work { .. } => return .Some(.NeedsLanding)", gets: ".Work { .. } => w.finish(ask, .Paid(text.clone()))" }
+        Bug { name: "dropping loses the rest of its program", file: W, has: "for a in w.programs[p].asks.clone() { if w.open(a) { w.news(a) } }", gets: "" }
+        Bug { name: "a pull leaves its group open", file: W, has: "if w.programs[p].stage is .Gating { w.ungate() }", gets: "" }
+        Bug { name: "an idle seat is never rung", file: W, has: "(w.seats[seat].at is .Off | .Idle) && !w", gets: "(w.seats[seat].at is .Off) && !w" }
+        Bug { name: "a turn starts without its news", file: W, has: "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false\n            let _ = w.hand(seat)", gets: "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false" }
+        Bug { name: "a tool call brings no news", file: W, has: "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", gets: "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n" }
+        Bug { name: "a lifted cap forgets the news", file: W, has: "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Release", gets: "            w.seats[seat].at = .Capped\n        }\n        .Release" }
+        Bug { name: "released with the tree still at it", file: W, has: "!(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }", gets: "!(w.asks[a].kind is .Work { .. }) { continue }" }
+        Bug { name: "a refused take keeps half", file: W, has: "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", gets: "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n                w.asks[a].to" }
+        Bug { name: "a new process keeps the old number", file: W, has: "if w.listens(seat) { w.seats[seat].ear = false }", gets: "if w.seats[seat].at is .Idle { w.seats[seat].ear = false }" }
+        Bug { name: "a line outlives its session", file: W, has: "{ w.seats[seat].at = .Off }\n            w.seats[seat].ear = false\n", gets: "{ w.seats[seat].at = .Off }\n" }
+        Bug { name: "up skips a rung", file: W, has: "if w.asks[a].to == .Some(line[i]) { return line[i + 1] }", gets: "if w.asks[a].to == .Some(line[i]) { return YOU }" }
+        Bug { name: "a seat's programs land in any order", file: W, has: "&& w.owner(q) == w.owner(p) { return true }", gets: "&& false { return true }" }
+        Bug { name: "what builds on a returned program lands", file: W, has: "        w.pull(q, .Back)\n        w.programs[q].why", gets: "        w.programs[q].why" }
+        Bug { name: "a returned program is not told", file: W, has: "        for a in w.programs[q].asks.clone() { w.news(a) }\n        return", gets: "        return" }
+        Bug { name: "others being quicker counts as a failure", file: W, has: "{ if moved { w.news(a) } else { w.red(a) } }", gets: "{ w.red(a) }" }
+        Bug { name: "a halt outlives its cause", file: W, has: "            w.halt = \"\"\n            let group", gets: "            let group" }
+        Bug { name: "sessions lost long ago count, answers aside", file: W, has: "            w.did(by)\n        }\n        .Drop", gets: "        }\n        .Drop" }
+        Bug { name: "sessions lost long ago count, sending aside", file: W, has: "            w.did(by)\n            for a in asks", gets: "            for a in asks" }
+        Bug { name: "what waits while other work gets done is given up on", file: W, has: "    for a in w.duties(seat) { w.asks[a].nudges = 0 }\n", gets: "" }
+        Bug { name: "sessions lost long ago count, turns aside", file: W, has: "            w.seats[seat].crashes = 0\n            if !w.hand", gets: "            if !w.hand" }
+        Bug { name: "sessions lost never count", file: W, has: "w.seats[seat].crashes += 1", gets: "w.seats[seat].crashes = 0" }
+        Bug { name: "a neighbour is given work", file: W, has: "            if to is .Some(s) && w.seats[s].role is .Neighbour && !(kind is .Reply { .. }) { return .Some(.Elsewhere) }\n", gets: "" }
+        Bug { name: "a neighbour reviews", file: W, has: "w.seats[s].at is .Gone || w.seats[s].role is .Neighbour { continue }", gets: "w.seats[s].at is .Gone { continue }" }
+        Bug { name: "a time comes twice", file: R, has: "slot < r.next || ", gets: "" }
+        Bug { name: "a time that has come stays due", file: R, has: "    w.routines[id].next = next\n", gets: "" }
+        Bug { name: "the next one does not wait for the one before", file: R, has: "} else if w.at_it(id) { .Busy }", gets: "}" }
+        Bug { name: "what was missed is made up for unasked", file: R, has: "if late && !r.late { .Missed } else if", gets: "if" }
+        Bug { name: "a day holds more than you want", file: R, has: "r.most > 0 && day >= r.most", gets: "false" }
+        Bug { name: "a routine at rest starts", file: R, has: "r.gone || !r.on || ", gets: "r.gone || " }
+        Bug { name: "each time forgets the one before", file: R, has: "if r.same && ", gets: "if false && " }
+        Bug { name: "a plan is not waited for again", file: R, has: "held: r.plan", gets: "held: false" }
+        Bug { name: "its captain stays when it goes", file: R, has: "    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Retire(r.to)) }\n", gets: "" }
+        Bug { name: "a plan holds nobody", file: W, has: "    if w.asks[a].kind is .Work { .. } && w.asks[w.root(a)].held { return false }\n", gets: "" }
+        Bug { name: "a plan is shown before it is done", file: W, has: "    w.asks[a].held && w.open(a) && still && w.open_work_below(a)", gets: "    w.asks[a].held && w.open(a) && still" }
+        Bug { name: "your word on it does not start a plan", file: W, has: "            w.asks[ask].held = false\n", gets: "" }
+        Bug { name: "what you said meanwhile is lost", file: W, has: "|| w.asks[i].yours || w.open_work_below(i)", gets: "|| w.open_work_below(i)" }
+        Bug { name: "the answer to it goes to the captain", file: W, has: "    if w.asks[a].yours { return .Some(YOU) }\n", gets: "" }
+        Bug { name: "lands before your look", file: W, has: "else if by != YOU && w.for_you(n) { w.review(n, .Some(YOU)) }", gets: "" }
+        Bug { name: "a reviewer's yes skips your look", file: W, has: "else if by != YOU && w.for_you(program) { w.review(program, .Some(YOU)) }", gets: "" }
+        Bug { name: "a limit with a stand-in still waits", file: W, has: "            if own && one.runs != one.stand { w.seats[seat].stood = true }\n", gets: "" }
+        Bug { name: "a stand-in nobody named", file: W, has: "if s.stand != \"\" && (s.stood || w.shut(s.model))", gets: "if s.stood || w.shut(s.model)" }
+        Bug { name: "a stand-in stays after the limit", file: W, has: "            w.seats[seat].stood = false\n", gets: "" }
+        Bug { name: "a step begins before those it waits for", file: F, has: "s.after.all({ b => r.ended(b) })", gets: "true" }
+        Bug { name: "a step is tried for ever", file: F, has: "if nth - r.past[i] < s.tries {", gets: "if true {" }
+        Bug { name: "a try number is given twice", file: F, has: "r.past[i] = match r.at[i] { .Stuck { nth, .. } => nth, .Rests { nth, .. } => nth, _ => return false }", gets: "if !(r.at[i] is .Stuck { .. } | .Rests { .. }) { return false }" }
+        Bug { name: "what an old try says counts", file: F, has: "!(r.at[i] is .On { nth: n, .. } && n == nth)", gets: "!(r.at[i] is .On { .. })" }
+        Bug { name: "a word that ends it all does not", file: F, has: "    if r.recipe.steps[i].stop.any({ w => same(w, said) }) { r.over = .Some(.Held { at: i }) }\n", gets: "" }
+        Bug { name: "the next wait is as long as the first", file: F, has: "ms = ms * 2", gets: "ms = ms" }
+        Bug { name: "a signal is taken twice", file: F, has: "r.heard[k].used = true; ", gets: "" }
+        Bug { name: "a signal said twice counts twice", file: F, has: "r.heard.any({ h => h.id == id && same(h.name, name) }) || ", gets: "" }
+        Bug { name: "a step never takes too long", file: F, has: "r.recipe.steps[i].within > 0 && ", gets: "false && " }
+        Bug { name: "a stranger starts an agent", file: U, has: "else if e.ours { ran.ask", gets: "else if true { ran.ask" }
+        Bug { name: "a stranger counts as one of ours", file: U, has: "ours: e.ours }", gets: "ours: true }" }
+        Bug { name: "anything you say to the question is a yes", file: U, has: "        if !same(said, START_IT) { continue }\n", gets: "" }
+        Bug { name: "what has happened comes twice", file: U, has: " || r.seen.any({ s => s.key == e.key })", gets: "" }
+        Bug { name: "strangers fill your list", file: U, has: " || !e.ours && waiting >= WAITING", gets: "" }
+        Bug { name: "what cannot be seen is passed on", file: U, has: "        if !seen_by_eyes(n) { continue }\n", gets: "" }
+        Bug { name: "the fence can be closed from inside", file: U, has: "        if run >= long { long = run + 1 }\n", gets: "" }
+        Bug { name: "what is forgotten comes again", file: U, has: "        w.routines[id].since = r.seen[old].at + 1\n", gets: "" }
+        Bug { name: "the question stays when its automation goes", file: R, has: "    for x in r.runs { if x.asked is .Some(q) && w.open(q) { w.dropped(q, \"the automation is no more\") } }\n", gets: "" }
+        Bug { name: "a run that is over goes on", file: F, has: "    if r.over is .Some(_) { return false }\n    for i in", gets: "    for i in" }
+        Bug { name: "a step that was let go is still asked for", file: C, has: "    for l in w.jobs[job].links.clone() { if w.open(l.ask) && !w.jobs[job].under_way(l) { w.dropped(l.ask, \"the workflow went on without it\") } }\n", gets: "" }
+        Bug { name: "what a step came to is not told to its run", file: C, has: "if l.ask == a && w.jobs[j].run.came(l.step, l.nth, ok, said) { w.swept(j) }", gets: "if false { w.swept(j) }" }
+        Bug { name: "anybody says what an asked step came to", file: C, has: "|| !(w.jobs[job].run.recipe.steps[step].does is .Code { .. }) ", gets: "" }
+        Bug { name: "a run begins without what it needs", file: C, has: "flow.Run.of(flow.Recipe.of(w.recipes[id].text) ?? return .None, given) ?? return .None", gets: "flow.Run.of(flow.Recipe { needs: [], ..flow.Recipe.of(w.recipes[id].text) ?? return .None }, given) ?? return .None" }
+        Bug { name: "who you stopped goes on after a late limit", file: W, has: "            if w.held(seat) { return .Some(.NotNow) }\n", gets: "" }
+        Bug { name: "a new model waits for the limit of the old one", file: W, has: "if was.at is .Capped && was.until != HELD && (fresh", gets: "if false && (fresh" }
+        Bug { name: "whoever is at work gets more on what you no longer want", file: W, has: "if !w.fits(seat) || !w.hand(seat)", gets: "if !w.hand(seat)" }
+        Bug { name: "a closed pane leaves its line open", file: W, has: "            w.seats[seat].at = .Off\n            w.seats[seat].ear = false\n            w.seats[seat].why = why.clone()\n", gets: "            w.seats[seat].at = .Off\n            w.seats[seat].why = why.clone()\n" }
+        Bug { name: "what a closed pane was told is not told again", file: W, has: "            w.seats[seat].why = why.clone()\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Cap", gets: "            w.seats[seat].why = why.clone()\n        }\n        .Cap" }
+        Bug { name: "other panes wait for another start", file: K, has: " && w.seats[seat].shown == w.seats[seat].panes }", gets: " }" }
+        Bug { name: "who rests without a line is waited for", file: K, has: "!w.fits(l.seat) || w.rings(l.seat) && !s.ear", gets: "!w.fits(l.seat)" }
+        Bug { name: "who rests on what you no longer want stays", file: K, has: "!w.fits(l.seat) || w.rings(l.seat) && !s.ear", gets: "w.rings(l.seat) && !s.ear" }
+        Bug { name: "two processes for one agent", file: K, has: "(w.listens(s) || !lives.any({ l => l.seat == s }))", gets: "true" }
+        Bug { name: "whom you stopped keeps its process", file: K, has: ".Capped => s.until == HELD", gets: ".Capped => false" }
+        Bug { name: "who is gone keeps its process", file: K, has: ".Gone | .Off => true", gets: ".Gone | .Off => false" }
+        Bug { name: "a process of before stays", file: K, has: "    if s.epoch != l.epoch { return true }\n", gets: "" }
+    ]
+}
+
+/// All of them, or those with `words` in their name, two at a time.
+pub fn mutants(words: str) -> u8 needs { std.sys.Host } fails { Broken } {
+    let me = std.sys.Process.self_path() ?? "trials"
+    let all = bugs()
+    let some = ["$i" for i in 0..all.len() if all[i].name.contains(words)]
+    // Tests that fail anyway would notice everything.
+    if words == "" { let as_is = planted(.None)?; if !as_is.starts_with("none") { say("the rules do not pass as they are: $as_is"); return 1 } }
+    let cmd = std.sys.argv_command(["sh", "-c", "echo $$1 | xargs -P 2 -n 1 \"$$0\" mutant", me, std.text.join(some, " ")])
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let ok = ran is .Some(_)
+    say(if ok { "all ${some.len()} were noticed" } else { "not all of the ${some.len()} were noticed" })
+    if ok { 0 } else { 1 }
+}
+
+pub fn mutant(nth: u64) -> u8 needs { std.sys.Host } fails { Broken } {
+    let b = bugs()[nth].clone()
+    let said = planted(.Some(b.clone()))?
+    say("${b.name}: $said")
+    if said.starts_with("noticed") { 0 } else { 1 }
+}
+
+/// What the tests say of the rules with `bug` in them.
+priv fn planted(bug: Option<Bug>) -> str needs { std.sys.Host } fails { Broken } {
+    let top = runs("/", [], ["mktemp", "-d", "/tmp/toron-mutant-XXXXXX"]).said.trim()
+    if !top.starts_with("/tmp/toron-mutant-") { fail Broken { why: "no folder to work in" } }
+    defer { let _ = runs("/", [], ["rm", "-r", "-f", "--", top.clone()]) }
+    // The rules alone: they need nothing else, and the rest may be in the middle of a change.
+    let _ = runs(".", [], ["cp", "-R", "flow", "core", top.clone()])
+    write("$top/workspace.blood", "Workspace { members: [\"flow\", \"core\"] }\n")?
+    let _ = runs(top, [], ["blood", "pkg", "lock"])
+    let which: Vec<str> = ["core/", "flow/"]
+    if bug is .Some(b) {
+        let path = "$top/${b.file}"
+        let parts = read(path).split(b.has)
+        if parts.len() != 2 { return "not planted, its place is there ${parts.len() - 1} times" }
+        write(path, "${parts[0]}${b.gets}${parts[1]}")?
+        which = tests(b.file)
+    }
+    let argv: Vec<str> = ["blood", "test", "--release", "--fail-fast", "--show-output", "--timeout", if bug is .None { "900" } else { "400" }]
+    for t in which { argv.push(t.clone()) }
+    let out = runs(top, [], argv)
+    let text = "${out.said}${out.complained}"
+    if !text.contains("refused=0") { return "not planted, it does not compile" }
+    if out.ok { return "none noticed it" }
+    // A test that only took too long has noticed nothing.
+    for l in text.split("\n") {
+        if after(l, "BROKEN") is .Some(what) { return "noticed, $what" }
+        if after(l, "assert failed in ") is .Some(what) { return "noticed, ${what.split("#")[0]}" }
+    }
+    "nothing but time ran out"
+}
+
+priv fn after(line: str, word: str) -> Option<str> { let i = std.text.find(line, word) ?? return .None; .Some(line[i + word.len()..].trim()) }

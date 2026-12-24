@@ -4,6 +4,7 @@
 namespace toron
 
 pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
+    moved_in()
     let launch = try { std.json.decode<Launch>(c.call("GET", "/launch", "")?)? } catch {
         WireError.Status { .. } => return failed("toron: this seat is somebody else's now")
         _ => return failed("toron: no daemon on port ${c.port}")
@@ -13,8 +14,14 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
             std.sys.IoError { .. } => return failed("toron: cannot write ${f.path}")
         }
     }
-    // Ctrl-C belongs to the harness; this process only watches.
-    let signals = std.sys.Signals.open([.Int]) catch { e => return failed("toron: $e") }
+    let house = launch.env.find({ e => e.starts_with("TORON_HOUSE=") }).map({ move e => e["TORON_HOUSE=".len()..].clone() }) ?? "/"
+    let seat = launch.env.find({ e => e.starts_with("TORON_SEAT=") }).map({ move e => e["TORON_SEAT=".len()..].clone() }) ?? ""
+    let left = "$house/seats/$seat/pid"
+    // One program to an agent, also when the one that watched the last was killed over it.
+    end_left(std.sys.Fs.read_text(left) ?? "")
+    // Ctrl-C belongs to the harness; this process only watches. With its pane closed it sees to it
+    // that nothing goes on where nobody can see it.
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
     let cmd = std.sys.argv_command(launch.argv)
     cmd.cwd = launch.cwd
@@ -23,42 +30,99 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
     for e in launch.env { env.push(e.clone()) }
     env.push("TORON_PID=${std.sys.Process.pid()}")
     cmd.env = .Some(env)
+    // toron hears this process before there is a program, so that it never counts it as missing.
+    let line = c.dial("GET", "/life", "") catch { _ => return failed("toron: no daemon on port ${c.port}") }
     let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch {
         e => {
             let _ = try c.call("POST", "/turn/fail", "${launch.argv[0]} does not start: is it installed, and found in a new terminal here?")
+            let _ = try std.sys.Net.close(move line)
             return failed("toron: ${launch.argv[0]}: $e")
         }
     }
     let from = std.time.wall_ns()
-    let house = launch.env.find({ e => e.starts_with("TORON_HOUSE=") }).map({ move e => e["TORON_HOUSE=".len()..].clone() }) ?? "/"
+    let mark = process_mark(child.pid())
+    let _ = try std.sys.Fs.make_dir_all("$house/seats/$seat")
+    let _ = try std.sys.Fs.write_atomic(left, std.bytes.of_str(mark))
     loop {
-        // No daemon just now: it is restarting, and wants to hear from this process when it is back.
-        // With all its records deleted, none comes back that knows this seat.
-        let fd = c.dial("GET", "/life", "") catch {
-            _ => {
-                if gone(mut child, 1000) { break }
-                if std.sys.Fs.exists(house) ?? true { continue }
-                end(mut child)
-                break
-            }
-        }
-        let how = watch(fd, mut child)
+        let how = watch(line, mut child, signals)
         if how is .Gone && std.time.wall_ns() - from < 5_000_000_000 { let _ = try c.call("POST", "/turn/fail", "its program ended as soon as it was started: does it run in a new terminal here?") }
-        let _ = try std.sys.Net.close(move fd)
-        match how {
-            .Gone => break
-            .Lost => if gone(mut child, 1000) { break }
-            .Stop => { end(mut child); break }
+        if how is .Shut { let _ = try c.call("POST", "/turn/fail", "its pane was closed") }
+        // toron hears that it is over once nothing is left of it.
+        if !(how is .Lost) { end_all(child.pid().to_u64()) }
+        let _ = try std.sys.Net.close(move line)
+        if !(how is .Lost) { break }
+        match move c.back(mut child, house) {
+            .Some(fd) => { line = move fd }
+            .None => { end_all(child.pid().to_u64()); break }
         }
     }
     let _ = try child.close_exit()
+    if (std.sys.Fs.read_text(left) ?? "") == mark { let _ = try std.sys.Fs.remove(left) }
     0
 }
 
-/// Time to save its session, and no more than that.
-priv fn end(mut child: std.sys.IoChild) needs { std.sys.Host } {
-    let _ = runs(["kill", "-TERM", "${child.pid()}"])
-    if !gone(mut child, 3000) { let _ = runs(["kill", "-KILL", "${child.pid()}"]) }
+/// The line to a toron that went away: it is restarting, and wants to hear from this process when it
+/// is back. With all its records deleted, none comes back that knows this seat.
+priv fn Caller.back(c: Caller, mut child: std.sys.IoChild, house: str) -> Option<std.os.Fd> needs { std.sys.Host } {
+    while !gone(mut child, 1000) && (std.sys.Fs.exists(house) ?? true) {
+        return .Some(c.dial("GET", "/life", "") catch { _ => continue })
+    }
+    .None
+}
+
+/// `pid` and when it began, which tells it from another with the same number.
+fn process_mark(pid: u32) -> str needs { std.sys.Process } { "$pid ${says(["ps", "-o", "lstart=", "-p", "$pid"]) ?? ""}" }
+
+/// Ends the program that `mark` is of, if it lives on without the one that watched it.
+pub fn end_left(mark: str) needs { std.sys.Host } {
+    let pid = std.text.parse_u64(mark.split(" ")[0]) ?? return
+    if process_mark(pid.to_u32()) == mark && mark != "$pid " { end_all(pid) }
+}
+
+/// Ends `pid` with all it started, which may be the program itself where it only begins that. There
+/// is time to save a session, and no more than that.
+priv fn end_all(pid: u64) needs { std.sys.Host } {
+    let all = family(pid)
+    for how in ["-TERM", "-KILL"] {
+        let argv: Vec<str> = ["kill", how.clone()]
+        for p in all { argv.push("$p") }
+        if !all.is_empty() { let _ = runs(argv) }
+        for _ in 0..60 {
+            if all.is_empty() { return }
+            std.time.sleep(std.time.millis(50))
+            let still = processes()
+            all.retain({ p => still.any({ x => x.pid == p }) })
+        }
+    }
+}
+
+priv struct Process { pid: u64, up: u64, group: u64 }
+
+/// Every process there is, those left out that have ended and wait to be asked how.
+priv fn processes() -> Vec<Process> needs { std.sys.Process } {
+    let out: Vec<Process> = []
+    for l in (says(["ps", "-Ao", "pid=,ppid=,pgid=,stat="]) ?? "").split("\n") {
+        let w = [x.clone() for x in l.split(" ") if x != ""]
+        if w.len() < 4 || w[3].starts_with("Z") { continue }
+        out.push(Process { pid: std.text.parse_u64(w[0]) ?? continue, up: std.text.parse_u64(w[1]) ?? 0, group: std.text.parse_u64(w[2]) ?? 0 })
+    }
+    out
+}
+
+/// `pid`, what it started, and what that did. Whatever else is of its pane goes with it, where this
+/// process is the one the pane is there for.
+priv fn family(pid: u64) -> Vec<u64> needs { std.sys.Process } {
+    let all = processes()
+    let me = std.sys.Process.pid().to_u64()
+    let out: Vec<u64> = [p.pid for p in all if p.pid == pid]
+
+    let i: u64 = 0
+    while i < out.len() {
+        for p in all { if p.up == out[i] && !out.contains(p.pid) && p.pid != me { out.push(p.pid) } }
+        i += 1
+    }
+    for p in all { if p.group == me && p.pid != me && !out.contains(p.pid) { out.push(p.pid) } }
+    out
 }
 
 priv enum End {
@@ -68,12 +132,15 @@ priv enum End {
     Lost
     /// The seat is somebody else's now.
     Stop
+    /// Its pane was closed.
+    Shut
 }
 
-priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild) -> End needs { std.sys.Net, std.sys.Process } {
+priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> End needs { std.sys.Host } {
     let _ = try std.sys.Net.set_nonblocking(fd, true)
     let got = std.bytes.Bytes.new()
     loop {
+        if (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(.Term | .Hup)) { return .Shut }
         if gone(mut child, 200) { return .Gone }
         let n = std.sys.Net.recv_upto(fd, mut got, 4096) catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { continue } else { 0 } }
         let text = std.text.from_utf8_slice(got.view_of()) ?? ""

@@ -28,7 +28,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         rows.push(bits[b].node.clone())
     }
     rows.push(trouble(m, r))
-    if how is .Work { rows.push(now_line(m, r, t)) }
+    if how is .Work { rows.push(now_line(m, r, t)); for n in move changing(m, r, r.seats_of(t)) { rows.push(n) } }
     let wait = r.needs(t)
     let who = if r.heir(t) is .Some(s) { r.world.seats[s].name.clone() } else { "" }
     let hint = if !wait.is_empty() && r.world.planned(wait[0]) { "What should be different? Or start it above" } else if !wait.is_empty() && r.world.asks[wait[0]].kind is .Review { .. } { "What should change first? Or put it on main above" } else if how is .Ask { "Answer in your own words, or pick above" } else if how is .Work { "Say something to $who while it works" } else { "What next?" }

@@ -131,6 +131,38 @@ test "your own words answer what was asked last, or go to the captain while it w
     assert m.w().asks[3].parent is .None && m.w().asks[3].after == [0] && m.rooms[0].threads() == [[0, 1 * 3]]
 }
 
+test "a change that waits for the end of a turn says so, and can be had at once" {
+    let m = started("Pick a store")?
+    let _ = m.wakes(1)
+    assert !m.says("when this turn ends")
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    m.on(.Set { field: "panes", value: "herd-core" })
+    m.on(.Set { field: "words", value: "Small steps" })
+    m.out = []
+    m.on(.Save)
+    m.sent(3500)?
+    assert m.says("moves to herd-core when this turn ends")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.says("moves to herd-core when this turn ends") && m.says("Do it now")
+    m.out = []
+    m.on(.Switch { room: "1", seats: [1] })
+    m.sent(4000)?
+    assert m.w().seats[1].at is .Off && !m.says("when this turn ends")
+    // Nothing to change: nothing is sent, so nobody's turn is cut off for it.
+    let _ = m.wakes(1)
+    m.on(.Switch { room: "1", seats: [1] })
+    assert m.out.is_empty() && m.w().seats[1].shown == "herd-core"
+}
+
+test "when no pane opens, the thread says what is in the way until one does" {
+    let m = started("Pick a store")?
+    m.log("1", 3000, .Called(1))
+    m.log("1", 3000, .Off { seat: 1, epoch: m.w().seats[1].epoch, why: "No pane opens in Rex: no server is running" })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.says("No agent can start just now.") && m.says("no server is running")
+    let _ = m.wakes(1)
+    assert !m.says("No agent can start")
+}
 test "a plan waits for you, and can lose a part before it starts" {
     let m = started()?
     m.on(.Plan)

@@ -13,6 +13,7 @@ pub fn In.word(x: In) -> str {
         .ToolEnd { .. } => "tool_end"
         .Listen { .. } => "listen"
         .Exit { .. } => "exit"
+        .Off { .. } => "off"
         .Cap { .. } => "cap"
         .Uncap(_) => "uncap"
         .Release(_) => "release"
@@ -52,7 +53,7 @@ pub fn In.detail(x: In) -> str {
     match x {
         .Take { seat, asks } => "seat $seat asks ${ids(asks)}"
         .Called(s) | .Uncap(s) | .Release(s) | .Retire(s) => "seat $s"
-        .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch, .. } | .Cap { seat, epoch, .. } => "seat $seat epoch $epoch"
+        .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch, .. } | .Off { seat, epoch, .. } | .Cap { seat, epoch, .. } => "seat $seat epoch $epoch"
         .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
         .Drop { by, ask, .. } => "by $by ask $ask"
@@ -96,6 +97,8 @@ priv struct Small {
     door: bool = false
     /// Whether runs may go on for ever: every launch counts as the first.
     loops: bool = false
+    /// Whether panes may fail to open or be closed as often as they like then, though not for ever.
+    blind: bool = false
 }
 
 priv fn every(w: World) -> Vec<u64> {
@@ -126,7 +129,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             out.push(.ToolEnd { seat: s, epoch: e })
             if m.ears { for on in [true, false] { out.push(.Listen { seat: s, epoch: e, on }) } }
             if m.faults {
-                if !(at is .Off) { out.push(.Exit { seat: s, epoch: e, why: "" }) }
+                if !(at is .Off) { out.push(.Exit { seat: s, epoch: e, why: "" }); if !m.loops || m.blind { out.push(.Off { seat: s, epoch: e, why: "" }) } }
                 if at is .Busy { out.push(.Cap { seat: s, epoch: e, until: 0, why: "" }) }
             }
             if !(at is .Busy) && e == epoch { continue }
@@ -671,10 +674,11 @@ impl verify.Temporal<World, Act, Pred, Law> for Small {
         let bit = match law { .Call(s) => s, .Start(s) => 4 + s, .Tool(s) => 8 + s, .Uncap(s) => 12 + s }
         bit.to_u8()
     }
-    fn properties(_m: Self, mut props: Vec<verify.Property<Pred>>, mut fair: Vec<verify.Fairness<Law>>) {
+    fn properties(m: Self, mut props: Vec<verify.Property<Pred>>, mut fair: Vec<verify.Fairness<Law>>) {
         for seat in 1..4 {
             props.push(.AlwaysEventually { pred: .Told(seat) })
-            for law in [Law.Call(seat), Law.Start(seat), Law.Tool(seat), Law.Uncap(seat)] { fair.push(.Weak { law }) }
+            for law in [Law.Call(seat), Law.Tool(seat), Law.Uncap(seat)] { fair.push(.Weak { law }) }
+            fair.push(if m.blind { .Strong { law: .Start(seat) } } else { .Weak { law: .Start(seat) } })
         }
     }
 }
@@ -688,6 +692,8 @@ priv fn arrives(name: str, m: Small) needs { std.sys.Stdio, std.test.Asserts } {
 
 test "news arrives" { provide { std.sys.Host } { arrives("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, loops: true, ears: true }) } }
 test "news arrives through faults" { provide { std.sys.Host } { arrives("faulty", Small { asks: 2, epochs: 2, programs: 1, loops: true, ears: true }) } }
+
+test "news arrives though panes are closed and do not open" { provide { std.sys.Host } { arrives("blind", Small { asks: 2, epochs: 2, programs: 1, loops: true, ears: true, blind: true }) } }
 
 test "a captain shows its plan, and nothing starts before your yes" {
     let w = World.new()

@@ -52,6 +52,7 @@ pub fn World.says(w: World, x: In) -> str {
         .ToolEnd { seat, .. } => "${w.seat_name(seat)} gets news on the way"
         .Listen { seat, on, .. } => if on { "${w.seat_name(seat)} rests" } else { "${w.seat_name(seat)} hangs up" }
         .Exit { seat, why, .. } => "${w.seat_name(seat)}'s process ends ${short_line(why)}"
+        .Off { seat, why, .. } => "${w.seat_name(seat)} is off: ${short_line(why)}"
         .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
         .Go(ask) => "you let the plan for $ask start"
@@ -135,6 +136,15 @@ priv fn short_line(s: str) -> str {
 pub fn role_word(r: Role) -> str { match r { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer", .Neighbour => "neighbour" } }
 
 /// How a seat is, in a word or two.
+/// Where `seat` stands, with what keeps it from where you want it.
+pub fn World.stands(w: World, seat: u64) -> str {
+    let one = w.seats[seat]
+    if w.held(seat) { return "stopped by you" }
+    if one.at is .Capped || w.unseen(seat) { return "${at_word(one.at)}: ${one.why}" }
+    if !w.changes(seat) { return at_word(one.at) }
+    "${at_word(one.at)}; from the end of this turn on ${w.next_model(seat)}${if one.shown == one.panes { "" } else { " in ${if one.panes == "" { "the usual panes" } else { one.panes }}" }}"
+}
+
 pub fn at_word(a: At) -> str {
     match a { .Busy => "working", .Called => "starting", .Capped => "out of allowance", .Off | .Idle => "resting", .Gone => "gone" }
 }

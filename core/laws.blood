@@ -120,7 +120,11 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         // Nothing runs on a model you did not name for it.
         if now.seats[s].runs != was.seats[s].runs && now.seats[s].runs != was.seats[s].model && (now.seats[s].runs != was.seats[s].stand || was.seats[s].stand == "") { return .Some("a seat runs on what you named for it") }
         if (now.seats[s].epoch != was.seats[s].epoch) != fresh { return .Some("a number is one process") }
+        if fresh && !now.fits(s) { return .Some("what starts runs on what you chose, where you chose") }
+        if was.seats[s].at is .Gone && !(now.seats[s].at is .Gone) { return .Some("who left does not come back") }
+        if was.held(s) && !now.held(s) && !(now.seats[s].at is .Gone) && !(x is .Uncap(u) && u == s) { return .Some("who was stopped stays that way until you say so") }
     }
+    if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
     if x is .Called(s) {
         // A ring always brings news: something the seat could do, and it was not busy.
         if was.duties(s).is_empty() || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
@@ -151,7 +155,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         }
     }
     match x {
-        .TurnStart { seat, .. } | .TurnEnd { seat, .. } | .ToolEnd { seat, .. } | .Exit { seat, .. } | .Cap { seat, .. } => {
+        .TurnStart { seat, .. } | .TurnEnd { seat, .. } | .ToolEnd { seat, .. } | .Exit { seat, .. } | .Off { seat, .. } | .Cap { seat, .. } => {
             if was.seats[seat].at is .Gone { return .Some("a replaced seat has no say") }
         }
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } | .Send { by, .. } => {
@@ -163,7 +167,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         }
         _ => {}
     }
-    if x is .TurnEnd { seat, .. } && now.seats[seat].at is .Idle && !now.duties(seat).is_empty() { return .Some("no seat goes idle over a duty") }
+    if x is .TurnEnd { seat, .. } && now.seats[seat].at is .Idle && now.fits(seat) && !now.duties(seat).is_empty() { return .Some("no seat goes idle over a duty") }
     .None
 }
 

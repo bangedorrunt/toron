@@ -60,7 +60,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
     if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "workflow", "tell", "join", "captain", "stop", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
-    if args[0] == "watch" { return .Some(watch_page(c)) }
+    if args[0] == "watch" { return .Some(watch_page(c, owner_house() ?? ".")) }
     let said = c.owner_says(args) catch {
         WireError.Away => return .Some(failed("toron: the daemon does not answer (toron up)"))
         WireError.Status { text, .. } => return .Some(failed("toron: $text"))
@@ -230,7 +230,7 @@ fn status(w: core.World) -> str needs { std.sys.Fs } {
     for i in 1..w.seats.len() {
         let one = w.seats[i]
         if one.at is .Gone { continue }
-        s.push("${one.name}  ${core.at_word(one.at)}${if one.why == "" { "" } else { ": ${one.why}" }}\n")
+        s.push("${one.name}  ${w.stands(i)}\n")
     }
     for i in 0..w.routines.len() {
         let one = w.routines[i]

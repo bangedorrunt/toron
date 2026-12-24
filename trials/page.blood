@@ -1,0 +1,45 @@
+/// Puts the app into one page that needs no toron: the real app and the real rules, with agents that
+/// only play.
+namespace trials
+
+pub const PAGE: str = "page OUT.html     from the folder of the repository, after tools/build.sh, which makes web/app.wasm"
+
+pub fn page(out: str) -> u8 needs { std.sys.Host } fails { Broken } {
+    let play = "$out.wasm"
+    let made = runs(".", [], ["blood", "build", "play", "--cdylib", "--target", "wasm32-unknown-unknown", "-o", play.clone()])
+    if !made.ok { fail Broken { why: "the playing agents do not build: ${made.complained}" } }
+    defer { let _ = try std.sys.Fs.remove(play) }
+    let app = std.text.replace(bare("app.js")?, "await fetch('app.wasm')", "new Response(bytes('app'))")
+    let style = ".play{display:flex;justify-content:center;align-items:center;gap:12px;height:32px;flex:none;font-size:13px;color:var(--mute);white-space:nowrap}.play button{color:var(--main);font-weight:600;height:32px}"
+    let parts: Vec<str> = [
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\">"
+        "<title>toron, to try</title>"
+        "<meta name=\"description\" content=\"The real toron app with agents that only play: add a project, make a captain, say what you want, watch and steer.\">"
+        "<style>${web("app.css")?}\n$style</style>\n</head>\n<body>"
+        "<div class=\"play\"><span>The real app; its agents only play</span><button id=\"fill\">Fill it with an example</button></div>"
+        "<script type=\"application/wasm-base64\" id=\"app\">${coded("web/app.wasm")?}</script>"
+        "<script type=\"application/wasm-base64\" id=\"play\">${coded(play)?}</script>"
+        "<script type=\"module\">\nconst bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent), c => c.charCodeAt(0))"
+        bare("try.js")?
+        "const toron = await played(bytes('play')).catch(why => { document.querySelector('.play span').textContent = 'This browser does not run it: ' + why.message; throw why }), fetch = toron.fetch"
+        "document.getElementById('fill').addEventListener('click', ev => { toron.fill(); ev.target.remove() })"
+        bare("icons.js")?
+        bare("touch.js")?
+        app
+        "</script>\n</body>\n</html>\n"
+    ]
+    let html = std.text.join(parts, "\n")
+    write(out, html)?
+    say("$out, ${html.len() / 1000} kB")
+    0
+}
+
+priv fn web(name: str) -> str needs { std.sys.Fs } fails { Broken } { std.sys.Fs.read_text("web/$name") ?? fail Broken { why: "web/$name cannot be read" } }
+/// A script that stands in the page itself: with nothing to fetch, and nothing for others.
+priv fn bare(name: str) -> str needs { std.sys.Fs } fails { Broken } {
+    let out: Vec<str> = []
+    for l in web(name)?.split("\n") { if l.starts_with("export ") { out.push(l["export ".len()..].clone()) } else if !l.starts_with("import ") { out.push(l.clone()) } }
+    std.text.join(out, "\n")
+}
+priv fn coded(path: str) -> str needs { std.sys.Fs } fails { Broken } { std.enc.base64_str(std.sys.Fs.read(path) ?? fail Broken { why: "$path cannot be read" }, .Standard) }

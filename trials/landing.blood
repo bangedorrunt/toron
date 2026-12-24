@@ -1,0 +1,256 @@
+/// Lands programs on a real repository while the tree and the daemon are killed, you have changes of
+/// your own in the way and others push, and then asks git and the log whether they agree: main holds
+/// what was reported as landed, once, and nothing else.
+namespace trials
+
+pub const LANDING: str = "landing TORON [PIECES] [SEED]"
+
+priv const MINE: str = "my own words\n"
+
+pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let pieces = std.text.parse_u64(at(args, 0, "12")) ?? 12
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let rng = std.rand.seeded(seed)
+    let h = House.bare(toron)?
+    h.link("crew")?
+    h.link("captain")?
+    write("${h.repo}/table.txt", "${std.text.join(["line $i = empty" for i in 0..pieces], "\n")}\n")?
+    // The repository's own check: no line may say "broken". It also writes a file that git tracks, as
+    // a build writes its lock file.
+    write("${h.repo}/lock", "")?
+    write("${h.repo}/.toron-check", "sleep 0.1; ! grep -n broken table.txt && cksum table.txt > lock\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    // Half of the time main is shared: somebody else pushes to it too.
+    let shared = rng.below(2) == 0
+    let origin = "${h.top}/origin"
+    let eve = Eve { h: h.clone() }
+    if shared {
+        let _ = h.run(["git", "clone", "-q", "--bare", h.repo.clone(), origin.clone()])
+        let _ = h.git(["remote", "add", "origin", origin.clone()])
+        let _ = h.git(["config", "toron.push", "origin"])
+        let _ = h.run(["git", "clone", "-q", origin.clone(), "${h.top}/other"])
+    }
+    h.up()?
+    for c in 0..3 { h.tell(.Join { name: "crew$c", role: .Crew, model: "sh:crew" })? }
+    h.tell(.Join { name: "ada", role: .Captain, model: "sh:captain" })?
+    let hows = [["right", "right", "red", "short"][rng.below(4)].clone() for _ in 0..pieces]
+    // The captain raises the first half, you the rest.
+    let led = pieces / 2
+    let _ = h.ask(.Some(4u64), "have these filled: ${std.text.join(["$i, ${hows[i]}" for i in 0..led], "; ")}")?
+    for i in led..pieces { let _ = h.ask(.None, "fill line $i, ${hows[i]}", work("grep -qx 'line $i = full' table.txt"))? }
+
+    let wrong: Vec<str> = []
+    let from = now()
+    let (trees, daemons, climbed) = (0u64, 0u64, 0u64)
+    // For a while you have changes of your own in the way: nothing may land over them, or be lost. Or
+    // you open a branch of your own and work there: nothing may land on it, and main goes on.
+    let when = from + 3000 + rng.range_i64(0, 5000)
+    let away = rng.below(2) == 0
+    let (began, over, seen, own) = (false, false, false, "")
+    while now() - from < 150_000 {
+        rest(150)
+        if !began && now() > when {
+            began = true
+            if away {
+                h.goes(["-b", "mine"])
+                own = h.git(["rev-parse", "HEAD"])
+                write("${h.repo}/own", "mine\n")?
+                let _ = h.git(["add", "own"])
+                let _ = h.git(["commit", "-qm", "my own"])
+                over = true
+            } else { write("${h.repo}/table.txt", MINE)? }
+        }
+        let w = h.world()?
+        if began && !over {
+            seen = seen || w.halt != ""
+            if read("${h.repo}/table.txt") != MINE { wrong.push("your own changes were lost"); break }
+            if now() > when + 4000 { let _ = h.git(["checkout", "table.txt"]); over = true }
+        }
+        if shared && eve.pushed < 6 && rng.below(20) == 0 { eve.push()? }
+        for a in 0..w.asks.len() { if w.asks[a].to == .Some(core.YOU) && w.open(a) { h.tell(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "try again" })?; climbed += 1 } }
+        if at_rest(w) { break }
+        if rng.below(100) < 15 && now() - from < 40_000 {
+            if rng.below(4) == 0 { h.kill(); h.up()?; daemons += 1 } else { for p in h.pids("toron tree") { slay(p); trees += 1 } }
+        }
+    }
+    let took = now() - from
+    if shared {
+        eve.push()?
+        // Whatever others did in between comes in within a minute.
+        let _ = until(90_000, { => h.git(["rev-parse", "main"]) == h.main_at(origin) })
+    }
+    if away && over {
+        if h.git(["log", "--format=%s", "$own..mine"]) != "my own" { wrong.push("you are not alone on your branch") }
+        h.goes(["main"])
+    }
+    let w = h.world()?
+    if began && !away && !seen { say("  (nothing was ready to land while your changes stood in the way)") }
+    if w.halt != "" { wrong.push("landing is said to stand still: ${w.halt}") }
+    let its = [a for a in 0..w.asks.len() if w.asks[a].kind is .Work { .. }]
+    if !(w.asks[0].end is .Paid { .. }) { wrong.push("the captain's ask did not end well") }
+    if its.len() != pieces { wrong.push("${its.len()} pieces of work were raised, not $pieces") }
+    if shared {
+        if h.git(["rev-parse", "main"]) != h.main_at(origin) { wrong.push("main here and there are not one") }
+        if h.git(["show", "main:theirs"]) != std.text.join(["$i" for i in 0..eve.pushed], "\n") { wrong.push("what others pushed is not all here") }
+    }
+    for a in its {
+        match w.asks[a].end {
+            .Open => wrong.push("ask $a is still open: ${w.asks[a].text}")
+            .Dropped { why } => wrong.push("ask $a was dropped: $why")
+            .Paid { said } => if h.git(["branch", "--contains", said.clone()]) == "" { wrong.push("ask $a names a commit that is not on main") }
+        }
+    }
+    let table = read("${h.repo}/table.txt").trim()
+    if table != std.text.join(["line $i = full" for i in 0..pieces], "\n") { wrong.push("main is not what was asked for:\n$table") }
+    let landed = [p.asks.len() for p in w.programs if p.stage is .Landed].len()
+    let commits = [l.len() for l in h.git(["log", "--format=%ae", "main"]).split("\n") if l.ends_with("@toron")].len()
+    if landed != commits { wrong.push("$landed programs are reported as landed, main has $commits commits") }
+    for f in h.git(["diff", "--name-only", "main", "refs/toron/tip"]).split("\n") { if f != "" && f != "lock" && f != "theirs" { wrong.push("the tip holds what nobody will land, in $f") } }
+    if h.git(["show", "main:lock"]) != h.run(["cksum", "table.txt"]).said.trim() { wrong.push("the lock file on main is not what the last check wrote") }
+    if h.git(["status", "--porcelain"]) != "" { wrong.push("the checkout is not clean: ${h.git(["status", "--porcelain"])}") }
+    let back = [p.asks.len() for p in w.programs if p.stage is .Back].len()
+    say("seed $seed: ${its.len()} pieces of work, $landed programs landed, $back sent back, ${w.group} groups tried, killed $trees times the tree and $daemons times toron, $climbed came up to you, ${if away { "you went to a branch of your own, " } else { "" }}${if shared { "others pushed ${eve.pushed} times, " } else { "" }}${took / 1000} s, ${wrong.len()} wrong")
+    h.verdict(wrong)
+}
+
+fn House.main_at(h: House, origin: str) -> str needs { std.sys.Process } { h.run(["git", "-C", origin.clone(), "rev-parse", "main"]).said.trim() }
+
+/// Whether nothing is asked that has not ended.
+pub fn at_rest(w: core.World) -> bool { for a in 0..w.asks.len() { if w.open(a) { return false } }; true }
+
+/// Says what is `wrong`, and takes the trial away when nothing is.
+pub fn House.verdict(h: House, wrong: Vec<str>) -> u8 needs { std.sys.Host } {
+    for x in wrong { say("  $x") }
+    if wrong.is_empty() { h.end(); return 0 }
+    say("  kept ${h.top}")
+    let _ = h.cmd(["down"])
+    1
+}
+
+/// Lets agents be started with `name`, which this program then plays.
+pub fn House.link(h: House, name: str) needs { std.sys.Host } fails { Broken } {
+    let _ = runs("/", [], ["ln", "-sf", std.sys.Process.self_path() ?? "trials", "${h.top}/bin/trials"])
+    program("${h.top}/bin/$name", "#!/bin/sh\nexec '${h.top}/bin/trials' $name \"$$@\"\n")?
+}
+
+/// You check something out, as soon as git lets you.
+fn House.goes(h: House, args: Vec<str>) needs { std.sys.Process, std.sys.Clock } {
+    let argv: Vec<str> = ["git", "-C", h.repo.clone(), "checkout", "-q"]
+    for a in args { argv.push(a.clone()) }
+    let _ = until(20_000, { => h.run(argv).ok })
+}
+
+/// Somebody else who pushes to the same main.
+struct Eve { h: House, pushed: u64 = 0 }
+
+fn Eve.git(e: Eve, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let argv: Vec<str> = ["git", "-C", "${e.h.top}/other", "-c", "user.name=eve", "-c", "user.email=eve@localhost"]
+    for a in args { argv.push(a.clone()) }
+    e.h.run(argv).ok
+}
+fn Eve.push(mut e: Eve) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
+    let at = "${e.h.top}/other/theirs"
+    write(at, "${read(at)}${e.pushed}\n")?
+    let _ = e.git(["add", "-A"])
+    let _ = e.git(["commit", "-qm", "theirs ${e.pushed}"])
+    e.pushed += 1
+    for _ in 0..20 { if e.git(["pull", "-q", "--rebase"]) && e.git(["push", "-q"]) { return } }
+    fail Broken { why: "nobody else could push any more" }
+}
+
+// Its agents
+
+/// One ask of a brief: what stands behind its number, and the lines under it.
+pub struct Asked { pub n: u64, pub said: str, pub under: str }
+
+pub fn asked(brief: str) -> Vec<Asked> {
+    let out: Vec<Asked> = []
+    let on = false
+    for l in brief.split("\n") {
+        if l.starts_with("Ask ") && number_after(l, "Ask ") is .Some(n) { on = true; out.push(Asked { n, said: l["Ask $n, ".len()..].clone(), under: "" }) }
+        else if on && l.starts_with("  ") { out[out.len() - 1].under.push("$l\n") }
+        else { on = false }
+    }
+    out
+}
+
+/// Goes on with `does` as long as there is something to do.
+pub fn plays(does: |str| -> ()) -> u8 needs { std.sys.Host } {
+    let said = toron_says(["turn", "start"])
+    while said.ok { does(said.said); said = toron_says(["turn", "rest"]) }
+    0
+}
+pub fn tool(name: str, args: str) -> str needs { std.sys.Host } { toron_says(["call", name.clone(), args.clone()]).said }
+
+/// `crew`: does its work in one of three ways the first time, and right after it came back.
+pub fn crew(brief: str) needs { std.sys.Host } {
+    for a in asked(brief) {
+        let i = number_after(a.said, "fill line ") ?? continue
+        let how = if a.under.contains("did not finish it") { "right" } else { a.said.split(", ")[a.said.split(", ").len() - 1].clone() }
+        // Red never leaves the bench, so this one mends it at once.
+        if how == "red" && fill(i, "broken") { let _ = tool("answer", "{\"ask\":${a.n},\"ok\":false,\"text\":\"a red change joined\"}"); return }
+        let _ = fill(i, if how == "short" { "half" } else { "full" })
+        let _ = tool("send", "{\"asks\":[${a.n}]}")
+        // Nobody would ever get this one, unless the work is back already.
+        let _ = tool("change", "{\"edits\":[{\"file\":\"stray$i\",\"replace\":\"x\\n\"}]}")
+    }
+}
+
+/// Sets line `i`, whatever others join meanwhile, and settles what git could not. Says whether that joined.
+priv fn fill(i: u64, word: str) -> bool needs { std.sys.Host } {
+    for _ in 0..12 {
+        let seen = tool("look", "{\"what\":[\"table.txt\"]}")
+        let start = std.text.find(seen, "\n") ?? return false
+        let edits = settled(seen[start + 1..])
+        let marks = !edits.is_empty()
+        if !marks {
+            for l in seen.split("\n") { if l.starts_with("line $i = ") && l != "line $i = $word" { edits.push((l.clone(), "line $i = $word")) } }
+        }
+        let list = std.text.join(["{\"file\":\"table.txt\",\"find\":${std.json.encode(e.0)},\"replace\":${std.json.encode(e.1)}}" for e in edits], ",")
+        let said = tool("change", "{\"edits\":[$list],\"why\":\"line $i\"}")
+        if said.contains("JOINED") || said.contains("GREEN") && !said.contains("in between") && edits.is_empty() { return true }
+        if said.contains("RED") && !said.contains("git's marks") { return false }
+    }
+    false
+}
+
+/// Every place in `text` where git left two versions, with what it is to become: of two versions of a
+/// line, the one that changed.
+pub fn settled(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let whole = ""
+    let sides: Vec<Vec<str>> = [[], [], []]
+    let side: Option<u64> = .None
+    for l in text.split("\n") {
+        if l.starts_with("<<<<<<<") { whole = ""; sides = [[], [], []]; side = .Some(0) }
+        let .Some(on) = side else { continue }
+        whole.push("$l\n")
+        if l.starts_with("<<<<<<<") { continue }
+        if l.starts_with("|||||||") { side = .Some(1) }
+        else if l == "=======" { side = .Some(2) }
+        else if l.starts_with(">>>>>>>") {
+            let all = ""
+            let n = std.num.min(sides[0].len(), std.num.min(sides[1].len(), sides[2].len()))
+            for k in 0..n { all.push("${if sides[2][k] == sides[1][k] { sides[0][k] } else { sides[2][k] }}\n") }
+            out.push((whole.clone(), all))
+            side = .None
+        } else { sides[on].push(l.clone()) }
+    }
+    out
+}
+
+/// `captain`: has part of it filled. It raises what is missing, is called when that has ended, and
+/// answers when nothing is missing any more. What it raised it knows from its brief alone.
+pub fn captain(brief: str) needs { std.sys.Host } {
+    for a in asked(brief) {
+        let mark = "question for you: have these filled: "
+        if !a.said.starts_with(mark) { continue }
+        if !brief.contains("You lead") { let _ = tool("answer", "{\"ask\":${a.n},\"ok\":false,\"text\":\"nobody told me that I lead\"}"); continue }
+        let wanted = a.said[mark.len()..].clone()
+        let left = [w.clone() for w in wanted.split("; ") if !a.under.contains(": fill line $w ->")]
+        if left.is_empty() { let _ = tool("answer", "{\"ask\":${a.n},\"ok\":true,\"text\":\"all filled\"}"); continue }
+        let list = std.text.join(["{\"kind\":\"work\",\"text\":\"fill line $w\",\"check\":\"grep -qx 'line ${w.split(",")[0]} = full' table.txt\"}" for w in left], ",")
+        let _ = tool("ask", "{\"under\":${a.n},\"asks\":[$list]}")
+    }
+}

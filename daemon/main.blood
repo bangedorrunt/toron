@@ -59,6 +59,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args[0] == "works" && args.len() >= 4 { return works_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1], args[2], args[3]) }
     if args[0] == "github" && args.len() >= 2 { return github_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1]) }
     if owner(args) is .Some(code) { return code }
+    if args[0] == "pane" && args.len() == 3 && args[1] == "end" { end_left(args[2]); return 0 }
+    if args[0] == "pane" && args.len() == 4 && args[1] == "name" { if pane_at(args[2]) is .Some(p) { p.call(args[3]) }; return 0 }
+    if args[0] == "pane" && args.len() == 3 && args[1] == "sweep" { sweep(args[2], ""); return 0 }
+    if args[0] == "pane" && args.len() > 5 { return pane_word(args[1..].to_vec()) }
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => sit(c)

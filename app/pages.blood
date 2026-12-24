@@ -40,7 +40,10 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
     kids.push(field("When a change is ready", [seg("first", if p.first { "yes" } else { "no" }, [("yes", "Ask me first", "You look, then it goes to main"), ("no", "Put it on main", "Once every check is green")])]))
     if f.seat is .Some(s) && s < r.world.seats.len() {
         let changed = post_of(r.world.seats[s]) != p
-        kids.push(el("div", "btns", [btn(if changed { "Save" } else { "Saved" }, if changed { "main" } else { "" }, .Save), words("span", "faint", "It counts from the next step on.")]))
+        kids.push(el("div", "btns", [btn(if changed { "Save" } else { "Saved" }, if changed { "main" } else { "" }, .Save), words("span", "faint", "Whoever is at work finishes the turn first.")]))
+        let its = r.world.crew_of(s)
+        its.push(s)
+        for n in move changing(m, r, its) { kids.push(n) }
         kids.push(words("h2", "", "Its threads"))
         let rows: Vec<Node> = []
         let waits = r.waits()
@@ -59,12 +62,13 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
     for s in 1..r.world.seats.len() {
         let one = r.world.seats[s]
         if one.at is .Gone { continue }
-        let what = if r.held(s) { "stopped by you" } else { core.at_word(one.at) }
+        let what = if r.held(s) { "stopped by you" } else if r.world.unseen(s) { "waits: ${one.why}" } else { core.at_word(one.at) }
         let role = if one.of is .Some(c) { "in the crew of ${r.world.seats[c].name}" } else { core.role_word(one.role) }
         let acts: Vec<Node> = []
         if r.held(s) { acts.push(btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] })) } else if one.at is .Busy | .Called { acts.push(btn("Stop", "sm", .Stop { room: r.who.clone(), seats: [s] })) } else if one.of is .None && !(one.role is .Captain) { acts.push(btn("Let go", "sm", .Leave { room: r.who.clone(), seat: s })) }
         if one.role is .Captain { acts.push(btn("Settings", "sm", .Go(.Captain { room: r.who.clone(), seat: s }))) }
         rows.push(set_line(one.name, "$role · ${m.on_words(r, if one.runs == "" { one.model } else { one.runs })} · $what", el("span", "btns", acts)).keyed("s$s"))
+        for n in move changing(m, r, [s]) { rows.push(n) }
     }
     if rows.is_empty() { rows.push(words("p", "mute", "Nobody yet.")) }
     let who = r.who.clone()

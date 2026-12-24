@@ -54,6 +54,7 @@ struct Tree { c: Caller, repo: str, dir: str, main: str }
 
 /// `toron tree`: lands what there is to land for as long as the daemon lives.
 pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
+    moved_in()
     let main = trunk(home) ?? return failed("toron: $home/main does not say where to land")
     let t = Tree { c: c.clone(), repo: repo.clone(), dir: "$home/tree", main }
     let line = c.dial("GET", "/life", "") catch { _ => return failed("toron: no daemon on port ${c.port}") }

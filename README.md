@@ -130,8 +130,9 @@ program, in the app and in the model checker.
 | `code` | Finds names, readers and places in a repository, in any language |
 | `daemon` | The program: log, server, panes, agents' tools, the tip, the tree that lands |
 | `app`, `web` | The app, and the page it runs in |
-| `play` | Agents that follow a script inside the page, to try the app with nothing installed (`tools/try.py`) |
-| `tools` | Building, and the checks below |
+| `play` | Agents that follow a script inside the page, to try the app with nothing installed (`trials page`) |
+| `trials` | toron tried from outside, and [what can happen between the app and the terminal](trials/README.md) |
+| `tools` | Building, and pressing through the app |
 
 ## Building and checking
 
@@ -141,12 +142,13 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
     blood test flow core code app daemon play --release
     JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
-    python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
-    python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
-    python3 tools/chaos.py ./toron           the same for asks and wakes
-    python3 tools/scenes.py ./toron          what toron has to do for people and agents, scene by scene
-    python3 tools/neighbours.py ./toron      two repositories that ask each other, the same way
-    python3 tools/harness.py claude ./toron  a real agent program against a scripted model; or opencode, pi
+    TORON=$PWD/toron blood test trials --release    what toron has to do for people and agents, scene by scene
+    blood build trials -o /tmp/trials
+    /tmp/trials storm ./toron 30 1 rex       everything that can happen to agents, panes, terminals and toron, at random
+    /tmp/trials landing ./toron 14 1         random work landing while everything is killed at random
+    /tmp/trials neighbours ./toron           two repositories that ask each other, the same way
+    /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
+    /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 
 What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,
 and by the random runs above.

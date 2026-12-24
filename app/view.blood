@@ -193,6 +193,7 @@ priv fn home(m: Model, room: str, seat: u64) -> Vec<Node> {
 fn trouble(m: Model, r: Room) -> Node {
     if r.stand is .No { why } { return el("div", "ask small", [words("b", "", "toron does not come up there. "), text(why)]).keyed("trouble") }
     if !r.here { return el("div", "who", [icon("loader-circle", "spin"), text("${r.name} is coming up on ${m.machine(r.hub)}")]).keyed("trouble") }
+    for s in 1..r.world.seats.len() { if r.world.unseen(s) { return el("div", "ask small", [words("b", "", "No agent can start just now. "), text("${r.world.seats[s].why}. toron keeps trying, and nothing is lost meanwhile.")]).keyed("trouble") } }
     if r.world.halt != "" { return el("div", "ask small", [words("b", "", "Nothing can go to main just now. "), text(r.world.halt), text(" It goes on by itself once that is out of the way.")]).keyed("trouble") }
     text("")
 }

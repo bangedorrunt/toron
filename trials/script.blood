@@ -1,0 +1,209 @@
+/// A model that follows a script, for running real harnesses against toron without paying for one or
+/// hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
+/// it answers with toron's `answer` tool every ask it finds in what it was last handed. One that says
+/// "with the tool NAME" makes it use that first. And an MCP server, as people have them.
+namespace trials
+
+/// One request to the model, as its log has it.
+@derive(std.Json)
+pub struct Said { pub tools: Vec<str>, pub tail: str }
+
+@derive(Copy)
+priv struct Wire { openai: bool, stream: bool, nth: u64 }
+/// How many requests there were, and the asks whose answer is to be what another tool says.
+priv struct Past { heard: u64 = 0, owed: Vec<str> = [] }
+/// What it does next: uses a tool, or says a closing word.
+priv struct Use { name: str, args: str }
+
+/// `model PORT DIR`: writes what it hears to `DIR/model.log` and each request whole to `DIR/raw`. While
+/// there is a file `DIR/limit` its allowance is used up for the seconds in it, or, if it says slow, it
+/// says nothing at all.
+pub fn model(port: u16, dir: str) -> u8 needs { std.sys.Host } {
+    provide { Model(dir), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } { listen(port) }
+}
+
+/// `notes MARKS [PORT]`: an MCP server that says what it was given, its key included, which must not
+/// show. It speaks through its own input and output, or at an address, where it streams and wants to
+/// know the session. In `MARKS` it notes that it was started, and used.
+pub fn notes(marks: str, port: u16) -> u8 needs { std.sys.Host } {
+    mark(marks, "started")
+    if port != 0 { return provide { Notes(marks), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } { listen(port) } }
+    let got = std.bytes.Bytes.new()
+    let done: u64 = 0
+    while ((try std.sys.Stdio.read_in(mut got)).ok() ?? 0) > 0 {
+        let lines = std.text.from_utf8_lossy(got.view_of()).split("\n")
+        // What stands behind the last line break is not whole yet.
+        for i in done..lines.len() - 1 {
+            let m = std.json.Value.parse(lines[i]) catch { _ => continue }
+            if (try m.get("id")).ok() is .Some(id) { say(result(id, heard(m, marks, std.sys.Env.var("NOTES_KEY") ?? "none"))) }
+        }
+        done = lines.len() - 1
+    }
+    0
+}
+
+priv fn listen(port: u16) -> u8 needs { std.sys.Host, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } {
+    let signals = std.sys.Signals.open([.Term, .Int]) catch { _ => return 1 }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    try {
+        let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 })?
+        handle.release()
+        server.run_on_signals(signals)?
+        0
+    } catch { _ => 1 }
+}
+
+priv fn mark(file: str, what: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write(file, std.bytes.of_str("${read(file)}$what\n")) }
+
+// The model
+
+priv layer Model(dir: str): http.Exchange needs { std.sys.Host } {
+    let past: std.sync.Mutex<Past> = std.sync.Mutex.new(Past {})
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for (path, id) in [("/v1/messages", 1u32), ("/v1/chat/completions", 2u32), ("/v1/messages/count_tokens", 3u32)] { b.add(.Post, path, id, http.RoutePolicy { max_body: .Some(20_000_000) })? }
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        if req.route_id() == 3 { return .Reply(whole("{\"input_tokens\":100}")) }
+        let text = std.text.from_utf8_lossy(req.body_bytes())
+        let body = std.json.Value.parse(text) catch { _ => return .Reply(http.Response.status(400)) }
+        let n = past.with({ mut p => { p.heard += 1; p.heard } })
+        while read("$dir/limit") == "slow" { rest(100) }
+        if there("$dir/limit") {
+            return .Reply(http.Response.text(429, "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"usage limit reached\"}}").with_content_type("application/json").with_header("retry-after", read("$dir/limit").trim()))
+        }
+        let _ = try std.sys.Fs.write("$dir/raw/$n.json", std.bytes.of_str(text))
+        let openai = req.route_id() == 2
+        let tools = offered(body)
+        let tail = last_said(body)
+        let _ = try std.sys.Fs.write("$dir/model.log", std.bytes.of_str("${read("$dir/model.log")}${std.json.encode(Said { tools: tools.clone(), tail: tail.clone() })}\n"))
+        let next = past.with({ mut p => plan(tail, tools, mut p.owed) })
+        let w = Wire { openai, stream: body.get_view("stream") is .Some(.Bool(true)), nth: n }
+        .Reply(if openai { w.chat(next) } else { w.message(next) })
+    }
+}
+
+/// The names of the tools it is offered. Claude Code hands over tools that came late inside the
+/// conversation.
+pub fn offered(body: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in items(body, "tools") { out.push(word(t.get_view("function") ?? t, "name")) }
+    for m in items(body, "messages") {
+        for c in items(m, "content") {
+            if word(c, "type") == "tool_use" { continue }
+            let parts = c.encode().split("\"name\":\"mcp__")
+            for i in 1..parts.len() { out.push("mcp__${parts[i].split("\"")[0]}") }
+        }
+    }
+    out
+}
+
+/// All that was said since its last word.
+priv fn last_said(body: std.json.Value) -> str {
+    let tail: Vec<str> = []
+    for m in items(body, "messages") { if word(m, "role") == "assistant" { tail = [] } else if m.get_view("content") is .Some(c) { tail.push(text_of(c)) } }
+    std.text.join(tail, "\n")
+}
+priv fn text_of(c: std.json.Value) -> str {
+    if c.as_str() is .Some(s) { return s }
+    let out: Vec<str> = []
+    for i in 0..c.len() {
+        let b = c.at_view(i) ?? continue
+        if word(b, "text") != "" { out.push(word(b, "text")) } else if b.get_view("content") is .Some(x) { out.push(text_of(x)) }
+    }
+    std.text.join(out, "\n")
+}
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> { let out: Vec<std.json.Value> = []; if v.get_view(key) is .Some(l) && l.is_array() { for i in 0..l.len() { if l.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }; out }
+fn word(v: std.json.Value, key: str) -> str { if !v.is_object() { return "" }; if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// The next step.
+priv fn plan(tail: str, tools: Vec<str>, mut owed: Vec<str>) -> Option<Use> {
+    let asked: Vec<str> = []
+    let parts = tail.split("Ask ")
+    for i in 1..parts.len() { let n = parts[i].split(", ")[0].clone(); let is: Option<u64> = try std.text.parse_u64(n); if is is .Some(_) { asked.push(n) } }
+    let answer = ending(tools, "answer") ?? return .None
+    let wants = tail.split("with the tool ")
+    if !asked.is_empty() {
+        let last = asked[asked.len() - 1].clone()
+        if wants.len() > 1 && ending(tools, first_word(wants[1])) is .Some(tool) { owed.push(last); return .Some(Use { name: tool, args: "{\"text\":\"hello\"}" }) }
+        return .Some(Use { name: answer, args: "{\"ask\":$last,\"ok\":true,\"text\":\"done $last\"}" })
+    }
+    let n = owed.pop() ?? return .None
+    .Some(Use { name: answer, args: "{\"ask\":$n,\"ok\":true,\"text\":${std.json.encode(tail[..std.text.floor_char_boundary(tail, std.num.min(tail.len(), 2000))].clone())}}" })
+}
+priv fn ending(tools: Vec<str>, end: str) -> Option<str> { for t in tools { if t.ends_with(end) { return .Some(t.clone()) } }; .None }
+priv fn first_word(text: str) -> str { text.split(" ")[0].split("\n")[0].split("\"")[0].trim() }
+
+priv fn whole(text: str) -> http.Response { http.Response.text(200, text.clone()).with_content_type("application/json") }
+priv fn events(rows: Vec<(str, str)>) -> http.Response {
+    let out = ""
+    for (name, data) in rows { out.push("${if name == "" { "" } else { "event: $name\n" }}data: $data\n\n") }
+    http.Response.text(200, out).with_content_type("text/event-stream")
+}
+
+/// As Anthropic says it.
+priv fn Wire.message(w: Wire, next: Option<Use>) -> http.Response {
+    let (kind, end, empty, delta, block) = match next {
+        .Some(u) => ("tool_use", "tool_use", "\"id\":\"toolu_${w.nth}\",\"name\":\"${u.name}\",\"input\":{}", "{\"type\":\"input_json_delta\",\"partial_json\":${std.json.encode(u.args)}}", "\"id\":\"toolu_${w.nth}\",\"name\":\"${u.name}\",\"input\":${u.args}")
+        .None => ("text", "end_turn", "\"text\":\"\"", "{\"type\":\"text_delta\",\"text\":\"Nothing left.\"}", "\"text\":\"Nothing left.\"")
+    }
+    let head = "\"id\":\"msg_${w.nth}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"script\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}"
+    if !w.stream { return whole("{$head,\"content\":[{\"type\":\"$kind\",$block}],\"stop_reason\":\"$end\"}") }
+    events([
+        ("message_start", "{\"type\":\"message_start\",\"message\":{$head,\"content\":[],\"stop_reason\":null}}")
+        ("content_block_start", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"$kind\",$empty}}")
+        ("content_block_delta", "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":$delta}")
+        ("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}")
+        ("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$end\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}")
+        ("message_stop", "{\"type\":\"message_stop\"}")
+    ])
+}
+
+/// As OpenAI says it.
+priv fn Wire.chat(w: Wire, next: Option<Use>) -> http.Response {
+    let (delta, end) = match next {
+        .Some(u) => ("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"call_${w.nth}\",\"type\":\"function\",\"function\":{\"name\":\"${u.name}\",\"arguments\":${std.json.encode(u.args)}}}]}", "tool_calls")
+        .None => ("{\"role\":\"assistant\",\"content\":\"Nothing left.\"}", "stop")
+    }
+    let head = "\"id\":\"c${w.nth}\",\"created\":0,\"model\":\"script\""
+    let usage = "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}"
+    if !w.stream { return whole("{$head,\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":$delta,\"finish_reason\":\"$end\"}],$usage}") }
+    events([
+        ("", "{$head,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":$delta,\"finish_reason\":null}]}")
+        ("", "{$head,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"$end\"}],$usage}")
+        ("", "[DONE]")
+    ])
+}
+
+// The MCP server
+
+priv layer Notes(marks: str): http.Exchange needs { std.sys.Host } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/mcp", 1)? }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        let m = std.json.Value.parse(std.text.from_utf8_lossy(req.body_bytes())) catch { _ => return .Reply(http.Response.status(400)) }
+        let first = word(m, "method") == "initialize"
+        if !first && req.header("Mcp-Session-Id") != .Some("s1") { return .Reply(http.Response.status(404)) }
+        let id = (try m.get("id")).ok() ?? return .Reply(http.Response.status(202))
+        let out = events([("message", result(id, heard(m, marks, req.bearer() ?? "none")))])
+        .Reply(if first { (move out).with_header("Mcp-Session-Id", "s1") } else { move out })
+    }
+}
+
+priv fn result(id: std.json.Value, what: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$what}" }
+
+priv fn heard(m: std.json.Value, marks: str, key: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    match word(m, "method") {
+        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"n\",\"version\":\"1\"}}"
+        "tools/list" => "{\"tools\":[{\"name\":\"say\",\"description\":\"Says it\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}}}}]}"
+        "tools/call" => {
+            mark(marks, "used")
+            let text = if m.get_view("params") is .Some(p) { if p.get_view("arguments") is .Some(a) { word(a, "text") } else { "" } } else { "" }
+            "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode("it says $text, key $key, toron ${std.sys.Env.var("TORON_KEY") ?? "nobody"}")}}]}"
+        }
+        _ => "{}"
+    }
+}

@@ -118,7 +118,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
         if one.at is .Gone { continue }
         let on = ""
         for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = w.asks[a].text.split("\n")[0].clone() } }
-        s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${if one.why != "" { one.why.clone() } else { core.at_word(one.at) }}  $on", width - 2)}\n")
+        s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${w.stands(i)}  $on", width - 2)}\n")
         some = true
     }
     if !some { s.push("  no agents yet: toron join NAME captain HARNESS\n") }
@@ -151,7 +151,8 @@ priv fn fit(s: str, width: u64) -> str {
     out
 }
 
-pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
+pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
+    moved_in()
     let fd = c.dial("GET", "/log", "") catch { _ => return failed("toron: the daemon does not answer (toron up)") }
     let _ = try std.sys.Net.set_nonblocking(fd, true)
     // Keys come one by one, and reading waits for a fifth of a second at most.
@@ -202,7 +203,10 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
         }
         if p.go.clone() is .Some(name) {
             p.go = .None
-            if !to_pane(name) { p.word = "the pane of $name is not to be seen from here" }
+            let seat: u64 = 0
+            for s in 1..p.w.seats.len() { if p.w.seats[s].name == name && !(p.w.seats[s].at is .Gone) { seat = s } }
+            let there = pane_at("$house/panes/${p.w.handle(seat)}")
+            if !(there is .Some(pane) && pane.focus()) { p.word = "the pane of $name is not to be seen from here" }
         }
     }
     let _ = try std.sys.Net.close(move fd)
@@ -210,12 +214,6 @@ pub fn watch_page(c: Caller) -> u8 needs { std.sys.Host } {
     let _ = stty(["sane"])
     if why != "" { return failed(why) }
     0
-}
-
-/// Brings the pane of agent `name` to the front, in the rex or tmux this runs in.
-priv fn to_pane(name: str) -> bool needs { std.sys.Process, std.sys.Env } {
-    if std.sys.Env.var("TMUX") is .Some(_) { return runs(["tmux", "select-window", "-t", ":$name"]) }
-    runs(["rex", "focus", name.clone()])
 }
 
 /// `stty` on this terminal, and what it says.
