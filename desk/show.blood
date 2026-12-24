@@ -76,9 +76,9 @@ priv fn Page.sorted(p: Page, i: u32, x: f32, y: f32, dim: f32, on: Ink, see: (f3
         let b = p.bits[k.to_u64()]
         let l = p.looks[b.look.to_u64()]
         if !l.shown || b.w <= 0.0 && b.kids.is_empty() { continue }
-        let own = if b.kind is .Words { dim } else { dim * (if l.hot is .Some((_, _, lit)) && p.over.contains(k) { lit } else { l.dim }) * if p.down == .Some(k) { 0.7 } else { 1.0 } }
+        let own = if b.kind is .Words { dim } else { dim * (if l.hot is .Some((_, _, lit)) && p.over.contains(k) { lit } else { l.dim }) * b.come * if p.down == .Some(k) { 0.7 } else { 1.0 } }
         let words = b.kind is .Words
-        let at = Put { bit: k, x: x + b.x + if words { 0.0 } else { l.moved.x + l.moved_of.x * b.w }, y: y + b.y + if words { 0.0 } else { l.moved.y + l.moved_of.y * b.h }, dim: own, on }
+        let at = Put { bit: k, x: x + b.x + b.lag_x + if words { 0.0 } else { l.moved.x + l.moved_of.x * b.w }, y: y + b.y + b.lag_y + if words { 0.0 } else { l.moved.y + l.moved_of.y * b.h }, dim: own, on }
         if at.y + b.h < see.0 || at.y > see.1 { continue }
         if p.apart(k) { over.push(at); continue }
         if b.kind is .Words && !b.runs.is_empty() { p.sorted(k, at.x, at.y, own, on, see, mut flat, mut over); continue }

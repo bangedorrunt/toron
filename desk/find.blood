@@ -77,6 +77,9 @@ fn Page.breadth(p: Page, i: u32) -> f32 {
 }
 pub fn Page.slider(p: Page, i: u32) -> Option<u32> { for k in p.chain(i) { if p.bits[k.to_u64()].broad > p.bits[k.to_u64()].w + 0.5 { return .Some(k) } }; .None }
 
+/// The keys of all that `i` stands in.
+fn Page.keyed(p: Page, i: u32) -> str { let out = ""; for k in p.chain(i) { if p.bits[k.to_u64()].key != "" { out.push("/"); out.push(p.bits[k.to_u64()].key) } }; out }
+
 pub fn Bit.has(b: Bit, class: str) -> bool { b.class.contains(" $class ") }
 /// The first there is with this class.
 pub fn Page.first(p: Page, class: str) -> Option<u32> { for i in 0..p.bits.len() { if p.bits[i].has(class) { return .Some(i.to_u32()) } }; .None }

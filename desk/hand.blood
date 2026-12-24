@@ -68,8 +68,8 @@ pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys
         .Text { text } => d.letters(text)
         .Mark { text } => { if d.typing is .Some(t) { let t = t.clone(); t.mark = text.clone(); d.typing = .Some(t); d.stale = true } }
         .Beat => {}
-        .Turn => { d.page.turn = ((std.time.wall_ns() / 1_000_000) % 1000).to_f32() / 1000.0 }
-        .Sized { w, h, front } => { if w != d.wide || h != d.tall { d.wide = w; d.tall = h; d.stale = true }; d.front = front }
+        .Turn => { let now = std.time.wall_ns() / 1_000_000; d.page.turn = (now % 1000).to_f32() / 1000.0; d.moved(now) }
+        .Sized { w, h, front } => { if w != d.wide || h != d.tall { d.wide = w; d.tall = h; d.stale = true; d.sized = true }; d.front = front }
         .Close => { d.quit = true }
     }
 }

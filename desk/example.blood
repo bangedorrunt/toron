@@ -16,6 +16,7 @@ fn example(args: Vec<str>) -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop
     while step < press.len() + 4 && r.next(mut d, { d, mut sh => shell(d, mut sh) }, { _, d, mut v => d.page.show(d.icons, mut v) }, { mut d, move say, mut _c => d.on(say) }) {
         let window = r.window_handle(.Main)
         if step > 0 && step <= press.len() && !d.clicks(press[step - 1]) { std.sys.Stdio.eprintln("nothing says ${press[step - 1]}") }
+        d.sized = true
         d.draw(window)
         r.invalidate_all()
         step += 1

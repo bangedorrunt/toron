@@ -1,0 +1,107 @@
+/// What moves when the page becomes another one. What is new comes in from where `@starting-style` in
+/// the sheet has it begin, and the mark under a chosen tab and the knob of a switch go to where they are now.
+namespace desk
+
+/// Where things of this class come from: faint, and from how far below.
+@derive(Copy)
+priv struct Entry { faint: bool, y: f32 }
+
+/// One thing on its way, told by its name: how far it was from where it is now.
+priv struct Way { name: str, begun: i64, faint: bool, x: f32, y: f32, w: f32, wide: f32 }
+
+pub struct Motion {
+    entries: Vec<(str, Entry)> = []
+    /// What stood on the last page, and where the marks and knobs did.
+    seen: std.Map<str, (f32, f32, f32)>
+    ways: Vec<Way> = []
+    /// The box of each on the page as it is.
+    at: Vec<u32> = []
+}
+
+const MOVE_MS: i64 = 320
+
+pub fn Motion.new(css: str) -> Motion {
+    let m = Motion { seen: std.Map.new() }
+    let at: u64 = 0
+    while (try std.text.find_from(css, "@starting-style{", at)) is .Ok(i) {
+        let from = i + "@starting-style{".len()
+        let end = std.text.find_from(css, "}}", from) ?? css.len()
+        at = end
+        for rule in css[from..end].clone().split("}") {
+            let two = rule.split("{")
+            if two.len() != 2 || !two[0].starts_with(".") || two[0].contains(" ") { continue }
+            let name = two[0][1..].clone()
+            // A narrow window has its own; the first is for one like this.
+            if m.entries.any({ e => e.0 == name }) { continue }
+            let e = Entry { faint: true, y: 0.0 }
+            for set in two[1].split(";") {
+                if set.starts_with("translate:") { let far = set["translate:".len()..].clone().split(" "); if far.len() == 2 { e.y = number(far[1].replace("px", "")) } }
+                // Letters don't grow here: what would, rises a little.
+                if set.starts_with("scale:") { e.y = 10.0 }
+            }
+            m.entries.push((name, e))
+        }
+    }
+    m
+}
+
+/// Fast at first and soft at its end.
+priv fn eased(t: f32) -> f32 { let u = 1.0 - std.num.min(std.num.max(t, 0.0), 1.0); 1.0 - u * u * u }
+
+/// Looks at what is new on the page and what went elsewhere. `calm`: nothing is to move; `less`: things only
+/// become clear.
+fn Desk.motions(mut d: Desk, now: i64, calm: bool, less: bool) {
+    let first = d.motion.seen.is_empty()
+    let seen: std.Map<str, (f32, f32, f32)> = std.Map.new()
+    let begin: Vec<Way> = []
+    let fresh: Vec<u32> = []
+    let find: Vec<(str, u32)> = []
+    for i in 0..d.page.bits.len() {
+        let b = d.page.bits[i]
+        let entry: Option<Entry> = .None
+        let class = ""
+        if b.class != "" { for (name, e) in d.motion.entries { if b.has(name) { entry = .Some(e); class = name; break } } }
+        let l = d.page.looks[b.look.to_u64()]
+        // A part that the sheet adds has no name of its own, and is known by what it belongs to.
+        let goes = b.tag == "" && b.kind is .Box && i > 0 && (b.slide || d.page.bits[b.up.to_u64()].has("sw"))
+        if entry is .None && !goes { continue }
+        let name = "$class${d.page.keyed(i.to_u32())}"
+        if seen.contains(name) { continue }
+        let here = if goes { (b.x + l.moved.x, b.y + l.moved.y, b.w) } else { (0.0f32, 0.0f32, 0.0f32) }
+        seen.insert(name.clone(), here)
+        find.push((name.clone(), i.to_u32()))
+        let was = d.motion.seen.lookup(name)
+        if entry is .Some(e) && was is .None {
+            // What comes in with something bigger comes with that.
+            if d.page.chain(b.up).any({ k => fresh.contains(k) }) { continue }
+            fresh.push(i.to_u32())
+            begin.push(Way { name: name.clone(), begun: now, faint: e.faint, x: 0.0, y: if less { 0.0 } else { e.y }, w: 0.0, wide: b.w })
+        }
+        if goes && !less && was is .Some((x, y, w)) && ((x - here.0).abs() > 0.5 || (y - here.1).abs() > 0.5 || (w - here.2).abs() > 0.5) { begin.push(Way { name, begun: now, faint: false, x: x - here.0, y: y - here.1, w: w - here.2, wide: b.w }) }
+    }
+    d.motion.seen = seen
+    d.motion.ways.retain({ w => now - w.begun < MOVE_MS && !begin.any({ n => n.name == w.name }) })
+    if !first && !calm { for w in begin { d.motion.ways.push(w.clone()) } }
+    d.motion.at = []
+    for w in d.motion.ways { d.motion.at.push(0) }
+    for n in 0..d.motion.ways.len() { for (name, i) in find { if name == d.motion.ways[n].name { d.motion.at[n] = i } } }
+    d.moved(now)
+}
+
+/// Puts what is on its way where it is by now.
+fn Desk.moved(mut d: Desk, now: i64) {
+    let going = false
+    for n in 0..d.motion.ways.len() {
+        let w = d.motion.ways[n].clone()
+        let i = d.motion.at[n].to_u64()
+        if i == 0 { continue }
+        let t = (now - w.begun).to_f32() / MOVE_MS.to_f32()
+        if t < 1.0 { going = true }
+        let left = 1.0 - eased(t)
+        d.page.bits[i].come = if w.faint { 1.0 - left } else { 1.0 }
+        d.page.bits[i].lag_x = w.x * left
+        d.page.bits[i].lag_y = w.y * left
+        if w.w != 0.0 { d.page.bits[i].w = w.wide + w.w * left }
+    }
+    if !going { d.motion.ways = []; d.motion.at = [] }
+}

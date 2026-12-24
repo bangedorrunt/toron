@@ -19,6 +19,8 @@ pub struct Desk {
     /// Whether the window is the one you are at.
     front: bool = true
     stale: bool = true
+    /// The window has another size: nothing goes there, it stands there.
+    sized: bool = false
     quit: bool = false
     /// When the line has to be looked at again, by the window's clock.
     again: u64 = 0
@@ -28,6 +30,7 @@ pub struct Desk {
     x: f32 = -1.0
     y: f32 = -1.0
     pulls: Pull = .Nothing
+    motion: Motion
     typing: Option<Typing> = .None
     /// Where you were typing before something was laid over it.
     held: Option<Typing> = .None
@@ -51,7 +54,8 @@ enum Pull { Nothing, Words, Marks }
 pub enum Win { Main }
 
 pub fn Desk.new(web: str) -> Desk needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    Desk { page: Page.new(), sheet: Sheet.new(std.sys.Fs.read_text("$web/app.css")?), icons: Icons.new(std.sys.Fs.read_text("$web/icons.js")?), ruler: Ruler.new(0), last: (20.0, 60.0, 40.0, 30.0), rolled: std.Map.new(), grown: std.Map.new() }
+    let css = std.sys.Fs.read_text("$web/app.css")?
+    Desk { page: Page.new(), motion: Motion.new(css), sheet: Sheet.new(css), icons: Icons.new(std.sys.Fs.read_text("$web/icons.js")?), ruler: Ruler.new(0), last: (20.0, 60.0, 40.0, 30.0), rolled: std.Map.new(), grown: std.Map.new() }
 }
 
 /// Makes the page anew from what the app knows, for a window whose words `window` can measure.
@@ -84,6 +88,8 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.scrolls()
     d.caret()
     d.marks_shown()
+    d.motions(d.model.now, d.sized, html.any({ a => a.0 == "data-motion" && a.1 == "less" }))
+    d.sized = false
     d.point()
     d.moves = d.page.bits.any({ b => d.page.looks[b.look.to_u64()].spins || d.page.looks[b.look.to_u64()].shines })
     d.model.shown()
@@ -209,7 +215,7 @@ fn shell(d: Desk, mut sh: ui.app.Shell<Win, Say>) {
     sh.on_close(.Close)
     // Only the Mac wakes the window when something comes; anywhere else it looks by itself.
     if std.os.target() is .MacOs { sh.every("beat", std.time.seconds(1), .Beat); for s in d.line.socks() { sh.fd(s, .Beat) } } else { sh.every("beat", std.time.millis(150), .Beat) }
-    if d.moves && d.front { sh.every("turn", std.time.millis(33), .Turn) }
+    if !d.motion.ways.is_empty() { sh.every("turn", std.time.millis(16), .Turn) } else if d.moves && d.front { sh.every("turn", std.time.millis(33), .Turn) }
     if d.again > 0 { sh.at("again", d.again, .Beat) }
 }
 
