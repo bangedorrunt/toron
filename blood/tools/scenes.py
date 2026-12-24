@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What toron has to do for the people and agents who use it, a small scene for each, played with a real daemon and real
-agent processes that this script speaks for. The SC numbers are those of the release scenarios of the Rust toron.
+agent processes that this script speaks for. The SC numbers are those of the release scenarios of the Rust version.
 
     tools/scenes.py path/to/toron [only the scenes with this in their name]
 """

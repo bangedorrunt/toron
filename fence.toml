@@ -1,7 +1,0 @@
-# Commit-fence sibling pins (bd-u6o2l).
-#
-# The fence exports each sibling listed here at the revision named, from that
-# repo's git objects, never from a dirty working tree. toron has none today:
-# elm-effect-rs is a git dependency pinned by revision in
-# crates/toron-core/Cargo.toml (docs/elm-effect-pin.md), so cargo fetches the
-# exact pinned tree itself.

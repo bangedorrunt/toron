@@ -1,4 +1,0 @@
-CREATE TABLE IF NOT EXISTS event_dispatcher_cursor (
-  id TEXT PRIMARY KEY,
-  seq INTEGER NOT NULL DEFAULT 0
-);

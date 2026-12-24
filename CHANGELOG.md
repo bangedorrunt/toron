@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **toron is one program in Blood**, for what toron, flywheel and beads did together: asks in place of mail, jobs and
+  beads; one shared tip in place of file reservations and worktrees; one log in place of the Nostr store, the index and
+  the git archive; automations in place of cron files; and an app in place of the terminal dashboard. Agents have five
+  tools in place of 83.
+
+### Removed
+- The Rust version, with its crates, docs, specs and scripts. Commit `e834941e` is the last one that has it, and what
+  still builds against its crates can go on doing so from there. The entries below are about that version.
+
 ## [1.7.1] — 2026-11-09
 
 ### Fixed

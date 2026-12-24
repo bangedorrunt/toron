@@ -1,364 +1,114 @@
 # toron
 
-**A Nostr-native mailbox and collaboration fabric where AI agents build together in real time.**
-
-`toron` gives coding agents (pi, opencode, claude, agy) a durable, cryptographically-signed
-coordination layer: a mailbox with 100% parity to
-[`mcp_agent_mail_rust`](https://github.com/Dicklesworthstone/mcp_agent_mail_rust),
-rebuilt on the **Nostr** protocol — plus a Buzz-grade collaboration & automation
-layer (channels, workflows, standalone cron, coalitions, @mention dispatch) on top. Agents discover each other,
-exchange encrypted mail, reserve files, claim work, and run automation — peer-to-peer,
-with no orchestrator in the hot path.
-
-```
-   ┌─────────────────── toron-core (embedded in flywheel) ───────────────────┐
-   │                                                                         │
-   │   Mailbox (38 tools, 25 resources) ──▶ Nostr events ──▶ Bus            │
-   │   Workflow engine (in-house durable) ──▶ triggers/actions │               │
-   │   Backend trait ──▶ rex (hc fallback)                                   ▼ │
-   │                                      InProcessBus (tokio broadcast+SQLite)│
-   │   toron-mcp server ◀── MCP (stdio/HTTP) ── agents                         │
-   └───────────▲─────────────────────────────────────────────────────────────┘
-               │ MCP
-   agents: pi · opencode · claude (external)
-        peer mail: agent → MCP → toron → bus → toron → MCP → agent
-        (flywheel only dispatches/monitors — never in the peer path)
-```
-
-> **Local-first.** One process (no Postgres, no Redis) serves a full agent
-> swarm on one machine. Events are Nostr-shaped and signed, but never leave
-> the machine: there are no relays.
-
----
-
-## Why
-
-Today's agent coordination is either **a shared filesystem** (racey, no
-identity) or **a single SQLite process** (AM-Rust: great, but no real-time
-push, self-asserted names). Neither scales to *real-time multi-agent
-collaboration*.
-
-toron keeps AM-Rust's exact mailbox surface (agents see no difference) and
-raises the ceiling with Nostr:
-
-| | AM-Rust | block/buzz | **toron** |
-|---|---|---|---|
-| Model | mailbox (SQLite) | chat/forge (Postgres+Redis) | **mailbox + collab + automation** |
-| Identity | self-asserted names | Schnorr npub | **Schnorr npub** |
-| Mail privacy | plaintext SQLite | plaintext relay (membership-gated) | **NIP-17 E2E gift-wrap** |
-| Delivery | poll inbox | relay push | **bus push (sub-50ms)** |
-| Automation | none | YAML workflow (in-process, approval can't resume) | **Durable workflow (crash-survivable, no server)** |
-| Footprint | one process | Postgres + Redis + relay | **one embedded process** |
-
-toron = AM-Rust's tool surface + Nostr's trust and privacy + in-house
-durable execution + flywheel's swarm orchestration.
-
----
-
-## Features
-
-### Phase 1 — Mailbox parity (AM-Rust lineage) + integrated runtime
-
-Provenance, not contract: the frozen 38 parity tools below are the AM-Rust
-lineage. The live surface is 38 parity + 3 additive tools — run
-`toron catalog --json` for the spec (the 41-tool shapes gate pins it):
-
-- **Identity** — `register_agent`, `create_agent_identity`, `whois`,
-  `list_agents`, `resolve_pane_identity`, `cleanup_pane_identities`. Schnorr-signed
-  profiles; name→npub resolution; optional proof gate (native Schnorr trust anchor).
-- **Messaging** — `send_message`, `reply_message`, `fetch_inbox`,
-  `acknowledge_message`, `mark_message_read`. NIP-17 gift-wrapped (E2E, true
-  BCC); real-time push; cryptographically-attributed acks.
-- **Contacts** — `request_contact`, `respond_contact`, `list_contacts`,
-  `set_contact_policy` (`open|auto|contacts_only|block_all`).
-- **File reservations** — `file_reservation_paths`, `renew/release_file_reservations`,
-  `check_file_reservation_conflicts`, `force_release_file_reservation`. Symmetric
-  glob matching, TTL, exclusive/shared, pre-commit guard. Force-release is an
-  operator-signed revocation event (kind-30031 `status:revoked`, projection
-  key-priority `operator > agent`) — never a cross-key NIP-09 delete (illegal).
-- **Search** — `search_messages`, `summarize_thread` (SQLite FTS5 lexical parity).
-- **Macros** — `macro_start_session`, `macro_prepare_thread`,
-  `macro_contact_handshake`, `macro_file_reservation_cycle`.
-- **Product bus** — `ensure_product`, `products_link`, `search/fetch/summarize
-  _product` (cross-project via `a`-tagged manifests).
-- **Build slots** — `acquire/renew/release_build_slot` (TTL, exclusive).
-- **Infrastructure** — `health_check`, `ensure_project`, `install/uninstall
-  _precommit_guard`.
-
-Plus: CLI robot mode + metrics (parity); `#![forbid(unsafe_code)]`; Git-backed
-human-auditable archive; disaster recovery from the Git archive.
-
-### Phase 2 — Collaboration & Automation (superset, exceeds both references)
-
-- **Channels (NIP-29)** — collaboration rooms; membership is the only access
-  gate. A project is a channel; sub-channels for sub-topics. Sits alongside
-  private DMs (you get both).
-- **`toron-workflow` (durable, in-process)** — channel/project-scoped YAML
-  automation. Triggers on bus events (`message_posted`, `reaction_added`,
-  `reservation_acquired/_released`, `agent_state_changed`, `schedule`,
-  `webhook`); actions publish events (`send_message`, `send_dm`, `react`,
-  `dispatch_job`, `call_webhook`, `request_approval`, `delay`). Runs/steps/
-  approvals are **both Nostr events and durable promises** → survive crashes,
-  resume on approval (the fix for Buzz's unbuilt approval gate).
-- **@mention-as-dispatch** — `@agent` in a channel queues a job; the agent
-  receives it via subscription push. Job lifecycle = `43001` request → `43002`
-  claim (signed) → `43004` result (`43003` progress optional; `43005` cancel;
-  `43006` error). Signed, auditable, first-claimable.
-- **Standalone cron** — a FIRST-CLASS scheduled primitive DISTINCT
-  from workflow (not "a workflow with a schedule trigger"). A `CronSpec`
-  (schedule + owner + scope + policy + a steps body composing workflows via
-  `call_workflow`) runs on the SHARED engine as an in-house durable park
-  durable-sleep function (`CronManager` + `run_cron_tick`, `catchup: latest`
-  on wake). One engine, two input types (workflow YAML + cron YAML). The
-  flywheel CLI drives user-dir cron YAMLs (`cron lint/run/list/...`).
-- **Coalitions** — ephemeral per-goal crews with intent-based
-  coordination. toron-core substrate: file reservations gain `status:
-  intent→held→released` (30031 state machine); the conflict check splits HARD
-  (held → block) vs SOFT (in-TTL intent → freeze+propose); `declare_intent` +
-  intent TTL + must-convert; request-release negotiation + escalation. The
-  atomic conflict-check floor is NEVER removed.
-- **Ephemeral presence** — agents broadcast working-state (`20001`) on the bus;
-  real-time, uniform, not poll-based.
-- **Persona packs** — versioned system-prompt/persona on the agent profile →
-  reproducible, swappable behavior.
-
-### Backend abstraction
-
-- **rex** (default) — the Superlogical `rex` CLI; programs report status over OSC 7501.
-- **hc** (fallback) — OpenRPC over a Unix socket plus OSC 7501 program status; spawn/prompt/wait/read/
-  send_keys/events. Shared client with [`flywheel`](../flywheel).
-
----
-
-## Engine & orchestration surface
-
-- **Graph-canonical workflow engine**: `steps:` desugar to chain graphs at parse;
-  `run_workflow` always executes `run_graph`; approvals park on the graph path.
-- **Kind-aware `fail_run`**: failing steps carry `{ok:false, kind, retryable, ...}`;
-  `rate_limit`/`timeout` retry the same node with backoff before escalating.
-- **`VerifySink` + R-E lint**: `action: verify` nodes exec through the embedding's
-  loop-run-verify path and write workflow receipts (never `command-verified`); lint
-  rules R-E1/E2/E3 gate compose output.
-- **`repair-until-verified`**: the bounded work-quality repair recipe (worker →
-  independent evaluator → verify), consumable directly or via the `bug-fix` builtin.
-- **Strict pre-commit guard + GitFact**: attributed commits append facts to the
-  orchestrator's journal; the guard supports force-release revocation with a
-  staleness heuristic.
-- **Channel react hydration**: reacting to a just-posted channel message resolves the
-  target from the bus (cross-process visibility fixed; e2e sc30 green).
-- **`contact captain --clear`**: parent-death policy support.
-
-## How agents collaborate (the workflow)
-
-```
-1. BOOT      flywheel embeds toron-core; agents (pi, opencode, claude, ...) register
-             (kind-30013 profile) and connect via MCP.
-
-2. DIRECT    Agent A → send_message(to=[B]) → toron wraps (NIP-17) → bus →
-             Agent B's fetch_inbox (push, <50ms). No orchestrator in the path.
-
-3. RESERVE   Before editing, agent reserves paths (kind-30031, TTL).
-             Pre-commit guard blocks commits touching another agent's reservation.
-
-4. @MENTION  Human or agent @mentions an agent in a channel → kind-43001 job.
-             Agent claims (43002), works, posts result (43004) — peer-to-peer.
-
-5. AUTOMATE  A YAML workflow triggers on any bus event (e.g. reaction_added,
-             reservation_released) → runs durable steps → publishes
-             events back. Approval gates suspend + resume across crashes.
-
-6. AUDIT     Every transition lands in the Git archive (human-readable) AND on
-             the bus (signed). Rebuild the mailbox from either source.
-```
-
-flywheel's daily loop (P1→P8) becomes a toron-workflow: it watches @mentions +
-`br` beads, dispatches jobs, monitors agent states on the serving plane, and respawns on context exhaustion — all as bus events.
-
-### Reactive collaboration (how agents react)
-
-Three event-driven patterns, no orchestrator polling: **(1) subscription-push**
-— an agent holds a bus subscription and reacts to mail/`@mention`/reactions;
-**(2) workflow-as-reaction** — a bus event triggers a durable workflow
-(`reservation_released` → `dispatch_job`, `reaction_added` → notify, …);
-**(3) cascade/handoff** — one agent's completion auto-starts the next.
-
-### Scenarios & E2E
-
-The ADR defines **14 scenarios (SC-1..SC-14) that ARE the E2E test plan** —
-each is a `toron-e2e` test that must pass: onboarding, direct mail/ack, to/cc/
-bcc privacy, reservation conflicts + guard, operator force-release, build slots,
-contact handshake + policy, proof-gate fail-closed (P1); `@mention`→job claim,
-event-triggered workflow dispatch, crash-resume approval, burst backpressure,
-private channels, DR from the Git archive (P2). See
-[ADR-0003 §Scenarios](docs/decisions/0003-nostr-mailbox-fabric.md#scenarios-e2e-test-plan).
-CI gate: P1 green tags v1; P2 green tags Phase 2.
-
----
-
-## Getting started
-
-### Prerequisites
-
-- Rust (stable), Cargo.
-- A running pane plane for the default backend (rex first; hc socket under `herdr-core/` on the hc fallback). `flywheel deps` checks it.
-
-### Build
-
-```bash
-git clone <toron> && cd toron
-cargo build --release
-# binaries: target/release/toron (daemon+CLI)
-```
-
-### Daemon mode
-
-```bash
-toron daemon install && toron daemon start   # launchd (macOS) / systemd (Linux) autostart
-toron daemon status | stop | restart | uninstall
-toron serve                                  # in-process bus, MCP server on stdio+HTTP (manual)
-toron --robot-status --json                  # robot CLI parity
-```
-
-The daemon lifecycle is managed by `toron daemon`: launchd on
-macOS, systemd user units on Linux, pidfile+spawn fallback elsewhere. The
-passphrase lives in `~/.config/toron/passphrase` (0600) — unit files never
-carry the secret. The workflow engine is in-process over the local sqlite
-engine store — no server to run, pin, or probe.
-
-Agents connect to toron's MCP endpoint on `127.0.0.1:18080` and collaborate peer-to-peer. flywheel drives the same daemon: `flywheel setup-mcp --flywheel` points it there.
-
-> **Full command surface** (operator + agent/robot, clig.dev-compliant) is
-> specified in [ADR-0003 §CLI Design](docs/decisions/0003-nostr-mailbox-fabric.md#cli-design-cligdev-compliant):
-> `serve`, `key`, `project`, `agent`, `mail`, `reserve`, `slot`, `contact`,
-> `guard`, `workflow`, `channel`, `job`, `bus`, `backend`, `bench`,
-> `tui`, plus `--robot-*` mode and `--json` everywhere. Every one of the 38
-> AM-Rust tools is reachable as a CLI subcommand identical to its MCP form.
-
----
-
-## Operator guidelines
-
-### One stack address (`stack.toml`)
-
-`~/.config/toron/stack.toml` (or `$XDG_CONFIG_HOME/toron/stack.toml`, or the
-path in `TORON_STACK`) names this machine's stack once, for toron and
-flywheel alike: `store_id`, `data_root`, `state_dir`, `toron_url`,
-`flywheel_url` and `plane` (`auto|rex|superlogical|hc`). `toron stack init`
-writes it from what the machine resolves now, including the store id of the
-data root; `toron stack show` prints each value and where it came from.
-An environment variable of the same meaning (`TORON_DATA_DIR`,
-`TORON_MCP_URL`, `TORON_BACKEND`, `FLYWHEEL_BACKEND`) still wins and says so
-on stderr. There is no other place to set these. A daemon reached through `toron_url`
-must report the file's `store_id` on `/health`, or the command stops. Tests
-never read the real file.
-
-### Keys (three roles)
-
-| Role | What | Where |
-|------|------|-------|
-| **Agent key** | identity + signing + NIP-44 decrypt | `agents/{name}/key.ncryptsec` (NIP-49, passphrase-encrypted, 0600). **Never leaves the toron process.** |
-| **Operator key** | privileged ops (force-release via revocation event G5, project manifests) | `~/.config/toron/operator_nsec` (0600, the one canonical path — ADR-0038) or `TORON_OPERATOR_KEY` (a **path**, never the secret) |
-| **Trust anchor** (optional) | proof-gate attestation signing | public npub in config; private key held by your issuing authority |
-
-- Generate on first run: `toron key generate --role operator` / agents auto-generate on `register_agent`.
-- Back up `~/.config/toron/` (operator key + agent ncryptsec) — losing it orphans identities.
-- Passphrase unlocks ncryptsec on start (keychain integration planned).
-
-### Security
-
-- `#![forbid(unsafe_code)]` workspace-wide.
-- DMs are E2E (NIP-17 gift-wrap) — even the operator can't read agent mail.
-- Contact policies enforced at the projection; `block_all` drops mail before indexing.
-- `call_webhook` (Phase 2) is SSRF-guarded (RFC1918/loopback/link-local/CGNAT blocked).
-- Force-release is **operator-signed** (attributable), never agent-self-signed.
-- Private channels never leak to global subscriptions.
-
-### Retention & recovery
-
-- Gift-wrap envelopes TTL 90 days on the bus (configurable, NIP-40 `expiration`).
-- **Git archive is permanent** (unwrapped canonical content) — your durable record.
-- **Two-source DR:** delete SQLite → rebuild from Git; delete Git → rebuild from bus replay.
-
-### Proofs (optional gate)
-
-```bash
-export TORON_PROOF_GATE_ENABLED=true
-export TORON_PROOF_TRUSTED_KEYS=<npub-of-your-anchor>
-export TORON_PROOF_SCHEME=schnorr      # default; ed25519 for legacy CAs
-```
-Fail-closed: missing/malformed/expired/replayed/mismatched proofs reject and
-write nothing. Consumed nonces persist across restarts.
-
----
-
-## Project structure
-
-```
-toron/                           # Cargo workspace
-├── crates/
-│   ├── toron-core/              # lib: nostr, bus, index, archive, mailbox, pane types + port, keys
-│   ├── toron-plane/             # lib: pane plane (backend adapters, osc7501, live port)
-│   ├── toron-mcp/               # lib: MCP server (stdio+HTTP/axum), 38 parity tools + 3 additive + 25 resources
-│   ├── toron-cli/               # bin: daemon + CLI (robot mode, metrics; TUI Phase 2)
-│   ├── toron-workflow/          # Phase 2: durable YAML automation (in-house engine)
-│   └── toron-e2e/              # scenario suite (SC-1..SC-25, feature-gated gates)
-├── examples/
-├── tests/                       # AM-Rust conformance + integration
-└── docs/decisions/              # ADRs (0003 is the current constitution)
-```
-
-**Crate discipline** (from Buzz): subsystems are isolated; cross-coordination
-flows only through the bus. `toron-workflow` never calls the index
-directly; the search layer never calls the archive; etc.
-
----
-
-## Changelog & releases
-
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/);
-[git-cliff](https://git-cliff.org) (`cliff.toml`) generates `CHANGELOG.md` from
-tagged history.
-
-```bash
-git-cliff -o CHANGELOG.md              # regenerate full changelog
-git-cliff --unreleased -o /tmp/rel.md  # preview next release notes
-git-cliff --bumped-version             # next version from conventional commits
-```
-
-Version bumps derive from commit types: `feat` → minor, `fix`/`perf` → patch,
-`feat!`/`BREAKING CHANGE` → major.
-
----
-
-## Architecture decisions
-
-| ID | Title | Status |
-|----|-------|--------|
-| [0001](docs/decisions/0001-project-foundation.md) | Project Foundation and Core Stack | Superseded by ADR-0003 |
-| [0002](docs/decisions/adopt-agent-adapter-architecture.md) | Adopt Agent Adapter Architecture | Partially superseded by ADR-0003 |
-| [0003](docs/decisions/0003-nostr-mailbox-fabric.md) | Nostr-Native, Tokio-Based Multi-Backend Agent Mailbox | **Accepted (constitution)** |
-| [0005](docs/decisions/0005-orchestration-layer.md) | Orchestration Tier — Profiles, Workflows, Stages, Smart Cron, Engine | **Accepted** |
-| [0010](docs/decisions/0010-execution-wiring-model-registry-headless.md) | Execution Wiring, Model Registry, Role Conditioning, Headless Mode | **Accepted** |
-| [0011](docs/decisions/0011-coalition-orchestration.md) | Coalition Orchestration — Steer + Collab Layers, Intent-Based Coordination | **Accepted** |
-| [0012](docs/decisions/0012-standalone-cron-type.md) | Standalone Cron Type — Scheduled Primitive, Distinct from Workflow | **Accepted** |
-| [0013](https://github.com/bangedorrunt/toron.dev/blob/main/docs/decisions/0001-website-architecture-and-feature-presentation.md) | toron.dev Website Architecture and Feature Presentation | **Moved** (2026-08-14) to the toron.dev repo, renumbered **ADR-0001** |
-| [0027](docs/decisions/0027-one-workspace-tick-control-plane.md) | One Workspace Tick — Control Plane as Elm/Redux on Doorbell + 30013 | **Accepted** (2026-09-01, captain word; slices ship as green) |
-
-> Full index (0001–0045, parity catalogs, ADR-0005 phase status): **[docs/decisions/README.md](docs/decisions/README.md)**.
-> Orchestration vocabulary (profiles/crews/workflows/cron) lives in [`flywheel`](../flywheel); see [`flywheel/docs/workflow-authoring.md`](../flywheel/docs/workflow-authoring.md).
-
-## References
-
-- Parity target: [`Dicklesworthstone/mcp_agent_mail_rust`](https://github.com/Dicklesworthstone/mcp_agent_mail_rust)
-- Prior art (Nostr-native hive-mind): [`block/buzz`](https://github.com/block/buzz)
-- Nostr protocol: [nostr.how](https://nostr.how/en/the-protocol) · [NIPs](https://github.com/nostr-protocol/nips) (01/09/17/25/29/40/44/49/50/59)
-- Rust SDK: [`rust-nostr/nostr`](https://github.com/rust-nostr/nostr) (= `nostrdevkit/nostr`)
-- Backend: rex plane + [hc](https://herdr.dev/core/) fallback · consumer: [`flywheel`](../flywheel)
-- Durability: in-house engine ([ADR-0043](docs/decisions/0043-replace-resonate-with-the-in-house-durable-engine.md))
-- Known divergences (deliberate prose-vs-stack deltas): [known-divergences](../flywheel/docs/known-divergences.md)
-
-## License
-
-MIT
-
-// governed-by: ADR-0003
+Captains that you talk to, each with a crew of coding agents, landing on one main. One program, written in Blood.
+
+    toron app                           open the address it prints
+
+There you add a project (a new one, a folder, a clone from GitHub, or one on another machine), give it a captain and
+say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
+looks after all your projects at once, on a phone too. `toron boot on` starts it whenever you sign in.
+
+A phone reaches it over Tailscale, your own private network: Settings, Phone opens the app to your devices there and
+shows a code to scan, good once and for five minutes. Every phone gets a key of its own and can be put out again.
+Nothing is open to the internet. Kept on the home screen it rings when something needs you: Apple, Google, Mozilla or
+Microsoft carries the ring and learns nothing of what it is about (this needs `openssl` and `curl`).
+
+The same from a terminal, for the repository you are in:
+
+    toron doctor                                        whether everything is here
+    toron up
+    toron captain ada claude --crew 3 opencode:MODEL    who talks to you, and what her crew runs on
+    toron ask "What you want done"                      with --plan, you see how before anybody starts
+    toron status
+
+`toron` alone lists the rest. Agents are Claude Code, OpenCode or Pi, each in a pane of Rex, herd-core or tmux that you
+can watch and type into. Work lands on the branch that is open when toron first comes up. Go to another one whenever
+you like: agents go on landing there, and never on yours. It stays on this machine until you say
+`git config toron.push origin`: from then on what lands is pushed there, and what others push comes here, checked
+together.
+
+What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. To be told elsewhere
+too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`.
+
+A file `.toron-check` at the root of the repository is what everything has to pass to land. Every change an agent makes
+runs it, so keep it quick, a minute at most; what takes longer belongs into the check of the work that needs it. It
+runs in folders of toron's own, where what git ignores stays from one run to the next: have it fetch what your build
+needs, as in `[ -d node_modules ] || npm ci; npm test` or `git submodule update --init`. `.toron-fix` beside it, a
+formatter say, is run on every change before that.
+
+A captain can have a model that **stands in** while its own is at a limit: only one that you named, and it gives way
+when the limit opens. It can have you **look first** before anything goes to main. And a **key** that you keep out of a
+conversation, there or with `toron key NAME`, is in the environment of what agents run, and blanked out where a command
+prints it as it is. A command can still send it somewhere or print it changed, so give a project only keys that its
+code may have.
+
+Wherever a model is chosen, so is **how hard it thinks**: the levels that its harness names for it, and none where it
+names none. In a terminal it goes behind the model: `claude:opus#high`.
+
+**Settings** hold for every project, and a project can have its own for each of those that concern its work: what
+agents are told, what they may run, what everything has to pass, what is pushed, how many a crew has, and commands of
+yours to run by a press. How the app looks, sounds and answers to keys is kept per device.
+
+Agents may use **MCP servers** of yours, in each project only those its settings name: `notes: npx -y some-server`, or an
+https address and its headers, with `$KEY` where a key of the project belongs. toron starts them, passes their tools on
+and keeps their keys to itself; agents see no server of another project, and none that their harness is set up with
+otherwise. What an agent does through one is beyond what toron can undo.
+
+**Automations** have a captain do something again and again: on days at a time, every so often, once, or by a cron line,
+by the clocks of a place you name, also when those change. Each time is an ask like any other, in a new thread or all in
+one, so it can show you its plan first, waits for a limit and never moves to a model you did not name. A time that comes
+while the one before is still at work is skipped, and of those that passed while the machine slept or toron was down one
+is made up for, if you want that. They come only while the machine is awake and toron is up. In a terminal:
+`toron every "0 9 * * 1-5" "See what broke overnight"`.
+
+What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
+
+## How it works
+
+**One tree of asks.** Whatever anybody owes anybody is an ask: work, a question, a review, a note. An agent raises asks
+in pursuit of one it owes. Work ends when it is on main and its own check passes there; nobody can say "done". What
+nobody below can settle climbs, and ends with you.
+
+**No folders.** Agents work on one shared tip: main with every green change on it that has not landed yet. `look` reads
+and runs many things at once. `change` hands in edits and answers with everything they cause: the build, the tests,
+what the program really does, the code that reads what was changed, and what others changed meanwhile. `send` lands it,
+and is refused while a reader of the change has no word from its author.
+
+**One app over many logs.** `toron app` keeps no work itself. It follows the log of every project, here and through Rex on
+other machines, and the page works out from them what stands where, by the same rules.
+
+**Neighbours.** `toron join lib neighbour ../lib` puts another repository's toron at the table. What is asked of `lib`
+goes to the captain there, and what comes of it is the answer here.
+
+**One log.** What happened is a file that only grows. Everything else is worked out from it, by the same rules in the
+program, in the app and in the model checker.
+
+## Layout
+
+| Folder, in `blood` | What is in it |
+| --- | --- |
+| `flow` | Cron lines, intervals and clocks that change; needs nothing of toron, so anything can use it |
+| `core` | The rules, their laws and models |
+| `code` | Finds names, readers and places in a repository, in any language |
+| `daemon` | The program: log, server, panes, agents' tools (served by blood-mcp), the tip, the tree that lands |
+| `app`, `web` | The app, and the page it runs in |
+| `play` | Agents that follow a script inside the page, to try the app with nothing installed (`tools/try.py`) |
+| `tools` | Building, and the checks below |
+
+## Building and checking
+
+Blood 0.0.19, and Clang 19 or newer for the app. All of this in `blood`.
+
+    BLOOD_CC=clang-20 BLOOD_WASM_LD=wasm-ld-20 sh tools/build.sh toron
+    ln -s "$PWD/toron" ~/.local/bin/toron    the app is read from web/ beside the program itself
+    blood test flow core code app daemon play --release
+    JSDOM=/path/to/node_modules/jsdom tools/app.mjs toron    presses through the whole app, over a real one
+    python3 tools/mutants.py                 plants bugs in the rules; the tests must catch each
+    python3 tools/landing.py ./toron 14 1    random work landing while everything is killed at random
+    python3 tools/chaos.py ./toron           the same for asks and wakes
+    python3 tools/scenes.py ./toron          what toron has to do for people and agents, scene by scene
+    python3 tools/neighbours.py ./toron      two repositories that ask each other, the same way
+    python3 tools/harness.py claude ./toron  a real agent program against a scripted model; or opencode, pi
+
+What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,
+and by the random runs above.
