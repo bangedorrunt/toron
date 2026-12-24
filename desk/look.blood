@@ -93,6 +93,8 @@ pub struct Look {
     pub dim: f32 = 1.0
     pub cuts: bool = false
     pub scrolls: bool = false
+    /// Goes sideways where it is too wide.
+    pub slides: bool = false
     pub dots: bool = false
     pub turned: f32 = 0.0
     pub content: bool = false
@@ -298,8 +300,8 @@ priv fn Sheet.set(s: Sheet, mut l: Look, name: str, v: str, up: Look) {
         }
         "backdrop-filter" => { l.glass = v != "none" }
         "opacity" => { l.dim = number(v) }
-        "overflow" => { l.cuts = v != "visible"; l.scrolls = v == "auto" }
-        "overflow-x" => { l.cuts = true }
+        "overflow" => { l.cuts = v != "visible"; l.scrolls = v == "auto"; l.slides = l.scrolls }
+        "overflow-x" => { l.cuts = true; l.slides = v == "auto" }
         "overflow-y" => { l.cuts = true; l.scrolls = v == "auto" }
         "rotate" => { l.turned = number(v) }
         "content" => { l.content = true }

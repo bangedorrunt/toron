@@ -135,10 +135,22 @@ priv fn Desk.menus(mut d: Desk) {
     }
 }
 
+/// What goes sideways is told from others of its name by how many come before.
+fn Desk.side_name(d: Desk, i: u32) -> str {
+    let name = d.page.name(i)
+    let n: u64 = 0
+    for k in 0..i { if d.page.looks[d.page.bits[k.to_u64()].look.to_u64()].slides && d.page.name(k) == name { n += 1 } }
+    "$name>$n"
+}
 /// Everything stays scrolled as it was; a thread stays at its end when you are there, and begins there.
-priv fn Desk.scrolls(mut d: Desk) {
+fn Desk.scrolls(mut d: Desk) {
     for i in 0..d.page.bits.len() {
-        let b = d.page.bits[i]
+        let b = d.page.bits[i].clone()
+        if d.page.looks[b.look.to_u64()].slides && !(b.kind is .Field) {
+            let broad = d.page.breadth(i.to_u32())
+            let most = broad - b.w
+            if most > 0.5 { d.page.bits[i].broad = broad; d.page.bits[i].slid = std.num.min(d.rolled.lookup(d.side_name(i.to_u32())) ?? 0.0, most) }
+        }
         if !d.page.looks[b.look.to_u64()].scrolls && !b.has("chat") { continue }
         let name = d.page.name(i.to_u32())
         let most = std.num.max(b.full - b.h, 0.0)

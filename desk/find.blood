@@ -10,7 +10,7 @@ pub fn Page.rect(p: Page, i: u32) -> (f32, f32, f32, f32) {
     while at != 0 {
         let c = p.bits[at.to_u64()]
         let l = p.looks[c.look.to_u64()]
-        if !first { y -= c.rolled }
+        if !first { y -= c.rolled; x -= c.slid }
         x += c.x
         y += c.y
         if !(c.kind is .Words) { x += l.moved.x + l.moved_of.x * c.w; y += l.moved.y + l.moved_of.y * c.h }
@@ -35,7 +35,7 @@ priv fn Page.seek(p: Page, i: u32, x: f32, y: f32, mut best: Option<u32>) {
         let (bx, by) = (x - b.x - if words { 0.0 } else { l.moved.x + l.moved_of.x * b.w }, y - b.y - if words { 0.0 } else { l.moved.y + l.moved_of.y * b.h })
         let in_it = bx >= 0.0 && by >= 0.0 && bx < b.w && by < b.h
         if in_it && !l.through && (!words || b.runs.is_empty()) { best = .Some(k) }
-        if in_it || !(l.cuts || l.scrolls) { p.seek(k, bx, by + b.rolled, mut best) }
+        if in_it || !(l.cuts || l.scrolls) { p.seek(k, bx + b.slid, by + b.rolled, mut best) }
     }
 }
 
@@ -63,6 +63,19 @@ pub fn Page.chain(p: Page, i: u32) -> Vec<u32> {
 /// The innermost from `i` out that `is`.
 pub fn Page.near(p: Page, i: u32, is: |Bit| -> bool) -> Option<u32> { for k in p.chain(i) { if is(p.bits[k.to_u64()]) { return .Some(k) } }; .None }
 pub fn Page.scroller(p: Page, i: u32) -> Option<u32> { for k in p.chain(i) { let b = p.bits[k.to_u64()]; if p.looks[b.look.to_u64()].scrolls && b.full > b.h + 0.5 { return .Some(k) } }; .None }
+
+/// How far to the right goes what stands in `i`.
+fn Page.breadth(p: Page, i: u32) -> f32 {
+    let b = p.bits[i.to_u64()]
+    let most: f32 = 0.0
+    for k in p.order(i) {
+        let c = p.bits[k.to_u64()]
+        let l = p.looks[c.look.to_u64()]
+        if l.shown { most = std.num.max(most, c.x + if c.kind is .Words || l.cuts || l.scrolls { c.w } else { std.num.max(c.w, p.breadth(k)) }) }
+    }
+    if b.kind is .Words { most } else { most + side(p.looks[b.look.to_u64()].pad.r, b.w) }
+}
+pub fn Page.slider(p: Page, i: u32) -> Option<u32> { for k in p.chain(i) { if p.bits[k.to_u64()].broad > p.bits[k.to_u64()].w + 0.5 { return .Some(k) } }; .None }
 
 pub fn Bit.has(b: Bit, class: str) -> bool { b.class.contains(" $class ") }
 /// The first there is with this class.

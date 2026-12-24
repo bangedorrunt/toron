@@ -50,7 +50,17 @@ pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys
             if held is .Some(i) && d.page.hit(x, y) is .Some(k) && d.page.chain(k).contains(i) { d.press(i) }
         }
         .Leave => { d.page.over = [] }
-        .Wheel { x, y, dy } => {
+        .Wheel { x, y, dx, dy } => {
+            if dx.abs() > dy.abs() {
+                if d.page.hit(x, y) is .Some(k) && d.page.slider(k) is .Some(i) {
+                    let b = d.page.bits[i.to_u64()]
+                    let to = std.num.max(0.0, std.num.min(b.slid + dx, b.broad - b.w))
+                    d.page.bits[i.to_u64()].slid = to
+                    d.rolled.insert(d.side_name(i), to)
+                    d.point()
+                }
+                return
+            }
             let at: Option<u32> = if d.page.hit(x, y) is .Some(k) { d.page.scroller(k) } else { .None }
             if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy) }
         }

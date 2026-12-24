@@ -149,6 +149,31 @@ test "words of a thread are marked by a hand and copied, a broken line as one" {
     } }
 }
 
+test "code that is too wide goes sideways, each piece by itself, and no further than its end" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(700.0, 500.0)?
+        let long = "x".repeat(400)
+        d.page = page_of(mut d.sheet, app.html("div", "md", "<pre><code>$long\nend</code></pre><pre><code>$long</code></pre><pre><code>short</code></pre>"), [])
+        d.page.lay(mut d.ruler, d.wide, d.tall)
+        d.scrolls()
+        let all = [i.to_u32() for i in 0..d.page.bits.len() if d.page.bits[i].tag == "pre"]
+        assert all.len() == 3
+        let (x, y, w, _) = d.page.rect(all[0])
+        d.on(.Wheel { x: x + 30.0, y: y + 14.0, dx: 50.0, dy: 2.0 })
+        let slid = [d.page.bits[i.to_u64()].slid for i in all]
+        assert slid[0] == 50.0 && slid[1] == 0.0 && slid[2] == 0.0
+        let words = all[0] + 0
+        for i in 0..d.page.bits.len() { if d.page.bits[i].text == long && d.page.near(i.to_u32(), { b => b.tag == "pre" }) == .Some(all[0]) && d.page.bits[i].runs.is_empty() { words = i.to_u32() } }
+        assert (d.page.rect(words).0 - x + 50.0 - 14.0).abs() < 1.0
+        d.on(.Wheel { x: x + 30.0, y: y + 14.0, dx: 100000.0, dy: 0.0 })
+        let (at, _, broad, _) = d.page.rect(words)
+        assert (at + broad + 14.0 - x - w).abs() < 2.0
+        let (_, y2, _, _) = d.page.rect(all[2])
+        d.on(.Wheel { x: x + 30.0, y: y2 + 14.0, dx: 50.0, dy: 0.0 })
+        assert d.page.bits[all[2].to_u64()].slid == 0.0
+    } }
+}
+
 test "an answer is copied as words" {
     assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
 }

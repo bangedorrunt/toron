@@ -8,7 +8,7 @@ pub enum Say {
     Move { x: f32, y: f32 }
     Up { x: f32, y: f32 }
     Leave
-    Wheel { x: f32, y: f32, dy: f32 }
+    Wheel { x: f32, y: f32, dx: f32, dy: f32 }
     Key { key: ui.KeyIn, mods: ui.Mods }
     Text { text: str }
     /// Letters that are still being put together.
@@ -64,7 +64,7 @@ priv fn Page.apart(p: Page, i: u32) -> bool {
     if b.kind is .Icon | .Field | .Drawing { return true }
     if b.kind is .Words { return false }
     let l = p.looks[b.look.to_u64()]
-    l.scrolls || !b.rows.is_empty() || l.glass || l.cast.a > 0.0 || l.fades is .Some(_) || !l.glows.is_empty() || l.cuts && (l.round[0] > 0.0 || b.full > b.h + 0.5) || l.stand is .Window || l.over > 0
+    l.scrolls || !b.rows.is_empty() || l.glass || l.cast.a > 0.0 || l.fades is .Some(_) || !l.glows.is_empty() || l.cuts && (l.round[0] > 0.0 || b.full > b.h + 0.5 || b.broad > b.w + 0.5) || l.stand is .Window || l.over > 0
 }
 
 /// Sorts what stands in `i` into what is painted on its box and what comes over it.
@@ -98,7 +98,7 @@ pub fn Page.show(p: Page, icons: Icons, mut v: ui.View<Say>) {
             .Move => { let now = if p.hit(e.x, e.y) is .Some(k) { p.chain(k) } else { [] }; if now == p.over && !p.pulled { .Take } else { .Send(.Move { x: e.x, y: e.y }) } }
             .Up { .. } => .Send(.Up { x: e.x, y: e.y })
             .Leave => .Send(.Leave)
-            .Wheel { dy, .. } => .Send(.Wheel { x: e.x, y: e.y, dy })
+            .Wheel { dx, dy, .. } => .Send(.Wheel { x: e.x, y: e.y, dx, dy })
             .Key { key, .. } => .Send(.Key { key, mods: e.mods })
             .Text { text } => .Send(.Text { text: text.clone() })
             .Composing { text, .. } => .Send(.Mark { text: text.clone() })
@@ -111,7 +111,7 @@ pub fn Page.show(p: Page, icons: Icons, mut v: ui.View<Say>) {
 priv fn Page.inside(p: Page, i: u32, dim: f32, on: Ink, icons: Icons, see: (f32, f32), mut v: ui.View<Say>) {
     let flat: Vec<Put> = []
     let over: Vec<Put> = []
-    p.sorted(i, 0.0, 0.0, dim, on, see, mut flat, mut over)
+    p.sorted(i, 0.0 - p.bits[i.to_u64()].slid, 0.0, dim, on, see, mut flat, mut over)
     for f in flat { if !(p.bits[f.bit.to_u64()].kind is .Words) { p.paint(f, mut v) } }
     for f in flat { if p.bits[f.bit.to_u64()].kind is .Words { p.write(f, mut v) } }
     // What stands higher comes later.
@@ -210,6 +210,12 @@ priv fn Page.put(p: Page, f: Put, icons: Icons, mut v: ui.View<Say>) {
                 v.stack(key, size) { mut v =>
                     if !l.glows.is_empty() { v.canvas_static("light", ui.Size { w: b.w, h: b.h }) { mut c => for (glow, w, h, x, y) in l.glows { light(glow, w, h, x * b.w, y * b.h, on, mut c) } } }
                     p.inside(f.bit, f.dim, on, icons, ALL, mut v)
+                }
+                if b.broad > b.w + 0.5 && p.over.contains(f.bit) {
+                    let long = std.num.max(b.w * b.w / b.broad, 28.0)
+                    v.stack("side at", placed(3.0 + (b.w - 6.0 - long) * b.slid / (b.broad - b.w), b.h - 8.0, mut v)) { mut v =>
+                        v.rect("side", ui.Box { w: .Fixed { pt: long }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { radius: 2.5, bg: .Some(Ink { a: 0.28, ..l.color }.shown(1.0)) }) })
+                    }
                 }
             }
         }

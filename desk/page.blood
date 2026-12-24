@@ -40,6 +40,9 @@ pub struct Bit {
     pub secret: bool = false
     /// How far it is scrolled.
     pub rolled: f32 = 0.0
+    /// How wide what is in it is, and how far it is moved sideways.
+    pub broad: f32 = 0.0
+    pub slid: f32 = 0.0
     /// The rows of a field, as they stand in it.
     pub rows: Vec<(u64, u64)> = []
     pub slide: bool = false
