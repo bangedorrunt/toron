@@ -178,6 +178,17 @@ async function copied(b) {
   b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
 }
 
+// What is marked in an answer, or all of it, goes into the field as a quote, above what stands there.
+let marked = ''
+document.addEventListener('selectionchange', () => { const s = document.getSelection(), at = s?.anchorNode?.parentElement?.closest('.msg'); if (at && String(s).trim()) marked = { at, text: String(s) } })
+function quoted(b, root, app) {
+  const at = b.closest('.msg'), said = marked.at === at ? marked.text : at.querySelector('.md').innerText ?? at.querySelector('.md').textContent, field = root.querySelector('.compose textarea')
+  marked = ''
+  if (!field) return
+  field.value = said.trim().slice(0, 4000).split('\n').map(l => `> ${l}`.trimEnd()).join('\n') + '\n\n' + field.value
+  app.event('input', field, field.value); field.focus(); field.selectionStart = field.selectionEnd = field.value.length
+}
+
 // Reads an answer with a voice of the device itself; a second press ends it.
 function read_out(b) {
   const says = globalThis.speechSynthesis
@@ -212,9 +223,10 @@ export function listen(root, app, tell = () => {}) {
       pick.addEventListener('change', () => attach(field, [...pick.files], tell))
       return pick.click()
     }
-    const copy = ev.target.closest('[data-copy], .copy'), aloud = ev.target.closest('[data-aloud]')
+    const copy = ev.target.closest('[data-copy], .copy'), aloud = ev.target.closest('[data-aloud]'), quote = ev.target.closest('[data-quote]')
     if (copy) return copied(copy)
     if (aloud) return read_out(aloud)
+    if (quote) return quoted(quote, root, app)
     move.pressed(ev.target.closest('button'))
     if (app.event('click', ev.target)) ev.preventDefault()
   })
@@ -223,6 +235,8 @@ export function listen(root, app, tell = () => {}) {
     const el = ev.target
     app.event('input', el, el.value)
     if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
+    // A `/` alone asks what can be done from here.
+    if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })

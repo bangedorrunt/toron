@@ -58,6 +58,7 @@ fn Model.on_words(m: Model, r: Room, on: str) -> str { m.model_words(r.hub, on) 
 fn Model.model_words(m: Model, hub: str, on: str) -> str {
     let r = core.runs_of(on)
     let name = if r.model == "" { harness_name(r.harness) } else if m.known(hub, on) is .Some(x) { x.name } else { short_name(r.model) }
+    if r.account != "" { name = "$name · ${r.account}" }
     if r.effort == "" { name } else { "$name, ${std.text.lower(effort_word(r.effort))}" }
 }
 

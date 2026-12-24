@@ -7,6 +7,8 @@ pub struct Find {
     pub pick: u64 = 0
     /// Where the name goes that is picked, in place of the `@` typed there, instead of going there.
     pub into: Option<To> = .None
+    /// It came up at a `/`: what can be done from the field it was typed into.
+    pub from: Option<To> = .None
 }
 
 pub struct Hit {
@@ -60,8 +62,84 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     let whole = std.text.lower(text.trim())
     for h in all { if std.text.lower(h.name) == whole { hits.push(h.clone()) } }
     for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { if std.text.lower(all[r.index].name) != whole { hits.push(all[r.index].clone()) } }
+    if !naming { said_in(m, whole, mut hits) }
     Find { text: text.clone(), hits }
 }
+
+/// Threads in which somebody said `what`, the newest first, with the place where they did.
+priv fn said_in(m: Model, what: str, mut hits: Vec<Hit>) {
+    if what.len() < 3 { return }
+    let most = hits.len() + 8
+    for (i, t, _) in m.threads() {
+        let r = m.rooms[i]
+        let place = Place.Thread { room: r.who.clone(), ask: t[0] }
+        if hits.any({ h => h.place == place }) { continue }
+        for k in 0..r.world.asks.len() {
+            let a = r.world.asks.len() - 1 - k
+            let ask = r.world.asks[a]
+            if !t.contains(r.world.root(a)) { continue }
+            let there = around(ask.text, what)
+            if there == "" && ask.end is .Paid { said } && !(ask.kind is .Work { .. }) { there = around(said, what) }
+            if there == "" { continue }
+            hits.push(Hit { place: place.clone(), what: "${r.name} · $there", name: title_of(r.world.asks[t[0]].text), picture: "message-square" })
+            break
+        }
+        if hits.len() >= most { return }
+    }
+}
+
+/// The words around `what` in `text`, or nothing.
+fn around(text: str, what: str) -> str {
+    let low = std.text.lower(text)
+    let i = std.text.find(low, what) ?? return ""
+    // Some letters are longer in small; there the place is only near.
+    let i = std.num.min(i, text.len())
+    let from = std.text.floor_char_boundary(text, if i > 40 { i - 40 } else { 0 })
+    let to = std.text.floor_char_boundary(text, std.num.min(text.len(), i + what.len() + 60))
+    "${if from > 0 { "…" } else { "" }}${std.text.join(std.text.split_whitespace(text[from..to]), " ")}${if to < text.len() { "…" } else { "" }}"
+}
+
+/// What a `/` offers in the field for `to`, as far as `text` fits.
+pub fn Find.doing(m: Model, to: To, text: str) -> Find {
+    let room = m.goes(to)
+    let r = m.room_of(room)
+    let (_, seat) = m.about()
+    let all: Vec<Hit> = []
+    if to is .New { all.push(m.deed(if m.plan { "Start without showing the plan" } else { "Plan first" }, "Nobody starts before you have seen how", "list-checks", .Plan)) }
+    for i in 0..r.world.recipes.len() {
+        if r.world.recipes[i].gone { continue }
+        let one = flow.Recipe.of(r.world.recipes[i].text) ?? continue
+        let asks = one.needs.any({ n => n.is is .None })
+        all.push(m.deed("Run ${one.name}", if one.about == "" { "Workflow" } else { first_line(one.about) }, "list-checks", if asks { .Go(.Recipe { room: room.clone(), id: .Some(i) }) } else { .Cook { room: room.clone(), does: .Start { id: i, given: [], to: .None } } }))
+    }
+    for (name, command) in r.acts(m) { all.push(m.deed(name, command, "play", .Act { room: room.clone(), name: name.clone() })) }
+    // What the project has written down for its agents: the words that call for it go into the field.
+    let skills: Vec<str> = []
+    for f in r.files {
+        let p = f.split("/")
+        if p.len() < 3 || p[p.len() - 1] != "SKILL.md" || p[p.len() - 3] != "skills" { continue }
+        let name = p[p.len() - 2].clone()
+        if skills.contains(name) { continue }
+        skills.push(name.clone())
+        all.push(m.deed("Use $name", "Skill of this project", "sparkles", .Draft { to: to.clone(), text: "Use the skill $name. " }))
+    }
+    if seat != 0 {
+        all.push(m.deed("As an automation", "At set times, again and again", "alarm-clock", .Sketch { room: room.clone(), to: seat, when: "0 9 * * 1-5", words: "" }))
+        all.push(m.deed("Settings of ${r.world.seats[seat].name}", "Its model, its words, its crew", "user-round", .Go(.Captain { room: room.clone(), seat })))
+    }
+    if !m.kept.stash.is_empty() { all.push(m.deed("Bring back what you put by", first_line(m.kept.stash[m.kept.stash.len() - 1]), "bookmark", .Stash(to.clone()))) }
+    if !(to is .New) { all.push(m.deed("New thread", "", "square-pen", .New)) }
+    let hits: Vec<Hit> = []
+    if text.trim() == "" { for h in all { hits.push(h.clone()) } } else {
+        let names: Vec<str> = []
+        for h in all { names.push(h.name.clone()) }
+        let matcher = fuzzy.Matcher.new(.Smart)
+        for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { hits.push(all[r.index].clone()) }
+    }
+    Find { text: text.clone(), hits, from: .Some(to.clone()) }
+}
+
+priv fn Model.deed(m: Model, name: str, what: str, picture: str, move act: Msg) -> Hit { Hit { place: m.at.clone(), what: what.clone(), name: name.clone(), act: .Some(act), picture: picture.clone() } }
 
 fn finder(f: Find) -> Node {
     let rows: Vec<Node> = []
@@ -70,7 +148,7 @@ fn finder(f: Find) -> Node {
         rows.push(el("button", if i == f.pick { "pick on" } else { "pick" }, [icon(h.picture), el("span", "grow cut", [text(h.name), words("small", "cut", h.what)])]).when("click", if h.act is .Some(act) { act.clone() } else { .TakeThis(h.place.clone()) }))
     }
     if rows.is_empty() { rows.push(words("div", "lab", "Nothing by that name")) }
-    let hint = if f.into is .Some(_) { "Name a thread, an agent or a file" } else { "Search threads, captains, files, or say what to do" }
+    let hint = if f.from is .Some(_) { "What do you want to do?" } else if f.into is .Some(_) { "Name a thread, an agent or a file" } else { "Search threads, captains, files, or say what to do" }
     let field = El {
         tag: "input"
         attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("placeholder", hint.clone()), ("aria-label", hint), ("value", f.text.clone())]

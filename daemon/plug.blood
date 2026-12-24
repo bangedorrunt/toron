@@ -63,6 +63,11 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         let env = env_lines(setting(h.repo, "$harness/env"))
         for x in launch.env { env.push(x.clone()) }
         launch.env = env
+        // Another account never quietly becomes the usual one.
+        let account = core.runs_of(on).account
+        if account != "" {
+            if account_env(setting(h.repo, "$harness/accounts"), account, std.sys.Env.var("HOME") ?? "") is .Some(more) { for x in more { launch.env.push(x.clone()) } } else { launch.argv = ["sh", "-c", "echo \"$$0\"; exit 1", "The settings name no account \"$account\" for $harness."] }
+        }
     }
     // Its tools and its brief come from processes of its own, which know from here who they are for.
     for one in ["TORON_ME=$me", "TORON_HARNESS=$harness", "TORON_REPO=${h.repo}", "TORON_HOUSE=${h.dir}", "TORON_SEAT=${h.world.handle(seat)}"] { launch.env.push(one.clone()) }

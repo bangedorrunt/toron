@@ -56,6 +56,10 @@ names none. In a terminal it goes behind the model: `claude:opus#high`.
 agents are told, what they may run, what everything has to pass, what is pushed, how many a crew has, and commands of
 yours to run by a press. How the app looks, sounds and answers to keys is kept per device.
 
+A harness can have **more than one account**: Settings, Agents and models, Other accounts takes a name and what is
+different for it, like `work: CLAUDE_CONFIG_DIR=~/.claude-work`. It stands on the menu of models then, in a terminal as
+`claude@work:opus`, and its pane asks you to sign in the first time. A limit holds for the one account that reached it.
+
 Agents may use **MCP servers** of yours, in each project only those its settings name: `notes: npx -y some-server`, or an
 https address and its headers, with `$KEY` where a key of the project belongs. toron starts them, passes their tools on
 and keeps their keys to itself; agents see no server of another project, and none that their harness is set up with

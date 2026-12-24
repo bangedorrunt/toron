@@ -113,6 +113,8 @@ pub enum Msg {
     Seek { text: str }
     /// An `@` was typed: whatever is picked next is named there.
     Mention { to: To }
+    /// A `/` in an empty field: what can be done from there.
+    Slash { to: To }
     Pick { by: i64 }
     Take
     TakeThis { place: Place }
@@ -604,14 +606,15 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
         .Seek(text) => m.seek(text)
         .Mention(to) => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); m.find = .Some(next) }
+        .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
             if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }
         }
-        .Take => if m.find is .Some(f) && f.pick < f.hits.len() { let (into, hit) = (f.into.clone(), f.hits[f.pick].clone()); m.take(into, hit) }
+        .Take => if m.find is .Some(f) && f.pick < f.hits.len() { let (f, hit) = (f.clone(), f.hits[f.pick].clone()); m.take(f, hit) }
         .TakeThis(place) => {
             let f = m.find.clone() ?? return
-            for h in f.hits { if h.place == place { m.take(f.into, h); return } }
+            for h in f.hits { if h.place == place { m.take(f, h.clone()); return } }
         }
     }
 }
@@ -771,15 +774,17 @@ priv fn Model.files_of(mut m: Model) {
 }
 
 fn Model.seek(mut m: Model, text: str) {
+    if m.find is .Some(f) && f.from.clone() is .Some(to) { m.find = .Some(Find.doing(m, to, text)); return }
     let next = Find.over(m, text, m.find is .Some(f) && f.into is .Some(_))
     if m.find is .Some(f) { next.into = f.into.clone() }
     m.find = .Some(next)
 }
 
 /// Goes to what was found, or names it where the `@` stands.
-priv fn Model.take(mut m: Model, into: Option<To>, h: Hit) {
+priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     m.find = .None
-    let .Some(to) = into else { if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place.clone()) }; return }
+    if f.from.clone() is .Some(to) { m.set_draft(to, "") }
+    let .Some(to) = f.into.clone() else { if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place.clone()) }; return }
     let text = m.draft(to)
     let at = std.text.rfind(text, "@") ?? text.len()
     m.set_draft(to, "${text[..at]}${h.called()} ${if at < text.len() { text[at + 1..].clone() } else { "" }}")

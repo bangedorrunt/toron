@@ -237,7 +237,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
             btn("Leave it in", "sm", .LeaveKey(to.clone()))
         ]).keyed("key"))
     }
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("mod+Enter", if m.pref("enter") == "mod" { .Send(to.clone()) } else { .Other(to.clone()) })]
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", if m.pref("enter") == "mod" { .Send(to.clone()) } else { .Other(to.clone()) })]
     if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
     if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to.clone()))) }
     let field: Vec<(str, str)> = [("rows", if big { "3" } else { "1" }), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft.clone())]

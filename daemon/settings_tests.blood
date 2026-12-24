@@ -32,3 +32,9 @@ test "two projects in folders of one name keep their panes apart" {
         assert panes_under("/t", "/work/app") == "app" && panes_under("/t", "/play/app") == "play-app"
     }
 }
+
+test "an account has an environment of its own, and one that nobody named has none" {
+    let all = "work: CLAUDE_CONFIG_DIR=~/.claude-work\nwork: X=a ~/b\nhome: Y=2"
+    assert account_env(all, "work", "/h") == .Some(["CLAUDE_CONFIG_DIR=/h/.claude-work", "X=a ~/b"]) && account_env(all, "home", "/h") == .Some(["Y=2"])
+    assert account_env(all, "wrok", "/h") is .None && account_env("", "work", "/h") is .None
+}

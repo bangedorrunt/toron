@@ -144,15 +144,25 @@ fn runs_menu(m: Model, slot: Slot) -> Node {
             let star = stars.contains(one.id)
             let fits = q == "" || std.text.lower("${one.name} ${one.id} ${harness_name(h)}").contains(q)
             if !fits || q == "" && !star && h != rail { continue }
-            let next = core.Runs { harness: h.clone(), model: one.id.clone(), effort: if one.efforts.contains(now.effort) { now.effort.clone() } else { "" } }
+            let next = core.Runs { harness: h.clone(), account: if now.harness == h { now.account.clone() } else { "" }, model: one.id.clone(), effort: if one.efforts.contains(now.effort) { now.effort.clone() } else { "" } }
             let row = model_row(m, slot, hub, h, one, star, now.harness == h && now.model == one.id, next.word(), q != "" || star && h != rail)
             if star { starred.push(row) } else { rows.push(row) }
             if first is .None { first = .Some(next.word()) }
         }
     }
     let list: Vec<Node> = []
+    // Whose sign-in it uses, where there is more than one.
+    let accounts = core.accounts_in(m.there(hub, 0, "$rail/accounts") ?? "")
+    if q == "" && rail != "" && !accounts.is_empty() {
+        let here = if now.harness == rail { now.clone() } else { core.Runs { harness: rail.clone(), model: "", effort: "" } }
+        let pills: Vec<Node> = []
+        let every: Vec<str> = [""]
+        for x in accounts { every.push(x.clone()) }
+        for name in every { let next = here.clone(); next.account = name.clone(); let is = now.harness == rail && now.account == name; pills.push(words("button", if is { "tab on" } else { "tab" }, if name == "" { "Usual account" } else { name }).with("aria-pressed", if is { "true" } else { "false" }).when("click", .Took { slot: slot.clone(), on: next.word() })) }
+        list.push(el("div", "slide pills", pills).with("role", "group").with("aria-label", "Account"))
+    }
     if q == "" && may_be_none(slot) { list.push(el("button", "pick", [el("span", "grow", [text(none_word(slot))]), if on == "" { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: "" })) }
-    if q == "" && rail != "" { let own = core.Runs { harness: rail.clone(), model: "", effort: if m.efforts(hub, rail).contains(now.effort) { now.effort.clone() } else { "" } }; list.push(el("button", "pick", [el("span", "grow", [text("Its own choice"), words("small", "", "What ${harness_name(rail)} is set to on ${m.machine(hub)}")]), if now.harness == rail && now.model == "" { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: own.word() })) }
+    if q == "" && rail != "" { let own = core.Runs { harness: rail.clone(), account: if now.harness == rail { now.account.clone() } else { "" }, model: "", effort: if m.efforts(hub, rail).contains(now.effort) { now.effort.clone() } else { "" } }; list.push(el("button", "pick", [el("span", "grow", [text("Its own choice"), words("small", "", "What ${harness_name(rail)} is set to on ${m.machine(hub)}")]), if now.harness == rail && now.model == "" { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: own.word() })) }
     if !starred.is_empty() { list.push(words("div", "lab", "Starred")); for x in move starred { list.push(x) }; if !rows.is_empty() && q == "" { list.push(words("div", "lab", harness_name(rail))) } }
     for x in move rows { list.push(x) }
     // A name no list has can still be right.

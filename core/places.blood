@@ -66,21 +66,44 @@ pub struct Model { pub id: str, pub name: str, pub free: bool = false, pub effor
 /// What a seat runs on is one word: `harness:model`, and `#effort` behind it when it is to think that
 /// hard. This is where the word is taken apart.
 @derive(Eq, Show)
-pub struct Runs { pub harness: str, pub model: str, pub effort: str }
+pub struct Runs { pub harness: str, pub model: str, pub effort: str, pub account: str = "" }
 
+/// `claude@work:opus#high`: Claude Code as it is signed in for `work`, its model and how hard it thinks.
+/// All but the harness may be left out.
 pub fn runs_of(on: str) -> Runs {
     let at = std.text.find(on, ":") ?? on.len()
-    let harness = on[..at].clone()
-    let rest = on[at..].clone()
+    let model = if at < on.len() { on[at + 1..].clone() } else { "" }
     // What another program or repository is called is its own business.
-    if harness == "sh" || harness == "toron" { return Runs { harness, model: if rest == "" { "" } else { rest[1..].clone() }, effort: "" } }
-    let whole = if rest == "" { harness.clone() } else { rest.clone() }
-    let cut = std.text.rfind(whole, "#") ?? return Runs { harness, model: if rest == "" { "" } else { rest[1..].clone() }, effort: "" }
-    let effort = whole[cut + 1..].clone()
-    if rest == "" { Runs { harness: whole[..cut].clone(), model: "", effort } } else { Runs { harness, model: whole[1..cut].clone(), effort } }
+    if on[..at] == "sh" || on[..at] == "toron" { return Runs { harness: on[..at].clone(), model, effort: "" } }
+    let harness = on[..at].clone()
+    let effort = ""
+    // How hard it thinks stands last, whatever stands before it.
+    if at < on.len() { if (try std.text.rfind(model, "#")) is .Ok(i) { effort = model[i + 1..].clone(); model = model[..i].clone() } }
+    else if (try std.text.rfind(harness, "#")) is .Ok(i) { effort = harness[i + 1..].clone(); harness = harness[..i].clone() }
+    let account = ""
+    if (try std.text.find(harness, "@")) is .Ok(i) { account = harness[i + 1..].clone(); harness = harness[..i].clone() }
+    Runs { harness, model, effort, account }
 }
 
-pub fn Runs.word(r: Runs) -> str { "${r.harness}${if r.model == "" { "" } else { ":${r.model}" }}${if r.effort == "" { "" } else { "#${r.effort}" }}" }
+pub fn Runs.word(r: Runs) -> str { "${r.harness}${if r.account == "" { "" } else { "@${r.account}" }}${if r.model == "" { "" } else { ":${r.model}" }}${if r.effort == "" { "" } else { "#${r.effort}" }}" }
+
+/// The accounts that a setting names, each once: `work: NAME=value` a line.
+pub fn accounts_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        let i = std.text.find(l, ":") ?? continue
+        let name = l[..i].trim()
+        if name != "" && name.len() <= 40 && std.bytes.of_str(name).all({ b => b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' }) && !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// What is different for account `name`, a variable a line.
+pub fn account_in(text: str, name: str) -> str {
+    let out: Vec<str> = []
+    for l in text.split("\n") { let i = std.text.find(l, ":") ?? continue; if l[..i].trim() == name { out.push(l[i + 1..].trim()) } }
+    std.text.join(out, "\n")
+}
 
 /// The same without how hard it thinks: a limit is the model's, whatever it was told.
 pub fn bare(on: str) -> str { let r = runs_of(on); r.effort = ""; r.word() }

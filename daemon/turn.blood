@@ -115,7 +115,10 @@ pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) ne
 }
 
 /// Where the id of `seat`'s session is kept. One harness cannot go on with another's.
-pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/session-${core.runs_of(h.runs_on(seat)).harness}" }
+pub fn House.session_file(h: House, seat: u64) -> str { "${h.dir}/seats/${h.world.handle(seat)}/session-${signed_in(h.runs_on(seat))}" }
+
+/// A harness and the account it runs on: the sessions of one are unknown to the other.
+priv fn signed_in(on: str) -> str { let r = core.runs_of(on); if r.account == "" { r.harness.clone() } else { "${r.harness}@${r.account}" } }
 
 /// What the process of `seat` was started on, as `harness:model`.
 fn House.runs_on(h: House, seat: u64) -> str { let s = h.world.seats[seat]; if s.runs == "" { s.model.clone() } else { s.runs.clone() } }

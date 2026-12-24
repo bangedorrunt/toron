@@ -65,6 +65,13 @@ fn env_lines(text: str) -> Vec<str> {
     out
 }
 
+/// What is different in the environment of `account`, as `all` names it, or nothing when it does not. A
+/// `~` at the start of a value is `home`: no shell comes between that would say so.
+fn account_env(all: str, account: str, home: str) -> Option<Vec<str>> {
+    if !core.accounts_in(all).contains(account) { return .None }
+    .Some([if (try std.text.find(x, "=~/")) is .Ok(i) && !x[..i].contains("=") { "${x[..i]}=$home${x[i + 2..]}" } else { x.clone() } for x in env_lines(core.account_in(all, account))])
+}
+
 /// How a harness is asked something, as it is set up on this machine.
 fn harness_here(h: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<str> = ["env"]

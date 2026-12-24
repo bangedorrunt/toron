@@ -747,3 +747,52 @@ test "a workflow is written, run and followed in its thread" {
     m.log("1", 52_200, .Answer { by: core.YOU, epoch: 0, ask: q, ok: true, text: "Hold" })
     assert m.says("Ended at Ship it?")
 }
+
+test "words are found inside threads, and a slash offers what can be done from there" {
+    let m = started("Make the weather faster")?
+    let e = m.wakes(1)
+    m.log("1", 5000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It was the barometer that held everything up, on every reading." })
+    m.on(.Find)
+    m.on(.Seek("barometer"))
+    let f = m.find.clone() ?? Find { text: "", hits: [] }
+    assert f.hits.len() == 1 && f.hits[0].what == "lantern · It was the barometer that held everything up, on every reading."
+    m.on(.Take)
+    assert m.at == .Thread { room: "1", ask: 0 }
+    assert around("One\ntwo three", "two") == "One two three" && around("none", "two") == ""
+    // The slash goes away with what is picked.
+    m.log("1", 6000, .Recipe(.Keep { id: .None, text: "# Release\n## Go\n```sh\ntrue\n```" }))
+    m.rooms[0].files = ["src/a.rs", ".agents/skills/diagrams/SKILL.md", ".claude/skills/diagrams/SKILL.md"]
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "/" })
+    m.on(.Slash(.New))
+    assert m.says("Plan first") && m.says("Run Release") && m.says("Use diagrams") && m.says("As an automation")
+    assert m.find is .Some(f) && f.hits.filter({ h => h.name == "Use diagrams" }).len() == 1
+    m.on(.Seek("diag"))
+    m.on(.Take)
+    assert m.draft(.New) == "Use the skill diagrams. " && m.find is .None
+    m.on(.Draft { to: .New, text: "/" })
+    m.on(.Slash(.New))
+    m.on(.Take)
+    assert m.plan && m.draft(.New) == ""
+    m.on(.Slash(.New))
+    m.on(.Seek("rele"))
+    m.on(.Take)
+    assert m.out[m.out.len() - 1].body is .Some(b) && b.contains("Start")
+}
+
+test "a harness with more than one account shows them where a model is chosen" {
+    let m = started("Go")?
+    let s = state(["lantern"])
+    let kept = "work: CLAUDE_CONFIG_DIR=~/.claude-work\nnot a line\nwork: X=1"
+    s.marks = [core.Mark { key: "set/claude/accounts", value: "=$kept" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Runs(.Seat { room: "1", seat: 1, field: "model" }))
+    assert m.says("Usual account") && m.times_said("work") == 1
+    let next = core.runs_of("claude@work:opus#high")
+    assert next == core.Runs { harness: "claude", account: "work", model: "opus", effort: "high" } && next.word() == "claude@work:opus#high"
+    assert core.runs_of("claude@work").word() == "claude@work" && core.runs_of("claude#low") == core.Runs { harness: "claude", model: "", effort: "low" } && core.runs_of("sh:a@b#c").model == "a@b#c"
+    assert core.bare("claude@work:opus#high") == "claude@work:opus" && core.account_in(kept, "work") == "CLAUDE_CONFIG_DIR=~/.claude-work\nX=1"
+    m.log("1", 9000, .Lead { seat: .Some(1), post: core.Post { name: "ada", model: "claude@work:opus" } })
+    assert m.says("work") && !m.says("claude@work")
+}

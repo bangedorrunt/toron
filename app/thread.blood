@@ -351,6 +351,7 @@ priv fn now_line(m: Model, r: Room, t: Vec<u64>) -> Node {
 priv fn came_out(m: Model, r: Room, a: u64, name: str) -> Vec<Node> {
     let out: Vec<Node> = [who_line(name, "captain"), flowing(m, r.times.ended[a], html("div", "md", r.asked[a].end)).keyed("said")]
     let under: Vec<Node> = [el("button", "tool", [icon("copy")]).with("data-copy", "").with("aria-label", "Copy the answer").with("title", "Copy the answer")]
+    under.push(el("button", "tool", [icon("text-quote")]).with("data-quote", "").with("aria-label", "Quote it, or what you marked in it").with("title", "Quote it, or what you marked in it"))
     if m.yes("aloud") { under.push(el("button", "tool", [icon("volume-2")]).with("data-aloud", "").with("aria-label", "Read it aloud").with("title", "Read it aloud")) }
     out.push(el("div", "under", under).keyed("under"))
     let landed: Vec<u64> = []
