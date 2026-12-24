@@ -244,7 +244,8 @@ impl verify.Temporal<Shop, Pick, Want, Push> for Close {
     fn holds(_m: Self, p: Want, s: Shop) -> bool {
         match p {
             .Told(n) => n >= s.w.seats.len() || s.w.held(n) || s.w.duties(n).all({ a => s.w.asks[a].told })
-            .Fits(n) => n >= s.w.seats.len() || !s.procs.any({ p => p.seat == n }) || s.w.fits(n)
+            // Written out again on purpose, so a mistake in `World.fits` shows.
+            .Fits(n) => n >= s.w.seats.len() || !s.procs.any({ p => p.seat == n }) || s.w.seats[n].runs == s.w.next_model(n) && s.w.seats[n].shown == s.w.seats[n].panes
             .Over(n) => n >= s.w.seats.len() || !s.procs.any({ p => p.seat == n && s.w.over(Life { seat: n, epoch: p.epoch }) })
         }
     }

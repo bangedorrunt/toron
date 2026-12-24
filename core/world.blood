@@ -820,9 +820,9 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             // Out of allowance it stays, whatever becomes of the process.
             if !(w.seats[seat].at is .Capped) { w.seats[seat].at = .Off }
             w.seats[seat].ear = false
+            for a in w.duties(seat) { w.asks[a].told = false }
             if mid {
                 w.seats[seat].crashes += 1
-                for a in w.duties(seat) { w.asks[a].told = false }
                 if w.seats[seat].crashes >= w.limits.crashes {
                     w.seats[seat].crashes = 0
                     for a in w.duties(seat) { w.raise(a, if why == "" { "lost its session ${w.limits.crashes} times" } else { "lost its session ${w.limits.crashes} times, last with: $why" }) }

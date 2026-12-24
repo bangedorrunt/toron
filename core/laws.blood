@@ -23,8 +23,9 @@ pub fn World.broken(w: World) -> Option<str> {
         open = true
         if w.ready(a) || w.in_flight(a) || ask.held { movable = true }
         if ask.held && (ask.parent is .Some(_) || !(ask.kind is .Reply { .. })) { return .Some("only an objective waits with a plan") }
+        if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Off { return .Some("nothing counts as told that no process has heard") }
         // An idle seat that has been told of a duty would sit on it for ever.
-        if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle | .Off && !w.rings(s) { return .Some("a duty always rings an idle seat") }
+        if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle && !w.rings(s) { return .Some("a duty always rings an idle seat") }
     }
     if open && !movable { return .Some("while anything is open, somebody can act") }
     for s in 1..w.seats.len() {

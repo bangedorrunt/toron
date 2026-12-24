@@ -19,6 +19,7 @@ priv fn tests(file: str) -> Vec<str> {
         x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
         x if x == F => ["flow/", "core.worlds where a workflow runs"]
         x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
+        x if x == K => ["core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
         // Every test of the rules.
         _ => ["core/"]
     }
