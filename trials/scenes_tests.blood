@@ -86,6 +86,20 @@ test "SC-11 a question to you waits through kill -9 and goes on with your answer
     assert heard.contains("Yes")
 } }
 
+test "an agent's turn ends while toron is starting again: that is heard, at its end as at a limit" { provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "Say hello")?
+    let _ = bo.start()?
+    h.kill()
+    let (heard, _) = all { bo.turn("rest"), h.back(1500) }
+    assert heard.contains("Say hello")
+    h.kill()
+    let _ = all { bo.fails("rate limit reset=9000000000000"), h.back(1500) }
+    assert h.world()?.seats[1].at is .Capped
+} }
+
 test "SC-12 a burst of 1,000 asks: none lost, none twice" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()

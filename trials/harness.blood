@@ -81,7 +81,7 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
         let more: u64 = if b.other() == "" { 0 } else { 1 }
         // Pi makes the session it does not find; the others end over it, and are started once more.
         let over: u64 = if name == "pi" { 0 } else { 1 }
-        if rings != asks + 6 + more + over { wrong.push("$rings rings for ${asks + 5 + more} asks, one limit and $over lost sessions") }
+        if rings != asks + 7 + more + over { wrong.push("$rings rings for ${asks + 6 + more} asks, one limit and $over lost sessions") }
         if exits != 4 + more + over { wrong.push("$exits processes ended, for two kills, one shutdown, $over lost sessions and ${1 + more} new choices") }
         for t in b.offers() { if t.contains("stray") || t.contains("other") { wrong.push("it was offered $t, of a server that this project does not name") } }
         // All that you typed there, each once, and nothing that toron said to it.
@@ -183,6 +183,15 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             b.settles(a, "it did not go on after you typed")?
             rest(3000)
             b.rests()?
+            // Its turn ends while toron is starting again.
+            b.limit("slow")?
+            let a = h.ask(.Some(1u64), "while toron is away")?
+            rest(4000)
+            h.kill()
+            b.limit("")?
+            rest(5000)
+            h.up()?
+            b.settles(a, "the end of its turn was not heard, with toron starting again")?
         }
         if n == 3 {
             // It uses the server that this project names, and has it no more once you take the line away.
@@ -217,9 +226,15 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             h.up()?
         }
         if n + 2 == asks {
-            // The provider says no for a while. The next ask waits for it and is then answered.
-            b.limit("70")?
+            // The provider says no for a while, which toron hears once it is there again. The next ask waits
+            // for it and is then answered.
+            b.limit("slow")?
             let a = h.ask(.Some(1u64), "while there is a limit")?
+            rest(4000)
+            h.kill()
+            b.limit("70")?
+            rest(6000)
+            h.up()?
             let _ = until(20_000, { => (h.world() catch { _ => return false }).seats[1].at is .Capped })
             let s = h.world()?.seats[1]
             if !(s.at is .Capped) { fail Broken { why: "a used up allowance was not noticed" } }

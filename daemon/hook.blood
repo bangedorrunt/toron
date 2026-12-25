@@ -1,11 +1,23 @@
 /// What a harness runs at its own boundaries, and any program that wants to be a seat may call.
 namespace toron
 
+/// A word that toron must not miss: said again until it hears it, since it may just be starting again.
+pub fn Caller.insist(c: Caller, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
+    loop {
+        return c.call("POST", path, body) catch { e => {
+            if !(e is .Away) || !seated() { fail e }
+            std.time.sleep(std.time.seconds(1))
+            continue
+        } }
+    }
+}
+
 /// A turn ended: answers at once when something is left to do, and otherwise waits, for as long as
 /// it takes, until there is news. What it is comes with the turn that starts. `None`: a turn is
 /// already under way, or the seat is somebody else's now.
 pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { WireError } {
-    let left = c.call("POST", "/turn/end", "")?
+    // What it heard already, just before it went away, it refuses.
+    let left = c.insist("/turn/end", "") catch { WireError.Status { code: 409, .. } => "", e => fail e }
     if left != "" { return .Some(left) }
     loop {
         // The daemon going away is no news: the line is made again.
@@ -21,11 +33,11 @@ pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { Wire
     }
 }
 
-/// Whether the seat's own process is gone, the one that watches this program.
-pub fn unseated() -> bool needs { std.sys.Host } {
-    let sits = std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0
-    sits > 0 && (try std.sys.Process.kill(sits, 0)) is .Err(_)
-}
+/// The seat's own process, the one that watches this program; 0 where there is none.
+priv fn watcher() -> u64 needs { std.sys.Host } { std.text.parse_u64(std.sys.Env.var("TORON_PID") ?? "") ?? 0 }
+/// Whether that is still here, and whether it is gone.
+priv fn seated() -> bool needs { std.sys.Host } { watcher() > 0 && !unseated() }
+pub fn unseated() -> bool needs { std.sys.Host } { watcher() > 0 && (try std.sys.Process.kill(watcher(), 0)) is .Err(_) }
 
 /// A turn starts: what there is to do and, with work that is new to this session, the code it most
 /// likely needs. It is read here, so that the daemon waits for nothing.
@@ -48,10 +60,10 @@ pub struct Work {
 }
 
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and
-/// starts the next.
-pub fn turn_word(c: Caller, word: str) -> u8 needs { std.sys.Host } {
+/// starts the next; `fail` says why in `text`.
+pub fn turn_word(c: Caller, word: str, text: str) -> u8 needs { std.sys.Host } {
     let text = try { if word == "rest" { if c.rest()? is .None { return 1 }
-        c.start()? } else if word == "start" { c.start()? } else { c.call("POST", "/turn/$word", "")? } } catch {
+        c.start()? } else if word == "start" { c.start()? } else { c.insist("/turn/$word", text)? } } catch {
         WireError.Status { text, .. } => return failed("toron: $text")
         _ => return failed("toron: no daemon on port ${c.port}")
     }

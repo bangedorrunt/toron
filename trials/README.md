@@ -43,6 +43,7 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | What happens | What toron does | Tried by |
 | --- | --- | --- |
 | toron is killed, or the machine loses power | The panes go on. Up again, toron waits a moment for whoever is still there to say so, and starts nobody twice | proved, storm |
+| An agent's turn ends, or fails at a limit, just while toron is starting again | Its harness says so again until toron hears it | scenes, storm, harness |
 | `toron down` | Every agent ends, and nothing is left behind. Up again, they go on where they were | storm, harness |
 | Ctrl-C in the terminal where the app runs | The app ends, and what it started goes on | the walk through the app |
 | `toron up` right after its end | It waits for the one before to let go of the log | storm |

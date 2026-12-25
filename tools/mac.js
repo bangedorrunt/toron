@@ -44,6 +44,9 @@ while true; do
 done
 `, work + '/lamp')
 
+  // By where it is, since its name may lead elsewhere; where nothing answers, that is said and not waited for.
+  const quits = () => run_('perl -e $1 osascript -e $2 2>&1', 'alarm 20; exec @ARGV', `tell application "${app}" to quit`)
+
   // Opened from a shell in some pane, whose words are not for toron.
   const opens = () => sh('REX_BLOCK=block:7 PATH=$2/private:$PATH open --env HOME=$2/house $1', app, work)
   opens()
@@ -84,13 +87,13 @@ done
   events.keystroke('And the second one'); delay(0.5); events.keyCode(36)
   need('what was typed is sent and answered', until(() => { look('typed'); n--; return find('And the second one') && words.filter(w => w[0].includes('is lit')).length > 1 }, 20), words.map(w => w[0]).join(' | ')); n++
 
-  run_('osascript -e $1', 'tell application "toron" to quit')
+  quits()
   need('it quits', until(() => run_('pgrep -x toron-app') === null, 10), run_('ps -axo pid,ppid,etime,stat,command | grep [t]oron'))
   need('and ends the toron it started', until(() => !up(), 10))
   opens()
   sees('again', 'lantern', 'Light the first lamp')
   need('still nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
-  run_('osascript -e $1', 'tell application "toron" to quit')
+  quits()
   for (const p of ['lantern', 'attic']) run_('cd $2 && $1/Contents/MacOS/toron down', app, `${work}/${p}`)
   if (bad.length) throw new Error(`${bad.length} did not work`)
 }

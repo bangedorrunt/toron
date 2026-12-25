@@ -251,7 +251,7 @@ pub fn agent(label: str) -> u8 needs { std.sys.Host } fails { Broken } {
         rest(if rng.below(10) == 0 { rng.range_i64(300, 1200) } else { rng.range_i64(5, 60) })
         let what = if calm { 100 } else { rng.below(100) }
         if what < 3 || what == 3 {
-            let _ = toron_says(["turn", "fail"], if what == 3 { "too many tokens for the context window" } else { "rate limit reset=${now() + rng.range_i64(200, 1500)}" })
+            let _ = toron_says(["turn", "fail", if what == 3 { "too many tokens for the context window" } else { "rate limit reset=${now() + rng.range_i64(200, 1500)}" }])
             // As a harness does: it stays, and says nothing more.
             rest(9_999_000)
         }
@@ -273,8 +273,8 @@ pub fn agent(label: str) -> u8 needs { std.sys.Host } fails { Broken } {
     }
 }
 
-priv fn toron_says(args: Vec<str>, text: str = "") -> Ended needs { std.sys.Host } {
-    let argv: Vec<str> = if text == "" { ["toron"] } else { ["sh", "-c", "curl -s -X POST -H \"Authorization: Bearer $$TORON_KEY\" \"localhost:$$TORON_PORT/turn/fail\" -d \"$$0\"", text.clone()] }
-    if text == "" { for a in args { argv.push(a.clone()) } }
+priv fn toron_says(args: Vec<str>) -> Ended needs { std.sys.Host } {
+    let argv: Vec<str> = ["toron"]
+    for a in args { argv.push(a.clone()) }
     runs(".", [], argv)
 }
