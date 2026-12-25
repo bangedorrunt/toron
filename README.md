@@ -123,7 +123,8 @@ program, in the app and in the model checker.
 
 ## On a Mac, as an app
 
-`tools/mac.sh` builds `toron.app`: the same pages in a window of its own, drawn by Blood with no browser in it, with an icon
+The [releases](https://github.com/bangedorrunt/toron/releases) have `toron.app` as `toron-app_darwin_arm64.zip`, and `tools/mac.sh`
+builds it: the same pages in a window of its own, drawn by Blood with no browser in it, with an icon
 in the Dock that counts what needs you, a menu bar, notices and the Mac's own glass. It starts toron when you open it and
 ends what it started when you quit; the agents go on. It needs no account with Apple. A copy that a browser fetched has to be
 let in once, under System Settings, Privacy & Security, Open Anyway; one that `curl` or `gh` fetched just opens.

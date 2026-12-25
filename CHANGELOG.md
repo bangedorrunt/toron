@@ -5,12 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.0] — 2026-12-25
 
 ### Added
 - OpenCode 2. Version 1 is no longer supported: it is another program, with other plugins and settings, and `toron doctor` says
   so where it finds it.
-- An app for the Mac, with a window, a Dock icon, a menu bar and notices of its own, and no browser. `tools/mac.sh` builds it.
+- An app for the Mac, with a window, a Dock icon, a menu bar and notices of its own, and no browser. It is `toron-app_darwin_arm64.zip` below;
+  if a browser fetched it, let it in once under System Settings, Privacy & Security.
 - A crew of several kinds: two on OpenCode and one on Pi, say, each with its model, how hard that thinks and what stands in.
   The first you name gets work first, and at a limit, or where a harness does not start, the others take over. On a captain's
   page, in the message box, in the settings for new captains, and as `--crew` said more than once.

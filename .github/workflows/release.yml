@@ -47,6 +47,13 @@ jobs:
       - run: blood pkg fetch
       - run: blood build daemon -o toron-${{ matrix.kind }}
       - run: gh release upload ${{ needs.draft.outputs.tag }} toron-${{ matrix.kind }}
+      # The app of the Mac, with all of it inside.
+      - if: matrix.kind == 'darwin_arm64'
+        run: |
+          brew install llvm lld
+          tools/mac.sh toron.app
+          ditto -c -k --keepParent toron.app toron-app_darwin_arm64.zip
+          gh release upload ${{ needs.draft.outputs.tag }} toron-app_darwin_arm64.zip
       # The page of the app is the same for all: the folder web, to lie beside the program.
       - if: matrix.kind == 'linux_amd64'
         run: |
