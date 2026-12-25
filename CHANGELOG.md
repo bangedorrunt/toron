@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.
 - Each agent shows as online, working, starting, restoring, offline or, with a machine that does not answer, away. `toron away NAME`
-  sends one away and `toron go NAME` calls it back, as do buttons on the Agents page and the search.
+  sends one away and `toron go NAME` calls it back, as do buttons on the Agents page and the search. A captain has a tool for
+  that, `away`, for its own crew.
 
 ### Changed
+- Work goes to those of a crew who are there before any that was sent away.
 - Closing the pane of an agent that has nothing to do, or leaving its program, sends it away. An agent that lost its process
   used to have none until there was something for it to do.
 

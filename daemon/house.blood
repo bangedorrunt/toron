@@ -183,10 +183,12 @@ pub fn House.uuid(h: House, what: str) -> str {
 /// Tells one build of toron from another.
 pub fn short_hash(bytes: [u8]) -> str { hex(std.crypto.sha256(bytes)[..8]) }
 
-/// A line in today's words, also where toron 2.1 or an older one wrote it: a crew was one model then, how
-/// many of it, and what stood in.
+/// A line in today's words, also where an older toron wrote it. Up to 2.1 a crew was one model, how many
+/// of it, and what stood in.
 fn renewed(line: [u8]) -> str fails { std.json.Bad } {
     let text = std.text.from_utf8_lossy(line)
+    // Up to 2.2 to let somebody go was an event of its own.
+    text = text.replace("{\"Retire\":{", "{\"Dismiss\":{\"how\":\"Good\",")
     if text.contains("\"crew_stand\":") { renewed_value(std.json.Value.parse(text)?) } else { text }
 }
 priv fn renewed_value(v: std.json.Value) -> str {

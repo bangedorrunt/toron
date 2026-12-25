@@ -28,6 +28,8 @@ priv struct Close {
     fewer: bool = false
     /// Whether another model stands in.
     stand: bool = false
+    /// Whether you and the captain send its crew away and call it back. What you change is walked without that.
+    sends: bool = false
 }
 
 @derive(Eq)
@@ -73,17 +75,19 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
         let one = w.seats[n]
         if one.at is .Called && !s.procs.any({ p => p.seat == n && p.epoch == one.epoch }) { out.push(.Come(n)); if !m.mixed { out.push(.Unseen(n)) } }
         // Leaving and being brought back look at one agent alone, whatever its crew does.
-        if !m.crew && s.settled && one.epoch > 0 && !s.procs.any({ p => p.seat == n }) { out.push(.Resume(n)) }
-        if !m.crew { out.push(.Say(.Off { seat: n, epoch: one.epoch, why: "", away: true })) }
+        if (!m.crew || m.sends) && s.settled && one.epoch > 0 && !s.procs.any({ p => p.seat == n }) { out.push(.Resume(n)) }
+        if !m.crew || m.sends && !(one.role is .Captain) { out.push(.Say(.Dismiss { seat: n })); out.push(.Say(.Dismiss { seat: n, how: .Back })) }
         if one.at is .Called | .Busy | .Idle && s.settled && !s.lives().any({ l => l.seat == n && l.epoch == one.epoch }) { out.push(.Lost(n)) }
         out.push(.Say(.Uncap(n)))
         // What you do to one agent is the same whatever its crew is made of.
-        if !m.mixed { out.push(.Say(.Cap { seat: n, epoch: one.epoch, until: HELD, why: "" })); out.push(.Say(.Retire(n))) }
+        if !m.mixed && !m.sends { out.push(.Say(.Cap { seat: n, epoch: one.epoch, until: HELD, why: "" })); out.push(.Say(.Dismiss { seat: n, how: .Good })) }
         if one.role is .Captain {
+            // It says so in a turn, or when it is no longer the one who is there.
+            if m.sends { for p in s.procs { if p.seat == n && (p.epoch != one.epoch || one.at is .Busy) { out.push(.Say(.Dismiss { seat: 2, by: .Some(Captain { seat: n, epoch: p.epoch }) })); out.push(.Say(.Dismiss { seat: 2, how: .Back, by: .Some(Captain { seat: n, epoch: p.epoch }) })) } } }
             for model in ["a:big", "b:big"] { for panes in ["", "rex"] {
                 // For two seats at once the panes say nothing that the models do not.
                 if m.crew && panes != "" { continue }
-                if m.mixed && model == "b:big" { continue }
+                if m.mixed && model == "b:big" || m.sends { continue }
                 for crew in crews(if m.mixed { if m.fewer { "|a:small|b:small a:small|a:small c:small" } else { "a:small b:small|b:small a:small|a:small c:small" } } else if !m.crew { "" } else if model == "a:big" { "|a:small" } else { "|b:small" }) {
                     out.push(.Say(.Lead { seat: .Some(n), post: Post { name: "ada", model: model.clone(), panes: panes.clone(), crew: crew.clone(), stand: if m.stand { "c:big" } else { "" } } }))
                 }
@@ -354,6 +358,7 @@ priv fn kept(name: str, m: Close, most: u64) needs { std.sys.Stdio, std.test.Ass
 test "a captain, its processes and all that can happen to both" { provide { std.sys.Host } { kept("captain", Close { asks: 1 }, 700_000) } }
 test "a captain with a stand-in, its processes and all that can happen to both" { provide { std.sys.Host } { kept("stand-in", Close { asks: 1, stand: true }, 700_000) } }
 test "a captain, its crew, their processes and all that can happen to them" { provide { std.sys.Host } { kept("crew", Close { asks: 2, crew: true }, 1_500_000) } }
+test "a captain that sends its crew away and calls it back" { provide { std.sys.Host } { kept("sends", Close { asks: 2, crew: true, sends: true }, 1_500_000) } }
 test "a captain and a crew of two kinds that change under it" { provide { std.sys.Host } { kept("two kinds", Close { asks: 3, crew: true, mixed: true }, 700_000) } }
 test "a crew of two kinds of which you want fewer" { provide { std.sys.Host } { kept("fewer", Close { asks: 3, crew: true, mixed: true, fewer: true }, 700_000) } }
 
@@ -386,13 +391,48 @@ test "whoever was not sent away is there" {
     assert w.step(.Called(1)) is .None && w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
     assert w.next([Life { seat: 1, epoch: 6 }], 0, false, []) is .None && w.step(.Listen { seat: 1, epoch: 6, on: true }) is .Some(.NotNow)
     // Whoever owes something is not sent away.
-    assert w.step(.Off { seat: 1, epoch: 6, why: "", away: true }) is .Some(.OpenWork)
+    assert w.step(.Dismiss { seat: 1 }) is .Some(.OpenWork)
     assert w.step(.TurnStart { seat: 1, epoch: 6 }) is .None && w.step(.Exit { seat: 1, epoch: 6, why: "", quit: true }) is .None && !w.seats[1].away
     assert w.step(.Called(1)) is .None && w.step(.TurnStart { seat: 1, epoch: 7 }) is .None && w.step(.Answer { by: 1, epoch: 7, ask: 0, ok: true, text: "" }) is .None && w.step(.TurnEnd { seat: 1, epoch: 7 }) is .None
     // Left by you, or sent away, it stays away until you call it or have something for it.
     assert w.step(.Exit { seat: 1, epoch: 7, why: "", quit: true }) is .None && w.is(1) == "offline" && w.next([], 0, false, []) is .None
-    assert w.step(.Uncap(1)) is .None && w.is(1) == "restoring" && w.next([], 0, false, []) is .Some(.Called(1))
-    assert w.step(.Off { seat: 1, epoch: 7, why: "", away: true }) is .None && w.is(1) == "offline" && w.over(Life { seat: 1, epoch: 7 }) && w.next([], 0, false, []) is .None
+    assert w.step(.Uncap(1)) is .Some(.NotNow) && w.step(.Dismiss { seat: 1, how: .Back }) is .None && w.is(1) == "restoring" && w.next([], 0, false, []) is .Some(.Called(1))
+    assert w.step(.Dismiss { seat: 1 }) is .None && w.step(.Dismiss { seat: 1 }) is .Some(.NotNow) && w.is(1) == "offline" && w.over(Life { seat: 1, epoch: 7 }) && w.next([], 0, false, []) is .None
     assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
     assert w.next([], 0, false, []) is .Some(.Called(1)) && w.step(.Called(1)) is .None && !w.seats[1].away
+}
+
+priv fn asked(by: u64, epoch: u64) -> In { .Ask { by, epoch, parent: if by == YOU { .None } else { .Some(0) }, to: if by == YOU { .Some(1) } else { .None }, kind: if by == YOU { .Reply { choices: [] } } else { .Work { check: "", review: false } }, text: "", after: [] } }
+
+test "a captain sends away its own crew, and nothing but work or a call brings them back" {
+    let w = World.new()
+    assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: [Hands { on: "a:small", most: 2 }] } }) is .None
+    assert w.step(.Lead { seat: .None, post: Post { name: "eve", model: "a:big" } }) is .None
+    assert w.step(asked(YOU, 0)) is .None && w.step(.Called(1)) is .None && w.step(.TurnStart { seat: 1, epoch: 1 }) is .None
+    let (reef, tern) = (3u64, 4u64)
+    let ada: Option<Captain> = .Some(Captain { seat: 1, epoch: 1 })
+    for n in 0..2 {
+        assert w.step(asked(1, 1)) is .None && w.step(.Hire { of: 1, name: ["reef", "tern"][n].clone() }) is .None
+        assert w.step(.Take { seat: reef + n, asks: [1 + n] }) is .None
+    }
+    // Who owes something stays.
+    assert w.step(.Dismiss { seat: reef, by: ada }) is .Some(.OpenWork)
+    for a in 1..3 { assert w.step(.Drop { by: 1, epoch: 1, ask: a, why: "" }) is .None }
+    // Its own, and nobody else's; and only the one who is captain now.
+    assert w.step(.Dismiss { seat: 2, by: ada }) is .Some(.NotYours) && w.step(.Dismiss { seat: 1, by: ada }) is .Some(.NotYours)
+    assert w.step(.Dismiss { seat: reef, by: .Some(Captain { seat: 1, epoch: 0 }) }) is .Some(.Stale) && w.step(.Dismiss { seat: 9, by: ada }) is .Some(.Unknown)
+    assert w.step(.Dismiss { seat: reef, by: ada }) is .None && w.is(reef) == "offline" && w.is(tern) == "restoring"
+    assert w.brief(1).contains("reef (crew, a:small, offline)") && w.brief(1).contains("tern (crew, a:small)")
+    // Who is there gets the work before who was sent away. With nobody else, work calls it back.
+    assert w.step(asked(1, 1)) is .None && w.deal() == .Some(.Take { seat: tern, asks: [3] }) && w.step(.Take { seat: tern, asks: [3] }) is .None
+    assert w.step(asked(1, 1)) is .None && w.deal() == .Some(.Take { seat: reef, asks: [4] }) && w.step(.Take { seat: reef, asks: [4] }) is .None
+    assert w.is(reef) == "offline" && w.step(.Called(reef)) is .None && !w.seats[reef].away
+    // At a limit it goes all the same, and does not come back when that opens.
+    assert w.step(.Drop { by: 1, epoch: 1, ask: 4, why: "" }) is .None && w.step(.Cap { seat: reef, epoch: 1, until: 5, why: "" }) is .None && w.is(reef) == "waits"
+    assert w.step(.Dismiss { seat: reef, by: ada }) is .None && w.is(reef) == "offline" && w.over(Life { seat: reef, epoch: 1 })
+    assert w.step(.Uncap(reef)) is .None && w.is(reef) == "offline" && !w.misses(reef)
+    // It is called back, but not out of a stop of yours.
+    assert w.step(.Dismiss { seat: reef, how: .Back, by: ada }) is .None && w.is(reef) == "restoring" && w.misses(reef)
+    assert w.step(.Called(reef)) is .None && w.step(.Cap { seat: reef, epoch: 2, until: HELD, why: "" }) is .None
+    assert w.step(.Dismiss { seat: reef, by: ada }) is .None && w.step(.Dismiss { seat: reef, how: .Back, by: ada }) is .None && w.held(reef)
 }

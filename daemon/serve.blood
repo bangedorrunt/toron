@@ -200,8 +200,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.json(200, h.with_mutex({ mut h => h.use_tool(now, seat, epoch, name, args) })))
             }
             TOOLED => {
-                h.with_mutex({ mut h => h.hands.tooled(seat, epoch, now) })
-                .Reply(http.Response.status(200))
+                let leads = h.with_mutex({ mut h => h.hands.tooled(seat, epoch, now); seat < h.world.seats.len() && h.world.seats[seat].role is .Captain })
+                .Reply(http.Response.text(200, if leads { LEADS.clone() } else { "" }))
             }
             DOWN if seat == core.YOU && epoch == 0 => {
                 h.with_mutex({ mut h => h.hands.closing = true })
@@ -363,7 +363,8 @@ priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .C
 priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
-        .Join { .. } | .Lead { .. } | .Retire(_) | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Go(_) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Shown => true
+        .Dismiss { by, .. } => by is .None
+        .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         .Cap { until, .. } => until == core.HELD
         // Whatever it is at: what you chose since counts at once.

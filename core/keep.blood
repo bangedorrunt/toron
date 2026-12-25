@@ -30,7 +30,7 @@ pub fn World.over(w: World, l: Life) -> bool {
     if s.epoch != l.epoch { return true }
     match s.at {
         .Gone | .Off => true
-        .Capped => s.until == HELD
+        .Capped => s.until == HELD || s.away
         .Idle => !w.fits(l.seat) || w.rings(l.seat) && !s.ear
         .Called => w.arrives(l.seat) && !w.fits(l.seat)
         .Busy => false

@@ -69,6 +69,33 @@ pub fn lasts(name: str, toron: str, kind: str) -> u8 needs { std.sys.Host } fail
         if h.world()?.is(1) != "offline" || !h.pids("toron seat").is_empty() { wrong.push("it was sent away, is shown as ${h.world()?.is(1)}, and has ${h.pids("toron seat").len()} programs") }
         let _ = b.asks("ask number 5")?
         if !b.knows("ask number 0", "ask number 5") { wrong.push("called back, it is in another session") }
+        // It gets one of a crew, for work.
+        let ada = h.world()?.seats[1]
+        h.tell(.Lead { seat: .Some(1u64), post: core.Post { name: ada.name, model: ada.model, panes: ada.panes, crew: [core.Hands { on: b.model.clone(), most: 1 }] } })?
+        let reef: u64 = 2
+        b.works()?
+        if !until(15_000, { => (h.world() catch { _ => return false }).is(reef) == "online" }) { fail Broken { why: "after its work its crew is ${h.world()?.is(reef)}" } }
+        // The captain sends it away, and it stays away when the terminal dies, which brings back the captain alone.
+        let said = b.asks("ask number 6, with the tool away {\"who\":[\"reef\"]}")?
+        if !said.contains("reef is sent away") { wrong.push("told to send its crew away, the captain heard: $said") }
+        if !until(10_000, { => h.pids("toron seat").len() == 1 }) { wrong.push("its captain sent it away and it is still there") }
+        let epoch = h.world()?.seats[1].epoch
+        h.ends(kind, 2)?
+        h.terminal(kind)
+        let _ = b.there(epoch + 1, now())?
+        rest(12_000)
+        if h.world()?.is(reef) != "offline" || h.pids("toron seat").len() != 1 { wrong.push("its captain sent it away, it is shown as ${h.world()?.is(reef)}, and ${h.pids("toron seat").len()} programs are there") }
+        // Called back it is there, and work brings it back as well.
+        let calls = b.heard()
+        let said = b.asks("ask number 7, with the tool away {\"who\":[\"reef\"],\"back\":true}")?
+        if !until(15_000, { => (h.world() catch { _ => return false }).is(reef) == "online" }) { wrong.push("called back it is ${h.world()?.is(reef)}; the captain heard: $said") }
+        let _ = b.asks("ask number 8, with the tool away {\"who\":[\"reef\"]}")?
+        if !until(10_000, { => h.pids("toron seat").len() == 1 }) { wrong.push("sent away again it is still there") }
+        let from = now()
+        b.works()?
+        took.push(("work done by a crew that was sent away", now() - from))
+        if h.world()?.seats.len() != 3 { wrong.push("somebody else came for the work") }
+        if b.heard() - calls > 14 { wrong.push("that took ${b.heard() - calls} calls") }
     } catch { Broken { why } => wrong.push(why) }
     for (what, ms) in took { say("  $ms ms: $what") }
     say("$name in $kind: ${b.heard()} calls of its model, ${wrong.len()} wrong")
@@ -92,14 +119,25 @@ pub fn House.ends(h: House, kind: str, how: u64) needs { std.sys.Host } fails { 
     if !until(5000, { => if kind == "rex" { h.rex() == 0 } else { h.pids("herdr-core").is_empty() } }) { fail Broken { why: "$kind does not end" } }
 }
 
+/// Work under something its captain owes, which its crew does and which lands.
+priv fn Bench.works(b: Bench) needs { std.sys.Host } fails { Broken } {
+    b.limit("slow")?
+    let a = b.h.ask(.Some(1u64), "have it built")?
+    let n = b.h.world()?.asks.len()
+    b.h.tell(.Ask { by: core.YOU, epoch: 0, parent: .Some(a), to: .None, kind: .Work { check: "test -f made-$n", review: false }, text: "make it", after: [] })?
+    b.limit("")?
+    if !until(60_000, { => b.h.paid(n) ?? false }) { fail Broken { why: "the work did not land" } }
+    b.settles(a, "the captain did not go on after the work")?
+}
+
 /// How long after `from` it was at rest in its process `epoch` or a later one, and alone.
 priv fn Bench.there(b: Bench, epoch: u64, from: i64) -> i64 needs { std.sys.Host } fails { Broken } {
     if !until(30_000, { => let w = b.h.world() catch { _ => return false }; w.is(1) == "online" && w.seats[1].ear && w.seats[1].epoch >= epoch }) {
         fail Broken { why: "after 30 s it is ${b.h.world()?.is(1)} at ${b.h.world()?.seats[1].epoch}, not back at $epoch" }
     }
     let took = now() - from
-    let n = b.h.pids("toron seat").len()
-    if n != 1 { fail Broken { why: "$n programs are there for one agent" } }
+    // Rex may still know the pane of somebody who was sent away: toron tells the program in it to end.
+    if !until(3000, { => b.h.pids("toron seat").len() == 1 }) { fail Broken { why: "${b.h.pids("toron seat").len()} programs are there for one agent" } }
     took
 }
 /// Whether its model was told both at once, as it is in one session.

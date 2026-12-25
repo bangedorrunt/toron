@@ -42,7 +42,7 @@ priv fn World.lead(w: World, seat: u64) -> str {
     for s in 1..w.seats.len() {
         let one = w.seats[s]
         if s == seat || one.at is .Gone || one.of is .Some(c) && c != seat || one.role is .Captain && !w.seats[seat].crew.is_empty() { continue }
-        with.push(if one.role is .Neighbour { "${one.name} (another repository, ${one.model}: ask it for what has to change there)" } else { "${one.name} (${role_word(one.role)}, ${one.model})" })
+        with.push(if one.role is .Neighbour { "${one.name} (another repository, ${one.model}: ask it for what has to change there)" } else { "${one.name} (${role_word(one.role)}, ${one.model}${if one.away { ", offline" } else { "" }})" })
     }
     let crew = w.seats[seat].crew
     for i in 0..crew.len() {

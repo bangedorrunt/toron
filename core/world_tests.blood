@@ -16,8 +16,8 @@ pub fn In.word(x: In) -> str {
         .Off { .. } => "off"
         .Cap { .. } => "cap"
         .Uncap(_) => "uncap"
+        .Dismiss { .. } => "dismiss"
         .Release(_) => "release"
-        .Retire(_) => "retire"
         .Ask { .. } => "ask"
         .Go(_) => "go"
         .Behind { .. } => "behind"
@@ -57,7 +57,7 @@ priv fn ids(xs: Vec<u64>) -> str {
 pub fn In.detail(x: In) -> str {
     match x {
         .Take { seat, asks } => "seat $seat asks ${ids(asks)}"
-        .Called(s) | .Uncap(s) | .Release(s) | .Retire(s) => "seat $s"
+        .Called(s) | .Uncap(s) | .Release(s) | .Dismiss { seat: s, .. } => "seat $s"
         .TurnStart { seat, epoch } | .TurnEnd { seat, epoch } | .ToolEnd { seat, epoch } | .Exit { seat, epoch, .. } | .Off { seat, epoch, .. } | .Cap { seat, epoch, .. } => "seat $seat epoch $epoch"
         .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
@@ -96,6 +96,8 @@ priv struct Small {
     page: bool = false
     /// Whether there is a second captain, and both are changed and hire their own crew.
     lead: bool = false
+    /// Whether such a captain sends its crew away and calls it back.
+    parts: bool = false
     /// Whether you talk to a captain that is at it, want to see its plan, and look before things land.
     talk: bool = false
     /// Whether another model stands in for one that gives nothing.
@@ -164,7 +166,8 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             let mine = w.duties(s).filter { a => w.asks[a].kind is .Work { .. } }
             if mine.len() > 1 { out.push(.Send { by: s, epoch, asks: move mine, patch: "" }) }
         }
-        if m.faults { out.push(.Uncap(s)); out.push(.Release(s)); out.push(.Retire(s)) }
+        if m.parts && s != CAPTAIN && w.seats[CAPTAIN].at is .Busy { for how in [Parting.Away, Parting.Back] { out.push(.Dismiss { seat: s, how, by: .Some(Captain { seat: CAPTAIN, epoch: w.seats[CAPTAIN].epoch }) }) } }
+        if m.faults { out.push(.Uncap(s)); out.push(.Release(s)); out.push(.Dismiss { seat: s, how: .Good }) }
         // The crews are alike, so the second waits until the first was used.
         if s == OTHER && w.seats[CREW].epoch == 0 { continue }
         out.push(.Take { seat: s, asks: every(w) })
@@ -222,7 +225,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         // They are all alike, so two of them are spoken about.
         for id in [0u64, 1, d.next] { out.push(.Routine(.Decided(.Fine(id)))); out.push(.Routine(.Decided(.Turn(id)))); out.push(.Routine(.Decided(.Show { at: d.cut + DAY_APART, ids: [id, id] }))) }
         for id in [0u64, d.next] { out.push(.Routine(.Decided(.Show { at: d.cut + DAY_APART, ids: [id] }))) }
-        out.push(.Retire(CAPTAIN))
+        out.push(.Dismiss { seat: CAPTAIN, how: .Good })
     }
     if m.halts { out.push(.Halt("stuck")) }
     if m.talk {
@@ -408,6 +411,7 @@ test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small {
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
 test "captains with a crew of their own" { provide { std.sys.Host } { walk("captains", Small { asks: 3, epochs: 1, programs: 1, faults: false, lead: true }, 700_000) } }
+test "captains who send their crew away and call it back" { provide { std.sys.Host } { walk("parting", Small { asks: 2, epochs: 2, programs: 1, faults: false, lead: true, parts: true }, 700_000) } }
 
 test "a plan you see first, words in between, and a look before main" { provide { std.sys.Host } { walk("talk", Small { asks: 4, epochs: 1, programs: 1, faults: false, talk: true }, 700_000) } }
 test "another model stands in" { provide { std.sys.Host } { walk("stand", Small { asks: 2, epochs: 3, programs: 1, stand: true, ears: true }, 700_000) } }
@@ -504,7 +508,7 @@ test "a name is one word that nobody here has, and whoever had it before keeps i
     for name in ["", "../up", "a b", "-x", "You", "tree", "a/b", "abcdefghijklmnopqrstuvwxyz"] { assert w.step(.Join { name: name.clone(), role: .Crew, model: "" }) == .Some(.BadName) }
     does(mut w, .Join { name: "ada", role: .Crew, model: "" })
     assert w.step(.Join { name: "Ada", role: .Crew, model: "" }) == .Some(.BadName)
-    does(mut w, .Retire(1))
+    does(mut w, .Dismiss { seat: 1, how: .Good })
     does(mut w, .Join { name: "ada", role: .Crew, model: "" })
     assert w.handle(1) == "ada" && w.handle(2) == "ada-2"
 }
@@ -526,7 +530,7 @@ test "a captain hires for its own work alone, side by side, and lets go of whom 
     does(mut w, .Drop { by: YOU, epoch: 0, ask: 0, why: "" })
     for _ in 0..9 { if w.staff() is .Some(x) { does(mut w, x) } }
     assert w.crew_of(1).len() == 1
-    does(mut w, .Retire(1))
+    does(mut w, .Dismiss { seat: 1, how: .Good })
     assert w.crew_of(1).is_empty() && w.step(.Lead { seat: .Some(1), post: Post { name: "one", model: "x" } }) == .Some(.Ended)
     assert w.step(.Lead { seat: .Some(2), post: Post { name: "two", model: "x", crew: [Hands { on: "y", most: 0 }] } }) == .Some(.NotNow)
 }

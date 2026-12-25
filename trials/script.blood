@@ -1,7 +1,7 @@
 /// A model that follows a script, for running real harnesses against toron without paying for one or
 /// hoping it behaves. It speaks the Anthropic and the OpenAI chat wire, streams, and does one thing:
 /// it answers with toron's `answer` tool every ask it finds in what it was last handed. One that says
-/// "with the tool NAME" makes it use that first, and for work it makes a file and sends that. And an MCP
+/// "with the tool NAME", and maybe what to give it as JSON, makes it use that first, and for work it makes a file and sends that. And an MCP
 /// server, as people have them.
 namespace trials
 
@@ -132,7 +132,7 @@ priv fn plan(tail: str, all: str, tools: Vec<str>, mut p: Past) -> Option<Use> {
         if tail.contains("Ask $last, work ") {
             if ending(tools, "change") is .Some(change) { p.made.push(last.clone()); return .Some(Use { name: change, args: "{\"edits\":[{\"file\":\"made-$last\",\"replace\":\"$last\\n\"}],\"why\":\"it was asked for\"}" }) }
         }
-        if wants.len() > 1 && ending(tools, first_word(wants[1])) is .Some(tool) { p.owed.push(last); return .Some(Use { name: tool, args: "{\"text\":\"hello\"}" }) }
+        if wants.len() > 1 && ending(tools, first_word(wants[1])) is .Some(tool) { p.owed.push(last); let line = wants[1].split("\n")[0].clone(); return .Some(Use { name: tool, args: if (try std.text.find(line, "{")) is .Ok(i) { line[i..].clone() } else { "{\"text\":\"hello\"}" } }) }
         return .Some(Use { name: answer, args: "{\"ask\":$last,\"ok\":true,\"text\":\"done $last\"}" })
     }
     // Several agents share this model: what one of them made shows in what it says.

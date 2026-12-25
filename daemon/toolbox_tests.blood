@@ -3,11 +3,12 @@ namespace toron
 
 test "every tool is on offer, with what it takes" {
     let names = ""
-    for t in tool_list() {
+    for t in tool_list(true) {
         names = "$names ${t.name}"
         assert t.inputSchema.encode().contains("\"properties\"")
     }
-    assert names == " inbox ask answer look change send drop"
+    assert names == " inbox ask answer look change send drop away"
+    assert !tool_list(false).any({ t => t.name == "away" }) && tool_list(false).len() == 7
 }
 
 test "arguments that do not fit are told which one, and what it should be" {
@@ -30,6 +31,6 @@ test "a client is answered as the protocol has it" {
     assert mcp_want("{\"id\":6,\"method\":\"prompts/list\"}") is .Say(n) && n.contains("-32601")
     assert mcp_want("{\"id\":") is .Say(e) && e.contains("-32700") && mcp_want("[]") is .Say(f) && f.contains("-32600")
     // Nothing in it is null, and all of it is JSON.
-    let all = mcp_tools(tool_list())
+    let all = mcp_tools(tool_list(true))
     assert (try std.json.Value.parse(all)) is .Ok(_) && !all.contains("null") && !mcp_said([mcp_text("a\"\n")], false).contains("null")
 }

@@ -52,14 +52,14 @@ pub fn World.says(w: World, x: In) -> str {
         .ToolEnd { seat, .. } => "${w.seat_name(seat)} gets news on the way"
         .Listen { seat, on, .. } => if on { "${w.seat_name(seat)} rests" } else { "${w.seat_name(seat)} hangs up" }
         .Exit { seat, why, .. } => "${w.seat_name(seat)}'s process ends ${short_line(why)}"
-        .Off { seat, away: true, .. } => "${w.seat_name(seat)} is sent away"
         .Off { seat, why, .. } => "${w.seat_name(seat)} is off: ${short_line(why)}"
+        .Dismiss { seat, how: .Good, .. } => "${w.seat_name(seat)} leaves"
+        .Dismiss { seat, how, by, .. } => "${if by is .Some(c) { w.seat_name(c.seat) } else { "you" }} ${if how is .Back { "call" } else { "send" }}${if by is .None { "" } else { "s" }} ${w.seat_name(seat)} ${if how is .Back { "back" } else { "away" }}"
         .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
         .Go(ask) => "you let the plan for $ask start"
         .Behind { program, of } => "program $program waits for program $of"
         .Release(seat) => "${w.seat_name(seat)}'s waiting work goes to whoever is free"
-        .Retire(seat) => "${w.seat_name(seat)} leaves"
         .Ask { by, to, text, .. } => "${w.seat_name(by)} to ${if to is .None { "any crew" } else { w.name(to) }}, ${w.kind_word(w.asks.len() - 1)} ${w.asks.len() - 1}: ${short_line(text)}"
         .Answer { by, ask, ok, text, .. } => "${w.seat_name(by)} on $ask, answered${if ok { "" } else { " with no" }}: ${short_line(text)}"
         .Drop { by, ask, why, .. } => "${w.seat_name(by)} on $ask, dropped: ${short_line(why)}"
@@ -154,5 +154,5 @@ pub fn World.stands(w: World, seat: u64) -> str {
 /// How `seat` is, in a word. Online is who has a process, whether it does something or not.
 pub fn World.is(w: World, seat: u64) -> str {
     let s = w.seats[seat]
-    match s.at { .Busy => "working", .Called => "starting", .Capped => "waits", .Idle => "online", .Off => if s.away { "offline" } else { "restoring" }, .Gone => "gone" }
+    match s.at { .Busy => "working", .Called => "starting", .Capped => if s.away && w.duties(seat).is_empty() { "offline" } else { "waits" }, .Idle => "online", .Off => if s.away { "offline" } else { "restoring" }, .Gone => "gone" }
 }

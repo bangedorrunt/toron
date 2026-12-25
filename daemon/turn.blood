@@ -144,7 +144,7 @@ pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) ne
 /// owes, and is sent away with nothing to do.
 pub fn House.shut(mut h: House, now: i64, seat: u64, epoch: u64) needs { std.sys.Fs } {
     if seat >= h.world.seats.len() || h.world.seats[seat].epoch != epoch { return }
-    if h.world.misses(seat) { let _ = try h.tell(now, .Off { seat, epoch, why: "", away: true }) }
+    if h.world.misses(seat) { let _ = try h.tell(now, .Dismiss { seat }) }
     h.hands.found(seat)
 }
 
