@@ -30,7 +30,7 @@ priv fn settled_in(m: Model, r: Room) -> Vec<Node> {
     let kids: Vec<Node> = []
     if m.rooms.len() > 1 { kids.push(el("h2", "named", [badge(m, r), text(r.name)])) }
     let reads = m.ours(r, "reader") != ""
-    if reads && d.why != "" { kids.push(el("div", "ask small", [words("b", "", "What lands is not read just now. "), text("${sentence(d.why)} toron keeps trying, and nothing is passed over.")]).keyed("why")) }
+    if reads && d.why != "" { kids.push(el("div", "ask small", [words("b", "", "What lands is not read just now. "), text("${sentence(d.why)} toron keeps trying.")]).keyed("why")) }
     if d.cut > 0 {
         let day = [x.clone() for x in d.all if x.shown == d.cut]
         kids.push(el("p", "small mute", [text(if day.is_empty() { "Nothing worth your time as of " } else { "As of " }), moment(d.cut)]).keyed("day"))
