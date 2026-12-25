@@ -27,7 +27,7 @@ priv const TRIES: u64 = 6
 priv const CHOSEN: u64 = 10
 
 priv const FOR_WHOM: str = "You work for the person whose words stand below. "
-priv const ONE_CHANGE: str = "That person reads no code. Agents are building what they asked for, and just now ONE CHANGE landed.\n\nWhich decisions were taken in it that the words do not settle, or that go against them, and that this person should hear about today, while little rests on them? Think of what they would see, use, own or be stuck with: what it is made of, where it runs, what is left out, what is fixed that could be a choice. Not of details inside the code.\n\nAnswer with at most 3 lines, the most important first, in plain words that somebody who reads no code understands, the first two parts whole sentences of at most 15 words, the third a bare number:\nN. what was taken | what else it could have been | how likely they want it otherwise, 0 to 10| what else it could have been | how likely they want it otherwise, 0 to 10\nIf there is nothing worth their time, answer with the one word: nothing. Use no tools."
+priv const ONE_CHANGE: str = "That person reads no code. Agents are building what they asked for, and just now ONE CHANGE landed.\n\nWhich decisions were taken in it that the words do not settle, or that go against them, and that this person should hear about today, while little rests on them? Think of what they would see, use, own or be stuck with: what it is made of, where it runs, what is left out, what is fixed that could be a choice. Not of details inside the code.\n\nAnswer with at most 3 lines, the most important first, in plain words that somebody who reads no code understands, the first two parts whole sentences of at most 15 words, the third a bare number:\nN. what was taken | the other way, told as if it were so, like: The page opens without a password. | how likely they want it that way, 0 to 10\nIf there is nothing worth their time, answer with the one word: nothing. Use no tools."
 
 /// Takes in what was found, and says whether to look again.
 fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env } {
@@ -116,12 +116,18 @@ fn settled_in(said: str) -> Vec<core.Settled> {
         let parts = l.split(" | ")
         if parts.len() < 2 || out.len() == core.A_CHANGE { continue }
         let (_, what) = numbered(parts[0]) ?? continue
-        let other = parts[1].trim()
+        let other = bare_words(parts[1])
         if what != "" && other != "" { out.push(core.Settled { said: what, other, likely: if parts.len() > 2 { std.num.min(first_number(parts[2]), 10) } else { 0 } }) }
     }
     out
 }
 
+/// The words without the marks somebody put round them.
+priv fn bare_words(s: str) -> str {
+    let t = s.trim()
+    for q in ["\"", "'"] { if t.len() > 1 && t.starts_with(q) && t.ends_with(q) { return t[1..t.len() - 1].trim() } }
+    t
+}
 priv fn first_number(s: str) -> u64 {
     let n: Option<u64> = .None
     for b in std.bytes.of_str(s) { if b >= '0' && b <= '9' { n = .Some(std.num.min((n ?? 0) * 10 + (b - '0').to_u64(), 100)) } else if n is .Some(_) { break } }

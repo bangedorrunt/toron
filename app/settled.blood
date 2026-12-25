@@ -65,5 +65,5 @@ priv fn settled_line(m: Model, r: Room, x: core.Decision) -> Node {
         .Fine => [stood("ok", "check", "Fine"), btn("Turn it round", "sm ghost", .Round { room: who, id: x.id })]
         _ => [btn("Fine", "sm", .Content { room: who.clone(), id: x.id }), btn("Turn it round", "sm", .Round { room: who, id: x.id })]
     }
-    el("div", if x.fate is .Fine { "set choice rests" } else { "set choice" }, [el("span", "grow", [text(sentence(x.said)), words("small", "", "It could be: ${x.other}")]), el("span", "btns", end)]).keyed("line${x.id}")
+    el("div", if x.fate is .Fine { "set choice rests" } else { "set choice" }, [el("span", "grow", [text(sentence(x.said)), words("small", "", "Instead: ${x.other}")]), el("span", "btns", end)]).keyed("line${x.id}")
 }

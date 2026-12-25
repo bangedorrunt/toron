@@ -961,7 +961,7 @@ test "what was settled without you: a handful to leave, to call fine or to turn 
     assert m.says("No more today.")
     m.log("1", 5000, .Routine(.Decided(.Read { commit: "c1", at: 5000, found: [core.Settled { said: "Edits are <b>gone</b>", other: "They are kept" }, core.Settled { said: "Blue", other: "Red" }] })))
     m.log("1", 6000, .Routine(.Decided(.Show { at: 6000, ids: [0, 1] })))
-    assert m.says("Edits are <b>gone</b>.") && m.says("It could be: Red") && m.says("2 lines shown") && !m.says("no more today") && m.rooms[0].unsaid() == 2
+    assert m.says("Edits are <b>gone</b>.") && m.says("Instead: Red") && m.says("2 lines shown") && !m.says("no more today") && m.rooms[0].unsaid() == 2
     m.out = []
     for x in [Msg.Content { room: "1", id: 1 }, .Round { room: "1", id: 0 }] { m.on(x.clone()) }
     m.sent(7000)?
