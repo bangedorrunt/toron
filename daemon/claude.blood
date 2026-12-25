@@ -54,7 +54,7 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
                 return 2
             }
         }
-        "fail" => { let _ = try c.call("POST", "/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }
+        "fail" => { let _ = try c.insist("/turn/fail", "${input.error ?? ""} ${input.error_details ?? ""} ${input.last_assistant_message ?? ""}") }
         _ => return failed("toron: no hook $word")
     }
     0

@@ -98,15 +98,21 @@ pub fn House.status(h: House) -> str needs { std.sys.Process } { h.cmd(["status"
 
 /// Starts it, from the folder `from` when that is not the repository, and waits until it answers.
 pub fn House.up(h: House, from: str = "") needs { std.sys.Host } fails { Broken } {
-    let argv: Vec<str> = ["sh", "-c", "toron up --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
-    let _ = runs(if from == "" { h.repo } else { from }, h.vars, argv)
+    let _ = h.back(0, from)
     if !until(20_000, { => (try h.call("/world")) is .Ok(_) }) { fail Broken { why: "toron does not come up: ${read("${h.top}/up")}" } }
 }
+/// Only starts it, after a while.
+pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Process, std.sys.Clock } {
+    rest(ms)
+    let argv: Vec<str> = ["sh", "-c", "toron up --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
+    runs(if from == "" { h.repo } else { from }, h.vars, argv)
+}
 pub fn House.pid(h: House) -> u64 needs { std.sys.Fs } { std.text.parse_u64(read("${h.top}/pid").trim()) ?? 0 }
-/// Ends it without a word, as a cut of the power would.
+/// Ends it without a word, as a cut of the power would; also the one that it runs itself anew as, to
+/// find what your shell finds.
 pub fn House.kill(h: House) needs { std.sys.Host } {
-    slay(h.pid())
-    let _ = until(5_000, { => (try std.sys.Process.kill(h.pid(), 0)) is .Err(_) })
+    for p in h.pids("toron up") { slay(p) }
+    let _ = until(5_000, { => h.pids("toron up").is_empty() })
 }
 pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.sys.Process.kill(pid, 9) } }
 /// Shuts it down and takes everything away.
@@ -197,6 +203,8 @@ pub fn Seat.start(mut s: Seat) -> str needs { std.sys.Fs, std.sys.Clock } fails 
 pub fn Seat.tool(s: Seat, name: str, args: str) -> str needs { std.sys.Process } { runs(s.house.repo, s.vars, ["toron", "call", name.clone(), args.clone()]).said }
 /// A turn's `start`, `tool` or `rest`, for as many seconds at most.
 pub fn Seat.turn(s: Seat, what: str, seconds: u64 = 20) -> str needs { std.sys.Process } { runs(s.house.repo, s.vars, ["toron", "turn", what.clone()], seconds).said }
+/// Its turn fails, and this is why.
+pub fn Seat.fails(s: Seat, why: str) -> str needs { std.sys.Process } { runs(s.house.repo, s.vars, ["toron", "turn", "fail", why.clone()]).said }
 pub fn Seat.answer(s: Seat, ask: u64, text: str) -> str needs { std.sys.Process } { s.tool("answer", "{\"ask\":$ask,\"ok\":true,\"text\":${std.json.encode(text)}}") }
 /// What it says who it is with.
 pub fn Seat.key(s: Seat) -> str { for v in s.vars { if v.starts_with("TORON_KEY=") { return v["TORON_KEY=".len()..].clone() } }; "" }

@@ -9,6 +9,8 @@ const say = async (method, path, body) => { const r = await fetch(at + path, { m
 // What there is to do, with the code it needs: read by a process of its own.
 const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn", "start"], { maxBuffer: 1 << 26 }, (e, out) => done(e ? "" : out)));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+// A word that toron must not miss: said again until it hears it, since it may just be starting again.
+const tell = async (path, body) => { for (;;) try { return await say("POST", path, body); } catch (e) { if (typeof e === "number") throw e; await pause(1000); } };
 const words = (content) => typeof content === "string" ? content : (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
 const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
 
@@ -20,7 +22,7 @@ export default function (pi) {
     if (resting) return;
     resting = true;
     try {
-      const left = await say("POST", "/turn/end");
+      const left = await tell("/turn/end").catch(() => "");
       if (left) return pi.sendUserMessage(left);
       for (;;) {
         const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
@@ -57,7 +59,7 @@ export default function (pi) {
   });
   // pi has tried again by itself, as often as it does.
   pi.on("agent_settled", async (e) => {
-    if (failed) return void say("POST", "/turn/fail", failed).catch(() => {});
+    if (failed) return void tell("/turn/fail", failed).catch(() => {});
     if (!e.aborted) rest();
   });
 }
