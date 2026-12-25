@@ -163,16 +163,15 @@ fn picked(said: str, n: u64) -> Vec<u64> {
     out
 }
 
-/// Whether what was settled in `d` is still so on `main`: about 3 in 10 of a day are not.
+/// Whether what `d` says was settled is so on `main`: about 3 in 10 of a day no longer are, or never were.
 priv fn Reading.still(l: Reading, repo: str, main: str, d: core.Decision) -> bool needs { std.sys.Host } fails { Refused } {
     let files = lines(git(repo, ["show", "--format=", "--name-only", d.commit.clone()])?)
     let diff: Vec<str> = ["diff", d.commit.clone(), main.clone(), "--"]
     for f in files { diff.push(f.clone()) }
     let since = git(repo, diff)?
-    if since == "" { return true }
-    let went = git(repo, ["log", "--no-merges", "--max-count=150", "--format=%s", "${d.commit}..$main"])?
-    let said = say_once(l.on, "A while ago this was settled while a program was built:\n\n${d.said}\n(It could have been: ${d.other})\n\nMuch has changed since. Is every part of it still so today, or was some of it changed, mended, added or taken out? Below stand what the changes since then were about, the newest first, and what became of the files it was settled in.\n\nAnswer with one word: still, when all of it holds, or changed, when any part of it does not. If neither shows a change of it, answer: still. Use no tools.\n\n# CHANGES SINCE\n$went\n\n# THE FILES SINCE\n${start_of(since, SEES)}")?
-    !std.text.lower(said).contains("changed")
+    let went = if since == "" { "none" } else { "${git(repo, ["log", "--no-merges", "--max-count=150", "--format=%s", "${d.commit}..$main"])?}\n\n# THE SAME FILES SINCE\n${start_of(since, SEES)}" }
+    let said = say_once(l.on, "A while ago somebody read one change of a program in haste and wrote down that this was settled in it:\n\n${d.said}\n(It could have been: ${d.other})\n\nSomebody who uses the program and reads no code is to be told so today, and must not be told what is not so. Look for what in that sentence is not: words like only, never, always and forever that say more than the change does; a word like \"too\" or \"also\" in the change that was missed; what cannot happen because the program that would do it has ended by then; what a later change mended, added or took out. Below stand the change it was read from and what came after, the newest first.\n\nAnswer with one word: true, when every part of the sentence holds today, or wrong, when any part does not. If nothing below speaks against it, answer: true. Use no tools.\n\n# THE CHANGE\n${change_of(repo, d.commit)?}\n\n# CHANGES SINCE\n$went")?
+    !std.text.lower(said).contains("wrong")
 }
 
 /// Has the model `on` answer `ask` in words. It sees nothing but that: no tools, no folder, no session.

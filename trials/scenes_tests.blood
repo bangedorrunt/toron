@@ -486,7 +486,7 @@ test "what lands is read, a day of it comes to you without what is no longer tru
     let h = House.new()?
     defer h.end()
     // A model that has something to say of whatever adds a word, and sees what is gone again.
-    program("${h.top}/bin/opencode", "#!/bin/sh\nfor x; do :; done\necho x >> ${h.top}/calls\n[ $$(wc -l < ${h.top}/calls) = 2 ] && { echo busy >&2; exit 1; }\ncase \"$$x\" in *\"# THE LINES\"*) printf \"2. Late\\\\n1. Early\\\\n\";; *\"A while ago\"*early*) echo Changed.;; *\"A while ago\"*) echo still;; *\"+early\"*) echo \"1. It opens early | later | 9\";; *\"+late\"*) echo \"1. It shuts late | sooner | 4/10\";; *) echo nothing;; esac\n")?
+    program("${h.top}/bin/opencode", "#!/bin/sh\nfor x; do :; done\necho x >> ${h.top}/calls\n[ $$(wc -l < ${h.top}/calls) = 2 ] && { echo busy >&2; exit 1; }\ncase \"$$x\" in *\"# THE LINES\"*) printf \"2. Late\\\\n1. Early\\\\n\";; *\"A while ago\"*early*) echo Wrong.;; *\"A while ago\"*) echo true;; *\"+early\"*) echo \"1. It opens early | later | 9\";; *\"+late\"*) echo \"1. It shuts late | sooner | 4/10\";; *) echo nothing;; esac\n")?
     write("${h.repo}/hours", "early\n")?
     for (say, text) in [("Opens", "early\n"), ("Shuts", "late\n"), ("Opens no more", "never\n")] {
         write("${h.repo}/${if say == "Shuts" { "end" } else { "hours" }}", text)?
