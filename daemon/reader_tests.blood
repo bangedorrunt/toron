@@ -2,7 +2,7 @@
 namespace toron
 
 test "what was settled is read from the lines a model answers with" {
-    let all = settled_in("Here it is:\n\n1. **Quitting ends all** | It could go on | 8/10\n2) Only one phone | several\n3. no other way\n4. | x | 3\n5. Third | other | 40\n6. Fourth | other | 1")
+    let all = settled_in("Here it is:\n\n1. **Quitting ends all** | It could go on | Likely: 8/10\n2) Only one phone | several\n3. no other way\n4. | x | 3\n5. Third | other | 40\n6. Fourth | other | 1")
     assert [x.said.clone() for x in all] == ["Quitting ends all", "Only one phone", "Third"]
     assert [x.likely for x in all] == [8, 0, 10] && all[0].other == "It could go on" && all[1].other == "several"
     assert settled_in("nothing").is_empty() && settled_in("").is_empty()
