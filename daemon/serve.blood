@@ -444,6 +444,12 @@ fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs
             let (server, handle) = http.BoundServer.bind(.{ port: at, tick_ms: .Some(20), drain_ms: 200 }) catch { _ => continue }
             return (move server, move handle, at)
         }
+        // With more projects than that any port will do, which whoever has the page open does not like.
+        for _ in 0..5 {
+            let at = free_port(0) catch { _ => continue }
+            let (server, handle) = http.BoundServer.bind(.{ port: at, tick_ms: .Some(20), drain_ms: 200 }) catch { _ => continue }
+            return (move server, move handle, at)
+        }
     }
     let (server, handle) = http.BoundServer.bind(.{ port: first, tick_ms: .Some(20), drain_ms: 200 })?
     (move server, move handle, first)

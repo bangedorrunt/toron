@@ -241,3 +241,7 @@ test "only a command that can do nothing but tell is run unasked" {
     for line in ["git --version", "df -Pk /", "opencode auth list", "git status"] { assert only_tells(line) }
     for line in ["rm -rf build", "git push --force", "git --version; rm x", "df > /etc/x", "docker system prune", "fw stop", "git", "git branch -D list extra words"] { assert !only_tells(line) }
 }
+
+test "what is looked at may stand between quotes" {
+    for (said, meant) in [("\"when/cron.blood\"", "when/cron.blood"), ("`Cron::of`", "Cron::of"), ("'\"$ ls\"'", "$ ls"), ("\"a\" b", "\"a\" b"), ("\"", "\"")] { assert bare_of(said) == meant }
+}

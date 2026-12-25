@@ -149,7 +149,7 @@ priv fn wake_up(way: str, there: str, anew: bool) needs { std.sys.Host } fails {
 // The way
 
 /// A port that nobody listens at right now: `last` once more if it can be.
-priv fn free_port(last: u16) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+fn free_port(last: u16) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(last), .{}) catch { e => if last == 0 { fail e } else { return free_port(0)? } }
     defer { let _ = try std.sys.Net.close(move fd) }
     std.sys.Net.local_port(fd)?

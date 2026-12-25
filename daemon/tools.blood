@@ -7,7 +7,7 @@ priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
 @derive(std.Json)
 priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
 @derive(std.Json)
-priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool> }
+priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool>, check: Option<str> }
 @derive(std.Json)
 priv struct SendArgs {
     asks: Vec<u64>
@@ -93,6 +93,10 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
         }
         "answer" => {
             let a = std.json.decode<AnswerArgs>(args)?
+            if a.check is .Some(check) && check.trim() != "" {
+                h.tell(now, .Ask { by: seat, epoch, parent: .Some(a.ask), to: .None, kind: .Work { check, review: false }, text: "", after: [] })?
+                return "The work has that check now, and goes on."
+            }
             h.tell(now, .Answer { by: seat, epoch, ask: a.ask, ok: a.ok ?? true, text: a.text })?
             "Answered."
         }

@@ -119,6 +119,7 @@ pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.s
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
     for p in h.pids("") { slay(p) }
+    if h.top.starts_with("/tmp/toron-trial-") { slay(h.rex()) }
     if h.top.starts_with("/tmp/toron-trial-") { let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()]) }
 }
 

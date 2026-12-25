@@ -265,6 +265,7 @@ pub enum In {
     /// `by` raises an ask in pursuit of `parent`, which it owes. `to` `None`: up the tree, or for
     /// work, whichever crew takes it. Without a `parent` it is what you want, which an agent may also take
     /// up for itself when you said it at its pane; or an agent of another project asks it.
+    /// Work without words under a question about work is that work with another check: the one it had was wrong.
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
     /// You have seen the plan, and it may start.
     Go { ask: u64 }
@@ -753,6 +754,20 @@ priv fn World.raise(mut w: World, a: u64, why: str) {
     w.asks[a].climbs = std.num.min(at + 1, line.len() - 1)
 }
 
+/// Gives the work that question `q` is about another check, on the word of who asked for that work, which
+/// answers the question.
+priv fn World.checked_by(mut w: World, q: u64, by: u64, check: str) -> Option<No> {
+    let a = w.asks[q].parent ?? return .Some(.NotNow)
+    let review = match w.asks[a].kind { .Work { review, .. } => review, _ => return .Some(.NotNow) }
+    if w.in_flight(a) || w.open_work_below(q) { return .Some(.NotNow) }
+    if w.asker(a) != .Some(by) && by != YOU { return .Some(.NotYours) }
+    w.asks[a].kind = .Work { check: check.clone(), review }
+    w.asks[a].reds = 0
+    w.finish(q, .Paid("The check was wrong. It is done when this passes: $check"))
+    w.did(by)
+    .None
+}
+
 /// Hands `seat` everything it could act on, and its notes. Whether there was any duty.
 priv fn World.hand(mut w: World, seat: u64) -> bool {
     let duties = w.duties(seat)
@@ -1015,6 +1030,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if !w.open(p) { return .Some(.Ended) }
                 if w.asks[p].to != .Some(by) && by != YOU { return .Some(.NotYours) }
                 if w.asks[p].kind is .Note | .Review { .. } || w.in_flight(p) { return .Some(.NotNow) }
+                if kind is .Work { check, .. } && text == "" { return w.checked_by(p, by, check) }
             } else if by != YOU {
                 if by >= w.seats.len() || !(kind is .Reply { .. }) { return .Some(.NotYours) }
                 if w.elsewhere(by) {
@@ -1233,7 +1249,7 @@ priv fn World.red(mut w: World, a: u64) {
     w.asks[a].reds += 1
     if w.asks[a].reds >= w.limits.reds {
         w.asks[a].reds = 0
-        w.raise(a, "had it come back red ${w.limits.reds} times")
+        w.raise(a, "had it come back red ${w.limits.reds} times. Is it the check that is wrong?")
     }
 }
 

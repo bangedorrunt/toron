@@ -84,6 +84,8 @@ priv struct Small {
     notes: bool = false
     /// Whether a crew may raise work under its own.
     split: bool = false
+    /// Whether a captain may say that the check it gave was wrong.
+    mends: bool = false
     /// Whether resting sessions may hold a line open.
     ears: bool = false
     /// Whether the tree may say that nothing can land.
@@ -148,16 +150,17 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
                 if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: s, epoch: e, ask: a, ok: false, text: "no" }) }
                 out.push(.Drop { by: s, epoch: e, ask: a, why: "not needed" })
                 if w.programs.len() < m.programs { out.push(.Send { by: s, epoch: e, asks: [a], patch: "" }) }
+                if m.mends && s == CAPTAIN { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "b", review: false }, text: "", after: [] }) }
                 if !room { continue }
                 if s == CAPTAIN {
-                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [] })
+                    out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "w", after: [] })
                     for b in 0..w.asks.len() {
-                        out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "", after: [b] })
+                        out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: m.review }, text: "w", after: [b] })
                     }
                 } else {
                     out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Reply { choices: [] }, text: "", after: [] })
                     out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CREW + OTHER - s), kind: .Reply { choices: [] }, text: "", after: [] })
-                    if m.split { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] }) }
+                    if m.split { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "w", after: [] }) }
                     if m.notes { out.push(.Ask { by: s, epoch: e, parent: .Some(a), to: .Some(CAPTAIN), kind: .Note, text: "", after: [] }) }
                 }
             }
@@ -408,6 +411,7 @@ test "worlds where a workflow runs" { provide { std.sys.Host } { walk("cook", Sm
 test "worlds with strangers at the door" { provide { std.sys.Host } { walk("door", Small { asks: 3, epochs: 1, programs: 0, faults: false, door: true }, 700_000) } }
 test "worlds where you are shown what was settled without you" { provide { std.sys.Host } { walk("page", Small { asks: 2, epochs: 0, programs: 0, faults: false, page: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
+test "worlds where a check was wrong" { provide { std.sys.Host } { walk("mends", Small { asks: 3, epochs: 1, programs: 2, mends: true, faults: false }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
 test "captains with a crew of their own" { provide { std.sys.Host } { walk("captains", Small { asks: 3, epochs: 1, programs: 1, faults: false, lead: true }, 700_000) } }
@@ -436,7 +440,7 @@ test "a question climbs one rung at a time and stops at you" {
 test "what neither its crew nor the captain can settle comes to you, and does not go round" {
     let w = World.new()
     for x in start() { does(mut w, x) }
-    does(mut w, .Ask { by: CAPTAIN, epoch: 0, parent: .Some(0), to: .Some(CREW), kind: .Work { check: "true", review: false }, text: "", after: [] })
+    does(mut w, .Ask { by: CAPTAIN, epoch: 0, parent: .Some(0), to: .Some(CREW), kind: .Work { check: "true", review: false }, text: "w", after: [] })
     for time in 0..2 {
         // Everybody ends each turn with nothing done, until it is yours.
         for _ in 0..40 { for s in [CAPTAIN, CREW] {
@@ -448,6 +452,22 @@ test "what neither its crew nor the captain can settle comes to you, and does no
         assert w.asks[2 + time].text.contains("captain ended its turn") == (time == 0)
         does(mut w, .Answer { by: YOU, epoch: 0, ask: 2 + time, ok: true, text: "try again" })
     }
+}
+
+test "a captain that gave a wrong check gives the right one, and the work goes on without you" {
+    let w = World.new()
+    does(mut w, .Join { name: "ada", role: .Captain, model: "a" })
+    does(mut w, .Join { name: "bob", role: .Crew, model: "a" })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "a thing", after: [] })
+    does(mut w, .Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(2), kind: .Work { check: "false", review: false }, text: "make it", after: [] })
+    for p in 0..w.limits.reds { does(mut w, .Send { by: 2, epoch: 0, asks: [1], patch: "p" }); does(mut w, .Back { program: p.to_u64(), why: "red", moved: false }) }
+    assert w.asks[2].to == .Some(1) && w.asks[2].text.contains("Is it the check")
+    let right = Kind.Work { check: "true", review: false }
+    // Not for the crew to say, nor about what is no work.
+    assert w.step(.Ask { by: 2, epoch: 0, parent: .Some(1), to: .None, kind: right.clone(), text: "", after: [] }) is .Some(_)
+    assert w.step(.Ask { by: 1, epoch: 0, parent: .Some(0), to: .None, kind: right.clone(), text: "", after: [] }) == .Some(.NotNow)
+    does(mut w, .Ask { by: 1, epoch: 0, parent: .Some(2), to: .None, kind: right.clone(), text: "", after: [] })
+    assert w.asks.len() == 3 && !w.open(2) && w.asks[1].kind == right && w.asks[1].reds == 0 && w.rings(2) && !w.asks.any({ a => a.to == .Some(YOU) })
 }
 
 test "sessions lost with work done in between are never held against an agent, three in a row are" {

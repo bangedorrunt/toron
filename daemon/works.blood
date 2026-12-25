@@ -318,6 +318,12 @@ priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
 
 priv fn bare(s: str) -> str { s.trim_end().replace("\u{1B}", "\\e") }
 
+/// What stands between quotes that somebody put around the whole of it.
+fn bare_of(q: str) -> str {
+    for mark in ["\"", "'", "`"] { if q.len() > 2 && q.starts_with(mark) && q.ends_with(mark) { return bare_of(q[1..q.len() - 1].trim()) } }
+    q.clone()
+}
+
 /// The two ends of what is too long.
 priv fn short(s: str, most: u64) -> str {
     if s.len() <= most { return s.clone() }
@@ -502,7 +508,7 @@ pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Ref
     let m = w.mind()
     let out: Vec<str> = []
     for q in what {
-        let q = q.trim()
+        let q = bare_of(q.trim())
         if q.starts_with("$") {
             let line = q[1..].trim().clone()
             if set_at(w.home(), w.repo, "run") == "check" { out.push("$$ $line\n$ONLY_CHECKS"); continue }

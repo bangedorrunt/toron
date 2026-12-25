@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to have none until there was something for it to do.
 
 ### Fixed
+- A captain that gave a check that can never pass gives the right one, instead of the work going round in circles.
+- What an agent looks at with quotes around it is found, and a function of Blood is shown whole when it says what it needs.
+- A machine can have more than twenty projects.
 - The Mac app showed the times of automations as long numbers.
 
 ## [2.2.1] — 2026-12-25

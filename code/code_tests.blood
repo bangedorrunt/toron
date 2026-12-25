@@ -64,11 +64,11 @@ test "a file with a space in its name is read like any other" {
 }
 
 test "items of Blood, Python and a script are found" {
-    let blood = "namespace x\n\npub struct A { pub n: u64 }\n\n/// Says it.\npub fn A.say(a: A) -> str { a.n.show() }\n\npriv const N: u64 = 3\n\ntest \"it says\" { assert(true) }\n"
+    let blood = "namespace x\n\npub struct A { pub n: u64 }\n\n/// Says it.\npub fn A.say(a: A) -> str { a.n.show() }\n\npriv const N: u64 = 3\n\ntest \"it says\" { assert(true) }\n\npub fn A.write(a: A, needs: str) needs { Fs } fails { No } {\n    a.say()\n}\n"
     let python = "import os\n\nclass Job:\n    def run(self):\n        return os.name\n\n    def stop(self):\n        pass\n\ndef main():\n    Job().run()\n"
     let script = "export function draw(at) {\n  return paint(at);\n}\n\nconst paint = (at) => {\n  return at;\n};\n"
     let c = Code.of([File { path: "x.blood", lines: blood.split("\n") }, File { path: "j.py", lines: python.split("\n") }, File { path: "d.js", lines: script.split("\n") }])
-    assert std.text.join(named_all(c), ", ") == "A 3-3, A.say 5-6, N 8-8, Job.run 4-5, Job.stop 7-8, Job 3-8, main 10-11, draw 1-3, paint 5-7"
+    assert std.text.join(named_all(c), ", ") == "A 3-3, A.say 5-6, N 8-8, A.write 12-14, Job.run 4-5, Job.stop 7-8, Job 3-8, main 10-11, draw 1-3, paint 5-7"
 }
 
 test "a goal finds the code it speaks of" {

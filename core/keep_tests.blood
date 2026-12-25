@@ -108,7 +108,7 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
         out.push(.Say(.Cap { seat, epoch, until: FAR, why: "" }))
         for a in 0..w.asks.len() {
             out.push(.Say(.Answer { by: seat, epoch, ask: a, ok: true, text: "" }))
-            if m.crew && w.seats[seat].role is .Captain && w.asks.len() < m.asks { out.push(.Say(.Ask { by: seat, epoch, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] })) }
+            if m.crew && w.seats[seat].role is .Captain && w.asks.len() < m.asks { out.push(.Say(.Ask { by: seat, epoch, parent: .Some(a), to: .None, kind: .Work { check: "", review: false }, text: "w", after: [] })) }
         }
     }
     out
@@ -236,7 +236,7 @@ impl verify.Model<Shop, Pick> for Close {
         assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: crews(if m.mixed { "a:small b:small" } else if m.crew { "a:small" } else { "" })[0].clone(), stand: if m.stand { "c:big" } else { "" } } }) is .None
         if m.mixed {
             assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
-            for _ in 1..m.asks { assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "", after: [] }) is .None }
+            for _ in 1..m.asks { assert w.step(.Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "w", after: [] }) is .None }
         }
         out.push(Shop { w: move w })
     }
@@ -402,7 +402,7 @@ test "whoever was not sent away is there" {
     assert w.next([], 0, false, []) is .Some(.Called(1)) && w.step(.Called(1)) is .None && !w.seats[1].away
 }
 
-priv fn asked(by: u64, epoch: u64) -> In { .Ask { by, epoch, parent: if by == YOU { .None } else { .Some(0) }, to: if by == YOU { .Some(1) } else { .None }, kind: if by == YOU { .Reply { choices: [] } } else { .Work { check: "", review: false } }, text: "", after: [] } }
+priv fn asked(by: u64, epoch: u64) -> In { .Ask { by, epoch, parent: if by == YOU { .None } else { .Some(0) }, to: if by == YOU { .Some(1) } else { .None }, kind: if by == YOU { .Reply { choices: [] } } else { .Work { check: "", review: false } }, text: "w", after: [] } }
 
 test "a captain sends away its own crew, and nothing but work or a call brings them back" {
     let w = World.new()

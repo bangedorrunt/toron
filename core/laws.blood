@@ -118,6 +118,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if was.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Dropped { .. } && !(x is .Drop { .. }) && !now.jobs.any({ j => j.links.any({ l => l.ask == now.root(a) && !j.under_way(l) }) }) { return .Some("work is only ever dropped by somebody") }
         if !was.asks[a].told && now.asks[a].told && now.idle_hand(a) { return .Some("what is handed over can be worked on") }
         if was.open(a) && was.asks[a].to == .Some(YOU) && now.asks[a].to != .Some(YOU) { return .Some("what is yours stays yours") }
+        if was.asks[a].kind != now.asks[a].kind && was.asks[a].kind is .Work { .. } && !(was.open(a) && !was.in_flight(a) && x is .Ask { by, .. } && (by == YOU || was.asker(a) == .Some(by))) { return .Some("what work must pass is changed by nobody but who asked for it") }
     }
     for p in 0..was.programs.len() {
         if !(was.programs[p].stage is .Waiting | .Gating) || !(now.programs[p].stage is .Back) { continue }
