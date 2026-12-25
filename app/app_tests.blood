@@ -975,3 +975,21 @@ test "what was settled without you: a handful to leave, to call fine or to turn 
     m.on(.Fold("settled 1"))
     assert m.says("Blue") && m.says("They are kept")
 }
+
+test "what captains of two projects write each other is in the thread it was for, and one from there begins one" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Join { name: "cy@attic", role: .Neighbour, model: "p2" })
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(3), kind: .Reply { choices: [] }, text: "How big is a page there?", after: [] })
+    m.log("1", 4000, .Answer { by: 3, epoch: 0, ask: 1, ok: true, text: "Fifty lines." })
+    m.go(.Thread { room: "1", ask: 0 })
+    let all = read_all(view(m))
+    assert all.contains("How big is a page there?") && all.contains("Fifty lines.") && all.contains("cy@attic")
+    m.log("1", 5000, .Ask { by: 3, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [], there: 7 }, text: "Which port?", after: [] })
+    m.go(.Thread { room: "1", ask: 2 })
+    let all = read_all(view(m))
+    assert all.contains("cy@attic: Which port?") && all.contains("in another project")
+    // Who is elsewhere is not one of yours.
+    m.go(.Agents { room: "1" })
+    assert read_all(view(m)).contains("bo") && !m.says("of another project")
+}

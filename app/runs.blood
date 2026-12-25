@@ -127,7 +127,7 @@ fn Model.of_list(m: Model, hub: str, h: str) -> str {
 }
 
 /// A harness as a small square of its own.
-fn mark_of(h: str) -> Node { words("span", "mk", match h { "claude" => "CC", "opencode" => "OC", "pi" => "Pi", "toron" => "to", _ => "sh" }).with("data-h", h) }
+fn mark_of(h: str) -> Node { words("span", "mk", match h { "claude" => "CC", "opencode" => "OC", "pi" => "Pi", _ => "sh" }).with("data-h", h) }
 
 // The menu
 

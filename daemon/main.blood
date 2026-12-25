@@ -1,8 +1,10 @@
 namespace toron
 
-priv const USAGE: str = "toron app [--port N]                  the app, for all your projects: open the address it prints
-toron app down                        end it; toron in your projects goes on
-toron up [--repo DIR] [--dir DIR] [--port N] [--panes rex|herd-core|tmux|none]
+priv const USAGE: str = "toron up                              bring this repository in, and up; there is one toron on a machine
+toron app [--port N]                  the app, for all your projects: open the address it prints
+toron app down                        end it; what is at work in your projects goes on
+toron serve [--repo DIR] [--dir DIR] [--port N] [--panes rex|herd-core|tmux|none]
+                                      one project alone, in this terminal and without the app
 toron doctor                          whether everything toron needs is here
 toron boot on|off                     start the app whenever you sign in to this machine, or no longer
 $OWNER_USAGE"
@@ -35,11 +37,37 @@ fn at_work(dir: str) -> Option<str> needs { std.sys.Host } {
     .None
 }
 
+/// Has the app of this machine, which is started when it is not there, look after `repo` from now on.
+priv fn bring_up(repo: str) -> u8 needs { std.sys.Host } {
+    let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
+    let home = app_home()
+    if app_door() is .None {
+        let _ = try std.sys.Fs.make_dir_all("$home/run")
+        goes_on("/", ["env", "TORON_PATH=1", me, "app"], "$home/run/app.log") catch { Refused { why } => return failed("toron: $why") }
+        let until = now_ms() + 20_000
+        while app_door() is .None { if now_ms() > until { return failed("toron: the app does not come up: ${last_line(std.sys.Fs.read_text("$home/run/app.log") ?? "")}") }; std.time.sleep(std.time.millis(100)) }
+    }
+    let c = app_door() ?? return failed("toron: the app is not at work")
+    let said = c.call("POST", "/wish", std.json.encode(core.Wish.Folder { path: repo.clone(), begin: false })) catch { _ => return failed("toron: the app does not answer") }
+    match (try std.json.decode<core.Done>(said)) {
+        .Ok(.Place { .. }) => {}
+        .Ok(.Bare { .. }) => return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one")
+        .Ok(.No { why }) => return failed("toron: $why")
+        _ => return failed("toron: $said")
+    }
+    let until = now_ms() + COMING_MS
+    while !(door_of(repo) is .Some(d) && d.there(3000)) { if now_ms() > until { return failed("toron: ${last_line(std.sys.Fs.read_text("$repo/.toron/up.log") ?? "it does not come up")}") }; std.time.sleep(std.time.millis(100)) }
+    say("toron: at work on $repo. Open http://localhost:${c.port}/?key=${c.key}\n")
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.is_empty() { return failed(USAGE) }
-    if ["up", "app", "do", "doctor", "boot"].any({ w => w == args[0] }) && again(args) is .Some(code) { return code }
-    if args[0] == "up" {
+    if ["serve", "up", "app", "do", "doctor", "boot"].any({ w => w == args[0] }) && again(args) is .Some(code) { return code }
+    if args[0] == "up" && args.len() == 1 { return bring_up(whole(args)) }
+    if args[0] == "post" { return post() }
+    if args[0] == "serve" {
         let repo = whole(args)
         if (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_none() { return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one") }
         let kind: PaneKind = pane_kind(flag(args, "--panes", "")) ?? return failed(USAGE)
@@ -70,7 +98,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => { moved_in(); sit(c, std.sys.Env.var("TORON_PANE") ?? "") }
-        "neighbour" if args.len() == 2 => neighbour(c, args[1])
         "tools" => tools(c, Works.here())
         "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))
         "hook" if args.len() == 3 && args[1] == "claude" => hook_claude(c, args[2])

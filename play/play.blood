@@ -210,7 +210,7 @@ priv fn models(harness: str) -> Vec<core.Model> {
     match harness {
         "claude" => [core.Model { id: "", name: "", efforts: five.clone() }, core.Model { id: "opus", name: "Opus 5.6", efforts: five.clone() }, core.Model { id: "fable", name: "Fable 5.2", efforts: five.clone() }, core.Model { id: "sonnet", name: "Sonnet 5.6", efforts: five.clone() }, core.Model { id: "haiku", name: "Haiku 5.5", efforts: five.clone() }]
         "opencode" => [
-            core.Model { id: "opencode/muse-ember-1.1-free", name: "Muse Ember 1.1 Free", free: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], room: 1_048_576 }
+            core.Model { id: "opencode/hy4-flash-free", name: "Hy4 Flash Free", free: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], room: 1_048_576 }
             core.Model { id: "opencode/big-pickle", name: "Big Pickle", free: true, room: 200_000 }
             core.Model { id: "opencode/hy4-flash-free", name: "Hy4 flash Free", free: true, efforts: ["none", "high"], room: 1_048_576 }
             core.Model { id: "opencode/flint-v1.1-free", name: "Flint 1.1 Free", free: true, room: 262_144 }

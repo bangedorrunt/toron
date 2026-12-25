@@ -1,0 +1,130 @@
+/// The post between projects: what each has to say to others, how it gets there, and who is known where.
+/// Nobody looks after an agent of another project here: its process is there.
+namespace toron
+
+/// The door of the toron that works on the repository at `path`.
+fn door_of(path: str) -> Option<Caller> needs { std.sys.Fs } { door_at("$path/.toron/door") }
+
+/// The door written down in `file`.
+fn door_at(file: str) -> Option<Caller> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file) ?? return .None
+    let i = std.text.find(text, " ") ?? return .None
+    .Some(Caller { port: (std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), key: text[i + 1..].trim() })
+}
+
+/// What the project at work in `dir` is called for good. It moves with its folder.
+fn lasting_name(dir: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+    let file = "$dir/place"
+    if there(file) { return (std.sys.Fs.read_text(file) catch { _ => fail Refused { why: "$file cannot be read" } }).trim() }
+    let name = hex(std.sys.Random.bytes(8) catch { _ => fail Refused { why: "no random bytes" } })
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(name)) catch { e => fail Refused { why: "$file: $e" } }
+    name
+}
+
+/// All your projects, as the app that runs on this machine wrote them down.
+fn found_places(home: str) -> Vec<core.Found> needs { std.sys.Fs } { (try std.json.decode<Vec<core.Found>>(std.sys.Fs.read_text("$home/run/places") ?? "[]")).ok() ?? [] }
+
+/// What others may know of this project.
+pub fn House.as_place(h: House) -> core.Place {
+    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail() }
+}
+
+/// What this project still wants to know from others.
+pub fn House.bags(h: House) -> Vec<core.Bag> needs { std.sys.Fs } {
+    let name = h.as_place().name
+    for f in found_places(h.home) { if f.place.place == h.place { name = f.place.name.clone() } }
+    h.world.bags(h.place, name)
+}
+
+/// Takes in what another project wants to know, and says what came of it so far.
+pub fn House.take_bag(mut h: House, now: i64, bag: core.Bag) -> Vec<core.Reply> needs { std.sys.Fs } fails { HouseError } {
+    while h.world.unpack(bag) is .Some(x) { h.tell(now, x)? }
+    h.world.replies(bag)
+}
+
+/// Takes in what the project at `place` answered.
+pub fn House.take_replies(mut h: House, now: i64, place: str, all: Vec<core.Reply>) needs { std.sys.Fs } fails { HouseError } {
+    while h.world.heard(place, all) is .Some(x) { h.tell(now, x)? }
+}
+
+/// The seat that stands here for `who` in another project, or why there is none.
+fn House.somebody(mut h: House, now: i64, who: str) -> u64 needs { std.sys.Fs } fails { HouseError, Refused } {
+    let all = found_places(h.home)
+    let fits = core.named(all, h.place, who)
+    if fits.is_empty() {
+        // Whoever was written to before may just be out of reach.
+        if h.seat_named(who) is .Some(s) && h.world.elsewhere(s) { return s }
+        let others = core.abroad(all, h.place)
+        fail Refused { why: "Nobody at work in your person's other projects is called $who.${if others.is_empty() { "" } else { " There are ${std.text.join(others, ", ")}." }}" }
+    }
+    if fits.len() > 1 { fail Refused { why: "More than one is called $who: say on which machine, as in ${std.text.join(["$who@${if f.machine == "" { "this" } else { f.machine }}" for f in fits], " or ")}." } }
+    let name = who.split("@")[0].clone()
+    let place = fits[0].place
+    if h.world.met(place.place, name) is .None { h.tell(now, .Join { name: h.world.address(name, place.name, place.place), role: .Neighbour, model: place.place.clone() })? }
+    h.world.met(place.place, name) ?? fail HouseError.No(.Unknown)
+}
+
+/// The ask that `seat` takes up for itself, since you typed at its pane what it is at.
+fn House.typed(mut h: House, now: i64, seat: u64, epoch: u64) -> u64 needs { std.sys.Fs } fails { HouseError } {
+    let text = "What you typed at its pane"
+    for l in (std.sys.Fs.read_text("${h.dir}/seats/${h.world.handle(seat)}/said") ?? "").split("\n") { if l.contains("\"kind\":\"you\"") && (try std.json.decode<core.Said>(l)) is .Ok(one) { text = one.text.clone() } }
+    let id = h.world.asks.len()
+    h.tell(now, .Ask { by: seat, epoch, parent: .None, to: .Some(seat), kind: .Reply { choices: [] }, text, after: [] })?
+    id
+}
+
+/// A line about who can be asked elsewhere, for whoever leads.
+fn House.others(h: House, seat: u64) -> str needs { std.sys.Fs } {
+    if !h.world.leads(seat) { return "" }
+    let all = core.abroad(found_places(h.home), h.place)
+    if all.is_empty() { "" } else { "In your person's other projects you can ask ${std.text.join(all, ", ")}: what they know, or what has to change there.\n" }
+}
+
+/// What an app says to those on other machines: when something here last needed somebody, and its projects.
+@derive(std.Json)
+struct Standing { need: i64, places: Vec<core.Found> = [] }
+
+/// What came back from the project at `from`.
+@derive(std.Json)
+struct Answers { from: str, all: Vec<core.Reply> }
+
+/// How long anything may take on its way.
+priv const POST_MS: i64 = 20_000
+
+/// `toron post`: takes every project's bags to where they go and brings back what came of them, until
+/// nothing is new. The app starts it when there is something. All that it does may be done twice, by it or
+/// by the app of another machine.
+pub fn post() -> u8 needs { std.sys.Host } {
+    let run = "${app_home()}/run"
+    let lock = std.sys.Fs.open("$run/post.lock", std.sys.OpenHow.ReadWriteCreate) catch { e => return failed("toron: $run/post.lock: $e") }
+    defer std.sys.Fs.close_quiet(move lock)
+    if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(_) { return 0 }
+    loop {
+        let text = std.sys.Fs.read_text("$run/places") ?? return 0
+        let all = std.json.decode<Vec<core.Found>>(text) catch { _ => return 0 }
+        let whole = true
+        for f in all { if f.up && f.place.mail > 0 && (try deliver(f, all)) is .Err(_) { whole = false } }
+        if !whole { return 1 }
+        let _ = try std.sys.Fs.write_atomic("$run/carried", std.bytes.of_str(text))
+        if (std.sys.Fs.read_text("$run/places") ?? "") == text { return 0 }
+    }
+}
+
+/// Says something to the project `f` through the app that it is in.
+priv fn core.Found.call(f: core.Found, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
+    let c = door_at("${app_home()}/${if f.way == "" { "door" } else { "run/${f.way}" }}") ?? fail .Away
+    c.within(POST_MS, method, "/p/${f.id}/$path", body)?
+}
+
+/// Takes the bags of `f` round. Whoever is not in reach gets theirs when that changes.
+priv fn deliver(f: core.Found, all: Vec<core.Found>) needs { std.sys.Host } fails { WireError } {
+    let bags = std.json.decode<Vec<core.Bag>>(f.call("GET", "letters", "")?) catch { _ => fail .Away }
+    for b in bags {
+        for to in all {
+            if to.place.place != b.to || !to.up { continue }
+            let back = std.json.decode<Vec<core.Reply>>(to.call("POST", "letters", std.json.encode(b))?) catch { _ => fail .Away }
+            if !back.is_empty() { let _ = f.call("POST", "replies", std.json.encode(Answers { from: b.to.clone(), all: back }))? }
+            break
+        }
+    }
+}

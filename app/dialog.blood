@@ -76,12 +76,12 @@ fn dialog(m: Model, d: Dialog) -> Node {
             rows.push(words("div", "lab", "In Rex on that machine, its settings show the address: like https://studio.your-tailnet.ts.net. Or give a login for ssh. toron is put there by itself, and nothing is opened to the internet."))
             sheet("Add a machine", [head(d, "Paste its address, or you@studio"), el("div", "bd", rows)])
         }
-        .Join { room, role } => {
+        .Join { room } => {
             let r = m.room_of(room)
-            let rows: Vec<Node> = [words("div", "lab", if role is .Neighbour { "Where is it on ${m.machine(r.hub)}?" } else { "What should judge changes in ${r.name}?" })]
-            if role is .Reviewer { if m.hubs[m.hub(r.hub)].have is .Some(_) { for one in m.offered(r.hub) { rows.push(line("user-round", harness_name(one), "on its own choice of model", .Spot(one.clone()))) } } }
-            if q != "" { rows.push(line("plus", q, if role is .Neighbour { "Ask the toron of this folder" } else { "Take this one on" }, .Ok)) }
-            sheet("Somebody else", [head(d, if role is .Neighbour { "The folder of the other repository" } else { "A harness, or harness:model" }), el("div", "bd", rows)])
+            let rows: Vec<Node> = [words("div", "lab", "What should judge changes in ${r.name}?")]
+            if m.hubs[m.hub(r.hub)].have is .Some(_) { for one in m.offered(r.hub) { rows.push(line("user-round", harness_name(one), "on its own choice of model", .Spot(one.clone()))) } }
+            if q != "" { rows.push(line("plus", q, "Take this one on", .Ok)) }
+            sheet("Somebody else", [head(d, "A harness, or harness:model"), el("div", "bd", rows)])
         }
         .Phone => {
             let rows: Vec<Node> = []

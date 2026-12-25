@@ -23,16 +23,18 @@ struct Watched {
     /// It was started since it was last there, at `since`.
     started: bool = false
     since: i64 = 0
-    /// When something there last needed somebody, as it says itself.
-    need: str = ""
+    /// What it says of itself: a project what others may know of it, a machine all that is there.
+    said: str = ""
     /// How far its way has come, for a machine.
     trip: core.Reached = core.Reached { label: "" }
+    /// When something there last needed somebody, for a machine.
+    need: Option<i64> = .None
 }
 struct Asked { line: i32, at: Caller, since: i64 }
 
 /// What a look at something asks for.
 @derive(Copy, Eq)
-enum Need { Nothing, Start, Reason, Ring }
+enum Need { Nothing, Start, Reason, News }
 
 priv struct Hub {
     home: str
@@ -53,6 +55,10 @@ priv struct Hub {
     need_at: i64 = 0
     ring: str = ""
     looked: i64 = 0
+    /// Which projects there were at the last look, as others read it; and what the post last went out with.
+    places: str = ""
+    posted: str = ""
+    posted_at: i64 = 0
     down: bool = false
 }
 
@@ -90,9 +96,9 @@ fn Hub.state(h: Hub) -> core.State {
     s
 }
 
-/// Takes the project at `path` in; one that is in already stays as it is.
+/// Takes the project at `path` in; one that is in already is started at once where it is down.
 fn Hub.add(mut h: Hub, path: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if h.shelf.projects.any({ p => p.path == path }) { return }
+    for i in 0..h.shelf.projects.len() { if h.shelf.projects[i].path == path { if !(h.projects[i].stand is .Up) { h.projects[i] = Watched {} }; return } }
     h.shelf.projects.push(Kept { id: h.shelf.next, path: path.clone(), name: name.clone() })
     h.shelf.next += 1
     h.projects.push(Watched {})
@@ -178,12 +184,12 @@ fn Watched.look(mut w: Watched, now: i64, door: Option<Caller>) -> Need needs { 
         hang_up(a.line)
         w.asked = .None
         if said is .Some(s) && s.0 {
-            let was = w.need.clone()
-            w.need = s.1.clone()
+            let news = w.said != s.1
+            w.said = s.1.clone()
             w.stand = .Up
             w.door = .Some(a.at.clone())
             w.started = false
-            return if was != "" && was != w.need { .Ring } else { .Nothing }
+            return if news { .News } else { .Nothing }
         }
     } else if door is .Some(c) {
         if ask(c, "/ready") is .Some(line) { w.asked = .Some(Asked { line, at: c.clone(), since: now }); return .Nothing }
@@ -223,7 +229,7 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         let path = h.shelf.projects[i].path.clone()
         let was = h.projects[i].stand.clone()
         match h.projects[i].look(now, door_of(path)) {
-            .Nothing | .Ring => {}
+            .Nothing | .News => {}
             .Start => start(h.me, path) catch { Refused { why } => h.projects[i].stand = .No(why) }
             .Reason => h.projects[i].stand = .No(last_line(std.sys.Fs.read_text("$path/.toron/up.log") ?? "toron does not come up there"))
         }
@@ -239,7 +245,11 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
             // Its own words say what is wrong.
             .Nothing | .Reason => {}
             // The phones that came in here hear of it as well.
-            .Ring => { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone()], "/dev/null") }
+            .News => {
+                let now = h.machines[i].standing().need
+                if h.machines[i].need is .Some(was) && was != now { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone()], "/dev/null") }
+                h.machines[i].need = .Some(now)
+            }
             .Start => goes_on(h.home, [h.me.clone(), "reach", m.clone()], h.run("$m.log")) catch { Refused { why } => h.machines[i].trip.stand = .No(why) }
         }
         let up = h.machines[i].stand is .Up
@@ -247,7 +257,39 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         if up && now - h.shelf.machines[i].seen > SEEN_MS || !up && was is .Up { h.shelf.machines[i].seen = now; let _ = try h.save(); h.turn += 1 }
         if was != h.machines[i].stand { h.turn += 1 }
     }
+    h.send_out(now)
 }
+
+priv fn Watched.standing(w: Watched) -> Standing { std.json.decode<Standing>(w.said) ?? Standing { need: 0 } }
+
+/// The projects here that are at work, or were a moment ago.
+fn Hub.places(h: Hub) -> Vec<core.Found> {
+    let out: Vec<core.Found> = []
+    for i in 0..h.projects.len() {
+        let place = std.json.decode<core.Place>(h.projects[i].said) ?? continue
+        place.name = h.shelf.projects[i].name.clone()
+        out.push(core.Found { place, id: h.shelf.projects[i].id, up: h.projects[i].stand is .Up })
+    }
+    out
+}
+
+/// Writes down who is where, and has the post go when any project has something new for others.
+priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
+    let all = h.places()
+    for i in 0..h.machines.len() {
+        let up = h.machines[i].stand is .Up
+        let f = h.shelf.machines[i]
+        for p in h.machines[i].standing().places { all.push(core.Found { place: p.place.clone(), id: p.id, way: f.label.clone(), machine: if f.name == "" { f.label.clone() } else { f.name.clone() }, up: up && p.up }) }
+    }
+    let text = std.json.encode(all)
+    if text != h.places { let _ = try std.sys.Fs.write_atomic(h.run("places"), std.bytes.of_str(text)); h.places = text }
+    // One that did not get everywhere goes again in a while.
+    if !all.any({ f => f.up && f.place.mail > 0 }) || h.posted == h.places && (now - h.posted_at < POST_AGAIN_MS || (std.sys.Fs.read_text(h.run("carried")) ?? "") == h.places) { return }
+    h.posted = h.places.clone()
+    h.posted_at = now
+    let _ = try goes_on(h.home, [h.me.clone(), "post"], "/dev/null")
+}
+priv const POST_AGAIN_MS: i64 = 3_000
 
 /// How exactly it is known when something was last there.
 priv const SEEN_MS: i64 = 600_000
@@ -456,7 +498,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
-            H_READY => .Reply(http.Response.text(200, "${hub.with_mutex({ mut h => h.need_at })}"))
+            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, places: h.places() } })))
             H_FEED => {
                 let lines: Vec<Line> = []
                 for (who, n) in unspell(query_value(query, "at") ?? "") {

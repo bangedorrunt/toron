@@ -17,7 +17,9 @@ priv const SAID: u32 = 14
 priv const WORK: u32 = 15
 priv const TOOLED: u32 = 16
 priv const DOWN: u32 = 17
-priv const HAND: u32 = 18
+priv const BAGS: u32 = 18
+priv const BAG: u32 = 34
+priv const REPLIES: u32 = 35
 priv const TAKE: u32 = 19
 priv const KEPT: u32 = 20
 priv const CODE: u32 = 21
@@ -68,7 +70,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Get, "/tree", TREE_NEXT)?
         b.add(.Post, "/said", SAY)?
         b.add(.Get, "/said/{seat}", SAID)?
-        b.add(.Post, "/hand", HAND)?
+        b.add(.Get, "/letters", BAGS)?
+        b.add(.Post, "/letters", BAG)?
+        b.add(.Post, "/replies", REPLIES)?
         b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
         b.add(.Get, "/files/{name}", KEPT)?
         b.add(.Post, "/code", CODE)?
@@ -170,12 +174,16 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.status(if (try keep_key(dir, name, std.text.from_utf8_slice(req.body_bytes()) ?? "")) is .Ok(_) { 200 } else { 503 }))
             }
             KEYS if seat == core.YOU && epoch == 0 => .Reply(http.Response.text(200, std.text.join(key_names(h.with_mutex({ mut h => h.dir.clone() })), "\n")))
-            HAND if seat == core.YOU && epoch == 0 => {
-                try { .Reply(http.Response.json(200, h.with_mutex({ mut h => h.hand(now, std.text.from_utf8_slice(req.body_bytes()) ?? "")? }))) } catch {
-                    HouseError.No(_) => .Reply(http.Response.text(409, "it has none"))
-                    _ => .Reply(http.Response.status(503))
-                }
+            BAGS if seat == core.YOU && epoch == 0 => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.bags() })))
+            BAG if seat == core.YOU && epoch == 0 => {
+                let bag = std.json.decode_bytes<core.Bag>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not a bag"))
+                try { .Reply(http.Response.json(200, h.with_mutex({ mut h => h.take_bag(now, bag)? }))) } catch { _ => .Reply(http.Response.status(503)) }
             }
+            REPLIES if seat == core.YOU && epoch == 0 => {
+                let back = std.json.decode_bytes<Answers>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not replies"))
+                try { h.with_mutex({ mut h => h.take_replies(now, back.from, back.all)? }); .Reply(http.Response.status(200)) } catch { _ => .Reply(http.Response.status(503)) }
+            }
+            READY if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.as_place() })))
             READY => .Reply(http.Response.status(if h.with_mutex({ mut h => h.hands.ready(seat, epoch, now) }) { 200 } else { 409 }))
             WORLD if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.world.clone() })))
             TELL => {
@@ -316,13 +324,6 @@ priv fn House.work_of(h: House, seat: u64) -> Work {
     for a in 0..h.world.asks.len() {
         if h.world.open(a) && !h.world.in_flight(a) && h.world.asks[a].to == .Some(seat) && h.world.asks[a].kind is .Work { .. } { w.asks.push(a); w.goal.push("${h.world.asks[a].text}\n") }
         if h.world.asks[a].end is .Dropped { .. } && h.world.asks[a].kind is .Work { .. } { w.dead.push(a) }
-    }
-    if h.world.seats[seat].role is .Neighbour {
-        for a in h.world.duties(seat) {
-            let one = h.world.asks[a]
-            let top = h.world.root(a)
-            w.words.push(Owed { ask: a, text: "${one.text}${if top != a { "\n\nWhat it is for: ${h.world.asks[top].text}" } else { "" }}" })
-        }
     }
     w
 }
@@ -476,6 +477,8 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     if !runs(["chmod", "700", dir.clone()]) { house.close(); return failed("toron: $dir cannot be closed to others") }
     if (try settle(repo, dir, house.world.asks.is_empty())) is .Err(Refused { why }) { house.close(); return failed("toron: $why") }
     house.hands.shares = remote(repo) != ""
+    house.home = app_home()
+    house.place = lasting_name(dir) catch { Refused { why } => { house.close(); return failed("toron: $why") } }
     // There from the start, since agents are started in it.
     let _ = try Works { repo: repo.clone(), house: dir.clone(), name: "" }.relay([])
     let key = house.token(core.YOU, 0)

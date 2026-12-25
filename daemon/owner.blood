@@ -28,7 +28,6 @@ toron captain NAME HARNESS[:MODEL] [--crew N HARNESS[:MODEL] [--crew-stand-in HA
                                       when a limit is reached; first: you look before a change goes to main
 toron key NAME                        keep the key that comes on standard input, for commands to use as $$NAME
 toron join NAME captain|crew|reviewer HARNESS[:MODEL]
-toron join NAME neighbour DIR         the toron of the repository in DIR, for asks to go there
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron away NAME                       send it away while it owes nothing: no process, no pane, until there is
                                       something for it to do, or: toron go NAME
@@ -36,7 +35,7 @@ toron leave NAME                      end a seat for good; its work goes back
 toron models                          what each model landed, and what that took
 toron spent                           what each thing you asked for took
 toron log                             what happened, as it happens
-toron down                            end it all; toron up goes on from there"
+toron down                            end it all here, until: toron up"
 
 /// The house of the repository around the current folder, which may be another worktree of it.
 priv fn owner_house() -> Option<str> needs { std.sys.Host } {
@@ -85,6 +84,8 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
         return .Some("")
     }
     if args[0] == "down" {
+        // The app leaves it alone from now on.
+        let _ = try std.sys.Fs.write_atomic("${owner_house() ?? "."}/off", [])
         let _ = c.call("POST", "/down", "")?
         while (try c.call("GET", "/world", "")) is .Ok(_) { std.time.sleep(std.time.millis(100)) }
         return .Some("")
@@ -159,11 +160,6 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             _ => return .None
         })
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
-        "join" if args.len() == 4 && args[2] == "neighbour" => {
-            let dir = std.path.resolve(args[3]) ?? return .None
-            if !(std.sys.Fs.exists("$dir/.toron/door") ?? false) { fail .Status { code: 400, text: "no toron has been at work in $dir yet: toron up there first" } }
-            .Join { name: args[1].clone(), role: .Neighbour, model: "toron:$dir" }
-        }
         "join" if args.len() == 4 => {
             .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: known_model(args[3])? }
         }
@@ -235,7 +231,7 @@ fn status(w: core.World) -> str needs { std.sys.Fs } {
     if s != "" { s.push("\n") }
     for i in 1..w.seats.len() {
         let one = w.seats[i]
-        if one.at is .Gone { continue }
+        if one.at is .Gone || w.elsewhere(i) { continue }
         s.push("${one.name}  ${w.stands(i)}\n")
     }
     for i in 0..w.routines.len() {

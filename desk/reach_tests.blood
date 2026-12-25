@@ -88,7 +88,7 @@ priv fn all_sheets() -> Vec<(str, app.Msg)> {
     let kinds: Vec<app.Asking> = []
     kinds.push(app.Asking.Add); kinds.push(app.Asking.New); kinds.push(app.Asking.Folder); kinds.push(app.Asking.Github); kinds.push(app.Asking.Far)
     kinds.push(app.Asking.On); kinds.push(app.Asking.Machine); kinds.push(app.Asking.Phone)
-    kinds.push(app.Asking.Join { room: "1", role: core.Role.Reviewer }); kinds.push(app.Asking.Name { room: "1", ask: 0 })
+    kinds.push(app.Asking.Join { room: "1" }); kinds.push(app.Asking.Name { room: "1", ask: 0 })
     kinds.push(app.Asking.Sure { title: "Really?", about: std.text.repeat("Words. ", 200), yes: "Yes", does: app.Doom.Guests })
     for n in 0..kinds.len() { out.push(("dialog $n", app.Msg.Ask { kind: kinds[n].clone(), hub: "", back: false })) }
     let menus: Vec<app.Menu> = []

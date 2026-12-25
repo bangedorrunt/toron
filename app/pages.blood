@@ -43,7 +43,7 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
         kids.push(words("h2", "", "Its threads"))
         let rows: Vec<Node> = []
         let waits = r.waits()
-        for t in r.threads() { if r.captain_of(t) == .Some(s) { let mark = m.mark(r, t); rows.push(el("button", "row", [icon("message-square"), words("span", "grow cut", title_of(r.world.asks[t[0]].text)), status(m, r, t, r.stands(t, waits), if mark == "" { "seen" } else { mark })]).when("click", .Go(.Thread { room: r.who.clone(), ask: t[0] }))) } }
+        for t in r.threads() { if r.captain_of(t) == .Some(s) { let mark = m.mark(r, t); rows.push(el("button", "row", [icon("message-square"), words("span", "grow cut", r.thread_title(t[0])), status(m, r, t, r.stands(t, waits), if mark == "" { "seen" } else { mark })]).when("click", .Go(.Thread { room: r.who.clone(), ask: t[0] }))) } }
         if rows.is_empty() { rows.push(words("span", "mute", "None yet")) }
         kids.push(el("div", "", rows))
         kids.push(set_line("Delete ${r.world.seats[s].name}", "Its threads and what it landed stay. What it has open comes back to you.", btn("Delete", "bad", .Ask { kind: .Sure { title: "Delete ${r.world.seats[s].name}?", about: "What it keeps in mind is gone, and its crew goes with it. Its threads and everything it landed stay.", yes: "Delete", does: .Captain { room: r.who.clone(), seat: s } }, hub: "", back: false })))
@@ -63,7 +63,7 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
     let rows: Vec<Node> = []
     for s in 1..r.world.seats.len() {
         let one = r.world.seats[s]
-        if one.at is .Gone { continue }
+        if one.at is .Gone || r.world.elsewhere(s) { continue }
         let what = m.how(r, s)
         let role = if one.of is .Some(c) { "in the crew of ${r.world.seats[c].name}" } else { core.role_word(one.role) }
         let acts: Vec<Node> = []
@@ -78,8 +78,8 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
     }
     if rows.is_empty() { rows.push(words("p", "mute", "Nobody yet.")) }
     let who = r.who.clone()
-    rows.push(el("div", "btns more", [btn("New captain", "main", .Go(.Fresh { room: who.clone() })), btn("Add a reviewer", "", .Ask { kind: .Join { room: who.clone(), role: .Reviewer }, hub: r.hub.clone(), back: false }), btn("Join another repository", "", .Ask { kind: .Join { room: who.clone(), role: .Neighbour }, hub: r.hub.clone(), back: false })]))
-    rows.push(words("p", "faint", "A reviewer judges a change before it goes to main, when a captain asks for that. Another repository is asked about what has to change there."))
+    rows.push(el("div", "btns more", [btn("New captain", "main", .Go(.Fresh { room: who.clone() })), btn("Add a reviewer", "", .Ask { kind: .Join { room: who.clone() }, hub: r.hub.clone(), back: false })]))
+    rows.push(words("p", "faint", "A reviewer judges a change before it goes to main, when a captain asks for that. The captains of your other projects are asked by those here when they need to know something; what they write each other is in the thread it was for."))
     paper(top(m, [badge(m, r), words("span", "cut", r.name)], []), rows)
 }
 

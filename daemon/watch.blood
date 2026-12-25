@@ -115,7 +115,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
     let some = false
     for i in 1..w.seats.len() {
         let one = w.seats[i]
-        if one.at is .Gone { continue }
+        if one.at is .Gone || w.elsewhere(i) { continue }
         let on = ""
         for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = w.asks[a].text.split("\n")[0].clone() } }
         s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${w.stands(i)}  $on", width - 2)}\n")

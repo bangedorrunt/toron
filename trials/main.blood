@@ -1,6 +1,6 @@
 namespace trials
 
-priv const USAGE: str = "$STORM\n$LANDING\n$NEIGHBOURS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE"
+priv const USAGE: str = "$STORM\n$LANDING\n$LETTERS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -10,7 +10,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "agent" => return agent(at(args, 1, ""))?
             "crew" => return plays({ b => crew(b) })
             "captain" => return plays({ b => captain(b) })
-            "sayer" => return plays({ b => sayer(b) })
+            "pen" => return plays({ b => pen(b) })
             "page" if args.len() == 2 => return page(args[1])?
             "mutants" => return mutants(at(args, 1, ""))?
             "mutant" => return mutant(std.text.parse_u64(at(args, 1, "0")) ?? 0)?
@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         match args[0] {
             "storm" => storm(toron, more)?
             "landing" => landing(toron, more)?
-            "neighbours" => neighbours(toron, more)?
+            "letters" => letters(toron, more)?
             _ => { say(USAGE); 1 }
         }
     } catch { Broken { why } => { say("it cannot go on: $why"); 1 } }

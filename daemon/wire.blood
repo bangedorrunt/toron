@@ -43,6 +43,28 @@ pub fn Caller.call(c: Caller, method: str, path: str, body: str) -> str needs { 
         let n = std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail .Away }
         if n == 0 { break }
     }
+    reply_in(all)?
+}
+
+/// The same for no longer than `ms`, to one that may be far away.
+pub fn Caller.within(c: Caller, ms: i64, method: str, path: str, body: str) -> str needs { std.sys.Net, std.sys.Clock } fails { WireError } {
+    let fd = c.dial(method, path, body)?
+    defer { let _ = try std.sys.Net.close(move fd) }
+    std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => fail .Away }
+    let until = now_ms() + ms
+    let all = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut all, 65536) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => { if now_ms() > until { fail .Away }; std.time.sleep(std.time.millis(5)); continue }
+            std.sys.IoError { .. } => fail .Away
+        }
+        if n == 0 { break }
+    }
+    reply_in(all)?
+}
+
+/// What a whole reply says.
+priv fn reply_in(all: std.bytes.Bytes) -> str fails { WireError } {
     let text = std.text.from_utf8_slice(all.view_of()) ?? fail .Away
     let at = text.find("\r\n\r\n") ?? fail .Away
     let code = std.text.parse_u64(text[9..12].clone()) ?? fail .Away

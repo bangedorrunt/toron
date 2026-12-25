@@ -138,7 +138,7 @@ pub enum Asking {
     /// The code that lets a phone in.
     Phone
     /// Somebody else for a project: who judges, or another repository.
-    Join { room: str, role: core.Role }
+    Join { room: str }
     /// What to call a thread.
     Name { room: str, ask: u64 }
     /// What to call a machine, and another address for it.
@@ -681,7 +681,7 @@ priv fn Model.send_words(mut m: Model, to: To, turn: bool) {
             }
         }
         .Answer { ask, .. } => .Answer { by: you, epoch: 0, ask, ok: true, text }
-        .Seat { seat, .. } => .Ask { by: you, epoch: 0, parent: .None, to: .Some(seat), kind: if r.world.seats[seat].role is .Neighbour { reply } else { core.Kind.Note }, text, after: [] }
+        .Seat { seat, .. } => .Ask { by: you, epoch: 0, parent: .None, to: .Some(seat), kind: .Note, text, after: [] }
         .Line { program, row, .. } => {
             m.line = .None
             let p = r.world.programs[program]
@@ -705,7 +705,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Folder => { d.busy = "Looking"; m.wish(hub, .Look { at: "~" }) }
         .Github => { d.busy = "Asking GitHub"; m.wish(hub, .Repos) }
         .Machine => { d.busy = "Asking Rex"; m.wish("", .Hosts) }
-        .Join { room, .. } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
+        .Join { room } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
         .Name { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) { d.q = m.title(r, t) } }
         .Called(label) => d.q = m.machine(label)
         .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
@@ -730,13 +730,12 @@ priv fn Model.ok(mut m: Model) {
             m.wish("", .Host { label, at: q })
             m.dialog = .Some(d)
         }
-        .Join { room, role } => if q != "" {
+        .Join { room } => if q != "" {
             let r = m.room_of(room)
-            let name = if role is .Reviewer { "judge" } else { let parts = q.split("/"); parts[parts.len() - 1].clone() }
+            let name = "judge"
             let n: u64 = 2
-            let base = name.clone()
-            while r.world.seats.any({ s => s.name == name }) { name = "$base$n"; n += 1 }
-            m.tell(room, .Join { name, role, model: if role is .Neighbour { "toron:$q" } else { q } })
+            while r.world.seats.any({ s => s.name == name }) { name = "judge$n"; n += 1 }
+            m.tell(room, .Join { name, role: .Reviewer, model: q })
             m.dialog = .None
         }
         .Sure { does, .. } => {

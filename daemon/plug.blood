@@ -52,7 +52,6 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         }
         "pi" => launch_pi(dir, h.repo, rules, model, effort, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_), rests)
         "opencode" => launch_opencode(dir, view_dir(h.dir), me, rules, model, effort, known.clone() ?? "ses_${h.uuid("$seat ${s.epoch}").replace("-", "")}", known is .Some(_), rests)
-        "toron" => Launch { argv: [me.clone(), "neighbour", model], cwd: h.repo.clone() }
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
     }

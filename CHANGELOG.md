@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Letters: a captain asks the captain of another project, on this machine or another one of yours, by name (`cy@attic`), and
+  gets the answer, without you. Every letter is in the threads of both projects. There are six for one thing that you want,
+  and six more whenever you say something about it.
+- `toron up` brings the repository you are in under the one toron of the machine, and starts that where it is not up. A project
+  that you end with `toron down` stays down until then.
+- What an agent hands out in a turn that you began at its pane is a thread of its own, begun by your words there.
 - A page on trial, Settled without you: once a day up to five things that agents decided, that you would notice and nobody asked
   you about, each to leave, to call fine or to turn round. Turned round it is work for the captain at once and your word for
   every agent from then on. It is off until you choose, in a project, a model that reads what lands.
@@ -19,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that, `away`, for its own crew.
 
 ### Changed
+- `toron serve` is what `toron up` was: one project alone, in the terminal and without the app.
+- `toron join NAME neighbour DIR` is gone. Captains find each other.
 - Where your words leave open what will be seen, a captain writes that down first and reads its list once more as somebody
   new to it, before it splits the work.
 - Work goes to those of a crew who are there before any that was sent away.

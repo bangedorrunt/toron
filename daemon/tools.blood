@@ -51,7 +51,9 @@ fn sorry(no: core.No) -> str {
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
         .NotNow => "That cannot be done from where it stands now."
         .BadName => "A name is one word of letters, digits, - and _ that nobody here has yet."
-        .Elsewhere => "That agent is another repository: ask it a question, what has to change there included."
+        .Elsewhere => "That agent is in another project: ask it a question, what has to change there included. It gets no notes and no work from here."
+        .Enough => "${core.LETTERS} letters went back and forth for this, and there are no more. Settle it with what you know, or ask the person: a word from them gives ${core.LETTERS} more."
+        .Sealed => "This is a question from another project. Answer it, and say in the answer what you still need to know."
         .BadOrder => "An ask can only come after others under the same ask."
     }
 }
@@ -67,11 +69,12 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
         "ask" => {
             let a = std.json.decode<AskArgs>(args)?
             let parent: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
+            if parent is .None && h.world.seats[seat].yours { parent = .Some(h.typed(now, seat, epoch)?) }
             let ids: Vec<u64> = []
             for one in move a.asks {
                 let to: Option<u64> = .None
                 if one.to is .Some(who) {
-                    to = h.seat_named(who)
+                    to = if who.contains("@") { .Some(h.somebody(now, who) catch { Refused { why } => return "${said(ids)}$why", HouseError.No(no) => fail .No(no), HouseError.Log(why) => fail .Log(why), HouseError.Replay { line, why } => fail .Replay { line, why }, HouseError.Io(why) => fail .Io(why) }) } else { h.seat_named(who) }
                     if to is .None { return "${said(ids)}Nobody here is called $who." }
                 }
                 let after = one.after ?? []

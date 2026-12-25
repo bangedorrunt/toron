@@ -90,7 +90,7 @@ priv fn mail(r: Room, t: Vec<u64>) -> Vec<Node> {
     out
 }
 
-priv fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "letter", [el("div", "", [words("b", "", from), icon("chevron-right"), words("b", "", to)]), html("div", "md", body)]).keyed(key) }
+fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "letter", [el("div", "", [words("b", "", from), icon("chevron-right"), words("b", "", to)]), html("div", "md", body)]).keyed(key) }
 
 /// What the panes of a thread's agents show right now.
 priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {

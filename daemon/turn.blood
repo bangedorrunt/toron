@@ -10,7 +10,7 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said
     h.hands.heard(seat, now)
     match what {
         "start" => {
-            let text = h.world.brief(seat)
+            let text = "${h.world.brief(seat)}${h.others(seat)}"
             // Words typed into a turn that is under way start none.
             if !(h.world.seats[seat].at is .Busy) { h.tell(now, .TurnStart { seat, epoch })? }
             text

@@ -20,6 +20,10 @@ exist and the panes that exist must be one.
 and one on Pi). GitHub
 runs it with the newest version of each: OpenCode 2 once came out as another program, and nothing here noticed.
 
+**Letters** is three projects on one toron, or on three machines, whose captains write to each other while everything is
+killed at random, the ways between the machines too (`trials letters`). The rules behind it are walked in
+`core/letters_tests.blood`: whatever is on its way comes late, twice or never.
+
 **Lasts** is a real harness in a real Rex or Herdr-Core that is killed under it (`trials lasts`), not as root.
 
 **Scenes** are small plays with a real daemon (`scenes_tests.blood`).
@@ -54,7 +58,7 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | An agent's turn ends, or fails at a limit, just while toron is starting again | Its harness says so again until toron hears it | scenes, storm, harness |
 | `toron down` | Every agent ends, and nothing is left behind. Up again, they go on where they were | storm, harness |
 | Ctrl-C in the terminal where the app runs | The app ends, and what it started goes on | the walk through the app |
-| `toron up` right after its end | It waits for the one before to let go of the log | storm |
+| `toron serve` right after its end | It waits for the one before to let go of the log | storm |
 | A newer toron takes over a project | It reads what the older one wrote, and whoever follows the project sees it as this one does | the walk through the app, the Mac |
 | The app is opened from the Finder, the Dock or a shell in some pane | toron starts the same each time, and finds what your own shell finds, and Rex | scenes, the Mac |
 | A process of before still speaks | It is not heard | proved, storm |

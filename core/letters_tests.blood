@@ -1,0 +1,264 @@
+/// Two projects that write to each other, walked whole: what is carried between them may come late,
+/// twice or never, and each is said again from how things stand.
+namespace core
+
+/// Two projects, and what is on its way from each: a bag, what came back for one, and a bag that a second
+/// carrier, the app of another machine, took along earlier.
+@derive(Eq, Hash)
+priv struct Post2 { w: Vec<World>, bags: Vec<Option<Bag>>, back: Vec<Option<Vec<Reply>>>, slow: Vec<Option<Bag>>, wrong: str = "" }
+
+/// What may happen, on the side `on`.
+@derive(Copy, Eq)
+priv enum Deed {
+    Write
+    /// You say something about what the letters are for.
+    Word
+    Answer(u64)
+    /// Whoever asked wants it no more, or you there end it.
+    Drop(u64)
+    /// Who is asked is let go.
+    Leave
+    /// Its bag, or its replies to the other's bag, are taken along; or come, once more maybe.
+    Pack
+    Unpack
+    /// The second carrier takes the bag along, and comes with it.
+    Lag
+    Late
+    Tell
+    Hear
+}
+@derive(Copy, Eq)
+priv struct Move { on: u64, what: Deed }
+
+/// The most asks in one project, whether both ask, and whether two carry.
+@derive(Copy)
+priv struct Mail { asks: u64, both: bool = false, two: bool = false }
+
+priv const HERE: u64 = 1
+priv const THERE: u64 = 2
+
+/// Takes `x`, which must be taken and break no law.
+priv fn Post2.take(mut p: Post2, on: u64, x: In) {
+    let was = p.w[on].clone()
+    if p.w[on].step(x) is .Some(no) { p.wrong = "toron itself does what it may not: ${x.word()}"; return }
+    if step_broken(was, x, p.w[on]) is .Some(why) { p.wrong = why }
+    if p.w[on].broken() is .Some(why) { p.wrong = why }
+}
+
+priv fn Post2.unpack(mut p: Post2, on: u64, bag: Bag) {
+    for _ in 0..9 { let .Some(x) = p.w[on].unpack(bag) else { return }; p.take(on, x) }
+    p.wrong = "a bag is unpacked once and for all"
+}
+priv fn Post2.hear(mut p: Post2, on: u64, all: Vec<Reply>) {
+    for _ in 0..9 { let .Some(x) = p.w[on].heard("${1 - on}", all) else { return }; p.take(on, x) }
+    p.wrong = "a reply is heard once and for all"
+}
+priv fn Post2.pack(p: Post2, on: u64) -> Option<Bag> {
+    for x in p.w[on].bags("$on", "p$on") { if x.to == "${1 - on}" { return .Some(x.clone()) } }
+    .None
+}
+/// Everything goes over and back, as it does when nothing is in the way.
+priv fn Post2.carry(mut p: Post2) {
+    for on in [0u64, 1] { if p.pack(on) is .Some(b) { p.unpack(1 - on, b); let r = p.w[1 - on].replies(b); p.hear(on, r) } }
+    for on in [0u64, 1] { if p.pack(on) is .Some(b) { p.unpack(1 - on, b) } }
+}
+
+impl verify.Model<Post2, Move> for Mail {
+    fn init(m: Self, mut out: Vec<Post2>) {
+        let p = Post2 { w: [], bags: [.None, .None], back: [.None, .None], slow: [.None, .None] }
+        for on in [0u64, 1] {
+            p.w.push(World.new())
+            for x in [
+                In.Join { name: "a$on", role: .Captain, model: "x" }
+                In.Join { name: "a${1 - on}@p${1 - on}", role: .Neighbour, model: "${1 - on}" }
+                In.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(HERE), kind: .Reply { choices: [] }, text: "goal", after: [] }
+                In.Called(HERE)
+                In.TurnStart { seat: HERE, epoch: 1 }
+            ] { p.take(on, x) }
+        }
+        out.push(move p)
+    }
+    fn actions(m: Self, p: Post2, mut out: Vec<Move>) {
+        for on in [0u64, 1] {
+            let all: Vec<Deed> = [Deed.Pack, Deed.Unpack, Deed.Tell, Deed.Hear]
+            if m.two { all.push(.Lag); all.push(.Late) }
+            if on == 0 || m.both { all.push(.Write); all.push(.Word) } else { all.push(.Leave) }
+            for a in 0..p.w[on].asks.len() { all.push(.Answer(a)); all.push(.Drop(a)) }
+            for what in all { out.push(Move { on, what }) }
+        }
+    }
+    fn step(m: Self, was: Post2, x: Move) -> Option<Post2> {
+        let p = was.clone()
+        let on = x.on
+        let n = p.w[on].asks.len()
+        match x.what {
+            .Write => { if n >= m.asks || p.w[on].step(.Ask { by: HERE, epoch: 1, parent: .Some(0), to: .Some(THERE), kind: .Reply { choices: [] }, text: "$on $n", after: [] }) is .Some(_) { return .None } }
+            .Word => { if n >= m.asks || p.w[on].step(.Ask { by: YOU, epoch: 0, parent: .Some(0), to: .Some(HERE), kind: .Note, text: "go on", after: [] }) is .Some(_) { return .None } }
+            .Answer(a) => {
+                if a == 0 || p.w[on].step(.Answer { by: HERE, epoch: 1, ask: a, ok: true, text: "re $a" }) is .Some(_) { return .None }
+            }
+            .Drop(a) => { if p.w[on].step(.Drop { by: YOU, epoch: 0, ask: a, why: "not needed" }) is .Some(_) { return .None } }
+            .Leave => {
+                // Only who is through with it goes.
+                p.w[on].step(.Drop { by: YOU, epoch: 0, ask: 0, why: "" })
+                if p.w[on].step(.Dismiss { seat: HERE, how: .Good }) is .Some(_) { return .None }
+            }
+            .Pack => p.bags[on] = p.pack(on)
+            .Unpack => p.unpack(on, p.bags[1 - on].clone() ?? return .None)
+            .Lag => p.slow[on] = p.pack(on)
+            .Late => p.unpack(on, p.slow[1 - on].clone() ?? return .None)
+            .Tell => p.back[on] = .Some(p.w[on].replies(p.bags[1 - on].clone() ?? return .None))
+            .Hear => p.hear(on, p.back[1 - on].clone() ?? return .None)
+        }
+        // Whoever carries looks again when there is mail, and only then.
+        for i in [0u64, 1] { if letters(p, i) != letters(was, i) && p.w[i].mail() == was.w[i].mail() { p.wrong = "whoever carries hears of everything there is to carry" } }
+        if p == was { .None } else { .Some(p) }
+    }
+    fn check(_m: Self, p: Post2, mut broken: Vec<verify.FailureId>) {
+        if p.wrong != "" { broken.push(verify.FailureId.invariant("step", .Custom(p.wrong.clone()))) }
+        if p.odd() is .Some(why) { broken.push(verify.FailureId.invariant("letters", .Custom(why))) }
+        // From wherever it stands, one round that nothing gets in the way of makes both sides say the same.
+        let q = p.clone()
+        q.carry()
+        if q.wrong != "" { broken.push(verify.FailureId.invariant("step", .Custom(q.wrong.clone()))) }
+        for on in [0u64, 1] { for a in 0..q.w[on].asks.len() {
+            if q.w[on].asks[a].to != .Some(THERE) || !q.w[on].open(a) { continue }
+            let .Some(b) = q.w[1 - on].known("$on", a) else { broken.push(verify.FailureId.invariant("letters", .Custom("no letter is lost"))); continue }
+            if !q.w[1 - on].open(b) { broken.push(verify.FailureId.invariant("letters", .Custom("every answer comes back"))) }
+        } }
+        for on in [0u64, 1] { for a in 0..q.w[on].asks.len() { if q.w[on].asks[a].from is .Some(_) && q.w[on].open(a) && !q.w[1 - on].open(q.w[on].asks[a].kind.there()) { broken.push(verify.FailureId.invariant("letters", .Custom("nobody works on what is not wanted any more"))) } } }
+    }
+}
+
+/// What the others could be told now.
+priv fn letters(p: Post2, on: u64) -> (Vec<Letter>, Vec<bool>) {
+    let l: Vec<Letter> = []
+    if p.pack(on) is .Some(b) { l = b.letters.clone() }
+    (l, [p.w[on].open(a) for a in 0..p.w[on].asks.len() if p.w[on].asks[a].from is .Some(_)])
+}
+
+priv fn Post2.odd(p: Post2) -> Option<str> {
+    for on in [0u64, 1] {
+        let here = p.w[on]
+        let there = p.w[1 - on]
+        for a in here.asks {
+            if a.from is .Some(_) {
+                let b = there.asks[a.kind.there()]
+                if b.to != .Some(THERE) || b.text != a.text { return .Some("a letter comes as it was written") }
+                if a.end is .Dropped(why) && why == "nobody waits for it any more" && b.end is .Open { return .Some("what somebody waits for is not taken back") }
+            }
+        }
+        for a in 0..here.asks.len() {
+            if here.asks[a].to != .Some(THERE) { continue }
+            if here.asks[a].end is .Paid(said) {
+                let ok = if there.known("$on", a) is .Some(b) { there.asks[b].end == .Paid(said.clone()) || said.starts_with("It was dropped there") && there.asks[b].end is .Dropped(_) } else { said.starts_with("Nobody there") && there.seats[HERE].at is .Gone }
+                if !ok { return .Some("an answer is what was said there") }
+            }
+        }
+    }
+    .None
+}
+
+impl verify.Named<Move> for Mail {
+    fn action_name(_m: Self, a: Move) -> str {
+        let side = if a.on == 0 { "one" } else { "two" }
+        match a.what { .Write => "$side writes", .Word => "you say something to $side", .Answer(n) => "$side answers $n", .Drop(n) => "$side drops $n", .Leave => "$side leaves", .Pack => "$side's bag is taken", .Unpack => "$side gets the bag", .Lag => "$side's bag is taken by another", .Late => "$side gets the other's bag", .Tell => "$side's replies are taken", .Hear => "$side gets the replies" }
+    }
+}
+
+priv fn carried(name: str, m: Mail, most: u64) needs { std.sys.Stdio, std.test.Asserts } {
+    let p = verify.spec<Mail, Post2, Move>(m).try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict
+    let line = match p {
+        .Proved { stats: .Graph { states, edges, depth, .. } } => "proved: $states states, $edges steps, depth $depth"
+        .Bounded { states, edges, depth, .. } => "no failure in the first $states states, $edges steps, depth $depth"
+        .Violated { id, witness, .. } => {
+            let t = "BROKEN ${id.text()}:"
+            if witness is .Trace { steps, .. } { for s in steps { t.push("\n  ${verify.Named.action_name(m, s)}") } }
+            t
+        }
+        _ => "unknown"
+    }
+    std.sys.Stdio.eprintln("$name $line")
+    if p is .Violated { .. } | .Unknown { .. } { std.test.fail_msg("$name broke") }
+}
+
+test "one project writes to another, and whatever carries it is late, twice there, or gone" { provide { std.sys.Host } { carried("letters", Mail { asks: 3 }, 300_000) } }
+test "two carry the letters, one of them slowly" { provide { std.sys.Host } { carried("two carry", Mail { asks: 3, two: true }, 300_000) } }
+test "both write to each other" { provide { std.sys.Host } { carried("both write", Mail { asks: 3, both: true }, 300_000) } }
+
+/// `w` with a captain at work on something you want, who knows somebody elsewhere.
+priv fn away_from_home() -> World {
+    let w = World.new()
+    for x in [
+        In.Join { name: "ada", role: .Captain, model: "a" }
+        In.Join { name: "cy@attic", role: .Neighbour, model: "p1" }
+        In.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "goal", after: [] }
+        In.Called(1)
+        In.TurnStart { seat: 1, epoch: 1 }
+    ] { let _ = w.step(x) }
+    w
+}
+priv fn letter(under: u64 = 0) -> In { .Ask { by: 1, epoch: 1, parent: .Some(under), to: .Some(2), kind: .Reply { choices: [] }, text: "How?", after: [] } }
+
+test "six letters for one thing you want, and six more when you say something" {
+    let w = away_from_home()
+    for _ in 0..3 { does(mut w, letter()) }
+    assert w.step(letter()) == .Some(.Enough)
+    // Its answer counts already, so that it can always come.
+    for a in 1..4 { does(mut w, .Answer { by: 2, epoch: 0, ask: a, ok: true, text: "so" }) }
+    assert w.step(letter()) == .Some(.Enough)
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .Some(1), kind: .Note, text: "go on", after: [] })
+    does(mut w, letter())
+    // Another thing you want has letters of its own.
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "more", after: [] })
+    assert w.asks[0].letters == 2
+}
+
+test "who is elsewhere is asked questions, by agents, for something you want, and has no process here" {
+    let w = away_from_home()
+    for kind in [Kind.Work { check: "", review: false }, Kind.Note] { assert w.step(.Ask { by: 1, epoch: 1, parent: .Some(0), to: .Some(2), kind: kind.clone(), text: "x", after: [] }) == .Some(.Elsewhere) }
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "x", after: [] }) == .Some(.Elsewhere)
+    does(mut w, letter())
+    assert w.step(.Called(2)) == .Some(.NotNow) && !w.rings(2)
+    // A question from there is answered, and asks nothing back.
+    does(mut w, .Ask { by: 2, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [], there: 7 }, text: "Which?", after: [] })
+    assert w.step(.Ask { by: 2, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [], there: 7 }, text: "Which?", after: [] }) == .Some(.Ended)
+    assert w.step(letter(2)) == .Some(.Sealed)
+    assert w.name(w.asker(2)) == "cy@attic"
+    // What nobody there can settle here comes to you, not to whoever asked.
+    does(mut w, .Late(2))
+    assert w.asks[2].to == .Some(YOU)
+}
+
+test "an agent takes up what you typed at its pane, and nothing else" {
+    let w = away_from_home()
+    let own = In.Ask { by: 1, epoch: 1, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "what you typed", after: [] }
+    assert w.step(own) == .Some(.NotYours)
+    does(mut w, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" })
+    // The turn was for what you asked first.
+    assert w.step(own) == .Some(.NotYours)
+    does(mut w, .TurnEnd { seat: 1, epoch: 1 })
+    does(mut w, .TurnStart { seat: 1, epoch: 1 })
+    does(mut w, own)
+    assert w.step(own) == .Some(.NotYours) && w.asker(1) == .Some(YOU)
+    does(mut w, letter(1))
+}
+
+test "whoever is written to is known by the name others call them, and two projects of one name stay apart" {
+    let w = away_from_home()
+    let bag = Bag { to: "p0", from: "p2", name: "attic", at: 9, letters: [Letter { ask: 4, by: "cy", to: "ada", text: "Hi" }, Letter { ask: 5, by: "cy", to: "bob", text: "Hi" }] }
+    for _ in 0..2 { does(mut w, w.unpack(bag) ?? .Shown) }
+    assert w.unpack(bag) is .None && w.seats[3].name == "cy@attic@p2" && w.asks[1].from == .Some(3)
+    assert w.replies(bag) == [Reply { ask: 5, said: "Nobody there is called bob any more.", ok: false }]
+}
+
+test "what somebody elsewhere wrote is no review of theirs" {
+    let w = away_from_home()
+    does(mut w, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" })
+    does(mut w, .TurnEnd { seat: 1, epoch: 1 })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "true", review: true }, text: "y", after: [] })
+    does(mut w, .Called(1))
+    does(mut w, .TurnStart { seat: 1, epoch: 2 })
+    does(mut w, .Send { by: 1, epoch: 2, asks: [1], patch: "p" })
+    assert w.asks[2].kind is .Review { .. } && w.asks[2].to == .Some(YOU)
+}

@@ -1,0 +1,119 @@
+/// Three projects on one toron, or on three machines that reach each other through Rex, whose captains write to each other while everything is killed at random:
+/// the captains, the torons of the projects, the app that looks after them, the post between them, and
+/// the ways between the machines.
+/// Every letter gets its own answer, is asked there once, and there are no more of them than there may be.
+namespace trials
+
+pub const LETTERS: str = "letters TORON [THINGS] [SEED] [far]                       far: three machines, for which it takes Rex"
+
+pub fn letters(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let many = std.text.parse_u64(at(args, 0, "18")) ?? 18
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let far = at(args, 2, "") == "far"
+    let rng = std.rand.seeded(seed)
+    let sides: Vec<House> = []
+    for i in 0..3 {
+        let h = House.bare(toron)?
+        let _ = runs("/", [], ["mv", h.repo.clone(), "${h.top}/p$i"])
+        h.repo = "${h.top}/p$i"
+        h.link("pen")?
+        let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+        let _ = h.git(["config", "toron.panes", "none"])
+        // A home of its own is a machine of its own. Else there is one app for all, and everything runs from
+        // the first one's folder.
+        if far { h.terminal("rex") } else {
+            let first = if sides.is_empty() { h.top.clone() } else { sides[0].top.clone() }
+            h.vars.push("HOME=$first/home")
+            h.vars.push("PATH=$first/bin:${std.sys.Env.var("PATH") ?? ""}")
+        }
+        sides.push(h)
+    }
+    for i in 0..3 {
+        let said = sides[i].cmd(["up"])
+        if !said.ok { fail Broken { why: "toron up in p$i: ${said.complained}" } }
+        sides[i] = sides[i].found()
+        sides[i].tell(.Join { name: "ada", role: .Captain, model: "sh:pen" })?
+    }
+    for i in 0..3 {
+        for j in 0..3 { if far && i != j {
+            let _ = sides[i].run(["rex", "hosts", "add", "m$j", "unix://${sides[j].top}/home/.local/state/rex/run/server.sock"])
+            let door = read("${sides[i].top}/home/.toron/door").split(" ")
+            let _ = House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..sides[i].clone() }.call("/reach/m$j", .Some(""), at(door, 1, "")) catch { _ => fail Broken { why: "the app of machine $i does not take machine $j" } }
+        } }
+    }
+    for i in 0..3 { if !until(60_000, { => read("${sides[if far { i } else { 0 }].top}/home/.toron/run/places").split("[\"ada\"]").len() == 4 }) { fail Broken { why: "machine $i does not hear of all three" } } }
+    let from = now()
+    let (asked, agents, torons, apps, posts, ways, dropped) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+    let gone: Vec<bool> = []
+    while now() - from < 170_000 {
+        rest(300)
+        for i in 0..3 { sides[i] = sides[i].found() }
+        if asked < many {
+            if (try sides[asked % 3].ask(.Some(1u64), "thing w$asked")) is .Ok(a) {
+                gone.push(rng.below(6) == 0)
+                // You want it no more, a moment later.
+                if gone[asked] { rest(rng.below(900).to_i64()); if (try sides[asked % 3].tell(.Drop { by: core.YOU, epoch: 0, ask: a, why: "no" })) is .Ok(_) { dropped += 1 } else { gone[asked] = false } }
+                asked += 1
+            }
+        } else if sides.all({ h => (try h.world()) is .Ok(w) && at_rest(w) }) { break }
+        if asked < many && rng.below(3) == 0 {
+            let nth = if far { rng.below(3) } else { 0 }
+            let h = sides[nth]
+            let (word, one) = [("toron seat", 0u64), ("trials pen", 0u64), ("toron serve", 1u64), ("toron app", 2u64), ("toron post", 3u64), ("forward new", 4u64)][rng.below(if far { 6 } else { 5 })]
+            let its = h.pids(word)
+            if its.is_empty() { continue }
+            slay(its[rng.below(its.len())])
+            match one { 0 => agents += 1, 1 => torons += 1, 2 => { apps += 1; let _ = sides[if far { nth } else { rng.below(3) }].cmd(["up"]) }, 3 => posts += 1, _ => ways += 1 }
+        }
+    }
+    let took = now() - from
+    let wrong: Vec<str> = []
+    let worlds: Vec<core.World> = []
+    for i in 0..3 { sides[i] = sides[i].found(); worlds.push(sides[i].world()?) }
+    for i in 0..3 { if !at_rest(worlds[i]) { wrong.push("p$i still has something open") } }
+    let sent: u64 = 0
+    for i in 0..many {
+        let w = worlds[i % 3]
+        let mine = [a for a in 0..w.asks.len() if w.asks[a].text == "thing w$i"]
+        if mine.len() != 1 { wrong.push("w$i is there ${mine.len()} times"); continue }
+        if !gone[i] && !(w.asks[mine[0]].end is .Paid { said } && said == "w$i is settled, and there were no more letters") { wrong.push("w$i ended as ${std.json.encode(w.asks[mine[0]].end)}") }
+        let below = [a.clone() for a in w.asks if a.parent == .Some(mine[0])]
+        if below.len() > 3 || !gone[i] && below.len() != 3 { wrong.push("w$i took ${below.len()} questions") }
+        for k in 0..below.len() {
+            let to = (i % 3 + 1 + k % 2) % 3
+            let text = "say w$i.$k"
+            sent += 2
+            let there = [a.clone() for a in worlds[to].asks if a.text == text]
+            if there.len() > 1 || !gone[i] && there.len() != 1 { wrong.push("$text was asked ${there.len()} times in p$to") }
+            if !gone[i] && !(below[k].text == text && below[k].end is .Paid { said } && said == "p$to says w$i.$k") { wrong.push("${below[k].text} ended as ${std.json.encode(below[k].end)}") }
+        }
+    }
+    say("seed $seed: $many things, $sent letters between three ${if far { "machines" } else { "projects" }}, $dropped things taken back, killed $agents times an agent, $torons a project's toron, $apps the app, $posts the post, $ways a way to a machine, ${took / 1000} s, ${wrong.len()} wrong")
+    for i in 0..if far { 3u64 } else { 1u64 } { let _ = sides[i].run(["toron", "app", "down"]) }
+    for i in 1..3 { if wrong.is_empty() { sides[i].end() } else { say("  kept ${sides[i].top}"); let _ = sides[i].cmd(["down"]) } }
+    sides[0].verdict(wrong)
+}
+
+/// The same, at the door it has now.
+priv fn House.found(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
+
+priv fn after_word(text: str, word: str) -> Option<str> { let p = text.split(word); if p.len() > 1 { .Some(p[1].trim()) } else { .None } }
+
+/// `pen`: a captain that asks both others in turn about what you want, until it may no more, and says what
+/// it is asked.
+pub fn pen(brief: str) needs { std.sys.Host } {
+    let here = std.text.parse_u64((std.path.file_name(std.sys.Env.var("TORON_REPO") ?? "") ?? "p0")[1..]) ?? 0
+    for a in asked(brief) {
+        if after_word(a.said, ": say ") is .Some(what) {
+            rest(100)
+            let _ = tool("answer", "{\"ask\":${a.n},\"text\":\"p$here says $what\"}")
+        } else if number_after(a.said, "thing w") is .Some(n) {
+            let k = a.under.split("settled, ask ").len() - 1
+            let one = "{\"under\":${a.n},\"asks\":[{\"to\":\"ada@p${(here + 1 + k % 2) % 3}\",\"kind\":\"question\",\"text\":\"say w$n.$k\"}]}"
+            let back = tool("ask", one)
+            // Whom it wants to ask may just be coming up.
+            for _ in 0..20 { if !back.contains("Nobody at work") { break }; rest(500); back = tool("ask", one) }
+            if back.contains("Settle it with what you know") { let _ = tool("answer", "{\"ask\":${a.n},\"text\":\"w$n is settled, and there were no more letters\"}") }
+        }
+    }
+}

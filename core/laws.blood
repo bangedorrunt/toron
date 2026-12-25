@@ -38,6 +38,14 @@ pub fn World.broken(w: World) -> Option<str> {
     }
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
     for s in w.seats { if s.away && s.at is .Called | .Busy | .Idle { return .Some("nobody who was sent away has a process") } }
+    for i in 0..w.asks.len() {
+        let a = w.asks[i]
+        if a.to is .Some(s) && w.elsewhere(s) && w.open(i) && (a.parent is .None || !(a.kind is .Reply { .. }) || w.asks[w.root(i)].from is .Some(_)) { return .Some("a letter is a question, for something you want or that was taken up here") }
+        if a.from is .Some(s) && (!w.elsewhere(s) || a.parent is .Some(_)) { return .Some("what comes from another project says from whom") }
+        if a.from is .Some(_) && w.asks[..i].any({ b => b.from is .Some(o) && a.from is .Some(p) && w.seats[o].model == w.seats[p].model && b.kind.there() == a.kind.there() }) { return .Some("no letter comes in twice") }
+        if a.letters > LETTERS { return .Some("so many letters, and no more, before you say something") }
+    }
+    for s in w.seats { if s.role is .Neighbour && !(s.at is .Off | .Gone) { return .Some("who is in another project has no process here") } }
     for s in w.seats { if s.stood && s.stand == "" { return .Some("only what you named stands in") } }
     for s in w.seats { if s.ear && !(s.at is .Idle) { return .Some("only a resting session is rung on its line") } }
     for p in 0..w.programs.len() {
@@ -197,6 +205,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if now.seats[s].away && !was.seats[s].away && !was.duties(s).is_empty() { return .Some("nobody who owes something is sent away") }
         if was.seats[s].away && !now.seats[s].away && !(now.seats[s].at is .Gone) && !(x is .Called(c) && c == s && !was.duties(s).is_empty()) && !(x is .Dismiss { seat, how: .Back, .. } && seat == s) { return .Some("who was sent away stays that way until it has something to do or is called back") }
     }
+    if x is .Ask { by, parent: .None, .. } && by != YOU && !was.elsewhere(by) && !was.seats[by].yours { return .Some("an agent takes something up only in a turn that you began") }
     if x is .Dismiss { seat, how, by, .. } && (by is .Some(_) || !(how is .Good)) {
         if by is .Some(c) && (how is .Good || was.seats[seat].of != .Some(c.seat) || was.seats[c.seat].at is .Gone || was.seats[c.seat].epoch != c.epoch) { return .Some("a captain sends away its own crew alone") }
         for a in 0..was.asks.len() { if was.asks[a].end != now.asks[a].end || was.asks[a].to != now.asks[a].to { return .Some("nothing that is owed changes when somebody is sent away") } }

@@ -21,7 +21,7 @@ pub fn World.unseen(w: World, seat: u64) -> bool { let s = w.seats[seat]; s.at i
 
 /// Whether `seat` is to be there, with nothing to do, and has no process: it died with its terminal or its
 /// machine, or has yet to come for the first time.
-pub fn World.misses(w: World, seat: u64) -> bool { let s = w.seats[seat]; seat != YOU && s.at is .Off && !s.away && w.duties(seat).is_empty() }
+pub fn World.misses(w: World, seat: u64) -> bool { let s = w.seats[seat]; seat != YOU && !w.elsewhere(seat) && s.at is .Off && !s.away && w.duties(seat).is_empty() }
 
 /// Whether the process `l` has to end: somebody else's seat now, stopped, given up on, or with
 /// nothing to do on what you no longer want it to run on.

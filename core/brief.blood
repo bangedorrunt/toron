@@ -32,7 +32,7 @@ priv fn World.mind(w: World, seat: u64) -> Vec<str> {
     let out: Vec<str> = []
     if w.seats[seat].of is .Some(c) && w.seats[c].words != "" { out.push(w.seats[c].words.clone()) }
     if w.seats[seat].words != "" { out.push(w.seats[seat].words.clone()) }
-    if !(w.seats[seat].role is .Neighbour) { for d in w.standing() { out.push(d.clone()) } }
+    for d in w.standing() { out.push(d.clone()) }
     out
 }
 
@@ -41,8 +41,8 @@ priv fn World.lead(w: World, seat: u64) -> str {
     let with: Vec<str> = []
     for s in 1..w.seats.len() {
         let one = w.seats[s]
-        if s == seat || one.at is .Gone || one.of is .Some(c) && c != seat || one.role is .Captain && !w.seats[seat].crew.is_empty() { continue }
-        with.push(if one.role is .Neighbour { "${one.name} (another repository, ${one.model}: ask it for what has to change there)" } else { "${one.name} (${role_word(one.role)}, ${one.model}${if one.away { ", offline" } else { "" }})" })
+        if s == seat || one.at is .Gone || w.elsewhere(s) || one.of is .Some(c) && c != seat || one.role is .Captain && !w.seats[seat].crew.is_empty() { continue }
+        with.push("${one.name} (${role_word(one.role)}, ${one.model}${if one.away { ", offline" } else { "" }})")
     }
     let crew = w.seats[seat].crew
     for i in 0..crew.len() {
@@ -63,6 +63,7 @@ pub fn World.brief_of(w: World, a: u64) -> str {
         .Note => {}
     }
     for j in w.jobs { for l in j.links { if l.ask == a { s.push("  It is the step \"${j.run.recipe.steps[l.step].name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.\n") } } }
+    if ask.from is .Some(_) { s.push("  It comes from another project, where they can't see this one. Say all they need in the answer, and what you still need to know from them: you can't ask back.\n") }
     if ask.held { s.push("  The person wants to see the plan before anything is built. Raise its parts as work, each with its goal and its check, and say in a few words how it goes together; nobody starts on them until the person says yes. toron shows the plan and asks for that yes itself, so do not ask whether to go ahead; ask only what you need for the plan. Then end your turn.\n") }
     if ask.yours { s.push("  The person said this while you were at it. Take it in: change what is under way where it has to change, then answer in a sentence or two.\n") }
     for b in ask.after { if ask.parent is .None && w.asks[b].end is .Paid { said } { s.push("  It follows ask $b: ${w.asks[b].text}\n    which ended with: $said\n") } }

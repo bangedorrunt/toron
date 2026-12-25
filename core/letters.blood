@@ -1,0 +1,164 @@
+/// Agents of different projects write to each other, wherever those are. What one asks stands in its own
+/// project as an ask of whom it asks, who is a seat there without a process, and in the other project as
+/// an ask like any other, which says who it is from. toron carries what is open and what came of it, and
+/// says it again until it is there: nothing is told twice, since both sides know what they have.
+namespace core
+
+/// How many letters may go back and forth for one thing you want, before your next word on it. A
+/// question is one, and its answer another.
+pub const LETTERS: u64 = 6
+
+/// A project as others see it. `place` names it for good, whatever it is called and wherever it lies.
+/// `mail` changes whenever it has something for others to hear.
+@derive(Eq, Hash, std.Json)
+pub struct Place { pub place: str, pub name: str, pub captains: Vec<str> = [], pub mail: u64 = 0 }
+
+/// Where a project is: on the machine you call `machine`, reached as `way`, both empty for this one, as
+/// number `id` of the app there. One that is not `up` may be starting again, or on a machine that sleeps.
+@derive(Eq, Hash, std.Json)
+pub struct Found { pub place: Place, pub id: u64, pub way: str = "", pub machine: str = "", pub up: bool = true }
+
+/// A question on its way, which is `ask` in the project it is from.
+@derive(Eq, Hash, std.Json)
+pub struct Letter { pub ask: u64, pub by: str, pub to: str, pub text: str }
+
+/// All that the project `from`, called `name`, still wants to know from the project `to`. `at` is how many asks
+/// there were by then: a bag that comes late says nothing about what was written after it.
+@derive(Eq, Hash, std.Json)
+pub struct Bag { pub to: str, pub from: str, pub name: str, pub at: u64, pub letters: Vec<Letter> }
+
+/// What came of a letter, which may be that nobody will answer it.
+@derive(Eq, Hash, std.Json)
+pub struct Reply { pub ask: u64, pub said: str, pub ok: bool }
+
+/// Whether a seat is somebody in another project, and what it is called there.
+priv fn bare_name(name: str) -> str { name.split("@")[0].clone() }
+pub fn World.elsewhere(w: World, seat: u64) -> bool { w.seats[seat].role is .Neighbour }
+
+/// What is in the way of a question to another project in pursuit of `parent`.
+fn World.sealed(w: World, by: u64, parent: Option<u64>, kind: Kind) -> Option<No> {
+    // You go there yourself.
+    if by == YOU || !(kind is .Reply { .. }) { return .Some(.Elsewhere) }
+    let root = w.root(parent ?? return .Some(.NotYours))
+    // Whoever answers a letter says what it still needs in the answer. So nothing goes round for ever.
+    if w.asks[root].from is .Some(_) { return .Some(.Sealed) }
+    if w.asks[root].letters + 2 > LETTERS { return .Some(.Enough) }
+    .None
+}
+
+/// You said something about what `a` is for: whoever is at it may write again.
+fn World.spoken(mut w: World, a: u64) { let r = w.root(a); w.asks[r].letters = 0 }
+
+/// What is open here for others, project by project.
+pub fn World.bags(w: World, from: str, name: str) -> Vec<Bag> {
+    let out: Vec<Bag> = []
+    for s in 1..w.seats.len() {
+        if !w.elsewhere(s) { continue }
+        let place = w.seats[s].model.clone()
+        // One that is empty tells the other side what nobody waits for any more.
+        let i: u64 = 0
+        while i < out.len() && out[i].to != place { i += 1 }
+        if i == out.len() { out.push(Bag { to: place, from: from.clone(), name: name.clone(), at: w.asks.len(), letters: [] }) }
+        for a in 0..w.asks.len() { if w.open(a) && w.asks[a].to == .Some(s) { out[i].letters.push(Letter { ask: a, by: w.name(w.asker(a)), to: bare_name(w.seats[s].name), text: w.asks[a].text.clone() }) } }
+    }
+    out
+}
+
+/// Grows whenever there is something for others to hear: a letter was written, or one is over.
+pub fn World.mail(w: World) -> u64 {
+    let n: u64 = 0
+    for a in w.asks { if a.from is .Some(_) || a.to is .Some(s) && w.elsewhere(s) { n += if a.end is .Open { 1 } else { 2 } } }
+    n
+}
+
+/// What to do about what came back from `place`, one thing at a time.
+pub fn World.heard(w: World, place: str, all: Vec<Reply>) -> Option<In> {
+    for r in all {
+        if r.ask >= w.asks.len() || !w.open(r.ask) { continue }
+        let s = w.asks[r.ask].to ?? continue
+        if !w.elsewhere(s) || w.seats[s].model != place { continue }
+        return .Some(.Answer { by: s, epoch: w.seats[s].epoch, ask: r.ask, ok: r.ok, text: r.said.clone() })
+    }
+    .None
+}
+
+/// The seat of `name` in the project `place`.
+pub fn World.met(w: World, place: str, name: str) -> Option<u64> {
+    for s in 1..w.seats.len() { if w.elsewhere(s) && w.seats[s].model == place && !(w.seats[s].at is .Gone) && bare_name(w.seats[s].name) == name { return .Some(s) } }
+    .None
+}
+
+/// What to call `name` of the project `project` here. Two projects may be called the same.
+pub fn World.address(w: World, name: str, project: str, place: str) -> str {
+    let short = "$name@${std.text.join([p.clone() for p in project.split("@")], "-")}"
+    if w.free_name(short, .None) { short } else { "$short@${place[..std.num.min(place.len(), 6)]}" }
+}
+
+/// The agent of this project that others call `name`.
+priv fn World.here(w: World, name: str) -> Option<u64> {
+    for t in 1..w.seats.len() { if w.seats[t].name == name && !(w.seats[t].at is .Gone) && !w.elsewhere(t) { return .Some(t) } }
+    .None
+}
+
+/// Which ask here is `ask` of the project `place`.
+fn World.known(w: World, place: str, ask: u64) -> Option<u64> {
+    for a in 0..w.asks.len() { if w.asks[a].from is .Some(s) && w.seats[s].model == place && w.asks[a].kind.there() == ask { return .Some(a) } }
+    .None
+}
+
+/// What to do about a bag, one thing at a time: `None` when all in it is known here.
+pub fn World.unpack(w: World, bag: Bag) -> Option<In> {
+    for l in bag.letters {
+        if w.known(bag.from, l.ask) is .Some(_) { continue }
+        let to = w.here(l.to) ?? continue
+        let .Some(by) = w.met(bag.from, l.by) else { return .Some(.Join { name: w.address(l.by, bag.name, bag.from), role: .Neighbour, model: bag.from.clone() }) }
+        return .Some(.Ask { by, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [], there: l.ask }, text: l.text.clone(), after: [] })
+    }
+    for a in 0..w.asks.len() {
+        let .Some(by) = w.asks[a].from else { continue }
+        let there = w.asks[a].kind.there()
+        if w.open(a) && w.seats[by].model == bag.from && there < bag.at && !bag.letters.any({ l => l.ask == there }) { return .Some(.Drop { by, epoch: 0, ask: a, why: "nobody waits for it any more" }) }
+    }
+    .None
+}
+
+/// How the letters of a bag stand here.
+pub fn World.replies(w: World, bag: Bag) -> Vec<Reply> {
+    let out: Vec<Reply> = []
+    for l in bag.letters {
+        let .Some(a) = w.known(bag.from, l.ask) else {
+            // One that is not unpacked yet is on its way.
+            if w.here(l.to) is .None { out.push(Reply { ask: l.ask, said: "Nobody there is called ${l.to} any more.", ok: false }) }
+            continue
+        }
+        match w.asks[a].end {
+            .Open => {}
+            .Paid(said) => out.push(Reply { ask: l.ask, said: said.clone(), ok: true })
+            .Dropped(why) => out.push(Reply { ask: l.ask, said: "It was dropped there${if why == "" { "" } else { ": $why" }}", ok: false })
+        }
+    }
+    out
+}
+
+/// Whom `who` names in all your projects but the one at `from`, as `ada@lantern`, or `ada@lantern@studio`
+/// where that fits more than one.
+pub fn named(all: Vec<Found>, from: str, who: str) -> Vec<Found> {
+    let p = who.split("@")
+    [f.clone() for f in all if f.place.place != from && p.len() > 1 && f.place.captains.contains(p[0]) && f.place.name == p[1] && (p.len() == 2 || f.machine == p[2] || f.way == p[2])]
+}
+
+/// All who can be asked from the project at `from`, by names that fit one each.
+pub fn abroad(all: Vec<Found>, from: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in all {
+        if f.place.place == from { continue }
+        for c in f.place.captains { let short = "$c@${f.place.name}"; out.push(if named(all, from, short).len() == 1 || f.machine == "" { short } else { "$short@${f.machine}" }) }
+    }
+    out
+}
+
+/// Whether `seat` leads something now, and so may want to ask others.
+pub fn World.leads(w: World, seat: u64) -> bool { w.seats[seat].role is .Captain && w.duties(seat).any({ a => w.asks[a].parent is .None && w.asks[a].from is .None && w.asks[a].kind is .Reply { .. } }) }
+
+/// Which ask it is in the project it is from.
+fn Kind.there(k: Kind) -> u64 { if k is .Reply { there, .. } { there } else { 0 } }

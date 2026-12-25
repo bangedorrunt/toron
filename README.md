@@ -33,7 +33,7 @@ laptop that sleeps is away, not broken. Over there it takes Rex and the agents y
 The same from a terminal, for the repository you are in:
 
     toron doctor                                        whether everything is here
-    toron up
+    toron up                                            brings it in, and starts the toron of this machine if that is not up
     toron captain ada claude --crew 2 opencode:MODEL --crew 1 pi:MODEL    who talks to you, and what her crew runs on
     toron ask "What you want done"                      with --plan, you see how before anybody starts
     toron status
@@ -129,8 +129,11 @@ and is refused while a reader of the change has no word from its author.
 **One app over many logs.** `toron app` keeps no work itself. It follows the log of every project, here and through Rex on
 other machines, and the page works out from them what stands where, by the same rules.
 
-**Neighbours.** `toron join lib neighbour ../lib` puts another repository's toron at the table. What is asked of `lib`
-goes to the captain there, and what comes of it is the answer here.
+**Letters.** There is one toron for each machine, with all your projects in it. A captain asks another one, in any project
+on any of your machines, by name: `cy@attic`. The question stands in both projects, as an ask of theirs and an ask from
+there, so you can read every letter on both sides. Six go back and forth for one thing that you want, answers counted;
+then the captains settle it or ask you, and a word of yours gives six more. Whoever is asked can't ask back, so nothing
+goes round among agents. toron says a letter again until it is there, and nobody gets it twice.
 
 **One log.** What happened is a file that only grows. Everything else is worked out from it, by the same rules in the
 program, in the app and in the model checker.
@@ -172,7 +175,8 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     blood build trials -o /tmp/trials
     /tmp/trials storm ./toron 30 1 rex       everything that can happen to agents, panes, terminals and toron, at random
     /tmp/trials landing ./toron 14 1         random work landing while everything is killed at random
-    /tmp/trials neighbours ./toron           two repositories that ask each other, the same way
+    /tmp/trials letters ./toron              captains of three projects who write to each other, the same way
+    /tmp/trials letters ./toron 18 1 far     the same over three machines that reach each other through Rex
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 

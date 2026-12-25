@@ -52,12 +52,12 @@ fn Desk.play(mut d: Desk) needs { std.sys.Clock } {
     let now = std.time.wall_ns() / 1_000_000 - 90_000
     p.tick(now)
     for path in ["~/lantern", "~/code/quay"] { let _ = p.ask("wish", "{\"Folder\":{\"path\":\"$path\",\"begin\":false}}") }
-    let _ = p.ask("mark", "{\"key\":\"1/set/reader\",\"value\":\"=opencode:opencode/muse-ember-1.1-free\"}")
+    let _ = p.ask("mark", "{\"key\":\"1/set/reader\",\"value\":\"=opencode:opencode/hy4-flash-free\"}")
     d.hear(mut p)
-    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/muse-ember-1.1-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
+    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/hy4-flash-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
     let want = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"
     let _ = p.ask("p/1/tell", tell.replace("NAME", "ada").replace("MODEL", "claude:opus").replace("WORDS", "No new dependencies. Ask me before anything that changes the database."))
-    let _ = p.ask("p/2/tell", tell.replace("NAME", "june").replace("MODEL", "opencode:opencode/muse-ember-1.1-free").replace("WORDS", ""))
+    let _ = p.ask("p/2/tell", tell.replace("NAME", "june").replace("MODEL", "opencode:opencode/hy4-flash-free").replace("WORDS", ""))
     let _ = p.ask("p/2/tell", want.replace("TEXT", "Limit public search to 60 calls a minute"))
     for k in 0..60 { p.tick(now + (k * 500).to_i64()) }
     let _ = p.ask("p/1/tell", want.replace("TEXT", "Queue edits made offline and send them when the connection is back"))

@@ -104,15 +104,15 @@ pub fn House.up(h: House, from: str = "") needs { std.sys.Host } fails { Broken 
 /// Only starts it, after a while.
 pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Process, std.sys.Clock } {
     rest(ms)
-    let argv: Vec<str> = ["sh", "-c", "toron up --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
+    let argv: Vec<str> = ["sh", "-c", "toron serve --port ${h.port} --panes ${h.panes} </dev/null >/dev/null 2>\"${h.top}/up\" & echo $$! > \"${h.top}/pid\""]
     runs(if from == "" { h.repo } else { from }, h.vars, argv)
 }
 pub fn House.pid(h: House) -> u64 needs { std.sys.Fs } { std.text.parse_u64(read("${h.top}/pid").trim()) ?? 0 }
 /// Ends it without a word, as a cut of the power would; also the one that it runs itself anew as, to
 /// find what your shell finds.
 pub fn House.kill(h: House) needs { std.sys.Host } {
-    for p in h.pids("toron up") { slay(p) }
-    let _ = until(5_000, { => h.pids("toron up").is_empty() })
+    for p in h.pids("toron serve") { slay(p) }
+    let _ = until(5_000, { => h.pids("toron serve").is_empty() })
 }
 pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.sys.Process.kill(pid, 9) } }
 /// Shuts it down and takes everything away.

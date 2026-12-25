@@ -115,6 +115,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
                 if !begin { return .Bare { path: top } }
                 first_commit(top, "What was there")?
             }
+            let _ = try std.sys.Fs.remove("$top/.toron/off")
             .Place { path: top, name: std.path.file_name(top) ?? "project" }
         }
         .Clone(from) => {
@@ -202,8 +203,9 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
 fn start(me: str, path: str) needs { std.sys.Host } fails { Refused } {
     let _ = try std.sys.Fs.make_dir_all("$path/.toron")
     let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
+    if there("$path/.toron/off") { fail Refused { why: "You ended it there: toron up starts it again" } }
     // It finds what this one finds.
-    goes_on(path, ["env", "TORON_PATH=1", me.clone(), "up"], "$path/.toron/up.log")?
+    goes_on(path, ["env", "TORON_PATH=1", me.clone(), "serve"], "$path/.toron/up.log")?
 }
 
 /// Runs `argv` on its own, with what it says in the file `log`. It hears nothing of the terminal this is

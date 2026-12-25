@@ -646,7 +646,7 @@ fn Room.programs(r: Room, t: Vec<u64>) -> Vec<u64> {
 fn Room.seats_of(r: Room, t: Vec<u64>) -> Vec<u64> {
     let out: Vec<u64> = []
     if r.captain_of(t) is .Some(s) { out.push(s) }
-    for a in r.work(t) { if r.world.asks[a].to is .Some(s) && s != core.YOU && !out.contains(s) && !(r.world.seats[s].at is .Gone) { out.push(s) } }
+    for a in r.work(t) { if r.world.asks[a].to is .Some(s) && s != core.YOU && !r.world.elsewhere(s) && !out.contains(s) && !(r.world.seats[s].at is .Gone) { out.push(s) } }
     out
 }
 
@@ -704,7 +704,10 @@ fn Model.notes(m: Model, r: Room, first: u64) -> Notes {
     n
 }
 
-fn Model.title(m: Model, r: Room, t: Vec<u64>) -> str { let n = m.notes(r, t[0]).name; if n != "" { n } else { title_of(r.world.asks[t[0]].text) } }
+fn Model.title(m: Model, r: Room, t: Vec<u64>) -> str { let n = m.notes(r, t[0]).name; if n != "" { n } else { r.thread_title(t[0]) } }
+
+/// What the thread that `a` began is about, and who began it when that was not you.
+fn Room.thread_title(r: Room, a: u64) -> str { "${if r.world.asks[a].from is .Some(s) { "${r.world.seats[s].name}: " } else { "" }}${title_of(r.world.asks[a].text)}" }
 
 /// Whether a thread is out of the way: you put it away, or it has been over for as long as you said.
 fn Model.is_away(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {

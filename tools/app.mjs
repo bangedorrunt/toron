@@ -18,7 +18,7 @@ const top = fs.mkdtempSync(path.join(os.tmpdir(), 'toron-app-')), port = 20000 +
 // that takes what it is told and stays until this script speaks for it.
 fs.mkdirSync(top + '/bin'); fs.copyFileSync(blood, top + '/bin/toron'); fs.chmodSync(top + '/bin/toron', 0o755)
 const program = (name, lines) => fs.writeFileSync(`${top}/bin/${name}`, ['#!/bin/sh', ...lines, ''].join('\n'), { mode: 0o755 })
-const LIST = JSON.stringify({ data: ['muse-ember-1.1-free', 'big'].map(id => ({ id, providerID: 'opencode', name: id === 'big' ? 'Big' : 'Muse Ember 1.1 Free', limit: { context: 200000 }, variants: id === 'big' ? [] : ['low', 'high', 'max'].map(id => ({ id })), cost: [{ input: id === 'big' ? 1 : 0, output: 0 }] })) })
+const LIST = JSON.stringify({ data: ['hy4-flash-free', 'big'].map(id => ({ id, providerID: 'opencode', name: id === 'big' ? 'Big' : 'Hy4 Flash Free', limit: { context: 200000 }, variants: id === 'big' ? [] : ['low', 'high', 'max'].map(id => ({ id })), cost: [{ input: id === 'big' ? 1 : 0, output: 0 }] })) })
 // As OpenCode does, its server says who may ask, and knows its models a moment after it is up.
 fs.writeFileSync(top + '/bin/serve.cjs', `let n = 0; const s = require('http').createServer((q, r) => { if (q.headers.authorization !== 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64')) { r.statusCode = 401; return r.end('{}') } r.end(q.url === '/api/plugin' ? (n++ ? '{"data":[{"id":"x"}]}' : '{"data":[]}') : ${JSON.stringify(LIST)}) }).listen(0, '127.0.0.1', () => console.log('server listening on http://127.0.0.1:' + s.address().port))`)
 program('mine', [`f=${top}/$TORON_SEAT`, 'n=0; while [ -e "$f.env$n" ]; do n=$((n+1)); done', 'toron turn start > "$f.brief$n"', 'env | grep ^TORON_ > "$f.new"', 'mv "$f.new" "$f.env$n"', 'exec sleep 9999'])
@@ -99,16 +99,16 @@ try {
   keep('1-first')
   await press('New project', '.starts'); await type('.dlg input', 'lantern'); keep('2-new'); await press('Create project')
   await sees('the project gets a captain next', 'Give lantern a captain')
-  await sees('its crew is set to a free model by itself', 'Muse Ember 1.1 Free')
+  await sees('its crew is set to a free model by itself', 'Hy4 Flash Free')
   need('a harness has its proper name', has('Claude Code') && has('OpenCode') && !txt('.page').includes('claude'))
   // What it runs on, and how hard that thinks: only what its harness says it can.
   await press('Claude Code', '.form'); await sees('the menu has the models of the harness', 'Opus 9.1', '.runs'); need('and every harness there is', has('OpenCode', '.runs .rail')); keep('2a-models')
   await press('Haiku 9', '.runs'); need('a model without levels offers none', await until(() => !$('.menu') && has('Haiku 9', '.form') && !$('.fld:nth-of-type(3) .thinks')), txt('.form').slice(0, 300))
   await press('Haiku 9', '.form'); await press('Star Opus 9.1', '.runs'); await sees('a star puts it first', 'Starred', '.runs'); await press('Opus 9.1', '.runs'); await sees('one that has levels shows them', 'Extra high', '.runs .thinks'); await press('High', '.runs .thinks'); await hit('body', 'Escape'); need('the menu closes', await until(() => !$('.menu')))
   need('the level stands in the form', $$('.form .thinks')[0]?.querySelector('.tab.on')?.textContent === 'High', txt('.form').slice(0, 400)); keep('2b-level')
-  await press('Muse Ember 1.1 Free', '.form'); await type('.runs input', 'muse'); need('a search looks through all of them', await until(() => $$('.runs .bd .pair').length === 1), txt('.runs')); await hit('.runs input', 'Enter'); await press('Max', '.runs .thinks'); await hit('body', 'Escape')
+  await press('Hy4 Flash Free', '.form'); await type('.runs input', 'hy4'); need('a search looks through all of them', await until(() => $$('.runs .bd .pair').length === 1), txt('.runs')); await hit('.runs input', 'Enter'); await press('Max', '.runs .thinks'); await hit('body', 'Escape')
   await type('[aria-label=Name]', 'ada'); await type('textarea.inp', 'No new files without a reason.')
-  const MUSE = 'Muse Ember 1.1 Free'
+  const MUSE = 'Hy4 Flash Free'
   await press('One more on ' + MUSE); await sees('the crew grows by one', '4', '.num3'); await press('One less on ' + MUSE); await press('One less on ' + MUSE)
   await press('Add another kind', '.form'); need('another harness joins the crew', await until(() => $$('.form .hands').length === 2 && $$('.form .hands')[1].textContent.includes('Claude Code'))); await sees('and how many that makes', 'At most 3 at work at once', '.form'); keep('2c-kinds')
   await press('Ask me first', '.page'); keep('3-captain')
@@ -116,7 +116,7 @@ try {
   await sees('then it asks for the first thing', 'What should ada do in lantern?')
   await sees('the captain stands at the side', 'ada', '.caps')
   let w = await world()
-  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && JSON.stringify(w.seats[1].crew) === JSON.stringify([{ on: 'opencode:opencode/muse-ember-1.1-free#max', most: 2, stand: '' }, { on: 'claude', most: 1, stand: '' }]) && w.seats[1].model === 'claude:opus#high', JSON.stringify(w.seats[1]))
+  need('everything set there arrived', w.seats[1].name === 'ada' && w.seats[1].words.startsWith('No new') && w.seats[1].first && JSON.stringify(w.seats[1].crew) === JSON.stringify([{ on: 'opencode:opencode/hy4-flash-free#max', most: 2, stand: '' }, { on: 'claude', most: 1, stand: '' }]) && w.seats[1].model === 'claude:opus#high', JSON.stringify(w.seats[1]))
   // The box you write in says it too, and changes it.
   await sees('the box shows model and level', 'Opus 9.1', '.hero .pk.model'); await sees('beside each other', 'High', '.hero .think'); await press('High', '.hero'); await sees('its levels open by themselves', 'How hard Opus 9.1 thinks', '.menu'); keep('3b-effort'); await press('Extra high', '.menu')
   need('and it reaches the captain', await until(async () => (await world()).seats[1].model === 'claude:opus#xhigh'))
@@ -213,7 +213,7 @@ try {
   await press('Hide Big', '.inner'); need('a model can be taken out of the menus', await until(() => kept()['set/opencode/hide'] === '=opencode/big')); await leave('[aria-label="Add a model of OpenCode"]', 'me/own-model'); await sees('and one be added by name', 'me/own-model', '.inner')
   await leave('[aria-label="More words at its start"]', '--log-level "DEBUG"'); await leave('[aria-label="Environment"]', 'WALKED=yes'); await until(() => kept()['set/opencode/env'])
   await press('New captains', '.setnav'); await press('A free model', '.sets .form'); await press('OpenCode', '.runs .rail'); need('the hidden one is not offered, the added one is', await until(() => has('own-model', '.runs') && !has('Big', '.runs .bd')), txt('.runs')); await hit('body', 'Escape')
-  await press('The first that', '.sets .form'); await press('OpenCode', '.runs .rail'); await press('Muse Ember', '.runs'); await press('Low', '.runs .thinks'); await hit('body', 'Escape'); need('what new captains run on is kept', await until(() => kept()['set/captain'] === '=opencode:opencode/muse-ember-1.1-free#low'), JSON.stringify(kept())); keep('12f-fresh')
+  await press('The first that', '.sets .form'); await press('OpenCode', '.runs .rail'); await press('Hy4 Flash', '.runs'); await press('Low', '.runs .thinks'); await hit('body', 'Escape'); need('what new captains run on is kept', await until(() => kept()['set/captain'] === '=opencode:opencode/hy4-flash-free#low'), JSON.stringify(kept())); keep('12f-fresh')
   await hit('body', 'k', { metaKey: true }); await type('.dlg input', 'weather'); await sees('the finder finds the thread', 'fetch the weather', '.dlg'); await hit('.dlg input', 'Enter'); await sees('and goes there', 'And on the phone?', '.chat')
   // What was said, to speak about; what can be done from the field; and words that were said long ago.
   await hit('body', 'k', { metaKey: true }); await type('.dlg input', 'on the phone?'); await sees('the finder finds words inside a thread', 'fetch the weather', '.dlg'); await hit('.dlg input', 'Escape')
@@ -223,7 +223,7 @@ try {
   const bare = env.HOME + '/notes'; fs.mkdirSync(bare); fs.writeFileSync(bare + '/a.txt', 'mine'); await type('.dlg input', '~'); await press('notes', '.dlg'); await sees('a folder without git is looked into', 'Use this folder', '.dlg'); await press('Use this folder', '.dlg'); await sees('and asks before a repository starts there', 'Start a repository here', '.dlg'); need('nothing is in it yet', !fs.existsSync(bare + '/.git')); keep('13b-bare')
   await hit('.dlg input', 'Escape'); need('escape closes', await until(() => !$('.app .veil')))
   await press('Add project', '.side'); await press('New project', '.dlg'); await type('.dlg input', 'quay'); await hit('.dlg input', 'Enter'); await sees('a second project', 'Give quay a captain'); await type('[aria-label=Name]', 'otto'); await press('Create otto'); await sees('two captains', 'otto', '.caps')
-  need('it starts as you set for new ones', (await world(2)).seats[1].model === 'opencode:opencode/muse-ember-1.1-free#low', JSON.stringify((await world(2)).seats[1]))
+  need('it starts as you set for new ones', (await world(2)).seats[1].model === 'opencode:opencode/hy4-flash-free#low', JSON.stringify((await world(2)).seats[1]))
   await type('.hero textarea', 'Say hello'); await hit('.hero textarea', 'Enter'); need('it is started the way you set', await until(() => fs.existsSync(top + '/ran'), 20000)); const ran = fs.readFileSync(top + '/ran', 'utf8').split('\n')
   need('with your words before toron’s own', ran[1] === '--log-level' && ran[2] === 'DEBUG' && ran.includes('--prompt'), ran.slice(0, 8).join(' ')); need('your environment, and the level', ran.includes('WALKED=yes') && ran.includes('TORON_EFFORT=low'))
   need('and told what every agent is told', await until(() => fs.readFileSync(`${env.HOME}/code/quay/.toron/seats/otto/rules.md`, 'utf8').includes('Speak plainly.')))

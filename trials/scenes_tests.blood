@@ -541,3 +541,34 @@ test "whoever is taken on is there, comes back, and stays away only when you sen
     let _ = h.ask(.Some(1), "Go")?
     assert h.shows("working") && !h.cmd(["away", "ada"]).ok
 } }
+
+test "toron up brings a project in under the one toron of the machine, and down leaves it down" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    let said = h.cmd(["up"])
+    assert said.ok && said.said.contains("at work on ${h.repo}. Open http://localhost:")
+    assert h.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && h.status().contains("ada")
+    assert h.cmd(["down"]).ok
+    rest(3000)
+    assert h.pids("toron serve").is_empty() && h.pids("toron app").len() == 1
+    // A second one finds the toron that is there.
+    assert h.cmd(["up"]).ok && h.pids("toron app").len() == 1 && h.status().contains("ada")
+    let _ = h.cmd(["app", "down"])
+} }
+
+test "what an agent asks in a turn that you began at its pane is for you, and only then" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = bo.start()?
+    let _ = bo.answer(0, "done")
+    // Its turn was toron's, so it has nothing to ask for.
+    assert bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"May I?\",\"to\":\"bo\"}]}").contains("not yours")
+    let _ = try h.call("/turn/end", .Some(""), bo.key())
+    let _ = try h.call("/turn/start", .Some(""), bo.key())
+    let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"false\"}]}")
+    let w = h.world()?
+    assert w.asks.len() == 3 && w.asks[1].to == .Some(1u64) && w.asks[1].parent is .None && w.asks[2].parent == .Some(1u64)
+} }

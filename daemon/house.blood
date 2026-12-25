@@ -10,6 +10,9 @@ pub linear struct House {
     /// The repository everyone works on, and this folder.
     pub repo: str
     pub dir: str
+    /// What this project is called for good, and the home of the app, where it says which others there are.
+    pub place: str = ""
+    pub home: str = ""
     by: str
     /// The lines that hold the whole world.
     whole: Vec<u64> = []

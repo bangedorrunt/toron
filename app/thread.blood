@@ -104,9 +104,16 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     // A run says what it is by its steps; what one of them asked of you is a question.
     if r.job([a]) is .Some(j) { out.push(Bit { at: from, node: run_card(m, r, j).keyed("q$a") }); return }
     if w.asks[a].to == .Some(core.YOU) && w.asks[a].kind is .Reply { choices } { out.push(Bit { at: from, node: question(m, r, a, choices).keyed("q$a") }); return }
-    out.push(Bit { at: from, node: (if r.step_of(a) is .Some(step) { asked_by_step(r, a, step) } else { said_by_you(m, r, a) }).keyed("q$a") })
+    out.push(Bit { at: from, node: (if r.step_of(a) is .Some(step) { asked_by_step(r, a, step) } else if w.asks[a].from is .Some(s) { el("div", "msg", [who_line(w.seats[s].name, "in another project"), html("div", "md", r.asked[a].text)]) } else { said_by_you(m, r, a) }).keyed("q$a") })
     let work: Vec<u64> = []
     for b in r.work(t) { if w.root(b) == a { work.push(b) } }
+    // What went to other projects and came from there.
+    for b in 0..w.asks.len() {
+        if !(w.asks[b].to is .Some(s) && w.elsewhere(s)) || w.root(b) != a { continue }
+        let there = r.name_of(w.asks[b].to)
+        out.push(Bit { at: r.times.raised[b], node: letter(r.name_of(w.asker(b)), there, r.asked[b].text, "l$b") })
+        if r.asked[b].end != "" { out.push(Bit { at: r.times.ended[b], node: letter(there, r.name_of(w.asker(b)), r.asked[b].end, "e$b") }) }
+    }
     // What the captain wrote on the way: in sight while it goes on, folded away once it is over.
     if w.asks[a].to is .Some(s) && s != core.YOU {
         let did = m.doings(r.who, s, .Some(a), from, to)

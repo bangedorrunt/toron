@@ -32,13 +32,13 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     for (i, t, how) in m.threads() {
         let r = m.rooms[i]
         if naming && r.who != here { continue }
-        all.push(Hit { place: .Thread { room: r.who.clone(), ask: t[0] }, what: "${r.name}${match how { .Ask => ", needs you", .Work => ", at work", .Done => "" }}", name: title_of(r.world.asks[t[0]].text), picture: "message-square" })
+        all.push(Hit { place: .Thread { room: r.who.clone(), ask: t[0] }, what: "${r.name}${match how { .Ask => ", needs you", .Work => ", at work", .Done => "" }}", name: r.thread_title(t[0]), picture: "message-square" })
     }
     for r in m.rooms {
         if naming && r.who != here { continue }
         for s in 1..r.world.seats.len() {
             let one = r.world.seats[s]
-            if one.at is .Gone { continue }
+            if one.at is .Gone || r.world.elsewhere(s) { continue }
             all.push(Hit { place: if one.role is .Captain { .Captain { room: r.who.clone(), seat: s } } else { .Agents { room: r.who.clone() } }, what: "${core.role_word(one.role)}, ${r.name}", name: one.name.clone(), picture: "user-round" })
             if naming || text.trim() == "" { continue }
             if r.held(s) { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Let ${one.name} go on", act: .Some(.Resume { room: r.who.clone(), seats: [s] }), picture: "play" }) }
@@ -83,7 +83,7 @@ priv fn said_in(m: Model, what: str, mut hits: Vec<Hit>) {
             let there = around(ask.text, what)
             if there == "" && ask.end is .Paid { said } && !(ask.kind is .Work { .. }) { there = around(said, what) }
             if there == "" { continue }
-            hits.push(Hit { place: place.clone(), what: "${r.name} · $there", name: title_of(r.world.asks[t[0]].text), picture: "message-square" })
+            hits.push(Hit { place: place.clone(), what: "${r.name} · $there", name: r.thread_title(t[0]), picture: "message-square" })
             break
         }
         if hits.len() >= most { return }

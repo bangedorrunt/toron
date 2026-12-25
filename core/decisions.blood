@@ -159,7 +159,7 @@ pub fn World.wishes(w: World) -> str {
     for d in w.standing() { out.push(d.clone()) }
     let late: Vec<str> = []
     for a in w.asks {
-        if a.kind is .Reply { .. } && (a.parent is .None || a.yours) { late.push("Asked for: ${clip(a.text, 600)}") }
+        if a.kind is .Reply { .. } && (a.parent is .None && a.from is .None || a.yours) { late.push("Asked for: ${clip(a.text, 600)}") }
         if a.to == .Some(YOU) && a.kind is .Reply { .. } && a.end is .Paid(said) { late.push("Asked \"${clip(a.text, 300)}\", answered: ${clip(said, 300)}") }
     }
     for l in late[late.len() - std.num.min(late.len(), 30)..] { out.push(l.clone()) }
