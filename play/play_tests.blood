@@ -75,3 +75,18 @@ test "another machine is there once it is reached, and its projects are its own"
     assert feed.contains("cellar/0") && feed.contains("\"label\":\"studio\"") && p.machines[0].scenes.is_empty()
     assert p.ask("m/studio/p/1/keys", "").ok && p.ask("gone", "{\"Machine\":{\"label\":\"studio\"}}").ok && !p.ask("m/studio/p/1/keys", "").ok
 }
+
+test "what was settled without you is there once somebody reads what lands, and turning it round is work" {
+    let p = begun(ADA)
+    p.tells(goal("Make it work offline"))
+    p.goes(12)
+    p.tells(.Answer { by: core.YOU, epoch: 0, ask: p.w().duties(core.YOU)[0], ok: true, text: "Keep both" })
+    p.goes(30)
+    assert p.w().decisions.cut == 0
+    assert p.ask("mark", "{\"key\":\"1/set/reader\",\"value\":\"=opencode:x\"}").ok
+    p.goes(5)
+    let asks = p.w().asks.len()
+    assert p.w().decisions.shown == 3 && p.w().decisions.all[0].id == 1
+    p.tells(.Routine(.Decided(.Turn(1))))
+    assert p.w().asks.len() == asks + 1 && p.w().asks[asks].to == .Some(1)
+}

@@ -88,7 +88,7 @@ fn World.decide(mut w: World, does: Decide) -> Option<No> {
             }
         }
         .Show { at, ids } => {
-            if at < w.decisions.cut + DAY_APART || ids.len() > A_DAY { return .Some(.NotNow) }
+            if w.decisions.cut > 0 && at < w.decisions.cut + DAY_APART || ids.len() > A_DAY { return .Some(.NotNow) }
             for i in 0..ids.len() { if ids[..i].any({ x => x == ids[i] }) || !(w.decision(ids[i]) is .Some(d) && d.fate is .Read) { return .Some(.Unknown) } }
             w.decisions.cut = at
             w.decisions.why = ""

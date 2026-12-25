@@ -8,6 +8,7 @@ pub struct Desk {
     pub line: Line = Line {}
     /// What it shows, and the same as boxes.
     shown: app.Node = .Text { s: "" }
+    clocks: app.Clocks = app.Clocks {}
     page: Page
     sheet: Sheet
     icons: Icons
@@ -66,6 +67,8 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.window = window
     d.stale = false
     d.model.now = std.time.wall_ns() / 1_000_000
+    d.clocks.now = d.model.now
+    d.clocks.twelve = d.model.twelve
     d.shown = app.view(d.model)
     let html: Vec<(str, str)> = if d.mac { [("data-mac", "")] } else { [] }
     let more: Vec<app.Node> = []
@@ -79,7 +82,7 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     let look = ""
     for (k, v) in html { if k == "data-look" { look = v.clone() } }
     d.sheet.at(d.wide, d.tall, if look == "light" { false } else if look == "dark" { true } else { d.dark })
-    let now = page_of(mut d.sheet, d.shown, html)
+    let now = page_of(mut d.sheet, d.shown, html, d.clocks)
     let was = std.mem.replace(mut d.page, now)
     d.page.down = if was.down is .Some(i) { d.page.at(was.way(i)) } else { .None }
     d.page.ring = if was.ring is .Some(i) { d.page.at(was.way(i)) } else { .None }

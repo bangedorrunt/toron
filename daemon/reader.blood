@@ -12,8 +12,8 @@ struct Reading { on: str, words: str, read: str, due: bool, now: i64, open: Vec<
 @derive(std.Json)
 struct Saw { after: str, does: Option<core.Decide> = .None, why: str = "" }
 
-/// When a day is put before you, as cron says it; and how long until the next look when there was nothing
-/// to read, when it could not, and until one is given up.
+/// When a day is put before you, as cron says it; how long until the next look when there was nothing to
+/// read, and at most when it could not; and when one is given up.
 priv const EVENING: str = "0 18 * * *"
 priv const QUIET_MS: i64 = 60_000
 priv const STUCK_MS: i64 = 600_000
@@ -21,6 +21,8 @@ priv const GIVEN_UP_MS: i64 = 1_800_000
 /// The most changes it goes back to, and the most of one it gets to see.
 priv const GOES_BACK: u64 = 30
 priv const SEES: u64 = 14_000
+/// How often it is asked before that counts as no answer.
+priv const TRIES: u64 = 6
 /// How many are chosen of a day, for those among them that are no longer true.
 priv const CHOSEN: u64 = 10
 
@@ -37,11 +39,12 @@ fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env }
         let _ = try std.sys.Fs.remove("${h.dir}/reads")
         let saw = std.json.decode<Saw>(left ?? "") ?? Saw { after: h.world.decisions.read.clone(), why: "whoever read it was lost" }
         if begun == 1 && left is .None { saw.why = "" }
+        h.hands.unread = if saw.why == "" { 0 } else { h.hands.unread + 1 }
         // One that began before the last start of toron may still have had its say.
         if saw.after == h.world.decisions.read {
-            if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if saw.why != "" { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
+            if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if h.hands.unread > 2 { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
         }
-        h.hands.read_next = now + (if saw.does is .Some(_) { 0 } else if saw.why != "" { STUCK_MS } else { QUIET_MS })
+        h.hands.read_next = now + (if saw.does is .Some(_) { 0 } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
     }
     if now < h.hands.read_next { return false }
     h.hands.read_next = now + 5_000
@@ -174,7 +177,8 @@ fn say_once(on: str, ask: str) -> str needs { std.sys.Host } fails { Refused } {
             if effort != "" { more.push("--effort"); more.push(effort.clone()) }
         }
         "opencode" => {
-            env.push("OPENCODE_CONFIG_CONTENT={\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"default_agent\":\"toron\",\"agents\":{\"toron\":{\"mode\":\"primary\",\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"}]}}}")
+            // The free models of OpenCode refuse whoever has no tool at all, so it may read a file that is not there.
+            env.push("OPENCODE_CONFIG_CONTENT={\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"default_agent\":\"toron\",\"agents\":{\"toron\":{\"mode\":\"primary\",\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"nothing\",\"effect\":\"allow\"}]}}}")
             more = ["run", "--standalone", "--archived", "--title", "toron reads what landed"]
             if model != "" { more.push("--model"); more.push(if effort == "" { model.clone() } else { "$model#$effort" }) }
         }
@@ -196,7 +200,12 @@ fn say_once(on: str, ask: str) -> str needs { std.sys.Host } fails { Refused } {
     all.push(start_of(ask, 120_000))
     let nowhere = "${app_home()}/nowhere"
     let _ = try std.sys.Fs.make_dir_all(nowhere)
-    let said = ran(nowhere, all, 300)?
-    if said == "" { fail Refused { why: "$harness gave no answer" } }
-    said
+    // What refuses one moment often answers the next.
+    let why = "$harness gave no answer"
+    for n in 0..TRIES {
+        if n > 0 { std.time.sleep(std.time.millis(5_000)) }
+        let said = ran(nowhere, all, 300) catch { Refused { why: w } => { why = plain(w); continue } }
+        if said != "" { return plain(said) }
+    }
+    fail Refused { why }
 }

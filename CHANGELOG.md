@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A page on trial, Settled without you: once a day up to five things that agents decided, that you would notice and nobody asked
+  you about, each to leave, to call fine or to turn round. Turned round it is work for the captain at once and your word for
+  every agent from then on. It is off until you choose, in a project, a model that reads what lands.
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.
@@ -16,9 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that, `away`, for its own crew.
 
 ### Changed
+- Where your words leave open what will be seen, a captain writes that down first and reads its list once more as somebody
+  new to it, before it splits the work.
 - Work goes to those of a crew who are there before any that was sent away.
 - Closing the pane of an agent that has nothing to do, or leaving its program, sends it away. An agent that lost its process
   used to have none until there was something for it to do.
+
+### Fixed
+- The Mac app showed the times of automations as long numbers.
 
 ## [2.2.1] — 2026-12-25
 

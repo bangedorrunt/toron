@@ -153,7 +153,7 @@ test "code that is too wide goes sideways, each piece by itself, and no further 
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
         let d = example_desk(700.0, 500.0)?
         let long = "x".repeat(400)
-        d.page = page_of(mut d.sheet, app.html("div", "md", "<pre><code>$long\nend</code></pre><pre><code>$long</code></pre><pre><code>short</code></pre>"), [])
+        d.page = page_of(mut d.sheet, app.html("div", "md", "<pre><code>$long\nend</code></pre><pre><code>$long</code></pre><pre><code>short</code></pre>"), [], app.Clocks {})
         d.page.lay(mut d.ruler, d.wide, d.tall)
         d.scrolls()
         let all = [i.to_u32() for i in 0..d.page.bits.len() if d.page.bits[i].tag == "pre"]

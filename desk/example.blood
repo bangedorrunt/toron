@@ -52,6 +52,7 @@ fn Desk.play(mut d: Desk) needs { std.sys.Clock } {
     let now = std.time.wall_ns() / 1_000_000 - 90_000
     p.tick(now)
     for path in ["~/lantern", "~/code/quay"] { let _ = p.ask("wish", "{\"Folder\":{\"path\":\"$path\",\"begin\":false}}") }
+    let _ = p.ask("mark", "{\"key\":\"1/set/reader\",\"value\":\"=opencode:opencode/muse-ember-1.1-free\"}")
     d.hear(mut p)
     let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/muse-ember-1.1-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
     let want = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"

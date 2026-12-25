@@ -67,6 +67,8 @@ pub struct Page {
     pub pulled: bool = false
     /// How far all that goes round is, from 0 to 1.
     pub turn: f32 = 0.0
+    /// How a moment reads.
+    clocks: app.Clocks = app.Clocks {}
     of: std.Map<u32, u32>
 }
 
@@ -76,8 +78,9 @@ pub struct Typed { bit: u32, row: u64, x: f32, shift: f32, marks: Vec<(u64, f32,
 pub fn Page.new() -> Page { Page { of: std.Map.new() } }
 
 /// Every box of `view`, not yet laid out.
-pub fn page_of(mut s: Sheet, view: app.Node, html: Vec<(str, str)>) -> Page {
+pub fn page_of(mut s: Sheet, view: app.Node, html: Vec<(str, str)>, clocks: app.Clocks) -> Page {
     let p = Page.new()
+    p.clocks = clocks.clone()
     // The page itself, which the settings of how it looks are said to.
     let root = s.spot(.None, .None, "html", html, true, true, false)
     let body = s.spot(.Some(root), .None, "body", [], true, true, false)
@@ -118,7 +121,7 @@ priv fn Page.grow(mut p: Page, mut s: Sheet, node: app.Node, up: u32, within: u3
         match k {
             "icon" => { b.kind = .Icon; b.text = v.clone() }
             "html" => { html = v.clone() }
-            "moment" => { html = v.clone() }
+            "moment" => { html = p.clocks.moment((std.text.parse_u64(v) ?? 0).to_i64()) }
             "value" => { if e.tag != "option" { b.text = v.clone() } }
             "placeholder" => { b.hint = v.clone() }
             "aria-label" | "title" => { b.label = v.clone() }

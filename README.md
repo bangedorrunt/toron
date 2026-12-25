@@ -90,6 +90,14 @@ if you want that, comes to you first as a question that shows all of it, also wh
 it with just those words, whatever stands there by then. Agents that can use the internet can still read such pages on
 their own. In a terminal: `toron every "on issue" "Find out what is behind it" --strangers`.
 
+**Settled without you** is a page, on trial, of what your agents decided that you would notice and nobody asked you
+about. A model that you choose in a project reads each change on main against what you asked for; without one the page
+is off. Once a day, at six in the evening, it takes the five that matter most out of all it found and checks each
+against main as it is then, so that what has changed since does not show. Nothing there stops the work. A line you leave
+alone stands; **Turn it round** gives it to the captain who built it, and from then on every agent keeps it in mind,
+until you let it go. The page counts how many lines you saw and how many you turned round, so you can see whether it is
+worth having. The model gets words and has no tools, and what it writes reaches an agent only by your press.
+
 **Workflows** are for what goes the same way each time: a recipe in Markdown, whose steps are words for a captain, scripts,
 questions to you, and waits. What a step came to stands for its name in the steps after it, a script that fails is tried
 again as the recipe says and then waits for your word, and with a schedule in it the recipe starts by itself. Each step

@@ -58,6 +58,8 @@ pub struct Hands {
     /// Since when somebody reads what landed, which 1 leaves open, and when to look next.
     reading: i64 = 1
     read_next: i64 = 0
+    /// How often in a row it could not.
+    unread: u64 = 0
     /// When GitHub was last asked.
     listened: i64 = 0
 }

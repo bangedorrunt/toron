@@ -285,3 +285,17 @@ priv fn Scene.leads(mut s: Scene, now: i64, k: u64, epoch: u64) {
     let _ = s.log(now, .Answer { by: k, epoch, ask: g, ok: true, text })
     s.hands[k].step = 0
 }
+
+/// What somebody who reads what lands finds in it: one day of it, once something is on main.
+fn Scene.reads(mut s: Scene, now: i64) {
+    if s.world.decisions.cut > 0 { return }
+    let landed: Vec<str> = []
+    for a in s.world.asks { if a.kind is .Work { .. } && a.end is .Paid(commit) { landed.push(commit.clone()) } }
+    if landed.is_empty() { return }
+    let found: Vec<core.Settled> = [
+        .{ said: "Edits wait in the browser and are gone when its data is cleared", other: "They wait in a file you can keep and copy", likely: 7 }
+        .{ said: "After 200 waiting edits the oldest is dropped without a word", other: "It says so, and lets you choose what goes", likely: 8 }
+        .{ said: "It looks for the connection every 30 seconds", other: "It sends at once when the connection is back", likely: 5 }
+    ]
+    if s.log(now, .Routine(.Decided(.Read { commit: landed[0].clone(), at: now, found }))) { let _ = s.log(now, .Routine(.Decided(.Show { at: now, ids: [1, 0, 2] }))) }
+}

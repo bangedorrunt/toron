@@ -80,6 +80,27 @@ priv fn by_twelve(time: str) -> str {
     "${if h % 12 == 0 { 12 } else { h % 12 }}${time[2..]} ${if h < 12 { "AM" } else { "PM" }}"
 }
 
+/// The clocks of wherever you look from, for a window that is no browser.
+pub struct Clocks { pub now: i64 = 0, pub twelve: bool = false, of: flow.Zone = flow.Zone { turns: [], first: 0, tail: .None } }
+
+/// Those that `file` tells of, as a machine keeps them.
+pub fn Clocks.read(file: [u8]) -> Clocks { Clocks { of: flow.Zone.of(file) ?? flow.Zone.utc() } }
+
+/// `today, 18:00`, as the page in a browser words it.
+pub fn Clocks.moment(c: Clocks, at: i64) -> str {
+    let day = c.day(at)
+    let off = day - c.day(c.now)
+    let shown = c.of.shows(at)
+    let name = if off == 0 { "today" } else if off == 1 { "tomorrow" } else if off == -1 { "yesterday" } else if off > 1 && off < 7 { DAYS[((day + 4) % 7).to_u64()].clone() } else {
+        let m = MONTHS[(std.text.parse_u64(shown[5..7]) ?? 1) - 1]
+        "$m ${std.text.parse_u64(shown[8..10]) ?? 1}${if shown[..4] == c.of.shows(c.now)[..4] { "" } else { ", ${shown[..4]}" }}"
+    }
+    let time = shown[11..].clone()
+    "$name, ${if c.twelve { by_twelve(time) } else { time }}"
+}
+priv fn Clocks.day(c: Clocks, at: i64) -> i64 { (at / 1000 + c.of.offset(at)) / 86_400 }
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
 /// When it comes, in words.
 fn when_words(when: str, twelve: bool = false) -> str {
     let p = Plot { room: "", id: .None, set: core.Routine { name: "", words: "" } }

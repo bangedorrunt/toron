@@ -152,7 +152,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if more != (if does is .Turn(_) { 1u64 } else { 0 }) { return .Some("only what you turn round asks for something, and once") }
         if does is .Turn(id) && !(was.decision(id) is .Some(d) && now.asks[was.asks.len()].text == d.turned() && !(d.fate is .Read)) { return .Some("what you turn round is what you were shown") }
     } else if now.decisions != was.decisions { return .Some("nothing else touches what was settled without you") }
-    if now.decisions.cut != was.decisions.cut && now.decisions.cut < was.decisions.cut + DAY_APART { return .Some("a day comes once a day") }
+    if now.decisions.cut != was.decisions.cut && was.decisions.cut > 0 && now.decisions.cut < was.decisions.cut + DAY_APART { return .Some("a day comes once a day") }
     for d in was.decisions.all {
         if d.fate is .Turned { .. } && !(x is .Routine(.Decided(.Fine(id))) && id == d.id) && !(now.decision(d.id) is .Some(n) && n == d) { return .Some("what you turned round holds until you let it go") }
     }

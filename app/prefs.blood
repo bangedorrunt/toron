@@ -95,7 +95,7 @@ fn prefs() -> Vec<Pref> {
         a("project", .Only, "name", "Name", "In this app; the folder keeps its own", .Words { hint: "" })
         a("project", .Only, "hue", "Color", "", .Color)
         a("project", .Only, "pin", "Keep its threads on top", "", .Switch)
-        a("project", .Only, "reader", "Reads what lands", "A model that reads each change on main and finds what was settled without you: one call for each change, and up to eleven once a day. A cheap one is enough. It gets the change and what you asked for, and has no tools", .Runs { none: "Nobody" })
+        a("project", .Only, "reader", "Reads what lands", "A model that finds what was settled without you. It gets each change on main and what you asked for, and has no tools. One call for each change and up to eleven once a day, so take a cheap one", .Runs { none: "Nobody" })
         a("project", .Only, "servers", "MCP servers agents may use", "A line each: a name, a colon, and the command that starts it, or its https address and headers. Keys of this project stand in it as $$NAME. Agents here get the tools of these and of no others, from their next start; take a line away and they are out of reach at once. toron can’t undo what an agent does through one", .Long { hint: "notes: npx -y some-notes-server\ntracker: https://example.com/mcp Authorization: Bearer $$TRACKER_KEY" })
         a("project", .Only, "acts", "Things to run", "A line each: a name, a colon and a command. They get a button in every thread and run in a pane of their own, on the code as it is with every green change", .Long { hint: "Start: npm run dev" })
     ]
