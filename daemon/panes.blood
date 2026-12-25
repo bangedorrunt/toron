@@ -1,7 +1,8 @@
 /// The panes that agents work in, in rex, herd-core or tmux. What was opened is written down by the
 /// id it has there, so it is found again under any name and in any window it was moved to, and
-/// closed when the one after it opens: a terminal that comes back after a restart brings back its
-/// panes too, with an empty shell in each. Those are swept away.
+/// closed when the one after it opens. A terminal that comes back after a restart brings back its
+/// panes too: with the agent in it where the terminal can, and else with an empty shell, which is
+/// swept away.
 namespace toron
 
 /// How panes are opened, and the session they are kept under.
@@ -49,7 +50,13 @@ fn Panes.show(p: Panes, me: str, dir: str, name: str, label: str, cwd: str, env:
 /// `toron pane KIND SESSION RECORD LABEL ARGV…`
 pub fn pane_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
     let p = Panes { kind: pane_kind(args[0]) ?? .Hidden, session: args[1].clone() }
-    sweep(std.path.parent(args[2]) ?? "", args[2])
+    // Nobody who has nothing to do is a reason to start a terminal that you ended.
+    if std.sys.Env.var("TORON_IDLE") is .Some(_) && !p.kind.up() {
+        let c = Caller.here() ?? return 1
+        let _ = try c.call("POST", "/turn/dark", "${p.kind.name()} is not running")
+        return 1
+    }
+    sweep_closed(std.path.parent(args[2]) ?? "")
     let argv: Vec<str> = ["env", "TORON_PANE=${args[2]}"]
     for k in ["TORON_KEY", "TORON_PORT"] { if std.sys.Env.var(k) is .Some(v) { argv.push("$k=$v") } }
     for a in args[4..] { argv.push(a.clone()) }
@@ -58,6 +65,18 @@ pub fn pane_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
     // Landing is nobody's in particular: that it stands still shows on top of the project.
     if args[4..].any({ a => a == "tree" }) { let _ = try c.call("POST", "/tell", std.json.encode(core.In.Halt { why })) } else { let _ = try c.call("POST", "/turn/away", why) }
     1
+}
+
+/// `toron pane shut`: a pane went, of the terminal and its life that `of` names. One that is being stopped
+/// answers as ever for a while, so it is asked a little later whether it lives on, and then it was you who
+/// closed that pane. The process that was in it has no time to find out.
+fn was_shut(dir: str, seat: str, epoch: str, of: str) needs { std.sys.Host } {
+    let w = of.split(" ")
+    let kind = pane_kind(w[0]) ?? .Hidden
+    std.time.sleep(std.time.millis(if kind is .Herd { 3000 } else { 1000 }))
+    if !kind.lives(if w.len() > 1 { std.text.join(w[1..].to_vec(), " ") } else { "" }) { return }
+    let c = door_at("$dir/door") ?? return
+    let _ = try c.call("POST", "/shut/$seat", epoch)
 }
 
 /// Opens the pane here and now; why it could not, if so. What runs there finds what this toron finds:
@@ -70,7 +89,8 @@ fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Opt
     defer std.sys.Fs.close_quiet(move turn)
     let _ = try std.sys.Fs.lock(turn, .Exclusive)
     if pane_at(record) is .Some(old) { let _ = old.close(); forget_pane(dir, old) }
-    let _ = try std.sys.Fs.remove("$record.pid")
+    // Until who is in it says so, it is empty: what opens may be cut off before.
+    settle_in(record)
     let all: Vec<str> = ["env", "TORON_PATH=1", "PATH=${std.sys.Env.var("PATH") ?? ""}"]
     for a in argv { all.push(a.clone()) }
     let said = p.opened(label, cwd, all) catch { Refused { why } => return .Some("No pane opens in ${p.kind.name()}: $why") }
@@ -81,10 +101,31 @@ fn Panes.put(p: Panes, record: str, label: str, cwd: str, argv: Vec<str>) -> Opt
 /// The process in a pane says that it is there, for as long as it lives.
 fn moved_in() needs { std.sys.Host } {
     let record = std.sys.Env.var("TORON_PANE") ?? return
+    settle_in(record)
+}
+priv fn settle_in(record: str) needs { std.sys.Host } {
     let _ = try std.sys.Fs.write_atomic("$record.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
 }
 
-/// The panes under `dir` whose process is gone: by record. One that opens now has yet to say so.
+/// The pane this process is in, whatever toron opened since.
+fn own_pane() -> Option<Pane> needs { std.sys.Env } {
+    if std.sys.Env.var("REX_BLOCK") is .Some(id) { return .Some(Pane { kind: .Rex, id }) }
+    .Some(Pane { kind: .Herd, id: std.sys.Env.var("HC_TERMINAL_ID")? })
+}
+
+/// A terminal brought this process back for `record`: from now on that is this pane.
+fn moved_back(record: str) needs { std.sys.Host } {
+    settle_in(record)
+    let own = own_pane() ?? return
+    let dir = std.path.parent(record) ?? "."
+    if pane_at(record) is .Some(old) && !(old.kind is .Herd) && old.id != own.id { let _ = old.close(); forget_pane(dir, old) }
+    // Herdr-Core brings it back under the name it had.
+    if !(own.kind is .Rex) { return }
+    let _ = try std.sys.Fs.write_atomic(record, std.bytes.of_str("rex ${own.id}"))
+    let _ = try std.sys.Fs.write_atomic("$dir/closed", std.bytes.of_str(std.text.join([x.clone() for x in (std.sys.Fs.read_text("$dir/closed") ?? "").split("\n") if x != own.id], "\n")))
+}
+
+/// The panes under `dir` whose process is gone: by record. In one that opens now it has yet to say so.
 fn empty_panes(dir: str) -> Vec<str> needs { std.sys.Host } {
     let out: Vec<str> = []
     for e in std.sys.Fs.list(dir) ?? [] {
@@ -107,16 +148,28 @@ priv fn forget_pane(dir: str, p: Pane) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.write_atomic("$dir/closed", std.bytes.of_str(std.text.join(all[from..].to_vec(), "\n")))
 }
 
-/// Closes what a terminal brought back without its process. Your inbox, which you did not close
-/// yourself then, opens again.
-fn sweep(dir: str, but: str) needs { std.sys.Host } {
+/// Closes what a terminal brought back although it had been closed.
+priv fn sweep_closed(dir: str) needs { std.sys.Host } {
     let old = std.sys.Fs.read_text("$dir/closed") ?? ""
     let there = if old == "" { "" } else { says(["rex", "block", "ls", "-A", "-q", "--short=false", "--autostart=false"], PANE_SECONDS) ?? "" }
     for id in there.split("\n") { if old.split("\n").any({ x => x == id }) { let _ = Pane { kind: .Rex, id: id.clone() }.close() } }
-    for record in empty_panes(dir) {
-        if record == but { continue }
+}
+
+/// How long a terminal has, once it is up, to bring back what was in its panes.
+const BRING_MS: i64 = 10_000
+
+/// Closes what a terminal brought back without its process. Your inbox, which you did not close
+/// yourself then, opens again.
+fn sweep(dir: str) needs { std.sys.Host } {
+    sweep_closed(dir)
+    let all = [r.clone() for r in empty_panes(dir) if pane_at(r) is .Some(p) && p.kind.up()]
+    if all.is_empty() { return }
+    std.time.sleep(std.time.millis(BRING_MS))
+    let still = empty_panes(dir)
+    for record in all {
+        if !still.contains(record) { continue }
         let Some(p) = pane_at(record) else { continue }
-        if !p.up() { continue }
+        if !p.kind.up() { continue }
         let back = p.close() && record.ends_with("/inbox")
         forget_pane(dir, p)
         let _ = try std.sys.Fs.remove("$record.pid")
@@ -140,7 +193,7 @@ priv fn Panes.opened(p: Panes, label: str, cwd: str, argv: Vec<str>) -> str need
         }
         .Herd => {
             let name = herd_name(label, p.session)
-            let _ = p.ran(["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--name", name.clone(), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"], argv)?
+            let _ = p.ran(["hc", "run", "--bg", "--rm", "--keep", "--no-parent", "--no-notify", "--name", name.clone(), "--label", "toron=${p.session}", "--cwd", cwd.clone(), "--"], argv)?
             name
         }
         .Tmux => {
@@ -189,8 +242,33 @@ fn Pane.focus(p: Pane) -> bool needs { std.sys.Process } {
     match p.kind { .Rex => runs(["rex", "focus", p.id.clone()]), .Tmux => runs(["tmux", "select-window", "-t", p.id.clone()]), .Herd | .Hidden => false }
 }
 
-/// Whether the terminal it is in is there to be asked.
-priv fn Pane.up(p: Pane) -> bool needs { std.sys.Process } { !(p.kind is .Rex) || runs(["rex", "session", "ls", "--autostart=false"]) }
+/// Whether that terminal runs now. It is not started for the question.
+fn PaneKind.up(k: PaneKind) -> bool needs { std.sys.Process } { k.life() != "" }
+
+/// Which life of that terminal this is, from its start to its end; empty for none.
+fn PaneKind.life(k: PaneKind) -> str needs { std.sys.Process } {
+    match k {
+        .Rex => { let said = says(["rex", "server", "status", "--json", "--autostart=false"], PANE_SECONDS) ?? return ""; after(said, "\"started_at\": \"") }
+        // Its core may be another one while its terminals live on.
+        // Whatever is asked of it starts it, so its process is looked for first.
+        .Herd => {
+            if !(says(["ps", "-Awwo", "command="]) ?? "").contains("herdr-core serve") { return "" }
+            let said = says(["hc", "server", "status", "--json"], PANE_SECONDS) ?? return ""
+            // Without a terminal in it, it has no holder.
+            let holder = after(said, "\"instance\":\""); if holder == "" { "empty" } else { holder }
+        }
+        .Tmux => says(["tmux", "display-message", "-p", "#{pid}"], PANE_SECONDS) ?? ""
+        .Hidden => "none"
+    }
+}
+/// Whether that terminal is still in the life called `life`. One that was ended and started again at once
+/// may name the holder of before a little longer.
+fn PaneKind.lives(k: PaneKind, life: str) -> bool needs { std.sys.Process } {
+    let is = k.life()
+    if is == "" || (life != "" && life != "empty" && is != life) { return false }
+    !(k is .Herd) || (number_after(says(["hc", "server", "status", "--json"], PANE_SECONDS) ?? "", "\"uptime_ms\":") ?? 0) > 3000
+}
+priv fn after(said: str, mark: str) -> str { let i = said.find(mark) ?? return ""; let rest = said[i + mark.len()..].clone(); (rest.split("\"")[0]).clone() }
 
 /// What it shows now.
 fn Pane.screen(p: Pane) -> Option<str> needs { std.sys.Process } {

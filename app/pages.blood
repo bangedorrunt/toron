@@ -52,16 +52,26 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
     paper(bar, kids, "form")
 }
 
+/// How `s` stands, and that nobody knows where its machine does not answer.
+fn Model.how(m: Model, r: Room, s: u64) -> str {
+    if m.far(r.hub) is .Some(x) && !(x.stand is .Up) { return "away: ${m.machine(r.hub)} does not answer" }
+    r.world.stands(s)
+}
+
 /// Everybody at work in a project, and who else can be taken on.
 fn agents_page(m: Model, r: Room) -> Vec<Node> {
     let rows: Vec<Node> = []
     for s in 1..r.world.seats.len() {
         let one = r.world.seats[s]
         if one.at is .Gone { continue }
-        let what = if r.held(s) { "stopped by you" } else if r.world.unseen(s) { "waits: ${one.why}" } else { core.at_word(one.at) }
+        let what = m.how(r, s)
         let role = if one.of is .Some(c) { "in the crew of ${r.world.seats[c].name}" } else { core.role_word(one.role) }
         let acts: Vec<Node> = []
-        if r.held(s) { acts.push(btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] })) } else if one.at is .Busy | .Called { acts.push(btn("Stop", "sm", .Stop { room: r.who.clone(), seats: [s] })) } else if one.of is .None && !(one.role is .Captain) { acts.push(btn("Let go", "sm", .Leave { room: r.who.clone(), seat: s })) }
+        if r.held(s) { acts.push(btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] })) }
+        else if one.away { acts.push(btn("Call back", "sm", .Resume { room: r.who.clone(), seats: [s] })) }
+        else if !r.world.duties(s).is_empty() { acts.push(btn("Stop", "sm", .Stop { room: r.who.clone(), seats: [s] })) }
+        else if !(one.at is .Capped) { acts.push(btn("Send away", "sm", .Dismiss { room: r.who.clone(), seat: s })) }
+        if one.of is .None && !(one.role is .Captain) && r.world.duties(s).is_empty() { acts.push(btn("Let go", "sm", .Leave { room: r.who.clone(), seat: s })) }
         if one.role is .Captain { acts.push(btn("Settings", "sm", .Go(.Captain { room: r.who.clone(), seat: s }))) }
         rows.push(set_line(one.name, "$role · ${m.on_words(r, if one.runs == "" { one.model } else { one.runs })} · $what", el("span", "btns", acts)).keyed("s$s"))
         for n in move changing(m, r, [s]) { rows.push(n) }

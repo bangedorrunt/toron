@@ -13,3 +13,8 @@ test "free space is read from what df prints, long names and all" {
     assert free_gb("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/mapper/a-very-long-name--root 100 90 10 90% /home/some one") == .Some(0)
     assert free_gb("df: no such file") == .None
 }
+
+test "what Rex may bring back is a line of yours that names toron" {
+    assert trusted(TRUST) && trusted("rex.set(\"font.size\", 13)\n  $TRUST -- for my agents\n")
+    assert !trusted("") && !trusted("-- $TRUST") && !trusted("rex.set(\"resume.trust.claude\", { command = { \"claude\", \"--resume\" } })")
+}

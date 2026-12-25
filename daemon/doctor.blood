@@ -29,6 +29,20 @@ priv fn in_a_pane(all: Vec<str>) -> Finding needs { std.sys.Host } {
     if gone.is_empty() { Finding { health: .Good, text: "a pane in $name finds ${std.text.join(all, ", ")}" } } else { Finding { health: .Bad, text: "a pane in $name does not find ${std.text.join(gone, ", ")}, which this terminal does" } }
 }
 
+/// The rule in Rex's settings with which it may bring back what toron ran in its panes.
+const TRUST: str = "rex.set(\"resume.trust.toron\", { command = { \"toron\", \"seat\", \"back\", rex.match.under(\"~\") } })"
+
+/// Whether Rex brings agents back in the panes they had once it runs again. It does so for no program that you
+/// did not name, and where it does not, toron opens new panes after a moment.
+priv fn brings_back() -> Finding needs { std.sys.Host } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = std.sys.Env.var("REX_CONFIG") ?? "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/rex/init.lua"
+    let trusts = trusted(std.sys.Fs.read_text(file) ?? "")
+    if trusts { Finding { health: .Good, text: "Rex brings agents back in the panes they had" } } else { Finding { health: .Aside, text: "after Rex was closed agents come back in new panes; for the ones they had, put this line into $file: ${TRUST.replace("~", home)}" } }
+}
+/// Whether a line that counts in `lua` names toron to Rex.
+fn trusted(lua: str) -> bool { lua.split("\n").any({ l => let s = l.trim(); !s.starts_with("--") && s.contains("resume.trust.") && s.contains("\"toron\"") }) }
+
 /// The first version number in what a program says of itself.
 fn version(said: str) -> Option<(u64, u64)> {
     for word in said.replace("\n", " ").split(" ") {
@@ -86,6 +100,7 @@ pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
     }
     let panes: u64 = 0
     for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: ${said.split("\n")[0]}" }) } }
+    if says(["rex", "version"]) is .Some(_) { found.push(brings_back()) }
     if panes == 0 { found.push(Finding { health: .Bad, text: "neither Rex nor Herdr-Core nor tmux is installed, so agents have no pane to work in" }) }
     let here: Vec<str> = []
     for h in ["claude", "opencode", "pi"] {

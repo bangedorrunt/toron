@@ -906,3 +906,36 @@ test "an automation can wait for something on GitHub, and says what it does with
     m.on(.Go(.Routine { room: "1", id: .Some(0) }))
     assert m.says("Asks you first") && m.says("issue #7 by @eve") && !m.says("do evil")
 }
+
+test "who is there, who comes back, whom you sent away, and whose machine is" {
+    let m = started()?
+    m.on(.Go(.Agents { room: "1" }))
+    assert m.says("restoring")
+    m.log("1", 3000, .Called(1))
+    assert m.says("starting")
+    m.log("1", 3000, .Listen { seat: 1, epoch: 1, on: true })
+    assert m.says("online") && m.says("Send away")
+    m.out = []
+    m.on(.Dismiss { room: "1", seat: 1 })
+    m.sent(4000)?
+    assert m.w().seats[1].away && m.says("offline") && m.says("Call back")
+    m.on(.Resume { room: "1", seats: [1] })
+    m.sent(5000)?
+    assert !m.w().seats[1].away && !m.says("offline")
+    // Whoever owes something is stopped, and not sent away.
+    m.log("1", 6000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Go", after: [] })
+    let _ = m.wakes(1)
+    m.on(.Go(.Agents { room: "1" }))
+    assert m.says("working") && m.says("Stop")
+    // Nobody knows how it goes on a machine that does not answer.
+    let s = state(["lantern"])
+    s.machines = [core.Reached { label: "far", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.feed("far/0 ${std.json.encode(state(["quay"]))}") && m.feed("far/1 @0")
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "eve", model: "claude" } })
+    assert m.feed("far/1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    m.on(.Go(.Agents { room: "far/1" }))
+    assert m.says("eve") && m.says("restoring") && !m.says("away: far")
+    s.machines = [core.Reached { label: "far", stand: .No("it does not answer"), away: true }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("away: far does not answer") && !m.says("restoring")
+}

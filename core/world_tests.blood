@@ -119,7 +119,8 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     for s in 1..w.seats.len() {
         let at = w.seats[s].at
         let epoch = w.seats[s].epoch
-        if epoch < m.epochs { out.push(.Called(s)) }
+        // That a process comes for whoever has nothing to do is walked with the processes, in `keep_tests`.
+        if epoch < m.epochs && !w.misses(s) { out.push(.Called(s)) }
         // An older process may still speak.
         for e in 0..=epoch {
             if e == 0 || (e < epoch && !m.faults) { continue }

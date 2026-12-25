@@ -42,6 +42,8 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
             all.push(Hit { place: if one.role is .Captain { .Captain { room: r.who.clone(), seat: s } } else { .Agents { room: r.who.clone() } }, what: "${core.role_word(one.role)}, ${r.name}", name: one.name.clone(), picture: "user-round" })
             if naming || text.trim() == "" { continue }
             if r.held(s) { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Let ${one.name} go on", act: .Some(.Resume { room: r.who.clone(), seats: [s] }), picture: "play" }) }
+            if one.away { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Call ${one.name} back", act: .Some(.Resume { room: r.who.clone(), seats: [s] }), picture: "play" }) }
+            if one.at is .Idle && r.world.duties(s).is_empty() { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Send ${one.name} away", act: .Some(.Dismiss { room: r.who.clone(), seat: s }), picture: "moon" }) }
             if one.at is .Busy | .Called { all.push(Hit { place: .Agents { room: r.who.clone() }, what: r.name.clone(), name: "Stop ${one.name}", act: .Some(.Stop { room: r.who.clone(), seats: [s] }), picture: "circle-stop" }) }
         }
         if r.who == here && text.trim() != "" { for f in r.files { all.push(Hit { place: .File { room: r.who.clone(), path: f.clone() }, what: "file", name: f.clone(), picture: "file-text" }) } }

@@ -487,3 +487,30 @@ priv fn came_up(w: core.World, a: u64) -> str { for x in w.asks { if x.parent ==
 
 /// The names of those who work for captain `c`.
 priv fn crew_of(w: core.World, c: u64) -> Vec<str> { [s.name.clone() for s in w.seats if s.of == .Some(c) && !(s.at is .Gone)] }
+
+/// Whether the one agent there is shows as `word` before long.
+priv fn House.shows(h: House, word: str) -> bool needs { std.sys.Host } { until(10_000, { => let w = h.world() catch { _ => return false }; w.is(1) == word }) }
+priv fn House.came(h: House) -> Vec<str> needs { std.sys.Fs } { [l.clone() for l in read("${h.top}/came").split("\n") if l != ""] }
+
+test "whoever is taken on is there, comes back, and stays away only when you send it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/rests", "#!/bin/sh\necho $$$$ >> '${h.top}/came'\ntoron turn start\nexec sleep 9999\n")?
+    let _ = h.cmd(["captain", "ada", "sh:rests"])
+    assert h.shows("online") && h.came().len() == 1
+    // Its program is killed: it is there again, once, and nobody had to ask it anything.
+    slay(std.text.parse_u64(h.came()[0]) ?? 0)
+    assert until(10_000, { => h.came().len() == 2 }) && h.shows("online") && h.world()?.asks.is_empty()
+    // A terminal that brings it back as well is refused, since it is somewhere already.
+    assert (try h.call("/back/ada", .Some(""))) is .Err(_)
+    // Sent away, it has no process, and a terminal that brings it back is refused too.
+    assert h.cmd(["away", "ada"]).ok && h.shows("offline") && until(5000, { => h.pids("toron seat").is_empty() })
+    assert (try h.call("/back/ada", .Some(""))) is .Err(_)
+    rest(1500)
+    assert h.came().len() == 2 && h.status().contains("offline")
+    assert h.cmd(["go", "ada"]).ok && h.shows("online") && h.came().len() == 3
+    // Something to do brings it back as well, and whoever owes something is not sent away.
+    let _ = h.cmd(["away", "ada"])
+    let _ = h.ask(.Some(1), "Go")?
+    assert h.shows("working") && !h.cmd(["away", "ada"]).ok
+} }

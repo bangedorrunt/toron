@@ -37,6 +37,8 @@ pub fn storm(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
     write("${h.repo}/.toron-check", "true\n")?
     let _ = h.git(["add", "-A"])
     let _ = h.git(["commit", "-qm", "start"])
+    h.trusts("${h.top}/home")?
+    h.terminal(kind)
     h.up()?
     let s = Storm { h, rng: std.rand.seeded(seed), kinds: if kind == "none" { ["none"] } else { [kind.clone(), kind.clone(), "tmux"] } }
     s.lead(.None)?
@@ -134,7 +136,17 @@ fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
     else if what < 76 { if h.panes != "none" { let _ = try std.sys.Fs.write("${h.top}/blind", []); s.blind = now() + s.rng.range_i64(200, 3000); s.count("no pane opens") } }
     else if what < 82 { if s.one(h.all_panes()) is .Some(p) { h.shut(p); s.count("pane closed") } }
     else if what < 84 { if s.one(h.all_panes()) is .Some(p) { h.shift(p, "mine"); s.count("pane renamed or moved") } }
-    else if what < 85 { if s.one(s.kinds) is .Some(k) { h.quit(k, s.rng.below(3)); s.count("$k ended") } }
+    else if what < 85 { 
+        // You may open it again at once, later, or not before something is to be done.
+        if s.one(s.kinds) is .Some(k) { h.quit(k, s.rng.below(3)); s.count("$k ended"); if s.rng.below(2) == 0 { h.terminal(k) } }
+    } else if what < 87 {
+        if s.one(s.seats()?) is .Some(n) {
+            let w = h.world()?
+            let one = w.seats[n]
+            let _ = h.call("/tell", .Some(std.json.encode(if one.away { core.In.Uncap(n) } else { core.In.Off { seat: n, epoch: one.epoch, why: "", away: true } }))) ?? ""
+            s.count("sent away or called back")
+        }
+    }
 }
 
 /// You answer what waits for you.
@@ -146,6 +158,7 @@ fn Storm.answers(s: Storm) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
 fn Storm.calm(mut s: Storm) needs { std.sys.Host } fails { Broken } {
     write("${s.h.top}/calm", "")?
     let _ = try std.sys.Fs.remove("${s.h.top}/blind")
+    for k in s.kinds { s.h.terminal(k) }
     let w = s.h.world()?
     for n in 1..w.seats.len() { if w.held(n) { s.h.tell(.Uncap(n))? } }
 }
@@ -163,8 +176,8 @@ fn Storm.amiss(s: Storm) -> Vec<str> needs { std.sys.Host } fails { Broken } {
         let one = w.seats[n]
         let its = [a.clone() for a in all if a.seat == n]
         if its.len() > 1 { out.push("${one.name} has ${its.len()} programs") }
-        if its.is_empty() { if one.at is .Called | .Busy | .Idle { out.push("${one.name} is ${core.at_word(one.at)} and has no program") }; continue }
-        if one.at is .Gone | .Off || w.held(n) { out.push("${one.name} is ${core.at_word(one.at)} and has a program") ; continue }
+        if its.is_empty() { if one.at is .Called | .Busy | .Idle || w.misses(n) { out.push("${one.name} is ${w.is(n)} and has no program") }; continue }
+        if one.at is .Gone | .Off || w.held(n) { out.push("${one.name} is ${w.is(n)} and has a program") ; continue }
         if one.epoch != its[0].epoch { out.push("${one.name} is at ${one.epoch} and its program at ${its[0].epoch}") }
         if one.model != "sh:agent ${its[0].runs}" { out.push("${one.name} is to run on ${one.model} and runs on ${its[0].runs}") }
         if h.panes == "none" { continue }
@@ -176,7 +189,7 @@ fn Storm.amiss(s: Storm) -> Vec<str> needs { std.sys.Host } fails { Broken } {
     }
     for a in all { if a.seat >= w.seats.len() { out.push("a program of nobody") } }
     let mine: Vec<str> = []
-    for l in runs("/", [], ["ps", "-Awwo", "command="]).said.split("\n") { for word in ["seat", "tree", "watch"] { if l.starts_with("${h.top}/bin/toron $word") { mine.push(l.clone()) } } }
+    for l in runs("/", [], ["ps", "-Awwo", "command="]).said.split("\n") { for word in ["${h.top}/bin/toron seat", "${h.top}/bin/toron tree", "${h.top}/bin/toron watch", "toron seat back ${h.top}/"] { if l.starts_with(word) { mine.push(l.clone()) } } }
     let lives = mine.len()
     if h.panes != "none" && panes.len() != lives {
         out.push("there are ${panes.len()} panes for $lives processes: ${std.text.join(["${p.kind} ${p.id}" for p in panes], ", ")}")

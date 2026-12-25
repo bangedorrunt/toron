@@ -1,0 +1,109 @@
+/// A real harness in a pane of a real Rex or Herdr-Core, which is killed under it: the agent is there
+/// again by itself, once, in its session, and nobody pays for that. One that you sent away stays away.
+namespace trials
+
+pub const LASTS: str = "lasts claude|opencode|pi TORON rex|herd-core     needs the harness and that terminal; Rex brings nothing back for root"
+
+pub fn lasts(name: str, toron: str, kind: str) -> u8 needs { std.sys.Host } fails { Broken } {
+    let b = Bench.new(name, toron, "")?
+    b.h.panes = kind.clone()
+    let h = b.h.clone()
+    let _ = h.run(["sh", "-c", "\"$$0\" model ${b.script} \"$$1\" </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", h.top.clone()])
+    h.trusts(b.home)?
+    let took: Vec<(str, i64)> = []
+    let wrong: Vec<str> = []
+    try {
+        b.names("none")?
+        h.terminal(kind)
+        h.up()?
+        h.tell(.Join { name: "ada", role: .Captain, model: b.model.clone() })?
+        took.push(("there, with nothing to do", b.there(1, now())?))
+        if b.heard() != 0 { wrong.push("it asked its model ${b.heard()} things before anybody asked it any") }
+        let _ = b.asks("ask number 0")?
+        rest(2000)
+        // Killed while it rests.
+        let calls = b.heard()
+        let epoch = h.world()?.seats[1].epoch
+        h.ends(kind, 2)?
+        if !until(5000, { => (h.world() catch { _ => return false }).is(1) == "restoring" }) { wrong.push("with its terminal gone it is shown as ${h.world()?.is(1)}") }
+        h.terminal(kind)
+        took.push(("back after $kind was killed", b.there(epoch + 1, now())?))
+        rest(2000)
+        if b.heard() != calls { wrong.push("coming back asked its model ${b.heard() - calls} things") }
+        let _ = b.asks("ask number 1")?
+        if !b.knows("ask number 0", "ask number 1") { wrong.push("it came back in another session") }
+        // Killed in the middle of a turn.
+        b.limit("slow")?
+        let a = h.ask(.Some(1u64), "ask number 2")?
+        rest(3000)
+        let epoch = h.world()?.seats[1].epoch
+        h.ends(kind, 2)?
+        b.limit("")?
+        h.terminal(kind)
+        let from = now()
+        b.settles(a, "it did not go on with its turn after $kind was killed")?
+        took.push(("answered after $kind was killed in the turn", now() - from))
+        let _ = b.there(epoch + 1, from)?
+        // Ended politely, with toron killed beside it.
+        rest(1000)
+        let epoch = h.world()?.seats[1].epoch
+        h.ends(kind, 1)?
+        h.kill()
+        h.terminal(kind)
+        let from = now()
+        h.up()?
+        took.push(("back after both were gone", b.there(epoch + 1, from)?))
+        let _ = b.asks("ask number 3")?
+        // You close its pane: it is not brought back.
+        let w = read("${h.repo}/.toron/panes/ada").trim().split(" ")
+        h.shut(Pane { kind: kind.clone(), id: w[w.len() - 1].clone() })
+        let from = now()
+        if until(8000, { => (h.world() catch { _ => return false }).is(1) == "offline" }) { took.push(("offline after its pane was closed", now() - from)) } else { wrong.push("with its pane closed it is shown as ${h.world()?.is(1)}") }
+        let _ = b.asks("ask number 4")?
+        // You send it away, and it stays away, whatever its terminal does.
+        let _ = h.cmd(["away", "ada"])
+        if !until(10_000, { => h.pids("toron seat").is_empty() }) { wrong.push("it was sent away and is still there") }
+        h.ends(kind, 2)?
+        h.terminal(kind)
+        rest(12_000)
+        if h.world()?.is(1) != "offline" || !h.pids("toron seat").is_empty() { wrong.push("it was sent away, is shown as ${h.world()?.is(1)}, and has ${h.pids("toron seat").len()} programs") }
+        let _ = b.asks("ask number 5")?
+        if !b.knows("ask number 0", "ask number 5") { wrong.push("called back, it is in another session") }
+    } catch { Broken { why } => wrong.push(why) }
+    for (what, ms) in took { say("  $ms ms: $what") }
+    say("$name in $kind: ${b.heard()} calls of its model, ${wrong.len()} wrong")
+    if !wrong.is_empty() { say(h.status()); say(read("${h.top}/up")) }
+    b.over(wrong)
+}
+
+/// Rex starts only what its owner trusts it with.
+pub fn House.trusts(h: House, home: str) needs { std.sys.Host } fails { Broken } {
+    let _ = runs("/", [], ["mkdir", "-p", "$home/.config/rex"])
+    write("$home/.config/rex/init.lua", "rex.set(\"resume.trust.toron\", { command = { \"toron\", \"seat\", \"back\", rex.match.under(\"${h.top}\") } })\n")?
+}
+/// Starts the terminal `kind`.
+pub fn House.terminal(h: House, kind: str) needs { std.sys.Host } {
+    let start = match kind { "rex" => "rex server run", "herd-core" => "hc server start", _ => return }
+    let _ = h.run(["sh", "-c", "setsid nohup $start </dev/null >>'${h.top}/$kind.log' 2>&1 &"])
+}
+/// Ends the terminal `kind`, and waits until it is gone.
+pub fn House.ends(h: House, kind: str, how: u64) needs { std.sys.Host } fails { Broken } {
+    h.quit(kind, how)
+    if !until(5000, { => if kind == "rex" { h.rex() == 0 } else { h.pids("herdr-core").is_empty() } }) { fail Broken { why: "$kind does not end" } }
+}
+
+/// How long after `from` it was at rest in its process `epoch` or a later one, and alone.
+priv fn Bench.there(b: Bench, epoch: u64, from: i64) -> i64 needs { std.sys.Host } fails { Broken } {
+    if !until(30_000, { => let w = b.h.world() catch { _ => return false }; w.is(1) == "online" && w.seats[1].ear && w.seats[1].epoch >= epoch }) {
+        fail Broken { why: "after 30 s it is ${b.h.world()?.is(1)} at ${b.h.world()?.seats[1].epoch}, not back at $epoch" }
+    }
+    let took = now() - from
+    let n = b.h.pids("toron seat").len()
+    if n != 1 { fail Broken { why: "$n programs are there for one agent" } }
+    took
+}
+/// Whether its model was told both at once, as it is in one session.
+priv fn Bench.knows(b: Bench, one: str, two: str) -> bool needs { std.sys.Fs } {
+    for n in 1..b.heard() + 1 { let x = read("${b.h.top}/raw/$n.json"); if x.contains(one) && x.contains(two) { return true } }
+    false
+}

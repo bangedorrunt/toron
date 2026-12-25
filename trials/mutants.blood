@@ -19,7 +19,7 @@ priv fn tests(file: str) -> Vec<str> {
         x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
         x if x == F => ["flow/", "core.worlds where a workflow runs"]
         x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
-        x if x == K => ["core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
+        x if x == K => ["core.whoever was not sent away is there", "core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
         // Every test of the rules.
         _ => ["core/"]
     }
@@ -138,6 +138,15 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "whom you stopped keeps its process", file: K, has: ".Capped => s.until == HELD", gets: ".Capped => false" }
         Bug { name: "who is gone keeps its process", file: K, has: ".Gone | .Off => true", gets: ".Gone | .Off => false" }
         Bug { name: "a process of before stays", file: K, has: "    if s.epoch != l.epoch { return true }\n", gets: "" }
+        Bug { name: "whoever was lost with nothing to do stays lost", file: K, has: "    for s in 1..w.seats.len() { if !rests.contains(s) && w.misses(s) && !w.spent(s) && !lives.any({ l => l.seat == s }) { return .Some(.Called(s)) } }\n", gets: "" }
+        Bug { name: "whom you sent away comes back", file: K, has: "s.at is .Off && !s.away && w.duties", gets: "s.at is .Off && w.duties" }
+        Bug { name: "who comes on what you no longer want stays", file: K, has: ".Called => w.arrives(l.seat) && !w.fits(l.seat)", gets: ".Called => false" }
+        Bug { name: "you send away who owes something", file: W, has: "                if !w.duties(seat).is_empty() { return .Some(.OpenWork) }\n                w.seats[seat].away = true", gets: "                w.seats[seat].away = true" }
+        Bug { name: "a program that you left comes back", file: W, has: "w.seats[seat].away = quit; ", gets: "" }
+        Bug { name: "whom you call back stays away", file: W, has: "            w.seats[seat].away = false\n            w.seats[seat].stood = false\n", gets: "            w.seats[seat].stood = false\n" }
+        Bug { name: "an end is told twice", file: W, has: "if seat == YOU || w.seats[seat].at is .Off { return .Some(.NotNow) }", gets: "if seat == YOU { return .Some(.NotNow) }" }
+        Bug { name: "who comes with nothing to do never rests", file: W, has: " && !w.arrives(seat) { return .Some(.NotNow) }", gets: " { return .Some(.NotNow) }" }
+        Bug { name: "coming with nothing to do counts as a lost session", file: W, has: ".Called | .Busy && !w.arrives(seat)", gets: ".Called | .Busy" }
     ]
 }
 

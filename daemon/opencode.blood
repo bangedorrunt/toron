@@ -36,7 +36,11 @@ const now = globalThis.toron ??= { ours: [process.env.TORON_OURS], begun: false,
 
 export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
   const gone = new AbortController(), calls = new Map();
-  const wake = (text) => { now.ours.push(text); return session.prompt({ sessionID: root, text }); };
+  const wake = (text) => { now.ours.push(text); return session.prompt({ sessionID: root, text }).catch(async () => {
+    // Its session is not there any more: the next process begins another.
+    rmSync(process.env.TORON_SESSION_FILE, { force: true });
+    await tell("/turn/fail", "its session was gone").catch(() => {});
+  }); };
   const ring = async () => {
     now.resting = true;
     while (!gone.signal.aborted) {
@@ -103,11 +107,7 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
   });
   // OpenCode tries again by itself, however far off that is: toron can use the time better.
   await session.hook("retry", (i) => { if (i.sessionID === root && (i.error.retryAfterMs ?? 0) > 60000) i.decision = { retry: false }; });
-  if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again).catch(async () => {
-    // Its session is not there any more: the next process begins another.
-    rmSync(process.env.TORON_SESSION_FILE, { force: true });
-    await tell("/turn/fail", "its session was gone").catch(() => {});
-  }), 0); }
+  if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again), 0); else if (process.env.TORON_RESTS) ring(); }
   else if (now.resting) ring();
   return () => gone.abort();
 } };
@@ -115,7 +115,7 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
 
 /// `model` as OpenCode names it, `provider/model`, and `effort` as it names what that model has: a
 /// variant, which goes with a model that is named. `known` says that `session` is there to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool) -> Launch {
+pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch {
     let runs = if model == "" { "" } else { "\"model\":${std.json.encode(if effort == "" { model } else { "$model#$effort" })}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with OpenCode's own tools, and changes and runs things with toron's.
@@ -125,9 +125,12 @@ pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, eff
     // Without a server of its own it would run in the one that all of yours share, with the settings
     // and the environment that one was started with.
     let argv: Vec<str> = ["opencode", "--standalone", "--session", session.clone()]
-    if !known { argv.push("--prompt"); argv.push(START.clone()) }
-    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known { GO_ON } else { "" }}"]
-    Launch { argv, env, cwd: view.clone(), files: [
+    if !known && !rests { argv.push("--prompt"); argv.push(START.clone()) }
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known && !rests { GO_ON } else { "" }}"]
+    // It makes the session with the first prompt, and one that waits for a ring has none to say that in.
+    let made = "{\"id\":${std.json.encode(session)},\"location\":{\"directory\":${std.json.encode(view)}}}"
+    let first: Vec<str> = if rests && !known { ["opencode", "--standalone", "api", "POST", "/api/session", "--data", made] } else { [] }
+    Launch { argv, env, cwd: view.clone(), first, files: [
         File { path: "$dir/plugin/index.js", text: PLUGIN }
         File { path: "$dir/rules.md", text: rules.clone() }
     ] }

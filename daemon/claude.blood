@@ -7,15 +7,16 @@ pub fn mcp_config(me: str) -> str {
 
 /// Claude Code runs these commands at its own boundaries. `rest` stays on in the background when a
 /// turn ends and holds the line open: when it is rung it ends with 2, and Claude Code starts a turn
-/// with what it printed.
-pub fn claude_settings(me: str) -> str {
-    let all: [str; 4] = [
+/// with what it printed. A session that `rests` from its start on holds that line at once.
+pub fn claude_settings(me: str, rests: bool) -> str {
+    let all: Vec<str> = [
         hook(me, "UserPromptSubmit", "start", ""),
         hook(me, "PostToolUse", "tool", ""),
         hook(me, "Stop", "rest", ",\"asyncRewake\":true,\"timeout\":86400"),
         hook(me, "StopFailure", "fail", ""),
     ]
-    "{\"hooks\":{${all[0]},${all[1]},${all[2]},${all[3]}}}"
+    if rests { all.push(hook(me, "SessionStart", "wait", ",\"asyncRewake\":true,\"timeout\":86400")) }
+    "{\"hooks\":{${std.text.join(all, ",")}}}"
 }
 
 priv fn hook(me: str, event: str, word: str, extra: str) -> str {
@@ -48,8 +49,8 @@ pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
             let news = c.call("POST", "/turn/tool", "") catch { _ => return 0 }
             if news != "" { say("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":${std.json.encode(news)}}}") }
         }
-        "rest" => {
-            if (c.rest() catch { _ => return 0 }) is .Some(why) {
+        "rest" | "wait" => {
+            if (try { if word == "rest" { c.rest()? } else { c.waits()? } } catch { _ => return 0 }) is .Some(why) {
                 std.sys.Stdio.eprintln(why)
                 return 2
             }

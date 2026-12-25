@@ -40,6 +40,10 @@ priv enum Go {
     Come(u64)
     /// A process ends, by itself or with its window.
     Gone(Proc)
+    /// It is meant to: you leave the program, or close its pane.
+    Quit(Proc)
+    /// A terminal that died brings the pane of a seat back, with toron's program in it.
+    Resume(u64)
     /// toron gives up on a seat whose process does not show.
     Lost(u64)
     /// No pane opens for a launch, and a while later it is time to try again.
@@ -68,6 +72,9 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
     for n in 1..w.seats.len() {
         let one = w.seats[n]
         if one.at is .Called && !s.procs.any({ p => p.seat == n && p.epoch == one.epoch }) { out.push(.Come(n)); if !m.mixed { out.push(.Unseen(n)) } }
+        // Leaving and being brought back look at one agent alone, whatever its crew does.
+        if !m.crew && s.settled && one.epoch > 0 && !s.procs.any({ p => p.seat == n }) { out.push(.Resume(n)) }
+        if !m.crew { out.push(.Say(.Off { seat: n, epoch: one.epoch, why: "", away: true })) }
         if one.at is .Called | .Busy | .Idle && s.settled && !s.lives().any({ l => l.seat == n && l.epoch == one.epoch }) { out.push(.Lost(n)) }
         out.push(.Say(.Uncap(n)))
         // What you do to one agent is the same whatever its crew is made of.
@@ -87,6 +94,7 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
     for p in s.procs {
         out.push(.Gone(p))
         if !m.mixed { out.push(.Alone(p)) }
+        if !m.crew { out.push(.Quit(p)) }
         // Whatever a process still says before it is gone.
         let (seat, epoch) = (p.seat, p.epoch)
         if w.seats[seat].at is .Called { out.push(.Say(.TurnStart { seat, epoch })) }
@@ -103,13 +111,13 @@ priv fn Close.moves(m: Close, s: Shop) -> Vec<Go> {
 }
 
 /// The lines of `p` are gone, and toron saw it.
-priv fn Shop.hung_up(mut s: Shop, p: Proc) {
+priv fn Shop.hung_up(mut s: Shop, p: Proc, quit: bool = false) {
     let _ = s.w.step(.Listen { seat: p.seat, epoch: p.epoch, on: false })
-    if p.line && !(s.w.seats[p.seat].at is .Off) { let _ = s.w.step(.Exit { seat: p.seat, epoch: p.epoch, why: "" }) }
+    if p.line && !(s.w.seats[p.seat].at is .Off) { let _ = s.w.step(.Exit { seat: p.seat, epoch: p.epoch, why: "", quit }) }
 }
 
 /// Does it; `false` when that cannot be.
-priv fn Shop.does(mut s: Shop, go: Go) -> bool {
+priv fn Shop.does(mut s: Shop, m: Close, go: Go) -> bool {
     match go {
         .Say(x) => {
             let was = s.w.clone()
@@ -133,11 +141,24 @@ priv fn Shop.does(mut s: Shop, go: Go) -> bool {
             // Whatever is left of an earlier one it ends first.
             s.procs.retain({ p => p.seat != n })
             s.procs.push(Proc { seat: n, epoch: s.w.seats[n].epoch })
+            // That it takes a while to come to rest is looked at with one agent alone.
+            if m.crew && s.w.arrives(n) { let _ = s.w.step(.Listen { seat: n, epoch: s.w.seats[n].epoch, on: true }) }
         }
         .Gone(p) => {
             // The one toron ends goes the same way.
             s.procs.retain({ x => x != p })
             s.hung_up(p)
+        }
+        .Quit(p) => {
+            s.procs.retain({ x => x != p })
+            s.hung_up(p, true)
+        }
+        .Resume(n) => {
+            // One that toron opens now comes first.
+            if s.w.seats[n].at is .Called { return false }
+            if s.w.seats[n].at is .Idle | .Busy { let _ = s.w.step(.Exit { seat: n, epoch: s.w.seats[n].epoch, why: "" }) }
+            if s.w.step(.Called(n)) is .Some(_) { return false }
+            s.procs.push(Proc { seat: n, epoch: s.w.seats[n].epoch })
         }
         .Lost(n) => return s.w.step(.Exit { seat: n, epoch: s.w.seats[n].epoch, why: "" }) is .None
         .Alone(p) => {
@@ -191,7 +212,7 @@ priv enum Push { Next, Calls { seat: u64 }, Come { seat: u64 }, Start { seat: u6
 priv fn push_of(m: Close, s: Shop, g: Go) -> Option<Push> {
     match g {
         // toron does what is next until nothing is left to do, so nobody waits behind another crew for ever.
-        .Next => { if m.mixed && s.w.next(s.lives(), 0, false, []) is .Some(x) && x is .Called(n) { .Some(.Calls(n)) } else { .Some(.Next) } }
+        .Next => { if s.w.next(s.lives(), 0, false, []) is .Some(x) && x is .Called(n) && (m.mixed || s.w.misses(n)) { .Some(.Calls(n)) } else { .Some(.Next) } }
         .Back => .Some(.Back)
         .Come(seat) => .Some(.Come(seat))
         .Lost(seat) => .Some(.Lost(seat))
@@ -219,12 +240,12 @@ impl verify.Model<Shop, Pick> for Close {
         let all = m.moves(s)
         for i in 0..all.len() {
             let now = s.clone()
-            if now.does(all[i]) && now.w.asks.len() <= m.asks && now.w.seats.len() <= (if m.fewer { 5 } else if m.mixed { 4 } else { 3 }) { out.push(Pick { nth: i.to_u32(), law: push_of(m, s, all[i]) }) }
+            if now.does(m, all[i]) && now.w.asks.len() <= m.asks && now.w.seats.len() <= (if m.fewer { 5 } else if m.mixed { 4 } else { 3 }) { out.push(Pick { nth: i.to_u32(), law: push_of(m, s, all[i]) }) }
         }
     }
     fn step(m: Self, s: Shop, act: Pick) -> Option<Shop> {
         let now = s.clone()
-        if !now.does(m.moves(s)[act.nth.to_u64()]) { return .None }
+        if !now.does(m, m.moves(s)[act.nth.to_u64()]) { return .None }
         now.settle()
         .Some(now)
     }
@@ -247,6 +268,8 @@ priv enum Want {
     Fits { seat: u64 }
     /// No process that has to end stays.
     Over { seat: u64 }
+    /// Whoever was not sent away or stopped is there.
+    There { seat: u64 }
 }
 
 impl verify.Temporal<Shop, Pick, Want, Push> for Close {
@@ -256,6 +279,8 @@ impl verify.Temporal<Shop, Pick, Want, Push> for Close {
             // Written out again on purpose, so a mistake in `World.fits` shows.
             .Fits(n) => n >= s.w.seats.len() || !s.procs.any({ p => p.seat == n }) || s.w.seats[n].runs == s.w.next_model(n) && s.w.seats[n].shown == s.w.seats[n].panes
             .Over(n) => n >= s.w.seats.len() || !s.procs.any({ p => p.seat == n && s.w.over(Life { seat: n, epoch: p.epoch }) })
+            // Where toron would take on one more than fits in here, it does nothing.
+            .There(n) => n >= s.w.seats.len() || s.w.staff() is .Some(.Hire { .. }) || s.w.seats[n].at is .Gone || s.w.seats[n].away || s.w.held(n) || s.procs.any({ p => p.seat == n })
         }
     }
     fn law(_m: Self, a: Pick) -> Option<Push> { a.law }
@@ -268,7 +293,7 @@ impl verify.Temporal<Shop, Pick, Want, Push> for Close {
         fair.push(.Strong { law: .Next })
         if !m.mixed { fair.push(.Weak { law: .Back }) }
         for seat in 1..(if m.mixed { 4u64 } else { 3 }) {
-            for pred in [Want.Told(seat), Want.Fits(seat), Want.Over(seat)] { props.push(.AlwaysEventually { pred }) }
+            for pred in [Want.Told(seat), Want.Fits(seat), Want.Over(seat), Want.There(seat)] { props.push(.AlwaysEventually { pred }) }
             for law in [Push.Come(seat), Push.Start(seat), Push.End(seat), Push.Ends(seat), Push.Uncap(seat), Push.Lost(seat), Push.Again(seat), Push.Calls(seat)] { fair.push(.Strong { law }) }
         }
     }
@@ -280,6 +305,8 @@ priv fn Go.word(g: Go) -> str {
         .Next => "toron does what is next"
         .Come(s) => "the process of $s comes"
         .Gone(p) => "process ${p.epoch} of ${p.seat} ends"
+        .Quit(p) => "process ${p.epoch} of ${p.seat} is left by you"
+        .Resume(s) => "the terminal brings $s back"
         .Lost(s) => "toron gives up on $s"
         .Unseen(s) => "no pane opens for $s"
         .Again(s) => "it is time to try a pane for $s again"
@@ -326,7 +353,7 @@ priv fn kept(name: str, m: Close, most: u64) needs { std.sys.Stdio, std.test.Ass
 
 test "a captain, its processes and all that can happen to both" { provide { std.sys.Host } { kept("captain", Close { asks: 1 }, 700_000) } }
 test "a captain with a stand-in, its processes and all that can happen to both" { provide { std.sys.Host } { kept("stand-in", Close { asks: 1, stand: true }, 700_000) } }
-test "a captain, its crew, their processes and all that can happen to them" { provide { std.sys.Host } { kept("crew", Close { asks: 2, crew: true }, 700_000) } }
+test "a captain, its crew, their processes and all that can happen to them" { provide { std.sys.Host } { kept("crew", Close { asks: 2, crew: true }, 1_500_000) } }
 test "a captain and a crew of two kinds that change under it" { provide { std.sys.Host } { kept("two kinds", Close { asks: 3, crew: true, mixed: true }, 700_000) } }
 test "a crew of two kinds of which you want fewer" { provide { std.sys.Host } { kept("fewer", Close { asks: 3, crew: true, mixed: true, fewer: true }, 700_000) } }
 
@@ -338,4 +365,34 @@ test "a process of an earlier launch has to end, whatever its agent does now" {
     let now = w.seats[1].epoch
     assert w.over(Life { seat: 1, epoch: now - 1 }) && !w.over(Life { seat: 1, epoch: now })
     assert w.step(.TurnStart { seat: 1, epoch: now }) is .None && w.over(Life { seat: 1, epoch: now - 1 }) && !w.over(Life { seat: 1, epoch: now })
+}
+
+test "whoever was not sent away is there" {
+    let w = World.new()
+    assert w.step(.Lead { seat: .None, post: Post { name: "ada", model: "a:big" } }) is .None
+    // It comes with nothing to do, and whatever ends it brings it back.
+    for n in 1..4 {
+        assert w.is(1) == "restoring" && w.next([], 0, false, []) is .Some(.Called(1)) && w.step(.Called(1)) is .None
+        assert w.is(1) == "starting" && w.arrives(1) && w.seats[1].epoch == n
+        assert w.step(.Listen { seat: 1, epoch: n, on: true }) is .None && w.is(1) == "online" && w.next([Life { seat: 1, epoch: n }], 0, false, []) is .None
+        assert w.step(.Exit { seat: 1, epoch: n, why: "" }) is .None && w.step(.Exit { seat: 1, epoch: n, why: "", quit: true }) is .Some(.NotNow)
+    }
+    // Lost while it came, that is nobody's failure.
+    assert w.step(.Called(1)) is .None && w.step(.Exit { seat: 1, epoch: 4, why: "" }) is .None && w.seats[1].crashes == 0
+    // One that waits for you to sign it in goes when you want another.
+    assert w.step(.Called(1)) is .None && !w.over(Life { seat: 1, epoch: 5 }) && w.step(.Lead { seat: .Some(1), post: Post { name: "ada", model: "b:big" } }) is .None && w.over(Life { seat: 1, epoch: 5 })
+    assert w.step(.Exit { seat: 1, epoch: 5, why: "" }) is .None
+    // What you ask while it comes it takes along.
+    assert w.step(.Called(1)) is .None && w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
+    assert w.next([Life { seat: 1, epoch: 6 }], 0, false, []) is .None && w.step(.Listen { seat: 1, epoch: 6, on: true }) is .Some(.NotNow)
+    // Whoever owes something is not sent away.
+    assert w.step(.Off { seat: 1, epoch: 6, why: "", away: true }) is .Some(.OpenWork)
+    assert w.step(.TurnStart { seat: 1, epoch: 6 }) is .None && w.step(.Exit { seat: 1, epoch: 6, why: "", quit: true }) is .None && !w.seats[1].away
+    assert w.step(.Called(1)) is .None && w.step(.TurnStart { seat: 1, epoch: 7 }) is .None && w.step(.Answer { by: 1, epoch: 7, ask: 0, ok: true, text: "" }) is .None && w.step(.TurnEnd { seat: 1, epoch: 7 }) is .None
+    // Left by you, or sent away, it stays away until you call it or have something for it.
+    assert w.step(.Exit { seat: 1, epoch: 7, why: "", quit: true }) is .None && w.is(1) == "offline" && w.next([], 0, false, []) is .None
+    assert w.step(.Uncap(1)) is .None && w.is(1) == "restoring" && w.next([], 0, false, []) is .Some(.Called(1))
+    assert w.step(.Off { seat: 1, epoch: 7, why: "", away: true }) is .None && w.is(1) == "offline" && w.over(Life { seat: 1, epoch: 7 }) && w.next([], 0, false, []) is .None
+    assert w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "", after: [] }) is .None
+    assert w.next([], 0, false, []) is .Some(.Called(1)) && w.step(.Called(1)) is .None && !w.seats[1].away
 }
