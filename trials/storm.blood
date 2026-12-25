@@ -127,7 +127,7 @@ fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
             s.count("stopped or let go on")
         }
     } else if what < 67 {
-        if captain is .Some(c) { h.tell(.Retire(c))?; s.count("let go") }
+        if captain is .Some(c) { h.tell(.Dismiss { seat: c, how: .Good })?; s.count("let go") }
         s.lead(.None)?
     } else if what < 70 { if s.one(h.pids(" agent ")) is .Some(p) { slay(p); s.count("agent killed") } }
     else if what < 73 { if s.one(h.pids("toron seat")) is .Some(p) { slay(p); s.count("watcher killed") } }
@@ -143,7 +143,7 @@ fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
         if s.one(s.seats()?) is .Some(n) {
             let w = h.world()?
             let one = w.seats[n]
-            let _ = h.call("/tell", .Some(std.json.encode(if one.away { core.In.Uncap(n) } else { core.In.Off { seat: n, epoch: one.epoch, why: "", away: true } }))) ?? ""
+            let _ = h.call("/tell", .Some(std.json.encode(core.In.Dismiss { seat: n, how: if one.away { .Back } else { .Away } }))) ?? ""
             s.count("sent away or called back")
         }
     }

@@ -6,7 +6,7 @@ brings them together, whatever happened and in whatever order: `World.next` and 
 toron does next and which process has to end, from the world and the processes it hears. Asking again is all it takes.
 
 **Proved** is walked whole in a small world (`core/keep_tests.blood`): one captain with one ask, the same with a stand-in,
-a captain with one of a crew and two asks, and a captain with a crew of two kinds. Every line below marked so can happen there at any moment of a turn and
+a captain with one of a crew and two asks, the same where the crew is sent away and called back, and a captain with a crew of two kinds. Every line below marked so can happen there at any moment of a turn and
 together with every other one. The laws: an agent never has two processes, what is owed is told in the end, what runs
 is in the end what you chose, no process stays that has to go, whoever was not sent away or stopped is there in the end, and
 nobody who left, whom you stopped or sent away comes back by itself.
@@ -75,6 +75,8 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | You name a stand-in while a limit lasts | It goes on there, and back when the limit is over | proved |
 | You stop an agent | Its process ends, and nothing but your word starts it again: not a late message of its own, not a limit that is over | proved, storm |
 | You send an agent away | Its process and its pane end. Whoever owes something is not sent away, only stopped | proved, storm, lasts |
+| A captain sends one of its crew away | The same. It cannot do that to anybody else, nor let go on whom you stopped, and work goes to those who are there first | proved, lasts |
+| Who was sent away was at a limit, or on a stand-in | It stays away when the limit is over | proved |
 | You call it back, or ask it something | It is there again, in the session it had | proved, storm, lasts |
 | You let a captain go | Its crew leaves with it, and all their processes end | proved, storm |
 

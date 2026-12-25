@@ -103,7 +103,7 @@ Agents **last**. One is there from when you take it on until you send it away, a
 offline, or as away with its machine. When its program, its terminal or the machine dies it comes back in the session it had,
 without a word to its model. Rex and Herdr-Core bring it back in its old pane; for Rex, `toron doctor` shows the line that its
 settings need. Closing the pane of an agent with nothing to do sends it away, like `toron away NAME`; `toron go NAME`, or
-something to do, brings it back.
+something to do, brings it back. A captain can do both with its own crew, and work goes to whoever is there first.
 
 What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
 

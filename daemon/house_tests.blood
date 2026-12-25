@@ -170,4 +170,7 @@ test "a captain that toron 2.1 wrote down keeps its crew" {
     assert now.at == 3 && now.x is .Lead { post, .. } && post.crew == [core.Hands { on: "pi:x", most: 2, stand: "opencode:y" }] && post.words == "Say \"hi\"" && post.first
     let none = std.json.decode<core.Entry>(renewed(std.bytes.of_str(was.replace("pi:x", "").replace("\"most\":2", "\"most\":0")))?)?
     assert none.x is .Lead { post, .. } && post.crew.is_empty()
+    // Up to 2.2 whoever left for good was retired.
+    let left = std.json.decode<core.Entry>(renewed(std.bytes.of_str("{\"at\":3,\"x\":{\"Retire\":{\"seat\":4}}}"))?)?
+    assert left.x == .Dismiss { seat: 4, how: .Good }
 }

@@ -131,7 +131,7 @@ priv fn World.keep(mut w: World, id: Option<u64>, set: Routine, post: Option<Pos
     } else if to >= w.seats.len() || !(w.seats[to].role is .Captain) || w.seats[to].at is .Gone { return .Some(.Unknown) }
     let own = post is .Some(_) || its == .Some(to)
     // One it had for itself and has no more use for leaves.
-    if its is .Some(s) && s != to { let _ = w.step(.Retire(s)) }
+    if its is .Some(s) && s != to { let _ = w.step(.Dismiss { seat: s, how: .Good }) }
     let (runs, seen) = if old is .Some(o) { (o.runs.clone(), o.seen.clone()) } else { (Vec<Ran>.new(), Vec<Seen>.new()) }
     let one = Routine { to, own, gone: false, runs, seen, deaf: "", ..set.clone() }
     if id is .Some(i) { w.routines[i] = one } else { w.routines.push(one) }
@@ -144,7 +144,7 @@ priv fn World.let_go(mut w: World, id: u64) -> Option<No> {
     w.routines[id].on = false
     let r = w.routines[id].clone()
     for x in r.runs { if x.asked is .Some(q) && w.open(q) { w.dropped(q, "the automation is no more") } }
-    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Retire(r.to)) }
+    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Dismiss { seat: r.to, how: .Good }) }
     .None
 }
 

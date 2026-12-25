@@ -446,14 +446,17 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Resume { room, seats } => {
             m.menu = .None
             let r = m.room_of(room)
-            for s in seats { if r.held(s) || r.world.seats[s].away { m.tell(room, .Uncap(s)) } }
+            for s in seats {
+                if r.held(s) { m.tell(room, .Uncap(s)) }
+                if r.world.seats[s].away { m.tell(room, .Dismiss { seat: s, how: .Back }) }
+            }
         }
-        .Dismiss { room, seat } => m.tell(room, .Off { seat, epoch: m.room_of(room).world.seats[seat].epoch, why: "", away: true })
+        .Dismiss { room, seat } => m.tell(room, .Dismiss { seat })
         .Switch { room, seats } => {
             let r = m.room_of(room)
             for s in seats { if r.world.changes(s) { m.tell(room, .Off { seat: s, epoch: r.world.seats[s].epoch, why: "" }) } }
         }
-        .Leave { room, seat } => { m.tell(room, .Retire(seat)); if m.at is .Captain { .. } { m.go(.Home { room: "", seat: 0 }) } }
+        .Leave { room, seat } => { m.tell(room, .Dismiss { seat, how: .Good }); if m.at is .Captain { .. } { m.go(.Home { room: "", seat: 0 }) } }
         .Away { room, ask, on } if on && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put this thread away?", about: "It goes under Put away in the list, where you can bring it back.", yes: "Put away", does: .Away { room, ask } }, "", false)
         .Away { room, ask, on } => {
             m.menu = .None

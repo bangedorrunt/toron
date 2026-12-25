@@ -19,7 +19,7 @@ priv fn tests(file: str) -> Vec<str> {
         x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
         x if x == F => ["flow/", "core.worlds where a workflow runs"]
         x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
-        x if x == K => ["core.whoever was not sent away is there", "core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
+        x if x == K => ["core.a captain sends away its own crew, and nothing but work or a call brings them back", "core.a captain that sends its crew away and calls it back", "core.whoever was not sent away is there", "core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
         // Every test of the rules.
         _ => ["core/"]
     }
@@ -92,7 +92,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "a routine at rest starts", file: R, has: "r.gone || !r.on || ", gets: "r.gone || " }
         Bug { name: "each time forgets the one before", file: R, has: "if r.same && ", gets: "if false && " }
         Bug { name: "a plan is not waited for again", file: R, has: "held: r.plan", gets: "held: false" }
-        Bug { name: "its captain stays when it goes", file: R, has: "    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Retire(r.to)) }\n", gets: "" }
+        Bug { name: "its captain stays when it goes", file: R, has: "    if r.own && !(w.seats[r.to].at is .Gone) { let _ = w.step(.Dismiss { seat: r.to, how: .Good }) }\n", gets: "" }
         Bug { name: "a plan holds nobody", file: W, has: "    if w.asks[a].kind is .Work { .. } && w.asks[w.root(a)].held { return false }\n", gets: "" }
         Bug { name: "a plan is shown before it is done", file: W, has: "    w.asks[a].held && w.open(a) && still && w.open_work_below(a)", gets: "    w.asks[a].held && w.open(a) && still" }
         Bug { name: "your word on it does not start a plan", file: W, has: "            w.asks[ask].held = false\n", gets: "" }
@@ -144,6 +144,13 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "you send away who owes something", file: W, has: "                if !w.duties(seat).is_empty() { return .Some(.OpenWork) }\n                w.seats[seat].away = true", gets: "                w.seats[seat].away = true" }
         Bug { name: "a program that you left comes back", file: W, has: "w.seats[seat].away = quit; ", gets: "" }
         Bug { name: "whom you call back stays away", file: W, has: "            w.seats[seat].away = false\n            w.seats[seat].stood = false\n", gets: "            w.seats[seat].stood = false\n" }
+        Bug { name: "a captain sends away whom it likes", file: W, has: "            if by is .Some(c) && w.seats[seat].of != .Some(c.seat) { return .Some(.NotYours) }\n", gets: "", crew: true }
+        Bug { name: "who still owes is sent away", file: W, has: "            if !back && !w.duties(seat).is_empty() { return .Some(.OpenWork) }\n", gets: "", crew: true }
+        Bug { name: "a limit that is over calls back who was sent away", file: W, has: "            w.seats[seat].stood = false\n            w.seats[seat].why = \"\"", gets: "            w.seats[seat].stood = false\n            w.seats[seat].away = false\n            w.seats[seat].why = \"\"", crew: true }
+        Bug { name: "work goes to who was sent away first", file: W, has: "there == w.seats[b].away { there }", gets: "there == w.seats[b].away { !there }", crew: true }
+        Bug { name: "a captain calls back whom you stopped", file: W, has: "            w.seats[seat].away = !back\n", gets: "            w.seats[seat].away = !back\n            if back { w.seats[seat].at = .Off }\n", crew: true }
+        Bug { name: "a captain of before sends away", file: W, has: "            if by is .Some(c) && w.live(c.seat, c.epoch) is .Some(no) { return .Some(no) }\n", gets: "", crew: true }
+        Bug { name: "sent away at a limit it stays", file: K, has: "s.until == HELD || s.away\n", gets: "s.until == HELD\n" }
         Bug { name: "an end is told twice", file: W, has: "if seat == YOU || w.seats[seat].at is .Off { return .Some(.NotNow) }", gets: "if seat == YOU { return .Some(.NotNow) }" }
         Bug { name: "who comes with nothing to do never rests", file: W, has: " && !w.arrives(seat) { return .Some(.NotNow) }", gets: " { return .Some(.NotNow) }" }
         Bug { name: "coming with nothing to do counts as a lost session", file: W, has: ".Called | .Busy && !w.arrives(seat)", gets: ".Called | .Busy" }
@@ -188,7 +195,7 @@ priv fn planted(bug: Option<Bug>) -> str needs { std.sys.Host } fails { Broken }
         let parts = read(path).split(b.has)
         if parts.len() != 2 { return "not planted, its place is there ${parts.len() - 1} times" }
         write(path, "${parts[0]}${b.gets}${parts[1]}")?
-        which = if b.crew { ["core.a crew of two kinds: the first gets work first, a limit on one leaves the other, and a change moves whom it has to", "core.a captain and a crew of two kinds that change under it", "core.a crew of two kinds of which you want fewer"] } else { tests(b.file) }
+        which = if b.crew { ["core.a captain sends away its own crew, and nothing but work or a call brings them back", "core.a captain that sends its crew away and calls it back", "core.a crew of two kinds: the first gets work first, a limit on one leaves the other, and a change moves whom it has to", "core.a captain and a crew of two kinds that change under it", "core.a crew of two kinds of which you want fewer"] } else { tests(b.file) }
     }
     let argv: Vec<str> = ["blood", "test", "--release", "--fail-fast", "--show-output", "--timeout", if bug is .None { "900" } else { "400" }]
     for t in which { argv.push(t.clone()) }

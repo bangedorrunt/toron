@@ -17,6 +17,8 @@ priv struct SendArgs {
 @derive(std.Json)
 priv struct DropArgs { ask: u64, why: str }
 @derive(std.Json)
+priv struct AwayArgs { who: Vec<str>, back: bool = false }
+@derive(std.Json)
 priv struct InboxArgs { ask: Option<u64> }
 /// What a tool said, and whether it is a refusal.
 @derive(std.Json)
@@ -43,7 +45,7 @@ fn sorry(no: core.No) -> str {
     match no {
         .Stale => "Another session has taken this seat. Stop here."
         .Unknown => "There is no such ask or seat."
-        .NotYours => "That is not yours: you answer what you owe and drop what you asked."
+        .NotYours => "That is not yours: you answer what you owe, drop what you asked, and send away your own crew."
         .Ended => "That is already over."
         .OpenWork => "There is open work under it. It ends when that lands or is dropped."
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
@@ -101,6 +103,19 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
             let a = std.json.decode<DropArgs>(args)?
             h.tell(now, .Drop { by: seat, epoch, ask: a.ask, why: a.why })?
             "Dropped."
+        }
+        "away" => {
+            let a = std.json.decode<AwayArgs>(args)?
+            let out: Vec<str> = []
+            for who in a.who {
+                let .Some(one) = h.seat_named(who) else { out.push("Nobody here is called $who."); continue }
+                let owes = h.world.duties(one)
+                if h.world.seats[one].of == .Some(seat) && h.world.seats[one].away != a.back { out.push("$who is ${if a.back { "not away" } else { "away already" }}."); continue }
+                if !a.back && h.world.seats[one].of == .Some(seat) && !owes.is_empty() { out.push("$who is still at ask ${owes[0]}: let that end, or drop it first."); continue }
+                h.tell(now, .Dismiss { seat: one, how: if a.back { .Back } else { .Away }, by: .Some(core.Captain { seat, epoch }) })?
+                out.push("$who ${if a.back { "comes back" } else { "is sent away" }}.")
+            }
+            std.text.join(out, " ")
         }
         _ => return "There is no tool called $name."
     }

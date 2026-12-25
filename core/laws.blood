@@ -176,7 +176,15 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         }
         _ => {}
     }
-    for s in 1..was.seats.len() { if now.seats[s].away && !was.seats[s].away && !was.duties(s).is_empty() { return .Some("nobody who owes something is sent away") } }
+    for s in 1..was.seats.len() {
+        if now.seats[s].away && !was.seats[s].away && !was.duties(s).is_empty() { return .Some("nobody who owes something is sent away") }
+        if was.seats[s].away && !now.seats[s].away && !(now.seats[s].at is .Gone) && !(x is .Called(c) && c == s && !was.duties(s).is_empty()) && !(x is .Dismiss { seat, how: .Back, .. } && seat == s) { return .Some("who was sent away stays that way until it has something to do or is called back") }
+    }
+    if x is .Dismiss { seat, how, by, .. } && (by is .Some(_) || !(how is .Good)) {
+        if by is .Some(c) && (how is .Good || was.seats[seat].of != .Some(c.seat) || was.seats[c.seat].at is .Gone || was.seats[c.seat].epoch != c.epoch) { return .Some("a captain sends away its own crew alone") }
+        for a in 0..was.asks.len() { if was.asks[a].end != now.asks[a].end || was.asks[a].to != now.asks[a].to { return .Some("nothing that is owed changes when somebody is sent away") } }
+    }
+    if x is .Take { seat, asks } && was.seats[seat].away && was.deal() == .Some(x.clone()) { for s in 1..was.seats.len() { if was.seats[s].role is .Crew && !was.seats[s].away && !(was.seats[s].at is .Gone | .Capped) && !was.spent(s) && !was.works(s) && asks.all({ a => was.suits(s, a) }) { return .Some("nobody is called back for what somebody who is there could do") } } }
     if x is .TurnEnd { seat, .. } && now.seats[seat].at is .Idle && now.fits(seat) && !now.duties(seat).is_empty() { return .Some("no seat goes idle over a duty") }
     .None
 }

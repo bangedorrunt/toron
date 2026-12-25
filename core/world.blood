@@ -106,7 +106,8 @@ pub struct Seat {
     pub stood: bool = false
     /// You look at what this captain's crew sends before it goes to main.
     pub first: bool = false
-    /// It was sent away, or left by itself with nothing to do. Anybody else is to be there all the time.
+    /// It was sent away, by you or its captain, or left by itself with nothing to do. Anybody else is to be
+    /// there all the time.
     pub away: bool = false
 }
 
@@ -206,6 +207,19 @@ pub struct Post {
     pub first: bool = false
 }
 
+@derive(Copy, Eq, Hash, std.Json)
+pub enum Parting {
+    /// With nothing to do it has no process until there is something, or until it is called back.
+    Away
+    Back
+    /// For good: what it has goes to others. Only you do that.
+    Good
+}
+
+/// A captain, and which of its processes speaks.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct Captain { pub seat: u64, pub epoch: u64 }
+
 /// What can happen. The log is a list of these; `epoch` proves which process speaks.
 @derive(Eq, Hash, std.Json)
 pub enum In {
@@ -229,15 +243,16 @@ pub enum In {
     /// left the program.
     Exit { seat: u64, epoch: u64, why: str, quit: bool = false }
     /// Its process ends or never came, which is not held against it: toron shuts down, no pane opens,
-    /// or you want it on something else at once. `away`: you send it away, until it has something to do.
-    Off { seat: u64, epoch: u64, why: str, away: bool = false }
+    /// or you want it on something else at once.
+    Off { seat: u64, epoch: u64, why: str }
+    /// You part with `seat`, or its captain does. (Blood 0.0.19 builds no list of events with more in it than this
+    /// one has: hence one for all three, and `by` in a piece.)
+    Dismiss { seat: u64, how: Parting = .Away, by: Option<Captain> = .None }
     /// Its provider gives it nothing until then.
     Cap { seat: u64, epoch: u64, until: i64, why: str }
     Uncap { seat: u64 }
     /// A seat out of allowance hands back the work it has not sent, for whoever is free.
     Release { seat: u64 }
-    /// The seat is replaced for good.
-    Retire { seat: u64 }
     /// `by` raises an ask in pursuit of `parent`, which it owes. `to` `None`: up the tree, or for
     /// work, whichever crew takes it.
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
@@ -538,7 +553,7 @@ pub fn World.staff(w: World) -> Option<In> {
         if !(w.seats[c].role is .Captain) || w.seats[c].at is .Gone { continue }
         for s in w.crew_of(c) {
             let many = if w.part_of(s) is .Some(i) { w.has(c, i) > w.seats[c].crew[i].most } else { true }
-            if many && w.seats[s].at is .Off | .Idle && !w.works(s) && w.duties(s).is_empty() { return .Some(.Retire(s)) }
+            if many && w.seats[s].at is .Off | .Idle && !w.works(s) && w.duties(s).is_empty() { return .Some(.Dismiss { seat: s, how: .Good }) }
         }
         if w.short(c) is .None { continue }
         for name in NAMES.split(" ") { if !w.seats.any({ s => same(s.name, name) }) { return .Some(.Hire { of: c, name: name.clone() }) } }
@@ -549,7 +564,8 @@ pub fn World.staff(w: World) -> Option<In> {
 
 /// Who should take which waiting work next. One session takes up to `pack` pieces under one parent,
 /// because reading the code costs more than writing it, and goes to the crew that has worked under
-/// that parent before, which has it in mind already; else to the first in the order you gave them.
+/// that parent before, which has it in mind already; else to the first in the order you gave them. Whoever was
+/// sent away is called back only when nobody else can.
 pub fn World.deal(w: World) -> Option<In> {
     let pool = w.pool()
     for i in 0..pool.len() {
@@ -563,7 +579,9 @@ pub fn World.deal(w: World) -> Option<In> {
             let known: u64 = 0
             for a in w.asks { if a.to == .Some(s) && a.kind is .Work { .. } && a.parent == under { known += 1 } }
             let mine = w.part_of(s) ?? CREWS
-            if best is .None || known > most || known == most && mine < place { best = .Some(s); most = known; place = mine }
+            let there = !w.seats[s].away
+            let sooner = if best is .Some(b) && there == w.seats[b].away { there } else { best is .None || known > most || known == most && mine < place }
+            if sooner { best = .Some(s); most = known; place = mine }
         }
         let .Some(seat) = best else { continue }
         let asks: Vec<u64> = []
@@ -901,18 +919,40 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 }
             }
         }
-        .Off { seat, epoch, why, away } => {
+        .Off { seat, epoch, why } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
-            if seat == YOU || w.seats[seat].at is .Off | .Capped && (!away || w.seats[seat].away) { return .Some(.NotNow) }
-            if away {
-                if !w.duties(seat).is_empty() { return .Some(.OpenWork) }
-                w.seats[seat].away = true
-                if w.seats[seat].at is .Capped { return .None }
-            }
+            if seat == YOU || w.seats[seat].at is .Off | .Capped { return .Some(.NotNow) }
             w.seats[seat].at = .Off
             w.seats[seat].ear = false
             w.seats[seat].why = why.clone()
             for a in w.duties(seat) { w.asks[a].told = false }
+        }
+        .Dismiss { seat, how: .Good, by, .. } => {
+            if seat >= w.seats.len() || seat == YOU { return .Some(.Unknown) }
+            if by is .Some(_) { return .Some(.NotYours) }
+            if w.seats[seat].at is .Gone { return .Some(.Ended) }
+            // A captain's crew goes with it.
+            let all = w.crew_of(seat)
+            all.push(seat)
+            for s in all {
+                w.seats[s].at = .Gone
+                w.seats[s].ear = false
+                w.vacate(s)
+            }
+        }
+        .Dismiss { seat, how, by } => {
+            let back = how is .Back
+            if by is .Some(c) && w.live(c.seat, c.epoch) is .Some(no) { return .Some(no) }
+            if seat == YOU || seat >= w.seats.len() || w.seats[seat].at is .Gone { return .Some(.Unknown) }
+            if by is .Some(c) && w.seats[seat].of != .Some(c.seat) { return .Some(.NotYours) }
+            if w.seats[seat].away != back { return .Some(.NotNow) }
+            if !back && !w.duties(seat).is_empty() { return .Some(.OpenWork) }
+            w.seats[seat].away = !back
+            // Out of allowance or stopped by you it stays, there or not.
+            if back || w.seats[seat].at is .Capped { return .None }
+            w.seats[seat].at = .Off
+            w.seats[seat].ear = false
+            w.seats[seat].why = ""
         }
         .Cap { seat, epoch, until, why } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
@@ -932,8 +972,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         }
         .Uncap(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
-            if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped) && !w.seats[seat].stood && !w.seats[seat].away { return .Some(.NotNow) }
-            w.seats[seat].away = false
+            if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped) && !w.seats[seat].stood { return .Some(.NotNow) }
             w.seats[seat].stood = false
             w.seats[seat].why = ""
             // What it is at now it ends on what stands in.
@@ -949,18 +988,6 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if w.asks[a].to != .Some(seat) || !w.open(a) || !(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }
                 w.asks[a].to = .None
                 w.news(a)
-            }
-        }
-        .Retire(seat) => {
-            if seat >= w.seats.len() || seat == YOU { return .Some(.Unknown) }
-            if w.seats[seat].at is .Gone { return .Some(.Ended) }
-            // A captain's crew goes with it.
-            let all = w.crew_of(seat)
-            all.push(seat)
-            for s in all {
-                w.seats[s].at = .Gone
-                w.seats[s].ear = false
-                w.vacate(s)
             }
         }
         .Ask { by, epoch, parent, to, kind, text, after, plan } => {
