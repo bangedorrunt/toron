@@ -1,0 +1,170 @@
+/// What agents settled that you would notice and that nobody asked you about. A model of your choice
+/// reads each change that lands and says what was settled in it; once a day a handful of that is put
+/// before you. Nothing here stops anybody: what you leave alone stands. What you turn round goes to a
+/// captain at once and is your word from then on, for every agent and for whoever reads the next change.
+///
+/// The reader's words come from a model that read code and commit messages, so they reach an agent only
+/// after you turned round those very words.
+namespace core
+
+/// One thing that was settled in `commit`, and what it might have been instead.
+@derive(Eq, Hash, std.Json)
+pub struct Decision {
+    pub id: u64
+    pub commit: str
+    pub said: str
+    pub other: str
+    /// How likely you want it otherwise, 0 to 10, as whoever read it guessed.
+    pub likely: u64 = 0
+    /// When it was read, and when it was put before you.
+    pub at: i64
+    pub shown: i64 = 0
+    pub fate: Fate = .Read
+}
+
+@derive(Eq, Hash, std.Json)
+pub enum Fate {
+    /// Nobody has put it before you yet.
+    Read
+    /// You have it, and it stands as long as you say nothing.
+    Shown
+    /// You said that it is fine.
+    Fine
+    /// It is to be the other way: that is what ask `ask` is about, and what you want from now on.
+    Turned { ask: u64 }
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct Decisions {
+    /// The last change that was read, and when a day was last put before you.
+    pub read: str = ""
+    pub cut: i64 = 0
+    /// Why nothing can be read just now, when it can not.
+    pub why: str = ""
+    pub all: Vec<Decision> = []
+    /// What the next one is called, and how many were ever put before you, turned round and called fine.
+    pub next: u64 = 0
+    pub shown: u64 = 0
+    pub turned: u64 = 0
+    pub fine: u64 = 0
+}
+
+/// What was settled, in the reader's words.
+@derive(Eq, Hash, std.Json)
+pub struct Settled { pub said: str, pub other: str, pub likely: u64 = 0 }
+
+/// The most of a day, of one change, and of what you have seen and said nothing against or called fine
+/// that is kept.
+pub const A_DAY: u64 = 5
+pub const A_CHANGE: u64 = 3
+const SEEN_KEPT: u64 = 30
+/// No day comes sooner than this after the one before.
+pub const DAY_APART: i64 = 43_200_000
+
+@derive(Eq, Hash, std.Json)
+pub enum Decide {
+    /// `commit` was read, and this was settled in it, or nothing.
+    Read { commit: str, at: i64, found: Vec<Settled> }
+    /// A day is put before you: these, the weightiest first. What else was read by then is let go.
+    Show { at: i64, ids: Vec<u64> }
+    /// Nothing can be read for now. The next thing that is read says that this is over.
+    Stuck { why: str }
+    /// You are content with it. If you had turned it round, that is no longer your word.
+    Fine { id: u64 }
+    /// You want it the other way.
+    Turn { id: u64 }
+}
+
+fn World.decide(mut w: World, does: Decide) -> Option<No> {
+    match does {
+        .Read { commit, at, found } => {
+            if commit == "" || commit == w.decisions.read || found.len() > A_CHANGE { return .Some(.NotNow) }
+            if found.any({ f => f.said.trim() == "" || f.other.trim() == "" }) { return .Some(.BadName) }
+            w.decisions.read = commit.clone()
+            w.decisions.why = ""
+            for f in found {
+                w.decisions.all.push(Decision { id: w.decisions.next, commit: commit.clone(), said: f.said.clone(), other: f.other.clone(), likely: f.likely, at })
+                w.decisions.next += 1
+            }
+        }
+        .Show { at, ids } => {
+            if at < w.decisions.cut + DAY_APART || ids.len() > A_DAY { return .Some(.NotNow) }
+            for i in 0..ids.len() { if ids[..i].any({ x => x == ids[i] }) || !(w.decision(ids[i]) is .Some(d) && d.fate is .Read) { return .Some(.Unknown) } }
+            w.decisions.cut = at
+            w.decisions.why = ""
+            w.decisions.shown += ids.len()
+            let was = std.mem.take(mut w.decisions.all)
+            for d in was { if !(d.fate is .Read) { w.decisions.all.push(d.clone()) } }
+            // In the order they are to be read.
+            for id in ids { for d in was { if d.id == id { w.decisions.all.push(Decision { fate: .Shown, shown: at, ..d.clone() }) } } }
+            w.forget()
+        }
+        .Stuck(why) => {
+            if w.decisions.why == why { return .Some(.NotNow) }
+            w.decisions.why = why.clone()
+        }
+        .Fine(id) => {
+            let i = w.place(id) ?? return .Some(.Unknown)
+            if w.decisions.all[i].fate is .Read | .Fine { return .Some(.NotNow) }
+            if w.decisions.all[i].fate is .Shown { w.decisions.fine += 1 }
+            w.decisions.all[i].fate = .Fine
+        }
+        .Turn(id) => {
+            let i = w.place(id) ?? return .Some(.Unknown)
+            let d = w.decisions.all[i].clone()
+            if d.fate is .Read | .Turned { .. } { return .Some(.NotNow) }
+            let to = w.settled_by(d.commit)
+            if to == YOU { return .Some(.NotNow) }
+            if d.fate is .Fine { w.decisions.fine -= std.num.min(w.decisions.fine, 1) }
+            w.decisions.turned += 1
+            w.decisions.all[i].fate = .Turned { ask: w.add(Ask { parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: d.turned() }) }
+        }
+    }
+    .None
+}
+
+/// What a captain is asked when you turn it round.
+pub fn Decision.turned(d: Decision) -> str { "Turn this round: ${d.said}\n\nI want this instead: ${d.other}\n\nIt was settled in commit ${d.commit[..std.num.min(d.commit.len(), 10)]} without asking me. Change it, and what was built on it since." }
+
+/// The same as something to keep in mind from then on.
+fn Decision.word(d: Decision) -> str { "${d.other} (not this, which was settled without asking: ${d.said})" }
+
+priv fn World.place(w: World, id: u64) -> Option<u64> { for i in 0..w.decisions.all.len() { if w.decisions.all[i].id == id { return .Some(i) } }; .None }
+pub fn World.decision(w: World, id: u64) -> Option<Decision> { let i = w.place(id) ?? return .None; .Some(w.decisions.all[i].clone()) }
+
+/// The captain whose work brought `commit`, or whichever is here.
+priv fn World.settled_by(w: World, commit: str) -> u64 {
+    for a in 0..w.asks.len() { if w.asks[a].end is .Paid(on) && on == commit && w.asks[a].kind is .Work { .. } && w.leader(a) is .Some(c) && !(w.seats[c].at is .Gone) { return c } }
+    w.captain()
+}
+
+/// Lets go of the oldest of what you have seen. What you turned round is your word and stays.
+priv fn World.forget(mut w: World) {
+    let seen: u64 = 0
+    for d in w.decisions.all { if d.fate is .Shown | .Fine { seen += 1 } }
+    while seen > SEEN_KEPT {
+        for i in 0..w.decisions.all.len() { if w.decisions.all[i].fate is .Shown | .Fine { let _ = try w.decisions.all.remove(i); break } }
+        seen -= 1
+    }
+}
+
+/// What you have turned round, as it holds for everybody.
+pub fn World.standing(w: World) -> Vec<str> { [d.word() for d in w.decisions.all if d.fate is .Turned { .. }] }
+
+/// What is known of what you want, for whoever judges what you would notice: what you told captains to
+/// keep in mind, what you turned round, and what you asked for and answered of late, the newest last.
+pub fn World.wishes(w: World) -> str {
+    let out: Vec<str> = []
+    for s in w.seats { if s.role is .Captain && !(s.at is .Gone) && s.words != "" { out.push(s.words.clone()) } }
+    for d in w.standing() { out.push(d.clone()) }
+    let late: Vec<str> = []
+    for a in w.asks {
+        if a.kind is .Reply { .. } && (a.parent is .None || a.yours) { late.push("Asked for: ${clip(a.text, 600)}") }
+        if a.to == .Some(YOU) && a.kind is .Reply { .. } && a.end is .Paid(said) { late.push("Asked \"${clip(a.text, 300)}\", answered: ${clip(said, 300)}") }
+    }
+    for l in late[late.len() - std.num.min(late.len(), 30)..] { out.push(l.clone()) }
+    std.text.join(out, "\n\n")
+}
+
+priv fn clip(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[..std.text.floor_char_boundary(s, most)]}…" } }
+fn World.decision_word(w: World, id: u64) -> str { if w.decision(id) is .Some(d) { clip(d.said, 80) } else { "?" } }

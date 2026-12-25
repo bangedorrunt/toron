@@ -185,6 +185,7 @@ pub struct World {
     pub routines: Vec<Routine> = []
     pub recipes: Vec<Kept> = []
     pub jobs: Vec<Job> = []
+    pub decisions: Decisions = Decisions {}
     /// The group on the build tree, and how many groups were ever opened.
     pub gating: Vec<u64> = []
     pub group: u64 = 0

@@ -27,7 +27,7 @@ priv fn vars(m: Model) -> str {
 priv fn page_key(at: Place) -> str {
     match at {
         .Home { .. } => "home", .Thread { room, ask } => "t$room/$ask", .Captain { room, seat } => "c$room/$seat", .Fresh(room) => "f$room"
-        .Agents(room) => "a$room", .Routines(_) => "routines", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path } => "$room $path", .Settings { .. } => "settings"
+        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path } => "$room $path", .Settings { .. } => "settings"
     }
 }
 
@@ -38,6 +38,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Captain { room, .. } | .Fresh(room) => captain_page(m, m.room_of(room))
         .Agents(room) => agents_page(m, m.room_of(room))
         .Routines(room) => routines_page(m, room)
+        .Settled(room) => settled_page(m, room)
         .Routine { room, id } => routine_page(m, m.room_of(room), id)
         .Recipe { room, id } => recipe_page(m, m.room_of(room), id)
         .File { room, path } => file_page(m, m.room_of(room), path)
@@ -116,7 +117,7 @@ priv fn side(m: Model) -> Node {
     el("nav", "side g", [
         el("div", "brand", [html("span", "", RING), text("toron")])
         el("div", "find", [el("button", "", [icon("search"), text("Search")]).when("click", .Find), tool("folder-plus", "Add project", .Ask { kind: .Add, hub: "", back: false }), tool("square-pen", "New thread", .New, "wide")])
-        el("div", "autos", [routines_row(m)])
+        el("div", "autos", [routines_row(m), settled_row(m)])
         el("div", "list", [el("div", "caps", all), el("div", "thrs", threads)])
         el("div", "foot", [tool("settings", "Settings", .Go(.Settings { tab: "general" }), if settled { "on" } else { "" }), tool("monitor", "Machines", .Go(.Settings { tab: "machines" })), tool("chart-no-axes-column", "What it took", .Go(.Settings { tab: "usage" }))])
         el("div", "dock", [el("div", "g slide lit", dock), el("button", "g plus lit", [icon("square-pen")]).with("aria-label", "New thread").when("click", .New)])

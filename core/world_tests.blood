@@ -32,6 +32,11 @@ pub fn In.word(x: In) -> str {
         .Routine(.Now { .. }) => "by hand"
         .Routine(.Cued { .. }) => "cued"
         .Routine(.Deaf { .. }) => "deaf"
+        .Routine(.Decided(.Read { .. })) => "read"
+        .Routine(.Decided(.Show { .. })) => "show"
+        .Routine(.Decided(.Stuck(_))) => "stuck"
+        .Routine(.Decided(.Fine(_))) => "fine"
+        .Routine(.Decided(.Turn(_))) => "turn round"
         .Late(_) => "late"
         .Send { .. } => "send"
         .Back { .. } => "back"
@@ -87,6 +92,8 @@ priv struct Small {
     again: bool = false
     /// Whether a workflow runs.
     cook: bool = false
+    /// Whether a day of what was settled without you comes, and you say something about it.
+    page: bool = false
     /// Whether there is a second captain, and both are changed and hire their own crew.
     lead: bool = false
     /// Whether you talk to a captain that is at it, want to see its plan, and look before things land.
@@ -206,6 +213,17 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
             out.push(.Routine(.End(r)))
         }
     }
+    if m.page {
+        let d = w.decisions
+        // As many as are too many for a day, in changes of too many and fewer.
+        if d.next < 6 { for commit in ["a", "b"] { for n in [0u64, 3, 4] { out.push(.Routine(.Decided(.Read { commit: commit.clone(), at: 1, found: [Settled { said: "s$i", other: "o" } for i in 0..n] }))) } } }
+        let open = [x.id for x in d.all if x.fate is .Read]
+        for n in 0..=open.len() { for at in [d.cut + DAY_APART, d.cut + 1] { out.push(.Routine(.Decided(.Show { at, ids: open[..n].to_vec() }))) } }
+        // They are all alike, so two of them are spoken about.
+        for id in [0u64, 1, d.next] { out.push(.Routine(.Decided(.Fine(id)))); out.push(.Routine(.Decided(.Turn(id)))); out.push(.Routine(.Decided(.Show { at: d.cut + DAY_APART, ids: [id, id] }))) }
+        for id in [0u64, d.next] { out.push(.Routine(.Decided(.Show { at: d.cut + DAY_APART, ids: [id] }))) }
+        out.push(.Retire(CAPTAIN))
+    }
     if m.halts { out.push(.Halt("stuck")) }
     if m.talk {
         for a in 0..w.asks.len() {
@@ -269,6 +287,7 @@ impl verify.Model<World, Act> for Small {
         }
         // The clock starts over at each step, and only what is still open of earlier times matters.
         for r in 0..now.routines.len() { if now.routines[r].next != 0 { now.routines[r].next = 5 }; now.routines[r].runs = [Ran { at: 1, ..x.clone() } for x in now.routines[r].runs if !x.ours || x.ask is .Some(a) && now.open(a)] }
+        if m.page { let c = now.decisions.cut; for i in 0..now.decisions.all.len() { now.decisions.all[i].shown = if now.decisions.all[i].shown == c { std.num.min(c, 1) } else { 0 } }; now.decisions.cut = std.num.min(c, 1) }
         // So does the clock of a workflow. Of asks that have ended only the last of each step is kept.
         for j in 0..now.jobs.len() { for i in 0..now.jobs[j].run.at.len() { match now.jobs[j].run.at[i].clone() { .On { nth, .. } => now.jobs[j].run.at[i] = .On { nth, since: 0 }, .Rests { nth, why, .. } => now.jobs[j].run.at[i] = .Rests { nth, until: 0, why }, _ => {} } } }
         // Only a name for commits: no rule reads it, and it would count for ever.
@@ -384,6 +403,7 @@ test "noted worlds" { provide { std.sys.Host } { walk("noted", Small { asks: 3, 
 test "worlds where something comes back" { provide { std.sys.Host } { walk("again", Small { asks: 3, epochs: 1, programs: 1, faults: false, again: true }, 700_000) } }
 test "worlds where a workflow runs" { provide { std.sys.Host } { walk("cook", Small { asks: 5, epochs: 1, programs: 0, faults: false, cook: true }, 700_000) } }
 test "worlds with strangers at the door" { provide { std.sys.Host } { walk("door", Small { asks: 3, epochs: 1, programs: 0, faults: false, door: true }, 700_000) } }
+test "worlds where you are shown what was settled without you" { provide { std.sys.Host } { walk("page", Small { asks: 2, epochs: 0, programs: 0, faults: false, page: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }
 
@@ -393,7 +413,7 @@ test "a plan you see first, words in between, and a look before main" { provide 
 test "another model stands in" { provide { std.sys.Host } { walk("stand", Small { asks: 2, epochs: 3, programs: 1, stand: true, ears: true }, 700_000) } }
 
 /// Steps `w`, which must accept it.
-priv fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
+fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
 
 test "a question climbs one rung at a time and stops at you" {
     let w = World.new()

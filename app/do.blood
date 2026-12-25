@@ -40,6 +40,9 @@ pub enum Msg {
     Run { room: str, id: u64 }
     Rest { room: str, id: u64, on: bool }
     Unplot { room: str, id: u64 }
+    /// You are content with something that was settled without you, or want it the other way.
+    Content { room: str, id: u64 }
+    Round { room: str, id: u64 }
     /// Ends the turns of everybody in a thread and keeps them still, or lets them go on.
     Stop { room: str, seats: Vec<u64> }
     /// Lets who was stopped go on, and calls back who was sent away.
@@ -311,7 +314,7 @@ fn Model.go(mut m: Model, move place: Place) {
             let r = m.room_of(room)
             if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { m.lists_of(r.hub, post_of(r.world.seats[s])) } }
         }
-        .Agents(_) | .Routines(_) => {}
+        .Agents(_) | .Routines(_) | .Settled(_) => {}
         .Routine { room, id } => m.plot_of(room, id)
         .Recipe { room, id } => { m.keys_of(room); m.dish_of(room, id) }
     }
@@ -436,6 +439,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Cook { room, does } => m.tell(room, .Recipe(does))
         .Run { room, id } => m.tell(room, .Routine(.Now { id, at: m.now }))
         .Rest { room, id, on } => m.tell(room, .Routine(.Set { id: .Some(id), set: core.Routine { on, runs: [], ..m.room_of(room).world.routines[id].clone() } }))
+        .Content { room, id } => m.tell(room, .Routine(.Decided(.Fine(id))))
+        .Round { room, id } => m.tell(room, .Routine(.Decided(.Turn(id))))
         .Unplot { room, id } => { m.tell(room, .Routine(.End(id))); m.go(.Routines { room: "" }) }
         .Stop { room, seats } if m.yes("sure_stop") && !m.sure => m.ask(.Sure { title: "Stop them?", about: "Their turns end now. What is green so far stays, and they go on where they were when you say so.", yes: "Stop", does: .Halt { room, seats } }, "", false)
         .Stop { room, seats } => {

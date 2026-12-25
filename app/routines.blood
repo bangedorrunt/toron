@@ -242,7 +242,7 @@ fn routines_page(m: Model, room: str) -> Vec<Node> {
     paper(top(m, [icon("alarm-clock"), words("span", "cut", "Automations")], [tool("plus", "New automation", fresh)]), kids, "form")
 }
 
-priv fn tab(name: str, on: bool, move msg: Msg) -> Node { words("button", if on { "tab on" } else { "tab" }, name).when("click", msg) }
+fn tab(name: str, on: bool, move msg: Msg) -> Node { words("button", if on { "tab on" } else { "tab" }, name).when("click", msg) }
 
 /// An example to begin with.
 priv fn idea(m: Model, room: str, picture: str, when: str, what: str) -> Node {

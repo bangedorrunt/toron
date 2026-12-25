@@ -70,6 +70,14 @@ pub fn World.broken(w: World) -> Option<str> {
         }
         if j.run.over is .None { for i in 0..j.run.at.len() { if j.run.at[i] is .On { nth, .. } && j.run.recipe.steps[i].does is .Agent { .. } | .Ask { .. } && !j.links.any({ l => l.step == i && l.nth == nth && w.open(l.ask) }) { return .Some("a step that is somebody's is asked of them") } } }
     }
+    let page: u64 = 0
+    let c = w.decisions
+    for d in c.all {
+        if d.shown != 0 && d.shown == c.cut { page += 1 }
+        if d.fate is .Turned { ask } && (ask >= w.asks.len() || w.asks[ask].to is .None && w.open(ask)) { return .Some("what you turned round was asked of somebody") }
+    }
+    if page > A_DAY { return .Some("a day is a handful") }
+    if c.shown < c.fine { return .Some("only what you were shown is fine with you") }
     for r in w.routines {
         let open: u64 = 0
         let last: i64 = -1
@@ -139,6 +147,15 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     }
     if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
+    if x is .Routine(.Decided(does)) {
+        let more = now.asks.len() - was.asks.len()
+        if more != (if does is .Turn(_) { 1u64 } else { 0 }) { return .Some("only what you turn round asks for something, and once") }
+        if does is .Turn(id) && !(was.decision(id) is .Some(d) && now.asks[was.asks.len()].text == d.turned() && !(d.fate is .Read)) { return .Some("what you turn round is what you were shown") }
+    } else if now.decisions != was.decisions { return .Some("nothing else touches what was settled without you") }
+    if now.decisions.cut != was.decisions.cut && now.decisions.cut < was.decisions.cut + DAY_APART { return .Some("a day comes once a day") }
+    for d in was.decisions.all {
+        if d.fate is .Turned { .. } && !(x is .Routine(.Decided(.Fine(id))) && id == d.id) && !(now.decision(d.id) is .Some(n) && n == d) { return .Some("what you turned round holds until you let it go") }
+    }
     for i in 0..was.routines.len() {
         let (a, b) = (was.routines[i].clone(), now.routines[i].clone())
         let ran = x is .Routine(.Due { id, .. }) && id == i || x is .Routine(.Now { id, .. } | .Cued { id, .. }) && id == i

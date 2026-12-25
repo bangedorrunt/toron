@@ -98,6 +98,9 @@ pub enum Turn {
     /// What it is there for has happened on GitHub.
     Cued { id: u64, event: Event }
     Deaf { id: u64, why: str }
+    /// What landed is read again and again too, for what was settled without you. It stands here since Blood
+    /// 0.0.19 builds no program with one more kind of input.
+    Decided { does: Decide }
 }
 
 fn World.turn(mut w: World, does: Turn) -> Option<No> {
@@ -107,6 +110,7 @@ fn World.turn(mut w: World, does: Turn) -> Option<No> {
         .Due { id, slot, next, missed, late } => w.come(id, slot, next, missed, late)
         .Now { id, at } => w.by_hand(id, at)
         .Cued { id, event } => w.cue(id, event)
+        .Decided(does) => w.decide(does)
         .Deaf { id, why } => {
             if id >= w.routines.len() || w.routines[id].deaf == why { return .Some(.NotNow) }
             w.routines[id].deaf = why.clone()
