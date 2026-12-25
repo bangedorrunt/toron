@@ -44,7 +44,7 @@ fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env }
         if saw.after == h.world.decisions.read {
             if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if h.hands.unread > 2 { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
         }
-        h.hands.read_next = now + (if saw.does is .Some(_) { 0 } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
+        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { 0 } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
     }
     if now < h.hands.read_next { return false }
     h.hands.read_next = now + 5_000

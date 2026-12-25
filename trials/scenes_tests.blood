@@ -482,6 +482,33 @@ test "GitHub: a word of ours starts the captain, a stranger's comes to you first
     assert h.world()?.asks.len() == 2 && runs.len() == 2 && runs[0].why is .Went && runs[1].why is .Left
 } }
 
+test "what lands is read, a day of it comes to you without what is no longer true, and turning it round is asked of the captain" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    // A model that has something to say of whatever adds a word, and sees what is gone again.
+    program("${h.top}/bin/opencode", "#!/bin/sh\nfor x; do :; done\necho x >> ${h.top}/calls\n[ $$(wc -l < ${h.top}/calls) = 2 ] && { echo busy >&2; exit 1; }\ncase \"$$x\" in *\"# THE LINES\"*) printf \"2. Late\\\\n1. Early\\\\n\";; *\"A while ago\"*early*) echo Changed.;; *\"A while ago\"*) echo still;; *\"+early\"*) echo \"1. It opens early | later | 9\";; *\"+late\"*) echo \"1. It shuts late | sooner | 4/10\";; *) echo nothing;; esac\n")?
+    write("${h.repo}/hours", "early\n")?
+    for (say, text) in [("Opens", "early\n"), ("Shuts", "late\n"), ("Opens no more", "never\n")] {
+        write("${h.repo}/${if say == "Shuts" { "end" } else { "hours" }}", text)?
+        let _ = h.git(["add", "-A"])
+        let _ = h.git(["commit", "-qm", say.clone()])
+    }
+    let _ = h.join("ada", .Captain)?
+    rest(6000)
+    assert !there("${h.top}/calls")
+    let _ = runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    write("${h.top}/home/.toron/projects", "{\"next\":2,\"projects\":[{\"id\":1,\"path\":${std.json.encode(h.repo)},\"name\":\"a\"}],\"marks\":[{\"key\":\"1/set/reader\",\"value\":\"=opencode:x\"}]}")?
+    assert until(60_000, { => (h.world() ?? core.World.new()).decisions.cut > 0 })
+    let d = h.world()?.decisions
+    assert [x.said.clone() for x in d.all] == ["It shuts late"] && d.all[0].likely == 4 && d.read == h.git(["rev-parse", "HEAD"]).trim() && d.why == ""
+    // What it found is there after a crash, and is not found again.
+    h.kill()
+    h.up()?
+    h.tell(.Routine(.Decided(.Turn(d.all[0].id))))?
+    let w = h.world()?
+    assert w.asks.len() == 1 && w.asks[0].to == .Some(1) && w.asks[0].text.contains("I want this instead: sooner") && w.decisions.all.len() == 1
+} }
+
 /// What came up to you from below ask `a`.
 priv fn came_up(w: core.World, a: u64) -> str { for x in w.asks { if x.parent == .Some(a) && x.to == .Some(core.YOU) { return x.text.clone() } }; "" }
 
