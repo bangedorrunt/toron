@@ -10,7 +10,7 @@ priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var("TORON_HOME") ?? "
 
 /// The folder this program is in, and the pages of toron: in an app of the Mac they lie beside each other
 /// in `Contents`, and anywhere else the pages lie by the program.
-priv fn parts() -> (str, str) needs { std.sys.Host } {
+fn parts() -> (str, str) needs { std.sys.Host } {
     let me = std.sys.Process.self_path() ?? ""
     let dir = std.path.parent(me) ?? "."
     let inside = "${std.path.parent(dir) ?? "."}/Resources/web"
@@ -18,7 +18,7 @@ priv fn parts() -> (str, str) needs { std.sys.Host } {
 }
 
 /// Opens the line to toron, and starts it first where it is not at work. Whether it was started here.
-priv fn Desk.arrive(mut d: Desk, dir: str, web: str) -> bool needs { std.sys.Host } {
+fn Desk.arrive(mut d: Desk, dir: str, web: str) -> bool needs { std.sys.Host } {
     if d.reach() { return false }
     let own = "$dir/toron"
     let toron = if (try std.sys.Fs.exists(own)) is .Ok(true) { own } else { "toron" }
@@ -40,12 +40,12 @@ priv fn Desk.reach(mut d: Desk) -> bool needs { std.sys.Host } {
 }
 
 /// Where you are, and how your clocks go.
-priv fn Desk.settle(mut d: Desk) needs { std.sys.Host } {
+fn Desk.settle(mut d: Desk) needs { std.sys.Host } {
     let place = std.sys.Fs.read_link("/etc/localtime") ?? ""
     d.model.zone = if (try std.text.find(place, "zoneinfo/")) is .Ok(i) { place[i + 9..].clone() } else { std.sys.Env.var("TZ") ?? "" }
     d.model.twelve = !(says(["defaults", "read", "-g", "AppleICUForce24HourTime"]).trim() == "1")
 }
-priv fn says(argv: Vec<str>) -> str needs { std.sys.Process } {
+fn says(argv: Vec<str>) -> str needs { std.sys.Process } {
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
     let out = std.sys.Process.run(cmd) catch { _ => return "" }

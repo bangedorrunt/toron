@@ -1,0 +1,90 @@
+/// The same window inside a pane of Rex, or of any terminal that shows pictures: it is drawn without a
+/// window, goes to the pane as a picture, and hears the pane's mouse and keys.
+namespace desk
+
+/// How many of the picture's dots one of the page's takes.
+priv const FINE: f32 = 2.0
+
+/// `[play]`: with toron at work here, or with the example that needs none.
+fn pane(args: Vec<str>) -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
+    let (dir, web) = parts()
+    let d = Desk.new(web) catch { _ => { std.sys.Stdio.eprintln("toron: $web/app.css is not here"); return 1 } }
+    d.settle()
+    if args.contains("play") { d.play() } else { let _ = d.arrive(dir, web) }
+    let tty = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move tty) }
+    let was = std.sys.Tty.raw_mode(tty) catch { _ => { std.sys.Stdio.eprintln("toron: this is no terminal"); return 1 } }
+    // Reading waits for a tenth of a second at most.
+    let _ = says(["sh", "-c", "stty min 0 time 1 </dev/tty"])
+    // Its own screen, no cursor, and the mouse by dots.
+    say("\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1016h")
+    let r = ui.app.Runner.open_headless<Win, Say>()
+    defer { r.close() }
+    let shot = "/tmp/toron-pane-${std.sys.Process.pid()}.png"
+    let sent: Vec<u8> = []
+    let size = (0u16, 0u16)
+    while !d.quit {
+        if (try std.sys.Tty.winsize(tty)) is .Ok(s) && s.x_pixels > 0 && (s.x_pixels, s.y_pixels) != size {
+            size = (s.x_pixels, s.y_pixels)
+            let _ = r.with_window(.Main) { mut w => w.set_logical_size(s.x_pixels.to_u32() / 2, s.y_pixels.to_u32() / 2) }
+            d.on(.Sized { w: (s.x_pixels / 2).to_f32(), h: (s.y_pixels / 2).to_f32(), front: true })
+        }
+        if d.line.turn(mut d.model, std.time.wall_ns() / 1_000_000) { d.stale = true }
+        if d.stale { d.draw(r.window_handle(.Main)); r.invalidate_all() }
+        r.wake_now()
+        if !r.next(mut d, { d, mut sh => shell(d, mut sh) }, { _, d, mut v => d.page.show(d.icons, mut v) }, { mut d, move say, mut _c => d.on(say) }) { break }
+        let _ = r.with_window(.Main) { mut w => let _ = w.screenshot(shot) }
+        if (try std.sys.Fs.read(shot)) is .Ok(png) && (png.view_of() != sent.view_of()) { show(png.view_of()); sent = png.clone() }
+        let got = std.bytes.Bytes.new()
+        let _ = try std.sys.Stdio.read_in(mut got)
+        for s in heard(std.text.from_utf8_lossy(got.view_of())) { if s is .Close { d.quit = true } else { d.on(s) } }
+    }
+    let _ = try std.sys.Fs.remove(shot)
+    say("\u{1b}_Ga=d,q=2\u{1b}\\\u{1b}[?1016l\u{1b}[?1006l\u{1b}[?1003l\u{1b}[?25h\u{1b}[?1049l")
+    let _ = try std.sys.Tty.restore(tty, was)
+    0
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str(s)) }
+
+/// A picture in the place of the one before, in pieces as terminals want them.
+priv fn show(png: [u8]) needs { std.sys.Stdio } {
+    let all = std.enc.base64_str(png, .Standard)
+    let out = "\u{1b}[H"
+    let at: u64 = 0
+    while at < all.len() {
+        let end = std.num.min(at + 4096, all.len())
+        out.push("\u{1b}_G${if at == 0 { "a=T,f=100,i=7,p=1,C=1,q=2," } else { "" }}m=${if end < all.len() { "1" } else { "0" }};${all[at..end]}\u{1b}\\")
+        at = end
+    }
+    say(out)
+}
+
+priv fn ends(s: str) -> u64 { for i in 0..s.len() { if s.byte(i) == 'M' || s.byte(i) == 'm' { return i } }; s.len() }
+/// What the pane's bytes say of the mouse and the keys.
+fn heard(typed: str) -> Vec<Say> {
+    let out: Vec<Say> = []
+    let rest = typed.clone()
+    while rest != "" {
+        if rest.starts_with("\u{1b}[<") {
+            let end = ends(rest)
+            if end == rest.len() { break }
+            let n = rest[3..end].clone().split(";")
+            let (b, x, y) = (std.text.parse_u64(n[0]) ?? 0, number(n[1]) / FINE, number(n[2]) / FINE)
+            let up = rest[end..end + 1] == "m"
+            out.push(if b >= 64 { .Wheel { x, y, dx: 0.0, dy: if b % 2 == 0 { -40.0 } else { 40.0 } } } else if b >= 32 { .Move { x, y } } else if up { .Up { x, y } } else { .Down { x, y, clicks: 1, shift: b & 4 != 0 } })
+            rest = rest[end + 1..].clone()
+            continue
+        }
+        let (key, len): (Option<ui.KeyIn>, u64) = if rest.starts_with("\u{1b}[A") { (.Some(.Up), 3) } else if rest.starts_with("\u{1b}[B") { (.Some(.Down), 3) } else if rest.starts_with("\u{1b}[C") { (.Some(.Right), 3) } else if rest.starts_with("\u{1b}[D") { (.Some(.Left), 3) } else if rest.starts_with("\u{1b}") { (.Some(.Escape), 1) } else if rest.starts_with("\r") { (.Some(.Enter), 1) } else if rest.starts_with("\t") { (.Some(.Tab), 1) } else if rest.starts_with("\u{7f}") { (.Some(.Backspace), 1) } else if rest.starts_with("\u{3}") { out.push(.Close); (.None, 1) } else { (.None, 0) }
+        if key is .Some(k) { out.push(.Key { key: k, mods: ui.Mods {} }) }
+        if len == 0 {
+            let letters = ""
+            for c in rest.chars() { if c < 32 || c == 127 { break }; std.text.push_char(mut letters, c) }
+            len = std.num.max(letters.len(), 1)
+            if letters != "" { out.push(.Text { text: letters }) }
+        }
+        rest = rest[len..].clone()
+    }
+    out
+}
