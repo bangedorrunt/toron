@@ -1,20 +1,17 @@
-/// `toron watch`: the inbox in a terminal, for a pane beside the agents' own. What needs you comes
-/// first, and a key answers it.
+/// `toron watch`: the board in a terminal, for a pane beside the agents' own, where Rex does not show it as
+/// a block. The arrows choose, and a key does what the board says of it.
 namespace toron
 
 pub struct Watch {
     pub w: core.World = core.World.new()
-    /// When each ask ended, as far as this page saw it; 0 before.
-    pub ended: Vec<i64> = []
+    pub name: str = ""
+    /// The board as it is on screen, and what of it is chosen; empty is nothing.
+    pub board: core.Board = core.Board {}
+    pub at: str = ""
     /// What is being typed.
     pub line: str = ""
-    /// The agent the arrows are on; 0 is none.
-    pub at: u64 = 0
-    /// The agent whose pane you want to see now.
-    pub go: Option<str> = .None
-    /// The question a digit answers, and since when it shows; and what the clock says.
-    pub top: Option<u64> = .None
-    pub top_at: i64 = 0
+    /// Since when something else is chosen than you chose, and what the clock says.
+    pub since: i64 = 0
     pub now: i64 = 0
     /// What went wrong last.
     pub word: str = ""
@@ -22,45 +19,47 @@ pub struct Watch {
 
 /// Folds one line of the log.
 pub fn Watch.fold(mut p: Watch, line: str) {
-    if line.starts_with(core.SNAPSHOT_MARK) {
-        if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world; p.ended = s.ended }
-    } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) {
-        let open: Vec<bool> = []
-        for a in 0..p.w.asks.len() { open.push(p.w.open(a)) }
-        let _ = p.w.step(e.x)
-        for a in 0..open.len() { if open[a] && !p.w.open(a) { while p.ended.len() <= a { p.ended.push(0) }; p.ended[a] = e.at } }
-    }
+    if line.starts_with(core.SNAPSHOT_MARK) { if (try std.json.decode<core.Snapshot>(line)) is .Ok(s) { p.w = s.world } } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) { let _ = p.w.step(e.x) }
 }
 
-/// The arrows go through the agents at work, and past the last one off them again.
+/// The board as it is now. What needs you is chosen by itself, and what was chosen stays so.
+pub fn Watch.look(mut p: Watch, width: u64) {
+    p.board = p.w.board(p.name, width)
+    if p.board.lines.any({ l => l.id != "" && l.id == p.at }) || p.at == "" && p.board.needs == 0 { return }
+    p.at = if p.board.needs > 0 && p.line == "" { p.things()[0].clone() } else { "" }
+    p.since = p.now
+}
+
+/// Everything on it that can be chosen.
+priv fn Watch.things(p: Watch) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in p.board.lines { if l.id != "" && (out.is_empty() || out[out.len() - 1] != l.id) { out.push(l.id.clone()) } }
+    out
+}
+priv fn Watch.chosen(p: Watch) -> core.Line {
+    for l in p.board.lines { if l.id != "" && l.id == p.at { return l.clone() } }
+    core.Line { say: p.board.say.clone(), hint: p.board.hint.clone() }
+}
+
+/// The arrows go through the things, and past the last one off them again.
 pub fn Watch.walk(mut p: Watch, down: bool) {
-    let n = p.w.seats.len()
-    loop {
-        p.at = if down { (p.at + 1) % n } else { (p.at + n - 1) % n }
-        if p.at == 0 || !(p.w.seats[p.at].at is .Gone) { return }
-    }
+    let all: Vec<str> = [""]
+    for id in p.things() { all.push(id.clone()) }
+    let i: u64 = 0
+    while i < all.len() && all[i] != p.at { i += 1 }
+    p.at = all[(i + if down { 1 } else { all.len() - 1 }) % all.len()].clone()
+    p.since = 0
 }
 
-/// How long a question has to be on top before a key answers it: what you were about to answer may
-/// have gone, and another come in its place.
+/// How long something has to be chosen that you did not choose before a key answers it: what you were
+/// about to answer may have gone, and another come in its place.
 priv const SEEN: i64 = 700
 
-/// The page is on screen as it is now.
-pub fn Watch.seen(mut p: Watch) {
-    let wait = p.w.duties(core.YOU)
-    let top = if wait.is_empty() { Option<u64>.None } else { Option<u64>.Some(wait[0]) }
-    if top != p.top { p.top = top; p.top_at = p.now }
-}
-
-/// What a key means: something to tell the daemon, or nothing yet.
-pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
+/// What a key means: words for toron, or nothing yet.
+pub fn Watch.key(mut p: Watch, key: str) -> Vec<str> {
     p.word = ""
-    let wait = p.w.duties(core.YOU)
-    if p.line == "" && !wait.is_empty() && p.w.asks[wait[0]].kind is .Reply { choices } {
-        let n = std.text.parse_u64(key) ?? 0
-        if n >= 1 && n <= choices.len() && (p.top != .Some(wait[0]) || p.now - p.top_at < SEEN) { return .None }
-        if n >= 1 && n <= choices.len() { return .Some(.Answer { by: core.YOU, epoch: 0, ask: wait[0], ok: true, text: choices[n - 1].clone() }) }
-    }
+    let on = p.chosen()
+    if p.line == "" { for k in on.keys { if k.key == key { return if p.now - p.since < SEEN { [] } else { k.does.clone() } } } }
     if key == "\u{7f}" || key == "\u{8}" {
         let at: u64 = 0
         for (i, _) in p.line.char_indices() { at = i }
@@ -69,86 +68,32 @@ pub fn Watch.key(mut p: Watch, key: str) -> Option<core.In> {
         p.line = ""
     } else if key == "\n" || key == "\r" {
         let text = p.line.trim()
-        if text == "" {
-            if p.at > 0 && p.at < p.w.seats.len() { p.go = .Some(p.w.seats[p.at].name.clone()) }
-            return .None
-        }
+        if text == "" { return on.enter.clone() }
+        if on.say.is_empty() { p.word = on.hint.clone(); return [] }
         p.line = ""
-        // What you type answers what needs you, or starts something new.
-        if !wait.is_empty() { return .Some(.Answer { by: core.YOU, epoch: 0, ask: wait[0], ok: true, text }) }
-        for s in 1..p.w.seats.len() {
-            if p.w.seats[s].role is .Captain && !(p.w.seats[s].at is .Gone) { return .Some(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(s), kind: .Reply { choices: [] }, text, after: [] }) }
-        }
-        p.word = "there is no captain yet: toron join NAME captain HARNESS"
+        return [if x == "{}" { text.clone() } else { x.clone() } for x in on.say]
     } else if key >= " " {
         p.line.push(key)
     }
-    .None
+    []
 }
 
-/// As much of the page as `height` lines hold: what needs you comes first, where you type is always there.
-pub fn Watch.shown(p: Watch, now: i64, width: u64, height: u64) -> str {
-    let page = p.page(now, width)
-    let lines = page.split("\n")
-    if lines.len() <= height || height < 6 { return page }
+/// As much of the page as `height` lines hold, with what is chosen in it; where you type is always there.
+pub fn Watch.page(p: Watch, height: u64) -> str {
+    let room = std.num.max(height, 4) - 3
+    let last: u64 = 0
+    for i in 0..p.board.lines.len() { if p.at != "" && p.board.lines[i].id == p.at { last = i } }
+    let from = if last + 1 > room { last + 1 - room } else { 0 }
     let s = ""
-    for l in lines[..height - 4] { s.push("$l\n") }
-    s.push("  …")
-    for l in lines[lines.len() - 3..] { s.push("\n$l") }
-    s
-}
-
-/// The page, `width` wide.
-pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
-    let w = p.w
-    let s = ""
-    let wait = w.duties(core.YOU)
-    s.push(if wait.is_empty() { bold("Nothing needs you") } else { bold("Needs you") })
-    s.push("\n")
-    for a in wait {
+    for l in p.board.lines[from..std.num.min(p.board.lines.len(), from + room)] {
+        for b in l.bits { s.push("${ink(b.look, l.id != "" && l.id == p.at)}${b.text}\u{1b}[0m") }
         s.push("\n")
-        for l in w.asks[a].text.split("\n") { s.push("  ${fit(l, width - 2)}\n") }
-        if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(choices[i], width - 5)}\n") } }
     }
-    if w.halt != "" { s.push("\n${bold("Something is in the way")}\n  ${fit(w.halt, width - 2)}\n") }
-    s.push("\n${bold("Running")}\n")
-    let some = false
-    for i in 1..w.seats.len() {
-        let one = w.seats[i]
-        if one.at is .Gone { continue }
-        let on = ""
-        for a in 0..w.asks.len() { if w.asks[a].to == .Some(i) && w.open(a) && !(w.asks[a].kind is .Note) { on = w.asks[a].text.split("\n")[0].clone() } }
-        s.push("${if i == p.at { "> " } else { "  " }}${fit("${one.name}  ${w.stands(i)}  $on", width - 2)}\n")
-        some = true
-    }
-    if !some { s.push("  no agents yet: toron join NAME captain HARNESS\n") }
-    let done = ""
-    let n: u64 = 0
-    let a = w.asks.len()
-    while a > 0 && n < 8 {
-        a -= 1
-        let at = if a < p.ended.len() { p.ended[a] } else { 0 }
-        if at == 0 || now - at > 86_400_000 || !(w.asks[a].end is .Paid { .. }) || !(w.asks[a].kind is .Work { .. }) && w.asks[a].parent is .Some(_) { continue }
-        done.push("  ${fit(w.asks[a].text.split("\n")[0].clone(), width - 2)}\n")
-        n += 1
-    }
-    if done != "" { s.push("\n${bold("Done today")}\n$done") }
-    s.push("\n${if p.word != "" { p.word.clone() } else if wait.is_empty() { "What should get done?" } else { "Your answer, or a number" }}${if p.at > 0 && p.line == "" { "  (Enter: see that pane)" } else { "" }}\n> ${p.line}")
-    s
+    "$s\n ${ink("soft", false)}${if p.word != "" { p.word.clone() } else { p.chosen().hint }}\u{1b}[0m\n > ${p.line}"
 }
 
-priv fn bold(s: str) -> str { "\u{1b}[1m$s\u{1b}[0m" }
-
-/// At most `width` characters of `s`, and none that would move the cursor.
-priv fn fit(s: str, width: u64) -> str {
-    let out = ""
-    let n: u64 = 0
-    for c in s.chars() {
-        if n + 1 >= width { out.push("…"); break }
-        if c < ' ' || c == '\u{7f}' { out.push(" ") } else { std.text.push_char(mut out, c) }
-        n += 1
-    }
-    out
+priv fn ink(look: str, chosen: bool) -> str {
+    "\u{1b}[0${if chosen { ";7" } else { "" }}${match look { "strong" => ";1", "soft" => ";2", "need" => ";33", "work" => ";34", "done" => ";32", _ => "" }}m"
 }
 
 pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
@@ -158,7 +103,7 @@ pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
     // Keys come one by one, and reading waits for a fifth of a second at most.
     let _ = stty(["-icanon", "-echo", "-isig", "min", "0", "time", "2"])
     say("\u{1b}[?1049h")
-    let p = Watch {}
+    let p = Watch { name: house_name(house) }
     let rest = std.bytes.Bytes.new()
     let drawn = ""
     let rang: u64 = 0
@@ -176,13 +121,12 @@ pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
         }
         let size = stty(["size"]).trim().split(" ")
         p.now = std.time.wall_ns() / 1_000_000
-        let page = p.shown(p.now, std.num.max(20, std.text.parse_u64(size[size.len() - 1]) ?? 80), std.text.parse_u64(size[0]) ?? 0)
+        p.look(std.text.parse_u64(size[size.len() - 1]) ?? 80)
+        let page = p.page(std.text.parse_u64(size[0]) ?? 24)
         // A terminal shows somewhere that a pane rang.
-        let needs = p.w.duties(core.YOU).len()
-        if needs > rang && drawn != "" { say("\u{7}") }
-        rang = needs
+        if p.board.needs > rang && drawn != "" { say("\u{7}") }
+        rang = p.board.needs
         if page != drawn { say("\u{1b}[H\u{1b}[2J${page.replace("\n", "\r\n")}"); drawn = page }
-        p.seen()
         if why != "" { break }
         let got = std.bytes.Bytes.new()
         let _ = try std.sys.Stdio.read_in(mut got)
@@ -199,14 +143,8 @@ pub fn watch_page(c: Caller, house: str) -> u8 needs { std.sys.Host } {
         for k in typed.chars() {
             let key = ""
             std.text.push_char(mut key, k)
-            if p.key(key) is .Some(x) { if (try c.call("POST", "/tell", std.json.encode(x))) is .Err(e) { p.word = if e is .Status { text, .. } { text } else { "toron does not answer" } } }
-        }
-        if p.go.clone() is .Some(name) {
-            p.go = .None
-            let seat: u64 = 0
-            for s in 1..p.w.seats.len() { if p.w.seats[s].name == name && !(p.w.seats[s].at is .Gone) { seat = s } }
-            let there = pane_at("$house/panes/${p.w.handle(seat)}")
-            if !(there is .Some(pane) && pane.focus()) { p.word = "the pane of $name is not to be seen from here" }
+            let does = p.key(key)
+            if !does.is_empty() && (try c.owner_says(does)) is .Err(e) { p.word = if e is .Status { text, .. } { text } else { "toron does not answer" } }
         }
     }
     let _ = try std.sys.Net.close(move fd)

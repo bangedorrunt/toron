@@ -1,39 +1,27 @@
 namespace toron
 
-priv fn told(mut p: Watch, at: i64, x: core.In) { p.fold(std.json.encode(core.Entry { at, x: x.clone() })) }
+priv fn told(mut p: Watch, at: i64, x: core.In) { p.now = at; p.fold(std.json.encode(core.Entry { at, x: x.clone() })); p.look(80) }
 
-test "the terminal inbox shows what needs you, and a key answers it" {
-    let p = Watch {}
+test "the board in a terminal: arrows choose, and a key does what the board says" {
+    let p = Watch { name: "shop" }
     told(mut p, 1, .Join { name: "ada", role: .Captain, model: "claude" })
-    assert p.page(1, 80).contains("Nothing needs you")
-    for k in ["G", "o", "x", "\u{7f}"] { assert p.key(k) is .None }
-    let x = p.key("\n") ?? .Shown
-    assert x is .Ask { .. }
-    told(mut p, 2, x)
-    assert p.w.asks[0].text == "Go" && p.line == ""
+    assert p.page(24).contains("nothing needs you") && p.at == ""
+    for k in ["G", "o", "x", "\u{7f}"] { assert p.key(k).is_empty() }
+    assert p.key("\n") == ["ask", "Go"] && p.line == ""
+    told(mut p, 2, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Go", after: [] })
     told(mut p, 3, .Called { seat: 1 })
     told(mut p, 3, .TurnStart { seat: 1, epoch: 1 })
-    told(mut p, 4, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: ["left", "right"] }, text: "Which \u{1b}[31mway?", after: [] })
-    p.walk(true)
-    assert p.at == 1 && p.key("\n") is .None && p.go == .Some("ada") && p.page(5, 80).contains("> ada")
-    p.walk(true)
-    assert p.at == 0
     p.walk(false)
-    assert p.at == 1
-    p.walk(false)
-    let short = p.shown(5, 80, 8)
-    assert short.split("\n").len() == 8 && short.contains("Which") && short.contains("Your answer") && short.ends_with("> ")
-    let page = p.page(5, 80)
-    assert page.contains("Needs you") && page.contains("2\u{1b}[0m  right") && !page.contains("[31mw\u{1b}") && page.contains("Which  [31mway?")
+    assert p.at == "ada" && p.key("\n") == ["see", "ada"]
+    p.walk(true)
+    assert p.at == ""
+    told(mut p, 1000, .Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: ["left", "right"] }, text: "Which \u{1b}[31mway?", after: [] })
+    p.at = "gone"
+    p.look(80)
     // Not before you can have read it.
-    p.now = 6
-    p.seen()
-    assert p.key("2") is .None && p.line == ""
-    p.now = 1000
-    p.seen()
-    assert p.key("3") is .None && p.key("\u{1b}") is .None
-    told(mut p, 6, p.key("2") ?? .Shown)
-    assert p.w.asks[1].end == .Paid("right")
-    told(mut p, 7, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
-    assert p.page(8, 80).contains("Done today") && !p.page(90_000_000, 80).contains("Done today")
+    assert p.at == "1" && p.key("2").is_empty() && p.line == ""
+    assert p.page(24).contains("Which  [31mway?") && p.page(5).ends_with(" > ") && p.page(8).contains("left")
+    p.now = 2000
+    assert p.key("2") == ["answer", "1", "right"] && p.key("3").is_empty() && p.line == "3"
+    assert p.key("\n") == ["answer", "1", "3"]
 }

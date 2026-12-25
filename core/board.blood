@@ -1,0 +1,180 @@
+/// A project on one narrow page of text: what needs you, what you asked, and who is there. Whatever can draw
+/// lines and hand back keys shows it: a block of Rex, or a pane of any terminal. It says what each key does
+/// as words for `toron`, so that whoever draws it needs no rule of toron.
+namespace core
+
+/// Words of one look: `strong`, `soft`, `need`, `work`, `done`, or plain.
+@derive(Eq, std.Json)
+pub struct Bit { pub look: str = "", pub text: str }
+
+/// A key that does something while its thing is chosen.
+@derive(Eq, std.Json)
+pub struct Key { pub key: str, pub does: Vec<str> }
+
+/// One line. Lines with the same `id` are one thing that can be chosen, and the first of them says what
+/// can be done with it: `keys`, `enter`, and `say` for what you type, which goes where it has `{}`.
+@derive(Eq, std.Json)
+pub struct Line {
+    pub bits: Vec<Bit> = []
+    pub id: str = ""
+    pub keys: Vec<Key> = []
+    pub enter: Vec<str> = []
+    pub say: Vec<str> = []
+    /// What stands where you type.
+    pub hint: str = ""
+}
+
+@derive(Eq, std.Json)
+pub struct Board { pub lines: Vec<Line> = [], pub needs: u64 = 0, pub say: Vec<str> = [], pub hint: str = "" }
+
+/// How many are shown of what is over, of what is under way and of what needs you; and from how many agents on a crew that
+/// has nothing to do is only counted.
+priv const OVER: u64 = 3
+priv const OPEN: u64 = 8
+priv const NEEDS: u64 = 5
+priv const MANY: u64 = 12
+
+/// The board of `w`, `width` wide, called `name`.
+pub fn World.board(w: World, name: str, width: u64) -> Board {
+    let b = Board { say: ["ask", "{}"], hint: "What should get done?" }
+    let wide = std.num.max(width, 16)
+    let needs = w.needs(wide)
+    for l in needs { if !l.say.is_empty() { b.needs += 1 } }
+    b.lines.push(Line { bits: [bit("strong", " ${cut(name, wide - 16)}  "), if b.needs > 0 { bit("need", "${b.needs} need${if b.needs == 1 { "s" } else { "" }} you") } else { bit("soft", "nothing needs you") }] })
+    if w.halt != "" { for t in wrap(w.halt, wide - 2) { b.lines.push(Line { bits: [bit("need", " $t")] }) } }
+    let n: u64 = 0
+    for l in needs { if !l.say.is_empty() { n += 1 }; if n <= NEEDS { b.lines.push(l.clone()) } }
+    if n > NEEDS { b.lines.push(Line { bits: [bit("need", "   and ${n - NEEDS} more")] }) }
+    b.part("Under way", w.asked(wide, true))
+    b.part("Agents", w.there(wide))
+    b.part("Done", w.asked(wide, false))
+    if !w.seats.any({ s => s.role is .Captain && !(s.at is .Gone) }) { b.hint = "First a captain: toron captain NAME HARNESS"; b.say = [] }
+    b
+}
+
+priv fn Board.part(mut b: Board, name: str, lines: Vec<Line>) {
+    if lines.is_empty() { return }
+    b.lines.push(Line {})
+    b.lines.push(Line { bits: [bit("soft", " $name")] })
+    for l in lines { b.lines.push(l.clone()) }
+}
+
+/// Everything that waits for you, each with the answers it takes.
+priv fn World.needs(w: World, wide: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for a in w.duties(YOU) {
+        let (offers, does): (Vec<str>, Vec<Vec<str>>) = match w.asks[a].kind {
+            .Reply { choices } => (choices.clone(), [["answer", "$a", c.clone()] for c in choices])
+            .Review { .. } => (["Good as it is"], [["answer", "$a", "Good as it is"]])
+            _ => ([], [])
+        }
+        for l in need("$a", "${w.name(w.asker(a))} asks", w.asks[a].text, offers, does, ["answer", "$a", "{}"], "Your answer", wide) { out.push(l.clone()) }
+    }
+    for a in 0..w.asks.len() {
+        if w.planned(a) { for l in need("$a", "${w.name(w.asks[a].to)} has the plan for", w.asks[a].text, ["Start it"], [["go", "$a"]], ["say", "$a", "{}"], "What should be different?", wide) { out.push(l.clone()) } }
+    }
+    for (j, i) in w.stuck() {
+        let r = w.jobs[j].run
+        let (n, step) = ("${w.jobs[j].head}", r.recipe.steps[i].name.clone())
+        let why = if r.at[i] is .Stuck { why, .. } { why.clone() } else { "" }
+        for l in need("$n/$i", "${r.recipe.name}, $step did not work", why, ["Again", "Skip it", "End the run"], [["workflow", "again", n.clone(), step.clone()], ["workflow", "skip", n.clone(), step.clone()], ["workflow", "stop", n.clone()]], ["say", n.clone(), "{}"], "A word on it", wide) { out.push(l.clone()) }
+    }
+    out
+}
+
+priv fn need(id: str, who: str, text: str, offers: Vec<str>, does: Vec<Vec<str>>, say: Vec<str>, hint: str, wide: u64) -> Vec<Line> {
+    let bar = bit("need", " ▎")
+    let out: Vec<Line> = [Line {}, Line { id: id.clone(), bits: [bar.clone(), bit("soft", cut(who, wide - 3))], keys: [Key { key: "${i + 1}", does: does[i].clone() } for i in 0..std.num.min(does.len(), 9)], say: say.clone(), hint: hint.clone() }]
+    for t in wrap(text, wide - 3) { out.push(Line { id: id.clone(), bits: [bar.clone(), bit("strong", t)] }) }
+    for i in 0..offers.len() { out.push(Line { id: id.clone(), bits: [bar.clone(), bit("need", "${i + 1}  "), bit("", cut(offers[i], wide - 6))] }) }
+    out
+}
+
+/// What you asked for that is under way, or the last of it that is over.
+priv fn World.asked(w: World, wide: u64, open: bool) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let more: u64 = 0
+    for i in 0..w.asks.len() {
+        let a = w.asks.len() - 1 - i
+        let one = w.asks[a]
+        if one.parent is .Some(_) || one.kind is .Note || w.open(a) != open || one.to == .Some(YOU) { continue }
+        if out.len() == if open { OPEN } else { OVER } { more += 1; continue }
+        let who = w.name(one.to)
+        let left: u64 = 0
+        for x in 0..w.asks.len() { if x != a && w.open(x) && w.asks[x].kind is .Work { .. } && w.root(x) == a { left += 1 } }
+        let mark = if open { bit("work", " ◆ ") } else if one.end is .Paid { .. } { bit("done", " ✓ ") } else { bit("soft", " ✕ ") }
+        let rest = if left > 0 { "  $left to land" } else { "" }
+        out.push(Line { id: "$a", bits: [mark, bit(if open { "" } else { "soft" }, cut(one.text, wide - 4 - rest.len())), bit("soft", rest)], enter: if one.to is .Some(_) { ["see", who.clone()] } else { [] }, say: if open { ["say", "$a", "{}"] } else { ["ask", "{}"] }, hint: if open { "A word on it to $who" } else { "What should get done?" } })
+    }
+    if open && more > 0 { out.push(Line { bits: [bit("soft", "   and $more more")] }) }
+    out
+}
+
+/// Every agent, a crew under its captain.
+priv fn World.there(w: World, wide: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let n: u64 = 0
+    for s in w.seats { if !(s.at is .Gone) { n += 1 } }
+    let many = n > MANY
+    for s in 1..w.seats.len() {
+        if w.seats[s].at is .Gone || w.seats[s].of is .Some(_) { continue }
+        out.push(w.agent(s, "", wide))
+        let quiet: u64 = 0
+        for c in w.crew_of(s) { if many && (w.seats[c].at is .Off | .Idle) && !w.unseen(c) { quiet += 1 } else { out.push(w.agent(c, "  ", wide)) } }
+        if quiet > 0 { out.push(Line { bits: [bit("soft", "   $quiet with nothing to do")] }) }
+    }
+    out
+}
+
+priv fn World.agent(w: World, s: u64, in_from: str, wide: u64) -> Line {
+    let one = w.seats[s]
+    let off = one.at is .Off && !w.unseen(s)
+    let (mark, look) = match one.at { .Busy | .Called => ("●", "work"), .Capped => ("▲", "need"), .Idle => ("●", "soft"), _ => ("○", if off { "soft" } else { "need" }) }
+    let on = ""
+    if one.at is .Busy | .Called { for a in 0..w.asks.len() { if w.asks[a].to == .Some(s) && w.open(a) && !(w.asks[a].kind is .Note) { on = first(w.asks[a].text) } } }
+    // Without a process it is not resting, and it says so.
+    let stands = if off { "not running" } else { w.stands(s) }
+    let head = " $in_from$mark "
+    let room = wide - std.num.min(wide, 4 + in_from.len() + one.name.len() + 1)
+    let say: Vec<str> = if one.role is .Captain { ["ask", "{}", "--to", one.name.clone()] } else { ["tell", one.name.clone(), "{}"] }
+    Line { id: one.name.clone(), bits: [bit(look, head), bit("strong", "${one.name} "), bit(if look == "need" { "need" } else { "soft" }, cut(if on == "" { stands } else { "$stands  $on" }, room))], enter: ["see", one.name.clone()], say, hint: "To ${one.name}" }
+}
+
+priv fn bit(look: str, text: str) -> Bit { Bit { look: look.clone(), text: text.clone() } }
+priv fn first(s: str) -> str { for l in s.lines() { if l.trim() != "" { return l.trim() } }; "" }
+
+/// The first line of `s`, at most `room` characters of it, and none that would move the cursor.
+priv fn cut(s: str, room: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    let all = first(s)
+    let more = columns(all) > room
+    for c in all.chars() {
+        if more && n + std.text.char_width(c) >= room { out.push("…"); break }
+        if c < ' ' || c == '\u{7f}' { out.push(" ") } else { std.text.push_char(mut out, c) }
+        n += std.text.char_width(c)
+    }
+    out
+}
+
+/// How much of what somebody asks you is shown before you go there.
+priv const TALL: u64 = 12
+
+/// `s` in lines of at most `room` characters, broken between words.
+priv fn wrap(s: str, room: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in s.lines() {
+        let line = ""
+        for word in l.split(" ") {
+            if word == "" { continue }
+            if line != "" && columns(line) + 1 + columns(word) > room { out.push(line); line = "" }
+            line = cut(if line == "" { word } else { "$line $word" }, room)
+        }
+        if line != "" { out.push(line) }
+        if out.len() >= TALL { return [x.clone() for x in out[..TALL]] }
+    }
+    out
+}
+
+/// How many columns of a terminal `s` takes.
+priv fn columns(s: str) -> u64 { let n: u64 = 0; for c in s.chars() { n += std.text.char_width(c) }; n }

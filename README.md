@@ -44,7 +44,11 @@ you like: agents go on landing there, and never on yours. It stays on this machi
 `git config toron.push origin`: from then on what lands is pushed there, and what others push comes here, checked
 together.
 
-What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. To be told elsewhere
+What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. In Rex that board can be a block of its own,
+with no process behind it, back as it was after a crash: link `rex/toron` into `~/.config/rex`, put
+`rex.plugin{ name = "toron", module = "toron.board" }` into the `init.lua` there, and `rex block new dev.toron.board.project
+'{"dir":"/path/to/project"}'`. With `require("toron.prompt")` there too, `rex do toron_asks_you dir=/path/to/project` asks
+you in every Rex app that is open. To be told elsewhere
 too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`.
 
 A file `.toron-check` at the root of the repository is what everything has to pass to land. Every change an agent makes
@@ -141,6 +145,7 @@ Not there yet: VoiceOver.
 | `daemon` | The program: log, server, panes, agents' tools, the tip, the tree that lands |
 | `app`, `web` | The app, and the page it runs in |
 | `desk` | The app of the Mac: reads `web/app.css`, lays out what `app` says, draws it, and takes keys and presses |
+| `rex` | The board as a block of Rex: draws what `toron board` says, hands back keys; and what needs you as a question of the Rex apps |
 | `play` | Agents that follow a script inside the page, to try the app with nothing installed (`trials page`) |
 | `trials` | toron tried from outside, and [what can happen between the app and the terminal](trials/README.md) |
 | `tools` | Building, and pressing through the app |

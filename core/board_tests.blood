@@ -1,0 +1,27 @@
+namespace core
+
+priv fn text(b: Board) -> str {
+    let s = ""
+    for l in b.lines { for x in l.bits { s.push(x.text) }; s.push("\n") }
+    s
+}
+
+test "the board shows what needs you with its answers, what you asked and who is there" {
+    let w = World.new()
+    assert w.board("shop", 60).say.is_empty()
+    let _ = w.step(.Join { name: "ada", role: .Captain, model: "claude" })
+    let b = w.board("shop", 60)
+    assert b.needs == 0 && text(b).contains("nothing needs you") && text(b).contains("ada not running") && b.say == ["ask", "{}"]
+    let _ = w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Rename the flag\nin all of it", after: [] })
+    let _ = w.step(.Called { seat: 1 })
+    let _ = w.step(.TurnStart { seat: 1, epoch: 1 })
+    let _ = w.step(.Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Reply { choices: ["left", "right"] }, text: "Which \u{1b}[31mway should all of this go from here on?", after: [] })
+    let b = w.board("shop", 30)
+    assert b.needs == 1 && !text(b).contains("\u{1b}") && text(b).contains("◆ Rename the flag\n")
+    let l = b.lines[2]
+    assert l.id == "1" && l.keys[1] == Key { key: "2", does: ["answer", "1", "right"] } && l.say == ["answer", "1", "{}"]
+    for x in text(b).split("\n") { assert std.text.char_count(x) <= 30 }
+    let _ = w.step(.Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "right" })
+    let _ = w.step(.Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
+    assert text(w.board("shop", 60)).contains("✓ Rename the flag") && w.board("shop", 60).needs == 0
+}
