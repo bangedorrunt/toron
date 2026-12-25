@@ -159,7 +159,7 @@ priv fn Reading.still(l: Reading, repo: str, main: str, d: core.Decision) -> boo
     let since = git(repo, diff)?
     if since == "" { return true }
     let went = git(repo, ["log", "--no-merges", "--max-count=150", "--format=%s", "${d.commit}..$main"])?
-    let said = say_once(l.on, "A while ago this was settled while a program was built:\n\n${d.said}\n(It could have been: ${d.other})\n\nMuch has changed since. Is it still so today, or was it changed or taken out again? Below stand what the changes since then were about, the newest first, and what became of the files it was settled in.\n\nAnswer with one word: still, or changed. If neither shows that it was changed, answer: still. Use no tools.\n\n# CHANGES SINCE\n$went\n\n# THE FILES SINCE\n${start_of(since, SEES)}")?
+    let said = say_once(l.on, "A while ago this was settled while a program was built:\n\n${d.said}\n(It could have been: ${d.other})\n\nMuch has changed since. Is every part of it still so today, or was some of it changed, mended, added or taken out? Below stand what the changes since then were about, the newest first, and what became of the files it was settled in.\n\nAnswer with one word: still, when all of it holds, or changed, when any part of it does not. If neither shows a change of it, answer: still. Use no tools.\n\n# CHANGES SINCE\n$went\n\n# THE FILES SINCE\n${start_of(since, SEES)}")?
     !std.text.lower(said).contains("changed")
 }
 
