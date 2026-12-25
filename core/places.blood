@@ -2,7 +2,7 @@
 namespace core
 
 /// This toron. Machines may run different ones.
-pub const VERSION: str = "2.2.0"
+pub const VERSION: str = "2.2.1"
 
 /// What a Mac starts a program with that you open from the Finder, out of all that is set in `vars`: a
 /// window may also be opened from a shell in some pane, whose words are meant for that pane alone.
