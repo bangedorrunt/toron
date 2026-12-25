@@ -550,8 +550,11 @@ test "toron up brings a project in under the one toron of the machine, and down 
     assert said.ok && said.said.contains("at work on ${h.repo}. Open http://localhost:")
     assert h.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && h.status().contains("ada")
     assert h.cmd(["down"]).ok
+    // It ends, and stays ended though the app is there to bring back what fell over.
+    assert until(20_000, { => h.pids("toron serve").is_empty() })
     rest(3000)
-    assert h.pids("toron serve").is_empty() && h.pids("toron app").len() == 1
+    assert h.pids("toron serve").is_empty()
+    assert h.pids("toron app").len() == 1
     // A second one finds the toron that is there.
     assert h.cmd(["up"]).ok && h.pids("toron app").len() == 1 && h.status().contains("ada")
     let _ = h.cmd(["app", "down"])
