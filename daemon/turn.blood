@@ -30,7 +30,20 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said
             h.tell(now, .Off { seat, epoch, why: clip(said) })?
             ""
         }
+        // Its terminal is not running, which is a reason to wait only while there is nothing to do.
+        "dark" => {
+            h.tell(now, .Off { seat, epoch, why: clip(said) })?
+            h.hands.lulls.push((seat, now + UNSEEN_MS))
+            ""
+        }
+        // It ended because it was meant to, or as soon as it began.
+        "quit" => {
+            if h.world.duties(seat).is_empty() { h.tell(now, .Exit { seat, epoch, why: clip(said), quit: true })?; return "" }
+            if said == "" { h.give_up(now, seat, epoch, "")? } else { let _ = h.turn(now, seat, epoch, "fail", said)? }
+            ""
+        }
         "fail" => {
+            if said == DIED && !h.world.over(core.Life { seat, epoch }) { h.hands.bereft(seat, now) }
             match trouble(said) {
                 .Limit => h.tell(now, .Cap { seat, epoch, until: resets(said, now) ?? now + LIMIT_MS, why: clip(said) })?
                 .Weather => h.tell(now, .Cap { seat, epoch, until: resets(said, now) ?? now + WEATHER_MS, why: clip(said) })?
@@ -70,7 +83,7 @@ priv enum Trouble {
 }
 
 priv fn trouble(said: str) -> Trouble {
-    if said == "its pane was closed" || said == "its program was ended" { return .Ended }
+    if said == DIED || said == "its program was ended" { return .Ended }
     let low = std.text.lower(said)
     if any(low, ["context length", "context window", "context_length", "contextoverflow", "too many tokens", "prompt is too long"]) { return .Full }
     if any(low, ["rate limit", "rate_limit", "ratelimit", "too many requests", "usage limit", "usage exceeded", "limit reached", "usagelimit", "quota", "billing", "insufficient", "credit balance", "payment required"]) || code(low, ["429", "402"]) { return .Limit }
@@ -105,7 +118,7 @@ priv fn resets(said: str, now: i64) -> Option<i64> {
     .None
 }
 
-priv fn number_after(text: str, mark: str) -> Option<u64> {
+fn number_after(text: str, mark: str) -> Option<u64> {
     let at = text.find(mark) ?? return .None
     let bytes = std.bytes.of_str(text)
     let from = at + mark.len()
@@ -121,7 +134,41 @@ priv fn clip(said: str) -> str { if said.len() > 300 { said[..std.text.floor_cha
 
 /// Gives up on `seat`'s process: it is told to end, and the seat is free to be started again.
 pub fn House.give_up(mut h: House, now: i64, seat: u64, epoch: u64, why: str) needs { std.sys.Fs } fails { HouseError } {
+    if h.world.seats[seat].at is .Off { return }
     h.tell(now, .Exit { seat, epoch, why: why.clone() })?
+    // Nobody said why: that may be its terminal, which goes first.
+    if h.world.misses(seat) { h.hands.died(seat, now, if why == "" { BRING_MS } else { 0 }) }
+}
+
+/// It was you who closed the pane of `seat`, and not its terminal that ended: it goes on at once with what it
+/// owes, and is sent away with nothing to do.
+pub fn House.shut(mut h: House, now: i64, seat: u64, epoch: u64) needs { std.sys.Fs } {
+    if seat >= h.world.seats.len() || h.world.seats[seat].epoch != epoch { return }
+    if h.world.misses(seat) { let _ = try h.tell(now, .Off { seat, epoch, why: "", away: true }) }
+    h.hands.found(seat)
+}
+
+/// The same for whoever is called `name`: the key, or why there is none.
+pub fn House.let_back(mut h: House, now: i64, name: str) -> (str, str) needs { std.sys.Fs } {
+    for s in 1..h.world.seats.len() {
+        if h.world.handle(s) != name || h.world.seats[s].at is .Gone { continue }
+        let key = h.back(now, s) catch { Refused { why } => return ("", why), _ => return ("", "toron cannot write its log") }
+        return (key, "")
+    }
+    ("", "nobody here is called $name any more")
+}
+
+/// A terminal that came back starts `seat` again in its old pane: the key for it, if it is wanted and toron
+/// has not opened another.
+pub fn House.back(mut h: House, now: i64, seat: u64) -> str needs { std.sys.Fs } fails { HouseError, Refused } {
+    let one = h.world.seats[seat].clone()
+    if h.hands.closing || one.away || one.at is .Gone | .Capped { fail Refused { why: "${one.name} is not wanted now" } }
+    if h.hands.alive(seat, one.epoch) || h.hands.green.any({ g => g.0 == seat && g.1 == one.epoch }) && !(one.at is .Off) { fail Refused { why: "${one.name} is somewhere else already" } }
+    if !(one.at is .Off) { h.tell(now, .Exit { seat, epoch: one.epoch, why: "" })? }
+    if h.world.spent(seat) { fail Refused { why: "what ${one.name} runs on gives nothing now" } }
+    h.tell(now, .Called(seat))?
+    h.hands.begun(seat, h.world.seats[seat].epoch)
+    h.token(seat, h.world.seats[seat].epoch)
 }
 
 /// Where the id of `seat`'s session is kept. One harness cannot go on with another's.

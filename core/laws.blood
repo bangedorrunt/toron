@@ -37,6 +37,7 @@ pub fn World.broken(w: World) -> Option<str> {
         for p in one.crew { let n: u64 = 0; for x in w.crew_of(c) { if w.seats[x].model == p.on { n += 1 } }; if n > p.most { return .Some("no part of a crew has more than it may while another has room") } }
     }
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
+    for s in w.seats { if s.away && s.at is .Called | .Busy | .Idle { return .Some("nobody who was sent away has a process") } }
     for s in w.seats { if s.stood && s.stand == "" { return .Some("only what you named stands in") } }
     for s in w.seats { if s.ear && !(s.at is .Idle) { return .Some("only a resting session is rung on its line") } }
     for p in 0..w.programs.len() {
@@ -132,8 +133,9 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     }
     if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
     if x is .Called(s) {
-        // A ring always brings news: something the seat could do, and it was not busy.
-        if was.duties(s).is_empty() || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
+        // A ring always brings news: something the seat could do, and it was not busy. Or a process comes for
+        // whoever is to be there.
+        if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
     }
     if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
@@ -167,12 +169,14 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } | .Send { by, .. } => {
             if was.seats[by].at is .Gone { return .Some("a replaced seat has no say") }
         }
+        .Called(s) => if was.duties(s).is_empty() && !was.misses(s) { return .Some("only who has something to do is woken") }
         .Late(a) => if was.asks[a].to == now.asks[a].to { return .Some("late moves an ask on") }
         .Landed { done, .. } => for a in 0..was.asks.len() {
             if was.open(a) && now.asks[a].end is .Paid { .. } && !done.contains(a) { return .Some("only work whose own check is green closes") }
         }
         _ => {}
     }
+    for s in 1..was.seats.len() { if now.seats[s].away && !was.seats[s].away && !was.duties(s).is_empty() { return .Some("nobody who owes something is sent away") } }
     if x is .TurnEnd { seat, .. } && now.seats[seat].at is .Idle && now.fits(seat) && !now.duties(seat).is_empty() { return .Some("no seat goes idle over a duty") }
     .None
 }

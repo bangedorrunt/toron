@@ -42,7 +42,10 @@ pub enum Msg {
     Unplot { room: str, id: u64 }
     /// Ends the turns of everybody in a thread and keeps them still, or lets them go on.
     Stop { room: str, seats: Vec<u64> }
+    /// Lets who was stopped go on, and calls back who was sent away.
     Resume { room: str, seats: Vec<u64> }
+    /// Sends one away that has nothing to do.
+    Dismiss { room: str, seat: u64 }
     /// Does not wait for the end of a turn to put them on what they are to run on.
     Switch { room: str, seats: Vec<u64> }
     Leave { room: str, seat: u64 }
@@ -443,8 +446,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Resume { room, seats } => {
             m.menu = .None
             let r = m.room_of(room)
-            for s in seats { if r.held(s) { m.tell(room, .Uncap(s)) } }
+            for s in seats { if r.held(s) || r.world.seats[s].away { m.tell(room, .Uncap(s)) } }
         }
+        .Dismiss { room, seat } => m.tell(room, .Off { seat, epoch: m.room_of(room).world.seats[seat].epoch, why: "", away: true })
         .Switch { room, seats } => {
             let r = m.room_of(room)
             for s in seats { if r.world.changes(s) { m.tell(room, .Off { seat: s, epoch: r.world.seats[s].epoch, why: "" }) } }

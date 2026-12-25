@@ -13,7 +13,7 @@ pub const MIXED: str = "mixed TORON     needs tmux, opencode and pi"
 /// A captain whose crew is two on OpenCode and one on Pi, each at work beside the others, and then one on
 /// OpenCode and two on Pi.
 pub fn mixed(toron: str) -> u8 needs { std.sys.Host } fails { Broken } {
-    let b = Bench.new("opencode", toron)?
+    let b = Bench.new("opencode", toron, "of both ")?
     let h = b.h
     let _ = h.run(["sh", "-c", "\"$$0\" model ${b.script} \"$$1\" </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", h.top.clone()])
     let wrong: Vec<str> = []
@@ -58,7 +58,7 @@ struct Bench { h: House, name: str, home: str, model: str, script: u16, far: u16
 
 pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
     let asks = std.text.parse_u64(at(args, 0, "10")) ?? 10
-    let b = Bench.new(name, toron)?
+    let b = Bench.new(name, toron, "of $name ")?
     let h = b.h.clone()
     let _ = h.run(["sh", "-c", "\"$$0\" model ${b.script} \"$$1\" </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", h.top.clone()])
     if b.far != 0 { let _ = h.run(["sh", "-c", "\"$$0\" notes \"$$1\" ${b.far} </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", "${h.top}/notes-ran"]) }
@@ -67,13 +67,21 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
     let past = h.past()
     let (rings, exits, turns, answers) = (0u64, 0u64, 0u64, 0u64)
     let (lag, asked): (Vec<i64>, i64) = ([], 0)
+    let w = core.World.new()
+    let begun: u64 = 0
     for e in past {
+        // Being started with nothing to do is no ring, and who is on the way then takes along what you ask.
+        if e.x is .Ask { .. } && w.seats.len() > 1 && w.arrives(1) { rings += 1 }
+        let idle = e.x is .Called(s) && w.misses(s)
+        // Nor is it a loss when one ends that was only there.
+        let unused = e.x is .Exit { epoch, .. } && begun != epoch && w.seats[1].at is .Idle | .Off
+        let _ = w.step(e.x)
         match e.x {
-            .Called(_) => rings += 1
-            .Exit { .. } => exits += 1
+            .Called(_) => if !idle { rings += 1 }
+            .Exit { .. } => if !unused { exits += 1 }
             .Answer { .. } => answers += 1
             .Ask { .. } => asked = e.at
-            .TurnStart { .. } => { turns += 1; if asked != 0 { lag.push(e.at - asked); asked = 0 } }
+            .TurnStart { epoch, .. } => { turns += 1; begun = epoch; if asked != 0 { lag.push(e.at - asked); asked = 0 } }
             _ => {}
         }
     }
@@ -99,7 +107,7 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
 }
 
 /// Ends all that it started.
-priv fn Bench.over(b: Bench, wrong: Vec<str>) -> u8 needs { std.sys.Host } {
+fn Bench.over(b: Bench, wrong: Vec<str>) -> u8 needs { std.sys.Host } {
     let _ = b.h.run(["tmux", "kill-server"])
     if b.name == "opencode" { let _ = b.h.run(["opencode", "service", "stop"]) }
     let _ = b.h.run(["rex", "server", "stop"])
@@ -111,9 +119,9 @@ priv fn Bench.over(b: Bench, wrong: Vec<str>) -> u8 needs { std.sys.Host } {
 fn model_of(harness: str) -> str { if harness == "claude" { "claude" } else { "$harness:script/script" } }
 
 /// A house with a home in which `name` is set up to run on the script.
-priv fn Bench.new(name: str, toron: str) -> Bench needs { std.sys.Host } fails { Broken } {
+fn Bench.new(name: str, toron: str, word: str) -> Bench needs { std.sys.Host } fails { Broken } {
     // A space, as people have in their folders.
-    let h = House.bare(toron, "of $name ")?
+    let h = House.bare(toron, word)?
     h.link("model")?
     let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
     h.panes = "tmux"
@@ -141,7 +149,7 @@ priv fn Bench.new(name: str, toron: str) -> Bench needs { std.sys.Host } fails {
 }
 
 /// This project names the server `line`, and another project another one.
-priv fn Bench.names(b: Bench, line: str) needs { std.sys.Fs } fails { Broken } {
+fn Bench.names(b: Bench, line: str) needs { std.sys.Fs } fails { Broken } {
     let other = "=other: '${b.h.top}/bin/trials' notes '${b.h.top}/other-ran'"
     write("${b.home}/.toron/projects", "{\"next\":3,\"projects\":[{\"id\":1,\"path\":${std.json.encode(b.h.repo)},\"name\":\"a\"},{\"id\":2,\"path\":${std.json.encode("${b.h.top}/other")},\"name\":\"b\"}],\"marks\":[{\"key\":\"1/set/servers\",\"value\":${std.json.encode("=$line")}},{\"key\":\"2/set/servers\",\"value\":${std.json.encode(other)}}]}")?
 }
@@ -274,12 +282,12 @@ priv fn Bench.other(b: Bench) -> str needs { std.sys.Process } {
 }
 
 /// Asks it `text`, waits until that is answered and it rests again, and says what the answer was.
-priv fn Bench.asks(b: Bench, text: str) -> str needs { std.sys.Host } fails { Broken } {
+fn Bench.asks(b: Bench, text: str) -> str needs { std.sys.Host } fails { Broken } {
     let a = b.h.ask(.Some(1u64), text)?
     b.settles(a, "it did not answer: $text")?
     if b.h.world()?.asks[a].end is .Paid { said } { said.clone() } else { "" }
 }
-priv fn Bench.settles(b: Bench, a: u64, why: str) needs { std.sys.Host } fails { Broken } {
+fn Bench.settles(b: Bench, a: u64, why: str) needs { std.sys.Host } fails { Broken } {
     if !until(30_000, { => b.h.paid(a) ?? false }) { fail Broken { why: why.clone() } }
     b.rests()?
 }
@@ -290,10 +298,10 @@ priv fn Bench.rests(b: Bench) needs { std.sys.Host } fails { Broken } {
 priv fn Bench.keys(b: Bench, keys: Vec<str>) needs { std.sys.Process } { let argv: Vec<str> = ["tmux", "send-keys", "-t", "repo:ada"]; for k in keys { argv.push(k.clone()) }; let _ = b.h.run(argv) }
 priv fn Bench.types(b: Bench, text: str) needs { std.sys.Process, std.sys.Clock } { b.keys([text.clone()]); rest(500); b.keys(["Enter"]) }
 /// What the model does from now on instead of answering; empty for nothing.
-priv fn Bench.limit(b: Bench, how: str) needs { std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
+fn Bench.limit(b: Bench, how: str) needs { std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
 
 /// The number of the last request that the model has answered. Those it refused have left no file.
-priv fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } {
+fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } {
     let n: u64 = 0
     for e in std.sys.Fs.list("${b.h.top}/raw") ?? [] { n = std.num.max(n, std.text.parse_u64(e.name.split(".")[0]) ?? 0) }
     n

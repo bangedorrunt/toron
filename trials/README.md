@@ -8,7 +8,8 @@ toron does next and which process has to end, from the world and the processes i
 **Proved** is walked whole in a small world (`core/keep_tests.blood`): one captain with one ask, the same with a stand-in,
 a captain with one of a crew and two asks, and a captain with a crew of two kinds. Every line below marked so can happen there at any moment of a turn and
 together with every other one. The laws: an agent never has two processes, what is owed is told in the end, what runs
-is in the end what you chose, no process stays that has to go, and nobody who left or whom you stopped comes back by itself.
+is in the end what you chose, no process stays that has to go, whoever was not sent away or stopped is there in the end, and
+nobody who left, whom you stopped or sent away comes back by itself.
 In the end means: as long as toron comes back up, panes open and agents begin their turns now and then.
 
 **Storm** is the real program, with real processes, panes and kills at random (`trials storm`, in Rex, Herdr-Core, tmux and with
@@ -19,6 +20,8 @@ exist and the panes that exist must be one.
 and one on Pi). GitHub
 runs it with the newest version of each: OpenCode 2 once came out as another program, and nothing here noticed.
 
+**Lasts** is a real harness in a real Rex or Herdr-Core that is killed under it (`trials lasts`), not as root.
+
 **Scenes** are small plays with a real daemon (`scenes_tests.blood`).
 
 ## Panes, windows and terminals
@@ -26,15 +29,20 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | What happens | What toron does | Tried by |
 | --- | --- | --- |
 | You close an agent's pane, or its tab or window, while it works | The program ends with all it started. What it was at is told to its next process, in a new pane, in the same session of the harness | proved, storm |
-| You close it while the agent rests | Nothing, until there is something for it to do; then a new pane opens | proved, storm |
+| You close it, or leave the program, while the agent has nothing to do | You sent it away: it is offline until you call it back or there is something for it to do | proved, storm, lasts |
 | You rename a pane or move it elsewhere | Nothing. It is known by its number, not by its name | storm |
 | You close your inbox | It stays closed | storm |
-| You end a session of the terminal, or all of Rex, Herdr-Core or tmux | As if every pane in it was closed. Each opens again when its agent has something to do | proved, storm |
-| Rex dies and brings its windows back with nothing in them | toron closes those it knows as its own | storm |
+| Rex or Herdr-Core dies or is ended | Its agents are restoring, and no pane starts it again before one has something to do. Up again it brings each back in the pane and the session it was in, and no model is asked for that. Rex wants a line in its settings for it, which `toron doctor` shows; neither does it for root | proved, storm, lasts |
+| It is up again and has not brought an agent back within ten seconds, as tmux never does and Herdr-Core does not twice in a row | toron closes what is empty and opens a new pane | storm, lasts |
+| It brings an agent back that toron has started elsewhere, that is no longer wanted, or twice | toron refuses it, and that pane closes | proved, storm |
+| It is ended and started again at once | That is not taken for a pane that you closed | storm, lasts |
+| You end a session of the terminal, while the rest goes on | As if you closed every pane in it | storm |
 | No pane opens: the terminal is not running, or not installed | What is owed waits. The thread and `toron status` say what is in the way, and toron tries again every 15 seconds | proved, storm |
 | The terminal, or whatever started toron, does not know where an agent's program is, and a new terminal of yours does | toron asks your shell, and gives each pane what it finds itself | scenes |
 | Two panes open at once in a terminal where nothing is open yet | One after the other, in one session | harness |
 | An agent's program is killed or crashes | Another process goes on with what is owed. Lost again and again over the same thing, toron asks you about it | proved, storm, harness |
+| The same while it has nothing to do | It is there again within a second, and later the more often that was in vain | proved, storm |
+| You ask it something while it is still starting | It takes that along | proved, harness |
 | The session an agent was in is not there any more | It begins another, with what is owed | harness |
 | The process that watches a program is killed, and the program lives on | The program is ended before another starts | proved, storm |
 
@@ -66,6 +74,8 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 | A limit was met on the old model, and you choose another | Nobody waits for it any longer | proved, storm |
 | You name a stand-in while a limit lasts | It goes on there, and back when the limit is over | proved |
 | You stop an agent | Its process ends, and nothing but your word starts it again: not a late message of its own, not a limit that is over | proved, storm |
+| You send an agent away | Its process and its pane end. Whoever owes something is not sent away, only stopped | proved, storm, lasts |
+| You call it back, or ask it something | It is there again, in the session it had | proved, storm, lasts |
 | You let a captain go | Its crew leaves with it, and all their processes end | proved, storm |
 
 ## At the pane
@@ -81,7 +91,8 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
   it by being the same source, and by these runs.
 - In the models of `keep_tests.blood` a lost session is not counted, so that they stay small. That toron asks you after a few is
   walked in `world_tests.blood`.
-- Real harnesses are tried on Linux in tmux, and one change to Rex; last by hand with OpenCode 2.5.1 and 2.6.7. GitHub's checks try the scenes, storms and landings on a Mac, with
+- Real harnesses are tried on Linux in tmux, and by hand in Rex 1.1.0-preview.4 and Herdr-Core 0.1.23; last with OpenCode 2.6.7, Claude Code
+  2.1 and Pi 1.11. Nobody has tried on a Mac whether Rex and Herdr-Core bring agents back. GitHub's checks try the scenes, storms and landings on a Mac, with
   no panes.
 - A terminal on another machine, reached through Rex, has been tried between two Rex servers on one machine.
 

@@ -11,6 +11,8 @@ pub struct Launch {
     pub cwd: str
     /// Files to write first, by path.
     pub files: Vec<File> = []
+    /// What is run before it, with the same environment.
+    pub first: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -30,6 +32,8 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
     let (harness, model, effort) = { let r = core.runs_of(on); (r.harness.clone(), r.model.clone(), r.effort.clone()) }
     // A session is known once it has had a turn; until then there is nothing to go on with.
     let known = (try std.sys.Fs.read_text(h.session_file(seat))).ok()
+    // With nothing to do it begins no turn, and waits to be rung.
+    let rests = h.world.arrives(seat)
     // What you tell everybody stands under what toron does.
     let word = setting(h.repo, "rules")
     let rules = if word == "" { RULES.clone() } else { "$RULES\n\nWhoever this project belongs to tells everybody at work on it:\n$word" }
@@ -43,12 +47,11 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
             if effort != "" { argv.push("--effort"); argv.push(effort.clone()) }
             let compact = setting(h.repo, "claude/compact")
             if compact != "" { argv.push("--autocompact"); argv.push(compact) }
-            argv.push("--")
-            argv.push(START.clone())
-            Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}", "MCP_TOOL_TIMEOUT=1800000"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me) }, File { path: "$dir/mcp.json", text: mcp_config(me) }] }
+            if !rests { argv.push("--"); argv.push(START.clone()) }
+            Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}", "MCP_TOOL_TIMEOUT=1800000"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me, rests) }, File { path: "$dir/mcp.json", text: mcp_config(me) }] }
         }
-        "pi" => launch_pi(dir, h.repo, rules, model, effort, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_))
-        "opencode" => launch_opencode(dir, view_dir(h.dir), me, rules, model, effort, known.clone() ?? "ses_${h.uuid("$seat ${s.epoch}").replace("-", "")}", known is .Some(_))
+        "pi" => launch_pi(dir, h.repo, rules, model, effort, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_), rests)
+        "opencode" => launch_opencode(dir, view_dir(h.dir), me, rules, model, effort, known.clone() ?? "ses_${h.uuid("$seat ${s.epoch}").replace("-", "")}", known is .Some(_), rests)
         "toron" => Launch { argv: [me.clone(), "neighbour", model], cwd: h.repo.clone() }
         // Any program that speaks the same few words: `toron hook` and `toron call`.
         _ => Launch { argv: ["sh", "-c", model], cwd: h.repo.clone() }
@@ -71,6 +74,7 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
         }
     }
     // Its tools and its brief come from processes of its own, which know from here who they are for.
+    if rests { launch.env.push("TORON_RESTS=1") }
     for one in ["TORON_ME=$me", "TORON_HARNESS=$harness", "TORON_REPO=${h.repo}", "TORON_HOUSE=${h.dir}", "TORON_SEAT=${h.world.handle(seat)}"] { launch.env.push(one.clone()) }
     launch
 }

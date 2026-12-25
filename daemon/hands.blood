@@ -12,8 +12,8 @@ priv const SILENT_MS: i64 = 2_700_000
 priv const LATE_MS: i64 = 1_200_000
 /// How long after toron came up a session at rest has to say that it is still there, and how long
 /// until a pane is tried again after none opened.
-priv const BACK_MS: i64 = 2_500
-priv const UNSEEN_MS: i64 = 15_000
+const BACK_MS: i64 = 2_500
+const UNSEEN_MS: i64 = 15_000
 /// toron looks many times a second; when it did not for this long, it was not running.
 priv const SLEPT_MS: i64 = 5_000
 
@@ -29,6 +29,10 @@ pub struct Hands {
     asked: Vec<(u64, u64, i64)> = []
     /// Seats that are left alone until then.
     rests: Vec<(u64, i64)> = []
+    /// Those that are, unless they have something to do.
+    lulls: Vec<(u64, i64)> = []
+    /// How often in a row each seat lost its process soon after the last time, and when that was.
+    deaths: Vec<(u64, u64, i64)> = []
     /// Seats started here, by epoch, and when their session asked for its tools.
     pub green: Vec<(u64, u64, Option<i64>)> = []
     /// You are shutting toron down: sessions end, and go on from there when it is up again.
@@ -113,16 +117,17 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     h.strike(now)
     if h.hands.began == 0 { h.hands.began = now }
     h.hands.rests.retain({ x => x.1 > now })
+    h.hands.lulls.retain({ x => x.1 > now })
     let lives = [core.Life { seat: l.seat, epoch: l.epoch } for l in h.hands.lives if l.seat != core.YOU]
     let rests = [x.0 for x in h.hands.rests]
+    for x in h.hands.lulls { if h.world.misses(x.0) { rests.push(x.0) } }
     if now - h.hands.began < BACK_MS { for s in 1..h.world.seats.len() { if h.world.seats[s].at is .Idle && !h.hands.alive(s, h.world.seats[s].epoch) { rests.push(s) } } }
     while h.world.next(lives, now, h.hands.waits, rests) is .Some(x) {
         h.tell(now, x)?
         let .Called(s) = x else { continue }
         let epoch = h.world.seats[s].epoch
         if h.hands.alive(s, epoch) { continue }
-        h.hands.green.retain({ g => g.0 != s })
-        h.hands.green.push((s, epoch, .None))
+        h.hands.begun(s, epoch)
         deeds.push(.Launch { seat: s, epoch })
     }
     for s in 1..h.world.seats.len() {
@@ -130,6 +135,8 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         let why = ""
         let silent = now - h.hands.last_word(s, now) > SILENT_MS
         let limit = match h.world.seats[s].at {
+            // With nothing to do it may well wait for you, to sign it in for one.
+            .Called if h.hands.alive(s, epoch) && h.world.arrives(s) => { h.hands.forget(s); continue }
             .Called => if h.hands.alive(s, epoch) { SLOW_MS } else { LOST_MS }
             .Busy | .Idle if !h.hands.alive(s, epoch) => LOST_MS
             .Busy if silent => {
@@ -175,6 +182,34 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
         if now - at > LATE_MS { h.tell(now, .Late(a))? } else { asked.push((a, to, at)) }
     }
     h.hands.asked = asked
+}
+
+/// A process of `seat` is on its way.
+pub fn Hands.begun(mut d: Hands, seat: u64, epoch: u64) {
+    d.green.retain({ g => g.0 != seat })
+    d.green.push((seat, epoch, .None))
+    d.rests.retain({ x => x.0 != seat })
+    d.lulls.retain({ x => x.0 != seat })
+}
+
+/// `seat` lost its process with its terminal, which goes first in bringing it back: Rex and Herdr-Core do as
+/// soon as they are up. toron opens a pane where that does not happen.
+pub fn Hands.bereft(mut d: Hands, seat: u64, now: i64) { d.rests.retain({ x => x.0 != seat }); d.rests.push((seat, now + BRING_MS)) }
+
+/// Nobody else brings `seat` back.
+pub fn Hands.found(mut d: Hands, seat: u64) { d.rests.retain({ x => x.0 != seat }) }
+
+/// `seat` lost its process while it had nothing to do, and will have another: after `least`, and later the
+/// more often that was in vain.
+pub fn Hands.died(mut d: Hands, seat: u64, now: i64, least: i64) {
+    let n: u64 = 0
+    for x in d.deaths { if x.0 == seat && now - x.2 < 600_000 { n = x.1 + 1 } }
+    d.deaths.retain({ x => x.0 != seat })
+    d.deaths.push((seat, n, now))
+    let wait: i64 = 500
+    for _ in 0..std.num.min(n, 9) { wait = wait * 2 }
+    d.lulls.retain({ x => x.0 != seat })
+    d.lulls.push((seat, now + std.num.max(wait, least)))
 }
 
 /// No pane opened for `seat`: it is left alone for a while.

@@ -15,14 +15,14 @@ const words = (content) => typeof content === "string" ? content : (content ?? [
 const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
 
 export default function (pi) {
-  let resting = false, failed = "";
+  let resting = false, begun = !process.env.TORON_RESTS, failed = "";
   const show = (line) => say("POST", "/said", JSON.stringify({ at: Date.now(), ...line })).catch(() => {});
   // The turn is over: go on when something is left, otherwise wait for a ring.
   const rest = async () => {
     if (resting) return;
     resting = true;
     try {
-      const left = await tell("/turn/end").catch(() => "");
+      const left = begun ? await tell("/turn/end").catch(() => "") : "";
       if (left) return pi.sendUserMessage(left);
       for (;;) {
         const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
@@ -32,11 +32,14 @@ export default function (pi) {
       }
     } catch {} finally { resting = false; }
   };
+  // Started with nothing to do, it waits for a ring from the beginning.
+  pi.on("session_start", () => { if (!begun) rest(); });
   pi.registerMcpServer("toron", { command: process.env.TORON_ME, args: ["tools"], timeout: 1800, exposure: "direct" });
   // What somebody types at the pane.
   pi.on("input", (e) => { if (e.source === "interactive" && e.text.trim() && !e.text.startsWith("/") && !process.env.TORON_OURS.split("\n").includes(e.text)) show({ id: crypto.randomUUID(), kind: "you", text: e.text }); });
   pi.on("before_agent_start", async () => {
     failed = "";
+    begun = true;
     writeFileSync(process.env.TORON_SESSION_FILE, process.env.TORON_SESSION);
     const content = await start();
     if (content) return { message: { customType: "toron", content, display: true } };
@@ -66,11 +69,10 @@ export default function (pi) {
 "#
 
 /// `model` as pi names it, `provider/model`.
-pub fn launch_pi(dir: str, repo: str, rules: str, model: str, effort: str, session: str, known: bool) -> Launch {
+pub fn launch_pi(dir: str, repo: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch {
     let argv: Vec<str> = ["pi", "--approve", "--session-id", session.clone(), "--session-dir", "$dir/sessions", "--extension", "$dir/toron.ts", "--tools", "mcp__toron__*", "--append-system-prompt", rules.clone()]
     if model != "" { argv.push("--model"); argv.push(model.clone()) }
     if effort != "" { argv.push("--thinking"); argv.push(effort.clone()) }
-    argv.push("--")
-    argv.push(if known { GO_ON.clone() } else { START.clone() })
+    if !rests { argv.push("--"); argv.push(if known { GO_ON.clone() } else { START.clone() }) }
     Launch { argv, env: ["TORON_OURS=$START\n$GO_ON", "TORON_SESSION_FILE=$dir/session-pi", "TORON_SESSION=$session"], cwd: repo.clone(), files: [File { path: "$dir/toron.ts", text: EXTENSION }] }
 }

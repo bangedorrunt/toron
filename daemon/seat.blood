@@ -3,8 +3,8 @@
 /// and nothing reads the screen.
 namespace toron
 
-pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
-    moved_in()
+/// `record` is where toron keeps which pane this is.
+pub fn sit(c: Caller, record: str) -> u8 needs { std.sys.Host } {
     let launch = try { std.json.decode<Launch>(c.call("GET", "/launch", "")?)? } catch {
         WireError.Status { .. } => return failed("toron: this seat is somebody else's now")
         _ => return failed("toron: no daemon on port ${c.port}")
@@ -23,15 +23,26 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
     // that nothing goes on where nobody can see it.
     let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
-    let cmd = std.sys.argv_command(launch.argv)
-    cmd.cwd = launch.cwd
     let env: Vec<str> = []
-    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    // What brings this back is toron, not what the harness itself would have brought back.
+    for (k, v) in std.sys.Env.vars() { if k != RESUME_TOKEN { env.push("$k=$v") } }
+    for e in ["TORON_KEY=${c.key}", "TORON_PORT=${c.port}", "TORON_PANE=$record"] { env.push(e.clone()) }
     for e in launch.env { env.push(e.clone()) }
     env.push("TORON_PID=${std.sys.Process.pid()}")
-    cmd.env = .Some(env)
     // toron hears this process before there is a program, so that it never counts it as missing.
+    let shown = seen()
     let line = c.dial("GET", "/life", "") catch { _ => return failed("toron: no daemon on port ${c.port}") }
+    if !launch.first.is_empty() {
+        let first = std.sys.argv_command(launch.first)
+        first.cwd = launch.cwd.clone()
+        first.env = .Some(env.clone())
+        first.stdout = .Capture
+        first.timeout_ns = 10_000_000_000
+        let _: Option<std.sys.Output> = try std.sys.Process.run(first)
+    }
+    let cmd = std.sys.argv_command(launch.argv)
+    cmd.cwd = launch.cwd.clone()
+    cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch {
         e => {
             let _ = try c.call("POST", "/turn/fail", "${launch.argv[0]} does not start: is it installed, and found in a new terminal here?")
@@ -39,35 +50,107 @@ pub fn sit(c: Caller) -> u8 needs { std.sys.Host } {
             return failed("toron: ${launch.argv[0]}: $e")
         }
     }
+    report_back(record)
+    let life = if pane_at(record) is .Some(p) { p.kind.life() } else { "" }
     let from = std.time.wall_ns()
     let mark = process_mark(child.pid())
     let _ = try std.sys.Fs.make_dir_all("$house/seats/$seat")
     let _ = try std.sys.Fs.write_atomic(left, std.bytes.of_str(mark))
     loop {
-        let how = watch(line, mut child, signals)
-        if how is .Gone && std.time.wall_ns() - from < 5_000_000_000 {
-            // Where it says no by itself, the session it was to go on with may be gone: the next begins
-            // another. From 128 on, it was told to end.
-            let end = (try child.wait_within(0)).ok() ?? .None
-            let own = end is .Some(.Code { code }) && code < 128
-            let no = own && !(end is .Some(.Code { code: 0 }))
-            for e in launch.env { if no && e.starts_with("TORON_SESSION_FILE=") { let _ = try std.sys.Fs.remove(e["TORON_SESSION_FILE=".len()..].clone()) } }
-            let _ = try c.call("POST", "/turn/fail", if own { "its program ended as soon as it was started: does it run in a new terminal here?" } else { "its program was ended" })
+        let how = watch(line, mut child, signals, shown)
+        if !(how is .Lost) {
+            c.leaves(how, mut child, record, life, launch, from)
+            let _ = try std.sys.Net.close(move line)
+            break
         }
-        if how is .Shut { let _ = try c.call("POST", "/turn/fail", "its pane was closed") }
-        // toron hears that it is over once nothing is left of it.
-        if !(how is .Lost) { end_all(child.pid().to_u64()) }
         let _ = try std.sys.Net.close(move line)
-        if !(how is .Lost) { break }
         match move c.back(mut child, house) {
             .Some(fd) => { line = move fd }
-            .None => { end_all(child.pid().to_u64()); break }
+            .None => {
+                // It ended while toron was away.
+                if std.sys.Fs.exists(house) ?? true { c.leaves(signal(signals) ?? if shown && !seen() { .Shut } else { .Gone }, mut child, record, life, launch, from) } else { end_all(child.pid().to_u64()) }
+                break
+            }
         }
     }
     let _ = try child.close_exit()
     if (std.sys.Fs.read_text(left) ?? "") == mark { let _ = try std.sys.Fs.remove(left) }
     0
 }
+
+/// The program of a seat is over: toron hears why, and that it is over once nothing is left of it.
+priv fn Caller.leaves(c: Caller, how: End, mut child: std.sys.IoChild, record: str, life: str, launch: Launch, from: i64) needs { std.sys.Host } {
+    if how is .Gone {
+        // From 128 on, it was told to end.
+        let end = (try child.wait_within(0)).ok() ?? .None
+        let own = end is .Some(.Code { code }) && code < 128
+        let soon = std.time.wall_ns() - from < 5_000_000_000
+        // Where it says no by itself, the session it was to go on with may be gone: the next begins
+        // another.
+        for e in launch.env { if soon && own && !(end is .Some(.Code { code: 0 })) && e.starts_with("TORON_SESSION_FILE=") { let _ = try std.sys.Fs.remove(e["TORON_SESSION_FILE=".len()..].clone()) } }
+        let _ = try { if own { c.last("/turn/quit", if soon { "its program ended as soon as it was started: does it run in a new terminal here?" } else { "" })? } else { c.call("POST", "/turn/fail", "its program was ended")? } }
+    }
+    if how is .Shut { let _ = try c.last("/turn/shut", if pane_at(record) is .Some(p) { "${p.kind.word()} $life" } else { "none" }) }
+    if how is .Told { let _ = try c.call("POST", "/turn/fail", "its program was ended") }
+    end_all(child.pid().to_u64())
+}
+
+/// Says that it was you who ended this. toron may just be starting again, and would bring the agent back.
+priv fn Caller.last(c: Caller, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
+    for _ in 0..40 {
+        return c.call("POST", path, body) catch { WireError.Away => { std.time.sleep(std.time.millis(250)); continue }, e => fail e }
+    }
+    fail WireError.Away
+}
+
+/// Why a seat ended that lost its pane.
+const DIED: str = "its terminal went away"
+
+/// `toron seat back RECORD`: a terminal that was gone is up again and starts, in the same pane, what was
+/// there. toron says whether the agent still wants a process; it may have opened another by now.
+pub fn sit_again(record: str) -> u8 needs { std.sys.Host } {
+    let house = std.path.parent(std.path.parent(record) ?? "") ?? ""
+    // After the machine was off, toron may be up later than the terminal. And what sat here before may
+    // still be on its way out, when the terminal was gone for a moment only.
+    let no: u64 = 0
+    for _ in 0..240 {
+        let at = (std.sys.Fs.read_text("$house/door") ?? "").trim().split(" ")
+        let port = if at.len() == 2 { std.text.parse_u64(at[0]) ?? 0 } else { 0 }
+        if port != 0 {
+            let you = Caller { port: port.to_u16(), key: at[1].clone() }
+            match (try you.call("POST", "/back/${std.path.file_name(record) ?? ""}", "")) {
+                .Ok(key) => {
+                    moved_back(record)
+                    let here = own_pane()
+                    let life = if here is .Some(p) { p.kind.life() } else { "" }
+                    let code = sit(Caller { port: port.to_u16(), key }, record)
+                    // A shell is under it here. After the terminal, there is somebody else in this pane.
+                    if here is .Some(p) && p.kind.lives(life) { let _ = p.close() }
+                    return code
+                }
+                .Err(WireError.Status { text, .. }) => { no += 1; if no > 20 { std.sys.Stdio.eprintln("toron: $text"); break } }
+                .Err(_) => {}
+            }
+        }
+        std.time.sleep(std.time.millis(250))
+    }
+    if own_pane() is .Some(p) { let _ = p.close() }
+    0
+}
+
+/// Where a terminal that can bring programs back says so: <https://www.superlogical.com/rex/docs/build/program-resume>.
+priv const RESUME_TOKEN: str = "OSC7577_TOKEN"
+
+/// Tells the terminal how this pane is brought back. Nothing secret is in it: who may come back, and as
+/// whom, is asked then.
+priv fn report_back(record: str) needs { std.sys.Host } {
+    let token = std.sys.Env.var(RESUME_TOKEN) ?? return
+    if record == "" { return }
+    let me = std.sys.Process.self_path() ?? return
+    let argv = std.text.join([std.enc.base64_str(std.bytes.of_str(a), .Standard) for a in [me, "seat", "back", record.clone()]], ",")
+    say(resume_line("pid=${std.sys.Process.pid()}:time=${std.time.wall_ns() / 1_000_000_000}:argv=$argv", token))
+}
+fn resume_line(body: str, token: str) -> str { let mac = std.crypto.sha256(std.bytes.of_str("$body:$token")); "\u{1b}]7577;$body:mac=${hex(mac[..])}\u{1b}\\" }
 
 /// The line to a toron that went away: it is restarting, and wants to hear from this process when it
 /// is back. With all its records deleted, none comes back that knows this seat.
@@ -140,21 +223,44 @@ priv enum End {
     Lost
     /// The seat is somebody else's now.
     Stop
-    /// Its pane was closed.
+    /// Its pane went.
     Shut
+    /// Somebody told this process to end.
+    Told
 }
 
-priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> End needs { std.sys.Host } {
+priv fn watch(fd: std.os.Fd, mut child: std.sys.IoChild, signals: std.sys.SignalWatcher, shown: bool) -> End needs { std.sys.Host } {
     let _ = try std.sys.Net.set_nonblocking(fd, true)
     let got = std.bytes.Bytes.new()
     loop {
-        if (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(.Term | .Hup)) { return .Shut }
-        if gone(mut child, 200) { return .Gone }
+        if signal(signals) is .Some(how) { return how }
+        if gone(mut child, 200) {
+            // With its pane gone a harness may end by itself a moment before this process hears of that.
+            std.time.sleep(std.time.millis(150))
+            // Whoever ends since nobody sees it any more says that politely, and was closed all the same.
+            // And toron, which wanted it to end, sees to that as well.
+            let _: Option<u64> = try std.sys.Net.recv_upto(fd, mut got, 4096)
+            if (std.text.from_utf8_slice(got.view_of()) ?? "").ends_with("stop") { return .Stop }
+            return signal(signals) ?? if shown && !seen() { .Shut } else { .Gone }
+        }
         let n = std.sys.Net.recv_upto(fd, mut got, 4096) catch { std.sys.IoError { kind, .. } => if kind is .WouldBlock { continue } else { 0 } }
         let text = std.text.from_utf8_slice(got.view_of()) ?? ""
         if text.ends_with("stop") || text.contains(" 409 ") || text.contains(" 401 ") { return .Stop }
         if n == 0 { return .Lost }
     }
+}
+
+/// Whether this process still has a terminal.
+priv fn seen() -> bool needs { std.sys.Process } {
+    let ask = std.sys.argv_command(["test", "-t", "0"])
+    let asked = std.sys.spawn_io(ask, .{ stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch { _ => return true }
+    let end = asked.wait_within(2_000_000_000) catch { _ => .None }
+    let _ = try asked.close_exit()
+    !(end is .Some(.Code { code })) || code == 0
+}
+
+priv fn signal(signals: std.sys.SignalWatcher) -> Option<End> needs { std.sys.Host } {
+    match (try std.sys.Signals.try_recv(signals)).ok() ?? .None { .Some(.Hup) => .Some(.Shut), .Some(.Term) => .Some(.Told), _ => .None }
 }
 
 /// Whether the harness ended, waiting at most `ms` for it.

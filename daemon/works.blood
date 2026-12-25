@@ -870,7 +870,7 @@ fn act_pane(name: str) -> str {
 /// before ends first. What it said stays to be read for a while after it ended.
 fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { std.sys.Host } fails { Refused } {
     let pane = act_pane(name)
-    let mark = "$house/$pane.pid"
+    let mark = "$house/panes/$pane.pid"
     let pid = std.text.parse_u64(((try std.sys.Fs.read_text(mark)).ok() ?? "").trim()) ?? 0
     if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
     let dir = "$house/run"

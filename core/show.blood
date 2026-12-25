@@ -46,12 +46,13 @@ pub fn World.says(w: World, x: In) -> str {
         .Lead { seat, post } => "${post.name} ${if seat is .None { "is a new captain" } else { "is changed" }}: ${post.model}${if post.crew.is_empty() { "" } else { ", with a crew of up to ${std.text.join(["${p.most} on ${p.on}" for p in post.crew], " and ")}" }}"
         .Hire { of, name } => "$name comes into the crew of ${w.name(.Some(of))}"
         .Take { seat, asks } => "${w.seat_name(seat)} takes ${numbers(asks)}"
-        .Called(seat) => "${w.seat_name(seat)} is called"
+        .Called(seat) => "${w.seat_name(seat)} ${if w.arrives(seat) { "comes" } else { "is called" }}"
         .TurnStart { seat, .. } => "${w.seat_name(seat)} starts a turn"
         .TurnEnd { seat, .. } => "${w.seat_name(seat)} ends its turn"
         .ToolEnd { seat, .. } => "${w.seat_name(seat)} gets news on the way"
         .Listen { seat, on, .. } => if on { "${w.seat_name(seat)} rests" } else { "${w.seat_name(seat)} hangs up" }
         .Exit { seat, why, .. } => "${w.seat_name(seat)}'s process ends ${short_line(why)}"
+        .Off { seat, away: true, .. } => "${w.seat_name(seat)} is sent away"
         .Off { seat, why, .. } => "${w.seat_name(seat)} is off: ${short_line(why)}"
         .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
@@ -135,16 +136,18 @@ priv fn short_line(s: str) -> str {
 
 pub fn role_word(r: Role) -> str { match r { .You => "you", .Captain => "captain", .Crew => "crew", .Reviewer => "reviewer", .Neighbour => "neighbour" } }
 
-/// How a seat is, in a word or two.
 /// Where `seat` stands, with what keeps it from where you want it.
 pub fn World.stands(w: World, seat: u64) -> str {
     let one = w.seats[seat]
     if w.held(seat) { return "stopped by you" }
-    if one.at is .Capped || w.unseen(seat) { return "${at_word(one.at)}: ${one.why}" }
-    if !w.changes(seat) { return at_word(one.at) }
-    "${at_word(one.at)}; from the end of this turn on ${w.next_model(seat)}${if one.shown == one.panes { "" } else { " in ${if one.panes == "" { "the usual panes" } else { one.panes }}" }}"
+    let is = w.is(seat)
+    if one.at is .Capped | .Off && one.why != "" { return "$is: ${one.why}" }
+    if !w.changes(seat) { return is }
+    "$is; from the end of this turn on ${w.next_model(seat)}${if one.shown == one.panes { "" } else { " in ${if one.panes == "" { "the usual panes" } else { one.panes }}" }}"
 }
 
-pub fn at_word(a: At) -> str {
-    match a { .Busy => "working", .Called => "starting", .Capped => "waits", .Off | .Idle => "resting", .Gone => "gone" }
+/// How `seat` is, in a word. Online is who has a process, whether it does something or not.
+pub fn World.is(w: World, seat: u64) -> str {
+    let s = w.seats[seat]
+    match s.at { .Busy => "working", .Called => "starting", .Capped => "waits", .Idle => "online", .Off => if s.away { "offline" } else { "restoring" }, .Gone => "gone" }
 }

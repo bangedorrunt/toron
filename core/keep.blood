@@ -19,8 +19,12 @@ pub fn World.changes(w: World, seat: u64) -> bool { w.seats[seat].at is .Called 
 /// Whether `seat` has something to do and no pane opens for it; `why` says what is in the way.
 pub fn World.unseen(w: World, seat: u64) -> bool { let s = w.seats[seat]; s.at is .Off && s.why != "" && !s.stood && !w.duties(seat).is_empty() }
 
-/// Whether the process `l` has to end: somebody else's seat now, stopped, given up on, or at rest on
-/// what you no longer want it to run on.
+/// Whether `seat` is to be there, with nothing to do, and has no process: it died with its terminal or its
+/// machine, or has yet to come for the first time.
+pub fn World.misses(w: World, seat: u64) -> bool { let s = w.seats[seat]; seat != YOU && s.at is .Off && !s.away && w.duties(seat).is_empty() }
+
+/// Whether the process `l` has to end: somebody else's seat now, stopped, given up on, or with
+/// nothing to do on what you no longer want it to run on.
 pub fn World.over(w: World, l: Life) -> bool {
     let s = w.seats[l.seat]
     if s.epoch != l.epoch { return true }
@@ -28,7 +32,8 @@ pub fn World.over(w: World, l: Life) -> bool {
         .Gone | .Off => true
         .Capped => s.until == HELD
         .Idle => !w.fits(l.seat) || w.rings(l.seat) && !s.ear
-        .Called | .Busy => false
+        .Called => w.arrives(l.seat) && !w.fits(l.seat)
+        .Busy => false
     }
 }
 
@@ -48,6 +53,8 @@ pub fn World.next(w: World, lives: Vec<Life>, now: i64, waits: bool, rests: Vec<
     }
     // One process to a session: an older one goes first.
     for s in 1..w.seats.len() { if !rests.contains(s) && w.rings(s) && !w.spent(s) && (w.listens(s) || !lives.any({ l => l.seat == s })) { return .Some(.Called(s)) } }
+    // Whoever has nothing to do is there all the same, so that everybody can be seen and spoken to.
+    for s in 1..w.seats.len() { if !rests.contains(s) && w.misses(s) && !w.spent(s) && !lives.any({ l => l.seat == s }) { return .Some(.Called(s)) } }
     .None
 }
 
