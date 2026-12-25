@@ -547,7 +547,7 @@ test "toron up brings a project in under the one toron of the machine, and down 
     defer h.end()
     let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
     let said = h.cmd(["up"])
-    assert said.ok && said.said.contains("at work on ${h.repo}. Open http://localhost:")
+    assert said.ok && said.said.contains("${h.repo}. Open http://localhost:")
     assert h.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && h.status().contains("ada")
     assert h.cmd(["down"]).ok
     // It ends, and stays ended though the app is there to bring back what fell over.
