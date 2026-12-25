@@ -99,6 +99,8 @@ priv struct Small {
     loops: bool = false
     /// Whether panes may fail to open or be closed as often as they like then, though not for ever.
     blind: bool = false
+    /// Whether it is said beforehand what has to be seen.
+    scenes: bool = false
 }
 
 priv fn every(w: World) -> Vec<u64> {
@@ -225,6 +227,18 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         for a in 0..w.asks.len() { for by in [YOU, CAPTAIN] { for text in [START_IT, LEAVE_IT, "start"] { if w.asks[a].to == .Some(YOU) { out.push(.Answer { by, epoch: w.seats[by].epoch, ask: a, ok: true, text: text.clone() }) } } } }
         for strangers in [true, false] { out.push(.Routine(.Set { id: .Some(0), set: Routine { strangers, ..w.routines[0].clone() } })) }
         out.push(.Routine(.End(0)))
+    }
+    if m.scenes {
+        for s in [CAPTAIN, CREW, OTHER] {
+            let epoch = w.seats[s].epoch
+            if w.scenes.len() < 2 { for a in 0..w.asks.len() { out.push(.Recipe(.Scenes(.Add { by: s, epoch, of: a, scenes: [NewScene { text: "", run: "" }] }))) } }
+            for n in 0..w.scenes.len() { out.push(.Recipe(.Scenes(.Gone { by: s, epoch, scene: n }))) }
+        }
+        for n in 0..w.scenes.len() {
+            out.push(.Recipe(.Scenes(.Ran { right: [n], wrong: [] })))
+            out.push(.Recipe(.Scenes(.Ran { right: [], wrong: [n] })))
+            if room { out.push(.Ask { by: CAPTAIN, epoch: w.seats[CAPTAIN].epoch, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "", after: [], scenes: [n] }) }
+        }
     }
     out.push(.Shown)
     out
@@ -374,6 +388,7 @@ priv fn walk(name: str, m: Small, most: u64) needs { std.sys.Stdio, std.test.Ass
     show(name, m, sp.try_explore(.{ name: name.clone(), max_states: .Some(most) }).verdict)
 }
 
+test "worlds where it is said what has to be seen" { provide { std.sys.Host } { walk("scenes", Small { asks: 2, epochs: 1, programs: 1, faults: false, scenes: true }, 700_000) } }
 test "calm worlds" { provide { std.sys.Host } { walk("calm", Small { asks: 3, epochs: 2, programs: 1, faults: false, halts: true }, 700_000) } }
 test "two programs" { provide { std.sys.Host } { walk("two programs", Small { asks: 3, epochs: 1, programs: 2, faults: false }, 700_000) } }
 test "faulty worlds" { provide { std.sys.Host } { walk("faulty", Small { asks: 2, epochs: 3, programs: 1 }, 700_000) } }
@@ -890,4 +905,46 @@ test "what is forgotten of GitHub does not come again" {
 test "a program opened from a window starts with nothing of the pane it was opened from" {
     let all = plain([("HOME", "/h"), ("PATH", "/private/x:/bin"), ("REX_BLOCK", "block:7"), ("TMUX", "x"), ("LC_ALL", "C"), ("TORON_HOME", "/t"), ("TORON_KEY", "1.2.x")])
     assert all == ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/h", "LC_ALL=C", "TORON_HOME=/t"]
+}
+
+/// A world with a captain at an objective, a crew, and two scenes that are wrong.
+priv fn staged() -> World {
+    let w = World.new()
+    let _ = w.step(.Join { name: "ada", role: .Captain, model: "a" })
+    let _ = w.step(.Join { name: "bo", role: .Crew, model: "b" })
+    let _ = w.step(.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "all of it", after: [] })
+    let _ = w.step(.Called(1))
+    let _ = w.step(.TurnStart { seat: 1, epoch: 1 })
+    assert w.step(.Recipe(.Scenes(.Add { by: 1, epoch: 1, of: 0, scenes: [NewScene { text: "one", run: "a" }, NewScene { text: "two", run: "b" }] }))) is .None
+    assert w.step(.Recipe(.Scenes(.Ran { right: [], wrong: [0, 1] }))) is .None
+    w
+}
+priv fn hand_out(mut w: World, scenes: Vec<u64>) -> Option<No> { w.step(.Ask { by: 1, epoch: 1, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "work", after: [], scenes: scenes.clone() }) }
+
+test "a captain rests while every scene has somebody on it, and is called when one has nobody" {
+    let w = staged()
+    assert hand_out(mut w, [0]) is .None
+    let _ = w.step(.TurnEnd { seat: 1, epoch: 1 })
+    // One is left out: it goes on.
+    assert w.seats[1].at is .Busy && w.duties(1) == [0]
+    assert hand_out(mut w, [1]) is .None
+    let _ = w.step(.TurnEnd { seat: 1, epoch: 1 })
+    assert w.seats[1].at is .Idle && !w.rings(1)
+    // Whoever is at work shows a fault nobody thought of.
+    let _ = w.step(.Take { seat: 2, asks: [1] })
+    let _ = w.step(.Called(2))
+    let _ = w.step(.TurnStart { seat: 2, epoch: 1 })
+    assert w.step(.Recipe(.Scenes(.Add { by: 2, epoch: 1, of: 0, scenes: [NewScene { text: "three", run: "c" }] }))) is .None
+    assert !w.rings(1)
+    let _ = w.step(.Recipe(.Scenes(.Ran { right: [], wrong: [2] })))
+    assert w.rings(1) && w.board(0).contains("scene 2: three (from bo)")
+}
+
+test "nobody says that it is over while a scene is wrong" {
+    let w = staged()
+    assert w.step(.Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" }) == .Some(.Unseen)
+    let _ = w.step(.Recipe(.Scenes(.Ran { right: [0], wrong: [] })))
+    assert w.step(.Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" }) == .Some(.Unseen)
+    assert w.step(.Recipe(.Scenes(.Gone { by: 1, epoch: 1, scene: 1 }))) is .None
+    assert w.step(.Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" }) is .None
 }

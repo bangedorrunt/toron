@@ -37,7 +37,7 @@ pub fn House.round(h: House) -> Option<Round> {
     for p in ids {
         let asks: Vec<Job> = []
         for a in h.world.programs[p].asks {
-            let check = if h.world.asks[a].kind is .Work { check, .. } { check.clone() } else { "" }
+            let check = h.world.check_of(a)
             asks.push(Job { id: a, text: h.world.asks[a].text.clone(), check })
         }
         let by = if h.world.owner(p) is .Some(s) { h.world.seats[s].name.clone() } else { "nobody" }

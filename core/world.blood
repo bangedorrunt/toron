@@ -154,6 +154,8 @@ pub struct Ask {
     /// hang below it, notes left out, and whether a program for it is with the tree.
     pub below: u64 = 0
     pub flying: bool = false
+    /// The scenes it is to make right.
+    pub scenes: Vec<u64> = []
 }
 
 @derive(Copy, Eq, Hash, Show, std.Json)
@@ -190,6 +192,7 @@ pub struct World {
     /// unsaved changes in the way. Empty when all is well.
     pub halt: str = ""
     pub limits: Limits = Limits {}
+    pub scenes: Vec<Scene> = []
 }
 
 /// How you want a captain: what `Seat` says of the same names.
@@ -237,7 +240,7 @@ pub enum In {
     Retire { seat: u64 }
     /// `by` raises an ask in pursuit of `parent`, which it owes. `to` `None`: up the tree, or for
     /// work, whichever crew takes it.
-    Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
+    Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false, scenes: Vec<u64> = [] }
     /// You have seen the plan, and it may start.
     Go { ask: u64 }
     Answer { by: u64, epoch: u64, ask: u64, ok: bool, text: str }
@@ -300,6 +303,8 @@ pub enum No {
     Elsewhere
     /// Somebody here has that name, or it is no name for files and git either.
     BadName
+    /// Something that has to be seen cannot be seen yet.
+    Unseen
 }
 
 pub fn World.new() -> World {
@@ -349,8 +354,8 @@ pub fn World.in_flight(w: World, a: u64) -> bool { w.asks[a].flying }
 /// Whether somebody could act on `a` now: it is open, nothing below it is, what it comes after has
 /// ended, and it is not with the tree.
 pub fn World.ready(w: World, a: u64) -> bool {
-    // A child cannot start before its parent may.
-    w.open(a) && !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)
+    // A child cannot start before its parent may. Whoever leads is called too when something is wrong that nobody is on.
+    w.open(a) && (!w.has_open_child(a) || !w.bare(a).is_empty()) && !w.in_flight(a) && w.may_start(a)
 }
 
 pub fn World.may_start(w: World, a: u64) -> bool {
@@ -731,7 +736,7 @@ priv fn World.hand(mut w: World, seat: u64) -> bool {
     !duties.is_empty()
 }
 
-priv fn World.live(w: World, seat: u64, epoch: u64) -> Option<No> {
+fn World.live(w: World, seat: u64, epoch: u64) -> Option<No> {
     if seat >= w.seats.len() { return .Some(.Unknown) }
     if seat == YOU { return .None }
     if w.seats[seat].at is .Gone || w.seats[seat].epoch != epoch { return .Some(.Stale) }
@@ -956,7 +961,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 w.vacate(s)
             }
         }
-        .Ask { by, epoch, parent, to, kind, text, after, plan } => {
+        .Ask { by, epoch, parent, to, kind, text, after, plan, scenes } => {
             if w.live(by, epoch) is .Some(no) { return .Some(no) }
             if parent is .Some(p) {
                 if p >= w.asks.len() { return .Some(.Unknown) }
@@ -968,13 +973,14 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             }
             if to is .Some(s) && (s >= w.seats.len() || w.seats[s].at is .Gone) { return .Some(.Unknown) }
             if kind is .Review { .. } { return .Some(.NotNow) }
+            for s in scenes { if s >= w.scenes.len() || w.scenes[s].gone { return .Some(.Unknown) } }
             if to is .Some(s) && w.seats[s].role is .Neighbour && !(kind is .Reply { .. }) { return .Some(.Elsewhere) }
             for b in after {
                 if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }
             }
             // Only a captain plans, and only what you want is held for you.
             if plan && (by != YOU || parent is .Some(_) || !(kind is .Reply { .. }) || !(to is .Some(s) && w.seats[s].role is .Captain)) { return .Some(.NotNow) }
-            let n = w.add(Ask { parent, after: after.clone(), to, kind: kind.clone(), text: text.clone(), held: plan, yours: by == YOU && parent is .Some(_) && kind is .Reply { .. } })
+            let n = w.add(Ask { parent, after: after.clone(), to, kind: kind.clone(), text: text.clone(), held: plan, scenes: scenes.clone(), yours: by == YOU && parent is .Some(_) && kind is .Reply { .. } })
             if to is .None && !(kind is .Work { .. }) { w.asks[n].to = .Some(w.up(n)) }
         }
         .Go(ask) => {
@@ -993,6 +999,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 .Note => return .Some(.NotNow)
                 .Reply { .. } => {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
+                    if ok && by != YOU && !w.amiss(ask).is_empty() { return .Some(.Unseen) }
                     w.finish(ask, .Paid(text.clone()))
                     if !ok { w.fell(ask) }
                     w.served(ask, ok, text)
