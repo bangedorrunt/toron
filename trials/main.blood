@@ -1,6 +1,6 @@
 namespace trials
 
-priv const USAGE: str = "$STORM\n$LANDING\n$NEIGHBOURS\n$HARNESS\n$MIXED\n$MUTANTS\n$PAGE\n$STEER"
+priv const USAGE: str = "$STORM\n$LANDING\n$NEIGHBOURS\n$HARNESS\n$MIXED\n$MUTANTS\n$PAGE"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -10,10 +10,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "agent" => return agent(at(args, 1, ""))?
             "crew" => return plays({ b => crew(b) })
             "captain" => return plays({ b => captain(b) })
-            "steer-crew" => return plays({ b => steer_crew(b) })
-            "steer-new" => return plays({ b => steer_new(b) })
-            "steer-today" => return plays({ b => steer_today(b) })
-            "steer-scenes" => return plays({ b => steer_scenes(b) })
             "sayer" => return plays({ b => sayer(b) })
             "page" if args.len() == 2 => return page(args[1])?
             "mutants" => return mutants(at(args, 1, ""))?
@@ -30,7 +26,6 @@ pub fn main() -> u8 needs { std.sys.Host } {
         match args[0] {
             "storm" => storm(toron, more)?
             "landing" => landing(toron, more)?
-            "steer" => steer(args[1..].to_vec())?
             "neighbours" => neighbours(toron, more)?
             _ => { say(USAGE); 1 }
         }

@@ -47,19 +47,18 @@ priv fn World.lead(w: World, seat: u64) -> str {
         let more = crew[i].most - std.num.min(crew[i].most, w.has(seat, i))
         if more > 0 { with.push("up to $more more crew on ${crew[i].on}, who come by themselves when you hand out work") }
     }
-    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works. Then somebody who had no part in it looks for what is not so; what they find has to be mended before it is over.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
+    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
 }
 
 /// One ask as its owner reads it.
 pub fn World.brief_of(w: World, a: u64) -> str {
     let ask = w.asks[a]
-    if ask.kind is .Whole { .. } { return "Ask $a, whether it is met: somebody wanted what stands below, and it is said to be there. You neither planned nor built it. Take it sentence by sentence, and for each run what would show that it is not so, on the code as it is now: a command that starts with $$ in look runs in the repository. Try hardest where two of its rules meet, and where something is empty, odd or wrong. Change no code. Answer with ok false and every fault you found, each with the words it breaks, the command, what that says and what it should say; or with ok true when you tried all of it and found none.\n\n${w.asks[ask.parent ?? a].text}\n" }
     let s = "Ask $a, ${w.kind_word(a)} for ${w.name(w.asker(a))}: ${ask.text}\n"
     match ask.kind {
         .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
         .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
         .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. What you look at has it in. Answer with ok false and what has to change, or with ok true when nothing does. The change itself:\n${w.programs[p].patch}\n")
-        .Whole { .. } | .Note => {}
+        .Note => {}
     }
     for j in w.jobs { for l in j.links { if l.ask == a { s.push("  It is the step \"${j.run.recipe.steps[l.step].name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.\n") } } }
     if ask.held { s.push("  The person wants to see the plan before anything is built. Raise its parts as work, each with its goal and its check, and say in a few words how it goes together; nobody starts on them until the person says yes. toron shows the plan and asks for that yes itself, so do not ask whether to go ahead; ask only what you need for the plan. Then end your turn.\n") }
@@ -104,5 +103,5 @@ pub fn World.name(w: World, s: Option<u64>) -> str {
 }
 
 pub fn World.kind_word(w: World, a: u64) -> str {
-    match w.asks[a].kind { .Work { .. } => "work", .Reply { .. } => "question", .Review { .. } => "review", .Whole { .. } => "whether it is met", .Note => "note" }
+    match w.asks[a].kind { .Work { .. } => "work", .Reply { .. } => "question", .Review { .. } => "review", .Note => "note" }
 }

@@ -116,9 +116,6 @@ pub enum Kind {
     Reply { choices: Vec<str> }
     /// A verdict on exactly the program numbered `program`.
     Review { program: u64 }
-    /// Whether an objective is met, from somebody who neither planned nor built it. `said` is what whoever
-    /// led it would answer.
-    Whole { said: str }
     /// Something to know. It asks for nothing and closes when it is handed over.
     Note
 }
@@ -965,12 +962,12 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if p >= w.asks.len() { return .Some(.Unknown) }
                 if !w.open(p) { return .Some(.Ended) }
                 if w.asks[p].to != .Some(by) && by != YOU { return .Some(.NotYours) }
-                if w.asks[p].kind is .Note | .Review { .. } | .Whole { .. } || w.in_flight(p) { return .Some(.NotNow) }
+                if w.asks[p].kind is .Note | .Review { .. } || w.in_flight(p) { return .Some(.NotNow) }
             } else if by != YOU {
                 return .Some(.NotYours)
             }
             if to is .Some(s) && (s >= w.seats.len() || w.seats[s].at is .Gone) { return .Some(.Unknown) }
-            if kind is .Review { .. } | .Whole { .. } { return .Some(.NotNow) }
+            if kind is .Review { .. } { return .Some(.NotNow) }
             if to is .Some(s) && w.seats[s].role is .Neighbour && !(kind is .Reply { .. }) { return .Some(.Elsewhere) }
             for b in after {
                 if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }
@@ -996,23 +993,10 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 .Note => return .Some(.NotNow)
                 .Reply { .. } => {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
-                    if ok && by != YOU && w.eyes(ask) is .Some(who) {
-                        // Whoever split it does not say that it is whole.
-                        let _ = w.add(Ask { parent: .Some(ask), to: .Some(who), kind: .Whole { said: text.clone() }, text: "Is it so?" })
-                        w.did(by)
-                        return .None
-                    }
                     w.finish(ask, .Paid(text.clone()))
                     if !ok { w.fell(ask) }
                     w.served(ask, ok, text)
                     if by == YOU && ok { w.let_in(ask, text) }
-                }
-                .Whole { said } => {
-                    let said = said.clone()
-                    let of = w.asks[ask].parent ?? return .Some(.NotNow)
-                    w.finish(ask, .Paid(text.clone()))
-                    // With more raised in between it is said too soon.
-                    if ok && !w.open_work_below(of) { w.finish(of, .Paid(said.clone())); w.served(of, true, said) }
                 }
                 .Review(program) => {
                     w.finish(ask, .Paid(text.clone()))
@@ -1026,7 +1010,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }
             if w.asker(ask) != .Some(by) && by != YOU { return .Some(.NotYours) }
-            if w.asks[ask].kind is .Review { .. } | .Whole { .. } { return .Some(.NotNow) }
+            if w.asks[ask].kind is .Review { .. } { return .Some(.NotNow) }
             w.dropped(ask, why)
             w.served(ask, false, if why == "" { "it was taken back" } else { why })
         }
@@ -1152,27 +1136,6 @@ priv fn World.review(mut w: World, p: u64, to: Option<u64>) {
 
 /// Whether you want to see `p` before it goes to main.
 fn World.for_you(w: World, p: u64) -> bool { w.leader(w.programs[p].asks[0]) is .Some(c) && w.seats[c].first }
-
-/// Who is to say whether the objective `a` is met, before whoever leads it may: somebody that had no part
-/// in it, on another model if there is one. `None`: nothing was built for it, nobody is left who had no
-/// part, or it was looked at often enough.
-pub fn World.eyes(w: World, a: u64) -> Option<u64> {
-    if w.asks[a].parent is .Some(_) || !(w.asks[a].kind is .Reply { .. }) { return .None }
-    let its = [i for i in (a + 1)..w.asks.len() if w.within(i, a)]
-    if !its.any({ i => w.asks[i].kind is .Work { .. } && w.asks[i].end is .Paid { .. } }) { return .None }
-    let looked: u64 = 0
-    for i in its { if w.asks[i].kind is .Whole { .. } { looked += 1 } }
-    if looked >= w.limits.reds.to_u64() { return .None }
-    let best: Option<u64> = .None
-    let most: u64 = 0
-    for s in 1..w.seats.len() {
-        if w.asks[a].to == .Some(s) || w.seats[s].at is .Gone || w.seats[s].role is .Neighbour | .Captain { continue }
-        if its.any({ i => w.asks[i].to == .Some(s) && w.asks[i].kind is .Work { .. } }) { continue }
-        let rank = 1 + if w.seats[s].role is .Reviewer { 2 } else { 0 } + if !w.seats.any({ x => x.model == w.seats[s].model && x.of == .Some(w.asks[a].to ?? YOU) }) { 1 } else { 0 }
-        if rank > most { best = .Some(s); most = rank }
-    }
-    best
-}
 
 /// A seat that can review what `by` wrote: a reviewer on another model, else up the tree.
 priv fn World.reviewer(w: World, by: u64) -> Option<u64> {

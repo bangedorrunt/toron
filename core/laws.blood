@@ -95,7 +95,6 @@ pub fn World.landed(w: World, a: u64) -> bool {
 
 /// The first law a step breaks. `x` was accepted.
 pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
-    if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.eyes(ask) is .Some(_) && !now.open(ask) { return .Some("whoever led it does not say that it is whole while somebody new can look") }
     for a in 0..was.asks.len() {
         if !was.open(a) && was.asks[a].end != now.asks[a].end { return .Some("what ended stays as it ended") }
         if was.open(a) && !now.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Paid { .. } && was.open_work_below(a) { return .Some("nothing closes over open work") }
