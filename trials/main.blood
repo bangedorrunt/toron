@@ -11,6 +11,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "crew" => return plays({ b => crew(b) })
             "captain" => return plays({ b => captain(b) })
             "steer-crew" => return plays({ b => steer_crew(b) })
+            "steer-new" => return plays({ b => steer_new(b) })
             "steer-today" => return plays({ b => steer_today(b) })
             "steer-scenes" => return plays({ b => steer_scenes(b) })
             "sayer" => return plays({ b => sayer(b) })

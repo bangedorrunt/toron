@@ -14,17 +14,19 @@ pub const STEER: str = "steer TORON today|scenes SEED [MISSED CROSS BREAKS FALSE
 priv const RULES: u64 = 24
 priv const PACK: u64 = 3
 
-priv struct Dice { missed: Vec<bool>, cross: Vec<bool>, breaks: Vec<Option<u64>>, false_scene: Vec<bool> }
+priv struct Dice { missed: Vec<bool>, blind: Vec<bool>, sees: Vec<bool>, cross: Vec<bool>, breaks: Vec<Option<u64>>, false_scene: Vec<bool> }
 
-priv fn throw(seed: u64, missed: u64, cross: u64, breaks: u64, bad: u64) -> Dice {
+priv fn throw(seed: u64, missed: u64, cross: u64, breaks: u64, bad: u64, blind: u64, sees: u64) -> Dice {
     let r = std.rand.seeded(seed)
-    let d = Dice { missed: [], cross: [], breaks: [], false_scene: [] }
+    let d = Dice { missed: [], blind: [], sees: [], cross: [], breaks: [], false_scene: [] }
     for i in 0..RULES {
         d.missed.push(r.below(100) < missed)
         d.cross.push(r.below(100) < cross)
         let other = r.below(RULES)
         d.breaks.push(if r.below(100) < breaks && other != i { .Some(other) } else { .None })
         d.false_scene.push(r.below(100) < bad)
+        d.blind.push(r.below(100) < blind)
+        d.sees.push(r.below(100) < sees)
     }
     d
 }
@@ -32,7 +34,7 @@ priv fn throw(seed: u64, missed: u64, cross: u64, breaks: u64, bad: u64) -> Dice
 priv fn dice() -> Dice needs { std.sys.Host } {
     let a = read("${std.sys.Env.var("HOME") ?? ""}/dice").trim().split(" ")
     let n = [std.text.parse_u64(x) ?? 0 for x in a]
-    throw(n[0], n[1], n[2], n[3], n[4])
+    throw(n[0], n[1], n[2], n[3], n[4], n[5], n[6])
 }
 
 /// One call of a model: it takes its time, and is counted, with how much it was handed.
@@ -116,10 +118,32 @@ pub fn steer_today(brief: str) needs { std.sys.Host } {
     for a in asked(brief) {
         if a.n != 0 { let _ = uses("captain", "answer", "{\"ask\":${a.n},\"text\":\"go on\"}"); continue }
         if !brief.contains("settled, ask") { let _ = uses("captain", "ask", work_for([i for i in 0..RULES if !d.missed[i]], false, [], "today")); continue }
+        // What somebody new found, as far as it was not raised since.
+        let told = brief.split("-> not so: ")
+        if told.len() > 1 {
+            let last = told[told.len() - 1].clone()
+            let named = [std.text.parse_u64(x) ?? 0 for x in last.split("\n")[0].split(" ") if x != ""]
+            if !last.contains("settled, ask") && !named.is_empty() { let _ = uses("captain", "ask", work_for(named, true, [], "today")); continue }
+        }
         let said = uses("captain", "look", "{\"what\":[${std.json.encode("$$ ${the_book()}")}]}")
-        let left = [i for i in 0..RULES if said.contains("LEFT $i\n")]
+        let left = [i for i in 0..RULES if said.contains("LEFT $i\n") && !(d.missed[i] && d.blind[i])]
         if left.is_empty() { let _ = uses("captain", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"all of it works\"}") }
         else { let _ = uses("captain", "ask", work_for(left, true, [], "today")) }
+    }
+}
+
+/// Somebody new: tries the whole, and names what it sees. The second time it sees the rest.
+pub fn steer_new(brief: str) needs { std.sys.Host } {
+    let d = dice()
+    thinks("crew", brief)
+    let mark = "${std.sys.Env.var("HOME") ?? ""}/looked"
+    let again = there(mark)
+    let _ = runs("/", [], ["touch", mark.clone()])
+    for a in asked(brief) {
+        let said = uses("crew", "look", "{\"what\":[${std.json.encode("$$ ${the_book()}")}]}")
+        for _ in 0..8 { thinks("crew", said) }
+        let left = [i for i in 0..RULES if said.contains("LEFT $i\n") && (again || d.sees[i])]
+        let _ = uses("crew", "answer", "{\"ask\":${a.n},\"ok\":${left.is_empty()},\"text\":\"not so: ${std.text.join(["$i" for i in left], " ")}\"}")
     }
 }
 
@@ -151,7 +175,7 @@ pub fn steer_scenes(brief: str) needs { std.sys.Host } {
         let bare = [i for i in 0..RULES if brief.contains("nobody is on it: scene $i:")]
         if !bare.is_empty() { let _ = uses("captain", "ask", work_for(bare, true, bare, "scenes")); continue }
         let said = uses("captain", "look", "{\"what\":[${std.json.encode("$$ ${the_book()}")}]}")
-        let left = [i for i in 0..RULES if said.contains("LEFT $i\n")]
+        let left = [i for i in 0..RULES if said.contains("LEFT $i\n") && !(d.missed[i] && d.blind[i])]
         if left.is_empty() { let _ = uses("captain", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"all of it works\"}") }
         else { let _ = uses("captain", "ask", work_for(left, true, [], "today")) }
     }
@@ -160,11 +184,11 @@ pub fn steer_scenes(brief: str) needs { std.sys.Host } {
 priv fn arg(args: Vec<str>, i: u64, other: str) -> str { if i < args.len() { args[i].clone() } else { other.clone() } }
 
 pub fn steer(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
-    let way = args[1].clone()
+    let way = if args[1] == "fresh" { "today" } else { args[1].clone() }
     let h = House.bare(args[0])?
     h.link("steer-crew")?
     h.link("steer-$way")?
-    write("${h.top}/home/dice", "${args[2]} ${arg(args, 3, "35")} ${arg(args, 4, "20")} ${arg(args, 5, "10")} ${arg(args, 6, "10")}\n")?
+    write("${h.top}/home/dice", "${args[2]} ${arg(args, 3, "35")} ${arg(args, 4, "20")} ${arg(args, 5, "10")} ${arg(args, 6, "10")} ${arg(args, 7, "80")} ${arg(args, 8, "67")}\n")?
     write("${h.repo}/convention", "half-even\n")?
     write("${h.repo}/.toron-check", "test -s convention\n")?
     let _ = h.git(["add", "-A"])
@@ -172,6 +196,8 @@ pub fn steer(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
     h.up()?
     h.tell(.Join { name: "ada", role: .Captain, model: "sh:steer-$way" })?
     for c in 0..3 { h.tell(.Join { name: "crew$c", role: .Crew, model: "sh:steer-crew" })? }
+    h.link("steer-new")?
+    h.tell(.Join { name: "rae", role: .Reviewer, model: "sh:steer-new" })?
     let from = now()
     let _ = h.ask(.Some(1u64), "have all ${RULES} rules of the book hold")?
     let first: i64 = 0
@@ -189,7 +215,7 @@ pub fn steer(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
     }
     let works = [a.reds for a in w.asks if a.kind is .Work { .. }].len()
     let mends = [a.reds for a in w.asks if a.kind is .Work { .. } && a.text.starts_with("mend")].len()
-    say("$way\t${args[2]}\t${if done { "over" } else { "NOT OVER" }}\t${took / 100}\t$lead\t$crews\t${led / 1000}\t${read / 1000}\t$works\t$mends\t$wrong")
+    say("${args[1]}\t${args[2]}\t${if done { "over" } else { "NOT OVER" }}\t${took / 100}\t$lead\t$crews\t${led / 1000}\t${read / 1000}\t$works\t$mends\t$wrong")
     if !done { say("kept ${h.top}"); return 1 }
     h.end()
     0
