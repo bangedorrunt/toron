@@ -12,7 +12,7 @@ namespace toron
 pub bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random }
 
 /// `vars` is the environment that commands run in.
-pub struct Works { repo: str, house: str, name: str, vars: Vec<(str, str)> = [], scenes: Vec<SceneAt> = [] }
+pub struct Works { repo: str, house: str, name: str, vars: Vec<(str, str)> = [] }
 
 /// As the environment of a seat says.
 pub fn Works.here() -> Works needs { std.sys.Env } {
@@ -235,7 +235,7 @@ pub fn forget(repo: str) needs { std.sys.Process } {
 
 /// A folder to build and run in, warm from whoever had it last. There are a few, for everybody; the
 /// next one is only made when all others are taken.
-linear struct Bench { dir: str, vars: Vec<(str, str)>, lock: std.os.Fd }
+priv linear struct Bench { dir: str, vars: Vec<(str, str)>, lock: std.os.Fd }
 
 /// One for every four cores; two at least, so that one long run does not hold up everybody.
 priv fn benches() -> u64 needs { std.sys.Process } {
@@ -244,7 +244,7 @@ priv fn benches() -> u64 needs { std.sys.Process } {
 }
 
 /// The next free bench, with `rev` on it. What git ignores stays: that is the build.
-fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refused } {
+priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refused } {
     let n: u64 = 0
     let most: u64 = 0
     loop {
@@ -276,7 +276,7 @@ priv fn Works.make_room(w: Works, mine: u64) needs { std.sys.Fs, std.sys.Process
     }
 }
 
-fn Bench.leave(move b: Bench) needs { std.sys.Fs } {
+priv fn Bench.leave(move b: Bench) needs { std.sys.Fs } {
     let Bench { lock, .. } = move b
     std.sys.Fs.close_quiet(move lock)
 }
@@ -319,7 +319,7 @@ priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
 priv fn bare(s: str) -> str { s.trim_end().replace("\u{1B}", "\\e") }
 
 /// The two ends of what is too long.
-fn short(s: str, most: u64) -> str {
+priv fn short(s: str, most: u64) -> str {
     if s.len() <= most { return s.clone() }
     let a = std.text.floor_char_boundary(s, most / 2)
     let b = std.text.floor_char_boundary(s, s.len() - most / 2)
@@ -637,12 +637,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
         // Nothing of its own is left over what everybody has.
         let _ = git(w.repo, ["update-ref", "-d", open_ref(w.name)])?
     } else if ran.ok {
-        let ends = run_scenes(dir, w.scenes)
-        if !after_change(ends, mut said) { return Outcome { rev: open, patch, runs: true, said } }
-        if w.join(mut m, tree, tip, why)? {
-            said.push("JOINED: everyone builds on it from now on.")
-            let _ = try std.sys.Fs.write(w.file("ran"), std.bytes.of_str(std.json.encode(sums(ends))))
-        } else {
+        if w.join(mut m, tree, tip, why)? { said.push("JOINED: everyone builds on it from now on.") } else {
             said.push("Others keep joining in between. Yours is kept: make a change without edits to join on top of theirs.")
             late = true
         }

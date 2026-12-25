@@ -4,8 +4,7 @@ namespace toron
 
 priv const TOOLS: str = r#"
 [{"name":"inbox","description":"What you owe now, why it exists and what is settled around it. Read it when you start and whenever you are told there is news.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer","description":"Only this ask, whoever owes it."}}}},
-{"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."},"scenes":{"type":"array","items":{"type":"integer"},"description":"For work: the scenes it has to make right. Then it needs no check of its own."}},"required":["kind","text"]}}},"required":["asks"]}},
-{"name":"scenes","description":"Say what one will see when all of it works: each a line of words and a command of the shell that ends well only then. They belong to the whole objective. They are run in the repository; $T is an empty folder for files of their own; compare whole outputs, as with diff. toron runs them at once and tells you how each stands, and again after every change. Anybody at work on the objective may add one that shows a fault; only whoever leads takes one back.","inputSchema":{"type":"object","properties":{"under":{"type":"integer"},"add":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"run":{"type":"string"}},"required":["text","run"]}},"drop":{"type":"array","items":{"type":"integer"}}}}},
+{"name":"ask","description":"Raise asks in pursuit of one you owe: a question, work for crews, or a note. Work needs a check, the command that passes on main when it is done. Raise several at once to have them done side by side. You are told when they end; end your turn while you wait.","inputSchema":{"type":"object","properties":{"under":{"type":"integer","description":"The ask of yours these are for. Leave out when you owe only one."},"asks":{"type":"array","items":{"type":"object","properties":{"kind":{"enum":["question","work","note"]},"text":{"type":"string"},"to":{"type":"string","description":"A name. Leave out for work to go to any crew, and for a question to go to whoever wanted this."},"check":{"type":"string"},"review":{"type":"boolean"},"choices":{"type":"array","items":{"type":"string"}},"after":{"type":"array","items":{"type":"integer"},"description":"Asks that must end first."},"then":{"type":"boolean","description":"Comes after the one before it in this list."}},"required":["kind","text"]}}},"required":["asks"]}},
 {"name":"answer","description":"Answer a question or give a review's verdict. For a review, ok false sends the program back with your text as the reason; for anything else, ok false says that it could not be done.","inputSchema":{"type":"object","properties":{"ask":{"type":"integer"},"text":{"type":"string"},"ok":{"type":"boolean"}},"required":["ask","text"]}},
 {"name":"look","description":"Read code or run something, many at once: ask for all you need in one call. Each entry is the name of a function or type (`Store::results`), a file, `file:10-80`, a pattern (`/regex/`), a file somebody handed over with their words, by its whole path, pictures too, or `$ command`, run in the repository as it is now with your changes in it.","inputSchema":{"type":"object","properties":{"what":{"type":"array","items":{"type":"string"}}},"required":["what"]}},
 {"name":"change","description":"Change the code: all edits of one call go in together, across files, with tests that fail without it: one for each case the goal names, and one for what goes wrong when it is given something odd. The answer is everything the change causes: it is formatted, built and tested for you, your tries are run for real, and you are shown the code that reads what you changed and what other agents changed meanwhile. A green change joins the shared code at once. Make a whole change in one call; small steps cost more.","inputSchema":{"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"file":{"type":"string"},"find":{"type":"string","description":"Text that stands in the file once, exactly; leave out to add to the end of the file, or to make a new one."},"replace":{"type":"string"},"all":{"type":"boolean"},"remove":{"type":"boolean","description":"The file goes away. Followed by an edit that makes it, it is written anew."}},"required":["file"]}},"tries":{"type":"array","items":{"type":"string"},"description":"Shell commands that show it working as whoever uses it would run it."},"why":{"type":"string","description":"What this change does, in one line."}},"required":["edits"]}},
@@ -47,20 +46,14 @@ pub fn works_word(repo: str, house: str, name: str, tool: str, args: str) -> u8 
 }
 
 /// Uses a tool, here or at the daemon.
-pub fn Works.use_tool(as_is: Works, c: Caller, name: str, args: str) -> Said needs { Machine } {
-    let w = as_is.clone()
+pub fn Works.use_tool(w: Works, c: Caller, name: str, args: str) -> Said needs { Machine } {
     if name == "change" {
         // A change that is for no open work would stay on the tip for ever and never land.
         let work = std.json.decode<Work>(c.call("GET", "/work", "") catch { _ => return Said { text: "toron does not answer; try again.", bad: true } }) ?? Work {}
         if work.asks.is_empty() { return Said { text: "Not done: you owe no work now, so nobody would get what you change. What you sent lands by itself; work for others is raised with ask.", bad: true } }
         w.now_at(work) catch { Refused { why } => return Said { text: "Not done: $why.", bad: true } }
-        w = Works { repo: w.repo.clone(), house: w.house.clone(), name: w.name.clone(), vars: w.vars.clone(), scenes: work.scenes.clone() }
-        let _ = try std.sys.Fs.remove(w.file("ran"))
     }
-    if w.tool(name, args) is .Some(text) {
-        let ends = std.sys.Fs.read_text(w.file("ran")) ?? ""
-        if name == "change" && ends != "" { let _ = try c.call("POST", "/tool/ran", ends) }
-        return Said { text: text.clone(), bad: text.starts_with("Not done: ") } }
+    if w.tool(name, args) is .Some(text) { return Said { text: text.clone(), bad: text.starts_with("Not done: ") } }
     let body = args.clone()
     if name == "send" {
         let a = std.json.decode<FinishArgs>(args) catch { std.json.Bad { field, expected, found, .. } => return Said { text: unfit(name, field, expected, found is .Missing), bad: true } }
@@ -68,7 +61,6 @@ pub fn Works.use_tool(as_is: Works, c: Caller, name: str, args: str) -> Said nee
         body = "{\"asks\":${std.json.encode(a.asks)},\"patch\":${std.json.encode(patch)}}"
     }
     let said = c.call("POST", "/tool/$name", body) catch { _ => return Said { text: "toron does not answer; try again.", bad: true } }
-    if name == "scenes" { return w.say_scenes(c, std.json.decode<Said>(said) ?? Said { text: said }) }
     std.json.decode<Said>(said) ?? Said { text: said }
 }
 

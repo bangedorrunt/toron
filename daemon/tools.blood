@@ -5,7 +5,7 @@ namespace toron
 @derive(std.Json)
 priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
 @derive(std.Json)
-priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool>, scenes: Option<Vec<u64>> }
+priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
 @derive(std.Json)
 priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool> }
 @derive(std.Json)
@@ -51,14 +51,11 @@ fn sorry(no: core.No) -> str {
         .BadName => "A name is one word of letters, digits, - and _ that nobody here has yet."
         .Elsewhere => "That agent is another repository: ask it a question, what has to change there included."
         .BadOrder => "An ask can only come after others under the same ask."
-        .Unseen => "It is not over: some of what has to be seen cannot be seen yet. Your inbox says which."
     }
 }
 
 priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> str needs { std.sys.Fs } fails { std.json.Bad, HouseError } {
     match name {
-        "scenes" => h.say_scenes(now, seat, epoch, args)?
-        "ran" => { let a = std.json.decode<Ends>(args)?; let _ = try h.tell(now, .Recipe(.Scenes(.Ran { right: a.right, wrong: a.wrong }))); "" }
         "inbox" => {
             let a = std.json.decode<InboxArgs>(args)?
             if a.ask is .Some(n) { return if n < h.world.asks.len() { h.world.brief_of(n) } else { sorry(.Unknown) } }
@@ -82,9 +79,9 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
                     "note" => .Note
                     _ => .Reply { choices: one.choices ?? [] }
                 }
-                if kind is .Work { check, .. } && check == "" && (one.scenes ?? []).is_empty() { return "${said(ids)}Work needs a check: the command that passes on main when it is done." }
+                if kind is .Work { check, .. } && check == "" { return "${said(ids)}Work needs a check: the command that passes on main when it is done." }
                 let id = h.world.asks.len()
-                h.tell(now, .Ask { by: seat, epoch, parent, to, kind, text: one.text.clone(), after, scenes: one.scenes ?? [] })?
+                h.tell(now, .Ask { by: seat, epoch, parent, to, kind, text: one.text.clone(), after })?
                 ids.push(id)
             }
             "${said(ids)}End your turn when nothing else is yours to do; you are called when they end."
@@ -118,7 +115,7 @@ priv fn said(ids: Vec<u64>) -> str {
 }
 
 /// The one open ask `seat` could mean when it names none.
-fn House.only_ask(h: House, seat: u64) -> Option<u64> {
+priv fn House.only_ask(h: House, seat: u64) -> Option<u64> {
     let one: Option<u64> = .None
     for a in 0..h.world.asks.len() {
         if !h.world.open(a) || h.world.asks[a].to != .Some(seat) || h.world.asks[a].kind is .Note { continue }

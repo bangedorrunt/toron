@@ -45,7 +45,6 @@ pub struct Work {
     pub asks: Vec<u64> = [], pub goal: str = "", pub dead: Vec<u64> = []
     /// What a neighbour owes.
     pub words: Vec<Owed> = []
-    pub scenes: Vec<SceneAt> = []
 }
 
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and

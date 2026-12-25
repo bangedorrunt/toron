@@ -36,13 +36,10 @@ pub enum Cook {
     Again { job: u64, step: u64 }
     Skip { job: u64, step: u64 }
     Stop { job: u64 }
-    /// About what has to be seen. (It has no place among `In`, which Blood 0.0.19 can take no more of.)
-    Scenes(Sighting)
 }
 
 fn World.cook(mut w: World, does: Cook) -> Option<No> {
     match does {
-        .Scenes(x) => return w.shows(x)
         .Keep { id, text } => {
             let r = flow.Recipe.of(text) catch { flow.Wrong { .. } => return .Some(.NotNow) }
             for i in 0..w.recipes.len() { if !w.recipes[i].gone && same(w.recipes[i].name, r.name) && id != .Some(i) { return .Some(.BadName) } }

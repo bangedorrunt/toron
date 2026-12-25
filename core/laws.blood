@@ -27,11 +27,6 @@ pub fn World.broken(w: World) -> Option<str> {
         // An idle seat that has been told of a duty would sit on it for ever.
         if w.ready(a) && ask.told && ask.to is .Some(s) && s != YOU && w.seats[s].at is .Idle && !w.rings(s) { return .Some("a duty always rings an idle seat") }
     }
-    for a in 0..w.asks.len() {
-        if w.asks[a].parent is .Some(_) || w.asks[a].held { continue }
-        // What the plan does not cover rests on nobody.
-        if w.open(a) && w.asks[a].to is .Some(s) && s != YOU && w.seats[s].at is .Idle && !w.bare(a).is_empty() && !w.rings(s) { return .Some("a scene that is wrong and that nobody is on calls whoever leads") }
-    }
     if open && !movable { return .Some("while anything is open, somebody can act") }
     for s in 1..w.seats.len() {
         let c = w.seats[s].of ?? continue
@@ -100,7 +95,7 @@ pub fn World.landed(w: World, a: u64) -> bool {
 
 /// The first law a step breaks. `x` was accepted.
 pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
-    if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.asks[ask].parent is .None && !was.amiss(ask).is_empty() { return .Some("nobody but you says it is over while something cannot be seen") }
+    if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.eyes(ask) is .Some(_) && !now.open(ask) { return .Some("whoever led it does not say that it is whole while somebody new can look") }
     for a in 0..was.asks.len() {
         if !was.open(a) && was.asks[a].end != now.asks[a].end { return .Some("what ended stays as it ended") }
         if was.open(a) && !now.open(a) && now.asks[a].kind is .Work { .. } && now.asks[a].end is .Paid { .. } && was.open_work_below(a) { return .Some("nothing closes over open work") }
@@ -189,7 +184,6 @@ priv fn World.idle_hand(w: World, a: u64) -> bool {
     if w.asks[a].kind is .Note { return false }
     for i in 0..w.asks.len() {
         if !(w.asks[i].end is .Open) || w.asks[i].kind is .Note { continue }
-        if w.asks[i].parent == .Some(a) && !w.bare(a).is_empty() { continue }
         if w.asks[i].parent == .Some(a) || w.asks[a].after.contains(i) { return true }
     }
     for p in w.programs {

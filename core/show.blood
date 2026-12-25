@@ -83,11 +83,6 @@ pub fn World.says(w: World, x: In) -> str {
         .Ungate => "off the tree"
         .Landed { commit, done } => "on main: ${numbers(done)} in ${commit[..std.num.min(commit.len(), 10)]}"
         .Halt(why) => "landing stands still: ${short_line(why)}"
-        .Recipe(.Scenes(does)) => match does {
-            .Add { by, of, scenes, .. } => "${w.seats[by].name} says ${scenes.len()} things that have to be seen for $of"
-            .Gone { by, scene, .. } => "${w.seats[by].name} takes scene $scene back"
-            .Ran { right, wrong } => "scenes: ${right.len()} right, ${wrong.len()} wrong"
-        }
         .Shown => "you looked"
     }
 }
