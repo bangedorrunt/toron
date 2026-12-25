@@ -497,7 +497,7 @@ test "what lands is read, a day of it comes to you without what is no longer tru
     rest(6000)
     assert !there("${h.top}/calls")
     let _ = runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
-    write("${h.top}/home/.toron/projects", "{\"next\":2,\"projects\":[{\"id\":1,\"path\":${std.json.encode(h.repo)},\"name\":\"a\"}],\"marks\":[{\"key\":\"1/set/reader\",\"value\":\"=opencode:x\"}]}")?
+    write("${h.top}/home/.toron/projects", "{\"next\":2,\"projects\":[{\"id\":1,\"path\":${std.json.encode(h.git(["rev-parse", "--show-toplevel"]).trim())},\"name\":\"a\"}],\"marks\":[{\"key\":\"1/set/reader\",\"value\":\"=opencode:x\"}]}")?
     assert until(60_000, { => (h.world() ?? core.World.new()).decisions.cut > 0 })
     let d = h.world()?.decisions
     assert [x.said.clone() for x in d.all] == ["It shuts late"] && d.all[0].likely == 4 && d.read == h.git(["rev-parse", "HEAD"]).trim() && d.why == ""
