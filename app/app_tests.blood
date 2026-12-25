@@ -939,3 +939,39 @@ test "who is there, who comes back, whom you sent away, and whose machine is" {
     s.machines = [core.Reached { label: "far", stand: .No("it does not answer"), away: true }]
     assert m.feed("0 ${std.json.encode(s)}") && m.says("away: far does not answer") && !m.says("restoring")
 }
+
+test "a moment reads as people say it" {
+    let c = Clocks { now: 1_798_200_000_000 }
+    let hour: i64 = 3_600_000
+    assert c.moment(c.now) == "today, 12:00" && c.moment(c.now + 13 * hour) == "tomorrow, 01:00" && c.moment(c.now - 13 * hour) == "yesterday, 23:00"
+    assert c.moment(c.now + 72 * hour) == "Monday, 12:00" && c.moment(c.now - 72 * hour) == "Dec 22, 12:00" && c.moment(c.now + 240 * hour) == "Jan 4, 2027, 12:00"
+    c.twelve = true
+    assert c.moment(c.now + 3 * hour) == "today, 3:00 PM"
+}
+
+test "what was settled without you: a handful to leave, to call fine or to turn round, and it stays your word" {
+    let m = started()?
+    m.on(.Go(.Settled { room: "" }))
+    // Off until you choose who reads.
+    assert m.says("Settled without you") && m.says("Nobody") && !m.says("being read")
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/set/reader", value: "=opencode:x/y" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("being read")
+    m.log("1", 5000, .Routine(.Decided(.Stuck("no more today"))))
+    assert m.says("No more today.")
+    m.log("1", 5000, .Routine(.Decided(.Read { commit: "c1", at: 5000, found: [core.Settled { said: "Edits are <b>gone</b>", other: "They are kept" }, core.Settled { said: "Blue", other: "Red" }] })))
+    m.log("1", 6000, .Routine(.Decided(.Show { at: 6000, ids: [0, 1] })))
+    assert m.says("Edits are <b>gone</b>.") && m.says("Instead: Red") && m.says("2 lines shown") && !m.says("no more today") && m.rooms[0].unsaid() == 2
+    m.out = []
+    for x in [Msg.Content { room: "1", id: 1 }, .Round { room: "1", id: 0 }] { m.on(x.clone()) }
+    m.sent(7000)?
+    assert m.w().asks.len() == 1 && m.w().asks[0].text.contains("I want this instead: They are kept")
+    assert m.rooms[0].unsaid() == 0 && m.says("Turning it round") && m.says("Your word from now on") && m.says("Instead of: Edits are")
+    // The next day has the old one below it, and a word you let go is gone.
+    m.on(.Content { room: "1", id: 0 })
+    m.sent(8000)?
+    m.log("1", 9000, .Routine(.Decided(.Show { at: 6000 + core.DAY_APART, ids: [] })))
+    assert !m.says("Your word from now on") && m.says("Nothing worth your time") && m.says("Show 2 from before") && !m.says("Blue")
+    m.on(.Fold("settled 1"))
+    assert m.says("Blue") && m.says("They are kept")
+}

@@ -364,7 +364,7 @@ priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
         .Dismiss { by, .. } => by is .None
-        .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Go(_) | .Shown => true
+        .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         .Cap { until, .. } => until == core.HELD
         // Whatever it is at: what you chose since counts at once.
@@ -386,6 +386,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
             if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
             let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
             h.bake(now)
+            if h.reads(now) { let _ = try goes_on(h.repo, [me.clone(), "reads", "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             if h.hears(now) is .Some(wants) { let _ = try goes_on(h.repo, [me.clone(), "github", wants, "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             if now - h.hands.swept > 3_000 {
                 h.hands.swept = now

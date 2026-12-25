@@ -1,0 +1,69 @@
+/// What agents settled that you would notice and that nobody asked you about: a handful a day, to leave
+/// alone, to call fine or to turn round (`core/decisions.blood`).
+namespace app
+
+/// The lines of the last day that you have said nothing about.
+fn Room.unsaid(r: Room) -> u64 { let d = r.world.decisions; let n: u64 = 0; for x in d.all { if x.fate is .Shown && x.shown == d.cut { n += 1 } }; n }
+
+/// The way there from the list at the side.
+fn settled_row(m: Model) -> Node {
+    let n: u64 = 0
+    for r in m.rooms { n += r.unsaid() }
+    let kids: Vec<Node> = [icon("eye"), words("span", "grow", "Settled without you")]
+    if n > 0 { kids.push(words("span", "num", "$n")) }
+    el("button", if m.at is .Settled(_) { "row on" } else { "row" }, kids).when("click", .Go(.Settled { room: "" }))
+}
+
+fn settled_page(m: Model, room: str) -> Vec<Node> {
+    let kids: Vec<Node> = [words("h1", "", "Settled without you"), words("p", "mute", "What your agents decided that you would notice, and nobody asked you about. Nothing here stops the work. Leave a line alone and it stands.")]
+    if m.rooms.len() > 1 {
+        let tabs: Vec<Node> = [tab("All projects", room == "", .Go(.Settled { room: "" }))]
+        for r in m.rooms { tabs.push(tab(r.name, room == r.who, .Go(.Settled { room: r.who.clone() }))) }
+        kids.push(el("div", "slide pills", tabs))
+    }
+    for r in m.rooms { if room == "" || room == r.who { kids.push(el("div", "settled", settled_in(m, r)).keyed("in ${r.who}")) } }
+    paper(top(m, [icon("eye"), words("span", "cut", "Settled without you")], []), kids, "form")
+}
+
+priv fn settled_in(m: Model, r: Room) -> Vec<Node> {
+    let d = r.world.decisions
+    let kids: Vec<Node> = []
+    if m.rooms.len() > 1 { kids.push(el("h2", "named", [badge(m, r), text(r.name)])) }
+    let reads = m.ours(r, "reader") != ""
+    if reads && d.why != "" { kids.push(el("div", "ask small", [words("b", "", "What lands is not read just now. "), text("${sentence(d.why)} toron keeps trying.")]).keyed("why")) }
+    if d.cut > 0 {
+        let day = [x.clone() for x in d.all if x.shown == d.cut]
+        kids.push(el("p", "small mute", [text(if day.is_empty() { "Nothing worth your time as of " } else { "As of " }), moment(d.cut)]).keyed("day"))
+        for x in day { kids.push(settled_line(m, r, x)) }
+        let before = [x.clone() for x in d.all if x.shown > 0 && x.shown != d.cut && !(x.fate is .Turned { .. })]
+        if !before.is_empty() {
+            let key = "settled ${r.who}"
+            let open = m.open.any({ k => k == key })
+            kids.push(btn(if open { "Show the last day only" } else { "Show ${before.len()} from before" }, "sm ghost", .Fold(key)).keyed("before"))
+            // The newest day first.
+            if open { for i in 0..before.len() { kids.push(settled_line(m, r, before[before.len() - 1 - i])) } }
+        }
+    } else if reads && d.why == "" {
+        kids.push(el("div", "who", [icon("loader-circle", "spin"), text("What landed since yesterday is being read. The first lines come once that is done.")]).keyed("first"))
+    }
+    let yours = [x.clone() for x in d.all if x.fate is .Turned { .. }]
+    if !yours.is_empty() {
+        kids.push(words("h2", "", "Your word from now on").keyed("yours"))
+        for x in yours { kids.push(el("div", "set", [el("span", "grow", [text(sentence(x.other)), words("small", "", "Instead of: ${x.said}")]), btn("Let it go", "sm", .Content { room: r.who.clone(), id: x.id })]).keyed("word${x.id}")) }
+        kids.push(words("p", "faint", "Every agent here keeps these in mind, and so does whoever reads the next change.").keyed("kept"))
+    }
+    for p in prefs() { if p.key == "reader" { kids.push(pref_row(m, p, .Project(r.who.clone()))) } }
+    if d.shown > 0 { kids.push(words("p", "faint", "So far: ${count(d.shown, "line", "lines")} shown, ${d.turned} turned round, ${d.fine} fine with you.").keyed("count")) }
+    kids
+}
+
+/// One thing that was settled, and what you can say to it.
+priv fn settled_line(m: Model, r: Room, x: core.Decision) -> Node {
+    let who = r.who.clone()
+    let end: Vec<Node> = match x.fate {
+        .Turned(ask) => [el("button", "st", [icon("undo-2"), text(if r.world.open(ask) { "Turning it round" } else { "Turned round" }), icon("chevron-right")]).when("click", .Go(.Thread { room: who, ask }))]
+        .Fine => [stood("ok", "check", "Fine"), btn("Turn it round", "sm ghost", .Round { room: who, id: x.id })]
+        _ => [btn("Fine", "sm", .Content { room: who.clone(), id: x.id }), btn("Turn it round", "sm", .Round { room: who, id: x.id })]
+    }
+    el("div", if x.fate is .Fine { "set choice rests" } else { "set choice" }, [el("span", "grow", [text(sentence(x.said)), words("small", "", "Instead: ${x.other}")]), el("span", "btns", end)]).keyed("line${x.id}")
+}

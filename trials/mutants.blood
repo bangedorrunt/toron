@@ -11,12 +11,14 @@ priv const R: str = "core/routines.blood"
 priv const F: str = "flow/run.blood"
 priv const C: str = "core/recipes.blood"
 priv const U: str = "core/cues.blood"
+priv const D: str = "core/decisions.blood"
 
 /// What has to notice a bug in `file`.
 priv fn tests(file: str) -> Vec<str> {
     match file {
         x if x == R => ["core.no more in a day than you want, and what was missed only if you want it", "core.a routine may have a captain of its own, on a model of its own, who leaves with it", "core.a routine asks when its time has come, one at a time, and no time twice", "core.worlds where something comes back", "core.worlds with strangers at the door", "core.a stranger's words come to you first, and go on as you saw them"]
         x if x == U => ["core.a stranger's words come to you first, and go on as you saw them", "core.what is forgotten of GitHub does not come again", "core.worlds with strangers at the door"]
+        x if x == D => ["core.worlds where you are shown what was settled without you", "core.what you turn round is asked of whoever built it, and is your word until you let it go", "core.it goes back to the captain of the work that brought it", "core.a day is five at most, comes once, and nothing is shown twice", "core.what you have seen is let go in the end, and what you turned round is not", "core.what is known of what you want: what captains keep in mind, your word, and what you said of late"]
         x if x == F => ["flow/", "core.worlds where a workflow runs"]
         x if x == C => ["core.worlds where a workflow runs", "core.a workflow is a thread: its steps are asks and scripts, and its schedule starts it"]
         x if x == K => ["core.a captain sends away its own crew, and nothing but work or a call brings them back", "core.a captain that sends its crew away and calls it back", "core.whoever was not sent away is there", "core.a process of an earlier launch has to end, whatever its agent does now", "core.a captain, its processes and all that can happen to both", "core.a captain with a stand-in, its processes and all that can happen to both", "core.a captain, its crew, their processes and all that can happen to them"]
@@ -121,6 +123,16 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "the fence can be closed from inside", file: U, has: "        if run >= long { long = run + 1 }\n", gets: "" }
         Bug { name: "what is forgotten comes again", file: U, has: "        w.routines[id].since = r.seen[old].at + 1\n", gets: "" }
         Bug { name: "the question stays when its automation goes", file: R, has: "    for x in r.runs { if x.asked is .Some(q) && w.open(q) { w.dropped(q, \"the automation is no more\") } }\n", gets: "" }
+        Bug { name: "a change is read twice", file: D, has: "commit == w.decisions.read || ", gets: "" }
+        Bug { name: "a day of too many", file: D, has: " || ids.len() > A_DAY", gets: "" }
+        Bug { name: "two days at once", file: D, has: "w.decisions.cut > 0 && at < w.decisions.cut + DAY_APART || ", gets: "" }
+        Bug { name: "a line is shown again", file: D, has: "is .Some(d) && d.fate is .Read)", gets: "is .Some(_))" }
+        Bug { name: "what was not worth showing stays", file: D, has: "if !(d.fate is .Read) { w.decisions.all.push(d.clone()) }", gets: "w.decisions.all.push(d.clone())" }
+        Bug { name: "what nobody showed you is turned round", file: D, has: "if d.fate is .Read | .Turned { .. } {", gets: "if d.fate is .Turned { .. } {" }
+        Bug { name: "turned round twice", file: D, has: "if d.fate is .Read | .Turned { .. } {", gets: "if d.fate is .Read {" }
+        Bug { name: "it goes to any captain", file: D, has: "let to = w.settled_by(d.commit)", gets: "let to = w.captain()" }
+        Bug { name: "your word is forgotten", file: D, has: "for d in w.decisions.all { if d.fate is .Shown | .Fine { seen += 1 } }", gets: "seen = w.decisions.all.len()" }
+        Bug { name: "a word you let go still holds", file: D, has: "[d.word() for d in w.decisions.all if d.fate is .Turned { .. }]", gets: "[d.word() for d in w.decisions.all if d.fate is .Turned { .. } | .Fine]" }
         Bug { name: "a run that is over goes on", file: F, has: "    if r.over is .Some(_) { return false }\n    for i in", gets: "    for i in" }
         Bug { name: "a step that was let go is still asked for", file: C, has: "    for l in w.jobs[job].links.clone() { if w.open(l.ask) && !w.jobs[job].under_way(l) { w.dropped(l.ask, \"the workflow went on without it\") } }\n", gets: "" }
         Bug { name: "what a step came to is not told to its run", file: C, has: "if l.ask == a && w.jobs[j].run.came(l.step, l.nth, ok, said) { w.swept(j) }", gets: "if false { w.swept(j) }" }

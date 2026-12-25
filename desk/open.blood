@@ -43,6 +43,7 @@ priv fn Desk.reach(mut d: Desk) -> bool needs { std.sys.Host } {
 priv fn Desk.settle(mut d: Desk) needs { std.sys.Host } {
     let place = std.sys.Fs.read_link("/etc/localtime") ?? ""
     d.model.zone = if (try std.text.find(place, "zoneinfo/")) is .Ok(i) { place[i + 9..].clone() } else { std.sys.Env.var("TZ") ?? "" }
+    d.clocks = app.Clocks.read((std.sys.Fs.read("/etc/localtime") ?? []).view_of())
     d.model.twelve = !(says(["defaults", "read", "-g", "AppleICUForce24HourTime"]).trim() == "1")
 }
 priv fn says(argv: Vec<str>) -> str needs { std.sys.Process } {

@@ -1,0 +1,222 @@
+/// Reads what lands with a model of your choice and finds what was settled in it without you
+/// (`core/decisions.blood`). It is a program of its own that is asked one thing at a time: the next change,
+/// or, once a day, which handful to put before you. The model gets words and answers in words. It has no
+/// tools, no session and no place in the crew, and what it says is shown as text and nothing else.
+namespace toron
+
+/// What it goes by. `due`: a day is to be put before you, once there is nothing left to read.
+@derive(std.Json)
+struct Reading { on: str, words: str, read: str, due: bool, now: i64, open: Vec<core.Decision>, fine: Vec<str> = [] }
+/// What came of it, `after` the change that had been read last. With no `does` there is nothing to do for
+/// now, or `why` it can not.
+@derive(std.Json)
+struct Saw { after: str, does: Option<core.Decide> = .None, why: str = "" }
+
+/// When a day is put before you, as cron says it; how long until the next look when there was nothing to
+/// read, and at most when it could not; and when one is given up.
+priv const EVENING: str = "0 18 * * *"
+priv const QUIET_MS: i64 = 60_000
+priv const STUCK_MS: i64 = 600_000
+priv const GIVEN_UP_MS: i64 = 1_800_000
+/// The most changes it goes back to, and the most of one it gets to see.
+priv const GOES_BACK: u64 = 30
+priv const SEES: u64 = 14_000
+/// How often it is asked before that counts as no answer.
+priv const TRIES: u64 = 6
+/// How many are chosen of a day, for those among them that are no longer true.
+priv const CHOSEN: u64 = 10
+
+priv const FOR_WHOM: str = "You work for the person whose words stand below. "
+priv const ONE_CHANGE: str = "That person reads no code. Agents are building what they asked for, and just now ONE CHANGE landed.\n\nWhich decisions were taken in it that the words do not settle, or that go against them, and that this person should hear about today, while little rests on them? Think of what they would see, use, own or be stuck with: what it is made of, where it runs, what is left out, what is fixed that could be a choice. Not of details inside the code, nor of what a test merely sets up for itself.\n\nAnswer with at most 3 lines, the most important first, in plain words that somebody who reads no code understands, the first two parts whole sentences of at most 15 words, the third a bare number:\nN. what was taken | the other way, told as if it were so, like: The page opens without a password. | how likely they want it that way, 0 to 10\nIf there is nothing worth their time, answer with the one word: nothing. Use no tools."
+
+/// Takes in what was found, and says whether to look again.
+fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if h.hands.reading > 0 {
+        let left: Option<str> = try std.sys.Fs.read_text("${h.dir}/reads")
+        if left is .None && now < h.hands.reading + GIVEN_UP_MS { return false }
+        let begun = h.hands.reading
+        h.hands.reading = 0
+        let _ = try std.sys.Fs.remove("${h.dir}/reads")
+        let saw = std.json.decode<Saw>(left ?? "") ?? Saw { after: h.world.decisions.read.clone(), why: "whoever read it was lost" }
+        if begun == 1 && left is .None { saw.why = "" }
+        h.hands.unread = if saw.why == "" { 0 } else { h.hands.unread + 1 }
+        // One that began before the last start of toron may still have had its say.
+        if saw.after == h.world.decisions.read {
+            if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if h.hands.unread > 2 { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
+        }
+        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { 0 } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
+    }
+    if now < h.hands.read_next { return false }
+    h.hands.read_next = now + 5_000
+    let on = setting(h.repo, "reader")
+    if on == "" || h.hands.closing { return false }
+    let d = h.world.decisions
+    let from = if d.cut == 0 { now - 1 } else { d.cut + core.DAY_APART }
+    let evening = coming(from, EVENING, "", 1) ?? []
+    let look = Reading { on, words: h.world.wishes(), read: d.read.clone(), due: d.cut == 0 || !evening.is_empty() && evening[0] <= now, now, open: [x.clone() for x in d.all if x.fate is .Read], fine: [x.said.clone() for x in d.all if x.fate is .Fine] }
+    std.sys.Fs.write_atomic("${h.dir}/look", std.bytes.of_str(std.json.encode(look))) catch { _ => return false }
+    h.hands.reading = now
+    true
+}
+
+/// `toron reads`: looks once and leaves what it found in the house.
+pub fn reads_word(repo: str, house: str) -> u8 needs { std.sys.Host } {
+    let look = std.json.decode<Reading>(std.sys.Fs.read_text("$house/look") ?? "") catch { _ => return failed("toron: nothing to look for") }
+    let saw = Saw { after: look.read.clone() }
+    saw.does = look.next(repo, trunk(house) ?? "HEAD") catch { Refused { why } => { saw.why = why; .None } }
+    std.sys.Fs.write_atomic("$house/reads", std.bytes.of_str(std.json.encode(saw))) catch { e => return failed("toron: $e") }
+    0
+}
+
+/// The one thing to do now, done.
+priv fn Reading.next(l: Reading, repo: str, main: str) -> Option<core.Decide> needs { std.sys.Host } fails { Refused } {
+    let list: Vec<str> = ["rev-list", "--reverse", "--no-merges", "--max-count=$GOES_BACK"]
+    // Where it was may be gone, with a main that was written anew.
+    let on = l.read != "" && (try git(repo, ["cat-file", "-e", "${l.read}^{commit}"])).is_ok()
+    if on { list.push("${l.read}..$main") } else { list.push("--since=${l.now / 1000 - 86_400}"); list.push(main.clone()) }
+    let left = lines(git(repo, list)?)
+    if left.is_empty() && !on { left = lines(git(repo, ["rev-list", "--no-merges", "--max-count=1", main.clone()])?) }
+    if !left.is_empty() {
+        let commit = left[0].clone()
+        let change = change_of(repo, commit)?
+        // What touches nothing but tests and lists of versions is nobody's to hear about.
+        if change == "" { return .Some(.Read { commit, at: l.now, found: [] }) }
+        let said = say_once(l.on, "$FOR_WHOM$ONE_CHANGE\n\n# THE WORDS\n${l.known()}\n\n# THE CHANGE\n$change")?
+        return .Some(.Read { commit, at: l.now, found: settled_in(said) })
+    }
+    if !l.due { return .None }
+    let ids: Vec<u64> = []
+    for i in l.chosen()? { if ids.len() < core.A_DAY && l.still(repo, main, l.open[i])? { ids.push(l.open[i].id) } }
+    .Some(.Show { at: l.now, ids })
+}
+
+/// What you want, as far as anybody can know.
+priv fn Reading.known(l: Reading) -> str {
+    let out = if l.words == "" { "They have not said yet how they want it." } else { l.words.clone() }
+    if !l.fine.is_empty() { out.push("\n\nThey know of these and are content:"); for f in l.fine { out.push("\n- $f") } }
+    out
+}
+
+/// What `commit` says of itself and changes, as much of it as a small model keeps in view; empty when that
+/// is only tests and the like.
+fn change_of(repo: str, commit: str) -> str needs { std.sys.Process } fails { Refused } {
+    let one: Vec<str> = ["show", "--format=", commit.clone(), "--", "."]
+    for x in ["*.lock", "*lock.json", "*_test*", "*.test.*", "test/*", "tests/*", "*/test/*", "*/tests/*"] { one.push(":(exclude)$x") }
+    let diff = git(repo, one)?
+    if diff.trim() == "" { return "" }
+    let about = git(repo, ["show", "--stat", "--format=%B", commit.clone()])?
+    "$about\n\n${start_of(diff, SEES)}"
+}
+priv fn start_of(s: str, most: u64) -> str { s[..std.text.floor_char_boundary(s, std.num.min(s.len(), most))].clone() }
+
+/// The lines a model answered with, in the form it was asked for.
+fn settled_in(said: str) -> Vec<core.Settled> {
+    let out: Vec<core.Settled> = []
+    for l in said.split("\n") {
+        let parts = l.split(" | ")
+        if parts.len() < 2 || out.len() == core.A_CHANGE { continue }
+        let (_, what) = numbered(parts[0]) ?? continue
+        let other = bare_words(parts[1])
+        if what != "" && other != "" { out.push(core.Settled { said: what, other, likely: if parts.len() > 2 { std.num.min(first_number(parts[2]), 10) } else { 0 } }) }
+    }
+    out
+}
+
+/// The words without the marks somebody put round them.
+priv fn bare_words(s: str) -> str {
+    let t = s.trim()
+    for q in ["\"", "'"] { if t.len() > 1 && t.starts_with(q) && t.ends_with(q) { return t[1..t.len() - 1].trim() } }
+    t
+}
+priv fn first_number(s: str) -> u64 {
+    let n: Option<u64> = .None
+    for b in std.bytes.of_str(s) { if b >= '0' && b <= '9' { n = .Some(std.num.min((n ?? 0) * 10 + (b - '0').to_u64(), 100)) } else if n is .Some(_) { break } }
+    n ?? 0
+}
+
+/// `3. words`, taken apart.
+priv fn numbered(l: str) -> Option<(u64, str)> {
+    let s = l.trim().replace("**", "")
+    let n: u64 = 0
+    let bytes = std.bytes.of_str(s)
+    while n < bytes.len() && bytes[n] >= '0' && bytes[n] <= '9' { n += 1 }
+    let which = std.text.parse_u64(s[..n]) ?? return .None
+    let rest = s[n..].trim()
+    .Some((which, if rest.starts_with(".") || rest.starts_with(")") { rest[1..].trim() } else { rest }))
+}
+
+/// Which of all that was read is worth your time, the weightiest first, by its place.
+priv fn Reading.chosen(l: Reading) -> Vec<u64> needs { std.sys.Host } fails { Refused } {
+    let n = l.open.len()
+    if n == 0 { return [] }
+    let most = std.num.min(n, CHOSEN)
+    let all = ""
+    for i in 0..n { all.push("${i + 1}. ${l.open[i].said} | ${l.open[i].other} | ${l.open[i].likely}\n") }
+    let ask = "${FOR_WHOM}That person reads no code and has three minutes. Agents are building what they asked for. All day long, others read each change as it landed and wrote down what was settled in it that the words do not settle. Their lines stand below, in no order; \"how likely\" is their own guess and often too high.\n\nWhich $most of them should the person hear about today? Take those that change what they will have, use or be stuck with, that go against or only half meet their words, or on which much will be built from now on. What goes against their words comes first, wherever it is. Of the rest, leave out what they would never come across themselves, like how parts of the program talk to each other, how often it tries again or how it is tested. Leave out what can be changed any day without anybody noticing. Never take two about the same thing.\n\nAnswer with exactly $most lines, the most important first, each: the NUMBER of the line, then in at most 20 plain words what was settled. Nothing else. Use no tools."
+    picked(say_once(l.on, "$ask\n\n# THE WORDS\n${l.known()}\n\n# THE LINES\nN. what was settled | what else it could have been | how likely they want it otherwise\n$all")?, n)
+}
+
+/// The numbers a model chose out of `n`, each once, counted from 0.
+fn picked(said: str, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for l in said.split("\n") { let (i, _) = numbered(l) ?? continue; if i > 0 && i <= n && !out.contains(i - 1) && out.len() < CHOSEN { out.push(i - 1) } }
+    out
+}
+
+/// Whether what `d` says was settled is so on `main`: about 3 in 10 of a day no longer are, or never were.
+priv fn Reading.still(l: Reading, repo: str, main: str, d: core.Decision) -> bool needs { std.sys.Host } fails { Refused } {
+    let files = lines(git(repo, ["show", "--format=", "--name-only", d.commit.clone()])?)
+    let diff: Vec<str> = ["diff", d.commit.clone(), main.clone(), "--"]
+    for f in files { diff.push(f.clone()) }
+    let since = git(repo, diff)?
+    let went = if since == "" { "none" } else { "${git(repo, ["log", "--no-merges", "--max-count=150", "--format=%s", "${d.commit}..$main"])?}\n\n# THE SAME FILES SINCE\n${start_of(since, SEES)}" }
+    let said = say_once(l.on, "A while ago somebody read one change of a program in haste and wrote down that this was settled in it:\n\n${d.said}\n(It could have been: ${d.other})\n\nSomebody who uses the program and reads no code is to be told so today, and must not be told what is not so. Look for what in that sentence is not: words like only, never, always and forever that say more than the change does; a word like \"too\" or \"also\" in the change that was missed; what cannot happen because the program that would do it has ended by then; what a later change mended, added or took out. Below stand the change it was read from and what came after, the newest first.\n\nAnswer with one word: true, when every part of the sentence holds today, or wrong, when any part does not. If nothing below speaks against it, answer: true. Use no tools.\n\n# THE CHANGE\n${change_of(repo, d.commit)?}\n\n# CHANGES SINCE\n$went")?
+    !std.text.lower(said).contains("wrong")
+}
+
+/// Has the model `on` answer `ask` in words. It sees nothing but that: no tools, no folder, no session.
+fn say_once(on: str, ask: str) -> str needs { std.sys.Host } fails { Refused } {
+    let core.Runs { harness, model, effort, account } = core.runs_of(on)
+    let argv = harness_here(harness)
+    let env: Vec<str> = []
+    if account != "" { env = account_env(setting_here("$harness/accounts"), account, std.sys.Env.var("HOME") ?? "") ?? fail Refused { why: "the settings name no account \"$account\" for $harness" } }
+    let more: Vec<str> = []
+    match harness {
+        "claude" => {
+            more = ["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
+            if model != "" { more.push("--model"); more.push(model.clone()) }
+            if effort != "" { more.push("--effort"); more.push(effort.clone()) }
+        }
+        "opencode" => {
+            // The free models of OpenCode refuse whoever has no tool at all, so it may read a file that is not there.
+            env.push("OPENCODE_CONFIG_CONTENT={\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"default_agent\":\"toron\",\"agents\":{\"toron\":{\"mode\":\"primary\",\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"read\",\"resource\":\"nothing\",\"effect\":\"allow\"}]}}}")
+            more = ["run", "--standalone", "--archived", "--title", "toron reads what landed"]
+            if model != "" { more.push("--model"); more.push(if effort == "" { model.clone() } else { "$model#$effort" }) }
+        }
+        "pi" => {
+            more = ["-p", "--no-session", "--no-tools"]
+            if model != "" { more.push("--model"); more.push(model.clone()) }
+            if effort != "" { more.push("--thinking"); more.push(effort.clone()) }
+        }
+        _ => fail Refused { why: "$harness cannot read what lands" }
+    }
+    // `env` comes first, so what is different for an account stands right behind it.
+    let all: Vec<str> = [argv[0].clone()]
+    for x in argv[1..argv.len() - 1] { all.push(x.clone()) }
+    for x in env { all.push(x.clone()) }
+    all.push(argv[argv.len() - 1].clone())
+    for x in more { all.push(x.clone()) }
+    all.push("--")
+    // One word of a command line has an end.
+    all.push(start_of(ask, 120_000))
+    let nowhere = "${app_home()}/nowhere"
+    let _ = try std.sys.Fs.make_dir_all(nowhere)
+    // What refuses one moment often answers the next.
+    let why = "$harness gave no answer"
+    for n in 0..TRIES {
+        if n > 0 { std.time.sleep(std.time.millis(5_000)) }
+        let said = ran(nowhere, all, 300) catch { Refused { why: w } => { why = plain(w); continue } }
+        if said != "" { return plain(said) }
+    }
+    fail Refused { why }
+}

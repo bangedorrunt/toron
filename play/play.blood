@@ -228,7 +228,7 @@ pub fn Play.tick(mut p: Play, now: i64) {
     // The phone in this example comes by itself.
     if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now, used: now }); p.machines[0].told = false }
     for i in 1..p.machines.len() { p.comes(i) }
-    for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { p.machines[i].scenes[k].zone.first = p.clocks; p.machines[i].scenes[k].tick(now) } }
+    for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { if (core.set_of(p.machines[i].marks, p.machines[i].scenes[k].id, "reader") ?? "") != "" { p.machines[i].scenes[k].reads(now) }; p.machines[i].scenes[k].zone.first = p.clocks; p.machines[i].scenes[k].tick(now) } }
 }
 
 /// What an agent has said so far, for whoever follows it.

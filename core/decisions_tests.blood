@@ -1,0 +1,72 @@
+/// A few days of what was settled without you.
+namespace core
+
+priv fn reads(commit: str, n: u64) -> In { .Routine(.Decided(.Read { commit: commit.clone(), at: 1, found: [Settled { said: "$commit says $i", other: "not $commit $i" } for i in 0..n] })) }
+priv fn puts(day: i64, ids: Vec<u64>) -> In { .Routine(.Decided(.Show { at: day * DAY_APART, ids: ids.clone() })) }
+
+/// You, two captains and a crew.
+priv fn team() -> World needs { std.test.Asserts } {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big" } })
+    does(mut w, .Lead { seat: .None, post: Post { name: "bob", model: "a:big" } })
+    does(mut w, .Join { name: "cy", role: .Crew, model: "a:small" })
+    w
+}
+
+test "what you turn round is asked of whoever built it, and is your word until you let it go" {
+    let w = team()
+    does(mut w, reads("c1", 3))
+    assert w.step(.Routine(.Decided(.Turn(0)))) is .Some(.NotNow)
+    does(mut w, puts(1, [2, 0]))
+    // What was not worth showing is gone, and the rest stands in the order it is to be read.
+    assert [d.id for d in w.decisions.all] == [2, 0]
+    does(mut w, .Routine(.Decided(.Turn(0))))
+    assert w.asks.len() == 1 && w.asks[0].to == .Some(1) && w.asks[0].text.starts_with("Turn this round: c1 says 0\n\nI want this instead: not c1 0\n")
+    assert w.step(.Routine(.Decided(.Turn(0)))) is .Some(.NotNow)
+    // Everybody keeps it in mind with the next thing they get, whatever that is.
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(3), kind: .Work { check: "true", review: false }, text: "else", after: [] })
+    for s in [1u64, 3] { assert w.brief(s).contains("Always keep in mind: not c1 0 (not this, which was settled without asking: c1 says 0)") }
+    does(mut w, .Routine(.Decided(.Fine(0))))
+    assert !w.brief(3).contains("not c1 0") && w.decisions.turned == 1 && w.decisions.shown == 2 && w.decisions.fine == 0
+}
+
+test "it goes back to the captain of the work that brought it" {
+    let w = team()
+    w.asks.push(Ask { parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "" })
+    w.asks.push(Ask { parent: .Some(0), to: .Some(2), kind: .Work { check: "", review: false }, text: "", end: .Paid("c1") })
+    w.count()
+    for x in [reads("c1", 1), puts(1, [0]), .Routine(.Decided(.Turn(0)))] { does(mut w, x) }
+    assert w.asks[2].to == .Some(2)
+}
+
+test "a day is five at most, comes once, and nothing is shown twice" {
+    let w = team()
+    for c in ["c1", "c2"] { does(mut w, reads(c, 3)) }
+    assert w.step(reads("c2", 1)) is .Some(.NotNow) && w.step(reads("c3", 4)) is .Some(.NotNow)
+    assert w.step(puts(1, [0, 1, 2, 3, 4, 5])) is .Some(.NotNow) && w.step(puts(1, [0, 0])) is .Some(.Unknown) && w.step(puts(1, [9])) is .Some(.Unknown)
+    does(mut w, puts(1, [5, 4, 3, 2, 1]))
+    assert w.step(puts(1, [])) is .Some(.NotNow) && w.step(puts(2, [5])) is .Some(.Unknown) && w.step(puts(2, [0])) is .Some(.Unknown)
+    does(mut w, puts(2, []))
+}
+
+test "what you have seen is let go in the end, and what you turned round is not" {
+    let w = team()
+    for day in 0..20i64 {
+        does(mut w, reads("c$day", 3))
+        let ids = [d.id for d in w.decisions.all if d.fate is .Read]
+        does(mut w, puts(day + 1, ids))
+        if day == 0 { does(mut w, .Routine(.Decided(.Turn(1)))) }
+    }
+    assert w.decisions.all.len() == 31 && w.standing().len() == 1 && w.decisions.shown == 60
+}
+
+test "what is known of what you want: what captains keep in mind, your word, and what you said of late" {
+    let w = team()
+    does(mut w, .Lead { seat: .Some(1), post: Post { name: "ada", model: "a:big", words: "No new dependencies." } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "A page for guests", after: [] })
+    does(mut w, .Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(YOU), kind: .Reply { choices: [] }, text: "With a password?", after: [] })
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "No, a link" })
+    for x in [reads("c1", 1), puts(1, [0]), .Routine(.Decided(.Turn(0)))] { does(mut w, x) }
+    let all = w.wishes()
+    for part in ["No new dependencies.", "not c1 0", "Asked for: A page for guests", "Asked \"With a password?\", answered: No, a link"] { assert all.contains(part) }
+}

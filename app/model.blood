@@ -61,6 +61,8 @@ pub enum Place {
     /// What captains do again and again, of one project or of all; and one of them, or a new one.
     Routines { room: str }
     Routine { room: str, id: Option<u64> }
+    /// What agents settled without you, in one project or in all.
+    Settled { room: str }
     /// A workflow, or a new one.
     Recipe { room: str, id: Option<u64> }
     /// A page of the settings, of one project where it is `project`; without one, on a phone, the list of them.
@@ -321,7 +323,7 @@ priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
         for r in m.rooms.clone() { if r.hub == hub && r.path == path { m.coming = .None; m.dialog = .None; m.go(if r.captains().is_empty() { .Fresh { room: r.who.clone() } } else { .Home { room: r.who.clone(), seat: r.captains()[0] } }) } }
     }
     // What is on screen may be gone.
-    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .None && m.knows(room) }
+    let gone = match m.at { .Home { .. } | .Settings { .. } => false, .Routines(room) | .Settled(room) => room != "" && m.room(room) is .None && m.knows(room), .Thread { room, .. } | .Captain { room, .. } | .Fresh { room } | .Agents { room } | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .None && m.knows(room) }
     if gone { m.at = .Home { room: "", seat: 0 } }
 }
 

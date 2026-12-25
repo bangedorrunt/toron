@@ -26,11 +26,13 @@ priv fn World.told(w: World, seat: u64, fresh: bool) -> str {
     s
 }
 
-/// What the person wants `seat` to keep in mind: what they told it, and what they told its captain.
+/// What the person wants `seat` to keep in mind: what they told it, what they told its captain, and what
+/// they turned round.
 priv fn World.mind(w: World, seat: u64) -> Vec<str> {
     let out: Vec<str> = []
     if w.seats[seat].of is .Some(c) && w.seats[c].words != "" { out.push(w.seats[c].words.clone()) }
     if w.seats[seat].words != "" { out.push(w.seats[seat].words.clone()) }
+    if !(w.seats[seat].role is .Neighbour) { for d in w.standing() { out.push(d.clone()) } }
     out
 }
 
@@ -47,7 +49,7 @@ priv fn World.lead(w: World, seat: u64) -> str {
         let more = crew[i].most - std.num.min(crew[i].most, w.has(seat, i))
         if more > 0 { with.push("up to $more more crew on ${crew[i].on}, who come by themselves when you hand out work") }
     }
-    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
+    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Where the words leave open what will be seen in the end, first write down all that whoever uses it will see, a line each; then read that list once more as somebody who has never heard of it, and add what is missing: what they start with, what goes wrong, what they come back to later. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
 }
 
 /// One ask as its owner reads it.
