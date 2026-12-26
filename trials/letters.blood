@@ -108,6 +108,8 @@ fn three(toron: str, plays: str, far: bool) -> Vec<House> needs { std.sys.Host }
             h.vars.push("PATH=$first/bin:${std.sys.Env.var("PATH") ?? ""}")
         }
         let _ = h.git(["config", "--global", "toron.panes", "none"])
+        // As many have it, and as git itself will: a new repository begins with the branch that moves in.
+        let _ = h.git(["config", "--global", "init.defaultBranch", "main"])
         sides.push(h)
     }
     for i in 0..3 {

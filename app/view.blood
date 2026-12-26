@@ -133,7 +133,7 @@ fn Model.newest(m: Model) -> str { if m.rooms.is_empty() { "" } else { let (room
 priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) -> Node {
     let r = m.rooms[i]
     let one = r.world.seats[s]
-    let doing = "ready"
+    let doing = if ["online", "working"].any({ x => x == r.world.is(s) }) { "ready" } else { "off" }
     for (k, t, how) in every { if k == i && !(how is .Done) && r.captain_of(t) == .Some(s) { if how is .Ask { doing = "wait"; break } else { doing = "work" } } }
     let on = m.at == .Captain { room: r.who.clone(), seat: s }
     el("button", if on { "row on" } else { "row" }, [face(one.name, "dot $doing"), words("span", "grow cut", one.name), words("span", "faint cut small", r.name)]).keyed("c${r.who}/$s").when("click", .Go(.Captain { room: r.who.clone(), seat: s }))

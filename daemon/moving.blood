@@ -124,7 +124,8 @@ fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
         while there(path) { path = "${home_of_projects()}/${p.name}-$n"; n += 1 }
         let _ = ran(open, ["git", "init", "-q", "work"])?
         let work = "$open/work"
-        let _ = ran(work, ["git", "fetch", "-q", "--no-write-fetch-head", "$open/refs", "+refs/*:refs/*"])?
+        // Git there may name a first branch as the one that comes, and it holds nothing yet.
+        let _ = ran(work, ["git", "fetch", "-q", "--no-write-fetch-head", "--update-head-ok", "$open/refs", "+refs/*:refs/*"])?
         let _ = ran(work, if about.branch == "" { ["git", "checkout", "-q", "--detach"] } else { ["git", "checkout", "-q", "-f", about.branch.clone()] })?
         if about.origin != "" { let _ = ran(work, ["git", "remote", "add", "origin", about.origin.clone()])? }
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/") catch { e => fail Refused { why: "$path: $e" } }

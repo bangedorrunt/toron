@@ -1036,3 +1036,15 @@ test "a crew has an adviser, a verifier and a reviewer when you want them, one o
     m.sent(3000)?
     assert [p.does for p in m.w().seats[1].crew] == [core.Role.Crew, core.Role.Crew, core.Role.Adviser]
 }
+
+priv fn dot_of(m: Model) -> str { match captain_row(m, 0, 1, []) { .El(e) => match e.kids[0] { .El(f) => f.attr("class") ?? "", _ => "" }, _ => "" } }
+test "the dot of a captain is green only while it is there" {
+    let m = started("")?
+    assert dot_of(m).contains("off")
+    m.log("1", 1001, .Called(1))
+    m.log("1", 1002, .TurnStart { seat: 1, epoch: 1 })
+    m.log("1", 1003, .TurnEnd { seat: 1, epoch: 1 })
+    assert dot_of(m).contains("ready")
+    m.log("1", 1004, .Exit { seat: 1, epoch: 1, why: "", quit: true })
+    assert m.rooms[0].world.is(1) == "offline" && dot_of(m).contains("off")
+}

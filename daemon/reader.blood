@@ -10,7 +10,7 @@ struct Reading { on: str, words: str, read: str, due: bool, now: i64, open: Vec<
 /// What came of it, `after` the change that had been read last. With no `does` there is nothing to do for
 /// now, or `why` it can not.
 @derive(std.Json)
-struct Saw { after: str, does: Option<core.Decide> = .None, why: str = "" }
+struct Saw { after: str, does: Option<core.Decide> = .None, why: str = "", asked: bool = false }
 
 /// When a day is put before you, as cron says it; how long until the next look when there was nothing to
 /// read, and at most when it could not; and when one is given up.
@@ -18,8 +18,10 @@ priv const EVENING: str = "0 18 * * *"
 priv const QUIET_MS: i64 = 60_000
 priv const STUCK_MS: i64 = 600_000
 priv const GIVEN_UP_MS: i64 = 1_800_000
+/// How long it leaves the model to others after it asked something: many share one allowance.
+priv const APART_MS: i64 = 300_000
 /// The most changes it goes back to, and the most of one it gets to see.
-priv const GOES_BACK: u64 = 30
+priv const GOES_BACK: u64 = 10
 priv const SEES: u64 = 14_000
 /// How often it is asked before that counts as no answer.
 priv const TRIES: u64 = 6
@@ -44,7 +46,7 @@ fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env }
         if saw.after == h.world.decisions.read {
             if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if h.hands.unread > 2 { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
         }
-        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { 0 } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
+        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { if saw.asked { APART_MS } else { 0 } } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
     }
     if now < h.hands.read_next { return false }
     h.hands.read_next = now + 5_000
@@ -63,13 +65,13 @@ fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env }
 pub fn reads_word(repo: str, house: str) -> u8 needs { std.sys.Host } {
     let look = std.json.decode<Reading>(std.sys.Fs.read_text("$house/look") ?? "") catch { _ => return failed("toron: nothing to look for") }
     let saw = Saw { after: look.read.clone() }
-    saw.does = look.next(repo, trunk(house) ?? "HEAD") catch { Refused { why } => { saw.why = why; .None } }
+    saw.does = look.next(repo, trunk(house) ?? "HEAD", mut saw) catch { Refused { why } => { saw.why = why; .None } }
     std.sys.Fs.write_atomic("$house/reads", std.bytes.of_str(std.json.encode(saw))) catch { e => return failed("toron: $e") }
     0
 }
 
 /// The one thing to do now, done.
-priv fn Reading.next(l: Reading, repo: str, main: str) -> Option<core.Decide> needs { std.sys.Host } fails { Refused } {
+priv fn Reading.next(l: Reading, repo: str, main: str, mut saw: Saw) -> Option<core.Decide> needs { std.sys.Host } fails { Refused } {
     let list: Vec<str> = ["rev-list", "--reverse", "--no-merges", "--max-count=$GOES_BACK"]
     // Where it was may be gone, with a main that was written anew.
     let on = l.read != "" && (try git(repo, ["cat-file", "-e", "${l.read}^{commit}"])).is_ok()
@@ -81,6 +83,7 @@ priv fn Reading.next(l: Reading, repo: str, main: str) -> Option<core.Decide> ne
         let change = change_of(repo, commit)?
         // What touches nothing but tests and lists of versions is nobody's to hear about.
         if change == "" { return .Some(.Read { commit, at: l.now, found: [] }) }
+        saw.asked = true
         let said = say_once(l.on, "$FOR_WHOM$ONE_CHANGE\n\n# THE WORDS\n${l.known()}\n\n# THE CHANGE\n$change")?
         return .Some(.Read { commit, at: l.now, found: settled_in(said) })
     }

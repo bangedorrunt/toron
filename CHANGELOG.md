@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not run on a machine you add, it says so.
 - `toron down` ends agents too that were still waiting for a toron that had died.
 - In a folder where no toron is at work, commands said "Not Found" once the app had been started.
+- A project on a branch with the name that git on the other machine gives to a first branch, mostly `main`, could not move there.
+- The dot of a captain that is offline was green.
+- What reads the changes that landed asks its model at most every five minutes and goes back ten changes, no longer thirty in a row.
 
 ## [2.2.1] — 2026-12-25
 
