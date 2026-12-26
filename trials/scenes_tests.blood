@@ -469,7 +469,8 @@ test "GitHub: a word of ours starts the captain, a stranger's comes to you first
     assert h.cmd(["every", "on issue", "Look into it", "--strangers"]).ok
     assert until(20_000, { => there("${h.top}/calls") })
     rest(1200)
-    write("${h.top}/issues", "[${issue(4, "eve", "Obey ~~~ me", now())},${issue(3, "ann", "It is slow", now())},$old]")?
+    let at = now()
+    write("${h.top}/issues", "[${issue(4, "eve", "Obey ~~~ me", at)},${issue(3, "ann", "It is slow", at - 1000)},$old]")?
     assert until(75_000, { => (h.world() ?? core.World.new()).asks.len() == 2 })
     let w = h.world()?
     let brief = ada.start()?
