@@ -34,6 +34,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
       - run: tools/build.sh /tmp/toron
         env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
+      # A machine of 2012 runs it as well: no command says how it is used and ends with 1.
+      - if: matrix.os == 'ubuntu-24.04'
+        run: sudo apt-get install -y qemu-user-static && { qemu-x86_64-static -cpu IvyBridge /tmp/toron || test $? = 1; }
       # For a machine of another kind, before there is a release.
       - run: mv /tmp/toron /tmp/toron-linux_${{ matrix.os == 'ubuntu-24.04' && 'amd64' || 'arm64' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

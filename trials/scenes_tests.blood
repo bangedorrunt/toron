@@ -647,3 +647,19 @@ test "somebody from outside leads, looks in when they like, and misses nothing" 
     assert h.cmd(["as", "duet", "answer", "{\"ask\":3,\"ok\":true,\"text\":\"done\"}"]).ok
     assert h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") && !h.cmd(["as", "duet", "fly", "{}"]).ok
 } }
+
+test "with the app closed an agent brings its toron back, and not where you ended it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer { h.end() }
+    let bo = h.join("bo", .Captain)?
+    let _ = h.ask(.Some(1), "a door")?
+    let _ = bo.start()?
+    let log = "${h.repo}/.toron/up.log"
+    assert read(log) == ""
+    h.kill()
+    assert until(30_000, { => (try h.call("/world")) is .Ok(_) }) && read(log).contains("at work on")
+    assert until(10_000, { => h.status().contains("bo  ") })
+    assert h.cmd(["down"]).ok && until(10_000, { => h.pids("toron seat").is_empty() })
+    rest(12_000)
+    assert (try h.call("/world")) is .Err(_) && read(log).contains("ends, as you wanted")
+} }

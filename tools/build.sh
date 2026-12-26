@@ -4,4 +4,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm
+# Any processor of this kind runs it, not only the newer ones.
+[ "$(uname -m)" != x86_64 ] || export BLOOD_CPU=x86-64
 blood build daemon -o "${1:-toron}"

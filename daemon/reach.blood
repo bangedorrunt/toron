@@ -140,8 +140,12 @@ priv fn wake_up(way: str, there: str, anew: bool) needs { std.sys.Host } fails {
     let place = over_there(way)?
     let program = "$$HOME/.toron/bin/$build"
     // It says so when it is there, since a run over there answers with no more than yes or no.
-    let probe: Vec<str> = ["run", "-s", place.clone(), "--focus=false", "--wait", "--", "sh", "-c", "mkdir -p \"$$HOME/.toron/bin\"; test -x \"$program\""]
-    if (try rex(way, probe)) is .Err(_) { let _ = rex(way, ["cp", mine, ":.toron/bin/$build"])? }
+    let over: Vec<str> = ["run", "-s", place.clone(), "--focus=false", "--wait", "--", "sh", "-c"]
+    let is: Vec<str> = over.clone(); is.push("mkdir -p \"$$HOME/.toron/bin\"; test -x \"$program\"")
+    if (try rex(way, is)) is .Err(_) { let _ = rex(way, ["cp", mine, ":.toron/bin/$build"])? }
+    // Ended by a signal, it was made for a newer processor or system.
+    over.push("\"$program\" >/dev/null 2>&1; test $$? -lt 128")
+    if (try rex(way, over)) is .Err(_) { fail Refused { why: "toron is there and does not run: its program is not for the processor or the system of that machine" } }
     let line = "${if anew { "\"$program\" app down; sleep 1; " } else { "" }}exec \"$program\" app"
     let _ = rex(way, ["window", "new", "-s", place.clone(), "app", "--focus=false", "--json", "--", "sh", "-c", line])?
 }

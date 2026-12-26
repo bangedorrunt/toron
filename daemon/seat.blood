@@ -68,7 +68,7 @@ pub fn sit(c: Caller, record: str) -> u8 needs { std.sys.Host } {
             .Some(fd) => { line = move fd }
             .None => {
                 // It ended while toron was away.
-                if std.sys.Fs.exists(house) ?? true { c.leaves(signal(signals) ?? if shown && !seen() { .Shut } else { .Gone }, mut child, record, life, launch, from) } else { end_all(child.pid().to_u64()) }
+                if !for_good(house) { c.leaves(signal(signals) ?? if shown && !seen() { .Shut } else { .Gone }, mut child, record, life, launch, from) } else { end_all(child.pid().to_u64()) }
                 break
             }
         }
@@ -152,11 +152,20 @@ priv fn report_back(record: str) needs { std.sys.Host } {
 }
 fn resume_line(body: str, token: str) -> str { let mac = std.crypto.sha256(std.bytes.of_str("$body:$token")); "\u{1b}]7577;$body:mac=${hex(mac[..])}\u{1b}\\" }
 
+/// You ended the toron in `house`, or all its records are deleted: none comes back that knows this seat.
+priv fn for_good(house: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(house) ?? true) || (std.sys.Fs.exists("$house/off") ?? false) }
+
 /// The line to a toron that went away: it is restarting, and wants to hear from this process when it
-/// is back. With all its records deleted, none comes back that knows this seat.
+/// is back.
 priv fn Caller.back(c: Caller, mut child: std.sys.IoChild, house: str) -> Option<std.os.Fd> needs { std.sys.Host } {
-    while !gone(mut child, 1000) && (std.sys.Fs.exists(house) ?? true) {
-        return .Some(c.dial("GET", "/life", "") catch { _ => continue })
+    let tries: u64 = 0
+    while !gone(mut child, 1000) && !for_good(house) {
+        return .Some(c.dial("GET", "/life", "") catch { _ => {
+            tries += 1
+            // The app may be closed, and then nobody else brings toron back.
+            if tries % 30 == 10 && house.ends_with("/.toron") { let _ = try start(std.sys.Process.self_path() ?? "toron", std.path.parent(house) ?? "/") }
+            continue
+        } })
     }
     .None
 }

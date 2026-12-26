@@ -37,6 +37,10 @@ pub struct Hands {
     pub green: Vec<(u64, u64, Option<i64>)> = []
     /// You are shutting toron down: sessions end, and go on from there when it is up again.
     pub closing: bool = false
+    /// What the rules last refused it.
+    pub sorry: str = ""
+    /// It ends because of a fault, and said so.
+    pub failed: bool = false
     /// Main is kept one with a remote's, so the tree has something to do even when nothing is to land.
     pub shares: bool = false
     /// Nobody goes on after a limit until you say so; and when that was looked up last.

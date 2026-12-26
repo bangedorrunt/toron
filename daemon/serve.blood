@@ -399,7 +399,11 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
         let now = std.time.wall_ns() / 1_000_000
         h.with_mutex({ mut h =>
             if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
-            let deeds = h.look(now) catch { _ => return http.TickAction.Stop }
+            let deeds = h.look(now) catch {
+                // One step that the rules refuse is no reason to leave everybody alone.
+                HouseError.No(why) => { if h.hands.sorry != "$why" { h.hands.sorry = "$why"; notes("a step was refused: $why") }; return .Continue }
+                e => { h.hands.failed = true; notes("ends, since $e"); return .Stop }
+            }
             h.bake(now)
             if h.reads(now) { let _ = try goes_on(h.repo, [me.clone(), "reads", "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             if h.hears(now) is .Some(wants) { let _ = try goes_on(h.repo, [me.clone(), "github", wants, "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
@@ -437,10 +441,14 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     }
                 }
             }
-            if h.hands.closing && !h.hands.lives.any({ l => l.seat != core.YOU }) { http.TickAction.Stop } else { http.TickAction.Continue }
+            // One who lost the line a moment ago is still to come and hear of it.
+            if h.hands.closing && now - h.hands.began > BACK_MS && !h.hands.lives.any({ l => l.seat != core.YOU }) { http.TickAction.Stop } else { http.TickAction.Continue }
         })
     }
 }
+
+/// For whoever wants to know later what became of this toron.
+priv fn notes(what: str) needs { std.sys.Host } { std.sys.Stdio.eprintln("${says(["date", "+%F %T"]) ?? ""} toron: $what") }
 
 priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(why)
@@ -511,7 +519,7 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     let (server, handle, port) = bind(dir, want) catch { e => return failed("toron: ${if want == 0 { "no free port" } else { "port $want" }}: $e") }
     handle.release()
     if (try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $dir/door cannot be written: toron status and the like will not find this daemon") }
-    std.sys.Stdio.eprintln("toron: at work on $repo. Open it with toron app; other programs reach it at http://localhost:$port with key=$key")
+    notes("at work on $repo, http://localhost:$port; its key is in $dir/door")
     // Your inbox is the first pane beside the agents.
     if panes.kind != .Hidden { panes.show(me, dir, "inbox", "inbox", repo, [], [me.clone(), "watch"]) }
     provide { Door(h, panes, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
@@ -520,5 +528,6 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
             _ => return failed("toron: two routes clash")
         }
     }
+    if !h.with_mutex({ mut h => h.hands.failed }) { notes(if h.with_mutex({ mut h => h.hands.closing }) { "ends, as you wanted" } else { "ends: it was told to from outside" }) }
     0
 }

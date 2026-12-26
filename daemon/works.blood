@@ -564,7 +564,8 @@ pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Ref
         out.push("-- $q: ${if hits[0] == "" { 0 } else { hits.len() }} lines${if hits.len() > 60 { ", the first 60" } else { "" }}\n${std.text.join(shown, "\n")}")
     }
     m.looks += 1
-    if m.looks > 4 { out.push("You have looked ${m.looks} times without a change. Make it now, as far as you see it: the answer shows what reads it, what it breaks and what it really does, which is what you are looking for, and nobody gets it before it is green.") }
+    // Who only answers may look for as long as it takes.
+    if m.looks > 4 && !m.asks.is_empty() { out.push("You have looked ${m.looks} times without a change. Make it now, as far as you see it: the answer shows what reads it, what it breaks and what it really does, which is what you are looking for, and nobody gets it before it is green.") }
     w.keep(m)?
     std.text.join(out, "\n\n")
 }

@@ -45,7 +45,8 @@ toron down                            end it all here, until: toron up"
 priv fn owner_house() -> Option<str> needs { std.sys.Host } {
     let dir = std.path.resolve(".") ?? return .None
     loop {
-        if std.sys.Fs.exists("$dir/.toron/door") ?? false { return .Some("$dir/.toron") }
+        // The one in your home is the app's.
+        if (std.sys.Fs.exists("$dir/.toron/door") ?? false) && "$dir/.toron" != app_home() { return .Some("$dir/.toron") }
         let up = std.path.parent(dir) ?? break
         if up == dir { break }
         dir = up

@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.
+- An agent brings the toron of its project back when that died and the app is closed. `.toron/up.log` says when each one began
+  and why it ended.
 - Each agent shows as online, working, starting, restoring, offline or, with a machine that does not answer, away. `toron away NAME`
   sends one away and `toron go NAME` calls it back, as do buttons on the Agents page and the search. A captain has a tool for
   that, `away`, for its own crew.
@@ -47,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A machine can have more than twenty projects.
 - A check, or a command, that an agent leads back to the folder it is in runs where its change is.
 - The Mac app showed the times of automations as long numbers.
+- The program for Linux on Intel and AMD runs on older processors as well; before, it needed one of about 2013 or newer. Where toron does
+  not run on a machine you add, it says so.
+- `toron down` ends agents too that were still waiting for a toron that had died.
+- In a folder where no toron is at work, commands said "Not Found" once the app had been started.
 
 ## [2.2.1] — 2026-12-25
 

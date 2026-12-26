@@ -45,7 +45,7 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood build daemon -o toron-${{ matrix.kind }}
+      - run: ${{ matrix.kind == 'linux_amd64' && 'BLOOD_CPU=x86-64' || '' }} blood build daemon -o toron-${{ matrix.kind }}
       - run: gh release upload ${{ needs.draft.outputs.tag }} toron-${{ matrix.kind }}
       # The app of the Mac, with all of it inside.
       - if: matrix.kind == 'darwin_arm64'
