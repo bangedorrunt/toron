@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.0] — 2026-12-27
 
 ### Added
 - Letters: a captain asks the captain of another project, on this machine or another one of yours, by name (`cy@attic`), and
@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project moves to another machine of yours when you say so, with its captains, its threads and what is under way: `toron move
   PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`. What
   you say in the folder it left goes to where it lives.
+- A move that is stuck on its way can be called back: `toron move PROJECT here` while it is on its way asks the other machine to keep
+  that word out and takes the project back where it was. A call back that meets an arrival leaves it there, and once more brings it back.
 - An adviser, a verifier and a reviewer in a captain's crew, one of each, on any harness and model. A captain puts its plan to
   the adviser before what is hard to take back. A verifier uses what is done as you would, and you hear that it is done when
   that went well; what it finds wrong goes back to the captain first. `--adviser`, `--verifier` and `--reviewer` of `toron
@@ -56,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project on a branch with the name that git on the other machine gives to a first branch, mostly `main`, could not move there.
 - The dot of a captain that is offline was green.
 - What reads the changes that landed asks its model at most every five minutes and goes back ten changes, no longer thirty in a row.
+- A verifier that works for ever no longer holds the captain's answer back: a trial has ten minutes, and what it did not try is said in
+  the answer.
 
 ## [2.2.1] — 2026-12-25
 
