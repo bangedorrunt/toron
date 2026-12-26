@@ -31,6 +31,14 @@ priv const CHOSEN: u64 = 10
 priv const FOR_WHOM: str = "You work for the person whose words stand below. "
 priv const ONE_CHANGE: str = "That person reads no code. Agents are building what they asked for, and just now ONE CHANGE landed.\n\nWhich decisions were taken in it that the words do not settle, or that go against them, and that this person should hear about today, while little rests on them? Think of what they would see, use, own or be stuck with: what it is made of, where it runs, what is left out, what is fixed that could be a choice. Not of details inside the code, nor of what a test merely sets up for itself.\n\nAnswer with at most 3 lines, the most important first, in plain words that somebody who reads no code understands, the first two parts whole sentences of at most 15 words, the third a bare number:\nN. what was taken | the other way, told as if it were so, like: The page opens without a password. | how likely they want it that way, 0 to 10\nIf there is nothing worth their time, answer with the one word: nothing. Use no tools."
 
+/// How long it leaves the model to others after it asked something: five minutes, or what the project
+/// sets as `reader_apart` in milliseconds, which the trials set short.
+priv fn apart(repo: str) -> i64 needs { std.sys.Fs, std.sys.Env } {
+    let set = setting(repo, "reader_apart")
+    if set == "" { return APART_MS }
+    std.text.parse_i64(set) ?? APART_MS
+}
+
 /// Takes in what was found, and says whether to look again.
 fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env } {
     if h.hands.reading > 0 {
@@ -46,7 +54,7 @@ fn House.reads(mut h: House, now: i64) -> bool needs { std.sys.Fs, std.sys.Env }
         if saw.after == h.world.decisions.read {
             if saw.does is .Some(does) { let _ = try h.tell(now, .Routine(.Decided(does.clone()))) } else if h.hands.unread > 2 { let _ = try h.tell(now, .Routine(.Decided(.Stuck(saw.why.clone())))) }
         }
-        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { if saw.asked { APART_MS } else { 0 } } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
+        h.hands.read_next = now + (if saw.does is .Some(_) || begun == 1 { if saw.asked { apart(h.repo) } else { 0 } } else if saw.why != "" { std.num.min(QUIET_MS * h.hands.unread.to_i64(), STUCK_MS) } else { QUIET_MS })
     }
     if now < h.hands.read_next { return false }
     h.hands.read_next = now + 5_000
