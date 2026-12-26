@@ -18,6 +18,7 @@ pub fn moves(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
     let _ = sides[0].join("ada", .Captain, "sh:agent ada")?
     let _ = sides[0].join("bo", .Crew, "sh:agent bo")?
     let (asked, moved, agents, torons, apps, carriers, cuts): (Vec<str>, u64, u64, u64, u64, u64, u64) = ([], 0, 0, 0, 0, 0, 0)
+    let back: u64 = 0
     let wrong: Vec<str> = []
     let end = now() + seconds * 1000
     let shut: Vec<i64> = [0, 0, 0]
@@ -36,7 +37,7 @@ pub fn moves(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
             // Somebody at any of them has it go to any of them.
             let (from, to) = (rng.below(3), rng.below(3))
             let where = if from == to { "here" } else { "m$to" }
-            if rng.below(2) == 0 { let r = sides[from].cmd(["move", "p0", where.clone()]); if r.ok { moved += 1 } else { say("no: ${r.complained}") }; continue }
+            if rng.below(2) == 0 { let r = sides[from].cmd(["move", "p0", where.clone()]); if r.ok { if r.said.contains("stays") { back += 1 } else { moved += 1 } } else { say("no: ${r.complained}") }; continue }
             // Or whoever carries it is killed on the way.
             let _ = sides[from].run(["sh", "-c", "'${sides[from].top}/bin/toron' move p0 $where >/dev/null 2>&1 &"])
             rest(rng.range_i64(5, 400))
@@ -75,7 +76,7 @@ pub fn moves(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
         for a in w.asks { if a.kind is .Work { .. } && a.end is .Paid(commit) && !h.run(["git", "-C", h.repo.clone(), "merge-base", "--is-ancestor", commit.clone(), "main"]).ok { wrong.push("$commit landed and is not on main there") } }
     }
     let lost = wrong.is_empty() && given_up(sides, there[0].m, mut wrong)
-    say("seed $seed: ${asked.len()} things asked, sent off $moved times, killed $agents times an agent, $torons the project's toron, $apps an app, $carriers who carried it, cut the way $cuts times; at rest $took s after that${if lost { ", then one machine given up and back again" } else { "" }}, ${wrong.len()} wrong")
+    say("seed $seed: ${asked.len()} things asked, sent off $moved times, called back $back, killed $agents times an agent, $torons the project's toron, $apps an app, $carriers who carried it, cut the way $cuts times; at rest $took s after that${if lost { ", then one machine given up and back again" } else { "" }}, ${wrong.len()} wrong")
     for i in 0..3 { let _ = sides[i].run(["toron", "app", "down"]) }
     for i in 1..3 { if wrong.is_empty() { sides[i].end() } else { say("  kept ${sides[i].top}"); let _ = sides[i].cmd(["down"]) } }
     sides[0].verdict(wrong)
