@@ -64,8 +64,8 @@ pub fn storm(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
         if now() - quiet > 40_000 { if still > 0 { left.push("$still asks never ended, the first: ${w.show()[..std.num.min(w.show().len(), 300)]}") }; break }
         rest(300)
     }
-    for x in s.answered() { left.push(x.clone()) }
     let w = s.h.world()?
+    for x in s.answered(w) { left.push(x.clone()) }
     let did = ""
     for (what, n) in s.did { did.push("$what $n, ") }
     say("seed $seed in $kind: ${w.asks.len()} asks, ${w.programs.len()} programs, ${s.lines()} lines; ${did}settled in ${(now() - from) / 1000} s, ${left.len()} wrong")
@@ -93,6 +93,7 @@ fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Net, std.sys.Fs }
     let crew: Vec<core.Hands> = []
     for on in CREWS { let most = s.rng.below(3); if most > 0 { crew.push(core.Hands { on: on.clone(), most }) } }
     if s.rng.below(2) == 0 { crew.reverse() }
+    for does in [core.Role.Verifier, .Adviser, .Reviewer] { if s.rng.below(2) == 0 { crew.push(core.Hands { on: s.one(CREWS.to_vec()) ?? "", does }) } }
     let post = core.Post {
         name: s.one<str>(["ada", "eve", "ida"]) ?? "ada"
         model: s.one(MODELS.to_vec()) ?? ""
@@ -113,7 +114,7 @@ fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
     let captain = s.captain()?
     let what = s.rng.below(100)
     if what < 45 {
-        let _ = h.ask(if s.rng.below(3) == 0 { .Some(2u64) } else { captain }, if s.rng.below(3) == 0 { "build it" } else { "say when" })?
+        let _ = h.ask(if s.rng.below(3) == 0 { let all = s.seats()?; s.one(all) } else { captain }, if s.rng.below(3) == 0 { "build it" } else { "say when" })?
     } else if what < 55 { s.answers()? }
     else if what < 61 { if captain is .Some(c) { s.lead(.Some(c))?; s.count("changed") } }
     else if what < 63 {
@@ -199,14 +200,14 @@ fn Storm.amiss(s: Storm) -> Vec<str> needs { std.sys.Host } fails { Broken } {
 }
 
 /// What the log says of each ask: answered once at most.
-fn Storm.answered(s: Storm) -> Vec<str> needs { std.sys.Fs } {
+fn Storm.answered(s: Storm, w: core.World) -> Vec<str> needs { std.sys.Fs } {
     let times: Vec<u64> = []
     for l in read("${s.h.repo}/.toron/log").split("\n") {
         let i = std.text.find(l, "{") ?? continue
         let e = std.json.decode<core.Entry>(l[i..]) ?? continue
         if e.x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 }
     }
-    ["ask $a was answered ${times[a]} times" for a in 0..times.len() if times[a] > 1]
+    ["ask $a was answered ${times[a]} times" for a in 0..times.len() if times[a] > 1 + [t.text.clone() for t in w.asks if t.kind is .Trial && t.parent == .Some(a)].len()]
 }
 /// The longest that nothing happened while there was something to do, and what ended it.
 fn Storm.longest(s: Storm) -> str needs { std.sys.Fs } {
@@ -271,6 +272,7 @@ pub fn agent(label: str) -> u8 needs { std.sys.Host } fails { Broken } {
         if what < 6 { return 0 }
         for n in asks_in(said.said) {
             let text = said.said
+            if text.contains("Ask $n, trial ") && rng.below(3) == 0 { let _ = toron_says(["call", "answer", "{\"ask\":$n,\"ok\":false,\"text\":\"not yet $n\"}"]); break }
             if text.contains("Ask $n, work ") {
                 let _ = toron_says(["call", "change", "{\"edits\":[{\"file\":\"made-$n\",\"replace\":\"$n\\n\"}],\"why\":\"it was asked for\"}"])
                 let _ = toron_says(["call", "send", "{\"asks\":[$n]}"])

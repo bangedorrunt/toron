@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project moves to another machine of yours when you say so, with its captains, its threads and what is under way: `toron move
   PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`. What
   you say in the folder it left goes to where it lives.
+- An adviser, a verifier and a reviewer in a captain's crew, one of each, on any harness and model. A captain puts its plan to
+  the adviser before what is hard to take back. A verifier uses what is done as you would, and you hear that it is done when
+  that went well; what it finds wrong goes back to the captain first. `--adviser`, `--verifier` and `--reviewer` of `toron
+  captain`, or Its crew on the captain's page.
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.

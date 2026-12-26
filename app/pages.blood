@@ -65,7 +65,7 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
         let one = r.world.seats[s]
         if one.at is .Gone || r.world.elsewhere(s) { continue }
         let what = m.how(r, s)
-        let role = if one.of is .Some(c) { "in the crew of ${r.world.seats[c].name}" } else { core.role_word(one.role) }
+        let role = if one.of is .Some(c) { "${if one.role is .Crew { "" } else { "${core.role_word(one.role)} " }}in the crew of ${r.world.seats[c].name}" } else { core.role_word(one.role) }
         let acts: Vec<Node> = []
         if r.held(s) { acts.push(btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] })) }
         else if one.away { acts.push(btn("Call back", "sm", .Resume { room: r.who.clone(), seats: [s] })) }

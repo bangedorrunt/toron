@@ -49,7 +49,7 @@ pub fn World.next(w: World, lives: Vec<Life>, now: i64, waits: bool, rests: Vec<
         if one.at is .Gone || one.until == HELD || !(one.at is .Capped) && !one.stood { continue }
         if now >= one.until { return .Some(if waits && one.at is .Capped { .Cap { seat: s, epoch: one.epoch, until: HELD, why: "its limit is open again, and it waits for your word" } } else { .Uncap(s) }) }
         // Somebody else can do it meanwhile.
-        if one.at is .Capped && one.until - now > MOVE_MS && w.holds(s) && w.others_free(s) { return .Some(.Release(s)) }
+        if one.at is .Capped && one.until - now > MOVE_MS && (w.holds(s) && w.others_free(s) || w.trial_of(s) is .Some(_)) { return .Some(.Release(s)) }
     }
     // One process to a session: an older one goes first.
     for s in 1..w.seats.len() { if !rests.contains(s) && w.rings(s) && !w.spent(s) && (w.listens(s) || !lives.any({ l => l.seat == s })) { return .Some(.Called(s)) } }
@@ -65,7 +65,7 @@ pub fn World.instead(w: World, seat: u64) -> bool {
     if s.stand != "" && !s.stood && !w.shut(s.stand) { return true }
     let c = s.of ?? return false
     let mine = w.part_of(seat)
-    for i in 0..w.seats[c].crew.len() { if mine != .Some(i) && !w.idle(w.seats[c].crew[i]) { return true } }
+    for i in 0..w.seats[c].crew.len() { if s.role is .Crew && w.seats[c].crew[i].does is .Crew && mine != .Some(i) && !w.idle(w.seats[c].crew[i]) { return true } }
     false
 }
 

@@ -22,12 +22,14 @@ toron workflow signal N NAME [WORDS]  what run N waits for has come
 toron workflow stop N                 end run N; and to be rid of a recipe: toron workflow forget NAME
 toron tell NAME TEXT                  a note to one agent; it reads it at its next step
 toron captain NAME HARNESS[:MODEL] [--crew N HARNESS[:MODEL] [--crew-stand-in HARNESS:MODEL]]...
+              [--adviser HARNESS:MODEL] [--verifier HARNESS:MODEL] [--reviewer HARNESS:MODEL]
               [--stand-in HARNESS:MODEL] [--mind WORDS] [--panes rex|herd-core|tmux] [--look first|never]
                                       take on a captain with a crew of its own, or change one; say --crew again
                                       for some on another model, the first get work first; a stand-in goes on
-                                      when a limit is reached; first: you look before a change goes to main
+                                      when a limit is reached; an adviser is asked before hard choices, a verifier
+                                      uses what is done before you hear of it, none does without; first: you look before a change goes to main
 toron key NAME                        keep the key that comes on standard input, for commands to use as $$NAME
-toron join NAME captain|crew|reviewer HARNESS[:MODEL]
+toron join NAME captain|crew|reviewer|adviser|verifier HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron away NAME                       send it away while it owes nothing: no process, no pane, until there is
                                       something for it to do, or: toron go NAME
@@ -166,7 +168,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
         })
         "tell" if args.len() == 3 => .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(seat_of(w, args[1])?), kind: .Note, text: args[2].clone(), after: [] }
         "join" if args.len() == 4 => {
-            .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, _ => return .None }, model: known_model(args[3])? }
+            .Join { name: args[1].clone(), role: match args[2] { "captain" => .Captain, "crew" => .Crew, "reviewer" => .Reviewer, "adviser" => .Adviser, "verifier" => .Verifier, _ => return .None }, model: known_model(args[3])? }
         }
         "captain" if args.len() >= 3 => {
             let seat = (try seat_of(w, args[1])).ok()
@@ -175,10 +177,19 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             now.model = known_model(args[2])?
             let i: u64 = 3
             // The crew is said anew as a whole.
-            if args.contains("--crew") { now.crew = [] }
+            if args.contains("--crew") { now.crew.retain({ p => !(p.does is .Crew) }) }
+            let others = now.crew.clone()
+            now.crew.retain({ p => p.does is .Crew })
+            others.retain({ p => !(p.does is .Crew) })
             while i < args.len() {
                 if args[i] == "--crew" && i + 1 < args.len() && args[i + 1] == "0" { i += 2 }
                 else if args[i] == "--crew" && i + 2 < args.len() { now.crew.push(core.Hands { on: known_model(args[i + 2])?, most: std.text.parse_u64(args[i + 1]) ?? return .None }); i += 3 }
+                else if ["--reviewer", "--adviser", "--verifier"].any({ x => x == args[i] }) && i + 1 < args.len() {
+                    let does: core.Role = match args[i] { "--reviewer" => .Reviewer, "--adviser" => .Adviser, _ => .Verifier }
+                    others.retain({ p => p.does != does })
+                    if args[i + 1] != "none" { others.push(core.Hands { on: known_model(args[i + 1])?, does }) }
+                    i += 2
+                }
                 else if args[i] == "--mind" && i + 1 < args.len() { now.words = args[i + 1].clone(); i += 2 }
                 else if args[i] == "--panes" && i + 1 < args.len() && pane_kind(args[i + 1]) is .Some(_) { now.panes = args[i + 1].clone(); i += 2 }
                 else if args[i] == "--stand-in" && i + 1 < args.len() { now.stand = if args[i + 1] == "none" { "" } else { known_model(args[i + 1])? }; i += 2 }
@@ -186,6 +197,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
                 else if args[i] == "--look" && i + 1 < args.len() && (args[i + 1] == "first" || args[i + 1] == "never") { now.first = args[i + 1] == "first"; i += 2 }
                 else { return .None }
             }
+            for p in others { now.crew.push(p.clone()) }
             .Lead { seat, post: core.Post { name: args[1].clone(), model: now.model.clone(), words: now.words.clone(), crew: now.crew.clone(), panes: now.panes.clone(), stand: now.stand.clone(), first: now.first } }
         }
         "stop" if args.len() == 2 => {
@@ -237,7 +249,7 @@ fn status(w: core.World) -> str needs { std.sys.Fs } {
     for i in 1..w.seats.len() {
         let one = w.seats[i]
         if one.at is .Gone || w.elsewhere(i) { continue }
-        s.push("${one.name}  ${w.stands(i)}\n")
+        s.push("${one.name}  ${if one.role is .Captain | .Crew { "" } else { "${core.role_word(one.role)}, " }}${w.stands(i)}\n")
     }
     for i in 0..w.routines.len() {
         let one = w.routines[i]

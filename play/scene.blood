@@ -208,7 +208,7 @@ priv fn Scene.uses(mut s: Scene, now: i64, k: u64, name: str, given: str, ms: i6
 priv fn Scene.works(mut s: Scene, now: i64, k: u64, epoch: u64) {
     let work: Option<u64> = .None
     for a in s.world.duties(k) {
-        if s.world.asks[a].kind is .Work { .. } { if work is .None { work = .Some(a) } } else if s.world.asks[a].kind is .Reply { .. } { let _ = s.log(now, .Answer { by: k, epoch, ask: a, ok: true, text: "Yes, that fits." }) }
+        if s.world.asks[a].kind is .Work { .. } { if work is .None { work = .Some(a) } } else if s.world.asks[a].kind is .Reply { .. } { let _ = s.log(now, .Answer { by: k, epoch, ask: a, ok: true, text: "Yes, that fits." }) } else if s.world.asks[a].kind is .Trial { let _ = s.log(now, .Answer { by: k, epoch, ask: a, ok: true, text: "I went through it the way you would: it does what you asked for. (In this example nothing is run.)" }) }
     }
     let .Some(a) = work else { if s.log(now, .TurnEnd { seat: k, epoch }) { s.hands[k].step = 0 }; return }
     let one = piece_of(s.world.asks[a].text)

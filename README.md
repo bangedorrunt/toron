@@ -125,6 +125,14 @@ without a word to its model. Rex and Herdr-Core bring it back in its old pane; f
 settings need. Closing the pane of an agent with nothing to do sends it away, like `toron away NAME`; `toron go NAME`, or
 something to do, brings it back. A captain can do both with its own crew, and work goes to whoever is there first.
 
+A crew can have three more, one of each, on any harness and model: they are there from the start and build nothing. The
+**adviser** is asked before the captain does what is hard to take back. The **verifier** uses what is done the way you would,
+and what it finds wrong goes back to the captain before you hear that it is done: three times at most, and then you hear what
+it was not satisfied with. The **reviewer** reads a change before it goes to main, where the captain wants that. They are on
+a captain's page, or
+
+    toron captain ada claude --crew 2 opencode:MODEL --adviser pi:MODEL --verifier opencode:MODEL
+
 What you type straight into an agent's pane shows in its thread as yours, like what you say in the app.
 
 ## How it works

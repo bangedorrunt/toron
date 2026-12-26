@@ -32,11 +32,15 @@ pub fn World.broken(w: World) -> Option<str> {
         let c = w.seats[s].of ?? continue
         if w.seats[s].at is .Gone { continue }
         let one = w.seats[c]
-        if one.at is .Gone || !one.crew.is_empty() && !one.crew.any({ p => p.on == w.seats[s].model && p.stand == w.seats[s].stand }) { return .Some("a crew has a captain, and runs on what that says") }
+        if one.at is .Gone || one.crew.any({ p => p.does == w.seats[s].role }) && !one.crew.any({ p => p.on == w.seats[s].model && p.stand == w.seats[s].stand && p.does == w.seats[s].role }) { return .Some("a crew has a captain, and runs on what that says") }
         if w.crew_of(c).len() > size(one.crew) { continue }
-        for p in one.crew { let n: u64 = 0; for x in w.crew_of(c) { if w.seats[x].model == p.on { n += 1 } }; if n > p.most { return .Some("no part of a crew has more than it may while another has room") } }
+        for p in one.crew { let n: u64 = 0; for x in w.crew_of(c) { if w.seats[x].model == p.on && w.seats[x].role == p.does { n += 1 } }; if n > p.most { return .Some("no part of a crew has more than it may while another has room") } }
     }
     for a in 0..w.asks.len() { if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Crew && w.seats[s].of is .Some(c) && w.leader(a) is .Some(l) && l != c { return .Some("a crew works for its own captain") } }
+    for a in 0..w.asks.len() {
+        if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Adviser | .Verifier { return .Some("who advises or tries things out builds nothing") }
+        if w.asks[a].kind is .Trial && !(w.asks[a].parent is .Some(p) && w.asks[p].parent is .None && w.asks[..a].any({ b => b.kind is .Work { .. } && b.end is .Paid { .. } })) { return .Some("what is tried is something you asked for, with work on main") }
+    }
     for s in w.seats { if s.away && s.at is .Called | .Busy | .Idle { return .Some("nobody who was sent away has a process") } }
     for i in 0..w.asks.len() {
         let a = w.asks[i]
@@ -154,6 +158,8 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         // whoever is to be there.
         if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
     }
+    if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.tried_by(ask, by) is .Some(_) && !now.open(ask) { return .Some("nobody hears that it is done before it was tried") }
+    if x is .Answer { ask, ok, .. } && was.asks[ask].kind is .Trial && was.asks[ask].parent is .Some(p) && (now.open(p) == ok && !(ok && was.asks[p].below > 1) || !ok && now.asks[p].told) { return .Some("a verdict ends it or brings it back") }
     if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
     if x is .Routine(.Decided(does)) {
@@ -196,7 +202,7 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if was.seats[by].at is .Gone { return .Some("a replaced seat has no say") }
         }
         .Called(s) => if was.duties(s).is_empty() && !was.misses(s) { return .Some("only who has something to do is woken") }
-        .Late(a) => if was.asks[a].to == now.asks[a].to { return .Some("late moves an ask on") }
+        .Late(a) => if was.asks[a].to == now.asks[a].to && now.open(a) { return .Some("late moves an ask on") }
         .Landed { done, .. } => for a in 0..was.asks.len() {
             if was.open(a) && now.asks[a].end is .Paid { .. } && !done.contains(a) { return .Some("only work whose own check is green closes") }
         }

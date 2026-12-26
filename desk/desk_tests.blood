@@ -211,7 +211,7 @@ test "an answer is copied as words" {
 test "the crew is chosen from the message box" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
         let d = example_desk(1300.0, 900.0)?
-        assert d.clicks("3 crew") && d.model.menu is .Some(.Crew)
+        assert d.clicks("5 crew") && d.model.menu is .Some(.Crew)
         assert d.clicks("All about its crew") && d.model.at is .Captain { .. } && d.model.menu is .None
     } }
 }

@@ -54,7 +54,7 @@ fn Desk.play(mut d: Desk) needs { std.sys.Clock } {
     for path in ["~/lantern", "~/code/quay"] { let _ = p.ask("wish", "{\"Folder\":{\"path\":\"$path\",\"begin\":false}}") }
     let _ = p.ask("mark", "{\"key\":\"1/set/reader\",\"value\":\"=opencode:opencode/hy4-flash-free\"}")
     d.hear(mut p)
-    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/hy4-flash-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
+    let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"NAME\",\"model\":\"MODEL\",\"words\":\"WORDS\",\"crew\":[{\"on\":\"opencode:opencode/hy4-flash-free\",\"most\":2},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"most\":1},{\"on\":\"opencode:opencode/hy4-flash-free\",\"does\":\"Adviser\"},{\"on\":\"pi:amazon-bedrock/amazon.nova-2-lite-v1:0\",\"does\":\"Verifier\"}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
     let want = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"
     let _ = p.ask("p/1/tell", tell.replace("NAME", "ada").replace("MODEL", "claude:opus").replace("WORDS", "No new dependencies. Ask me before anything that changes the database."))
     let _ = p.ask("p/2/tell", tell.replace("NAME", "june").replace("MODEL", "opencode:opencode/hy4-flash-free").replace("WORDS", ""))

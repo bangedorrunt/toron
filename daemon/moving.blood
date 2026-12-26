@@ -290,7 +290,7 @@ fn set_out(name: str, on: str, lost: bool, run: str) -> str needs { std.sys.Host
             if me == "" || !(hub_of(f.way)?.wish(.Have)? is .Here { me: from, .. } && from != "") { fail Refused { why: "one of the two machines has an older toron" } }
             for s in w.seats {
                 let h = core.runs_of(s.runs).harness
-                if !(s.at is .Gone) && s.role is .Captain | .Crew | .Reviewer && !["", "sh", OUTSIDE].any({ x => x == h }) && !harnesses.contains(h) { fail Refused { why: "${s.name} runs on $h, which is not installed there" } }
+                if !(s.at is .Gone) && !(s.role is .You | .Neighbour) && !["", "sh", OUTSIDE].any({ x => x == h }) && !harnesses.contains(h) { fail Refused { why: "${s.name} runs on $h, which is not installed there" } }
                 if !(s.at is .Gone) && s.panes != "" && !panes.contains(s.panes) { fail Refused { why: "${s.name} works in ${s.panes}, which is not installed there" } }
             }
             let m = Move { place: f.place.place.clone(), name: f.place.name.clone(), id: f.id, at: f.place.term, from: f.way.clone(), to: to.clone(), me }

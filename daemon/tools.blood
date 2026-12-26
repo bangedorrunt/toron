@@ -55,6 +55,7 @@ fn sorry(no: core.No) -> str {
         .Enough => "${core.LETTERS} letters went back and forth for this, and there are no more. Settle it with what you know, or ask the person: a word from them gives ${core.LETTERS} more."
         .Sealed => "This is a question from another project. Answer it, and say in the answer what you still need to know."
         .BadOrder => "An ask can only come after others under the same ask."
+        .Builds => "That one gives advice or tries things out, and builds nothing: ask it a question, and give the work to a crew."
     }
 }
 

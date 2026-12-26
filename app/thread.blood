@@ -162,6 +162,8 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
             if one.end is .Paid { .. } { out.push(Bit { at: r.times.ended[b], node: el("div", "msg", [who_line(r.name_of(one.to), "captain"), flowing(m, r.times.ended[b], html("div", "md", r.asked[b].end))]).keyed("r$b") }) }
         } else if one.to == .Some(core.YOU) && one.kind is .Reply { choices } {
             out.push(Bit { at: r.times.raised[b], node: question(m, r, b, choices).keyed("a$b") })
+        } else if one.kind is .Trial && one.end is .Paid { .. } {
+            out.push(Bit { at: r.times.ended[b], node: el("div", "msg", [who_line(r.name_of(one.to), "tried it"), html("div", "md mute", r.asked[b].end)]).keyed("t$b") })
         } else if one.to == .Some(core.YOU) && one.kind is .Review(p) {
             out.push(Bit { at: r.times.raised[b], node: look_first(m, r, b, p).keyed("a$b") })
         }

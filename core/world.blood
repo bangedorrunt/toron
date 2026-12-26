@@ -33,6 +33,10 @@ pub struct Limits {
 @derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Role {
     You, Captain, Crew, Reviewer
+    /// Asked for a second opinion, before or in the middle of something. It builds nothing.
+    Adviser
+    /// Uses what is done as whoever wanted it would, before they hear that it is.
+    Verifier
     /// An agent of another project, which has its process there. It is asked questions and nothing else, and
     /// its `model` names that project.
     Neighbour
@@ -55,10 +59,10 @@ pub enum At {
     Gone
 }
 
-/// Some of a captain's crew: how many at once, what they run on, and what goes on for them while that
-/// gives nothing. The earlier ones in a crew get work first.
+/// Some of a captain's crew: how many at once, what they run on, what goes on for them while that gives nothing,
+/// and what they are there for. Of those who build, the earlier ones get work first. Of the others there is one.
 @derive(Eq, Hash, std.Json)
-pub struct Hands { pub on: str, pub most: u64 = 1, pub stand: str = "" }
+pub struct Hands { pub on: str, pub most: u64 = 1, pub stand: str = "", pub does: Role = .Crew }
 
 /// How many a crew is at most.
 pub fn size(crew: Vec<Hands>) -> u64 { let n: u64 = 0; for p in crew { n += p.most }; n }
@@ -67,7 +71,7 @@ pub fn size(crew: Vec<Hands>) -> u64 { let n: u64 = 0; for p in crew { n += p.mo
 priv fn sound(crew: Vec<Hands>) -> bool {
     for i in 0..crew.len() {
         let p = crew[i]
-        if p.on == "" || p.most == 0 || p.most > CREWS || p.stand == p.on || crew[..i].any({ q => q.on == p.on }) { return false }
+        if p.on == "" || p.most == 0 || p.most > CREWS || p.stand == p.on || !(p.does is .Crew | .Reviewer | .Adviser | .Verifier) || crew[..i].any({ q => q.does == p.does && (q.on == p.on || !(p.does is .Crew)) }) || !(p.does is .Crew) && p.most != 1 { return false }
     }
     size(crew) <= CREWS
 }
@@ -123,6 +127,8 @@ pub enum Kind {
     Reply { choices: Vec<str>, there: u64 = 0 }
     /// A verdict on exactly the program numbered `program`.
     Review { program: u64 }
+    /// A verdict on what the captain says works now, which is its text, by somebody who tries it.
+    Trial
     /// Something to know. It asks for nothing and closes when it is handed over.
     Note
 }
@@ -325,6 +331,8 @@ pub enum No {
     /// Not possible from where things stand.
     NotNow
     BadOrder
+    /// Whoever advises or tries things out builds nothing.
+    Builds
     /// Who is in another project is asked questions, and by agents: what is built there is not for this main.
     Elsewhere
     /// As many letters as there may be were written about this.
@@ -463,6 +471,12 @@ pub fn World.pool(w: World) -> Vec<u64> {
     out
 }
 
+/// What `seat` is to try.
+pub fn World.trial_of(w: World, seat: u64) -> Option<u64> {
+    for a in 0..w.asks.len() { if w.asks[a].to == .Some(seat) && w.open(a) && w.asks[a].kind is .Trial { return .Some(a) } }
+    .None
+}
+
 /// Whether `seat` owes work that is not with the tree.
 pub fn World.holds(w: World, seat: u64) -> bool {
     for a in 0..w.asks.len() {
@@ -505,7 +519,7 @@ fn World.works(w: World, s: u64) -> bool { w.asks.any({ a => a.to == .Some(s) &&
 /// Which part of its captain's crew `s` is, the first being 0.
 pub fn World.part_of(w: World, s: u64) -> Option<u64> {
     let crew = w.seats[w.seats[s].of ?? return .None].crew
-    for i in 0..crew.len() { if crew[i].on == w.seats[s].model { return .Some(i) } }
+    for i in 0..crew.len() { if crew[i].on == w.seats[s].model && crew[i].does == w.seats[s].role { return .Some(i) } }
     .None
 }
 /// How many of part `i` the captain `c` has.
@@ -514,12 +528,21 @@ pub fn World.has(w: World, c: u64, i: u64) -> u64 { let n: u64 = 0; for s in w.c
 /// Whether nothing that `p` names gives anything now.
 fn World.idle(w: World, p: Hands) -> bool { w.shut(p.on) && (p.stand == "" || w.shut(p.stand)) }
 
-/// The first part of the crew of `c` that has room for one more who could work now.
+/// The first part of those who build for `c` that has room for one more who could work now.
 fn World.room(w: World, c: u64) -> Option<u64> {
     let crew = w.seats[c].crew
     if w.crew_of(c).len() >= size(crew) { return .None }
-    for i in 0..crew.len() { if w.has(c, i) < crew[i].most && !w.idle(crew[i]) { return .Some(i) } }
+    for i in 0..crew.len() { if crew[i].does is .Crew && w.has(c, i) < crew[i].most && !w.idle(crew[i]) { return .Some(i) } }
     .None
+}
+
+/// The part of the crew of `c` that is to get one more. Who builds comes when there is work, the others are there
+/// from the start.
+priv fn World.wanted(w: World, c: u64) -> Option<u64> {
+    let one = w.seats[c]
+    if !(one.role is .Captain) || one.at is .Gone { return .None }
+    for i in 0..one.crew.len() { if !(one.crew[i].does is .Crew) && w.has(c, i) == 0 && !w.idle(one.crew[i]) { return .Some(i) } }
+    w.short(c)
 }
 
 /// The part that is to get one more, when the captain `c` has work waiting that nobody could take.
@@ -544,19 +567,20 @@ priv fn World.settle(mut w: World, c: u64, was: Vec<Hands>) {
     let rest: Vec<u64> = []
     for s in all {
         let to: Option<u64> = .None
-        for i in 0..crew.len() { if crew[i].on == w.seats[s].model && left[i] > 0 { to = .Some(i) } }
+        for i in 0..crew.len() { if crew[i].on == w.seats[s].model && crew[i].does == w.seats[s].role && left[i] > 0 { to = .Some(i) } }
         if to is .Some(i) { left[i] -= 1; w.put_on(s, crew[i].on, crew[i].stand, panes) } else { rest.push(s) }
     }
     for s in rest {
         let on = w.seats[s].model.clone()
-        // With nobody wanted it ends as what it is.
-        if crew.is_empty() { w.put_on(s, on, "", panes); continue }
+        let does = w.seats[s].role
+        // With nobody of its kind wanted it ends as what it is.
+        if !crew.any({ p => p.does == does }) { w.put_on(s, on, "", panes); continue }
         let to: Option<u64> = .None
-        for i in 0..was.len() { if was[i].on == on && i < crew.len() && left[i] > 0 { to = .Some(i) } }
-        for same in [true, false] { for i in 0..crew.len() { if to is .None && left[i] > 0 && (!same || runs_of(crew[i].on).harness == runs_of(on).harness) { to = .Some(i) } } }
+        for i in 0..was.len() { if was[i].on == on && was[i].does == does && i < crew.len() && crew[i].does == does && left[i] > 0 { to = .Some(i) } }
+        for same in [true, false] { for i in 0..crew.len() { if to is .None && left[i] > 0 && crew[i].does == does && (!same || runs_of(crew[i].on).harness == runs_of(on).harness) { to = .Some(i) } } }
         if to is .Some(i) { left[i] -= 1 }
         // One too many stays on what it is while that is wanted at all, until it can go.
-        for i in 0..crew.len() { if to is .None && crew[i].on == on { to = .Some(i) } }
+        for wanted in [on, ""] { for i in 0..crew.len() { if to is .None && crew[i].does == does && (wanted == "" || crew[i].on == wanted) { to = .Some(i) } } }
         let i = to ?? 0
         w.put_on(s, crew[i].on, crew[i].stand, panes)
     }
@@ -572,7 +596,7 @@ pub fn World.staff(w: World) -> Option<In> {
             let many = if w.part_of(s) is .Some(i) { w.has(c, i) > w.seats[c].crew[i].most } else { true }
             if many && w.seats[s].at is .Off | .Idle && !w.works(s) && w.duties(s).is_empty() { return .Some(.Dismiss { seat: s, how: .Good }) }
         }
-        if w.short(c) is .None { continue }
+        if w.wanted(c) is .None { continue }
         for name in NAMES.split(" ") { if !w.seats.any({ s => same(s.name, name) }) { return .Some(.Hire { of: c, name: name.clone() }) } }
         return .Some(.Hire { of: c, name: "crew${w.seats.len()}" })
     }
@@ -609,7 +633,7 @@ pub fn World.deal(w: World) -> Option<In> {
             let free: u64 = 0
             let crew = w.seats[c].crew
             for i in 0..crew.len() {
-                if w.idle(crew[i]) { continue }
+                if w.idle(crew[i]) || !(crew[i].does is .Crew) { continue }
                 let busy: u64 = 0
                 for s in w.crew_of(c) { if w.part_of(s) == .Some(i) && w.works(s) { busy += 1 } }
                 free += crew[i].most - std.num.min(crew[i].most, busy)
@@ -721,10 +745,42 @@ priv fn World.end_below(mut w: World, a: u64) {
     }
 }
 
+/// Who is to try what the captain `by` says it did for `a`, before you hear that it is done. Whoever was not
+/// satisfied as often as a check may be red has had its say.
+pub fn World.tried_by(w: World, a: u64, by: u64) -> Option<u64> {
+    let ask = w.asks[a]
+    if by == YOU || ask.parent is .Some(_) || ask.from is .Some(_) || !(ask.kind is .Reply { .. }) || ask.reds >= w.limits.reds { return .None }
+    if ![i for i in (a + 1)..w.asks.len()].any({ i => w.asks[i].kind is .Work { .. } && w.asks[i].end is .Paid { .. } && w.within(i, a) }) { return .None }
+    for s in 1..w.seats.len() { let one = w.seats[s]; if one.role is .Verifier && !(one.at is .Gone) && (one.of ?? by) == by && !w.spent(s) { return .Some(s) } }
+    .None
+}
+
+/// The trial `t` is over, and what it was about is done, or goes back to its captain. Nothing holds up what
+/// nobody can try.
+priv fn World.tried(mut w: World, t: u64, move end: End, ok: bool) {
+    let top = w.asks[t].parent ?? return
+    let said = w.asks[t].text.clone()
+    w.finish(t, end)
+    if !ok { w.asks[top].reds += 1; return }
+    if w.has_open_child(top) { return }
+    w.finish(top, .Paid(said.clone()))
+    w.served(top, true, said)
+}
+
+/// What the last trial of `a` found wrong, and who tried it.
+pub fn World.found_wrong(w: World, a: u64) -> Option<(str, str)> {
+    let i = w.asks.len()
+    while i > a {
+        i -= 1
+        if w.asks[i].kind is .Trial && w.asks[i].parent == .Some(a) && w.asks[i].end is .Paid { said } { return .Some((w.name(w.asks[i].to), said.clone())) }
+    }
+    .None
+}
+
 /// Whether something below `a` has to end before `a` can: work, or what you said and had no answer to.
 pub fn World.open_work_below(w: World, a: u64) -> bool {
     for i in (a + 1)..w.asks.len() {
-        if w.open(i) && w.asks[i].parent == .Some(a) && (w.asks[i].kind is .Work { .. } || w.asks[i].yours || w.open_work_below(i)) { return true }
+        if w.open(i) && w.asks[i].parent == .Some(a) && (w.asks[i].kind is .Work { .. } | .Trial || w.asks[i].yours || w.open_work_below(i)) { return true }
     }
     false
 }
@@ -734,6 +790,7 @@ pub const AGAIN: str = "Try again"
 
 /// `a` goes to the next one up the line, and says why.
 priv fn World.climb(mut w: World, a: u64, why: str) {
+    if w.asks[a].kind is .Trial { w.tried(a, .Dropped("${w.name(w.asks[a].to)} $why"), true); return }
     w.asks[a].text.push("\n(${w.name(w.asks[a].to)} $why)")
     w.asks[a].to = .Some(w.up(a))
     w.news(a)
@@ -803,6 +860,7 @@ priv fn World.did(mut w: World, seat: u64) {
 priv fn World.vacate(mut w: World, seat: u64) {
     for a in 0..w.asks.len() {
         if w.asks[a].to != .Some(seat) || !w.open(a) { continue }
+        if w.asks[a].kind is .Trial { w.tried(a, .Dropped("${w.name(.Some(seat))} is gone"), true); continue }
         w.news(a)
         w.asks[a].to = match w.asks[a].kind {
             .Work { .. } => .None
@@ -873,10 +931,10 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         }
         .Hire { of, name } => {
             if of >= w.seats.len() { return .Some(.Unknown) }
-            let i = w.short(of) ?? return .Some(.NotNow)
+            let i = w.wanted(of) ?? return .Some(.NotNow)
             if !w.free_name(name, .None) { return .Some(.BadName) }
-            let Hands { on, stand, .. } = w.seats[of].crew[i].clone()
-            w.seats.push(Seat { name: name.clone(), role: .Crew, model: on, of: .Some(of), panes: w.seats[of].panes.clone(), stand })
+            let Hands { on, stand, does, .. } = w.seats[of].crew[i].clone()
+            w.seats.push(Seat { name: name.clone(), role: does, model: on, of: .Some(of), panes: w.seats[of].panes.clone(), stand })
         }
         .Take { seat, asks } => {
             if seat >= w.seats.len() || asks.is_empty() { return .Some(.Unknown) }
@@ -1016,7 +1074,9 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         .Release(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
             if !(w.seats[seat].at is .Capped) { return .Some(.NotNow) }
-            if !w.holds(seat) { return .Some(.NotNow) }
+            let trial = w.trial_of(seat)
+            if !w.holds(seat) && trial is .None { return .Some(.NotNow) }
+            if trial is .Some(t) { w.climb(t, "is at its limit") }
             for a in 0..w.asks.len() {
                 if w.asks[a].to != .Some(seat) || !w.open(a) || !(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }
                 w.asks[a].to = .None
@@ -1029,7 +1089,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if p >= w.asks.len() { return .Some(.Unknown) }
                 if !w.open(p) { return .Some(.Ended) }
                 if w.asks[p].to != .Some(by) && by != YOU { return .Some(.NotYours) }
-                if w.asks[p].kind is .Note | .Review { .. } || w.in_flight(p) { return .Some(.NotNow) }
+                if w.asks[p].kind is .Note | .Review { .. } | .Trial || w.in_flight(p) { return .Some(.NotNow) }
                 if kind is .Work { check, .. } && text == "" { return w.checked_by(p, by, check) }
             } else if by != YOU {
                 if by >= w.seats.len() || !(kind is .Reply { .. }) { return .Some(.NotYours) }
@@ -1039,7 +1099,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 } else if to != .Some(by) || !w.seats[by].yours || !w.duties(by).is_empty() { return .Some(.NotYours) }
             }
             if to is .Some(s) && (s >= w.seats.len() || w.seats[s].at is .Gone) { return .Some(.Unknown) }
-            if kind is .Review { .. } { return .Some(.NotNow) }
+            if kind is .Review { .. } | .Trial { return .Some(.NotNow) }
+            if kind is .Work { .. } && to is .Some(s) && w.seats[s].role is .Adviser | .Verifier { return .Some(.Builds) }
             if to is .Some(s) && w.elsewhere(s) && w.sealed(by, parent, kind) is .Some(no) { return .Some(no) }
             for b in after {
                 if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }
@@ -1070,11 +1131,18 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 .Note => return .Some(.NotNow)
                 .Reply { .. } => {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
-                    w.finish(ask, .Paid(text.clone()))
+                    if ok && w.tried_by(ask, by) is .Some(v) {
+                        let _ = w.add(Ask { parent: .Some(ask), to: .Some(v), kind: .Trial, text: text.clone() })
+                        w.did(by)
+                        return .None
+                    }
+                    let said = if ok && w.asks[ask].reds >= w.limits.reds && w.found_wrong(ask) is .Some((who, what)) { "$text\n\n$who tried it and was not satisfied: $what" } else { text.clone() }
+                    w.finish(ask, .Paid(said.clone()))
                     if !ok { w.fell(ask) }
-                    w.served(ask, ok, text)
+                    w.served(ask, ok, said)
                     if by == YOU && ok { w.let_in(ask, text) }
                 }
+                .Trial => w.tried(ask, .Paid(text.clone()), ok)
                 .Review(program) => {
                     w.finish(ask, .Paid(text.clone()))
                     if !ok { w.back(program, text, false) } else if by != YOU && w.for_you(program) { w.review(program, .Some(YOU)) }
@@ -1087,7 +1155,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }
             if w.asker(ask) != .Some(by) && by != YOU { return .Some(.NotYours) }
-            if w.asks[ask].kind is .Review { .. } { return .Some(.NotNow) }
+            if w.asks[ask].kind is .Review { .. } | .Trial { return .Some(.NotNow) }
             w.dropped(ask, why)
             w.served(ask, false, if why == "" { "it was taken back" } else { why })
         }
@@ -1237,7 +1305,8 @@ priv fn World.reviewer(w: World, by: u64) -> Option<u64> {
         // A reviewer before a captain before another crew, and among those another model first.
         // Somebody else's captain has other things on its mind.
         let mine = (w.seats[by].of ?? s) == s
-        let rank = (match w.seats[s].role { .Reviewer => 6, .Captain if mine => 4, .Captain => 0, _ => 2 }) + if w.seats[s].model != w.seats[by].model { 1 } else { 0 }
+        let theirs = w.seats[s].of is .None || w.seats[s].of == w.seats[by].of || w.seats[s].of == .Some(by)
+        let rank = (match w.seats[s].role { .Adviser | .Verifier => continue, .Reviewer if theirs => 6, .Reviewer => 0, .Captain if mine => 4, .Captain => 0, _ => 2 }) + if w.seats[s].model != w.seats[by].model { 1 } else { 0 }
         if rank > most { best = s; most = rank }
     }
     .Some(best)

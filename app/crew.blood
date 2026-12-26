@@ -24,6 +24,17 @@ fn Slot.with(s: Slot, field: str) -> Slot {
     match s { .Form(_) => .Form(field.clone()), .Seat { room, seat, .. } => .Seat { room: room.clone(), seat, field: field.clone() }, .Put { spot, .. } => .Put { spot: spot.clone(), key: field.clone() } }
 }
 
+/// The others a crew can have, one of each: which it is, what it is called, and what it is there for.
+priv fn others() -> Vec<(core.Role, str, str)> {
+    [
+        (core.Role.Adviser, "adviser", "The captain puts its plan to it before what is hard to take back. It builds nothing. Another model than the captain's sees other things.")
+        (core.Role.Verifier, "verifier", "Uses what is done the way you would, and what it finds wrong goes back before you hear that it is done.")
+        (core.Role.Reviewer, "reviewer", "Reads a change before it goes to main, where the captain wants that.")
+    ]
+}
+priv fn does_of(field: str) -> core.Role { for (role, name, _) in others() { if field.starts_with("$name/") { return role } }; .Crew }
+priv fn builders(crew: Vec<core.Hands>) -> u64 { let n: u64 = 0; for p in crew { if p.does is .Crew { n += p.most } }; n }
+
 /// The crew that `s` is about.
 fn Model.crew_in(m: Model, s: Slot) -> Vec<core.Hands> {
     match s {
@@ -49,9 +60,16 @@ fn Model.hire(mut m: Model, s: Slot, most: u64) {
     let (n, _) = part_in(s.field()) ?? return
     if n < crew.len() { if most == 0 { crew = without(crew, n) } else { crew[n].most = most } } else {
         let (hub, _, _) = m.slot(s)
+        let does = does_of(s.field())
         let on = m.other_kind(hub, crew)
+        // Two that do different things may run on the same.
+        if on == "" && !crew.any({ p => p.does == does }) && !crew.is_empty() { on = crew[0].on.clone() }
         if on == "" && !crew.is_empty() { return }
-        crew.push(core.Hands { on, most })
+        crew.push(core.Hands { on, most, does })
+        // Those who build stand first.
+        let rest = [p.clone() for p in crew if !(p.does is .Crew)]
+        crew.retain({ p => p.does is .Crew })
+        for p in rest { crew.push(p.clone()) }
     }
     m.crew_to(s, crew)
 }
@@ -72,7 +90,7 @@ fn Model.puts(mut m: Model, s: Slot, on: str) {
     if n >= crew.len() { return }
     if stands { crew[n].stand = on.clone() } else {
         crew[n].on = on.clone()
-        for i in 0..crew.len() { if i != n && crew[i].on == on { crew[i].most += crew[n].most; crew = without(crew, n); break } }
+        for i in 0..crew.len() { if i != n && crew[i].on == on && crew[i].does is .Crew && crew[n].does is .Crew { crew[i].most += crew[n].most; crew = without(crew, n); break } }
     }
     // The same model is at the same limit, however hard it thinks.
     for i in 0..crew.len() { if core.bare(crew[i].stand) == core.bare(crew[i].on) { crew[i].stand = "" } }
@@ -97,6 +115,7 @@ fn Model.free_one(m: Model, hub: str) -> Option<str> {
 // How it is drawn
 
 priv fn count_of(m: Model, s: Slot, hub: str, p: core.Hands, room: bool) -> Node {
+    for (role, name, _) in others() { if p.does == role { return el("span", "btns", [btn("Without it", "sm", .Hire { slot: s.clone(), most: 0 }).with("aria-label", "Without the $name")]) } }
     let who = if p.on == "" { "the crew" } else { m.model_words(hub, core.bare(p.on)) }
     el("span", "num3", [
         words("button", "", "−").with("aria-label", "One less on $who").when("click", .Hire { slot: s.clone(), most: p.most - 1 })
@@ -119,20 +138,25 @@ fn crew_rows(m: Model, s: Slot, none: str) -> Vec<Node> {
         let kids: Vec<Node> = []
         let runs = runs_field(m, at, none)
         let more = runs[1..].to_vec()
+        for (role, name, about) in others() { if p.does == role { kids.push(words("b", "", "${std.text.upper(name[..1])}${name[1..]}")); kids.push(words("small", "", about)) } }
         kids.push(el("div", "of", [runs[0].clone(), count_of(m, at, hub, p, room)]))
         for x in more { kids.push(x.clone()) }
         let h = harness_of(p.on)
-        if p.on != "" && have is .Some(x) && !x.harnesses.contains(h) { kids.push(words("small", "", "${harness_name(h)} is not installed on ${m.machine(hub)}. ${if crew.len() > 1 { "The others get its work until it is." } else { "Nobody comes until it is." }}")) }
-        let stand = runs_field(m, s.with("crew_stand/$n"), if crew.len() > 1 { "The others go on" } else { "Wait until it opens" })
+        if p.on != "" && have is .Some(x) && !x.harnesses.contains(h) { kids.push(words("small", "", "${harness_name(h)} is not installed on ${m.machine(hub)}. ${if p.does is .Crew && builders(crew) > p.most { "The others get its work until it is." } else { "Nobody comes until it is." }}")) }
+        let stand = runs_field(m, s.with("crew_stand/$n"), if !(p.does is .Crew) { "They go on without it" } else if builders(crew) > p.most { "The others go on" } else { "Wait until it opens" })
         let levels = stand[1..].to_vec()
         kids.push(el("div", "of", [words("span", "small mute", "At its limit"), stand[0].clone()]))
         for x in levels { kids.push(x.clone()) }
-        if n > 0 { kids.push(el("div", "", [btn("Move up", "sm", .Ahead { slot: at })])) }
+        if n > 0 && p.does is .Crew { kids.push(el("div", "", [btn("Move up", "sm", .Ahead { slot: at })])) }
         out.push(el("div", "hands", kids).keyed("hands$n"))
     }
-    if room && (crew.is_empty() || m.other_kind(hub, crew) != "") { out.push(btn(if crew.is_empty() { "Give it a crew" } else { "Add another kind" }, "sm", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
-    let n = core.size(crew)
-    out.push(words("small", "", if n == 0 { "Without a crew it only answers and plans." } else if crew.len() == 1 { "They come when there is work and go when there is none." } else { "At most $n at work at once. They come when there is work, the upper ones first, and take over from each other at a limit." }))
+    let n = builders(crew)
+    let kinds = [p.on.clone() for p in crew if p.does is .Crew].len()
+    let more: Vec<Node> = []
+    if room && (n == 0 || m.other_kind(hub, crew) != "") { more.push(btn(if n == 0 { "Give it a crew" } else { "Add another kind" }, "sm", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
+    if room && n > 0 { for (role, name, _) in others() { if !crew.any({ p => p.does == role }) { more.push(btn("Add ${if role is .Adviser { "an" } else { "a" }} $name", "sm", .Hire { slot: s.with("$name/${crew.len()}"), most: 1 })) } } }
+    if !more.is_empty() { out.push(el("div", "btns", more)) }
+    out.push(words("small", "", if n == 0 { "Without a crew it only answers and plans." } else if kinds == 1 { "They come when there is work and go when there is none." } else { "At most $n at work at once. They come when there is work, the upper ones first, and take over from each other at a limit." }))
     out
 }
 
@@ -144,8 +168,8 @@ fn crew_menu(m: Model, s: Slot) -> Vec<Node> {
     let out: Vec<Node> = [words("div", "lab", if crew.is_empty() { "It has no crew" } else { "At work at once, at most" })]
     for n in 0..crew.len() {
         let at = s.with("crew/$n")
-        out.push(el("div", "pair", [el("button", "pick", [mark_of(harness_of(crew[n].on)), words("span", "grow cut", m.model_words(hub, crew[n].on))]).with("title", "What these run on, and how hard it thinks").when("click", .Runs(at.clone())), count_of(m, at, hub, crew[n], room)]).keyed("hands$n"))
+        out.push(el("div", "pair", [el("button", "pick", [mark_of(harness_of(crew[n].on)), words("span", "grow cut", "${if crew[n].does is .Crew { "" } else { "${core.role_word(crew[n].does)}, " }}${m.model_words(hub, crew[n].on)}")]).with("title", "What these run on, and how hard it thinks").when("click", .Runs(at.clone())), count_of(m, at, hub, crew[n], room)]).keyed("hands$n"))
     }
-    if room && (crew.is_empty() || m.other_kind(hub, crew) != "") { out.push(el("button", "pick", [icon("plus"), words("span", "grow", if crew.is_empty() { "Give it a crew" } else { "Add another kind" })]).when("click", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
+    if room && (builders(crew) == 0 || m.other_kind(hub, crew) != "") { out.push(el("button", "pick", [icon("plus"), words("span", "grow", if builders(crew) == 0 { "Give it a crew" } else { "Add another kind" })]).when("click", .Hire { slot: s.with("crew/${crew.len()}"), most: 1 })) }
     out
 }

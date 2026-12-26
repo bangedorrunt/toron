@@ -1015,3 +1015,24 @@ test "a project moves to another machine when you say so, and comes here without
     m.on(.Go(.Settings { tab: "project", room: "studio2/1" }))
     assert m.says("Go on without eren") && !m.says("Move to")
 }
+
+test "a crew has an adviser, a verifier and a reviewer when you want them, one of each, behind those who build" {
+    let m = started("x")?
+    let at = Slot.Seat { room: "1", seat: 1, field: "crew" }
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    assert m.says("Add an adviser") && m.says("Add a verifier") && m.says("Add a reviewer")
+    m.on(.Hire { slot: .Form("verifier/1"), most: 1 })
+    m.on(.Hire { slot: .Form("adviser/2"), most: 1 })
+    assert !m.says("Add a verifier") && !m.says("Add an adviser") && m.says("They go on without it") && m.says("At most 2 at work at once") == false
+    m.on(.Took { slot: .Form("crew/1"), on: "opencode:x/y" })
+    m.on(.Took { slot: .Form("crew/2"), on: "claude" })
+    m.on(.Hire { slot: .Form("crew/3"), most: 1 })
+    m.on(.Save)
+    m.sent(3000)?
+    let crew = m.w().seats[1].crew.clone()
+    assert [p.does for p in crew] == [core.Role.Crew, core.Role.Crew, core.Role.Verifier, core.Role.Adviser]
+    assert crew[2].on == "opencode:x/y" && crew[3].on == "claude"
+    m.on(.Hire { slot: at.with("crew/2"), most: 0 })
+    m.sent(3000)?
+    assert [p.does for p in m.w().seats[1].crew] == [core.Role.Crew, core.Role.Crew, core.Role.Adviser]
+}

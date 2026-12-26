@@ -46,10 +46,13 @@ priv fn World.lead(w: World, seat: u64) -> str {
     }
     let crew = w.seats[seat].crew
     for i in 0..crew.len() {
+        if !(crew[i].does is .Crew) { continue }
         let more = crew[i].most - std.num.min(crew[i].most, w.has(seat, i))
         if more > 0 { with.push("up to $more more crew on ${crew[i].on}, who come by themselves when you hand out work") }
     }
-    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Where the words leave open what will be seen in the end, first write down all that whoever uses it will see, a line each; then read that list once more as somebody who has never heard of it, and add what is missing: what they start with, what goes wrong, what they come back to later. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say. When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
+    let sage = [w.seats[s].name.clone() for s in 1..w.seats.len() if w.seats[s].role is .Adviser && !(w.seats[s].at is .Gone) && (w.seats[s].of ?? seat) == seat]
+    let weigh = if sage.is_empty() { "Where a choice is hard to take back, put the same question to two agents of different models at once and weigh what they say." } else { "Before you hand out what is hard to take back, put your plan to ${sage[0]} in one question, with what you are unsure of, and weigh what comes back: you decide." }
+    "You lead: a question you answer yourself, but what has to be built you hand out, and change no code. Where the words leave open what will be seen in the end, first write down all that whoever uses it will see, a line each; then read that list once more as somebody who has never heard of it, and add what is missing: what they start with, what goes wrong, what they come back to later. Look only as far as you need to split it: into work that can be done side by side, each with a goal that says what its user will see and a check that fails today; set review where a mistake would cost much. $weigh When all of it has landed, try the whole as its user would, and answer with what now works.\nWith you: ${if with.is_empty() { "nobody yet; ask for a crew" } else { std.text.join(with, ", ") }}.\n"
 }
 
 /// One ask as its owner reads it.
@@ -60,8 +63,11 @@ pub fn World.brief_of(w: World, a: u64) -> str {
         .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
         .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
         .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. What you look at has it in. Answer with ok false and what has to change, or with ok true when nothing does. The change itself:\n${w.programs[p].patch}\n")
+        .Trial => s.push("  That is what they say works now. The person who asked for it hears it only after you. Be that person: read below what they asked for, and do not read the code to judge it or trust its tests. Take what is on main, start where they would start, and really use it, with what goes wrong and what they come back to later. Then answer in a few lines what you did and what you saw: with ok true when they would be satisfied, and else with ok false and what should have come instead. You change nothing.\n")
         .Note => {}
     }
+    if ask.kind is .Reply { .. } && ask.to is .Some(t) && w.seats[t].role is .Adviser { s.push("  You are asked for a second opinion. Look at the code as far as you need to, then say in a few lines what is missing, what will break or what you would do instead, and why; where it is right, say so. Whoever asked decides, and you change nothing.\n") }
+    if ask.kind is .Reply { .. } && ask.reds > 0 && w.open(a) && w.found_wrong(a) is .Some((who, what)) { s.push("  You said it was done, and $who tried it as its user and was not satisfied: $what\n  Have that mended, then answer again. If it is meant to be so, say why in the answer.\n") }
     for j in w.jobs { for l in j.links { if l.ask == a { s.push("  It is the step \"${j.run.recipe.steps[l.step].name}\" of the workflow \"${j.run.recipe.name}\". What you answer goes on to the steps after it as it stands, so answer with just what it asks for.\n") } } }
     if ask.from is .Some(_) { s.push("  It comes from another project, where they can't see this one. Say all they need in the answer, and what you still need to know from them: you can't ask back.\n") }
     if ask.held { s.push("  The person wants to see the plan before anything is built. Raise its parts as work, each with its goal and its check, and say in a few words how it goes together; nobody starts on them until the person says yes. toron shows the plan and asks for that yes itself, so do not ask whether to go ahead; ask only what you need for the plan. Then end your turn.\n") }
@@ -106,5 +112,5 @@ pub fn World.name(w: World, s: Option<u64>) -> str {
 }
 
 pub fn World.kind_word(w: World, a: u64) -> str {
-    match w.asks[a].kind { .Work { .. } => "work", .Reply { .. } => "question", .Review { .. } => "review", .Note => "note" }
+    match w.asks[a].kind { .Work { .. } => "work", .Reply { .. } => "question", .Review { .. } => "review", .Trial => "trial", .Note => "note" }
 }
