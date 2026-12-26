@@ -90,6 +90,11 @@ pub fn pen(brief: str) needs { std.sys.Host } {
     }
 }
 
+/// Where Rex listens on this machine: a Mac keeps it in its own folder, Linux under the state folder.
+fn rex_sock(h: House) -> str needs { std.sys.Process } {
+    if runs("/", [], ["uname", "-s"]).said.trim() == "Darwin" { "${h.top}/home/Library/Application Support/rex/server.sock" } else { "${h.top}/home/.local/state/rex/run/server.sock" }
+}
+
 /// Three projects, up, called p0 to p2: on one toron, or with `far` each on a machine of its own that reaches both
 /// others through Rex. `plays` is the agent that can be started there.
 fn three(toron: str, plays: str, far: bool) -> Vec<House> needs { std.sys.Host } fails { Broken } {
@@ -119,7 +124,7 @@ fn three(toron: str, plays: str, far: bool) -> Vec<House> needs { std.sys.Host }
     }
     for i in 0..3 {
         for j in 0..3 { if far && i != j {
-            let _ = sides[i].run(["rex", "hosts", "add", "m$j", "unix://${sides[j].top}/home/.local/state/rex/run/server.sock"])
+            let _ = sides[i].run(["rex", "hosts", "add", "m$j", "unix://${rex_sock(sides[j])}"])
             let door = read("${sides[i].top}/home/.toron/door").split(" ")
             let _ = House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..sides[i].clone() }.call("/reach/m$j", .Some(""), at(door, 1, "")) catch { _ => fail Broken { why: "the app of machine $i does not take machine $j" } }
         } }

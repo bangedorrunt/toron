@@ -49,6 +49,8 @@ pub enum Wish {
     Leave { id: u64, place: str, to: str, at: Term }
     /// What was carried here moves in.
     Enter { pack: Pack }
+    /// The project `place` was called back on its way here: with this word it does not move in any more.
+    Bar { place: str, word: Home }
     /// Project `id` is at work on the machine `at`, with the word `word`, so what is packed here can go.
     Left { id: u64, at: str, word: Home }
     /// The machine that the project `place` went to is lost, you say: it goes on here.

@@ -102,6 +102,19 @@ fn plain_address(url: str) -> str {
     "${url[..from]}${url[from + at + 1..]}"
 }
 
+/// You called the project `place` back while it was on its way here: what comes with the word `word` stays out
+/// from now on, unless it is here already.
+fn bar(place: str, word: core.Home) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let old = (std.sys.Fs.read_text(old_place(place)) ?? "").trim()
+    if old != "" && there("$old/.toron/place") && core.entered(.Some(home_at("$old/.toron")), word) { return .Past }
+    let _ = try std.sys.Fs.make_dir_all("${app_home()}/run/coming")
+    std.sys.Fs.write_atomic("${app_home()}/run/coming/$place.no", std.bytes.of_str(std.json.encode(word))) catch { e => fail Refused { why: "$e" } }
+    .Spots { at: "", spots: [] }
+}
+priv fn barred(p: core.Pack) -> bool needs { std.sys.Host } {
+    (try std.json.decode<core.Home>(std.sys.Fs.read_text("${app_home()}/run/coming/${p.place}.no") ?? "")) is .Ok(no) && !p.word.term.over(no.term)
+}
+
 /// Moves in what came as `seal`. Coming a second time it is there already.
 fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
     let me = machine_name()?
@@ -109,6 +122,7 @@ fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
     if old != "" && !there("$old/.toron/place") { old = "" }
     let here: Option<core.Home> = if old == "" { .None } else { .Some(home_at("$old/.toron")) }
     if core.entered(here, p.word) { return .Place { path: old, name: p.name.clone(), marks: p.marks.clone() } }
+    if barred(p) { return .Past }
     if !core.may_enter(me, here, p.word) { fail Refused { why: "that is not meant for this machine" } }
     let come = "${app_home()}/run/coming/${p.seal}"
     if hex(std.crypto.sha256(std.sys.Fs.read(come) catch { e => fail Refused { why: "$come: $e" } })) != p.seal { let _ = try std.sys.Fs.remove(come); fail Refused { why: "it came damaged, and is asked for again" } }
@@ -132,6 +146,7 @@ fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
         std.sys.Fs.make_dir_all("$work/.toron") catch { e => fail Refused { why: "$path: $e" } }
         speaks_of(open, about.path, path)?
         house_in(open, "$work/.toron", p.word)?
+        if barred(p) { return .Past }
         let _ = ran(open, ["mv", work, path.clone()])?
     } else {
         // Your own checkout there goes along with main, unless there is something of yours in the way.
@@ -282,7 +297,7 @@ fn set_out(name: str, on: str, lost: bool, run: str) -> str needs { std.sys.Host
     if all.is_empty() { fail Refused { why: "there is no project ${name} in reach" } }
     if all.len() > 1 { fail Refused { why: "more than one project is called ${name}" } }
     let f = all[0].clone()
-    if f.way == to { return "It lives there already." }
+    if f.way == to { return if there("$run/${f.place.place}") { call_back("$run/${f.place.place}", "$run.lock")? } else { "It lives there already." } }
     if !f.up { fail Refused { why: "it is not at work: start it first" } }
     let b = hub_of(to)?
     let w = std.json.decode<core.World>(hub_of(f.way)?.ask("GET", "/p/${f.id}/world", "")?) catch { _ => fail Refused { why: "that machine has another toron: they have to be the same" } }
@@ -300,6 +315,22 @@ fn set_out(name: str, on: str, lost: bool, run: str) -> str needs { std.sys.Host
         _ => fail Refused { why: "that machine does not say what it has" }
     }
     "$name is on its way to ${if to == "" { "this machine" } else { to }}."
+}
+
+/// What is on its way stays where it was, unless it moved in there already.
+priv fn call_back(file: str, lock: str) -> str needs { std.sys.Host } fails { Refused } {
+    // Nobody carries it meanwhile.
+    let lock = lock_on(lock)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let m = (try std.json.decode<Move>(std.sys.Fs.read_text(file) ?? "")).ok() ?? fail Refused { why: "it has just moved: once more brings it back" }
+    let a = hub_of(m.from)?
+    let b = hub_of(m.to) catch { Refused { why } => fail Refused { why: "$why, so nobody can tell whether it is there already" } }
+    if a.wish(.Leave { id: m.id, place: m.place.clone(), to: m.me.clone(), at: m.at })? is .Packed(p) {
+        if b.wish(.Bar { place: m.place.clone(), word: p.word.clone() })? is .Past { fail Refused { why: "it is there already: once more brings it back" } }
+        let _ = a.wish(.Take { place: m.place.clone(), name: m.name.clone() })?
+    }
+    let _ = try std.sys.Fs.remove(file)
+    "${m.name} stays where it was."
 }
 
 priv fn Move.note(m: Move, file: str) needs { std.sys.Fs } fails { Refused } { std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(m))) catch { e => fail Refused { why: "$file: $e" } } }
@@ -321,7 +352,12 @@ priv fn Move.carry(mut m: Move, file: str) needs { std.sys.Host } fails { Refuse
         if piece == "" { fail Refused { why: "what was packed is not there" } }
         at = std.text.parse_u64(b.ask("POST", "/coming/${pack.seal}?from=$at", piece)?) ?? 0
     }
-    if !(b.wish(.Enter(pack.clone()))? is .Place { .. }) { fail Refused { why: "it was not taken in" } }
+    match b.wish(.Enter(pack.clone()))? {
+        .Place { .. } => {}
+        // You called it back.
+        .Past => { let _ = try std.sys.Fs.remove(file); return }
+        _ => fail Refused { why: "it was not taken in" }
+    }
     let _ = a.wish(.Left { id: m.id, at: m.me.clone(), word: core.Home { term: pack.word.term } })?
     let _ = a.ask("POST", "/gone", std.json.encode(core.Part.Project { id: m.id }))?
     let _ = try std.sys.Fs.remove(file)

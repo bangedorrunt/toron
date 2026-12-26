@@ -102,6 +102,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             leave(place, to, at, [core.Mark { key: m.key["$id/".len()..].clone(), value: m.value.clone() } for m in s.marks if m.key.starts_with("$id/")])?
         }
         .Enter(pack) => enter(pack)?
+        .Bar { place, word } => bar(place, word)?
         .Left { id, at, word } => {
             for p in shelf_here()?.projects { if p.id == id { left(p.path, at, word)? } }
             .Spots { at: "", spots: [] }

@@ -1,6 +1,6 @@
 namespace trials
 
-priv const USAGE: str = "$STORM\n$LANDING\n$LETTERS\n$MOVES\n$LEADS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE"
+priv const USAGE: str = "$STORM\n$LANDING\n$LETTERS\n$MOVES\n$BACK\n$LEADS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -29,6 +29,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "landing" => landing(toron, more)?
             "letters" => letters(toron, more)?
             "moves" => moves(toron, more)?
+            "back" => back(toron, more)?
             "leads" => leads(toron, more)?
             _ => { say(USAGE); 1 }
         }

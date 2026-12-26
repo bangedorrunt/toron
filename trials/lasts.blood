@@ -111,7 +111,7 @@ pub fn House.trusts(h: House, home: str) needs { std.sys.Host } fails { Broken }
 /// Starts the terminal `kind`.
 pub fn House.terminal(h: House, kind: str) needs { std.sys.Host } {
     let start = match kind { "rex" => "rex server run", "herd-core" => "hc server start", _ => return }
-    let _ = h.run(["sh", "-c", "setsid nohup $start </dev/null >>'${h.top}/$kind.log' 2>&1 &"])
+    let _ = h.run(["sh", "-c", "if command -v setsid >/dev/null; then setsid nohup $start </dev/null >>'${h.top}/$kind.log' 2>&1 & else set -m; nohup $start </dev/null >>'${h.top}/$kind.log' 2>&1 & fi"])
 }
 /// Ends the terminal `kind`, and waits until it is gone.
 pub fn House.ends(h: House, kind: str, how: u64) needs { std.sys.Host } fails { Broken } {
