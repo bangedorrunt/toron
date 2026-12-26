@@ -1006,6 +1006,6 @@ test "nobody argues for ever about whether it is done, and nothing waits for who
         lands(mut w)
         does(mut w, says(1, 0, true, "a door"))
         does(mut w, if gone is .Late(_) { .Late(w.asks.len() - 1) } else { gone.clone() })
-        assert w.asks[0].end == End.Paid { said: "a door" }
+        assert w.asks[0].end is .Paid { said } && said.starts_with("a door") && said.contains("not tried")
     }
 }

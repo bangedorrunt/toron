@@ -760,11 +760,13 @@ pub fn World.tried_by(w: World, a: u64, by: u64) -> Option<u64> {
 priv fn World.tried(mut w: World, t: u64, move end: End, ok: bool) {
     let top = w.asks[t].parent ?? return
     let said = w.asks[t].text.clone()
+    let why = if end is .Dropped(why) { why.clone() } else { "" }
     w.finish(t, end)
     if !ok { w.asks[top].reds += 1; return }
     if w.has_open_child(top) { return }
-    w.finish(top, .Paid(said.clone()))
-    w.served(top, true, said)
+    let told = if why == "" { said.clone() } else { "$said\n\n(not tried: $why)" }
+    w.finish(top, .Paid(told.clone()))
+    w.served(top, true, told)
 }
 
 /// What the last trial of `a` found wrong, and who tried it.
