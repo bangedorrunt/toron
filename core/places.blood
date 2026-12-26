@@ -45,18 +45,35 @@ pub enum Wish {
     Boot { on: bool }
     /// The address a phone finds this app at: looks, or opens and closes it.
     Way { open: Option<bool> }
+    /// Project `id` stops here for good and is packed for the machine `to`, if it did not move since `at`.
+    Leave { id: u64, place: str, to: str, at: Term }
+    /// What was carried here moves in.
+    Enter { pack: Pack }
+    /// Project `id` is at work on the machine `at`, with the word `word`, so what is packed here can go.
+    Left { id: u64, at: str, word: Home }
+    /// The machine that the project `place` went to is lost, you say: it goes on here.
+    Take { place: str, name: str }
+    /// Has the project that is called `name` here live on `to`, a machine by its name here or empty for this
+    /// one; `lost` when the one it lives on will not come back, you say.
+    Move { name: str, to: str, lost: bool = false }
 }
 
 /// What came of a wish.
 @derive(std.Json, Eq)
 pub enum Done {
-    Place { path: str, name: str }
+    Place { path: str, name: str, marks: Vec<Mark> = [] }
+    /// It has stopped here and waits to be carried over.
+    Packed { pack: Pack }
+    /// It moved since, or has come there already.
+    Past
+    /// It goes on by itself, and this is what to tell you.
+    Going { words: str }
     /// Nothing was done: the folder there has no commit to work on top of.
     Bare { path: str }
     Spots { at: str, spots: Vec<Spot> }
     /// This machine: its name, which harnesses and panes are ready, what the harnesses say of themselves,
     /// which toron this is and whether it starts at a sign-in.
-    Here { name: str, harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<Mark> = [], build: str = "", boot: bool = false }
+    Here { name: str, me: str = "", harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<Mark> = [], build: str = "", boot: bool = false }
     Hosts { labels: Vec<str> }
     /// Addresses this machine can be reached by, and why there is none on a tailnet, if so.
     Mine { ways: Vec<str>, why: str }
@@ -66,6 +83,11 @@ pub enum Done {
     Way { at: str, why: str, ready: bool }
     No { why: str }
 }
+
+/// A project on its way: the word of the machine it leaves, its lasting name, what you call it and what you
+/// set for it, and the size and the hash of what is carried.
+@derive(std.Json, Eq)
+pub struct Pack { pub word: Home, pub place: str, pub name: str, pub size: u64, pub seal: str, pub marks: Vec<Mark> = [] }
 
 /// A folder or a repository to choose.
 @derive(std.Json, Eq)

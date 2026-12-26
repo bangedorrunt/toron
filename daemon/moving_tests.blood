@@ -1,0 +1,5 @@
+namespace toron
+
+test "an address goes along without what lets you in" {
+    for (url, plain) in [("https://ann:secret@github.com/ann/attic.git", "https://github.com/ann/attic.git"), ("https://github.com/a/b@c", "https://github.com/a/b@c"), ("git@github.com:ann/attic.git", "git@github.com:ann/attic.git"), ("ssh://git@host/a", "ssh://git@host/a"), ("https://token@host", "https://host"), ("", "")] { assert plain_address(url) == plain }
+}

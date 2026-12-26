@@ -250,8 +250,26 @@ priv fn project_page(m: Model, r: Room) -> Vec<Node> {
         .El(El { tag: "input", attrs: [("class", "inp"), ("type", "password"), ("autocomplete", "off"), ("placeholder", "The key"), ("aria-label", "The key itself"), ("value", "")], on: [("change", .AddKey { room: r.who.clone(), value: "" })] })
     ])]).keyed("newkey${r.keys.len()}"))
     kids.push(words("p", "faint", "A key you kept out of a conversation stays with its project. Commands find it in their environment. toron blanks it out where a command prints it as it is; a command can still send it somewhere or print it changed."))
+    for k in moves(m, r) { kids.push(k.clone()) }
     kids.push(set_line("Take ${r.name} off the list", "The folder and everything in it stay as they are.", btn("Remove", "sm bad", .Ask { kind: .Sure { title: "Take ${r.name} off the list?", about: "Its agents end. The folder and everything in it stay as they are, and when you add it again its captains and threads are back.", yes: "Remove", does: .Project { room: r.who.clone() } }, hub: "", back: false })))
     kids
+}
+
+/// Where else it could live.
+priv fn moves(m: Model, r: Room) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let labels: Vec<str> = [""]
+    if m.hubs[0].state is .Some(s) { for x in s.machines { if x.stand is .Up { labels.push(x.label.clone()) } } }
+    if labels.contains(r.hub) {
+        for to in labels {
+            if to == r.hub { continue }
+            let name = m.machine(to)
+            out.push(set_line("Move to $name", "With its threads, its captains and all that is under way.", btn("Move", "sm", .Ask { kind: .Sure { title: "Move ${r.name} to $name?", about: "Its agents stop here and go on there. The folder here stays as it is, and what you have not committed stays in it. Its keys do not go along.", yes: "Move", does: .Move { room: r.who.clone(), to: to.clone(), lost: false } }, hub: "", back: false })).keyed("to $to"))
+        }
+    } else if m.far(r.hub) is .Some(x) && x.away {
+        out.push(set_line("Go on without ${m.machine(r.hub)}", "For a project that lived here before, when that machine is lost.", btn("It is lost", "sm bad", .Ask { kind: .Sure { title: "Is ${m.machine(r.hub)} lost?", about: "${r.name} goes on here with what it had when it left. What was done over there since is not in it. Should that machine come back, the project ends there.", yes: "It is lost", does: .Move { room: r.who.clone(), to: "", lost: true } }, hub: "", back: false })).keyed("lost"))
+    }
+    out
 }
 
 // Keys

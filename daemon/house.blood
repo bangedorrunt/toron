@@ -12,6 +12,7 @@ pub linear struct House {
     pub dir: str
     /// What this project is called for good, and the home of the app, where it says which others there are.
     pub place: str = ""
+    pub term: core.Term = core.Term {}
     pub home: str = ""
     by: str
     /// The lines that hold the whole world.

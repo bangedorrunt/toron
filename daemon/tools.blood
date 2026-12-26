@@ -80,7 +80,7 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
                 let after = one.after ?? []
                 if (one.then ?? false) && !ids.is_empty() { after.push(ids[ids.len() - 1]) }
                 let kind: core.Kind = match one.kind {
-                    "work" => .Work { check: one.check ?? "", review: one.review ?? false }
+                    "work" => .Work { check: in_place(one.check ?? "", h.repo), review: one.review ?? false }
                     "note" => .Note
                     _ => .Reply { choices: one.choices ?? [] }
                 }
@@ -93,7 +93,8 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
         }
         "answer" => {
             let a = std.json.decode<AnswerArgs>(args)?
-            if a.check is .Some(check) && check.trim() != "" {
+            if a.check is .Some(said) && said.trim() != "" {
+                let check = in_place(said, h.repo)
                 h.tell(now, .Ask { by: seat, epoch, parent: .Some(a.ask), to: .None, kind: .Work { check, review: false }, text: "", after: [] })?
                 return "The work has that check now, and goes on."
             }
@@ -152,4 +153,14 @@ pub fn House.seat_named(h: House, name: str) -> Option<u64> {
         if h.world.seats[s].name == name && !(h.world.seats[s].at is .Gone) { return .Some(s) }
     }
     .None
+}
+
+/// A check, and what an agent runs, runs at the root of the repository with the change in it. Some lead it back to
+/// the folder they themselves are in or to yours, where the change is not: it would never pass, or write there.
+fn in_place(check: str, repo: str) -> str {
+    let at = check.trim()
+    if !at.starts_with("cd ") { return check.clone() }
+    let end = std.text.find(at, "&&") ?? return check.clone()
+    let folder = at[3..end].trim().replace("\"", "").replace("'", "")
+    if folder == repo || folder.starts_with("$repo/.toron") { at[end + 2..].trim().clone() } else { check.clone() }
 }

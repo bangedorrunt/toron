@@ -30,6 +30,12 @@ project stay on its machine, and work there goes on without you. With more than 
 answers is used, and toron goes back to a better one when that is there again; what you say meanwhile counts once. A
 laptop that sleeps is away, not broken. Over there it takes Rex and the agents you want to use, signed in.
 
+A project can move: Settings, Projects, Move to, or `toron move attic mikasa`, and `toron move attic here` brings it back.
+Its captains, its threads and what is under way go along, and nothing of it is at work at both ends at any time, also when
+the way there is cut in the middle. Agents begin a new session over there, with the change they were in the middle of. The folder here stays,
+with what you had not committed; its keys stay here too. If a machine is lost for good, say so, and the project goes on
+here with what it had when it left: `toron move attic here --lost`. Nobody but you decides that.
+
 The same from a terminal, for the repository you are in:
 
     toron doctor                                        whether everything is here
@@ -177,6 +183,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     /tmp/trials landing ./toron 14 1         random work landing while everything is killed at random
     /tmp/trials letters ./toron              captains of three projects who write to each other, the same way
     /tmp/trials letters ./toron 18 1 far     the same over three machines that reach each other through Rex
+    /tmp/trials moves ./toron                a project that moves between those three while the way is cut and all is killed
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 

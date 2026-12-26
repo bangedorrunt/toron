@@ -80,3 +80,12 @@ test "a repeated or missing line is refused" {
         assert (try contents()) is .Err(Error.Damaged(1))
     }
 }
+
+test "a log that moved speaks of the folder it is in, and of others as before" {
+    provide { std.sys.MemFs } {
+        add(["in /a/shop, /a/shop/x and /a/shop-2", "nothing", "/a/shop"])?
+        std.sys.write_text(PATH, "${std.sys.Fs.read_text(PATH)?}torn")?
+        readdress(PATH, "/a/shop", "/b/the shop")?
+        assert contents()? == "in /b/the shop, /b/the shop/x and /a/shop-2,nothing,/b/the shop,"
+    }
+}

@@ -34,3 +34,7 @@ test "a client is answered as the protocol has it" {
     let all = mcp_tools(tool_list(true))
     assert (try std.json.Value.parse(all)) is .Ok(_) && !all.contains("null") && !mcp_said([mcp_text("a\"\n")], false).contains("null")
 }
+
+test "a check is not led away from the change" {
+    for (said, meant) in [("cd /a/shop/.toron/view && grep x y && make", "grep x y && make"), ("cd '/a/shop' && make", "make"), ("cd web && make", "cd web && make"), ("cd /a/shop-2 && make", "cd /a/shop-2 && make"), ("make", "make")] { assert in_place(said, "/a/shop") == meant }
+}

@@ -29,7 +29,7 @@ fn last_line(s: str) -> str {
 }
 
 /// The folder for projects: what `git config toron.projects` says, or `~/code`.
-priv fn home_of_projects() -> str needs { std.sys.Host } {
+fn home_of_projects() -> str needs { std.sys.Host } {
     let home = std.sys.Env.var("HOME") ?? "/"
     let set = (try git(home, ["config", "--global", "toron.projects"])).ok() ?? ""
     whole_path(if set == "" { "~/code" } else { set })
@@ -97,6 +97,17 @@ priv fn mine() -> core.Done needs { std.sys.Host } {
 
 fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
     match d {
+        .Leave { id, place, to, at } => {
+            let s = shelf_here()?
+            leave(place, to, at, [core.Mark { key: m.key["$id/".len()..].clone(), value: m.value.clone() } for m in s.marks if m.key.starts_with("$id/")])?
+        }
+        .Enter(pack) => enter(pack)?
+        .Left { id, at, word } => {
+            for p in shelf_here()?.projects { if p.id == id { left(p.path, at, word)? } }
+            .Spots { at: "", spots: [] }
+        }
+        .Take { place, name } => take(place, name)?
+        .Move { name, to, lost } => .Going { words: set_out(name, to, lost, "${app_home()}/run/moving")? }
         .New { name, github } => {
             let short = folder_name(name) ?? fail Refused { why: "that is no name for a folder" }
             let dir = "${home_of_projects()}/$short"
@@ -115,6 +126,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
                 if !begin { return .Bare { path: top } }
                 first_commit(top, "What was there")?
             }
+            if moved_on("$top/.toron") is .Some(why) { fail Refused { why } }
             let _ = try std.sys.Fs.remove("$top/.toron/off")
             .Place { path: top, name: std.path.file_name(top) ?? "project" }
         }
@@ -194,13 +206,14 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             }
             let panes: Vec<str> = []
             for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv, 10) is .Some(_) { panes.push(p.clone()) } }
-            .Here { name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
+            .Here { me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
         }
     }
 }
 
 /// Starts the toron of the project at `path`, which goes on by itself whatever becomes of who asked.
 fn start(me: str, path: str) needs { std.sys.Host } fails { Refused } {
+    if moved_on("$path/.toron") is .Some(why) { fail Refused { why } }
     let _ = try std.sys.Fs.make_dir_all("$path/.toron")
     let _ = try std.sys.Fs.write("$path/.toron/.gitignore", std.bytes.of_str("*\n"))
     if there("$path/.toron/off") { fail Refused { why: "You ended it there: toron up starts it again" } }
@@ -355,3 +368,6 @@ fn pi_models(said: str) -> Vec<core.Model> {
     }
     out
 }
+
+/// What the app of this machine keeps.
+priv fn shelf_here() -> Shelf needs { std.sys.Fs, std.sys.Env } fails { Refused } { shelf(app_home()) ?? fail Refused { why: "${app_home()}/projects cannot be read" } }

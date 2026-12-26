@@ -59,6 +59,7 @@ priv struct Hub {
     places: str = ""
     posted: str = ""
     posted_at: i64 = 0
+    moved_at: i64 = 0
     down: bool = false
 }
 
@@ -97,9 +98,10 @@ fn Hub.state(h: Hub) -> core.State {
 }
 
 /// Takes the project at `path` in; one that is in already is started at once where it is down.
-fn Hub.add(mut h: Hub, path: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Hub.add(mut h: Hub, path: str, name: str, marks: Vec<core.Mark> = []) needs { std.sys.Fs } fails { std.sys.IoError } {
     for i in 0..h.shelf.projects.len() { if h.shelf.projects[i].path == path { if !(h.projects[i].stand is .Up) { h.projects[i] = Watched {} }; return } }
     h.shelf.projects.push(Kept { id: h.shelf.next, path: path.clone(), name: name.clone() })
+    for m in marks { h.shelf.marks.push(core.Mark { key: "${h.shelf.next}/${m.key}", value: m.value.clone() }) }
     h.shelf.next += 1
     h.projects.push(Watched {})
     h.turn += 1
@@ -283,6 +285,11 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
     }
     let text = std.json.encode(all)
     if text != h.places { let _ = try std.sys.Fs.write_atomic(h.run("places"), std.bytes.of_str(text)); h.places = text }
+    // Something moves, or is at work in two places since a machine that was given up came back.
+    if now - h.moved_at > MOVE_AGAIN_MS && (!(std.sys.Fs.list(h.run("moving")) ?? []).is_empty() || all.any({ f => older(f, all) is .Some(_) })) {
+        h.moved_at = now
+        let _ = try goes_on(h.home, [h.me.clone(), "move"], h.run("move.log"))
+    }
     // One that did not get everywhere goes again in a while.
     if !all.any({ f => f.up && f.place.mail > 0 }) || h.posted == h.places && (now - h.posted_at < POST_AGAIN_MS || (std.sys.Fs.read_text(h.run("carried")) ?? "") == h.places) { return }
     h.posted = h.places.clone()
@@ -290,6 +297,7 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
     let _ = try goes_on(h.home, [h.me.clone(), "post"], "/dev/null")
 }
 priv const POST_AGAIN_MS: i64 = 3_000
+priv const MOVE_AGAIN_MS: i64 = 4_000
 
 /// How exactly it is known when something was last there.
 priv const SEEN_MS: i64 = 600_000
@@ -426,6 +434,8 @@ priv const H_ENTER: u32 = 13
 priv const H_NEED: u32 = 14
 priv const H_RING: u32 = 15
 priv const H_STEER: u32 = 16
+priv const H_PACK: u32 = 17
+priv const H_COMING: u32 = 18
 priv const H_SAID: u32 = 114
 priv const H_ALERT: u32 = 115
 /// Somebody at this machine; the others count from 1.
@@ -452,6 +462,8 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/need", H_SAID)?
         b.add(.Get, "/alerts", H_RING)?
         b.add(.Post, "/alerts", H_ALERT)?
+        b.add(.Get, "/pack/{id}", H_PACK)?
+        b.add(.Post, "/coming/{seal}", H_COMING, big)?
         b.add(.Get, "/p/{id}/*rest", H_PROJECT)?
         b.add(.Post, "/p/{id}/*rest", H_PROJECT + 100, big)?
         b.add(.Get, "/m/{label}/*rest", H_MACHINE)?
@@ -548,6 +560,17 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 let mark = std.json.decode_bytes<core.Mark>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "remember what?"))
                 .Reply(http.Response.status(if hub.with_mutex({ mut h => (try h.mark(mark)) is .Ok(_) }) { 200 } else { 503 }))
             }
+            H_PACK => {
+                let id = std.text.parse_u64(req.param(0) ?? "") ?? 0
+                let path = hub.with_mutex({ mut h => for p in h.shelf.projects { if p.id == id { return p.path.clone() } }; "" })
+                .Reply(match piece_of(path, std.text.parse_u64(query_value(query, "from") ?? "") ?? 0) { .Some(text) => http.Response.text(200, text), .None => http.Response.status(404) })
+            }
+            H_COMING => {
+                let seal = req.param(0) ?? ""
+                if seal.len() != 64 || !std.bytes.of_str(seal).all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) { return .Reply(http.Response.status(400)) }
+                let file = hub.with_mutex({ mut h => h.run("coming/$seal") })
+                .Reply(match piece_in(file, std.text.parse_u64(query_value(query, "from") ?? "") ?? 0, std.text.from_utf8_lossy(req.body_bytes())) { .Some(n) => http.Response.text(200, "$n"), .None => http.Response.status(503) })
+            }
             H_NEED => .Reply(http.Response.text(200, hub.with_mutex({ mut h => h.need.clone() })))
             H_SAID => {
                 let text = std.text.from_utf8_lossy(req.body_bytes())
@@ -605,7 +628,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                         let said = std.sys.Fs.read_text(file) ?? return http.PullStep.Wait
                         let _ = try std.sys.Fs.remove(file)
                         let done = std.json.decode<core.Done>(said) catch { std.json.Bad { .. } => core.Done.No { why: "that did not come to an end" } }
-                        if done is .Place { path, name } { h.add(path, name) catch { _ => return http.PullStep.Abort } }
+                        if done is .Place { path, name, marks } { h.add(path, name, marks) catch { _ => return http.PullStep.Abort } }
                         out.push_str(std.json.encode(done))
                         return http.PullStep.Done
                     }

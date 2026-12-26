@@ -11,36 +11,8 @@ pub fn letters(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
     let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
     let far = at(args, 2, "") == "far"
     let rng = std.rand.seeded(seed)
-    let sides: Vec<House> = []
-    for i in 0..3 {
-        let h = House.bare(toron)?
-        let _ = runs("/", [], ["mv", h.repo.clone(), "${h.top}/p$i"])
-        h.repo = "${h.top}/p$i"
-        h.link("pen")?
-        let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
-        let _ = h.git(["config", "toron.panes", "none"])
-        // A home of its own is a machine of its own. Else there is one app for all, and everything runs from
-        // the first one's folder.
-        if far { h.terminal("rex") } else {
-            let first = if sides.is_empty() { h.top.clone() } else { sides[0].top.clone() }
-            h.vars.push("HOME=$first/home")
-            h.vars.push("PATH=$first/bin:${std.sys.Env.var("PATH") ?? ""}")
-        }
-        sides.push(h)
-    }
-    for i in 0..3 {
-        let said = sides[i].cmd(["up"])
-        if !said.ok { fail Broken { why: "toron up in p$i: ${said.complained}" } }
-        sides[i] = sides[i].found()
-        sides[i].tell(.Join { name: "ada", role: .Captain, model: "sh:pen" })?
-    }
-    for i in 0..3 {
-        for j in 0..3 { if far && i != j {
-            let _ = sides[i].run(["rex", "hosts", "add", "m$j", "unix://${sides[j].top}/home/.local/state/rex/run/server.sock"])
-            let door = read("${sides[i].top}/home/.toron/door").split(" ")
-            let _ = House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..sides[i].clone() }.call("/reach/m$j", .Some(""), at(door, 1, "")) catch { _ => fail Broken { why: "the app of machine $i does not take machine $j" } }
-        } }
-    }
+    let sides = three(toron, "pen", far)?
+    for i in 0..3 { sides[i].tell(.Join { name: "ada", role: .Captain, model: "sh:pen" })? }
     for i in 0..3 { if !until(60_000, { => read("${sides[if far { i } else { 0 }].top}/home/.toron/run/places").split("[\"ada\"]").len() == 4 }) { fail Broken { why: "machine $i does not hear of all three" } } }
     let from = now()
     let (asked, agents, torons, apps, posts, ways, dropped) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
@@ -116,4 +88,39 @@ pub fn pen(brief: str) needs { std.sys.Host } {
             if back.contains("Settle it with what you know") { let _ = tool("answer", "{\"ask\":${a.n},\"text\":\"w$n is settled, and there were no more letters\"}") }
         }
     }
+}
+
+/// Three projects, up, called p0 to p2: on one toron, or with `far` each on a machine of its own that reaches both
+/// others through Rex. `plays` is the agent that can be started there.
+fn three(toron: str, plays: str, far: bool) -> Vec<House> needs { std.sys.Host } fails { Broken } {
+    let sides: Vec<House> = []
+    for i in 0..3 {
+        let h = House.bare(toron)?
+        let _ = runs("/", [], ["mv", h.repo.clone(), "${h.top}/p$i"])
+        h.repo = "${h.top}/p$i"
+        h.link(plays)?
+        let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+        // A home of its own is a machine of its own. Else there is one app for all, and everything runs from
+        // the first one's folder.
+        if far { h.terminal("rex") } else {
+            let first = if sides.is_empty() { h.top.clone() } else { sides[0].top.clone() }
+            h.vars.push("HOME=$first/home")
+            h.vars.push("PATH=$first/bin:${std.sys.Env.var("PATH") ?? ""}")
+        }
+        let _ = h.git(["config", "--global", "toron.panes", "none"])
+        sides.push(h)
+    }
+    for i in 0..3 {
+        let said = sides[i].cmd(["up"])
+        if !said.ok { fail Broken { why: "toron up in p$i: ${said.complained}" } }
+        sides[i] = sides[i].found()
+    }
+    for i in 0..3 {
+        for j in 0..3 { if far && i != j {
+            let _ = sides[i].run(["rex", "hosts", "add", "m$j", "unix://${sides[j].top}/home/.local/state/rex/run/server.sock"])
+            let door = read("${sides[i].top}/home/.toron/door").split(" ")
+            let _ = House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..sides[i].clone() }.call("/reach/m$j", .Some(""), at(door, 1, "")) catch { _ => fail Broken { why: "the app of machine $i does not take machine $j" } }
+        } }
+    }
+    sides
 }

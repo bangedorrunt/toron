@@ -148,7 +148,7 @@ pub enum Asking {
     Sure { title: str, about: str, yes: str, does: Doom }
 }
 @derive(Eq)
-pub enum Doom { Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Recipe { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
+pub enum Doom { Move { room: str, to: str, lost: bool }, Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Recipe { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
 
 pub struct Dialog {
     kind: Asking
@@ -746,6 +746,7 @@ priv fn Model.ok(mut m: Model) {
                 .Halt { room, seats } => m.on(.Stop { room, seats })
                 .Back { room, ask } => m.on(.Undo { room, ask })
                 .Project(room) => m.on(.Remove(room))
+                .Move { room, to, lost } => m.wish("", .Move { name: m.room_of(room).name.clone(), to, lost })
                 .Captain { room, seat } => m.on(.Leave { room, seat })
                 .Routine { room, id } => m.on(.Unplot { room, id })
                 .Recipe { room, id } => { m.tell(room, .Recipe(.Gone(id))); m.go(.Routines { room: "" }) }

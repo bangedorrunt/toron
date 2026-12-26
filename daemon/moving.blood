@@ -1,0 +1,341 @@
+/// A project goes to live on another of your machines: its log, its branches and what its agents know of it.
+/// The machine it leaves writes down for good where it goes and stops, then packs it; the pack is carried
+/// over by the app that reaches both, in pieces, as often as it takes; the other machine moves it in and
+/// starts it. The rules, and why it never lives twice, are in `core/homes.blood`.
+namespace toron
+
+/// What is kept in `.toron/home`: nothing where it never moved.
+fn home_at(house: str) -> core.Home needs { std.sys.Fs } { (try std.json.decode<core.Home>(std.sys.Fs.read_text("$house/home") ?? "{}")).ok() ?? core.Home {} }
+priv fn keep_home(house: str, h: core.Home) needs { std.sys.Fs } fails { Refused } { std.sys.Fs.write_atomic("$house/home", std.bytes.of_str(std.json.encode(h))) catch { e => fail Refused { why: "$house/home: $e" } } }
+
+/// What one says who asks for a project that went away.
+fn moved_on(house: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(to) = home_at(house).gone else { return .None }
+    .Some(if there("$house/going") { "It is on its way to ${machine_word(to)}" } else { "It lives on ${machine_word(to)} now" })
+}
+
+/// This machine, as no other is called: what people call it, and a name it keeps.
+fn machine_name() -> str needs { std.sys.Host } fails { Refused } {
+    let _ = try std.sys.Fs.make_dir_all(app_home())
+    "${(says(["hostname", "-s"]) ?? "machine").replace(" ", "-")} ${lasting_name(app_home())?}"
+}
+fn machine_word(name: str) -> str { name.split(" ")[0].clone() }
+
+/// Where a project was here, for when it comes back or you give up the machine it went to.
+priv fn old_place(place: str) -> str needs { std.sys.Env } { "${app_home()}/homes/$place" }
+
+/// What goes along out of a project's own folder, where it is there. What this leaves out is of this machine
+/// alone: panes, sessions of a harness, and your keys, which never travel.
+priv const GOES: [str; 7] = ["log", "place", "main", "home", "reads", "files", "seats"]
+
+/// What is said of a pack: `seal` is its hash.
+@derive(std.Json)
+priv struct About { branch: str = "", origin: str = "", path: str = "" }
+
+/// Stops the project `place` for good, which goes to the machine `to`, and packs it. Whoever wanted that when it
+/// had the word `at` comes late when it has another by now.
+fn leave(place: str, to: str, at: core.Term, marks: Vec<core.Mark>) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let path = path_of(place) ?? fail Refused { why: "that project was never here" }
+    let name = std.path.file_name(path) ?? "project"
+    let house = "$path/.toron"
+    let h = home_at(house)
+    let same = h.gone == .Some(to.clone()) && !there("$house/arrived") && h.term == core.Term { taken: at.taken, moves: at.moves + 1 }
+    if !same && (h.gone is .Some(_) || h.term != at) { return .Past }
+    if h.gone is .None {
+        if (try git(path, ["rev-parse", "--is-shallow-repository"])) is .Ok("true") { fail Refused { why: "$path holds only the end of its history: git fetch --unshallow first" } }
+    }
+    let _ = h.leave(to)
+    // From here on it is at work nowhere until it has moved in there.
+    keep_home(house, h)?
+    let _ = try std.sys.Fs.make_dir_all("${app_home()}/homes")
+    std.sys.Fs.write_atomic(old_place(place), std.bytes.of_str(path)) catch { e => fail Refused { why: "$e" } }
+    // Whoever has the log is at work on it: it is told to end for as long as somebody does.
+    let log = std.sys.Fs.open("$house/log", .ReadWriteCreate) catch { e => fail Refused { why: "$house/log: $e" } }
+    defer std.sys.Fs.close_quiet(move log)
+    let until = now_ms() + 60_000
+    while (try std.sys.Fs.lock(log, .ExclusiveNonBlocking)) is .Err(_) {
+        if now_ms() > until { fail Refused { why: "it does not come to an end at $path" } }
+        if door_of(path) is .Some(c) { let _ = try c.within(5000, "POST", "/down", "") }
+        std.time.sleep(std.time.millis(200))
+    }
+    // No agent that is still ending changes anything after this: see `Works.lock`.
+    let tip = lock_on("$house/tip.lock")?
+    defer std.sys.Fs.close_quiet(move tip)
+    let at = "$house/going"
+    if !there("$at/pack") {
+        let _ = try std.sys.Fs.remove_tree(at)
+        std.sys.Fs.make_dir_all(at) catch { e => fail Refused { why: "$at: $e" } }
+        let _ = ran(path, ["git", "bundle", "create", "-q", "$at/refs", "--all"])?
+        let about = About { path: path.clone(), branch: (try git(path, ["symbolic-ref", "-q", "--short", "HEAD"])).ok() ?? "", origin: plain_address((try git(path, ["remote", "get-url", "origin"])).ok() ?? "") }
+        std.sys.Fs.write("$at/about", std.bytes.of_str(std.json.encode(about))) catch { e => fail Refused { why: "$e" } }
+        let argv: Vec<str> = ["tar", "-cf", "$at/part", "--exclude", "session-*", "--exclude", "plugin", "--exclude", "pid", "-C", at.clone(), "refs", "about", "-C", house.clone()]
+        for one in GOES { if there("$house/$one") { argv.push(one.clone()) } }
+        let _ = ran(path, argv)?
+        std.sys.Fs.rename("$at/part", "$at/pack") catch { e => fail Refused { why: "$e" } }
+        let _ = try std.sys.Fs.remove("$at/refs")
+    }
+    let bytes = std.sys.Fs.read("$at/pack") catch { e => fail Refused { why: "$at/pack: $e" } }
+    .Packed(core.Pack { word: h, place: place.clone(), name: name.clone(), size: bytes.len(), seal: hex(std.crypto.sha256(bytes)), marks: marks.clone() })
+}
+
+/// An address without what lets you in there.
+fn plain_address(url: str) -> str {
+    if !url.starts_with("http") { return url.clone() }
+    let from = (std.text.find(url, "://") ?? return url.clone()) + 3
+    let host = std.text.find(url[from..], "/") ?? url.len() - from
+    let at = std.text.find(url[from..from + host], "@") ?? return url.clone()
+    "${url[..from]}${url[from + at + 1..]}"
+}
+
+/// Moves in what came as `seal`. Coming a second time it is there already.
+fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let me = machine_name()?
+    let old = (std.sys.Fs.read_text(old_place(p.place)) ?? "").trim()
+    if old != "" && !there("$old/.toron/place") { old = "" }
+    let here: Option<core.Home> = if old == "" { .None } else { .Some(home_at("$old/.toron")) }
+    if core.entered(here, p.word) { return .Place { path: old, name: p.name.clone(), marks: p.marks.clone() } }
+    if !core.may_enter(me, here, p.word) { fail Refused { why: "that is not meant for this machine" } }
+    let come = "${app_home()}/run/coming/${p.seal}"
+    if hex(std.crypto.sha256(std.sys.Fs.read(come) catch { e => fail Refused { why: "$come: $e" } })) != p.seal { let _ = try std.sys.Fs.remove(come); fail Refused { why: "it came damaged, and is asked for again" } }
+    let open = "$come.open"
+    let _ = try std.sys.Fs.remove_tree(open)
+    std.sys.Fs.make_dir_all(open) catch { e => fail Refused { why: "$open: $e" } }
+    let _ = ran(open, ["tar", "-xf", come.clone(), "-C", open.clone()])?
+    let about = (try std.json.decode<About>(std.sys.Fs.read_text("$open/about") ?? "{}")).ok() ?? About {}
+    let path = old.clone()
+    if old == "" {
+        path = "${home_of_projects()}/${p.name}"
+        let n: u64 = 2
+        while there(path) { path = "${home_of_projects()}/${p.name}-$n"; n += 1 }
+        let _ = ran(open, ["git", "init", "-q", "work"])?
+        let work = "$open/work"
+        let _ = ran(work, ["git", "fetch", "-q", "--no-write-fetch-head", "$open/refs", "+refs/*:refs/*"])?
+        let _ = ran(work, if about.branch == "" { ["git", "checkout", "-q", "--detach"] } else { ["git", "checkout", "-q", "-f", about.branch.clone()] })?
+        if about.origin != "" { let _ = ran(work, ["git", "remote", "add", "origin", about.origin.clone()])? }
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/") catch { e => fail Refused { why: "$path: $e" } }
+        std.sys.Fs.make_dir_all("$work/.toron") catch { e => fail Refused { why: "$path: $e" } }
+        speaks_of(open, about.path, path)?
+        house_in(open, "$work/.toron", p.word)?
+        let _ = ran(open, ["mv", work, path.clone()])?
+    } else {
+        // Your own checkout there goes along with main, unless there is something of yours in the way.
+        let _ = ran(path, ["git", "fetch", "-q", "--no-write-fetch-head", "$open/refs", "+refs/toron/*:refs/toron/*", "+refs/heads/*:refs/toron-came/*"])?
+        for b in lines(git(path, ["for-each-ref", "--format=%(refname:strip=2)", "refs/toron-came/"])?) {
+            let at = open_in(path, "refs/heads/$b")?
+            if at == "" { let _ = git(path, ["update-ref", "refs/heads/$b", "refs/toron-came/$b"])? } else if (try git(at, ["merge", "-q", "--ff-only", "refs/toron-came/$b"])) is .Err(Refused { why }) { fail Refused { why: "$at has work of yours on $b that is in the way: $why" } }
+            let _ = git(path, ["update-ref", "-d", "refs/toron-came/$b"])?
+        }
+        speaks_of(open, about.path, path)?
+        house_in(open, "$path/.toron", p.word)?
+    }
+    let _ = try std.sys.Fs.make_dir_all("${app_home()}/homes")
+    std.sys.Fs.write_atomic(old_place(p.place), std.bytes.of_str(path)) catch { e => fail Refused { why: "$e" } }
+    let _ = try std.sys.Fs.remove_tree(open)
+    let _ = try std.sys.Fs.remove(come)
+    .Place { path, name: p.name.clone(), marks: p.marks.clone() }
+}
+
+/// What agents said to each other, their checks too, may name the folder it was in. That is `new` now.
+priv fn speaks_of(open: str, old: str, new: str) needs { std.sys.Host } fails { Refused } {
+    if old == "" || old == new { return }
+    log.readdress("$open/log", old, new) catch { e => fail Refused { why: "$open/log: $e" } }
+    for e in std.sys.Fs.list("$open/seats") ?? [] {
+        let f = "$open/seats/${e.name}/mind"
+        let text = std.sys.Fs.read_text(f) ?? ""
+        if text != "" { std.sys.Fs.write_atomic(f, std.bytes.of_str(log.folder_read_as(text, old, new))) catch { e => fail Refused { why: "$f: $e" } } }
+    }
+}
+
+/// Puts what came in `open` into the folder `house`. That it lives here is written last.
+priv fn house_in(open: str, house: str, word: core.Home) needs { std.sys.Host } fails { Refused } {
+    for old in ["off", "arrived", "going", "door", "panes", "seats", "view", "reads", "files"] { let _ = try std.sys.Fs.remove_tree("$house/$old"); let _ = try std.sys.Fs.remove("$house/$old") }
+    std.sys.Fs.write("$house/.gitignore", std.bytes.of_str("*\n")) catch { e => fail Refused { why: "$house: $e" } }
+    for one in GOES { if one != "home" && there("$open/$one") { let _ = try std.sys.Fs.remove("$house/$one"); let _ = ran(open, ["mv", one.clone(), "$house/$one"])? } }
+    if !runs(["chmod", "700", house.clone()]) { fail Refused { why: "$house cannot be closed to others" } }
+    keep_home(house, core.Home { term: word.term })?
+}
+
+/// You gave up the machine it went to: it goes on here, with what was here when it left.
+fn take(place: str, name: str) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let path = (std.sys.Fs.read_text(old_place(place)) ?? "").trim()
+    if path == "" || !there("$path/.toron/log") { fail Refused { why: "$name never was on this machine" } }
+    let h = home_at("$path/.toron")
+    if h.gone is .None { fail Refused { why: "$name lives here" } }
+    h.take(now_ms().to_u64())
+    let _ = try std.sys.Fs.remove_tree("$path/.toron/going")
+    let _ = try std.sys.Fs.remove("$path/.toron/off")
+    keep_home("$path/.toron", h)?
+    .Place { path, name: name.clone() }
+}
+
+/// The machine `at` has the project at `path` now, with the word `word`. What was packed goes; where it still
+/// was at work here, it ends: the word there is the newer one.
+fn left(path: str, at: str, word: core.Home) needs { std.sys.Host } fails { Refused } {
+    let house = "$path/.toron"
+    let h = home_at(house)
+    if h.gone is .None {
+        if !h.yields(at, word) { return }
+        keep_home(house, h)?
+        if door_of(path) is .Some(c) { let _ = try c.within(5000, "POST", "/down", "") }
+    }
+    if !word.term.under(h.term) { let _ = try std.sys.Fs.write("$house/arrived", []); let _ = try std.sys.Fs.remove_tree("$house/going") }
+}
+
+// ---- on the way
+
+/// Where the project `f` really is at work, when it is somewhere else as well with a newer word.
+fn older(f: core.Found, all: Vec<core.Found>) -> Option<core.Found> {
+    if f.up { for o in all { if o.up && o.place.place == f.place.place && o.place.term.over(f.place.term) { return .Some(o.clone()) } } }
+    .None
+}
+
+/// What is on its way: a project that is number `id` on the machine reached as `from`, to the one reached as
+/// `to`, both empty for this one. `me` is what that one is called for good, once it was asked.
+@derive(std.Json)
+priv struct Move { place: str, name: str, id: u64, at: core.Term = core.Term {}, from: str, to: str, me: str = "", pack: Option<core.Pack> = .None }
+
+/// How much goes at once, and how long anything may take.
+priv const PIECE: u64 = 3_000_000
+priv const STEP_MS: i64 = 180_000
+
+/// `toron move NAME MACHINE`, and without words: goes on with all that is on its way. The app starts that
+/// again for as long as there is something.
+pub fn move_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let run = "${app_home()}/run/moving"
+    if !args.is_empty() {
+        let words = [a.clone() for a in args if a != "--lost"]
+        if words.len() != 2 { return failed("toron: toron move PROJECT MACHINE") }
+        say("${set_out(words[0], words[1], args.contains("--lost"), run) catch { Refused { why } => return failed("toron: $why") }}\n")
+    }
+    let lock = lock_on("$run.lock") catch { Refused { why } => return failed("toron: $why") }
+    defer std.sys.Fs.close_quiet(move lock)
+    let bad: u8 = 0
+    for e in std.sys.Fs.list(run) ?? [] {
+        let file = "$run/${e.name}"
+        let m = (try std.json.decode<Move>(std.sys.Fs.read_text(file) ?? "")).ok() ?? continue
+        try {
+            m.carry(file)?
+            say("${m.name} lives on ${if m.to == "" { "this machine" } else { m.to }} now.\n")
+        } catch { Refused { why } => bad = failed("toron: ${m.name} is on its way still: $why") }
+    }
+    let all = found_places(app_home())
+    for f in all {
+        let to = older(f, all) ?? continue
+        try {
+            let me = match hub_of(to.way)?.wish(.Have)? { .Here { me, .. } => me.clone(), _ => continue }
+            let _ = hub_of(f.way)?.wish(.Left { id: f.id, at: me, word: core.Home { term: to.place.term } })?
+        } catch { Refused { why } => bad = failed("toron: ${f.place.name} is at work in two places: $why") }
+    }
+    bad
+}
+
+/// The app of a machine, by the way there.
+priv fn hub_of(way: str) -> Caller needs { std.sys.Host } fails { Refused } { door_at("${app_home()}/${if way == "" { "door" } else { "run/$way" }}") ?? fail Refused { why: "${if way == "" { "the app of this machine" } else { way }} is not in reach" } }
+
+priv fn Caller.ask(c: Caller, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { Refused } {
+    c.within(STEP_MS, method, path, body) catch { WireError.Status { text, .. } => fail Refused { why: text }, WireError.Away => fail Refused { why: "the way there is cut" } }
+}
+priv fn Caller.wish(c: Caller, w: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let said = c.ask("POST", "/wish", std.json.encode(w))?
+    let done = std.json.decode<core.Done>(said) catch { _ => fail Refused { why: "the way there is cut" } }
+    if done is .No { why } { fail Refused { why: why.clone() } }
+    done
+}
+
+/// Sees whether the move can be made and writes it down. Answers what there is to say when nothing is to be
+/// carried.
+fn set_out(name: str, on: str, lost: bool, run: str) -> str needs { std.sys.Host } fails { Refused } {
+    // An agent does not decide where it lives.
+    if std.sys.Env.var("TORON_KEY") is .Some(_) { fail Refused { why: "that is for the person to say" } }
+    let _ = try std.sys.Fs.make_dir_all(run)
+    let to = if on == "here" { "" } else { on.clone() }
+    let all = [f.clone() for f in found_places(app_home()) if f.place.name == name]
+    if lost {
+        if to != "" { fail Refused { why: "a project goes on here when the machine it was on is lost: toron move ${name} here --lost" } }
+        if all.any({ f => f.up && f.way != "" }) { fail Refused { why: "it is at work on ${all[0].machine}, which is in reach: toron move ${name} here" } }
+        let homes = "${app_home()}/homes"
+        for e in std.sys.Fs.list(homes) ?? [] {
+            let path = (std.sys.Fs.read_text("$homes/${e.name}") ?? "").trim()
+            if (std.path.file_name(path) ?? "") != name || home_at("$path/.toron").gone is .None { continue }
+            let _ = try std.sys.Fs.remove("$run/${e.name}")
+            let _ = hub_of("")?.wish(.Take { place: e.name.clone(), name: name.clone() })?
+            return "${name} goes on here, with what it had when it left. When the machine it was on comes back, it ends there."
+        }
+        fail Refused { why: "${name} never was on this machine" }
+    }
+    if all.is_empty() { fail Refused { why: "there is no project ${name} in reach" } }
+    if all.len() > 1 { fail Refused { why: "more than one project is called ${name}" } }
+    let f = all[0].clone()
+    if f.way == to { return "It lives there already." }
+    if !f.up { fail Refused { why: "it is not at work: start it first" } }
+    let b = hub_of(to)?
+    let w = std.json.decode<core.World>(hub_of(f.way)?.ask("GET", "/p/${f.id}/world", "")?) catch { _ => fail Refused { why: "that machine has another toron: they have to be the same" } }
+    match b.wish(.Have)? {
+        .Here { me, harnesses, panes, .. } => {
+            if me == "" || !(hub_of(f.way)?.wish(.Have)? is .Here { me: from, .. } && from != "") { fail Refused { why: "one of the two machines has an older toron" } }
+            for s in w.seats {
+                let h = core.runs_of(s.runs).harness
+                if !(s.at is .Gone) && s.role is .Captain | .Crew | .Reviewer && h != "" && h != "sh" && !harnesses.contains(h) { fail Refused { why: "${s.name} runs on $h, which is not installed there" } }
+                if !(s.at is .Gone) && s.panes != "" && !panes.contains(s.panes) { fail Refused { why: "${s.name} works in ${s.panes}, which is not installed there" } }
+            }
+            let m = Move { place: f.place.place.clone(), name: f.place.name.clone(), id: f.id, at: f.place.term, from: f.way.clone(), to: to.clone(), me }
+            m.note("$run/${m.place}")?
+        }
+        _ => fail Refused { why: "that machine does not say what it has" }
+    }
+    "$name is on its way to ${if to == "" { "this machine" } else { to }}."
+}
+
+priv fn Move.note(m: Move, file: str) needs { std.sys.Fs } fails { Refused } { std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(m))) catch { e => fail Refused { why: "$file: $e" } } }
+
+/// Every step may be done again, by this or by a later one.
+priv fn Move.carry(mut m: Move, file: str) needs { std.sys.Host } fails { Refused } {
+    let (a, b) = (hub_of(m.from)?, hub_of(m.to)?)
+    let pack = match m.pack.clone() {
+        .Some(p) => p
+        .None => match a.wish(.Leave { id: m.id, place: m.place.clone(), to: m.me.clone(), at: m.at })? {
+            .Packed(p) => { m.pack = .Some(p.clone()); m.note(file)?; p }
+            .Past => { let _ = try std.sys.Fs.remove(file); return }
+            _ => fail Refused { why: "it was not packed" }
+        }
+    }
+    let at = std.text.parse_u64(b.ask("POST", "/coming/${pack.seal}?from=0", "")?) ?? 0
+    while at < pack.size {
+        let piece = a.ask("GET", "/pack/${m.id}?from=$at", "")?
+        if piece == "" { fail Refused { why: "what was packed is not there" } }
+        at = std.text.parse_u64(b.ask("POST", "/coming/${pack.seal}?from=$at", piece)?) ?? 0
+    }
+    if !(b.wish(.Enter(pack.clone()))? is .Place { .. }) { fail Refused { why: "it was not taken in" } }
+    let _ = a.wish(.Left { id: m.id, at: m.me.clone(), word: core.Home { term: pack.word.term } })?
+    let _ = a.ask("POST", "/gone", std.json.encode(core.Part.Project { id: m.id }))?
+    let _ = try std.sys.Fs.remove(file)
+}
+
+/// A piece of what is packed at `path`, from `from` on, in letters.
+fn piece_of(path: str, from: u64) -> Option<str> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open("$path/.toron/going/pack", .Read) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => return .None }
+    let out = std.bytes.Bytes.new()
+    if from < size { std.sys.Fs.read_at(fd, from, std.num.min(PIECE, size - from), mut out) catch { _ => return .None } }
+    .Some(std.enc.base64_str(out.view_of(), .Standard))
+}
+
+/// Puts a piece where it belongs, and answers how much of it is here now.
+fn piece_in(file: str, from: u64, piece: str) -> Option<u64> needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/")
+    let fd = std.sys.Fs.open(file, .ReadWriteCreate) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => return .None }
+    if from != size || piece == "" { return .Some(size) }
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(piece), .Standard)).ok()?
+    std.sys.Fs.write_at(fd, size, bytes) catch { _ => return .None }
+    .Some(size + bytes.len())
+}
+
+/// Where the project `place` is on this machine, or was.
+priv fn path_of(place: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for p in (shelf(app_home()) ?? Shelf {}).projects { if (std.sys.Fs.read_text("${p.path}/.toron/place") ?? "").trim() == place { return .Some(p.path.clone()) } }
+    let old = (std.sys.Fs.read_text(old_place(place)) ?? "").trim()
+    if old != "" && there("$old/.toron/place") { .Some(old) } else { .None }
+}

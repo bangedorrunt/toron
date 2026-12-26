@@ -16,7 +16,7 @@ fn set_at(home: str, repo: str, key: str) -> str needs { std.sys.Fs } {
 /// The same for the whole machine.
 fn setting_here(key: str) -> str needs { std.sys.Fs, std.sys.Env } { core.set_of((shelf(app_home()) ?? return "").marks, 0, key) ?? "" }
 
-priv fn shelf(home: str) -> Option<Shelf> needs { std.sys.Fs } {
+fn shelf(home: str) -> Option<Shelf> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("$home/projects") catch { _ => return .None }
     (try std.json.decode<Shelf>(text)).ok()
 }

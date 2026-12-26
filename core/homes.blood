@@ -1,0 +1,50 @@
+/// Which of your machines a project lives on. It lives on one: its captains, their crews, its log and its
+/// branch go together. The machine it leaves says so for good before it hands anything over, and the next
+/// one takes it only from that word. So whatever is cut or killed on the way, it never lives twice.
+namespace core
+
+/// How often it has moved. Of two that say they have it, the one with the higher term is right. `taken` is
+/// when you last gave up the machine it was on, which weighs more than any move that one made.
+@derive(Copy, Eq, Hash, std.Json)
+pub struct Term { pub taken: u64 = 0, pub moves: u64 = 0 }
+
+pub fn Term.over(t: Term, o: Term) -> bool { t.taken > o.taken || t.taken == o.taken && t.moves > o.moves }
+pub fn Term.under(t: Term, o: Term) -> bool { o.over(t) }
+
+/// What a machine knows of a project that is or was there.
+@derive(Eq, Hash, std.Json)
+pub struct Home {
+    pub term: Term = Term {}
+    /// It is not at work here any more, and goes to the machine of this name, or went there.
+    pub gone: Option<str> = .None
+}
+
+/// It leaves for the machine `to`, for good. A machine that said where it goes keeps to that. Whether it is
+/// on its way there now.
+pub fn Home.leave(mut h: Home, to: str) -> bool {
+    if h.gone is .Some(where) { return where == to }
+    h.gone = .Some(to.clone())
+    h.term.moves += 1
+    true
+}
+
+/// Whether what comes with the word `from` may move in on the machine `me`, which knows of it what `here`
+/// says. What was there before, or came already, does not.
+pub fn may_enter(me: str, here: Option<Home>, from: Home) -> bool {
+    from.gone == .Some(me.clone()) && !(here is .Some(h) && !from.term.over(h.term))
+}
+
+/// Whether that very word was followed here already, so that who brings it may let go of it.
+pub fn entered(here: Option<Home>, from: Home) -> bool { here is .Some(h) && !from.term.over(h.term) }
+
+/// You gave up the machine it lives on, at `now`: it goes on here, with what is here.
+pub fn Home.take(mut h: Home, now: u64) { h.term = Term { taken: std.num.max(now, h.term.taken + 1), moves: h.term.moves }; h.gone = .None }
+
+/// Another machine `at` has it too, with the word `other`. The older of two ends; two of the same age are
+/// copies that somebody made, which is nobody's business here.
+pub fn Home.yields(mut h: Home, at: str, other: Home) -> bool {
+    if h.gone is .Some(_) || other.gone is .Some(_) || !other.term.over(h.term) { return false }
+    h.term = other.term
+    h.gone = .Some(at.clone())
+    true
+}

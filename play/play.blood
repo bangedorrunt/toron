@@ -200,6 +200,8 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
             .Way { at: if p.open { "https://studio.example.ts.net" } else { "" }, why: "", ready: true }
         }
         .Models(harness) => .Models { models: models(harness) }
+        .Move { name, to, .. } => .Going { words: "$name is on its way to ${if to == "" { "this machine" } else { to }}." }
+        .Leave { .. } | .Enter { .. } | .Left { .. } | .Take { .. } => .Past
     }
     fine(std.json.encode(done))
 }

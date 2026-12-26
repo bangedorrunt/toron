@@ -26,7 +26,7 @@ fn found_places(home: str) -> Vec<core.Found> needs { std.sys.Fs } { (try std.js
 
 /// What others may know of this project.
 pub fn House.as_place(h: House) -> core.Place {
-    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail() }
+    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail(), term: h.term }
 }
 
 /// What this project still wants to know from others.

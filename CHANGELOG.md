@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page on trial, Settled without you: once a day up to five things that agents decided, that you would notice and nobody asked
   you about, each to leave, to call fine or to turn round. Turned round it is work for the captain at once and your word for
   every agent from then on. It is off until you choose, in a project, a model that reads what lands.
+- A project moves to another machine of yours when you say so, with its captains, its threads and what is under way: `toron move
+  PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`.
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.
@@ -37,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A captain that gave a check that can never pass gives the right one, instead of the work going round in circles.
 - What an agent looks at with quotes around it is found, and a function of Blood is shown whole when it says what it needs.
 - A machine can have more than twenty projects.
+- A check, or a command, that an agent leads back to the folder it is in runs where its change is.
 - The Mac app showed the times of automations as long numbers.
 
 ## [2.2.1] — 2026-12-25

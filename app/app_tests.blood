@@ -993,3 +993,25 @@ test "what captains of two projects write each other is in the thread it was for
     m.go(.Agents { room: "1" })
     assert read_all(view(m)).contains("bo") && !m.says("of another project")
 }
+
+test "a project moves to another machine when you say so, and comes here without one only when you call that lost" {
+    let m = started("x")?
+    let far = core.Reached { label: "studio2", name: "eren", stand: .Up }
+    let s = core.State { machines: [far.clone()], ..state(["toron"]) }
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Settings { tab: "project", room: "1" }))
+    assert m.says("Move to eren") && !m.says("Go on without")
+    m.out = []
+    m.on(.Ask { kind: .Sure { title: "Move toron to eren?", about: "", yes: "Move", does: .Move { room: "1", to: "studio2", lost: false } }, hub: "", back: false })
+    assert m.out.is_empty()
+    m.on(.Ok)
+    assert m.out[0].path == "wish" && (m.out[0].body ?? "") == std.json.encode(core.Wish.Move { name: "toron", to: "studio2" })
+    m.reply(m.out[0].id, true, std.json.encode(core.Done.Going { words: "toron is on its way to eren." }))
+    assert m.says("toron is on its way to eren.")
+    // It is over there now, and then nobody answers there.
+    assert m.feed("studio2/0 ${std.json.encode(state(["toron"]))}")
+    let s = core.State { machines: [core.Reached { stand: .Coming, away: true, ..far.clone() }], ..state([]) }
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Settings { tab: "project", room: "studio2/1" }))
+    assert m.says("Go on without eren") && !m.says("Move to")
+}

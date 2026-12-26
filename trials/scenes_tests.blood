@@ -547,14 +547,11 @@ test "toron up brings a project in under the one toron of the machine, and down 
     defer h.end()
     let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
     let said = h.cmd(["up"])
-    assert said.ok && said.said.contains("${h.repo}. Open http://localhost:")
+    assert said.ok && said.said.contains("at work on ${h.repo}. Open http://localhost:")
     assert h.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && h.status().contains("ada")
     assert h.cmd(["down"]).ok
-    // It ends, and stays ended though the app is there to bring back what fell over.
-    assert until(20_000, { => h.pids("toron serve").is_empty() })
     rest(3000)
-    assert h.pids("toron serve").is_empty()
-    assert h.pids("toron app").len() == 1
+    assert h.pids("toron serve").is_empty() && h.pids("toron app").len() == 1
     // A second one finds the toron that is there.
     assert h.cmd(["up"]).ok && h.pids("toron app").len() == 1 && h.status().contains("ada")
     let _ = h.cmd(["app", "down"])
@@ -574,4 +571,49 @@ test "what an agent asks in a turn that you began at its pane is for you, and on
     let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"false\"}]}")
     let w = h.world()?
     assert w.asks.len() == 3 && w.asks[1].to == .Some(1u64) && w.asks[1].parent is .None && w.asks[2].parent == .Some(1u64)
+} }
+
+/// Has something done on the machine that `h` is.
+priv fn House.wish(h: House, w: core.Wish) -> core.Done needs { std.sys.Host } fails { Broken } {
+    let r = h.cmd(["do", std.json.encode(w)])
+    std.json.decode<core.Done>(r.said) catch { std.json.Bad { .. } => fail Broken { why: "${r.said}${r.complained}" } }
+}
+priv fn House.is_called(h: House) -> str needs { std.sys.Host } fails { Broken } { if h.wish(.Have)? is .Here { me, .. } { me.clone() } else { "" } }
+
+/// Packs what is in `repo` for `b` and carries it there.
+priv fn House.sends(h: House, repo: str, b: House, at: core.Term) -> core.Pack needs { std.sys.Host } fails { Broken } {
+    let pack = match h.wish(.Leave { id: 1, place: read("$repo/.toron/place").trim(), to: b.is_called()?, at })? { .Packed(p) => p, other => fail Broken { why: std.json.encode(other) } }
+    let _ = runs("/", [], ["mkdir", "-p", "${b.top}/home/.toron/run/coming"])
+    let _ = runs("/", [], ["cp", "$repo/.toron/going/pack", "${b.top}/home/.toron/run/coming/${pack.seal}"])
+    pack
+}
+
+test "a project goes to live on another machine with all that it is, and comes back" { provide { std.sys.Host } {
+    let (a, b) = (House.bare(toron()?)?, House.bare(toron()?)?)
+    defer { a.end(); b.end() }
+    let _ = a.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    assert a.cmd(["up"]).ok && a.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && a.cmd(["ask", "a thing to do in ${a.repo}/x", "--to", "ada"]).ok
+    let pack = a.sends(a.repo, b, core.Term {})?
+    // It is at work nowhere now, and stays so here.
+    assert a.pids("toron serve").is_empty() && !a.cmd(["up"]).ok && a.cmd(["up"]).complained.contains("on its way to")
+    let there = match b.wish(.Enter(pack.clone()))? { .Place { path, .. } => path, other => fail Broken { why: std.json.encode(other) } }
+    assert b.wish(.Enter(pack.clone()))? == core.Done.Place { path: there.clone(), name: pack.name.clone() }
+    let moved = House { repo: there.clone(), ..b.clone() }
+    assert read("$there/.toron/log").contains("$there/x") && !read("$there/.toron/log").contains("${a.repo}/x")
+    assert moved.git(["log", "--format=%s", "main"]) == "start" && moved.cmd(["up"]).ok && moved.status().contains("a thing to do") && moved.status().contains("ada")
+    let word = core.Home { term: pack.word.term }
+    let _ = a.wish(.Left { id: 1, at: b.is_called()?, word })?
+    // Whoever still wants it moved from where it was comes too late.
+    assert a.wish(.Leave { id: 1, place: pack.place.clone(), to: b.is_called()?, at: core.Term {} })? == core.Done.Past
+    // On its way back it does not touch what you have not committed.
+    let _ = moved.git(["config", "user.email", "you@localhost"])
+    let _ = moved.git(["config", "user.name", "you"])
+    write("$there/new", "from there\n")?
+    let _ = moved.git(["add", "-A"])
+    let _ = moved.git(["commit", "-qm", "more"])
+    write("${a.repo}/new", "of yours\n")?
+    let back = b.sends(there, a, pack.word.term)?
+    assert a.wish(.Enter(back.clone()))? is .No { why } && why.contains("work of yours") && read("${a.repo}/new") == "of yours\n" && !a.cmd(["up"]).ok
+    let _ = runs("/", [], ["rm", "${a.repo}/new"])
+    assert a.wish(.Enter(back))? is .Place { .. } && read("${a.repo}/new") == "from there\n" && a.cmd(["up"]).ok && a.status().contains("a thing to do")
 } }

@@ -330,7 +330,7 @@ priv fn Tree.move_main(t: Tree, base: str, commit: str) -> bool needs { std.sys.
 }
 
 /// The checkout that has `branch` open, if there is one.
-priv fn open_in(repo: str, branch: str) -> str needs { std.sys.Process } fails { Refused } {
+fn open_in(repo: str, branch: str) -> str needs { std.sys.Process } fails { Refused } {
     let at = ""
     for l in lines(git(repo, ["worktree", "list", "--porcelain"])?) {
         if l.starts_with("worktree ") { at = l[9..].clone() }

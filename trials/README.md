@@ -24,6 +24,12 @@ runs it with the newest version of each: OpenCode 2 once came out as another pro
 killed at random, the ways between the machines too (`trials letters`). The rules behind it are walked in
 `core/letters_tests.blood`: whatever is on its way comes late, twice or never.
 
+**Moves** is a project that is sent from one of three machines to the next, by the app and in a terminal, while the ways are
+cut for up to nine seconds and the agents, toron, the app and whoever carries it are killed at random (`trials moves`). At any
+time it is at work in one place at most; at the end everything asked has ended once and what landed is on main where it lives.
+Then its machine is given up while it is only out of reach, and has to yield when it is back. The rules are walked in
+`core/homes_tests.blood`.
+
 **Lasts** is a real harness in a real Rex or Herdr-Core that is killed under it (`trials lasts`), not as root.
 
 **Scenes** are small plays with a real daemon (`scenes_tests.blood`).

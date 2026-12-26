@@ -62,9 +62,16 @@ fn Works.home(w: Works) -> str {
 // ---- the tip
 
 /// One at a time, however many processes want it; the lock goes with its process.
-priv fn Works.lock(w: Works, what: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
-    let fd = std.sys.Fs.open("${w.house}/$what.lock", .ReadWriteCreate) catch { e => fail Refused { why: "$what.lock: $e" } }
-    std.sys.Fs.lock(fd, .Exclusive) catch { e => { std.sys.Fs.close_quiet(move fd); fail Refused { why: "$what.lock: $e" } } }
+fn Works.lock(w: Works, what: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    let fd = lock_on("${w.house}/$what.lock")?
+    // What is packed to live elsewhere is not changed here any more.
+    if moved_on(w.house) is .Some(why) { std.sys.Fs.close_quiet(move fd); fail Refused { why } }
+    fd
+}
+
+fn lock_on(file: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    let fd = std.sys.Fs.open(file, .ReadWriteCreate) catch { e => fail Refused { why: "$file: $e" } }
+    std.sys.Fs.lock(fd, .Exclusive) catch { e => { std.sys.Fs.close_quiet(move fd); fail Refused { why: "$file: $e" } } }
     fd
 }
 
@@ -235,7 +242,7 @@ pub fn forget(repo: str) needs { std.sys.Process } {
 
 /// A folder to build and run in, warm from whoever had it last. There are a few, for everybody; the
 /// next one is only made when all others are taken.
-priv linear struct Bench { dir: str, vars: Vec<(str, str)>, lock: std.os.Fd }
+priv linear struct Bench { dir: str, repo: str, vars: Vec<(str, str)>, lock: std.os.Fd }
 
 /// One for every four cores; two at least, so that one long run does not hold up everybody.
 priv fn benches() -> u64 needs { std.sys.Process } {
@@ -250,7 +257,7 @@ priv fn Works.bench(w: Works, rev: str) -> Bench needs { Machine } fails { Refus
     loop {
         let fd = std.sys.Fs.open("${w.house}/bench$n.lock", .ReadWriteCreate) catch { e => fail Refused { why: "bench$n.lock: $e" } }
         if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
-            let b = Bench { dir: "${w.house}/bench$n", vars: w.vars.clone(), lock: move fd }
+            let b = Bench { repo: w.repo.clone(), dir: "${w.house}/bench$n", vars: w.vars.clone(), lock: move fd }
             lay_out(w.repo, b.dir, rev) catch { e => { b.leave(); fail e } }
             if tight(w.house) { w.make_room(n) }
             return b
@@ -303,6 +310,7 @@ priv fn Bench.twice(b: Bench, line: str) -> str needs { Machine } {
 
 /// One command as an agent sees it: how it ended, and its two outputs apart, escapes written out.
 priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
+    let line = in_place(line, b.repo)
     let cmd = std.sys.argv_command(alone(line))
     cmd.cwd = b.dir.clone()
     cmd.stdout = .Capture
@@ -445,6 +453,10 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
         b.leave()
     }
     if !others.is_empty() { out.push("\nIt also names ${std.text.join(others, ", ")}: look runs them, if that is safe here, and shows what they really do.\n") }
+    // It was at this in another session: what it had not finished is there.
+    if same && (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])) is .Ok(open) {
+        out.push("\nYour own last change, which is not green yet or not joined. It is in the code that look shows and change changes, not yet in the files:\n${short(git_any(w.repo, ["diff", "-U1", "--no-textconv", "--no-ext-diff", "$open^", open])?.said, 12_000)}\n")
+    }
     // Work that changed hands: what was made for it is on the tip, and so is what that reaches.
     let rest = w.without(asks, tip)?
     if rest != "" {

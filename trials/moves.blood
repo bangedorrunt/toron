@@ -1,0 +1,127 @@
+/// A project that moves again and again between three machines that reach each other through Rex, while its
+/// captain and crew work, and everything is killed at random: the agents, its toron, the apps, whoever
+/// carries it, and the ways between the machines, some of them for longer.
+/// It is at work on one machine at most, nothing you asked for is lost or done twice, and all that landed is
+/// there where it ends.
+namespace trials
+
+pub const MOVES: str = "moves TORON [SECONDS] [SEED]                              three machines, for which it takes Rex"
+
+/// Where the project may be: a machine and a folder there.
+priv struct Spot { m: u64, h: House }
+
+pub fn moves(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let seconds = std.text.parse_i64(at(args, 0, "40")) ?? 40
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let rng = std.rand.seeded(seed)
+    let sides = three(toron, "agent", true)?
+    let _ = sides[0].join("ada", .Captain, "sh:agent ada")?
+    let _ = sides[0].join("bo", .Crew, "sh:agent bo")?
+    let (asked, moved, agents, torons, apps, carriers, cuts): (Vec<str>, u64, u64, u64, u64, u64, u64) = ([], 0, 0, 0, 0, 0, 0)
+    let wrong: Vec<str> = []
+    let end = now() + seconds * 1000
+    let shut: Vec<i64> = [0, 0, 0]
+    while now() < end {
+        rest(rng.range_i64(50, 400))
+        for i in 0..3 { if shut[i] > 0 && now() > shut[i] { let _ = runs("/", [], ["mv", "${sides[i].sock()}.shut", sides[i].sock()]); shut[i] = 0 } }
+        let there = at_work(sides)
+        // Both are asked twice, since it may have moved while they were.
+        if there.len() > 1 && at_work(sides).len() > 1 { wrong.push("it is at work on ${there.len()} machines at once") }
+        let what = rng.below(100)
+        if what < 45 {
+            if there.is_empty() { continue }
+            let text = "${if rng.below(2) == 0 { "build it" } else { "say so" }} w${asked.len()}"
+            if (try there[0].h.ask(.Some(1u64), text)) is .Ok(_) { asked.push(text) }
+        } else if what < 60 {
+            // Somebody at any of them has it go to any of them.
+            let (from, to) = (rng.below(3), rng.below(3))
+            let where = if from == to { "here" } else { "m$to" }
+            if rng.below(2) == 0 { let r = sides[from].cmd(["move", "p0", where.clone()]); if r.ok { moved += 1 } else { say("no: ${r.complained}") }; continue }
+            // Or whoever carries it is killed on the way.
+            let _ = sides[from].run(["sh", "-c", "'${sides[from].top}/bin/toron' move p0 $where >/dev/null 2>&1 &"])
+            rest(rng.range_i64(5, 400))
+            carriers += sides[from].slays("toron move", mut rng)
+        } else if what < 70 { if there.is_empty() { continue }; agents += there[0].h.slays(" agent ", mut rng) }
+        else if what < 77 { torons += sides[rng.below(3)].slays("toron serve", mut rng) }
+        else if what < 82 { let i = rng.below(3); apps += sides[i].slays("toron app", mut rng); let _ = sides[i].cmd(["up"]) }
+        else if what < 92 { carriers += sides[rng.below(3)].slays("toron move", mut rng) }
+        else {
+            // The way to a machine is cut, for a moment or for some seconds.
+            let i = rng.below(3)
+            for j in 0..3 { let _ = sides[j].slays("forward new", mut rng) }
+            if shut[i] == 0 { shut[i] = now() + rng.range_i64(200, 9000); let _ = runs("/", [], ["mv", sides[i].sock(), "${sides[i].sock()}.shut"]) }
+            cuts += 1
+        }
+    }
+    for i in 0..3 { if shut[i] > 0 { let _ = runs("/", [], ["mv", "${sides[i].sock()}.shut", sides[i].sock()]) }; let _ = sides[i].cmd(["up"]) }
+    let from = now()
+    let settled = until(120_000, { =>
+        for h in sides { for d in ["${h.top}/home/code", h.top.clone()] { let _ = try write("$d/calm", "") } }
+        let there = at_work(sides)
+        // What comes up to you is tried again.
+        for s in there { for a in (try s.h.mine()).ok() ?? [] { let _ = try s.h.tell(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "try again" }) } }
+        there.len() == 1 && sides.all({ h => (std.sys.Fs.list("${h.top}/home/.toron/run/moving") ?? []).is_empty() }) && (try there[0].h.world()) is .Ok(w) && at_rest(w)
+    })
+    let took = (now() - from) / 1000
+    let there = at_work(sides)
+    if there.len() != 1 { wrong.push("in the end it is at work on ${there.len()} machines") } else {
+        let h = there[0].h
+        let w = h.world()?
+        if !settled { wrong.push("it does not come to rest: ${w.show()[..std.num.min(w.show().len(), 400)]}") }
+        for t in asked {
+            let mine = [a.clone() for a in w.asks if a.text == t]
+            if mine.len() != 1 { wrong.push("$t is there ${mine.len()} times") } else if !(mine[0].end is .Paid(_)) { wrong.push("$t ended as ${std.json.encode(mine[0].end)}") }
+        }
+        for a in w.asks { if a.kind is .Work { .. } && a.end is .Paid(commit) && !h.run(["git", "-C", h.repo.clone(), "merge-base", "--is-ancestor", commit.clone(), "main"]).ok { wrong.push("$commit landed and is not on main there") } }
+    }
+    let lost = wrong.is_empty() && given_up(sides, there[0].m, mut wrong)
+    say("seed $seed: ${asked.len()} things asked, sent off $moved times, killed $agents times an agent, $torons the project's toron, $apps an app, $carriers who carried it, cut the way $cuts times; at rest $took s after that${if lost { ", then one machine given up and back again" } else { "" }}, ${wrong.len()} wrong")
+    for i in 0..3 { let _ = sides[i].run(["toron", "app", "down"]) }
+    for i in 1..3 { if wrong.is_empty() { sides[i].end() } else { say("  kept ${sides[i].top}"); let _ = sides[i].cmd(["down"]) } }
+    sides[0].verdict(wrong)
+}
+
+/// Where rex answers there.
+priv fn House.sock(h: House) -> str { "${h.top}/home/.local/state/rex/run/server.sock" }
+
+/// Kills one of those that have `word` in their line, if there is one.
+priv fn House.slays(h: House, word: str, mut rng: std.rand.Rng) -> u64 needs { std.sys.Host } {
+    let its = h.pids(word)
+    if its.is_empty() { return 0 }
+    slay(its[rng.below(its.len())])
+    1
+}
+
+/// Where the project answers now, of all the folders it ever was in.
+priv fn at_work(sides: Vec<House>) -> Vec<Spot> needs { std.sys.Host } {
+    let out: Vec<Spot> = []
+    for m in 0..3 {
+        for path in if m == 0 { [sides[0].repo.clone()] } else { ["${sides[m].top}/home/code/p0"] } {
+            let door = read("$path/.toron/door").split(" ")
+            let h = House { repo: path.clone(), port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..sides[m].clone() }
+            if h.port > 0 && (try h.call("/world")) is .Ok(_) { out.push(Spot { m, h }) }
+        }
+    }
+    out
+}
+
+/// You give up the machine `m` while it is only out of reach: the project goes on where it was once before, and
+/// when that machine is back it ends there.
+priv fn given_up(sides: Vec<House>, m: u64, mut wrong: Vec<str>) -> bool needs { std.sys.Host } {
+    let old = [i for i in 0..3 if i != m && there("${if i == 0 { sides[0].repo.clone() } else { "${sides[i].top}/home/code/p0" }}/.toron/home")]
+    if old.is_empty() { return false }
+    let to = old[0]
+    let _ = runs("/", [], ["mv", sides[m].sock(), "${sides[m].sock()}.shut"])
+    for j in 0..3 { for p in sides[j].pids("forward new") { slay(p) } }
+    if !until(60_000, { => sides[to].cmd(["move", "p0", "here", "--lost"]).ok }) { wrong.push("it cannot go on without machine $m") }
+    if !until(30_000, { => is_on(sides, to, false) }) { wrong.push("it does not go on without machine $m") }
+    let _ = runs("/", [], ["mv", "${sides[m].sock()}.shut", sides[m].sock()])
+    if !until(60_000, { => is_on(sides, to, true) }) { wrong.push("machine $m came back, and it is at work on ${std.text.join(["${s.m}" for s in at_work(sides)], " and ")}") }
+    true
+}
+
+/// Whether it is at work on the machine `m`, and nowhere else where it is to be `alone`.
+priv fn is_on(sides: Vec<House>, m: u64, alone: bool) -> bool needs { std.sys.Host } {
+    let all = at_work(sides)
+    all.any({ s => s.m == m }) && !(alone && all.len() > 1)
+}

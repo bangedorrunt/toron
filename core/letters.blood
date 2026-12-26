@@ -9,9 +9,9 @@ namespace core
 pub const LETTERS: u64 = 6
 
 /// A project as others see it. `place` names it for good, whatever it is called and wherever it lies.
-/// `mail` changes whenever it has something for others to hear.
+/// `mail` changes whenever it has something for others to hear, and `term` when it moved.
 @derive(Eq, Hash, std.Json)
-pub struct Place { pub place: str, pub name: str, pub captains: Vec<str> = [], pub mail: u64 = 0 }
+pub struct Place { pub place: str, pub name: str, pub captains: Vec<str> = [], pub mail: u64 = 0, pub term: Term = Term {} }
 
 /// Where a project is: on the machine you call `machine`, reached as `way`, both empty for this one, as
 /// number `id` of the app there. One that is not `up` may be starting again, or on a machine that sleeps.

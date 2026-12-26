@@ -67,6 +67,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if ["serve", "up", "app", "do", "doctor", "boot"].any({ w => w == args[0] }) && again(args) is .Some(code) { return code }
     if args[0] == "up" && args.len() == 1 { return bring_up(whole(args)) }
     if args[0] == "post" { return post() }
+    if args[0] == "move" { return move_word(args[1..].to_vec()) }
     if args[0] == "serve" {
         let repo = whole(args)
         if (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_none() { return failed("toron: $repo is not a git repository with a commit in it yet; agents work on top of one") }

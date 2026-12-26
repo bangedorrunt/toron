@@ -1,0 +1,136 @@
+/// A project that moves between machines whose links are cut and mended at any time. Everything that is on
+/// its way lies there until somebody carries it, once, twice, late or never.
+namespace core
+
+priv const SPOTS: [str; 3] = ["a", "b", "c"]
+
+/// One machine: what it knows, whether the project runs there, and what was done as far as it has it.
+/// Each thing done is the machine it was done on.
+@derive(Eq, Hash)
+priv struct Machine { home: Option<Home> = .None, runs: bool = false, done: Vec<u64> = [] }
+
+/// What a machine hands over: its word, and all that was done.
+@derive(Eq, Hash)
+priv struct Parcel { word: Home, done: Vec<u64> }
+
+@derive(Eq, Hash)
+priv struct Map { at: Vec<Machine>, packs: Vec<Parcel> = [], all: Vec<u64> = [], given_up: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+priv enum Step {
+    Work(u64)
+    Leave { from: u64, to: u64 }
+    /// Killed, or shut; and started again.
+    Fall(u64)
+    Rise(u64)
+    Parcel(u64)
+    Enter { pack: u64, at: u64 }
+    /// You give up the machine it lives on.
+    Take(u64)
+    /// Two machines hear of each other.
+    Meet { one: u64, two: u64 }
+}
+
+@derive(Copy)
+priv struct Travel {
+    machines: u64
+    work: u64
+    moves: u64
+    takes: u64 = 0
+    /// Mistakes on purpose.
+    hasty: bool = false
+    forgets: bool = false
+    keeps: bool = false
+}
+
+impl verify.Model<Map, Step> for Travel {
+    fn init(m: Self, mut out: Vec<Map>) {
+        let w = Map { at: [] }
+        for i in 0..m.machines { w.at.push(if i == 0 { Machine { home: .Some(Home {}), runs: true } } else { Machine {} }) }
+        out.push(move w)
+    }
+    fn actions(m: Self, w: Map, mut out: Vec<Step>) {
+        for i in 0..m.machines {
+            for s in [Step.Work(i), Step.Fall(i), Step.Rise(i), Step.Parcel(i), Step.Take(i)] { out.push(s) }
+            for j in 0..m.machines { if i != j { out.push(.Leave { from: i, to: j }); out.push(.Meet { one: i, two: j }) } }
+            for p in 0..w.packs.len() { out.push(.Enter { pack: p, at: i }) }
+        }
+    }
+    fn step(m: Self, was: Map, x: Step) -> Option<Map> {
+        let w = was.clone()
+        match x {
+            .Work(i) => {
+                if !w.at[i].runs || w.all.len() >= m.work { return .None }
+                w.at[i].done.push(i)
+                w.all.push(i)
+            }
+            .Leave { from, to } => {
+                let h = w.at[from].home.clone() ?? return .None
+                if h.gone is .Some(_) || h.term.moves >= m.moves || !h.leave(SPOTS[to]) { return .None }
+                w.at[from].home = .Some(h)
+                if !m.keeps { w.at[from].runs = false }
+            }
+            .Fall(i) => { if !w.at[i].runs { return .None }; w.at[i].runs = false }
+            .Rise(i) => {
+                if w.at[i].runs || w.at[i].home is .None || w.at[i].home is .Some(h) && h.gone is .Some(_) && !m.forgets { return .None }
+                w.at[i].runs = true
+            }
+            .Parcel(i) => {
+                let h = w.at[i].home.clone() ?? return .None
+                if h.gone is .None && !m.hasty { return .None }
+                let p = Parcel { word: h.clone(), done: w.at[i].done.clone() }
+                if m.hasty && h.gone is .None { p.word.gone = .Some(SPOTS[1 - std.num.min(i, 1)]); p.word.term.moves += 1 }
+                if w.packs.contains(p) { return .None }
+                w.packs.push(p)
+            }
+            .Enter { pack, at } => {
+                let p = w.packs[pack].clone()
+                if !may_enter(SPOTS[at], w.at[at].home, p.word) { return .None }
+                w.at[at] = Machine { home: .Some(Home { term: p.word.term }), runs: true, done: p.done.clone() }
+            }
+            .Take(i) => {
+                // Somewhere it was once, and is not now.
+                let h = w.at[i].home.clone() ?? return .None
+                if h.gone is .None || w.given_up >= m.takes { return .None }
+                h.take(w.given_up + 1)
+                w.at[i].home = .Some(h)
+                w.at[i].runs = true
+                w.given_up += 1
+            }
+            .Meet { one, two } => {
+                let h = w.at[one].home.clone() ?? return .None
+                let o = w.at[two].home.clone() ?? return .None
+                if !h.yields(SPOTS[two], o) { return .None }
+                w.at[one].home = .Some(h)
+                w.at[one].runs = false
+            }
+        }
+        .Some(w)
+    }
+    fn check(m: Self, w: Map, mut out: Vec<verify.FailureId>) {
+        let has: Vec<u64> = [i for i in 0..w.at.len() if w.at[i].home is .Some(h) && h.gone is .None]
+        if w.given_up == 0 {
+            if [1u64 for x in w.at if x.runs].len() > 1 { out.push(verify.FailureId.invariant("moving", .Custom("it lives on one machine"))) }
+            if w.at.any({ x => x.runs && x.done != w.all }) { out.push(verify.FailureId.invariant("moving", .Custom("whoever has it has all that was done"))) }
+            // On its way, whoever let go of it still has everything, and where it goes it may come in.
+            if has.is_empty() && [1u64 for x in w.at if x.done == w.all && x.home is .Some(h) && h.gone is .Some(to) && [1u64 for j in 0..w.at.len() if SPOTS[j] == to && may_enter(to, w.at[j].home, h)].len() > 0].is_empty() { out.push(verify.FailureId.invariant("moving", .Custom("it is not lost"))) }
+        } else if [i for i in has if !has.any({ j => w.at[j].home is .Some(o) && w.at[i].home is .Some(h) && o.term.over(h.term) })].len() > 1 { out.push(verify.FailureId.invariant("moving", .Custom("of two who have it one is right"))) }
+    }
+}
+
+priv fn walk_moves(m: Travel) -> verify.Proof<Step> { verify.spec<Travel, Map, Step>(m).try_explore(.{ name: "moving", max_states: .Some(700_000) }).verdict }
+
+test "worlds where a project moves between machines" { provide { std.sys.Host } {
+    for m in [Travel { machines: 3, work: 3, moves: 5 }, Travel { machines: 2, work: 4, moves: 6 }, Travel { machines: 3, work: 2, moves: 3, takes: 2 }] {
+        let v = walk_moves(m)
+        let states: u64 = match v { .Proved { stats: .Graph { states, .. } } => states, .Bounded { states, .. } => states, _ => 0 }
+        std.sys.Stdio.eprintln("moving ${m.machines} ${m.work} ${m.moves} ${m.takes}: $states")
+        if v is .Violated { id, witness, .. } { std.sys.Stdio.eprintln(id.text()); if witness is .Trace { steps, .. } { for s in steps { std.sys.Stdio.eprintln("  $s") } } }
+        assert states > 1000
+        assert !(v is .Violated { .. } | .Unknown { .. })
+    }
+} }
+
+test "a mistake in how a project moves is seen" {
+    for m in [Travel { machines: 2, work: 1, moves: 2, hasty: true }, Travel { machines: 2, work: 1, moves: 2, forgets: true }, Travel { machines: 2, work: 1, moves: 2, keeps: true }] { assert walk_moves(m) is .Violated { .. } }
+}

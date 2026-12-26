@@ -117,3 +117,36 @@ pub fn Log.close(move l: Log) needs { std.sys.Fs } {
     let Log { fd, .. } = move l
     std.sys.Fs.close_quiet(move fd)
 }
+
+/// Writes the closed log at `path` anew with `old` read as `new` wherever it is a folder in it.
+pub fn readdress(path: str, old: str, new: str) needs { std.sys.Fs } fails { Error } {
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail .Io("$path: $kind"), _ => fail .Io("$path is no text") }
+    let out = ""
+    let n: u64 = 0
+    for l in text.split("\n") {
+        let line = std.bytes.of_str(l)
+        // What was torn in the end goes unread, as at every other start.
+        if payload(line, n) is .None { break }
+        let now = folder_read_as(l[HEAD..], old, new)
+        out.push(std.text.fmt_hex_u64(std.hash.xxh64(std.bytes.of_str(now), n), 16))
+        out.push(" $now\n")
+        n += 1
+    }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(out)) catch { e => fail io(e) }
+}
+
+/// `text` with the folder `old` called `new`, and nothing whose name only begins the same.
+pub fn folder_read_as(text: str, old: str, new: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let i = std.text.find_from(text, old, at) ?? break
+        let end = i + old.len()
+        out.push(text[at..i])
+        let goes_on = end < text.len() && { let b = std.bytes.of_str(text)[end]; b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' }
+        out.push(if goes_on { old } else { new })
+        at = end
+    }
+    out.push(text[at..])
+    out
+}
