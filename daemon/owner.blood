@@ -55,6 +55,7 @@ priv fn owner_house() -> Option<str> needs { std.sys.Host } {
 priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
     // A seat has a voice of its own.
     if std.sys.Env.var("TORON_KEY") is .Some(_) { return .None }
+    if elsewhere() is .Some(f) { return door_to(f) }
     let text = std.sys.Fs.read_text("${owner_house() ?? return .None}/door") ?? return .None
     let i = std.text.find(text, " ") ?? return .None
     .Some(Caller { port: (std.text.parse_u64(text[..i].clone()) ?? 0).to_u16(), key: text[i + 1..].clone() })
@@ -63,6 +64,8 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
     if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "workflow", "tell", "join", "captain", "stop", "away", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
+    // These are about what lies beside its log and in its panes.
+    if ["watch", "down", "models", "spent"].any({ a => a == args[0] }) && elsewhere() is .Some(f) { return .Some(failed("toron: it lives on ${f.machine} now: say that there")) }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
     if args[0] == "watch" { return .Some(watch_page(c, owner_house() ?? ".")) }
     let said = c.owner_says(args) catch {

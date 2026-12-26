@@ -26,13 +26,14 @@ priv fn Works.awaits(w: Works, word: str, until: i64) -> bool needs { std.sys.Ho
 pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
     if std.sys.Env.var("TORON_KEY") is .Some(_) { return failed("toron: you have a voice of your own") }
     let name = args[0]
-    let file = "${owner_house() ?? return failed("toron: there is no toron at work here")}/seats/$name/chair"
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let words = args[1..].to_vec()
     if words.is_empty() { words.push("news") }
     let left = if words[0] == "news" && words.len() > 1 { (std.text.parse_u64(words[1]) ?? 0).to_i64() * 1000 } else { 0 }
     let gone = ""
     loop {
+        if away() is .Some(_) { if speak_there(name, words) is .Some(code) { return code } }
+        let file = "${owner_house() ?? return failed("toron: there is no toron at work here")}/seats/$name/chair"
         // It may just be starting, or be back in another pane after its terminal went away.
         let seat = ""
         let ends = now_ms() + if gone == "" { 5_000 } else { 60_000 }
@@ -53,6 +54,8 @@ pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
         if left > 0 { left = std.num.max(left - (now_ms() - from), 1000); words[1] = "${left / 1000}" }
     }
 }
+/// What is said when there is no news.
+priv const NOTHING: str = "Nothing for you yet."
 /// The answer of `toron chair` when the pane went away while it waited.
 priv const UNSEATED: u8 = 75
 
@@ -96,7 +99,7 @@ pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
         }
         if text == "" && unseated() { return UNSEATED }
         if text != "" { w.shows("\u{2190} ${text.trim()}") }
-        say(if text == "" { "Nothing for you yet.\n" } else { "${text.trim()}\n" })
+        say(if text == "" { "$NOTHING\n" } else { "${text.trim()}\n" })
         return 0
     }
     if args.len() != 2 || !tool_list(true).any({ t => t.name == args[0] }) { return failed("toron: toron as ${w.name} help") }
@@ -129,3 +132,83 @@ priv fn chair_help(name: str, leads: bool) -> str {
     for t in tool_list(leads) { s.push("\n${t.name}: ${t.description ?? ""}\n    ${t.inputSchema.encode()}\n") }
     s
 }
+
+// ---- a seat on another machine
+
+/// How long one look for news takes at most from afar: whoever waited may be gone by the time it comes.
+priv const LOOK_MS: i64 = 20_000
+/// What somebody said from afar is kept for this long.
+priv const KEPT_MS: i64 = 600_000
+
+/// `toron as NAME ...` for a project that lives on another machine now. Each wish has a name of its own and can be
+/// said again when the way was cut, and what came of it stays over there until it is here. `None` is a project that
+/// came back meanwhile.
+priv fn speak_there(name: str, words: Vec<str>) -> Option<u8> needs { std.sys.Host } {
+    let news = words[0] == "news"
+    let ends = if news && words.len() > 1 { now_ms() + (std.text.parse_u64(words[1]) ?? 0).to_i64() * 1000 } else { 0 }
+    loop {
+        let from = now_ms()
+        let left = if ends == 0 { LOOK_MS } else { std.num.max(std.num.min(ends - from, LOOK_MS), 1000) }
+        let at = "/as/$name/${if news { "news" } else { "does" }}-$from"
+        let wish = std.json.encode<Vec<str>>(if news { ["news", "${(left + 999) / 1000}"] } else { words.clone() })
+        // Longer than that no answer takes, once it was heard.
+        let until = from + left + 60_000
+        loop {
+            if away() is .None { return .None }
+            let c: Option<Caller> = if elsewhere() is .Some(f) { door_to(f) } else { .None }
+            let said: Result<str, WireError> = if c is .Some(c) { try c.within(15_000, "POST", at, wish) } else { .Err(WireError.Away) }
+            match said {
+                .Ok(text) if text != "" => {
+                    if c is .Some(c) { let _ = try c.within(5000, "POST", "$at/heard", "") }
+                    let (body, code) = split_last(text)
+                    if news && body == NOTHING && (ends == 0 || now_ms() < ends) { break }
+                    say("$body\n")
+                    return .Some(code)
+                }
+                .Err(WireError.Status { code, text }) if code < 500 => return .Some(failed("toron: $text"))
+                _ => {
+                    if news && now_ms() > until { if ends == 0 { break }; say("$NOTHING\n"); return .Some(0) }
+                    if now_ms() > until { return .Some(failed("toron: the way there is cut, and nobody here can tell whether that was heard: look how things stand before you say it again")) }
+                }
+            }
+            std.time.sleep(std.time.millis(if now_ms() - from < 3000 { 100 } else { 700 }))
+        }
+    }
+}
+
+/// What a program said, and the number it ended with on the last line.
+priv fn split_last(text: str) -> (str, u8) {
+    let lines = text.trim().split("\n")
+    let code = (std.text.parse_u64(lines.pop() ?? "1") ?? 1).to_u8()
+    (std.text.join(lines, "\n").trim(), code)
+}
+
+/// The other end: does `wish` with the voice of the seat whose folder is `seat`, once for each `nth`, and answers what
+/// came of it, or nothing yet. News that somebody asked for and never took goes first.
+fn spoken_from_afar(me: str, repo: str, seat: str, nth: str, wish: Vec<str>, now: i64) -> str needs { std.sys.Host } fails { Refused } {
+    let dir = "$seat/far"
+    if there("$dir/$nth") { return std.sys.Fs.read_text("$dir/$nth") ?? "" }
+    if there("$dir/$nth.on") { return "" }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    for name in [e.name.clone() for e in std.sys.Fs.list(dir) ?? []] {
+        let one = "$dir/$name"
+        let text = std.sys.Fs.read_text(one) ?? ""
+        if nth.starts_with("news-") && name.starts_with("news-") && !name.contains(".") && !text.starts_with(NOTHING) {
+            std.sys.Fs.rename(one, "$dir/$nth") catch { e => fail Refused { why: "$one: $e" } }
+            return text
+        }
+        let parts = name[5..].clone().replace(".", " ").split(" ")
+        let said_at = (std.text.parse_u64(parts[0]) ?? 0).to_i64()
+        if said_at + KEPT_MS < now { let _ = try std.sys.Fs.remove(one) }
+    }
+    std.sys.Fs.write("$dir/$nth.on", []) catch { e => fail Refused { why: "$dir: $e" } }
+    let argv: Vec<str> = ["sh", "-c", "unset TORON_KEY; f=$$1; n=$$2; shift 2; \"$$0\" as \"$$n\" \"$$@\" >\"$$f.part\" 2>&1; printf '\\n%s\\n' $$? >>\"$$f.part\"; mv \"$$f.part\" \"$$f\"", me.clone(), "$dir/$nth", std.path.file_name(seat) ?? ""]
+    for w in wish { argv.push(w.clone()) }
+    goes_on(repo, argv, "/dev/null")?
+    ""
+}
+
+/// It is here now.
+fn heard_from_afar(seat: str, nth: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove("$seat/far/$nth") }
+/// A name as `speak_there` gives them.
+fn wish_name(nth: str) -> bool { (nth.starts_with("news-") || nth.starts_with("does-")) && nth.len() < 30 && std.bytes.of_str(nth[5..].clone()).all({ b => b >= '0' && b <= '9' }) }

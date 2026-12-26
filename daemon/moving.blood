@@ -21,6 +21,21 @@ fn machine_name() -> str needs { std.sys.Host } fails { Refused } {
 }
 fn machine_word(name: str) -> str { name.split(" ")[0].clone() }
 
+/// Where the project of the folder you are in was at work before it left for another machine.
+fn away() -> Option<str> needs { std.sys.Host } {
+    let dir = std.path.resolve(".") ?? return .None
+    while !there("$dir/.toron/home") { let up = std.path.parent(dir) ?? return .None; if up == dir { return .None }; dir = up }
+    if home_at("$dir/.toron").gone is .None { return .None }
+    .Some("$dir/.toron")
+}
+/// Where that is at work now, when it is in reach.
+fn elsewhere() -> Option<core.Found> needs { std.sys.Host } {
+    let place = (std.sys.Fs.read_text("${away()?}/place") ?? "").trim()
+    let best: Option<core.Found> = .None
+    for f in found_places(app_home()) { if f.place.place == place && f.up && f.way != "" && !(best is .Some(b) && b.place.term.over(f.place.term)) { best = .Some(f.clone()) } }
+    best
+}
+
 /// Where a project was here, for when it comes back or you give up the machine it went to.
 priv fn old_place(place: str) -> str needs { std.sys.Env } { "${app_home()}/homes/$place" }
 

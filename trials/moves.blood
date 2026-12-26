@@ -125,3 +125,77 @@ priv fn is_on(sides: Vec<House>, m: u64, alone: bool) -> bool needs { std.sys.Ho
     let all = at_work(sides)
     all.any({ s => s.m == m }) && !(alone && all.len() > 1)
 }
+
+pub const LEADS: str = "leads TORON [THINGS] [SEED]                               three machines, for which it takes Rex"
+
+/// Somebody from outside leads the project from the machine where it began, while it moves between three and the
+/// ways are cut: all that is asked is heard, and each answer counts once.
+pub fn leads(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let many = std.text.parse_u64(at(args, 0, "12")) ?? 12
+    let seed = std.text.parse_u64(at(args, 1, "1")) ?? 1
+    let rng = std.rand.seeded(seed)
+    let sides = three(toron, "agent", true)?
+    let duet = sides[0].clone()
+    let took = duet.cmd(["captain", "duet", "outside", "--crew", "1", "sh:agent bo"])
+    if !took.ok { fail Broken { why: "toron captain: ${took.complained}" } }
+    if !until(60_000, { => ["m1", "m2"].all({ m => there("${duet.top}/home/.toron/run/$m.door") || read("${duet.top}/home/.toron/run/$m") != "" }) }) { fail Broken { why: "the other machines do not come" } }
+    let (wrong, heard, asked): (Vec<str>, str, Vec<str>) = ([], "", [])
+    let (moved, cuts, lost, far): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for i in 0..many {
+        let there = at_work(sides)
+        if !there.is_empty() && there[0].m != 0 { far += 1 }
+        rest(rng.range_i64(0, 6000))
+        // You ask in the folder where it began, too.
+        let said = duet.cmd(["ask", "thing w$i.", "--to", "duet"])
+        if said.ok { asked.push("thing w$i.") } else { lost += 1 }
+        if rng.below(2) == 0 {
+            let to = rng.below(3)
+            let _ = duet.run(["sh", "-c", "toron move p0 ${if to == 0 { "here" } else { "m$to" }} >/dev/null 2>&1 &"])
+            moved += 1
+        }
+        if rng.below(5) == 0 {
+            let s = sides[1 + rng.below(2)].sock()
+            for p in duet.pids("forward new") { slay(p) }
+            let _ = duet.run(["sh", "-c", "mv '$s' '$s.shut'; (sleep ${1 + rng.below(6)}; mv '$s.shut' '$s') >/dev/null 2>&1 &"])
+            cuts += 1
+        }
+        // Who asked for news may be gone before it comes.
+        if rng.below(4) == 0 { let _ = duet.run(["sh", "-c", "toron as duet news 9 >/dev/null 2>&1 & sleep 0.${rng.below(9)}; kill -9 $$!"]) }
+        let news = duet.cmd(["as", "duet", "news", "6"])
+        heard.push("${news.said}\n${news.complained}\n")
+        answers(duet, sides, heard, mut wrong)
+    }
+    let (settled, end) = (false, now() + 180_000)
+    while !settled && now() < end {
+        let news = duet.cmd(["as", "duet", "news", "3"])
+        heard.push("${news.said}\n${news.complained}\n")
+        answers(duet, sides, heard, mut wrong)
+        let there = at_work(sides)
+        if there.len() == 1 && (try there[0].h.world()) is .Ok(w) { settled = asked.all({ t => answered(w, t) }) }
+    }
+    if !settled { wrong.push("not all was heard and answered") }
+    let there = at_work(sides)
+    if there.len() == 1 {
+        let w = there[0].h.world()?
+        for t in asked { let n = [a.text.clone() for a in w.asks if a.text == t].len(); if n != 1 { wrong.push("$t is there $n times") } }
+    }
+    say("seed $seed: ${asked.len()} things asked and $lost not taken, sent off $moved times, away for $far of them, cut the way $cuts times, ${wrong.len()} wrong")
+    for i in 0..3 { let _ = sides[i].run(["toron", "app", "down"]) }
+    for i in 1..3 { if wrong.is_empty() { sides[i].end() } else { say("  kept ${sides[i].top}"); let _ = sides[i].cmd(["down"]) } }
+    sides[0].verdict(wrong)
+}
+
+/// Answers what was heard of and is still open, as the one from outside. One that was told that nobody knows whether
+/// it went through looks first, as this does.
+priv fn answers(duet: House, sides: Vec<House>, heard: str, mut wrong: Vec<str>) needs { std.sys.Host } {
+    let there = at_work(sides)
+    if there.len() != 1 { return }
+    let w = (try there[0].h.world()).ok() ?? return
+    for i in 0..w.asks.len() {
+        if !(w.asks[i].end is .Open) || !w.asks[i].text.starts_with("thing ") || !heard.contains(w.asks[i].text) { continue }
+        let r = duet.cmd(["as", "duet", "answer", "{\"ask\":$i,\"ok\":true,\"text\":\"done with $i\"}"])
+        if !r.ok && r.complained != "" && !["cut", "in reach", "no word", "is gone", "It lives", "on its way"].any({ x => r.complained.contains(x) }) { wrong.push("answer $i: ${r.complained}") }
+    }
+}
+
+priv fn answered(w: core.World, text: str) -> bool { w.asks.any({ a => a.text == text && a.end is .Paid(_) }) }

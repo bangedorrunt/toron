@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every agent from then on. It is off until you choose, in a project, a model that reads what lands.
 - An assistant from elsewhere can have a captain's chair: `toron captain NAME outside`, and `toron as NAME help` for whoever takes it.
 - A project moves to another machine of yours when you say so, with its captains, its threads and what is under way: `toron move
-  PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`.
+  PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`. What
+  you say in the folder it left goes to where it lives.
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
   themselves in the session they had when their program, Rex, Herdr-Core, tmux or the machine dies. Rex and Herdr-Core bring them back
   in the same pane; `toron doctor` shows the line that Rex's settings need for it. Neither starting nor coming back asks a model.

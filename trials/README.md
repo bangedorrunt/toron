@@ -30,6 +30,9 @@ time it is at work in one place at most; at the end everything asked has ended o
 Then its machine is given up while it is only out of reach, and has to yield when it is back. The rules are walked in
 `core/homes_tests.blood`.
 
+**Leads** is somebody from outside who leads such a project from the machine where it began, while it moves, the ways are cut
+and whoever waits for news is killed (`trials leads`): all that is asked is heard, and each answer counts once.
+
 **Lasts** is a real harness in a real Rex or Herdr-Core that is killed under it (`trials lasts`), not as root.
 
 **Scenes** are small plays with a real daemon (`scenes_tests.blood`).

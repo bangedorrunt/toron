@@ -10,7 +10,7 @@ pub enum WireError {
 }
 
 /// Where the daemon is and who is calling, from the environment a seat is started with.
-pub struct Caller { pub port: u16, pub key: str, pub by: str = "Bearer" }
+pub struct Caller { pub port: u16, pub key: str, pub by: str = "Bearer", pub base: str = "" }
 
 pub fn Caller.here() -> Option<Caller> needs { std.sys.Env } {
     let key = std.sys.Env.var("TORON_KEY")?
@@ -24,7 +24,7 @@ priv const SECOND: u64 = 1_000_000_000
 /// connection does.
 pub fn Caller.dial(c: Caller, method: str, path: str, body: str) -> std.os.Fd needs { std.sys.Net } fails { WireError } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(c.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail .Away }
-    let text = "$method $path HTTP/1.0\r\nHost: localhost\r\nAuthorization: ${c.by} ${c.key}\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    let text = "$method ${c.base}$path HTTP/1.0\r\nHost: localhost\r\nAuthorization: ${c.by} ${c.key}\r\nContent-Length: ${body.len()}\r\n\r\n$body"
     std.sys.Net.send(fd, std.bytes.of_str(text)) catch {
         std.sys.IoError { .. } => {
             let _ = try std.sys.Net.close(move fd)

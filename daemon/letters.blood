@@ -110,11 +110,12 @@ pub fn post() -> u8 needs { std.sys.Host } {
     }
 }
 
-/// Says something to the project `f` through the app that it is in.
-priv fn core.Found.call(f: core.Found, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
-    let c = door_at("${app_home()}/${if f.way == "" { "door" } else { "run/${f.way}" }}") ?? fail .Away
-    c.within(POST_MS, method, "/p/${f.id}/$path", body)?
+/// The project `f`, through the app that it is in.
+fn door_to(f: core.Found) -> Option<Caller> needs { std.sys.Host } {
+    let c = door_at("${app_home()}/${if f.way == "" { "door" } else { "run/${f.way}" }}")?
+    .Some(Caller { base: "/p/${f.id}", ..c })
 }
+priv fn core.Found.call(f: core.Found, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } { (door_to(f) ?? fail .Away).within(POST_MS, method, "/$path", body)? }
 
 /// Takes the bags of `f` round. Whoever is not in reach gets theirs when that changes.
 priv fn deliver(f: core.Found, all: Vec<core.Found>) needs { std.sys.Host } fails { WireError } {

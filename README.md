@@ -35,6 +35,7 @@ Its captains, its threads and what is under way go along, and nothing of it is a
 the way there is cut in the middle. Agents begin a new session over there, with the change they were in the middle of. The folder here stays,
 with what you had not committed; its keys stay here too. If a machine is lost for good, say so, and the project goes on
 here with what it had when it left: `toron move attic here --lost`. Nobody but you decides that.
+What you say in the folder it left goes to where it lives: `toron status`, `toron ask`, and `toron as` for whoever leads it from here.
 
 The same from a terminal, for the repository you are in:
 
@@ -189,6 +190,7 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     /tmp/trials letters ./toron              captains of three projects who write to each other, the same way
     /tmp/trials letters ./toron 18 1 far     the same over three machines that reach each other through Rex
     /tmp/trials moves ./toron                a project that moves between those three while the way is cut and all is killed
+    /tmp/trials leads ./toron                somebody from outside who leads it from where it began, meanwhile
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 

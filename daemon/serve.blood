@@ -33,6 +33,8 @@ priv const SERVERS: u32 = 28
 priv const ACTED: u32 = 27
 priv const BACK: u32 = 30
 priv const SHUT: u32 = 31
+priv const AS: u32 = 32
+priv const AS_HEARD: u32 = 33
 
 /// A reply that goes on for as long as the other side listens.
 @derive(Copy)
@@ -86,6 +88,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/when", WHEN)?
         b.add(.Post, "/back/{name}", BACK)?
         b.add(.Post, "/shut/{seat}", SHUT)?
+        b.add(.Post, "/as/{seat}/{nth}", AS)?
+        b.add(.Post, "/as/{seat}/{nth}/heard", AS_HEARD)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -224,6 +228,16 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let (who, was) = (std.text.parse_u64(req.param(0) ?? "") ?? 0, std.text.parse_u64(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? 0)
                 h.with_mutex({ mut h => h.shut(now, who, was) })
                 .Reply(http.Response.status(200))
+            }
+            // Whoever leads from outside is at another machine of yours.
+            AS | AS_HEARD if seat == core.YOU && epoch == 0 => {
+                let (name, nth) = (req.param(0) ?? "", req.param(1) ?? "")
+                let (repo, at) = h.with_mutex({ mut h => (h.repo.clone(), if ["" for s in 1..h.world.seats.len() if h.world.handle(s) == name].len() > 0 { "${h.dir}/seats/$name" } else { "" }) })
+                if at == "" || !wish_name(nth) { return .Reply(http.Response.text(409, "nobody from outside is called $name there")) }
+                if req.route_id() == AS_HEARD { heard_from_afar(at, nth); return .Reply(http.Response.status(200)) }
+                let wish = std.json.decode_bytes<Vec<str>>(req.body_bytes()) ?? []
+                if wish.is_empty() { return .Reply(http.Response.status(400)) }
+                .Reply(http.Response.text(200, spoken_from_afar(me, repo, at, nth, wish, now) catch { Refused { why } => return .Reply(http.Response.text(409, why)) }))
             }
             TURN => {
                 let what = req.param(0) ?? ""
