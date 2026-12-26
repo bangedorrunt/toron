@@ -50,7 +50,8 @@ pub fn Caller.start(c: Caller) -> str needs { std.sys.Host } fails { WireError }
     let work = std.json.decode<Work>(c.call("GET", "/work", "")?) ?? Work {}
     let text = c.call("POST", "/turn/start", "")?
     let w = Works.here()
-    let fresh = !(std.sys.Fs.exists(w.file("session-${(std.sys.Env.var("TORON_HARNESS") ?? "sh")}")) ?? false)
+    let on = std.sys.Env.var("TORON_HARNESS") ?? "sh"
+    let fresh = on != OUTSIDE && !(std.sys.Fs.exists(w.file("session-$on")) ?? false)
     if work.asks.is_empty() || (!fresh && w.mind().asks == work.asks) { return text }
     let code = w.begin(work.asks, work.goal, work.dead) catch { Refused { why } => "toron could not read the code: $why\n" }
     "$text\n$code"

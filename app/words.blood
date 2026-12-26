@@ -44,7 +44,7 @@ fn count(n: u64, one: str, more: str) -> str { if n == 1 { "$n $one" } else { "$
 
 /// What people call a harness; toron starts it by its command.
 fn harness_name(command: str) -> str {
-    match command { "claude" => "Claude Code", "opencode" => "OpenCode", "pi" => "Pi", "sh" => "a program of yours", _ => command.clone() }
+    match command { "claude" => "Claude Code", "opencode" => "OpenCode", "pi" => "Pi", "outside" => "From outside", "sh" => "a program of yours", _ => command.clone() }
 }
 fn harness_of(on: str) -> str { core.runs_of(on).harness }
 fn model_of(on: str) -> str { core.runs_of(on).model }

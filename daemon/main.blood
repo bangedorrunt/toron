@@ -96,10 +96,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args[0] == "pane" && args.len() == 6 && args[1] == "shut" { was_shut(args[2], args[3], args[4], args[5]); return 0 }
     if args[0] == "pane" && args.len() > 5 { return pane_word(args[1..].to_vec()) }
     if args[0] == "seat" && args.len() == 3 && args[1] == "back" { return sit_again(args[2]) }
+    if args[0] == "as" && args.len() >= 2 { return speak_as(args[1..].to_vec()) }
     let c = Caller.here() ?? return failed(USAGE)
     match args[0] {
         "seat" => { moved_in(); sit(c, std.sys.Env.var("TORON_PANE") ?? "") }
         "tools" => tools(c, Works.here())
+        "chair" => chair(c, args[1..].to_vec())
         "tree" => tend(c, flag(args, "--repo", "."), flag(args, "--dir", ".toron"))
         "hook" if args.len() == 3 && args[1] == "claude" => hook_claude(c, args[2])
         "call" if args.len() == 3 => call_tool(c, args[1], args[2])

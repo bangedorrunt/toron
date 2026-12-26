@@ -31,6 +31,8 @@ toron join NAME captain|crew|reviewer HARNESS[:MODEL]
 toron stop NAME                       end its turn; it does nothing until: toron go NAME
 toron away NAME                       send it away while it owes nothing: no process, no pane, until there is
                                       something for it to do, or: toron go NAME
+toron as NAME [TOOL JSON]             speak for a captain or crew that runs on `outside`: an assistant that reaches this
+                                      machine from elsewhere; toron as NAME help says how
 toron leave NAME                      end a seat for good; its work goes back
 toron models                          what each model landed, and what that took
 toron spent                           what each thing you asked for took
@@ -199,7 +201,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
 /// `HARNESS[:MODEL]` for a harness that toron can start.
 priv fn known_model(said: str) -> str fails { WireError } {
     let harness = core.runs_of(said).harness
-    if !["claude", "opencode", "pi", "sh"].any({ x => x == harness }) || said == "sh" { fail .Status { code: 400, text: "I can start claude, opencode, pi, or sh:COMMAND for a program of your own" } }
+    if !["claude", "opencode", "pi", OUTSIDE, "sh"].any({ x => x == harness }) || said == "sh" { fail .Status { code: 400, text: "I can start claude, opencode, pi, outside for somebody who leads from elsewhere, or sh:COMMAND for a program of your own" } }
     said.clone()
 }
 

@@ -140,6 +140,8 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         let why = ""
         let silent = now - h.hands.last_word(s, now) > SILENT_MS
         let limit = match h.world.seats[s].at {
+            // Somebody from outside looks in when they do. What waits too long for them is seen to by itself.
+            .Called if h.hands.alive(s, epoch) && core.runs_of(h.runs_on(s)).harness == OUTSIDE => { h.hands.forget(s); continue }
             // With nothing to do it may well wait for you, to sign it in for one.
             .Called if h.hands.alive(s, epoch) && h.world.arrives(s) => { h.hands.forget(s); continue }
             .Called => if h.hands.alive(s, epoch) { SLOW_MS } else { LOST_MS }

@@ -1,0 +1,131 @@
+/// A seat for somebody who is not here: an assistant of yours that reaches this machine through a terminal,
+/// from your phone for one. It leads a crew by the same rules as any captain, and its pane shows all that it
+/// hears and says. Nothing here can wake it, so it asks, and what is there for it waits until it does.
+namespace toron
+
+/// What a seat from outside runs on.
+pub const OUTSIDE: str = "outside"
+
+/// What starts in its pane: listens for whoever comes with `toron as`, and shows what that one hears and says.
+fn outside(me: str) -> Vec<str> { ["sh", "-c", "h=\"$$TORON_HOUSE/seats/$$TORON_SEAT\"; mkdir -p \"$$h\"; : > \"$$h/heard\"; \"$$0\" chair & exec tail -n 200 -f \"$$h/heard\"", me.clone()] }
+
+/// Whose move it is, a word in the seat's folder that this program and `toron as` pass to each other: `there` is
+/// something for it, it has its `turn`, that is `over`, or it `rests` with this program listening.
+priv fn Works.stand(w: Works) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(w.file("whose")) ?? "" }
+priv fn Works.stands(w: Works, word: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(w.file("whose"), std.bytes.of_str(word)) }
+/// Waits for one of `words`, until the time `until` when that is not 0.
+priv fn Works.awaits(w: Works, word: str, until: i64) -> bool needs { std.sys.Host } {
+    while w.stand() != word {
+        if until > 0 && now_ms() >= until || unseated() { return false }
+        std.time.sleep(std.time.millis(100))
+    }
+    true
+}
+
+/// `toron as NAME ...`: the same with the voice of `NAME`.
+pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if std.sys.Env.var("TORON_KEY") is .Some(_) { return failed("toron: you have a voice of your own") }
+    let name = args[0]
+    let file = "${owner_house() ?? return failed("toron: there is no toron at work here")}/seats/$name/chair"
+    let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
+    let words = args[1..].to_vec()
+    if words.is_empty() { words.push("news") }
+    let left = if words[0] == "news" && words.len() > 1 { (std.text.parse_u64(words[1]) ?? 0).to_i64() * 1000 } else { 0 }
+    let gone = ""
+    loop {
+        // It may just be starting, or be back in another pane after its terminal went away.
+        let seat = ""
+        let ends = now_ms() + if gone == "" { 5_000 } else { 60_000 }
+        loop {
+            seat = std.sys.Fs.read_text(file) ?? ""
+            if seat != gone { break }
+            if now_ms() > ends { return failed(if gone == "" { "toron: nobody from outside is called $name here: toron captain $name $OUTSIDE" } else { "toron: the pane of $name is gone, and what comes waits: try again later" }) }
+            std.time.sleep(std.time.millis(200))
+        }
+        let env = std.json.decode<Vec<str>>(seat) ?? []
+        for (k, v) in std.sys.Env.vars() { if !k.starts_with("TORON_") { env.push("$k=$v") } }
+        let argv: Vec<str> = [me.clone(), "chair"]
+        for a in words { argv.push(a.clone()) }
+        let from = now_ms()
+        let code = in_its_place(argv, env)
+        if code != UNSEATED { return code }
+        gone = seat
+        if left > 0 { left = std.num.max(left - (now_ms() - from), 1000); words[1] = "${left / 1000}" }
+    }
+}
+/// The answer of `toron chair` when the pane went away while it waited.
+priv const UNSEATED: u8 = 75
+
+/// Runs `argv` with `env` and nothing else, on this terminal.
+priv fn in_its_place(argv: Vec<str>, env: Vec<str>) -> u8 needs { std.sys.Host } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.env = .Some(env.clone())
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch { e => return failed("toron: $e") }
+    let code: u8 = 1
+    loop {
+        let end = child.wait_within(3_600_000_000_000) catch { _ => .None }
+        if end is .Some(e) { code = if e is .Code { code: c } { c } else { 1 }; break }
+    }
+    let _ = try child.close_exit()
+    code
+}
+
+/// The words of `toron chair`, with the voice of the seat.
+pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let w = Works.here()
+    if args.is_empty() {
+        let vars = ["$k=$v" for (k, v) in w.vars if k.starts_with("TORON_")]
+        w.shows("${w.name} is led from outside, with: toron as ${w.name}\nWhat it hears and says shows here.")
+        w.stands("rests")
+        std.sys.Fs.write_atomic(w.file("chair"), std.bytes.of_str(std.json.encode(vars))) catch { e => return failed("toron: $e") }
+        let news: Option<str> = if std.sys.Env.var("TORON_RESTS") is .Some(_) { (try c.waits()).ok() ?? .None } else { .Some("") }
+        while news is .Some(_) {
+            w.stands("there")
+            if !w.awaits("over", 0) { return 0 }
+            w.stands("rests")
+            news = (try c.rest()).ok() ?? .None
+        }
+        return 0
+    }
+    if args[0] == "help" { say(chair_help(w.name, (try c.call("POST", "/tools", "")) is .Ok(said) && said == LEADS)); return 0 }
+    if args[0] == "news" {
+        let ms = (std.text.parse_u64(if args.len() > 1 { args[1].clone() } else { "" }) ?? 0).to_i64() * 1000
+        let text = try { w.next_turn(c, ms)? } catch {
+            WireError.Status { text, .. } => return failed("toron: $text")
+            _ => return failed("toron: no daemon on port ${c.port}")
+        }
+        if text == "" && unseated() { return UNSEATED }
+        if text != "" { w.shows("\u{2190} ${text.trim()}") }
+        say(if text == "" { "Nothing for you yet.\n" } else { "${text.trim()}\n" })
+        return 0
+    }
+    if args.len() != 2 || !tool_list(true).any({ t => t.name == args[0] }) { return failed("toron: toron as ${w.name} help") }
+    let from = now_ms()
+    let said = w.use_tool(c, args[0], args[1])
+    let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: args[0].clone(), given: args[1].clone(), text: said.text.clone(), ms: now_ms() - from }))
+    w.shows("\u{2192} ${args[0]} ${args[1]}\n${said.text}")
+    say("${said.text}\n")
+    if said.bad { 1 } else { 0 }
+}
+
+/// Ends the turn, waits for the next one and starts it, for no longer than `ms` when that is not 0. Empty when
+/// there was nothing by then: whatever comes later is there the next time.
+priv fn Works.next_turn(w: Works, c: Caller, ms: i64) -> str needs { std.sys.Host } fails { WireError } {
+    let until = if ms == 0 { 0 } else { now_ms() + ms }
+    if w.stand() == "turn" { w.stands("over") }
+    if !w.awaits("there", until) { return "" }
+    w.stands("turn")
+    c.start()?
+}
+
+priv fn Works.shows(w: Works, text: str) needs { std.sys.Fs } {
+    let f = std.sys.Fs.open(w.file("heard"), .Append) catch { _ => return }
+    defer std.sys.Fs.close_quiet(move f)
+    let _ = try std.sys.Fs.write_all(f, std.bytes.of_str("$text\n\n"))
+}
+
+priv fn chair_help(name: str, leads: bool) -> str {
+    let s = "You are $name here, from outside. What there is for you comes from this command, and it is the only way you hear of it:\n\n    toron as $name            ends your turn and waits until there is something for you, however long that takes\n    toron as $name news 60    the same for 60 seconds at most\n\nRun it first, and again whenever nothing is left for you to do; in the background, where a command of yours may not take long. What you do goes through your tools, each with what it takes as JSON:\n\n    toron as $name TOOL 'JSON'\n\n$RULES\n"
+    for t in tool_list(leads) { s.push("\n${t.name}: ${t.description ?? ""}\n    ${t.inputSchema.encode()}\n") }
+    s
+}

@@ -44,6 +44,11 @@ The same from a terminal, for the repository you are in:
     toron ask "What you want done"                      with --plan, you see how before anybody starts
     toron status
 
+Another assistant of yours can lead too, one that reaches this machine through a terminal: Claude on your phone by way of a
+Claude Code session here, say. `toron captain duet outside --crew 2 opencode:MODEL` gives it a captain's chair, and
+`toron as duet help` tells it all it needs. It waits for news with `toron as duet`, hands out work and answers with the same
+tools as any captain, and its pane shows all that it hears and says. toron cannot wake it: what comes waits until it looks in.
+
 `toron` alone lists the rest. Agents are Claude Code, OpenCode (version 2) or Pi, each in a pane of Rex, Herdr-Core or tmux that you
 can watch and type into. Work lands on the branch that is open when toron first comes up. Go to another one whenever
 you like: agents go on landing there, and never on yours. It stays on this machine until you say

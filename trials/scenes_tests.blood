@@ -547,7 +547,7 @@ test "toron up brings a project in under the one toron of the machine, and down 
     defer h.end()
     let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
     let said = h.cmd(["up"])
-    assert said.ok && said.said.contains("at work on ${h.repo}. Open http://localhost:")
+    assert said.ok && said.said.contains("${h.repo}. Open http://localhost:")
     assert h.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && h.status().contains("ada")
     assert h.cmd(["down"]).ok
     rest(3000)
@@ -592,14 +592,16 @@ test "a project goes to live on another machine with all that it is, and comes b
     let (a, b) = (House.bare(toron()?)?, House.bare(toron()?)?)
     defer { a.end(); b.end() }
     let _ = a.git(["commit", "-q", "--allow-empty", "-m", "start"])
-    assert a.cmd(["up"]).ok && a.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && a.cmd(["ask", "a thing to do in ${a.repo}/x", "--to", "ada"]).ok
+    // On a Mac what is in /tmp really is somewhere else.
+    let folder = a.git(["rev-parse", "--show-toplevel"])
+    assert a.cmd(["up"]).ok && a.cmd(["join", "ada", "captain", "sh:sleep 9999"]).ok && a.cmd(["ask", "a thing to do in $folder/x", "--to", "ada"]).ok
     let pack = a.sends(a.repo, b, core.Term {})?
     // It is at work nowhere now, and stays so here.
     assert a.pids("toron serve").is_empty() && !a.cmd(["up"]).ok && a.cmd(["up"]).complained.contains("on its way to")
     let there = match b.wish(.Enter(pack.clone()))? { .Place { path, .. } => path, other => fail Broken { why: std.json.encode(other) } }
     assert b.wish(.Enter(pack.clone()))? == core.Done.Place { path: there.clone(), name: pack.name.clone() }
     let moved = House { repo: there.clone(), ..b.clone() }
-    assert read("$there/.toron/log").contains("$there/x") && !read("$there/.toron/log").contains("${a.repo}/x")
+    assert read("$there/.toron/log").contains("$there/x") && !read("$there/.toron/log").contains("$folder/x")
     assert moved.git(["log", "--format=%s", "main"]) == "start" && moved.cmd(["up"]).ok && moved.status().contains("a thing to do") && moved.status().contains("ada")
     let word = core.Home { term: pack.word.term }
     let _ = a.wish(.Left { id: 1, at: b.is_called()?, word })?
@@ -616,4 +618,32 @@ test "a project goes to live on another machine with all that it is, and comes b
     assert a.wish(.Enter(back.clone()))? is .No { why } && why.contains("work of yours") && read("${a.repo}/new") == "of yours\n" && !a.cmd(["up"]).ok
     let _ = runs("/", [], ["rm", "${a.repo}/new"])
     assert a.wish(.Enter(back))? is .Place { .. } && read("${a.repo}/new") == "from there\n" && a.cmd(["up"]).ok && a.status().contains("a thing to do")
+} }
+
+test "somebody from outside leads, looks in when they like, and misses nothing" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer { h.end() }
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    assert h.cmd(["up"]).ok && !h.cmd(["as", "duet"]).ok && h.cmd(["captain", "duet", "outside", "--crew", "1", "sh:sleep 9999"]).ok
+    assert until(10_000, { => h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") })
+    // Nobody is there when something comes, for longer than a program of toron's own would be given.
+    assert h.cmd(["ask", "a door for the cat", "--to", "duet"]).ok
+    rest(1_500)
+    assert h.status().contains("duet  ") && h.pids("toron chair").len() > 0
+    assert h.cmd(["as", "duet", "news", "10"]).said.contains("a door for the cat")
+    assert h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut the hole\",\"check\":\"true\"}]}"]).ok && h.status().contains("cut the hole")
+    // It waits, toron dies under it, and what came meanwhile is there afterwards, once.
+    assert h.cmd(["drop", "1"]).ok || h.cmd(["as", "duet", "drop", "{\"ask\":1,\"why\":\"no saw\"}"]).ok
+    h.kill()
+    assert h.cmd(["up"]).ok && h.cmd(["say", "0", "a small one"]).ok
+    assert until(20_000, { => h.cmd(["as", "duet", "news", "5"]).said.contains("a small one") })
+    assert h.cmd(["as", "duet", "answer", "{\"ask\":2,\"ok\":true,\"text\":\"small it is\"}"]).ok && h.cmd(["as", "duet", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"it is in\"}"]).ok
+    // It waits while its pane goes away and comes back.
+    let _ = h.run(["sh", "-c", "toron as duet </dev/null >\"${h.top}/heard\" 2>&1 &"])
+    rest(500)
+    for p in h.pids("toron seat") { slay(p) }
+    rest(500)
+    assert h.cmd(["ask", "and one for the dog", "--to", "duet"]).ok && until(20_000, { => read("${h.top}/heard").contains("and one for the dog") })
+    assert h.cmd(["as", "duet", "answer", "{\"ask\":3,\"ok\":true,\"text\":\"done\"}"]).ok
+    assert h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") && !h.cmd(["as", "duet", "fly", "{}"]).ok
 } }

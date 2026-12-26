@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page on trial, Settled without you: once a day up to five things that agents decided, that you would notice and nobody asked
   you about, each to leave, to call fine or to turn round. Turned round it is work for the captain at once and your word for
   every agent from then on. It is off until you choose, in a project, a model that reads what lands.
+- An assistant from elsewhere can have a captain's chair: `toron captain NAME outside`, and `toron as NAME help` for whoever takes it.
 - A project moves to another machine of yours when you say so, with its captains, its threads and what is under way: `toron move
   PROJECT MACHINE`, or Move to in its settings. A cut on the way only delays it. A machine that is lost you give up with `--lost`.
 - Agents last. They are there from when you take them on until you send them away, with nothing to do as well, and come back by
