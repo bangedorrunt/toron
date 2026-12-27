@@ -615,6 +615,18 @@ test "a crew of two kinds: the first gets work first, a limit on one leaves the 
     }
 }
 
+test "a session that listens again after toron restarted is not turned away" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big" } })
+    does(mut w, .Called(1))
+    does(mut w, .Listen { seat: 1, epoch: 1, on: true })
+    // It comes back to the same seat and listens again: still there, still listening.
+    assert w.step(.Listen { seat: 1, epoch: 1, on: true }) is .None && w.seats[1].ear && w.is(1) == "online"
+    // And when it stops listening, that too is said once.
+    assert w.step(.Listen { seat: 1, epoch: 1, on: false }) is .None && !w.seats[1].ear
+    assert w.step(.Listen { seat: 1, epoch: 1, on: false }) is .None && !w.seats[1].ear
+}
+
 test "a captain on a new model is not rung in its old session" {
     let w = World.new()
     for x in two() { does(mut w, x) }

@@ -988,7 +988,10 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         .Listen { seat, epoch, on } => {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             // Who was started with nothing to do begins at rest.
-            if seat == YOU || w.seats[seat].ear == on || on && !(w.seats[seat].at is .Idle) && !w.arrives(seat) { return .Some(.NotNow) }
+            if seat == YOU { return .Some(.NotNow) }
+            // One that is already so stays so: a session that comes back after toron restarted is not turned away.
+            if w.seats[seat].ear == on { return .None }
+            if on && !(w.seats[seat].at is .Idle) && !w.arrives(seat) { return .Some(.NotNow) }
             if on { w.seats[seat].at = .Idle }
             w.seats[seat].ear = on
         }
