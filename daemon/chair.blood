@@ -7,12 +7,12 @@ namespace toron
 pub const OUTSIDE: str = "outside"
 
 /// What starts in its pane: listens for whoever comes with `toron as`, and shows what that one hears and says.
-fn outside(me: str) -> Vec<str> { ["sh", "-c", "h=\"$$TORON_HOUSE/seats/$$TORON_SEAT\"; mkdir -p \"$$h\"; : > \"$$h/heard\"; \"$$0\" chair & exec tail -n 200 -f \"$$h/heard\"", me.clone()] }
+fn outside(me: str) -> Vec<str> { ["sh", "-c", "h=\"$$TORON_HOUSE/seats/$$TORON_SEAT\"; mkdir -p \"$$h\"; : > \"$$h/heard\"; \"$$0\" chair & if [ -f \"$$h/door\" ]; then \"$$0\" door & fi; exec tail -n 200 -f \"$$h/heard\"", me.clone()] }
 
 /// Whose move it is, a word in the seat's folder that this program and `toron as` pass to each other: `there` is
 /// something for it, it has its `turn`, that is `over`, or it `rests` with this program listening.
-priv fn Works.stand(w: Works) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(w.file("whose")) ?? "" }
-priv fn Works.stands(w: Works, word: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(w.file("whose"), std.bytes.of_str(word)) }
+pub fn Works.stand(w: Works) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(w.file("whose")) ?? "" }
+pub fn Works.stands(w: Works, word: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(w.file("whose"), std.bytes.of_str(word)) }
 /// Waits for one of `words`, until the time `until` when that is not 0.
 priv fn Works.awaits(w: Works, word: str, until: i64) -> bool needs { std.sys.Host } {
     while w.stand() != word {
@@ -121,7 +121,7 @@ priv fn Works.next_turn(w: Works, c: Caller, ms: i64) -> str needs { std.sys.Hos
     c.start()?
 }
 
-priv fn Works.shows(w: Works, text: str) needs { std.sys.Fs } {
+pub fn Works.shows(w: Works, text: str) needs { std.sys.Fs } {
     let f = std.sys.Fs.open(w.file("heard"), .Append) catch { _ => return }
     defer std.sys.Fs.close_quiet(move f)
     let _ = try std.sys.Fs.write_all(f, std.bytes.of_str("$text\n\n"))

@@ -212,7 +212,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.json(200, h.with_mutex({ mut h => h.use_tool(now, seat, epoch, name, args) })))
             }
             TOOLED => {
-                let leads = h.with_mutex({ mut h => h.hands.tooled(seat, epoch, now); seat < h.world.seats.len() && h.world.seats[seat].role is .Captain })
+                // A session that is no longer the seat's hears nothing of what it may do.
+                if !h.with_mutex({ mut h => seat < h.world.seats.len() && h.world.seats[seat].epoch == epoch }) { return .Reply(http.Response.text(401, "another session has taken this seat")) }
+                let leads = h.with_mutex({ mut h => h.hands.tooled(seat, epoch, now); h.world.seats[seat].role is .Captain })
                 .Reply(http.Response.text(200, if leads { LEADS.clone() } else { "" }))
             }
             DOWN if seat == core.YOU && epoch == 0 => {
@@ -265,6 +267,8 @@ try {
             }
             WAIT => {
                 try { h.with_mutex({ mut h => h.tell(now, .Listen { seat, epoch, on: true })? }) } catch {
+                    // A session that is no longer the seat's stops here, and does not take the news of the one that is.
+                    HouseError.No { why: .Stale } => return .Reply(http.Response.text(401, "another session has taken this seat"))
                     HouseError.No(_) => return .Reply(http.Response.text(200, h.with_mutex({ mut h => h.rung(seat) })))
                     _ => return .Reply(http.Response.status(503))
                 }

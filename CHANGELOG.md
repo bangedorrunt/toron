@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- A door for a captain or crew that runs on `outside`: `toron door NAME PORT [CAP]` runs an MCP server on this machine, with a key
+  of its own, that a bot elsewhere leads the seat through: `turn` and `rest`, and toron's own tools, at most CAP calls a day (100
+  unless said). `toron door NAME off` closes it. Put an https address in front of it to reach it from elsewhere.
+
 ## [2.3.0] — 2026-12-27
 
 ### Added

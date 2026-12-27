@@ -1,0 +1,78 @@
+/// A bot elsewhere leads a captain through the door: an MCP server on this machine with a key of its own.
+namespace trials
+
+/// One JSON-RPC call to the door at `port`, with `key`: the status and the body.
+priv fn door_call(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "the door does not answer" } }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let text = "POST /mcp HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    std.sys.Net.send(fd, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail Broken { why: "the door does not take it" } }
+    let all = std.bytes.Bytes.new()
+    loop { if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail Broken { why: "the door went away" } }) == 0 { break } }
+    let said = std.text.from_utf8_lossy(all.view_of())
+    let at = std.text.find(said, "\r\n\r\n") ?? fail Broken { why: "the door said nothing" }
+    let code = std.text.parse_u64(said[9..12]) ?? 0
+    (code, said[at + 4..].clone())
+}
+
+/// The same, and nothing when nobody answers.
+priv fn door_try(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Net } {
+    door_call(port, key, body) catch { _ => (0u64, "") }
+}
+
+/// One tool call, as the bot.
+priv fn door_tool(port: u16, key: str, id: u64, name: str, args: str) -> (u64, str) needs { std.sys.Net } fails { Broken } {
+    door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}")?
+}
+
+priv fn door_paid(h: House, a: u64) -> bool needs { std.sys.Net, std.sys.Fs } { h.paid(a) catch { _ => false } }
+
+test "a bot elsewhere leads a captain through the door, and the door keeps to its key and its cap" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.seat("bo")
+    assert h.cmd(["captain", "duet", "outside"]).ok && h.cmd(["join", "bo", "crew", "sh:me '${bo.file}'"]).ok
+    let port = free_port()?
+    let set = h.cmd(["door", "duet", "$port", "3"])
+    assert set.ok && set.said.contains("door is at") && set.said.contains("cap: 3 calls a day")
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    assert key.len() == 64
+    assert until(15_000, { => door_try(port, "wrong", "{}").0 == 401 })
+    // The door that is the seat's own answers with its key; one from a pane that was replaced does not.
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    // The bot's first look: what it can do, and that nothing waits yet.
+    let (code, list) = door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert code == 200 && list.contains("\"turn\"") && list.contains("\"rest\"") && list.contains("\"ask\"") && list.contains("\"answer\"")
+    let (tcode, nothing) = door_tool(port, key, 2, "turn", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert nothing.contains("Nothing waits for you")
+    // You ask the captain something; the bot hears of it on its next turn.
+    let ask = h.ask(.Some(1), "a door for the cat")?
+    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })
+    let (_, heard) = door_tool(port, key, 3, "turn", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert heard.contains("a door for the cat")
+    // The bot asks its crew, and the crew answers.
+    let (_, raised) = door_tool(port, key, 4, "ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"cut the hole\",\"to\":\"bo\"}]}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert raised.contains("Raised")
+    let brief = bo.start()?
+    assert brief.contains("cut the hole")
+    let n = asks_in(brief)[0]
+    let _ = bo.answer(n, "done")
+    assert until(10_000, { => door_paid(h, n) })
+    let (_, again) = door_tool(port, key, 5, "turn", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert again.contains("cut the hole -> done")
+    // The bot answers you, and rests.
+    let (_, answered) = door_tool(port, key, 6, "answer", "{\"ask\":$ask,\"ok\":true,\"text\":\"it is in\"}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert answered.contains("Answered.") && door_paid(h, ask)
+    let (_, rested) = door_tool(port, key, 7, "rest", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert rested.contains("You are woken when there is news")
+    // Three calls a day, and the fourth is turned away.
+    let (_, third) = door_tool(port, key, 8, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert third.contains("Nothing is waiting on you")
+    let (_, fourth) = door_tool(port, key, 9, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert fourth.contains("That is all for today")
+    // Closed, the seat goes back to the chair it had.
+    let off = h.cmd(["door", "duet", "off"])
+    assert off.ok && off.said.contains("door is closed")
+    assert until(15_000, { => h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") })
+    assert door_try(port, key, "{}").0 == 0
+} }

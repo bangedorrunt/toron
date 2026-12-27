@@ -1,0 +1,25 @@
+namespace toron
+
+test "the door lets the bot make so many calls a day, and no more" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let w = Works { repo: "/repo", house: "/house", name: "duet" }
+        let _ = try std.sys.Fs.make_dir_all("/house/seats/duet")
+        let s = DoorState {}
+        assert allowed_today(mut s, w, 2) && allowed_today(mut s, w, 2) && !allowed_today(mut s, w, 2)
+        // The count is kept for the next door of the same day.
+        let again = DoorState {}
+        assert allowed_today(mut again, w, 3) && again.calls == 3
+        // A count from another day is not today's.
+        let _ = try std.sys.Fs.write_atomic(w.file("door.count"), std.bytes.of_str("2000-01-01 99"))
+        let other = DoorState {}
+        assert allowed_today(mut other, w, 2) && other.calls == 1
+    }
+}
+
+test "the door's tools are toron's own and the two it adds" {
+    provide { std.sys.Host } {
+        let all = std.json.decode<Vec<McpTool>>(DOOR_TOOLS) ?? []
+        assert all.len() == 2 && all[0].name == "turn" && all[1].name == "rest"
+        assert all[0].inputSchema.encode().contains("\"object\"")
+    }
+}

@@ -35,6 +35,9 @@ toron away NAME                       send it away while it owes nothing: no pro
                                       something for it to do, or: toron go NAME
 toron as NAME [TOOL JSON]             speak for a captain or crew that runs on `outside`: an assistant that reaches this
                                       machine from elsewhere; toron as NAME help says how
+toron door NAME PORT [CAP]            a door for a captain or crew that runs on `outside`: an MCP server on this
+                                      machine that a bot elsewhere leads it through, with a key of its own and at
+                                      most CAP calls a day (100 unless said); toron door NAME off closes it
 toron leave NAME                      end a seat for good; its work goes back
 toron models                          what each model landed, and what that took
 toron spent                           what each thing you asked for took
@@ -66,7 +69,7 @@ priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
 
 /// Does `args` and answers the exit code; `None` when it is none of these.
 pub fn owner(args: Vec<str>) -> Option<u8> needs { std.sys.Host } {
-    if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "workflow", "tell", "join", "captain", "stop", "away", "go", "leave", "log", "models", "spent", "watch", "down"].any({ a => a == args[0] }) { return .None }
+    if !["status", "ask", "say", "key", "answer", "drop", "undo", "every", "workflow", "tell", "join", "captain", "stop", "away", "go", "leave", "log", "models", "spent", "watch", "down", "door"].any({ a => a == args[0] }) { return .None }
     // These are about what lies beside its log and in its panes.
     if ["watch", "down", "models", "spent"].any({ a => a == args[0] }) && elsewhere() is .Some(f) { return .Some(failed("toron: it lives on ${f.machine} now: say that there")) }
     let c = owner_door() ?? return .Some(failed("toron: no toron is at work here (toron up), or this is a seat's terminal"))
@@ -201,6 +204,7 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
             for p in others { now.crew.push(p.clone()) }
             .Lead { seat, post: core.Post { name: args[1].clone(), model: now.model.clone(), words: now.words.clone(), crew: now.crew.clone(), panes: now.panes.clone(), stand: now.stand.clone(), first: now.first } }
         }
+        "door" if args.len() == 3 || args.len() == 4 => return .Some(door_setup(c, w, args[1], args[2], if args.len() == 4 { args[3].clone() } else { "" })?)
         "stop" if args.len() == 2 => {
             let seat = seat_of(w, args[1])?
             .Cap { seat, epoch: w.seats[seat].epoch, until: core.HELD, why: "you stopped it" }
@@ -229,6 +233,38 @@ priv fn seat_of(w: core.World, name: str) -> u64 fails { WireError } {
 priv fn captain_of(w: core.World) -> u64 fails { WireError } {
     for s in 1..w.seats.len() { if w.seats[s].role is .Captain && !(w.seats[s].at is .Gone) { return s } }
     fail .Status { code: 404, text: "there is no captain yet: toron join NAME captain HARNESS" }
+}
+
+/// `toron door NAME PORT [CAP]` or `toron door NAME off`: a door for a seat that is led from outside.
+fn door_setup(c: Caller, w: core.World, name: str, what: str, cap: str) -> str needs { std.sys.Host } fails { WireError } {
+    let seat = seat_of(w, name)?
+    if core.runs_of(w.seats[seat].model).harness != OUTSIDE { fail .Status { code: 400, text: "$name runs on ${w.seats[seat].model}: a door is for somebody who leads from outside (toron captain $name outside)" } }
+    let house = owner_house() ?? fail .Status { code: 500, text: "there is no toron at work here" }
+    let dir = "$house/seats/$name"
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    if what == "off" {
+        for f in ["door", "door.key", "door.cap", "door.count"] { let _ = try std.sys.Fs.remove("$dir/$f") }
+        restart_door(c, w, seat)
+        return "toron: $name's door is closed"
+    }
+    let port = std.text.parse_u64(what) ?? fail .Status { code: 400, text: "the door needs a port: toron door $name 7730" }
+    if port == 0 || port > 65535 { fail .Status { code: 400, text: "$port is no port" } }
+    let n = if cap == "" { DOOR_CAP } else { std.text.parse_u64(cap) ?? fail .Status { code: 400, text: "$cap is no number of calls" } }
+    let key = hex(std.sys.Random.bytes(32) catch { _ => fail .Status { code: 500, text: "no random bytes" } })
+    let _ = try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port"))
+    let _ = try std.sys.Fs.write_atomic("$dir/door.key", std.bytes.of_str(key.clone()))
+    let _ = try std.sys.Fs.write_atomic("$dir/door.cap", std.bytes.of_str("$n"))
+    let _ = try std.sys.Fs.remove("$dir/door.count")
+    restart_door(c, w, seat)
+    "toron: $name's door is at http://127.0.0.1:$port/mcp\n  key: $key\n  cap: $n calls a day\nGive the bot the address and the key. Put an https address in front of it before the bot can reach it from elsewhere."
+}
+
+/// Its pane comes back with whatever its folder says now: the door, or the chair it had.
+fn restart_door(c: Caller, w: core.World, seat: u64) needs { std.sys.Host } {
+    // A seat that is stopped or out of allowance picks it up when it comes back.
+    if w.held(seat) || w.seats[seat].at is .Capped { return }
+    let _ = try c.call("POST", "/tell", std.json.encode(core.In.Cap { seat, epoch: w.seats[seat].epoch, until: core.HELD, why: "its door changed" }))
+    let _ = try c.call("POST", "/tell", std.json.encode(core.In.Uncap(seat)))
 }
 
 /// What waits on you, who is at work, and the tree of what is open.

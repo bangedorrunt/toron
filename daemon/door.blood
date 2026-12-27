@@ -1,0 +1,209 @@
+/// A door for a seat whose head is a bot elsewhere: an MCP server on this machine, with a key of its own.
+/// It runs in the seat's pane beside `toron chair`, which holds the turn and listens for news; the door
+/// takes the turn when the bot asks, runs toron's tools as the seat, and ends the turn when the bot rests.
+namespace toron
+
+/// How long a `turn` call waits for news before it says there is none.
+priv const TURN_MS: i64 = 20_000
+/// How many tool calls a day the door lets the bot make, unless the seat's folder says otherwise.
+pub const DOOR_CAP: u64 = 100
+/// What the door says when nothing is waiting.
+priv const DOOR_NOTHING: str = "Nothing waits for you."
+/// What the door says when the bot rests.
+priv const RESTING: str = "You are woken when there is news."
+
+/// What the door keeps between requests: what the bot spent today.
+struct DoorState { day: str = "", calls: u64 = 0 }
+
+/// One `turn` call that waits for news to come.
+struct Waiting { request: u64, id: str, until: i64 }
+
+/// The tools the door adds to toron's own.
+priv const DOOR_TOOLS: str = r#"
+[{"name":"turn","description":"What waits for you: what you owe, what others said, and what is settled around it. Call it when you check in; it waits a little for news to come.","inputSchema":{"type":"object","properties":{}}},
+{"name":"rest","description":"End your turn. You are woken when there is news; call turn when you come back.","inputSchema":{"type":"object","properties":{}}}]
+"#
+
+/// `toron door`: the door of the seat whose pane this is.
+pub fn door_serve() -> u8 needs { std.sys.Host } {
+    let c = Caller.here() ?? return failed("toron: the door runs in the pane of a seat, with its key")
+    let w = Works.here()
+    let port = std.text.parse_u64((std.sys.Fs.read_text(w.file("door")) ?? "").trim()) ?? return failed("toron: ${w.file("door")} says no port")
+    let key = (std.sys.Fs.read_text(w.file("door.key")) ?? "").trim().clone()
+    if key.len() < 32 { return failed("toron: ${w.file("door.key")} says no key") }
+    let cap = std.text.parse_u64((std.sys.Fs.read_text(w.file("door.cap")) ?? "").trim()) ?? DOOR_CAP
+    // A pane that was replaced may start its door after the seat has gone on to another launch: it has no voice.
+    if !still_seat(c) { return 0 }
+    say("toron: ${w.name}'s door is at http://127.0.0.1:$port/mcp")
+    let signals = std.sys.Signals.open([.Term, .Int]) catch { _ => return 1 }
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    try {
+        let (server, handle) = door_bind(port.to_u16()) ?? return failed("toron: the door cannot listen on port $port")
+        handle.release()
+        provide { Gate(w, c, key, cap), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+            server.run_on_signals(signals)?
+        }
+        0
+    } catch { _ => 1 }
+}
+
+/// Whether the seat this door speaks for is still the one it was started for.
+priv fn still_seat(c: Caller) -> bool needs { std.sys.Net } {
+    let said = c.call("POST", "/tools", "") catch {
+        WireError.Status { code: 401, .. } => return false
+        _ => return true
+    }
+    let _ = said
+    true
+}
+
+/// The door's port, once the door that had it before has let it go.
+priv fn door_bind(port: u16) -> Option<(http.BoundServer, http.ServerHandle)> needs { std.sys.Host } {
+    for i in 0..40u64 {
+        if i > 0 { std.time.sleep(std.time.millis(50)) }
+        let (server, handle) = http.BoundServer.bind(.{ port, tick_ms: .Some(20), drain_ms: 200 }) catch { _ => continue }
+        return .Some((move server, move handle))
+    }
+    .None
+}
+
+/// The door's own side of the wire: one route, a key, and the turn the bot is in.
+priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { std.sys.Host } {
+    let state: std.sync.Mutex<DoorState> = std.sync.Mutex.new(DoorState {})
+    let waiting: std.sync.Mutex<Vec<Waiting>> = std.sync.Mutex.new([])
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/mcp", 1)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        if !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(key)) { return .Reply(http.Response.text(401, "who are you?")) }
+        // A door whose seat has gone on to another launch has no voice.
+        if !still_seat(c) { return .Reply(http.Response.text(401, "another session has taken this seat")) }
+        let text = std.text.from_utf8_lossy(req.body_bytes())
+        match mcp_want(text) {
+            .Nothing => .Reply(http.Response.status(202))
+            .Say(answer) => .Reply(json(200, answer))
+            .List { id } => .Reply(json(200, mcp_result(id, mcp_tools(door_tools(c)))))
+            .Call { id, name, args } => door_call_tool(w, c, id, name, args, cap, state, waiting, meta)
+        }
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let now = std.time.wall_ns() / 1_000_000
+        waiting.with({ mut all =>
+            for i in 0..all.len() {
+                if all[i].request != flight.raw() { continue }
+                let id = all[i].id.clone()
+                if w.stand() == "there" {
+                    w.stands("turn")
+                    let text = c.start() catch {
+                        WireError.Status { text, .. } => { w.stands("there"); out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(text)], true))); all.retain({ o => o.request != flight.raw() }); return http.PullStep.Done }
+                        _ => { w.stands("there"); out.push_str(mcp_result(id.clone(), mcp_said([mcp_text("toron does not answer; try again.")], true))); all.retain({ o => o.request != flight.raw() }); return http.PullStep.Done }
+                    }
+                    w.shows("\u{2190} ${text.trim()}")
+                    out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(text)], false)))
+                    all.retain({ o => o.request != flight.raw() })
+                    return http.PullStep.Done
+                }
+                if now >= all[i].until {
+                    out.push_str(mcp_result(id.clone(), mcp_said([mcp_text(DOOR_NOTHING)], false)))
+                    all.retain({ o => o.request != flight.raw() })
+                    return http.PullStep.Done
+                }
+                return http.PullStep.Wait
+            }
+            http.PullStep.Abort
+        })
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        waiting.with({ mut all => all.retain({ o => o.request != meta.request_id }) })
+    }
+}
+
+/// What the bot asked for, as the seat.
+priv fn door_call_tool(w: Works, c: Caller, id: str, name: str, args: str, cap: u64, state: std.sync.Mutex<DoorState>, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta) -> http.Outcome needs { std.sys.Host } {
+    if name == "turn" { return turn(w, c, id, waiting, meta) }
+    if name == "rest" { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(rest(w, c))], false)))) }
+    if !tool_list(true).any({ t => t.name == name }) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("There is no tool called $name.")], true)))) }
+    if !state.with({ mut s => allowed_today(mut s, w, cap) }) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("That is all for today: the door allows $cap calls a day. Come back tomorrow.")], true)))) }
+    let from = std.time.wall_ns() / 1_000_000
+    let said = w.use_tool(c, name, args)
+    let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: name.clone(), given: args.clone(), text: said.text.clone(), ms: std.time.wall_ns() / 1_000_000 - from }))
+    w.shows("\u{2192} $name $args\n${said.text}")
+    let text = said.text.clone()
+    // What came while the bot was at work goes with the answer, as it does for a session of its own.
+    if w.stand() == "turn" {
+        let news = c.call("POST", "/turn/tool", "") catch { _ => "" }
+        if news != "" { text = "$text\n\n$news" }
+    }
+    .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], said.bad))))
+}
+
+/// `turn`: what waits for the bot, or a little while for it to come.
+priv fn turn(w: Works, c: Caller, id: str, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta) -> http.Outcome needs { std.sys.Host } {
+    let was = w.stand()
+    if was == "turn" || was == "there" {
+        if was == "there" { w.stands("turn") }
+        let text = c.start() catch {
+            WireError.Status { text, .. } => { if was == "there" { w.stands("there") }; return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], true)))) }
+            _ => { if was == "there" { w.stands("there") }; return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("toron does not answer; try again.")], true)))) }
+        }
+        w.shows("\u{2190} ${text.trim()}")
+        return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(text)], false))))
+    }
+    // Nothing yet: wait a little for news, without holding the server.
+    let until = std.time.wall_ns() / 1_000_000 + TURN_MS
+    waiting.with({ mut all => all.push(Waiting { request: meta.request_id, id: id.clone(), until }) })
+    .Pull { head: json_head(), flight: http.FlightId.new(meta.request_id) }
+}
+
+/// `rest`: the turn ends. What is still owed comes back with the brief.
+priv fn rest(w: Works, c: Caller) -> str needs { std.sys.Host } {
+    if w.stand() != "turn" { return RESTING.clone() }
+    w.stands("over")
+    let until = std.time.wall_ns() / 1_000_000 + 2_000
+    let rests_at: i64 = 0
+    loop {
+        let s = w.stand()
+        if s == "there" {
+            w.stands("turn")
+            let text = c.start() catch { _ => return "There is more to do, and toron does not answer; try again." }
+            w.shows("\u{2190} ${text.trim()}")
+            return "There is more to do.\n\n${text.trim()}"
+        }
+        if s == "rests" {
+            if rests_at == 0 { rests_at = std.time.wall_ns() / 1_000_000 }
+            if std.time.wall_ns() / 1_000_000 - rests_at > 300 { return RESTING.clone() }
+        }
+        if std.time.wall_ns() / 1_000_000 > until { return RESTING.clone() }
+        std.time.sleep(std.time.millis(20))
+    }
+}
+
+/// Whether the bot may make one more call today, and it has now.
+priv fn allowed_today(mut s: DoorState, w: Works, cap: u64) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.time.Timestamp { ns: std.time.wall_ns() }
+    let day = std.time.format_date((std.time.local(now) catch { _ => std.time.utc(now) }).date)
+    if s.day != day {
+        s.day = day.clone()
+        s.calls = 0
+        let parts = (std.sys.Fs.read_text(w.file("door.count")) ?? "").trim().split(" ")
+        if parts.len() == 2 && parts[0] == day { s.calls = std.text.parse_u64(parts[1]) ?? 0 }
+    }
+    if s.calls >= cap { return false }
+    s.calls += 1
+    let _ = try std.sys.Fs.write_atomic(w.file("door.count"), std.bytes.of_str("${s.day} ${s.calls}"))
+    true
+}
+
+/// Toron's own tools, and the two the door adds.
+priv fn door_tools(c: Caller) -> Vec<McpTool> needs { std.sys.Net } {
+    let leads = (try c.call("POST", "/tools", "")) is .Ok(said) && said == LEADS
+    let out = tool_list(leads)
+    for t in std.json.decode<Vec<McpTool>>(DOOR_TOOLS) ?? [] { out.push(t.clone()) }
+    out
+}
+
+priv fn json(status: u16, body: str) -> http.Response { http.Response.text(status, body.clone()).with_content_type("application/json") }
+priv fn json_head() -> http.ResponseHead { http.ResponseHead.ok().with_content_type("application/json") catch { _ => http.ResponseHead.ok() } }
