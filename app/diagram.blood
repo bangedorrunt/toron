@@ -1,2 +1,143 @@
+/// Diagrams that are written as Mermaid, drawn as SVG. What cannot be read stays as it was written: a drawing that
+/// leaves something out would say what nobody said. The layout of boxes and lines is in `graph.blood`, the kinds
+/// that are made of them in `boxes.blood`, and charts and talks in `charts.blood`.
 namespace app
-fn diagram(text: str) -> Option<str> { .None }
+
+const NO: Option<str> = .None
+
+pub fn diagram(text: str) -> Option<str> {
+    if text.len() > 50_000 { return .None }
+    let (title, lines) = bare_lines(text)
+    if lines.is_empty() { return .None }
+    let first = lines[0].split(" ")[0].split(";")[0].clone()
+    let rest = lines[0][std.num.min(lines[0].len(), first.len())..].trim()
+    let body = lines[1..].to_vec()
+    let k = Ink {}
+    let done = match first {
+        "graph" | "flowchart" | "flowchart-elk" => flow_chart(mut k, rest, body)
+        "stateDiagram" | "stateDiagram-v2" => state_chart(mut k, body)
+        "classDiagram" | "classDiagram-v2" => class_chart(mut k, body)
+        "erDiagram" => things_chart(mut k, body)
+        "sequenceDiagram" => talk_chart(mut k, body)
+        "pie" => pie_chart(mut k, rest, body)
+        "gantt" => plan_chart(mut k, body)
+        "mindmap" => mind_chart(mut k, text)
+        "timeline" => time_chart(mut k, body)
+        "journey" => way_chart(mut k, body)
+        "quadrantChart" => four_chart(mut k, body)
+        "xychart-beta" | "xychart" => bar_chart(mut k, rest, body)
+        "gitGraph" | "gitGraph:" => tree_chart(mut k, body)
+        "kanban" => board_chart(mut k, text)
+        _ => false
+    }
+    if !done || k.x1 <= k.x0 { return .None }
+    if title != "" { let mid = (k.x0 + k.x1) / 2; let top = k.y0 - 16; k.say("t", mid, top, "middle", title) }
+    let (x, y, w, h) = (k.x0 - 8, k.y0 - 8, k.x1 - k.x0 + 16, k.y1 - k.y0 + 16)
+    .Some("<svg class=\"dia\" role=\"img\" aria-label=\"${escaped(if title != "" { title } else { "A diagram" })}\" viewBox=\"$x $y $w $h\" width=\"$w\" height=\"$h\">${k.out}</svg>")
+}
+
+/// Its lines without what is only for people, and its title.
+priv fn bare_lines(text: str) -> (str, Vec<str>) {
+    let title = ""
+    let out: Vec<str> = []
+    let all = text.replace("\t", "    ").split("\n")
+    let i: u64 = 0
+    while i < all.len() && all[i].trim() == "" { i += 1 }
+    if i < all.len() && all[i].trim() == "---" {
+        i += 1
+        while i < all.len() && all[i].trim() != "---" { let l = all[i].trim(); if l.starts_with("title:") { title = unquoted(l[6..].clone()) }; i += 1 }
+        i += 1
+    }
+    let told = false
+    while i < all.len() {
+        let l = all[i].trim()
+        i += 1
+        if told { if l.contains("}%%") { told = false }; continue }
+        if l.starts_with("%%{") { told = !l.contains("}%%"); continue }
+        if l == "" || l.starts_with("%%") { continue }
+        if out.is_empty() || !(l.starts_with("accTitle") || l.starts_with("accDescr")) { out.push(l) }
+    }
+    (title, out)
+}
+fn unquoted(s: str) -> str { let t = s.trim(); if t.len() > 1 && (t.starts_with("\"") && t.ends_with("\"") || t.starts_with("'") && t.ends_with("'")) { t[1..t.len() - 1].clone() } else { t } }
+
+/// What was drawn, and how far it goes.
+struct Ink { out: str = "", x0: i64 = 1_000_000, y0: i64 = 1_000_000, x1: i64 = -1_000_000, y1: i64 = -1_000_000 }
+
+fn Ink.see(mut k: Ink, x: i64, y: i64) { k.x0 = std.num.min(k.x0, x); k.x1 = std.num.max(k.x1, x); k.y0 = std.num.min(k.y0, y); k.y1 = std.num.max(k.y1, y) }
+fn Ink.box(mut k: Ink, class: str, x: i64, y: i64, w: i64, h: i64, r: i64, style: str = "") {
+    k.see(x, y); k.see(x + w, y + h)
+    k.out.push("<rect class=\"$class\" x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" rx=\"$r\"${looks(style)}/>")
+}
+fn Ink.ring(mut k: Ink, class: str, x: i64, y: i64, r: i64, style: str = "") { k.see(x - r, y - r); k.see(x + r, y + r); k.out.push("<circle class=\"$class\" cx=\"$x\" cy=\"$y\" r=\"$r\"${looks(style)}/>") }
+fn Ink.line(mut k: Ink, class: str, x: i64, y: i64, xx: i64, yy: i64) { k.see(x, y); k.see(xx, yy); k.out.push("<path class=\"$class\" d=\"M$x ${y}L$xx $yy\"/>") }
+/// A shape with straight sides.
+fn Ink.shape(mut k: Ink, class: str, points: Vec<(i64, i64)>, style: str = "") {
+    let d = ""
+    for (x, y) in points { k.see(x, y); d.push("${if d == "" { "M" } else { "L" }}$x $y") }
+    k.out.push("<path class=\"$class\" d=\"${d}Z\"${looks(style)}/>")
+}
+/// Words in one line, in the middle of the height `y`.
+fn Ink.say(mut k: Ink, class: str, x: i64, y: i64, side: str, text: str, style: str = "") {
+    if text == "" { return }
+    let w = wide_of(text)
+    let from = match side { "middle" => x - w / 2, "end" => x - w, _ => x }
+    k.see(from, y - 9); k.see(from + w, y + 9)
+    k.out.push("<text class=\"$class\" x=\"$x\" y=\"${y + 5}\" text-anchor=\"$side\"${looks(style)}>${escaped(text)}</text>")
+}
+/// Several lines round the middle `y`.
+fn Ink.says(mut k: Ink, class: str, x: i64, y: i64, side: str, lines: Vec<str>, style: str = "") { for i in 0..lines.len() { k.say(class, x, y + LINE * i.to_i64() - LINE * (lines.len() - 1).to_i64() / 2, side, lines[i], style) } }
+
+const LINE: i64 = 19
+
+/// Only colors and lines, and only as plain words: what comes from an agent is no style sheet.
+priv fn looks(style: str) -> str {
+    if style == "" { return "" }
+    let out = ""
+    for one in style.split(";") {
+        let i = if { let i: Option<u64> = try std.text.find(one, ":"); i } is .Some(i) { i } else { continue }
+        let (name, value) = (one[..i].trim(), one[i + 1..].trim())
+        if !["fill", "stroke", "stroke-width", "stroke-dasharray", "color", "opacity"].any({ n => n == name }) { continue }
+        if value.len() > 40 || std.bytes.of_str(value).any({ c => !(std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || any_in(c, "#.,% ()-")) }) || std.text.lower(value).contains("url") { continue }
+        out.push("$name:$value;")
+    }
+    if out == "" { "" } else { " style=\"$out\"" }
+}
+
+/// How wide words are at 14 pixels, near enough for a box round them.
+fn wide_of(s: str) -> i64 {
+    let n: i64 = 0
+    for c in s.chars() {
+        let x: u32 = c
+        n += if x < 0x80 { let b = x.to_u8(); if any_in(b, "il.,:;'|!I") { 4 } else if any_in(b, " fjrt()[]-/\\") { 5 } else if any_in(b, "mwMW@%") { 12 } else if b >= 'A' && b <= 'Z' { 10 } else { 8 } } else if x >= 0x1100 { 15 } else { 9 }
+    }
+    n
+}
+
+/// What stands in a box, line by line: broken where it says so, and where it gets too wide.
+fn label(text: str, most: i64 = 210) -> Vec<str> {
+    let s = unquoted(text).replace("<br/>", "\n").replace("<br />", "\n").replace("<br>", "\n").replace("\\n", "\n")
+    if s.starts_with("`") && s.ends_with("`") && s.len() > 1 { s = s[1..s.len() - 1].clone().replace("**", "").replace("*", "") }
+    let bare = ""
+    let (tag, i): (bool, u64) = (false, 0)
+    while i < s.len() {
+        let (_, w) = scalar(s, i)
+        let one = s[i..i + w].clone()
+        if one == "<" && i + 1 < s.len() && (std.text.is_ascii_alpha(s.byte(i + 1)) || s.byte(i + 1) == '/') { tag = true }
+        if !tag { bare.push(one) }
+        if one == ">" { if !tag { } else { tag = false } }
+        i += w
+    }
+    for (code, sign) in [("#quot;", "\""), ("#amp;", "&"), ("#lt;", "<"), ("#gt;", ">"), ("#35;", "#"), ("#59;", ";"), ("#nbsp;", " "), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"), ("&nbsp;", " ")] { bare = bare.replace(code, sign) }
+    let out: Vec<str> = []
+    for l in bare.split("\n") {
+        let now = ""
+        for w in std.text.split_whitespace(l) { if now != "" && wide_of("$now $w") > most { out.push(now.clone()); now = w.clone() } else { now = if now == "" { w.clone() } else { "$now $w" } } }
+        out.push(now)
+    }
+    while out.len() > 1 && out[out.len() - 1] == "" { let _ = try out.pop() }
+    out
+}
+fn widest(lines: Vec<str>) -> i64 { let w: i64 = 0; for l in lines { w = std.num.max(w, wide_of(l)) }; w }
+/// Without its sign.
+fn unsigned(x: i64) -> i64 { if x < 0 { -x } else { x } }

@@ -1,0 +1,75 @@
+/// Diagrams are drawn whole or not at all.
+namespace app
+
+/// One of each kind, as agents write them.
+const SAMPLES: [(str, str); 16] = [
+    ("flow", "flowchart TD\n  A[Start] --> B{Is it green?}\n  B -->|Yes| C([Land it])\n  B -- No --> D[(Keep the log)]\n  D -.-> A\n  C ==> E((Done))\n  C --> F[/Say so/]\n  A --> F")
+    ("groups", "graph LR\n  subgraph crew [The crew]\n    direction TB\n    w1[Worker one] --> v[Verifier]\n    w2[Worker two] --> v\n  end\n  subgraph main [Main]\n    tip[Shared tip]\n  end\n  c[Captain] --> w1 & w2\n  v --> tip\n  tip -->|news| c\n  classDef hot fill:#fdd,stroke:#c33,color:#600\n  class tip hot")
+    ("states", "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy : a job comes\n  Busy --> Idle : done\n  Busy --> Held : you stop it\n  state Held {\n    [*] --> Waiting\n    Waiting --> [*]\n  }\n  Held --> Idle : go on\n  note right of Held : It keeps its work\n  Idle --> [*]")
+    ("classes", "classDiagram\n  class Animal {\n    <<interface>>\n    +String name\n    +int age\n    +speak() String\n  }\n  Animal <|-- Dog\n  Animal <|.. Cat\n  Dog \"1\" *-- \"4\" Leg : has\n  Cat o-- Toy\n  Dog --> Owner : likes\n  Dog : +fetch(what) bool")
+    ("things", "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  ORDER ||--|{ LINE : has\n  CUSTOMER {\n    string name PK\n    string mail\n  }\n  ORDER {\n    int number PK\n    date made\n  }\n  PRODUCT |o..o{ LINE : \"is in\"")
+    ("talk", "sequenceDiagram\n  autonumber\n  actor You\n  participant C as Captain\n  participant W as Worker\n  You->>+C: Make it fast\n  C->>+W: Measure first\n  W-->>-C: It is the query\n  loop until it is green\n    C->>W: Try this\n    alt it holds\n      W-->>C: Green\n    else it does not\n      W--xC: Red, with the log\n    end\n  end\n  Note over C,W: Nothing lands red\n  C->>C: Land it\n  C-->>-You: Done")
+    ("pie", "pie showData title Where the time goes\n  \"Tests\" : 42\n  \"Building\" : 28\n  \"Waiting\" : 18.5\n  \"Other\" : 3")
+    ("plan", "gantt\n  title The rewrite\n  dateFormat YYYY-MM-DD\n  excludes weekends\n  section Rules\n  Walks :done, a, 2026-01-05, 4d\n  Laws :crit, b, after a, 3d\n  section App\n  Pages :active, 2026-01-08, 6d\n  Seen by you :milestone, after b, 0d")
+    ("mind", "mindmap\n  root((toron))\n    Captains\n      Ask\n      Steer\n    Crew\n      Worker\n      Verifier\n    One shared tip\n    Machines\n      Mesh")
+    ("time", "timeline\n  title How it went\n  section Before\n    2024 : Rust : beads\n    2025 : Blood\n  section Now\n    2026 : t3code's screens : Diagrams")
+    ("way", "journey\n  title A day\n  section Morning\n    Make tea: 5: Me\n    Read mail: 2: Me, Cat\n  section Later\n    Land it: 4: Me")
+    ("four", "quadrantChart\n  title Reach and work\n  x-axis Little work --> Much work\n  y-axis Little use --> Much use\n  quadrant-1 Plan it\n  quadrant-2 Do it now\n  quadrant-3 Leave it\n  quadrant-4 Think again\n  Search: [0.3, 0.8]\n  Themes: [0.7, 0.2]")
+    ("bars", "xychart-beta\n  title \"Calls a day\"\n  x-axis [mon, tue, wed, thu, fri]\n  y-axis \"Calls\" 0 --> 120\n  bar [40, 82, 61, 110, 95]\n  line [30, 60, 70, 90, 100]")
+    ("tree", "gitGraph\n  commit id: \"one\"\n  branch fix\n  commit\n  commit tag: \"v1\"\n  checkout main\n  commit\n  merge fix\n  commit")
+    ("board", "kanban\n  Todo\n    [Write the docs]\n    b[Look at the phone]\n  [In work]\n    c[Diagrams]\n  Done\n    d[Tables]")
+    ("deep", "graph TD\n  a-->b-->c-->d-->e\n  a-->e\n  b-->e\n  a-->f\n  f-->d\n  g-->c\n  e-->g\n  f-->f")
+]
+
+test "each kind of diagram is drawn, with all that it says" {
+    for (name, text) in SAMPLES { assert "$name ${diagram(text) is .Some(_)}" == "$name true" }
+    let all = diagram(SAMPLES[0].1) ?? ""
+    for w in ["Start", "Is it green?", "Yes", "Land it", "No", "Keep the log", "Done", "Say so"] { assert "$w ${all.contains(">$w</text>")}" == "$w true" }
+    assert (diagram(SAMPLES[7].1) ?? "").contains("The rewrite") && (diagram(SAMPLES[5].1) ?? "").contains("until it is green")
+}
+
+test "a line to a whole group ends at its wall, a line back goes round, and nobody stands on anybody" {
+    // Boxes of a chart as they were drawn: where each is and how large.
+    for (name, text) in SAMPLES {
+        if !["flow", "groups", "states", "classes", "things", "deep"].any({ n => n == name }) { continue }
+        let all = boxes_in(diagram(text) ?? "")
+        for i in 0..all.len() { for j in i + 1..all.len() { let (a, b) = (all[i], all[j]); assert "$name $a $b ${a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3}" == "$name $a $b false" } }
+    }
+}
+/// The boxes with class `n`.
+priv fn boxes_in(svg: str) -> Vec<(i64, i64, i64, i64)> {
+    let out: Vec<(i64, i64, i64, i64)> = []
+    for part in svg.split("<rect class=\"n\"") { if out.is_empty() && part.starts_with("<svg") { continue }; let v = [at_of(part, k) for k in ["x", "y", "width", "height"]]; out.push((v[0], v[1], v[2], v[3])) }
+    out
+}
+priv fn at_of(s: str, key: str) -> i64 { let i = std.text.find(s, " $key=\"") ?? return 0; let from = i + key.len() + 3; let z = std.text.find_from(s, "\"", from) ?? return 0; std.text.parse_i64(s[from..z]) ?? 0 }
+
+test "what cannot be read is not drawn, and what an agent writes in it stays words" {
+    for bad in ["", "flowchart TD\n  A -->", "flowchart TD\n  subgraph x\n  A", "graph TD\n A[no end", "sequenceDiagram\n  loop x\n  A->>B: y", "sequenceDiagram\n  nothing", "pie\n  \"a\" : -1", "gantt\n  x : after nobody, 3d", "sankey-beta\n a,b,1", "nothing\n a", "erDiagram\n  A -- B", "stateDiagram-v2\n  state A {", "gitGraph\n  merge nobody", "xychart-beta\n  bar [1, x]"] { assert "$bad ${diagram(bad) is .None}" == "$bad true" }
+    let d = diagram("flowchart TD\n  A[\"<img src=x onerror=alert(1)><b>bold</b> & more\"] --> B[\"#quot;said#quot;\"]\n  style A fill:url(//x.org),stroke:#f00,background:red\n  click A \"javascript:alert(1)\"") ?? "none"
+    assert !d.contains("<img") && !d.contains("url") && !d.contains("javascript") && !d.contains("background") && d.contains("bold &amp; more") && d.contains("&quot;said&quot;") && d.contains("stroke:#f00;")
+    // It takes the place of its words, which stay beside it.
+    let h = html_of("```mermaid\ngraph TD\n  a-->b\n```")
+    assert h.contains("<svg class=\"dia\"") && h.contains("data-do=\"source\"") && h.contains("<pre hidden><code>graph TD\n  a--&gt;b\n</code></pre>")
+    assert !html_of("```mermaid\nsankey-beta\n a,b,1\n```").contains("<svg")
+}
+
+/// Makes up diagrams of boxes and lines.
+priv fn made_up(mut r: std.rand.Rng) -> str {
+    let n = 2 + r.below(12)
+    let out = "flowchart ${["TD", "LR", "BT", "RL"][r.below(4)]}"
+    let bunches = r.below(3)
+    for b in 0..bunches { out.push("\n  subgraph g$b [Group $b]\n    n${r.below(n)}[Some words]\n    n${r.below(n)}\n  end") }
+    for _ in 0..n + r.below(8) { out.push("\n  n${r.below(n)} ${["-->", "---", "-.->", "==>", "-- why -->", "-->|because it is so|", "---->"][r.below(7)]} n${r.below(n)}") }
+    out
+}
+test "whatever leads where, everything is there, and no two boxes meet" {
+    let r = std.rand.seeded(7)
+    for _ in 0..150 {
+        let text = made_up(mut r)
+        let svg = diagram(text) ?? "none"
+        let all = boxes_in(svg)
+        assert svg != "none"
+        for i in 0..all.len() { for j in i + 1..all.len() { let (a, b) = (all[i], all[j]); assert "$text ${a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3}" == "$text false" } }
+    }
+}

@@ -14,7 +14,7 @@ export function laid(el, html) {
 }
 
 /// What of it is marked, as it was written, and as what other programs take with its looks; nothing when none of it is.
-export function marked(app, s = getSelection()) {
+export function chosen(app, s = getSelection()) {
   if (!s?.rangeCount || s.isCollapsed) return null
   const all = s.getRangeAt(0), top = all.commonAncestorContainer, near = top.nodeType === 1 ? top : top.parentElement
   if (near.closest('pre, input, textarea')) return null
@@ -61,7 +61,7 @@ export function says(root, app) {
   root.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() } }, true)
 
   document.addEventListener('copy', ev => {
-    const s = marked(app)
+    const s = chosen(app)
     if (!s?.text || ev.target.matches?.('input, textarea')) return
     ev.clipboardData.setData('text/plain', s.text)
     ev.clipboardData.setData('text/html', s.html)
