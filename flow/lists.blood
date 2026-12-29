@@ -355,6 +355,9 @@ pub fn new_quote(text: str, at: u64) -> Option<Edit> {
     .Some(Edit { start: at, end: at, words: "\n> ", at: at + 3 })
 }
 
+/// What a new line begins with, in a list or in a quote.
+pub fn new_line(text: str, at: u64) -> Option<Edit> { if new_item(text, at) is .Some(e) { .Some(e) } else { new_quote(text, at) } }
+
 /// Puts `mark` round what is chosen, or takes it away where it is; with nothing chosen it stands ready round the place.
 /// What was chosen stays chosen: it begins at `at` then.
 pub fn marks(text: str, start: u64, end: u64, mark: str) -> Edit {

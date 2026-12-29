@@ -56,6 +56,16 @@ pub fn Typing.put(mut t: Typing, s: str) {
 }
 
 /// Takes away what is marked, or else what lies between here and `to`.
+/// Does what a list or a mark wants done.
+pub fn Typing.edit(mut t: Typing, e: flow.Edit) {
+    t.letters = false
+    t.from = e.start
+    t.at = e.end
+    t.put(e.words)
+    t.at = e.at
+    t.from = e.at
+    t.letters = false
+}
 pub fn Typing.drop(mut t: Typing, to: u64) {
     if t.from == t.at { t.from = to }
     if t.from != t.at { t.letters = false; t.put("") }

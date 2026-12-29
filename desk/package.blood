@@ -7,6 +7,7 @@ Package {
     deps: [
         Dep { name: "app", source: .Path { path: "../app" } }
         Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "flow", source: .Path { path: "../flow" } }
         Dep { name: "play", source: .Path { path: "../play" } }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

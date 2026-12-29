@@ -209,7 +209,7 @@ pub fn writes(handle: u64, text: [u8], start: u32, end: u32, how: [u8]) -> u32 {
     let how = std.text.from_utf8_slice(how) ?? return 0u32
     let (a, b) = (start.to_u64(), end.to_u64())
     if a > b || b > text.len() { return 0u32 }
-    let edit: Option<flow.Edit> = match how { "on" => if a == b { flow.new_item(text, a) ?? flow.new_quote(text, a) } else { .None }, "in" => flow.move_items(text, a, b, true), "out" => flow.move_items(text, a, b, false), _ => .Some(flow.marks(text, a, b, how)) }
+    let edit: Option<flow.Edit> = match how { "on" => if a == b { flow.new_line(text, a) } else { .None }, "in" => flow.move_items(text, a, b, true), "out" => flow.move_items(text, a, b, false), _ => .Some(flow.marks(text, a, b, how)) }
     p.reply = if edit is .Some(e) { std.json.encode(e) } else { "" }
     p.reply.len().to_u32()
 }

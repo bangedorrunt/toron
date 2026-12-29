@@ -96,6 +96,31 @@ test "what is typed reaches the thread, Enter sends it, and Escape leaves" {
     } }
 }
 
+test "lists go on, marks go round, and a file goes along with what is typed" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        d.on(.Text { text: "- one" }); d.draw(0)
+        d.on(.Key { key: .Enter, mods: ui.Mods { shift: true } }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- "
+        d.on(.Text { text: "two" }); d.draw(0)
+        d.on(.Key { key: .Tab, mods: ui.Mods {} }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n  - two" && t.at == t.text.len()
+        d.on(.Key { key: .Tab, mods: ui.Mods { shift: true } }); d.draw(0)
+        for _ in 0..3u64 { d.on(.Key { key: .Left, mods: ui.Mods { shift: true } }) }
+        d.draw(0)
+        d.on(.Text { text: "`" }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- `two`" && t.marked() == "two"
+        d.on(.Text { text: "2" }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- `2`"
+        // Nobody answers here, so the file is not there, and that is said.
+        let at = "/tmp/toron-desk-${std.time.wall_ns()}.txt"
+        std.sys.Fs.write_atomic(at, std.bytes.of_str("x"))?
+        d.brings("p/1", d.composer() ?? 0, at)
+        d.draw(0)
+        assert d.model.word != "" && d.model.fetching.is_empty() && d.typing is .Some(t) && t.text.starts_with("- one")
+    } }
+}
+
 test "letters that come faster than the page is drawn go where the first one led" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
         let d = example_desk(1440.0, 900.0)?
