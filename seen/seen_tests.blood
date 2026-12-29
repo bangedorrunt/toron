@@ -63,7 +63,7 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
             b.press(named("New thread"))?
             b.waits("document.querySelector('.comp textarea')")?
             b.looks("new", mut wrong)?
-            for (i, name) in [(0, "models"), (1, "effort")] {
+            for (i, name) in [(0u64, "models"), (1, "effort")] {
                 b.press("document.querySelectorAll('.comp .pill')[$i]")?
                 b.looks("menu-$name", mut wrong)?
                 b.press(BESIDE)?
@@ -84,7 +84,7 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
             b.press("[...document.querySelectorAll('.caps .row')].find(e => e.innerText.includes('ada'))")?
             b.looks("captain", mut wrong)?
         }
-        "by-itself" => for (i, name) in [(0, "routines"), (1, "settled")] {
+        "by-itself" => for (i, name) in [(0u64, "routines"), (1, "settled")] {
             b.press("document.querySelectorAll('.autos button')[$i]")?
             b.looks(name, mut wrong)?
             if b.phone { b.press(BACK)? }
