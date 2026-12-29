@@ -1,0 +1,30 @@
+namespace app
+
+test "a color is read in each of its forms, and nothing else is one" {
+    for (word, is) in [("#fff", "#ffffff"), ("0a7F57", "#0a7f57"), (" #38b6ff80 ", "#38b6ff"), ("#1234", "#112233")] { assert (rgb_of(word) ?? BLACK).word() == is }
+    for word in ["", "#", "#12", "#12345", "red", "#ggg", "#1234567"] { assert rgb_of(word) is .None }
+    assert (rgb_of("#00000080") ?? WHITE).on(WHITE).word() == "#7f7f7f" && WHITE.against(BLACK) > 20.9 && WHITE.against(WHITE) == 1.0
+}
+
+test "your colors are kept as you chose them, the rest is made from them, and it says which are hard to read" {
+    let p = Paint.of("Mine;bg=#101010 fg=#eeeeee odd main=nothing")
+    assert p.name == "Mine" && p.all.len() == 2 && Paint.of(p.word()) == p
+    let v = p.vars(true)
+    for has in ["--n-bg:#101010", "--n-fg:#eeeeee", "--n-main:#38b6ff", "--n-onmain:#000000", "--n-line:rgba(238,238,238,0.11)", "--n-k:#c79bff"] { assert v.contains(has) }
+    assert p.vars(false).contains("--d-main:#0077b6") && !v.contains("--d-") && p.hard(true).is_empty()
+    p.put("fg", rgb_of("#303030") ?? WHITE)
+    assert p.hard(true) == ["Words"]
+}
+
+const LAMP: str = "// A theme\n{ \"name\": \"Lamp-at_night\", /* by hand */ \"colors\": { \"editor.background\": \"#10131a\", \"editor.foreground\": \"#d0d4dd\", \"focusBorder\": \"#10131a\", \"button.background\": \"#e0af68\", \"editorWidget.background\": \"#181c26\", \"editorError.foreground\": \"#f7768e\", }, \"tokenColors\": [ { \"scope\": \"keyword, storage\", \"settings\": { \"foreground\": \"#bb9af7\" } }, { \"scope\": [\"string.quoted\", \"meta string\"], \"settings\": { \"foreground\": \"#9ece6a\" } }, { \"scope\": \"keyword.control\", \"settings\": { \"foreground\": \"#89ddff\" } }, { \"scope\": \"string\", \"settings\": { \"foreground\": \"#ff0000\" } }, ], }"
+
+test "a theme of VS Code gives its colors, with remarks and commas as such files have them" {
+    let t = theme_of(LAMP)?
+    assert t.night && t.paint.name == "Lamp at night"
+    for (key, word) in [("bg", "#10131a"), ("fg", "#d0d4dd"), ("card", "#181c26"), ("main", "#e0af68"), ("bad", "#f7768e"), ("k", "#89ddff"), ("s", "#9ece6a")] { assert "$key ${(t.paint.has(key) ?? WHITE).word()}" == "$key $word" }
+    assert t.paint.has("ok") is .None && t.paint.has("c") is .None
+    // Words that nobody could read there are not taken.
+    let bright = theme_of("{\"type\":\"light\",\"colors\":{\"editor.background\":\"#fff\",\"foreground\":\"#eee\"}}")?
+    assert !bright.night && bright.paint.has("fg") is .None
+    for bad in ["", "{", "[]", "{\"colors\":{}}", "{\"colors\":{\"editor.background\":\"red\"}}"] { assert (try theme_of(bad)).is_err() }
+}

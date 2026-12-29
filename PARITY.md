@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
+Kept: 231. There: 188. Untested: 5. Partly: 19. Missing: 19. Left out: 48.
 
 ## The list of threads, and the finder
 
@@ -122,7 +122,7 @@ Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
 | Which machine takes it | left out | a project lives on one machine, and can move | LoadBalancingSettings |  |
 | Which captain gets it | there, its own way |  |  | “the crew is chosen from the message box” |
 | A pasted key is kept out of the conversation | there, its own way | all kinds that t3code knows, held against it by `beside`, and also in the middle of other words; four more kinds | pastedSecrets | “a pasted key is known by its shape and called what it is, and a long name that begins like one is none”<br>“something like a key stays out: of what is sent, of this browser, and by name in the words” |
-| Collect remarks on several lines and files, and send them as one message | missing | each remark goes to its author at once | reviewCommentContext |  |
+| Collect remarks on several lines and files, and send them as one message | there | each goes to whoever wrote the lines, or waits in the message box until you send it | reviewCommentContext | “you say something about one line or several, at once to who wrote it, or kept for your next words”<br>“a remark that waits leads back to its file, and pressing a line twice lets it go” |
 | Dictation | left out | a phone's keyboard has its own | ComposerSpeechButton |  |
 | Links that open toron with words filled in | there | a link names a project of yours, and not a repository to clone | promptLinks | “words of a link stand in a new thread and go nowhere, without what you could not see in them”<br>“a link brings words for a new thread, and the numbers of the threads show while the key is held” |
 
@@ -147,23 +147,24 @@ Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
 | Every change of a thread, piece by piece, file by file | there | right in 19,025 files of 791 real commits | DiffPanel | “a patch reads as its files”<br>“what an author says of a change's readers is kept apart from the change” |
-| Below each other or side by side, two sets of colors, long lines, spaces alone, folded | untested |  | diffLayout and the like |  |
+| Below each other or side by side, two sets of colors, long lines, spaces alone, folded | there |  | diffLayout and the like | “a change stands below each other or side by side, without what is spaces alone, open or folded” |
 | Colored by language | there |  | pierre diffs | “code in a change and in a file is colored by its language” |
 | Changes by branch and before they are committed | left out | there is one shared code, and every change on it is a piece of work | diff sources |  |
-| What landed lately in a project, commit by commit | missing |  | Commits |  |
+| What landed lately in a project, commit by commit | there |  | Commits | “what landed is listed by its days, more of it when you ask, and one is seen whole with a way to its thread”<br>“what landed is listed with its size, the last first, and each can be seen whole”<br>“your files: a picture as it is, words in all of them, and what landed” |
 | A remark on a line, to whoever wrote it | there, its own way |  | DiffCommentAnnotation | “words about a line go to who wrote it” |
-| A remark on several lines | missing |  | diffTextSelection |  |
-| Show the lines between two changes | missing |  | collapsed context |  |
-| The files of a change as a tree, tests left out | missing |  | DiffFileTree, useHideTestFiles |  |
-| Find inside the changes | missing |  | find in diff |  |
-| One whole file | partly | colored, 5,000 lines, opens at a line. Missing: copying its path | FilePreviewPanel | “what an answer names opens where it is said, once the names of the files are there” |
-| Look through the project's folders | missing | the finder has the names only | FileBrowserPanel |  |
-| Search in the text of all files | missing |  | projectSearch.toggle |  |
-| Pictures, PDF, tables and Markdown as they look | missing |  | components/files |  |
+| A remark on several lines | there | by drawing along the numbers, with Shift, or by marking words | diffTextSelection | “you say something about one line or several, at once to who wrote it, or kept for your next words” |
+| Show the lines between two changes | there |  | collapsed context | “the lines between two changes come when you ask for them, before the first and after the last too”<br>“once it is on main the lines between come from the file as that change left it” |
+| The files of a change as a tree, tests left out | there | which files are tests is held against t3code’s own rule | DiffFileTree, useHideTestFiles | “the files of a change stand by their folders, and tests can be left out”<br>“tests and what they lean on are told from other files by their names” |
+| Find inside the changes | there |  | find in diff | “words are found inside the changes when you look there, and in the thread when you look in that” |
+| One whole file | there | colored, 5,000 lines, opens at a line, its path to copy | FilePreviewPanel | “what an answer names opens where it is said, once the names of the files are there”<br>“folders open one by one, a way through folders that hold one thing is one, and a file opens beside the thread” |
+| Look through the project's folders | there | the finder has the names only | FileBrowserPanel | “folders open one by one, a way through folders that hold one thing is one, and a file opens beside the thread” |
+| Search in the text of all files | there |  | projectSearch.toggle | “words are looked for in all files, one question at a time, by their case, whole, or as a pattern”<br>“words are found in the text of all files, with their case or as whole words or as a pattern, each where it stands” |
+| Pictures, PDF, tables and Markdown as they look | there | films, sound, diagrams and pages behind a wall too | components/files | “a file shows as it looks when it is more than text, and as it is written when you ask for that”<br>“the cells of a table in text are read whole, whatever stands in them”<br>“a file of the project comes byte for byte, as what it is, and what can't be shown is only kept” |
+| Office files, e-books, notebooks, fonts and archives as they look | left out | each needs a reader of its own as big as toron’s page; you can keep a copy and open it with what you have | components/files |  |
 | Change a file by hand in the app | left out | what goes to main passes the checks; your editor is one press away | file editing |  |
-| Open in your editor | untested | five editors | editor.openFavorite |  |
-| The changes come up by themselves when a turn ends | missing |  | proactivePanelsEnabled |  |
-| Make the panel beside a thread wider or full | missing |  | rightPanel.toggleMaximized |  |
+| Open in your editor | there | five editors | editor.openFavorite | “a file opens in the editor that you chose, and nowhere when you chose none or it is on another machine” |
+| The changes come up by themselves when a turn ends | there |  | proactivePanelsEnabled | “the changes of a turn that you watch come up when it ends, if you want that and chose nothing else meanwhile” |
+| Make the panel beside a thread wider or full | there |  | rightPanel.toggleMaximized | “what stands beside a thread is as wide as you draw it, or takes the whole page” |
 | Take back what landed | there, its own way |  |  | “undo: what landed is taken out again as work of its own, and what landed after it stays”<br>“only what landed can be taken back, and that is work like any other” |
 
 ## Settings, look and keys
@@ -283,7 +284,7 @@ Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
 | Which files there are, without what git ignores | there |  | WorkspaceEntries, IgnorePatterns | “any file can be found and shown” |
-| Words in all files | missing |  | projects.searchContents |  |
+| Words in all files | there |  | projects.searchContents | “words are found in the text of all files, with their case or as whole words or as a pattern, each where it stands”<br>“your files: a picture as it is, words in all of them, and what landed” |
 | One file, read safely | there |  | projects.readFile | “any file can be found and shown” |
 | Writing a file from the app, folders for each thread, branches, checkpoints, stacks | left out | one shared code; what lands passes the checks | writeFile, worktrees, checkpointing |  |
 | What a piece of work changed, exact in odd files too | there |  | review.getDiffPreview | “a patch reads as its files” |

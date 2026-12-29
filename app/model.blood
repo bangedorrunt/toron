@@ -177,6 +177,14 @@ pub struct Model {
     /// Where you are, as the clocks of the world name it.
     pub zone: str = ""
     pub twelve: bool = false
+    /// Whether this is one of Apple's, whose keys have signs. Which keys do what is on the page.
+    pub apple: bool = false
+    pub hints: Vec<(Msg, str)> = []
+    /// How each thread stood when that was last told, what is told now, and what is to be heard.
+    stood: Option<Vec<(str, How)>> = .None
+    call: str = ""
+    ring: str = ""
+    rings: u64 = 0
     /// How far those are from the world's, and when that changes.
     pub clock: flow.Zone = flow.Zone.utc()
     /// What is being chosen in the menu of models, of which harness, and what is searched for there or
@@ -740,6 +748,43 @@ fn Model.list(mut m: Model, hub: str, harness: str) {
 // What is yours
 
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
+/// 12 hours or 24, as you want them or as this machine has them.
+pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "24" => false, _ => m.twelve } }
+
+/// What a page has to know before it is drawn: which keys do what is on it, and what changed since the last time.
+pub fn Model.readies(mut m: Model) {
+    m.hints = m.hinting()
+    m.calls()
+}
+
+/// Says in words what began, needs you or ended, for who hears the page read aloud, and lets it ring if you want that.
+fn Model.calls(mut m: Model) {
+    let now: Vec<(str, How)> = []
+    let said: Vec<str> = []
+    let kind = ""
+    let here = false
+    let old = m.stood.clone() ?? []
+    for r in m.rooms {
+        if !r.here { continue }
+        let waits = r.waits()
+        for t in r.threads() {
+            let how = r.stands(t, waits)
+            let id = "${r.who}/${t[0]}"
+            let was = old.find({ x => x.0 == id }).map({ move x => x.1 })
+            if was == .Some(how) || was is .None && !(how is .Work) || m.stood is .None { now.push((id, how)); continue }
+            now.push((id, how))
+            let name = m.title(r, t)
+            said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
+            if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
+        }
+    }
+    // A project that comes up brings all that it had, and none of it is news.
+    if m.stood is .Some(_) && now.len() > old.len() + 3 { said = []; kind = "" }
+    m.stood = .Some(now)
+    if !said.is_empty() { m.call = std.text.join(said, ". ") }
+    if kind != "" { m.rings += 1; m.ring = "${m.rings} $kind${if here { " here" } else { "" }}" }
+}
+
 fn Model.hands(mut m: Model, what: str) { m.hand = what.clone(); m.hand_at += 1 }
 
 /// Goes on where you were in this browser.

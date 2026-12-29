@@ -29,6 +29,7 @@ pub fn page(out: str) -> u8 needs { std.sys.Host } fails { Broken } {
         bare("read.js")?
         bare("write.js")?
         bare("said.js")?
+        bare("like.js")?
         app
         "</script>\n</body>\n</html>\n"
     ]

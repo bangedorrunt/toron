@@ -501,6 +501,39 @@ test "files and changes: folders, words in all files, files as they look, remark
     if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
+test "it looks as you want it: a theme that you bring, a picture behind it, and every part is reached without a mouse" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let wrong: Vec<str> = []
+    b.holds(CONTROL, ",", 1)?
+    b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.trim().startsWith('Look'))")?
+    b.press("document.querySelector('textarea[data-pick=theme]')")?
+    let _ = b.js("const f = document.querySelector('textarea[data-pick=theme]'); f.value = JSON.stringify({ type: 'dark', name: 'Lamp', colors: { 'editor.background': '#1a1420', 'editor.foreground': '#efe6f7', 'editorWidget.background': '#251c2e', focusBorder: '#ffb86c' } }); f.dispatchEvent(new Event('change', { bubbles: true }))")?
+    b.waits("getComputedStyle(document.querySelector('.page')).backgroundColor === 'rgb(26, 20, 32)' && document.querySelectorAll('.well').length === 7")?
+    b.looks("own-colors", mut wrong)?
+    // One well changed by hand, as its picker does it.
+    let _ = b.js("const f = document.querySelector('.well[aria-label=Accent]'); f.value = '#7dd3fc'; f.dispatchEvent(new Event('change', { bubbles: true }))")?
+    b.waits("getComputedStyle(document.documentElement).getPropertyValue('--n-main').trim() === '#7dd3fc'")?
+    // A picture of two colors, let fall on its place.
+    let _ = b.js("const c = Object.assign(document.createElement('canvas'), { width: 900, height: 600 }), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 900, 600); g.addColorStop(0, '#ff7a59'); g.addColorStop(1, '#3b5bdb'); x.fillStyle = g; x.fillRect(0, 0, 900, 600); c.toBlob(p => { const d = new DataTransfer(); d.items.add(new File([p], 'sky.png', { type: 'image/png' })); const to = document.querySelector('[data-pick=wide]'); for (const k of ['dragover', 'drop']) to.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d })) })")?
+    b.waits("document.documentElement.hasAttribute('data-pictured') && getComputedStyle(document.querySelector('.app')).backgroundImage.includes('data:image/jpeg')")?
+    b.press(thread("Limit public search"))?
+    b.waits("document.querySelector('.chat')")?
+    b.looks("pictured", mut wrong)?
+    // F6 goes through the list, the thread and the field, and round.
+    b.types("\u{E036}")?
+    let first = b.js("return document.activeElement.className + document.activeElement.tagName")?
+    for _ in 0..2u64 { b.types("\u{E036}")? }
+    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea')")?
+    assert b.js("return document.activeElement.className + document.activeElement.tagName")? != first
+    // Work that needs you is heard, once, where you chose a sound.
+    let _ = b.js("window.heard = 0; const A = AudioContext; window.AudioContext = class extends A { createOscillator() { heard++; return super.createOscillator() } }; return ''")?
+    b.holds(CONTROL, ",", 1)?
+    b.press("[...document.querySelectorAll('[data-tries]')].find(e => e.innerText.trim() === 'Bell')")?
+    b.waits("window.heard === 2")?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+} }
+
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?

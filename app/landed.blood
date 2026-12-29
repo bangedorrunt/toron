@@ -23,7 +23,7 @@ fn Model.landed(mut m: Model, room: str, skip: u64, ok: bool, text: str) {
     m.main = .Some(x)
 }
 
-fn Model.clocks(m: Model) -> Clocks { Clocks { now: m.now, twelve: m.twelve, of: m.clock.clone() } }
+fn Model.clocks(m: Model) -> Clocks { Clocks { now: m.now, twelve: m.halves(), of: m.clock.clone() } }
 
 /// The piece of work that a commit is, when it is one of ours.
 priv fn Room.brought(r: Room, id: str) -> Option<u64> {

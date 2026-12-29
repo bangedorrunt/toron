@@ -1,0 +1,108 @@
+// How you like it, as far as the browser has to do something for it: pictures that you choose, themes that you bring,
+// sounds, and the way through the page without a mouse.
+
+// Made here, so that nothing has to be fetched: how high, how long, and which wave.
+const SOUNDS = { soft: [[660, .16], [880, .3]], bell: [[1320, .7], [1980, .5]], wood: [[420, .06], [560, .09]] }
+let air
+function sound(name) {
+  const notes = SOUNDS[name], Air = globalThis.AudioContext
+  if (!notes || !Air) return
+  air ??= new Air()
+  air.resume?.()
+  notes.forEach(([high, long], i) => {
+    const tone = air.createOscillator(), loud = air.createGain(), from = air.currentTime + (name === 'bell' ? 0 : i * .13)
+    tone.type = name === 'wood' ? 'triangle' : 'sine'; tone.frequency.value = high
+    loud.gain.setValueAtTime(0.0001, from); loud.gain.exponentialRampToValueAtTime(.18, from + .012); loud.gain.exponentialRampToValueAtTime(0.0001, from + long)
+    tone.connect(loud).connect(air.destination); tone.start(from); tone.stop(from + long + .02)
+  })
+}
+
+// A picture as small as it is needed: cut to a square of `most`, or no longer than that.
+async function fitted(file, most, square) {
+  const from = await createImageBitmap(file), k = square ? most / Math.min(from.width, from.height) : Math.min(1, most / Math.max(from.width, from.height))
+  const to = document.createElement('canvas'), w = from.width * k, h = from.height * k
+  to.width = square ? most : Math.round(w); to.height = square ? most : Math.round(h)
+  to.getContext('2d').drawImage(from, (to.width - w) / 2, (to.height - h) / 2, w, h)
+  return square ? to.toDataURL('image/png') : to.toDataURL('image/jpeg', .82)
+}
+
+const chooses = (kinds, then) => { const f = Object.assign(document.createElement('input'), { type: 'file', accept: kinds }); f.addEventListener('change', () => f.files[0] && then(f.files[0])); f.click() }
+// The parts of the page, as one goes through them.
+const PARTS = ['.side .find button', '.page .chat, .page .scroll', '.page .comp textarea', '.beside .tab.on']
+
+export function likes(root, app, tell) {
+  const $ = s => root.querySelector(s), page = document.documentElement, KEPT = 'toron-behind'
+  const store = globalThis.localStorage
+
+  // ---- what you choose from your files
+  async function took(b, file) {
+    try {
+      if (b.dataset.pick === 'theme') return app.event('change', b, await file.text())
+      const square = b.dataset.pick === 'square', url = await fitted(file, square ? 64 : 2000, square)
+      if (square) return app.event('change', b, url)
+      store.setItem(KEPT, url)
+      app.event('change', b, String(Date.now()))
+    } catch { tell(b.dataset.pick === 'theme' ? 'This file cannot be read.' : 'This picture cannot be used here. One in PNG or JPEG can.') }
+  }
+  root.addEventListener('click', ev => { const b = ev.target.closest?.('[data-pick]'); if (b?.tagName === 'BUTTON') chooses(b.dataset.pick === 'theme' ? '.json,.jsonc' : 'image/*', f => took(b, f)) })
+  root.addEventListener('dragover', ev => { if (ev.target.closest?.('[data-pick]')) ev.preventDefault() })
+  root.addEventListener('drop', ev => { const b = ev.target.closest?.('[data-pick]'), f = ev.dataTransfer?.files[0]; if (b && f) { ev.preventDefault(); ev.stopImmediatePropagation(); took(b, f) } }, true)
+
+  // ---- the picture behind it all stays in this browser
+  let behind = ''
+  function lies() {
+    const now = root.dataset.behind ?? ''
+    if (now === behind && page.style.getPropertyValue('--behind')) return
+    behind = now
+    const url = now && store.getItem(KEPT)
+    if (url) page.style.setProperty('--behind', `url("${url}")`)
+    if (!now) store.removeItem(KEPT)
+    page.toggleAttribute('data-pictured', !!url)
+  }
+
+  // ---- what happens elsewhere is heard
+  let rung = root.dataset.ring ?? ''
+  function rings() {
+    const now = root.dataset.ring ?? ''
+    if (now === rung) return
+    rung = now
+    // What you look at says it itself.
+    if (now && !(now.endsWith(' here') && document.hasFocus())) sound(root.dataset.sound)
+  }
+  root.addEventListener('click', ev => { const b = ev.target.closest?.('[data-tries]'); if (b) sound(b.dataset.tries) })
+
+  const was = app.drawn
+  app.drawn = () => { was?.(); if (root.dataset.behind !== undefined) lies(); rings() }
+
+  // ---- without a mouse
+  const does = {
+    part(by) {
+      const all = PARTS.map(s => $(s)).filter(n => n?.offsetWidth || n?.getClientRects().length), here = document.activeElement
+      if (!all.length) return
+      const at = all.findIndex(n => n === here || n.contains(here) || n.closest('.side, .beside')?.contains(here))
+      const to = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : at + by + all.length) % all.length]
+      if (to.matches('.chat, .scroll')) to.tabIndex = -1
+      to.focus({ preventScroll: true })
+    },
+    window(to) { open(location.pathname + to, '_blank') },
+    go(to) { location.href = to },
+  }
+  let did = root.dataset.hand ?? ''
+  const then = app.drawn
+  app.drawn = () => {
+    then()
+    const now = root.dataset.hand ?? ''
+    if (now === did) return
+    did = now
+    const [, what, rest] = now.match(/^\d+ (\S+) ?(.*)$/s) ?? []
+    does[what]?.(what === 'part' ? Number(rest) : rest)
+  }
+  // Up and down through what stands in a list, once you are in it.
+  root.addEventListener('keydown', ev => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
+    if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !ev.target.matches?.('.side button, .setnav button, .tree button, .menu button')) return
+    const all = [...ev.target.closest('.side, .setnav, .tree, .menu').querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.matches('.card .tool'))
+    const to = all[all.indexOf(ev.target) + step]
+    if (to) { to.focus(); ev.preventDefault(); ev.stopPropagation() }
+  })
+}

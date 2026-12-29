@@ -84,6 +84,9 @@ priv fn hue(s: str) -> u64 {
 /// A project as a small square with its letters, in the color you gave it or one of its own.
 fn badge(m: Model, r: Room) -> Node {
     let dye = m.there(r.hub, r.id, "hue") ?? ""
+    let own = m.there(r.hub, r.id, "picture") ?? ""
+    // Only one that it made itself: a small PNG that stands in its own words.
+    if own.starts_with("data:image/png;base64,") { return el("img", "sq", []).with("src", own).with("alt", "") }
     if dye == "" { square(r.name) } else { square(r.name).with("data-dye", dye) }
 }
 

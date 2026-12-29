@@ -38,6 +38,7 @@ export function moves(root, app) {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
     const chat = $('.chat'), low = chat && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90
+    const high = chat?.scrollHeight
     const veil = $('.veil'), at = document.activeElement
     return () => {
       for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
@@ -47,7 +48,8 @@ export function moves(root, app) {
       if (now !== chat) came = performance.now()
       if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
-      else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
+      // Whoever stands near the end goes along with what comes, and stays where they are while nothing does.
+      else if (now && (now !== chat || low && now.scrollHeight !== high)) now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over

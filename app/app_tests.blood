@@ -712,7 +712,7 @@ test "a setting holds at once, stays in this browser, and one press takes it bac
     assert m.pref("theme") == "paper" && std.json.decode<Kept>(m.keep())?.set.len() == 1
     m.on(.Unset { spot: .Here, key: "theme" })
     assert m.pref("theme") == "toron"
-    for p in prefs() { assert p.kind is .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.kind is .Crew { .. } || p.key == "panes" || preset(p.key) != "" }
+    for p in prefs() { assert p.kind is .Paint { .. } | .Theme | .Picture { .. } | .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.kind is .Crew { .. } || p.key == "panes" || p.key == "night" || preset(p.key) != "" }
     // Every page of the settings draws, and the search finds in all of them.
     for (key, _, _, _, _) in pages() { m.on(.Go(.Settings { tab: key.clone() })); let _ = view(m) }
     m.on(.Sift("glass"))

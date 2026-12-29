@@ -99,13 +99,20 @@ fn strokes(r: Room, t: Vec<u64>) -> Node {
     if rows.len() < 2 { text("") } else { el("nav", "strokes wide", rows).with("aria-label", "Your messages in this thread").keyed("map") }
 }
 
+/// What opens the project, or a file of it, in your editor; empty when it can't be opened from here.
+fn Model.editor_at(m: Model, r: Room, path: str) -> str {
+    let to = m.pref("editor")
+    if to == "none" || to == "" || r.hub != "" { return "" }
+    let at = std.text.replace("${r.path}${if path == "" { "" } else { "/$path" }}", " ", "%20")
+    if to == "idea" { "idea://open?file=$at" } else { "$to://file$at" }
+}
+
 /// A button that opens the project, or a file of it, in your editor. Only where it can: on the machine
 /// this page comes from.
 fn opens_in(m: Model, r: Room, path: str) -> Node {
-    let to = m.pref("editor")
-    if to == "none" || r.hub != "" { return text("") }
-    let at = std.text.replace("${r.path}${if path == "" { "" } else { "/$path" }}", " ", "%20")
-    el("a", "tool wide", [icon("code-xml")]).with("href", if to == "idea" { "idea://open?file=$at" } else { "$to://file$at" }).with("aria-label", "Open in your editor").with("title", "Open in your editor")
+    let at = m.editor_at(r, path)
+    if at == "" { return text("") }
+    el("a", "tool wide", [icon("code-xml")]).with("href", at).with("aria-label", "Open in your editor").with("title", "Open in your editor")
 }
 
 /// What there is to know of a thread at a glance, beside it on a wide screen.

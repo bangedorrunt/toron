@@ -105,7 +105,9 @@ pub fn zone(handle: u64, name: [u8], hours: [u8], turns: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.model.zone = std.text.from_utf8_lossy(name)
-    p.model.twelve = std.text.from_utf8_lossy(hours) == "12"
+    let of = std.text.from_utf8_lossy(hours)
+    p.model.twelve = of.starts_with("12")
+    p.model.apple = of.ends_with("apple")
     p.model.clock = flow.Zone.told(std.text.from_utf8_lossy(turns))
     true
 }
@@ -129,6 +131,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
 pub fn change(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.readies()
     let now = view(p.model)
     p.reply = diff(p.shown, now)
     p.shown = move now

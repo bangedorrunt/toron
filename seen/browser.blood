@@ -52,7 +52,10 @@ pub fn Browser.open(wide: u64, high: u64, phone: bool, dark: bool = true) -> Bro
 }
 
 /// The last things that were done to the page, for whoever has to find out why it stopped.
-priv const DID: str = "window.did = []; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true)"
+priv const DID: str = "window.did = []; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
+addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
+addEventListener('pointerup', e => { if (held && !held.n.contains(e.target)) did.push('IT MOVED from ' + held.at + ' to ' + at(held.n) + ', pressed at ' + held.y + ', let go at ' + e.clientY + ', class ' + held.n.className) }, true)"
 
 /// With the example in it.
 pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {

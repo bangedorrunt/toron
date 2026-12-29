@@ -415,8 +415,8 @@ fn side(m: Model) -> Node {
     }
     let settled = m.at is .Settings { .. }
     el("nav", "side g", [
-        el("div", "brand", [html("span", "", RING), words("span", "grow", "toron"), walker("back", m), walker("forth", m), tool("panel-left", "Hide the list", .Put { spot: .Here, key: "bare", value: "yes" }, "wide")])
-        el("div", "find", [el("button", "", [icon("search"), text("Search")]).when("click", .Find), tool("folder-plus", "Add project", .Ask { kind: .Add, hub: "", back: false }), tool("square-pen", "New thread", .New, "wide")])
+        el("div", "brand", [html("span", "", RING), words("span", "grow", "toron"), walker("back", m), walker("forth", m), m.hint(tool("panel-left", "Hide the list", .Put { spot: .Here, key: "bare", value: "yes" }, "wide"))])
+        el("div", "find", [m.hint(el("button", "", [icon("search"), text("Search")]).when("click", .Find)), tool("folder-plus", "Add project", .Ask { kind: .Add, hub: "", back: false }), m.hint(tool("square-pen", "New thread", .New, "wide"))])
         el("div", "autos", [routines_row(m), settled_row(m)])
         el("div", "list", [el("div", "caps", all), el("div", "thrs", threads)])
         chosen_bar(m)

@@ -184,3 +184,5 @@ pub fn Node.with(move n: Node, name: str, value: str) -> Node {
 pub fn Node.when(move n: Node, event: str, move msg: Msg) -> Node {
     match move n { .El(e) => { e.on.push((event.clone(), msg)); .El(e) }, other => other }
 }
+/// The same for what a file that you choose brings.
+fn Node.on_change(move n: Node, move msg: Msg) -> Node { n.when("change", move msg) }

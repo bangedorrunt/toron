@@ -7,7 +7,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 15] = [
+priv const PIECES: [(str, str); 16] = [
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
     ("keys", "a pasted key is one, and what it is called")
@@ -23,6 +23,7 @@ priv const PIECES: [(str, str); 15] = [
     ("copied", "a part of an answer that you copy, as Markdown")
     ("tables", "a table as Markdown, for a sheet and for a chat")
     ("tests", "which files of a change are tests")
+    ("themes", "the colors that a theme of VS Code gives")
 ]
 
 struct Dice { r: std.rand.Rng }
@@ -39,6 +40,12 @@ const DAYS: [str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", 
 /// How keys begin, how much follows in each part, and what of: h for hex, l for letters, a for both cases and digits,
 /// d for those and dashes, n for digits. The last ones are no keys.
 const SHAPES: [str; 30] = ["sk-or-v1- h64", "sk-ant-api03- d93 .AA", "sk-ant-admin01- d93 .AA", "sk-ant-oat01- d95", "sk-proj- d74 .T3BlbkFJ d74", "sk-svcacct- d58 .T3BlbkFJ d58", "sk- a20 .T3BlbkFJ a20", "ghp_ a36", "ghr_ a36", "github_pat_ a22 ._ a59", "AIza d35", "gsk_ a52", "xai- a80", "hf_ l34", "pplx- a48", "r8_ a37", "sk_live_ a60", "rk_test_ a24", "npm_ a36", "lin_api_ a40", "SG. d22 .. d43", "xoxb- n11 .- n12 .- a24", "xoxp- n11 .- n12 .- n9 .- a32", "ghp_ a35", "sk-or-v1- h63", "sk-proj-My-Project-20 n2 .-backend-service-deployment-config", "sk_test_RunIntegrationSuiteV n1 .Final", "hf_DownloadPretrainedWeightsV2Local1", " a48", " h40"]
+
+/// Names that a theme has colors by, those that count and some that do not.
+const WORKS: [str; 14] = ["editorWidget.background", "dropdown.background", "editor.foreground", "foreground", "focusBorder", "button.background", "textLink.foreground", "activityBarBadge.background", "progressBar.background", "badge.background", "editorError.foreground", "sideBar.background", "tab.activeBackground", "input.background"]
+const SCOPES: [str; 26] = ["keyword", "keyword.control", "keyword.control.import", "keyword.operator", "storage", "storage.type", "string", "string.quoted", "string.quoted.double", "comment", "comment.line", "constant", "constant.numeric", "constant.numeric.hex", "entity.name.type", "entity.name", "entity", "entity.name.class", "support.type", "support", "entity.name.function", "support.function", "meta string", "source.js keyword", "variable", "*"]
+/// A color as such files have it.
+fn Dice.hex(mut d: Dice) -> str { let n: u64 = if d.one(6) { 3 } else if d.one(6) { 8 } else if d.one(12) { 5 } else { 6 }; let s = ""; for _ in 0..n { s.push(d.of(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "F", "0", "f"])) }; s }
 
 /// What paths are made of, so that each rule on which files are tests is met and just missed.
 const BITS: [str; 62] = ["test", "Test", "tests", "Tests", "TEST", "spec", "Spec", "specs", "mock", "Mock", "mocks", "stub", "Fake", "fake", "fixture", "Fixtures", "snap", "e2e", "cy", "conftest", "bench", "it", "IT", "Suite", "suite", "unit", "Unit", "contest", "latest", "testing", "Testing", "testkit", "setup", "helpers", "utils", "util", "user", "User", "home", "a", "b1", "2024", ".", ".", ".", "_", "_", "-", "-", "/", "g", "pb", "gen", "generated", "designer", "approved", "verified", "jest", "vitest", "playwright", "config", "stories"]
@@ -114,6 +121,21 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             let path = ""
             for _ in 0..d.to(4) { path.push("${if d.one(3) { d.some(BITS, 4) } else { d.of(FOLDERS) }}/") }
             ["$path${if d.one(4) { d.of(NAMES) } else { "${d.some(BITS, 5)}${d.of(ENDS)}" }}"]
+        }
+        "themes" => {
+            let ink = d.of(["#", "#", "#", "#", ""])
+            let colors: Vec<str> = []
+            for k in WORKS { if d.one(3) { colors.push("\"$k\": \"$ink${d.hex()}\"") } }
+            if !d.one(12) { colors.push("\"${if d.one(9) { "editorPane.background" } else { "editor.background" }}\": \"#${d.hex()}\"") }
+            let rules: Vec<str> = []
+            for _ in 0..d.to(7) {
+                let names = [d.of(SCOPES) for _ in 0..1 + d.to(3)]
+                let scope = if d.one(2) { "\"${std.text.join(names, if d.one(2) { ", " } else { "," })}\"" } else { "[${std.text.join(["\"$n\"" for n in names], ", ")}]" }
+                rules.push("{ ${if d.one(9) { "" } else { "\"scope\": $scope, " }}\"settings\": { ${if d.one(6) { "\"fontStyle\": \"bold\"" } else { "\"foreground\": \"#${d.hex()}\"" }} } }")
+            }
+            let kind = d.of(["", "", "", "\"type\": \"dark\", ", "\"type\": \"light\", ", "\"type\": \"hc-black\", ", "\"type\": \"hc-light\", ", "\"type\": \"Dark\", "])
+            let comma = d.of(["", "", ",", ", // the last\n", ", /* one */ "])
+            ["${d.of(["", "", "// A theme\n", "/* by, \"hand\" } */ "])}{ $kind\"colors\": { ${std.text.join(colors, d.of([", ", ",\n", ", // so\n "]))}${if colors.is_empty() { "" } else { comma }} }, \"tokenColors\": [ ${std.text.join(rules, ", ")}${if rules.is_empty() { "" } else { comma }} ] }"]
         }
         "titled" => [d.some(["title=", "Title=", "filename=", "file=", "\"", "\"", "'", " ", " ", "a.ts", "src/", "b b.rs", ".env", ".github/x.yml", "./", "../", "~/", "/", "[id]", "[[...a]]", "(app)", "+1.5", "$$9.99", "1.0", ".NET", "Dockerfile", "é.md", "-", "@", "x", ".", "{1,3}", "\u{4e2d}.txt"], 7)]
         "way" => [d.some(["שלום", "مرحبا", "hello", "React", "a", "1", "12.5", " ", " ", " ", ". ", "! ", "؟ ", "\n", "\n\n", "-", "–", "/", "e.g. ", "i.e. ", "(", ")", "، ", "ab", "\u{200B}", "\u{4e2d}", "é"], 14)]
@@ -197,6 +219,12 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: app.Tests, zones: Vec<(str
         }
         "linked" => { let (text, gone) = app.seen_words(c[0]); "$gone $text" }
         "titled" => app.title_in(c[0])
+        "themes" => {
+            let t = app.theme_of(c[0]) catch { app.NoTheme { .. } => return "none" }
+            let out: Vec<str> = [if t.night { "dark" } else { "light" }]
+            for k in ["bg", "card", "fg", "main", "k", "s", "c", "n", "t", "f"] { out.push(if t.paint.has(k) is .Some(x) { x.word() } else { "-" }) }
+            std.text.join(out, " ")
+        }
         "tests" => if tests.has(c[0]) { "test" } else { "" }
         "way" => app.direction(c[0])
         "copied" => app.written_as(std.text.join(c, "\n"))
@@ -294,7 +322,9 @@ fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
 fn in_code(s: str, at: u64) -> bool { let i = at; while i > 0 && s.byte(i) != '&' { if s.byte(i) == ';' && i != at || !std.text.is_ascii_alpha(s.byte(i)) && s.byte(i) != ';' { return false }; i -= 1 }; s.byte(i) == '&' }
 
 /// A time that the clocks leave out that day: t3code takes the one after, and toron the next day that has it.
-fn on_purpose(what: str, c: Vec<str>, ours: str, zones: Vec<(str, flow.Zone)>) -> bool {
+fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, flow.Zone)>) -> bool {
+    // Words or an accent that a theme says nothing of, or that nobody could see there: t3code makes them up, and toron keeps its own.
+    if what == "themes" { let (a, b) = (ours.split(" "), theirs.split(" ")); return a.len() == 11 && b.len() == 11 && ![i for i in 0..11u64].any({ i => a[i] != b[i] && !((i == 3 || i == 4) && ["-", "#ffffff", "#000000"].any({ x => x == a[i] })) }) }
     if what != "due" || c[3] != "" { return false }
     for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }
     false
@@ -309,7 +339,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
     let said = theirs(root, what, cases)?
     let wrong: Vec<u64> = []
     let meant: u64 = 0
-    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); if mine != said[i] { if on_purpose(what, cases[i], mine, zones) { meant += 1 } else { wrong.push(i) } } }
+    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); if mine != said[i] { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
     say("$what: $count tried, ${wrong.len()} differ${if meant > 0 { ", $meant more on purpose" } else { "" }}")
     for i in wrong[..std.num.min(wrong.len(), 3)] {
         let small = cases[i].clone()
