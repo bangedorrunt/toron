@@ -95,17 +95,18 @@ pub fn hear(handle: u64, path: [u8], line: [u8]) -> bool {
 pub fn clock(handle: u64, now: f64) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.now = now.to_i64()
+    p.model.now = now.to_i64() + p.model.ahead
     true
 }
 
 /// Says whose clocks you go by, and whether they have 12 hours or 24.
 @export("page_zone")
-pub fn zone(handle: u64, name: [u8], hours: [u8]) -> bool {
+pub fn zone(handle: u64, name: [u8], hours: [u8], turns: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.model.zone = std.text.from_utf8_lossy(name)
     p.model.twelve = std.text.from_utf8_lossy(hours) == "12"
+    p.model.clock = flow.Zone.told(std.text.from_utf8_lossy(turns))
     true
 }
 
@@ -118,8 +119,8 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
-    let msg = p.shown.meant(place.view_of(), name) ?? if name == "key" { p.model.key(value) ?? return false } else { return false }
-    p.model.on(if name == "input" || name == "change" { msg.saying(value) } else { msg })
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    p.model.on(if ["input", "change", "drop", "wide", "open"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
 
@@ -162,12 +163,40 @@ pub fn keep(handle: u64) -> u32 {
     p.reply.len().to_u32()
 }
 
+/// What another window of the same browser keeps by now.
+@export("page_beside")
+pub fn beside(handle: u64, text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.beside(std.json.decode_bytes<Kept>(text) ?? return false)
+    true
+}
+
 @export("page_kept")
 pub fn kept(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.model.again(std.json.decode_bytes<Kept>(text) ?? return false)
     true
+}
+
+/// What is to go to the clipboard, once.
+@export("page_copies")
+pub fn copies(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = p.model.copies.clone()
+    p.model.copies = ""
+    p.reply.len().to_u32()
+}
+
+/// What stands in words for the thread that `link` leads to, empty when there is none.
+@export("page_called")
+pub fn called(handle: u64, link: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = p.model.called(std.text.from_utf8_lossy(link))
+    p.reply.len().to_u32()
 }
 
 /// Copies what `change` or `take` announced.

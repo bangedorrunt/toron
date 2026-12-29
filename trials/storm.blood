@@ -66,7 +66,9 @@ pub fn storm(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
     }
     let w = s.h.world()?
     for x in s.answered(w) { left.push(x.clone()) }
-    let did = ""
+    let passed = [a for a in 0..w.asks.len() if w.asks[a].text == "make a file"].len()
+    if passed == 0 && w.asks.any({ a => a.text == "build it" }) { left.push("no captain passed any of it on") }
+    let did = "$passed passed on, "
     for (what, n) in s.did { did.push("$what $n, ") }
     say("seed $seed in $kind: ${w.asks.len()} asks, ${w.programs.len()} programs, ${s.lines()} lines; ${did}settled in ${(now() - from) / 1000} s, ${left.len()} wrong")
     say("  the longest wait: ${s.longest()}")
@@ -278,7 +280,7 @@ pub fn agent(label: str) -> u8 needs { std.sys.Host } fails { Broken } {
                 let _ = toron_says(["call", "send", "{\"asks\":[$n]}"])
             } else if text.contains("Ask $n, question for you: build it") && text.contains("You lead") && !text.contains("settled, ask") && !there("$top/built-$n") {
                 write("$top/built-$n", "")?
-                let _ = toron_says(["call", "ask", "{\"under\":$n,\"asks\":[{\"kind\":\"work\",\"text\":\"make a file\",\"check\":\"true\"}]}"])
+                let _ = toron_says(["call", "ask", "{\"under\":$n,\"asks\":[{\"kind\":\"work\",\"text\":\"make a file\",\"check\":\"true\",\"stays\":true}]}"])
                 break
             } else { let _ = toron_says(["call", "answer", "{\"ask\":$n,\"ok\":true,\"text\":\"done $n\"}"]); break }
         }

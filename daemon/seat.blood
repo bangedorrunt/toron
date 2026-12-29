@@ -150,7 +150,7 @@ priv fn report_back(record: str) needs { std.sys.Host } {
     let argv = std.text.join([std.enc.base64_str(std.bytes.of_str(a), .Standard) for a in [me, "seat", "back", record.clone()]], ",")
     say(resume_line("pid=${std.sys.Process.pid()}:time=${std.time.wall_ns() / 1_000_000_000}:argv=$argv", token))
 }
-fn resume_line(body: str, token: str) -> str { let mac = std.crypto.sha256(std.bytes.of_str("$body:$token")); "\u{1b}]7577;$body:mac=${hex(mac[..])}\u{1b}\\" }
+fn resume_line(body: str, token: str) -> str { let mac = std.crypto.sha256(std.bytes.of_str("$body:$token")); "\u{1b}]7577;$body:mac=${core.hex(mac[..])}\u{1b}\\" }
 
 /// You ended the toron in `house`, or all its records are deleted: none comes back that knows this seat.
 priv fn for_good(house: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists(house) ?? true) || (std.sys.Fs.exists("$house/off") ?? false) }

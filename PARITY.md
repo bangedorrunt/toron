@@ -1,0 +1,382 @@
+# What toron keeps of t3code, and what only toron has
+
+t3code is held at `1366d26f0a248ee5e8a76fa2f77b53739b2a828f` (December 27, 2026), so that this list has one meaning. Its screens and what
+lies under them are split into things that they do. A row is **there** when toron does it and a test stands for it, by its name;
+**untested** when no test does; **partly** or **missing**, with what is open; or **left out**, with the reason. Where toron does it in a way of
+its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
+the tests, so that a row can't lose its test in silence, and the sums against the rows.
+
+Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
+
+## The list of threads, and the finder
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| One list over all projects and machines | there |  | Sidebar.tsx | “another machine is there once it is reached, and its projects are its own” |
+| What needs you first, then what is at work, then the newest | there, its own way | also by newest or by project | sidebar sections Pinned, Active, Working | “the list has what needs you first, then what is at work, then the newest, or goes by time or by project” |
+| Kept on top | there | a thread or a whole project | thread.pin | “the list has what needs you first, then what is at work, then the newest, or goes by time or by project” |
+| Put off until later | there, its own way | five times to begin with, and yours; what was there when you put it off stays off, and only something new brings it back early. The times are held against t3code by `beside` | CustomSnoozeDialog, SnoozePresetsSettings, threadSettled | “a thread that you put off comes back at its time, or as soon as something new in it needs you”<br>“one that you put off for ever stays off until you wake it”<br>“a time of your own is one that is still to come”<br>“the rows of that menu are yours” |
+| Put away by hand and brought back; a new word brings it back | there |  | settle | “a finished thread is seen once you look, put away by hand, and back with something new” |
+| Put away by itself after some days | there | pinned ones stay. Not held against t3code yet | ThreadSettlementService | “a finished thread goes out of the way after as long as you said, unless you brought it back” |
+| Put away when its pull request is merged | left out | work lands on main itself | autoSettleOnMerge |  |
+| Archive and delete, apart from putting away | left out | toron's record only grows, and one way out of the list is enough | ArchivedThreadsPanel |  |
+| Undo in the moments after: put away, later, unpin | there |  | thread.undo, SidebarThreadUndoNotice | “what you just did to a thread can be taken back for a moment, and nobody else's note goes with it”<br>“putting off and taking from the top can be taken back too” |
+| Rename a thread | there |  | F2, Rename | “a thread gets the name that you give it, and its first words again when you take that back” |
+| Titles written by a model | left out | an extra call for each thread; it goes by your first words | thread.regenerateTitle |  |
+| Seen, not seen yet, and mark as not seen | there |  | toggleRead | “a finished thread is seen once you look, put away by hand, and back with something new” |
+| Words you began and did not send show in the list | there |  | SidebarDraftBlock | “words that you began and did not send show in the list, and can be let go and had back” |
+| Choose several threads and act on all | there |  | threadSelectionStore | “several threads are chosen one by one or all between two, and what you do is done to all of them”<br>“several rows are chosen with a finger, and put away together” |
+| Drag into your own order | there, its own way | what needs you says so wherever you put it | Sidebar.drag | “rows go where you drag them, what is new stands above, and what needs you says so wherever it is”<br>“with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more” |
+| Drop files on a thread in the list | missing |  | SidebarFolderDrop |  |
+| Groups of threads | left out | in t3code they hold together what agents start; here that is one thread with its crew | SidebarThreadGroup |  |
+| By project | there, its own way | a thread that needs you shows also when its project is folded | Boring sidebar | “a project folds away, and a thread in it that needs you shows all the same” |
+| Show only one project or some machines | there, its own way | what needs you elsewhere is said | SidebarProjectScopeMenu, SidebarEnvironmentFilter | “one project or one machine alone shows, and what needs you elsewhere is said” |
+| What a row shows | there |  | SidebarRowLayoutRow, resolveThreadStatusPill | “a row shows the parts that you want, and that its captain is at a limit” |
+| Details when the mouse rests on a row | there |  | ThreadHoverCard | “the row under the mouse says more about its thread, and its menu opens where it is” |
+| The thread's menu from its row, by right click or a long press | there |  | threadActionMenu | “the row under the mouse says more about its thread, and its menu opens where it is”<br>“a row of the list has its menu under the other button of the mouse, or under a finger that stays” |
+| Swipe on a phone | there |  | mobile app | “a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it” |
+| Earlier ones behind a button | there |  | Settled paging | “the oldest threads wait behind a button, but never one that needs you” |
+| Make the list narrower, or hide it | there |  | sidebar.toggle, threadSidebarWidth | “the list gets narrower, wider or out of the way, and what needs you is still said” |
+| Keys 1 to 9 open a thread, with their numbers shown while you hold the key | missing | digits answer a question in toron | useThreadJumpHintsVisible |  |
+| Next thread and the one before | there |  | thread.next, thread.previous | “a key goes to the next thread of the list and to the one before” |
+| Switch between the last ones you looked at | there |  | recentThreadSwitcher | “a key held down leads through the last threads, and letting go opens the one” |
+| Back and forward through what you looked at | there |  | navigationHistory | “back and forth go through what you looked at, past what is gone”<br>“the browser's own way back goes through what you looked at, and a key held leads through the last threads” |
+| Finder over threads, captains, projects, files and things to do | there |  | CommandPalette | “the finder goes where it says, does what it says, and only then” |
+| Finding words inside threads | there | both ways to find are held against t3code by `beside` | threadSearch | “messages are found by all of the words in them, whole ones first, and in quotes by the words together”<br>“words are found inside threads, and a slash offers what can be done from there” |
+| The finder does what the menus do | there |  | CommandPaletteThreadActions, CommandPaletteSettingsItems | “the finder has everything that the menus and the settings do” |
+| New thread, to any captain of any project | there |  | chat.new | “what you start goes to the captain, opens, and shows at the side” |
+| Send and begin another at once, or go to the next thread | missing |  | composer.sendBackground, sendAndNextThread |  |
+| A thread without a project | left out | agents work on a project's one shared code | No project |  |
+| The same words to several models at once | left out | both would land on the same main; a captain asks two models for a hard choice | useMultipleModelSend |  |
+| Side chats and forks | left out | a captain is free to talk while its crew works, and keeps one line of work | useSideChat, /fork |  |
+| Copy a link to a thread, and paste it as one | there |  | thread.copyReference | “a link leads to a thread, and pasted into words it says which thread that is” |
+| How many need you, on the tab and the icon | there |  | badge | “a workflow that is stuck and a project in which nothing goes on call you, and count” |
+
+## The thread
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| You, the captain, the crew and what came out, in the order of time | there, its own way |  | MessagesTimeline | “what you start goes to the captain, opens, and shows at the side” |
+| Words come in as they are written | there |  | responseStreaming | “the doings of one agent never show under another” |
+| Its steps, folded, open or left out | partly | Missing: only what failed, and only your words and the answers | toolCallVisibility |  |
+| Steps in groups that say what they came to | partly | a plain list, the last 40. Missing: ten files read as one line | TimelineWorkGroupRows |  |
+| A step opens to its command, its output and how long it took | partly | Missing: whether it failed, and output while it runs | TimelineWorkEntryRow, CommandOutputPanel |  |
+| From an edit straight to the change it made | missing |  | Open diff |  |
+| What it thinks | there |  |  | “what an agent thinks shows where you want it, and how full its memory is” |
+| Its own list of steps, beside the thread | missing |  | ThreadDetailsTasks |  |
+| Questions with choices, by press, by digit or in your own words, also with files | there |  | ComposerPendingUserInputPanel | “a digit answers what needs you here, and only once you can have read it”<br>“your own words answer what was asked last, or go to the captain while it works, or go on after it” |
+| Several questions in one card | left out | each question is an ask of its own here, so each can wait or be answered alone | ComposerPendingUserInputPanel |  |
+| Your yes before something happens | there, its own way | the plan first, and a look before main, in place of a yes to each command | TimelinePendingApprovalRow | “a plan waits for you, and can lose a part before it starts”<br>“a plan waits for your word, and a change for your look”<br>“look first: what is green waits for you, goes back with your words, and lands when you say so” |
+| The plan as parts you can leave out | there |  | ProposedPlanCard | “a plan waits for you, and can lose a part before it starts” |
+| Who works on it, live, and one of them beside the thread | there |  | ThreadSubagentsPanel | “the crew comes, asks you once, lands all of it, and the captain says so” |
+| Stop all, stop one, let go on | there |  | thread.stop | “SC-5 you take work away from its holder, and another gets it” |
+| Go back to an earlier message and change it | left out | toron's record only grows; landed work is taken out again as new work | useTimelineRewind |  |
+| Find inside this thread | missing |  | chat.find |  |
+| Jump from one of your messages to the next, with a small map | missing |  | thread.previousTurn, TimelineMinimap |  |
+| Where the page stands | partly | opens at the end or your last words, follows when you are near the end. Missing: a button to the end, and the place you left | useTimelineFollow, useTimelinePositionRestore |  |
+| When something was said | partly | "5 min ago" at your words. Missing: the exact time, and for the answers | formatChatTimestampTooltip |  |
+| Copy an answer or a piece of code | there |  | MessageCopyButton | “an answer and a piece of code are copied as they stand” |
+| Copy your own message | missing |  | TimelineUserMessageRow |  |
+| Quote an answer or what you marked in it | partly | Missing: a remark with the quote, several quotes, and the way back to it | AssistantSelectionToolbar, citations |  |
+| Read an answer aloud | partly | with a voice of the device. Missing: pause, speed, from a word on, and the place shown | ReadAloudBar |  |
+| Voices from a service, or from large models on your machine | left out | costs money, or needs a big download | ReadAloudSettingsSection |  |
+| What it changed, file by file with counts | there |  | ChangedFiles | “a patch reads as its files” |
+| What there is to know beside a thread | partly | machine, captain, crew, changes, mail, panes, memory. Missing: choosing which | ThreadDetailsCard |  |
+| How full its memory is | there |  | Context window | “what an agent thinks shows where you want it, and how full its memory is” |
+| At a limit: who waits, until when, who takes over | there, its own way | goes on by itself, with a model you named | UsageLimitRecoveryBanner | “a stand-in goes on for a crew that is at its limit, and nobody is stuck”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
+| What stands in the way of a project | there |  | ThreadErrorBanner | “when no pane opens, the thread says what is in the way until one does” |
+| How long it has been at it, while it works | missing |  | AgentElapsed |  |
+| Answers with a drawing, a chart or a small page in them | missing | needs a wall round what agents write | HtmlRenderFrame, McpAppFrame |  |
+| Very long threads | partly | the oldest wait behind a button in steps only. Not measured | virtualized rows |  |
+| Servers that its agents started, with their address | missing |  | ThreadServersPanel |  |
+| What waits its turn, said at once after all, or taken back | there |  | QueuedRunsControl | “words wait their turn when you want that, and may be said at once after all”<br>“a change that waits for the end of a turn says so, and can be had at once” |
+| Shorten its memory now, or begin a fresh session in the same thread | missing | only Claude Code's own limit can be set | /compact, /clear |  |
+| A goal it works towards until it is met | left out | an ask only ends when it is on main and its check passes | /goal |  |
+| Go on with it on another machine | there, its own way | the whole project moves, with all that is under way | ThreadHandoffDialog | “a project goes to live on another machine with all that it is, and comes back”<br>“a project moves to another machine when you say so, and comes here without one only when you call that lost” |
+| A next message suggested by a model | left out | an extra call after each turn | usePromptSuggestion |  |
+| A thread in a window of its own | left out | still a trial in t3code; a second tab does it | ThreadPopoutHost |  |
+
+## The message box
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Grows with your words, keeps them for each thread, also after closing | there |  | composerDraftStore | “the thread you were in is there again after the page was closed”<br>“two windows of one browser keep each other's drafts” |
+| Send with Enter, or with Cmd or Ctrl and Enter | there |  | sendShortcut | “Enter sends, or makes a new line where you want Cmd and Enter for that” |
+| While it works: at once or in turn, and the other way by one key | there |  | followUpBehavior | “words wait their turn when you want that, and may be said at once after all” |
+| What waits, from the keyboard | partly | Missing: send the first by key, and change one that waits | thread.steerQueuedMessage, editQueuedMessage |  |
+| Put words by and take them back | partly | the last one only. Missing: a list to choose from, with files | ComposerStashMenu |  |
+| Bring back what you sent | partly | the last one only. Missing: all of them, up and down | composerPromptHistory |  |
+| Files: picked, pasted, dropped | partly | 20 MB each, as words in the field. Missing: chips with a picture, progress, taking one out | ComposerAttachmentStrip |  |
+| A very long paste becomes a file | there |  | long paste | “a very long paste becomes a file, and a short one stays words” |
+| Lists, quotes and code while you write | partly | a preview above the field. Missing: the next list line by itself, Tab to move it in, marks round what is chosen | composer rich text |  |
+| Name a thread, an agent or a file with @ | there |  | composerThreadItems | “an @ names what is picked and leaves you where you were” |
+| Name a pull request with # | left out | toron has none of its own | pullRequestComposerTrigger |  |
+| Commands with / | partly | workflows, things to run, automations, this project's skills. Missing: your own skills, and the harness's own commands | ComposerCommandMenu |  |
+| Choose the model: search, stars, hidden ones, your own names, accounts | there |  | ProviderModelPicker | “a harness with more than one account shows them where a model is chosen”<br>“a captain is made from what is there, and nothing that costs by the call is chosen for you” |
+| How hard it thinks | there |  | TraitsPicker | “a level is offered only where the harness names one, and goes along to the model that has it too” |
+| One level more or less by a key | missing |  | composer.increaseEffort |  |
+| Faster at a higher price | left out | costs extra, and the three harnesses do not offer it in their lists | TraitsSpeed |  |
+| What agents may do | there, its own way | any command or only the checks, for each project | ComposerPermissionsSection | “only a command that can do nothing but tell is run unasked” |
+| Folder and branch to work in | left out | no folders: one shared code | BranchToolbar |  |
+| Which machine takes it | left out | a project lives on one machine, and can move | LoadBalancingSettings |  |
+| Which captain gets it | there, its own way |  |  | “the crew is chosen from the message box” |
+| A pasted key is kept out of the conversation | there, its own way | all kinds that t3code knows, held against it by `beside`, and also in the middle of other words; four more kinds | pastedSecrets | “a pasted key is known by its shape and called what it is, and a long name that begins like one is none”<br>“something like a key stays out: of what is sent, of this browser, and by name in the words” |
+| Collect remarks on several lines and files, and send them as one message | missing | each remark goes to its author at once | reviewCommentContext |  |
+| Dictation | left out | a phone's keyboard has its own | ComposerSpeechButton |  |
+| Links that open toron with words filled in | missing |  | promptLinks |  |
+
+## The text of messages
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Headings, lists, tables, tasks, links, safe from what agents write | there |  | ChatMarkdown | “marks show how they will read while you type, plain words do not” |
+| Code | partly | with a copy button. Missing: colors, the language, long lines broken, long pieces folded | MarkdownCodeBlock |  |
+| A file named in an answer opens at its line | missing |  | MarkdownFileLink |  |
+| Pictures | partly | they show. Missing: large by a press, next and before, films and sound | ExpandedImageDialog |  |
+| Tables | partly | they scroll. Missing: copied as a table | MarkdownTable |  |
+| Copied text keeps its marks | missing | it copies what you see | MarkdownCopy |  |
+| Formulas | missing | off by default in t3code | renderMath |  |
+| Diagrams written as Mermaid | missing |  | MermaidDiagram |  |
+| Arabic and Hebrew from right to left | missing |  | textDirection |  |
+| A link to a thread shows its name and how it stands | missing |  | MarkdownThreadLink |  |
+
+## Files and changes
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Every change of a thread, piece by piece, file by file | there | right in 19,025 files of 791 real commits | DiffPanel | “a patch reads as its files”<br>“what an author says of a change's readers is kept apart from the change” |
+| Below each other or side by side, two sets of colors, long lines, spaces alone, folded | untested |  | diffLayout and the like |  |
+| Colored by language | there |  | pierre diffs | “code in a change and in a file is colored by its language” |
+| Changes by branch and before they are committed | left out | there is one shared code, and every change on it is a piece of work | diff sources |  |
+| What landed lately in a project, commit by commit | missing |  | Commits |  |
+| A remark on a line, to whoever wrote it | there, its own way |  | DiffCommentAnnotation | “words about a line go to who wrote it” |
+| A remark on several lines | missing |  | diffTextSelection |  |
+| Show the lines between two changes | missing |  | collapsed context |  |
+| The files of a change as a tree, tests left out | missing |  | DiffFileTree, useHideTestFiles |  |
+| Find inside the changes | missing |  | find in diff |  |
+| One whole file | partly | colored, 5,000 lines. Missing: opening at a line, copying its path | FilePreviewPanel |  |
+| Look through the project's folders | missing | the finder has the names only | FileBrowserPanel |  |
+| Search in the text of all files | missing |  | projectSearch.toggle |  |
+| Pictures, PDF, tables and Markdown as they look | missing |  | components/files |  |
+| Change a file by hand in the app | left out | what goes to main passes the checks; your editor is one press away | file editing |  |
+| Open in your editor | untested | five editors | editor.openFavorite |  |
+| The changes come up by themselves when a turn ends | missing |  | proactivePanelsEnabled |  |
+| Make the panel beside a thread wider or full | missing |  | rightPanel.toggleMaximized |  |
+| Take back what landed | there, its own way |  |  | “undo: what landed is taken out again as work of its own, and what landed after it stays”<br>“only what landed can be taken back, and that is work like any other” |
+
+## Settings, look and keys
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Pages with a search over all of them | there |  | SettingsSidebarNav | “words on every page of the settings stay inside what cuts them off, and lines do not lie on each other” |
+| A project's own over all projects, and back again | partly | Missing: what is set differently on your machines | SettingInheritance |  |
+| Light, dark, or as the machine | there |  | colorScheme | “how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes” |
+| Colors | partly | four sets and seven accents. Missing: other ones for light and dark, your own, taking over a VS Code theme, a picture behind | ThemeSettings |  |
+| Contrast and glass | there |  | glassOpacity | “how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes” |
+| Fonts and sizes | partly | four fonts, one for code, three sizes. Missing: any font, and one for the message box | TypographySettings |  |
+| Width of a conversation | there |  | chatWidth | “how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes” |
+| Less motion | there |  | panelAnimations | “how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes” |
+| Your own keys | partly | 15 commands. Of 81 that t3code has, 14 are there, 28 have nothing to do here, and 39 are missing | KeybindingsSettings |  |
+| Keys that hold only somewhere, and a key for a thing to run | missing |  | when conditions, script.{id}.run |  |
+| Menus and buttons show their key | missing |  | shortcutLabel |  |
+| Through all parts of the page without a mouse | missing |  | workspace.focusNext, arrows in the list |  |
+| Read by a screen reader | partly | every button has a name. Missing: that work began, needs you or ended, and the Mac app says nothing | ThreadActivityAnnouncer |  |
+| Other languages than English | left out | until you want one | i18n |  |
+| 12 or 24 hours | partly | as the machine has it, in automations. Missing: your choice | timestampFormat |  |
+| Sure before: put away, stop, undo | there |  | confirmations | “you are asked first before what you want to be sure of, and only then” |
+| Harnesses: used or not, where, with what words and environment, more accounts, models | there |  | ProviderInstanceDetail | “an account has an environment of its own, and one that nobody named has none”<br>“a version is found however a program puts it” |
+| Installs and updates harnesses | left out | it puts things on your machine; versions show | ProviderUpdatesAction |  |
+| MCP servers | partly | for each project, tried by a press. Missing: for all projects at once, and signing in to one | ToolsSettingsPanel |  |
+| First model and what stands in for it | there |  | fallbackModel | “another model stands in”<br>“a captain is made from what is there, and nothing that costs by the call is chosen for you” |
+| Goes on after a limit, keeps the machine awake, starts when you sign in | there |  |  | “an agent goes on when its limit opens, or waits for your word if you want that”<br>“what a sign-in starts is what was asked for, whatever the folder is called” |
+| Notices: when needed, also when done, or never | there |  | NotificationSettings | “you are told what is over by the same rule as your phone: not what you ended, and a workflow once”<br>“a phone hears of what is done only if it asked for that, and always of what waits”<br>“you are told of what needs you once, and not again after a restart” |
+| When two ask you in the same words, and when what you asked for is done | partly | it rings once, and not at all. The first is mended in a copy | ThreadNotificationCoordinator |  |
+| A sound of its own | missing |  | notifications and sound |  |
+| A project's name, color and place | partly | Missing: a picture | ProjectIconPickerDialog |  |
+| Things to run by a press | there |  | ProjectActionsSettings | “a button for each thing to run, which runs it in a pane beside the thread” |
+| Keys kept for a project | there, its own way | blanked out where a command prints them | SecretsSettings | “something like a key stays out: of what is sent, of this browser, and by name in the words”<br>“a kept key is there for commands, and blanked out where one prints it” |
+| What is wrong, and how much is stored | partly | toron doctor in a terminal. Missing: a page | DiagnosticsSettings |  |
+| A newer toron, seen and taken from the app | missing |  | UpdateEverythingDialog |  |
+
+## Usage
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| What each thread took, and each model | there, its own way | steps and tokens; for each model also what landed and what came back |  | “what a thread took shows” |
+| By day, week and month, by model and by project, as a picture | missing |  | usage page |  |
+| What it would cost at list prices, with your own prices | missing |  | Usage cost, Model prices |  |
+| What the cache saved | missing |  | Cache savings |  |
+| What is left of your subscriptions | missing | reads the sign-ins of your agents, so only with your yes | Usage Limits |  |
+| Buying back a limit, and a story of your year | left out |  | Reset credits, Wrapped |  |
+
+## Projects, machines, phone, and work by itself
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Add a project: new, a folder, from GitHub or any address, on another machine | there |  | CommandPaletteAddProject | “a new project goes on to its captain, wherever it is”<br>“a name for a folder comes from what was typed or from an address” |
+| First page that says what is there and what is not | there |  | Welcome page | “the first page says what is there and what is not, and how a project gets here” |
+| Bringing in old conversations of other tools | left out | they stay where they are | conversation import |  |
+| Machines: how each stands, several ways to it, its name, newer toron put there | there |  | ConnectionsSettings | “a machine shows how far it is, what stops it, and which way is in use”<br>“a machine that is off is away, and one that turns you down says why” |
+| A phone let in by a code, put out again, gone after 30 days | there |  | pairing | “a phone is let in by a code that runs out”<br>“a code opens the door once, for five minutes, and closes it to a guesser”<br>“a code for the camera is the one another reader could read” |
+| Laid out for a phone, moved by finger, on the home screen | there | seen in a real browser of a phone's size, not on a real phone | mobile app | “every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger” |
+| Rings when the app is closed | there |  | push | “a phone is rung only through its maker” |
+| What you say while the way is gone | partly | tried again for some seconds, then back in the field. Missing: waits and goes by itself | offline queue |  |
+| Guests by a link | left out | for one person | guest links |  |
+| Automations: days, intervals, once, cron, places, one thread or new, plan first, made up for, history | there | the same times as t3code on 240,000 random days, but for the hour that clocks leave out in spring | ScheduledTasksSettings | “an automation is made, started by hand, paused, changed and deleted”<br>“through a whole year every day has its run, and no time has two”<br>“no more in a day than you want, and what was missed only if you want it” |
+| Started from outside by an address | left out | needs a public address; toron asks GitHub itself | webhooks |  |
+| A run that found nothing puts itself away | there, its own way | it leaves its thread as it was instead of putting it away; and one that keeps failing stops and asks you | Quiet runs | “an automation that found nothing is out of the way at once, and leaves what it told you before as it was”<br>“an automation that found nothing is no news, and one that failed, landed something or asked you is”<br>“an automation that keeps failing stops and asks you once, and goes on when you say so” |
+| Workflows | there, its own way | in Markdown, with your yes and waits | workflows | “a workflow is written, run and followed in its thread”<br>“a workflow: a word of its captain, a script, your say, and what each came to goes on to the next” |
+| A terminal of your own, a browser, phones to try on | left out | Rex is your terminal; browser and phones were left out on December 23 | ThreadTerminalDrawer, preview, device |  |
+| Sends its makers how it is used | left out | toron sends nothing anywhere | TelemetrySettings |  |
+| Pages for pull requests and issues | left out | later, if you want them | components/pullRequest, issue |  |
+| An app for the Mac | there, its own way | without a browser in it | desktop | “the sidebar and the page stand side by side with a gap, and their tops and bottoms are in line”<br>“in the smallest window there is nothing to press or read that cannot be reached, however long the lists” |
+
+## Words and state on their way
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| What happened is written down before anybody is told | there | one log that only grows, each line with its sum | EventSink, OrchestrationEventStore | “power loss at every write and sync keeps every acknowledged commit” |
+| One place decides, one after the other, and does nothing outside while it decides | there |  | Orchestrator, EffectWorker | “long random runs” |
+| A word that is sent twice counts once | there |  | CommandReceiptStore | “what is said again under the same name counts once, also over a restart” |
+| A page goes on where its line broke off, and from a snapshot when it knows too little or too much | there |  | replay cursor, eventLogId | “the feed goes on where it broke off”<br>“a machine's logs go on where each of them stopped” |
+| What a page has worked out is held against what the engine has | there, its own way | t3code sends worked-out rows, so its pages work nothing out | shell and thread projections | “a page that came to another world than the daemon goes by the daemon's” |
+| A newer program, an older page: the page loads again, once | there |  | server version handshake | “a page goes only when the app it is from is another one”<br>“a page knows when the app is another program by now, and the daemon says what its own world is” |
+| Words that another version does not know do no harm | there |  | Schema decoding defects, capabilities | “a project whose toron goes by other rules is shown as that one says, and never worked out here” |
+| The line is tried again by itself, less and less often, and at once when a page comes up again | partly | at most 5 seconds apart. Missing: at once when the device wakes or its net comes back | connection supervisor |  |
+| A line that is dead but open is found out | untested |  | socketHeartbeat |  |
+| What a page had stays readable while the way is gone, also after it was closed | partly | an open page stays as it was. Missing: a page opened without a way shows nothing | cached projections, clientPersistence |  |
+| What goes over the net is packed small | missing | the app and each feed go as they are | httpCompression, socket compression |  |
+| A page asks only for what changed of the app's own files | missing | each opening takes all of it again | httpConditional |  |
+| A long history does not come whole | partly | from the last snapshot on, but with every ask there ever was. Missing: old ones only when somebody looks | getOlderSettledThreads, history pages |  |
+| Two windows of one browser keep each other's drafts | there |  | composerDraftStore | “two windows of one browser keep each other's drafts” |
+| Two who change the same thing at once: neither undoes the other's | there |  | settings patches | “saving a captain undoes nothing that was changed elsewhere, and says so where both changed the words”<br>“saving a workflow or an automation undoes nothing that was changed elsewhere”<br>“two windows that add to the same list at once both get what they want” |
+| The clock of the machine counts, not the one of the device | there |  | server-owned settlement | “the clock of toron's machine counts, not the one of your phone” |
+| Notices go away once it is answered elsewhere | there |  | notification dismissal | “a phone that asks what it was rung for after you answered elsewhere hears that nothing waits” |
+| A page that breaks says so, and leaves a line with its own machine | missing |  | server.reportClientError |  |
+
+## Agents and their sessions
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| A session is started, found again and gone on with after a crash or a restart | there |  | ProviderRuntimeRecoveryService, RestartContinuation | “whoever is taken on is there, comes back, and stays away only when you send it”<br>“SC-11 a question to you waits through kill -9 and goes on with your answer” |
+| It gives up after some crashes in a row, and says so | there |  | crash recovery cap | “SC-18 an agent that never comes up is reported”<br>“what does not come up is given up on, and tried again later” |
+| Never goes on by itself with what waits for you, was put off or stopped | there |  | RestartContinuation | “an agent goes on when its limit opens, or waits for your word if you want that”<br>“SC-11 a question to you waits through kill -9 and goes on with your answer” |
+| A limit is known as one, with its time, and it goes on after that | there |  | usageLimitRecovery | “a harness's own words about a failure are read for what they mean”<br>“a reset time is taken from what the provider said”<br>“an agent goes on when its limit opens, or waits for your word if you want that” |
+| Another model or harness in the middle: what it needs to know goes along | there, its own way | its brief is worked out of the log | ProviderSwitchService, ContextHandoffService | “a captain on a new model is not rung in its old session” |
+| Words into the middle of a turn, or after it | there |  | queued runs, steer | “SC-27 a word of yours reaches an agent in the middle of its turn”<br>“a word on what is under way reaches the captain in its turn, and its answer comes back” |
+| Stop, and end it when it does not listen | untested |  | run.interrupt, forceStopThread |  |
+| Idle sessions are ended after a while | left out | agents last here, and you see them; you can send one away | idle session cleanup |  |
+| What an agent left running when its turn ended is known, and shows | missing |  | background work, subscribeDiscoveredLocalServers |  |
+| What each step was, what it gave, how long, and whether it failed | partly | missing: whether it failed, and output while it runs | turn items, CommandOutputHub |  |
+| What it took: steps, tokens, how full its memory is | there |  | turnUsageCheckpoints | “what a thread took shows” |
+| Going back to an earlier turn, forks, side chats | left out | the record only grows | CheckpointRollbackService, thread.fork |  |
+| Yes or no to each command of an agent | left out | toron's own way: what they may run is set for each project, a plan before and a look after | runtime requests |  |
+| Agents of an agent: who works for whom | there | the crew. What a harness starts inside itself shows as a step | subagents, DelegateLaunches | “a captain, its crew, their processes and all that can happen to them” |
+| Helpers of a harness that toron does not know, over a protocol | left out | left out by your word: no ACP | ACP registry |  |
+| Its memory shortened by itself when nobody waits | missing |  | IdleCompactionService |  |
+| An agent is told apart from you, in what it says and may do | there, its own way |  | auth scopes, MCP access levels | “SC-29 a stranger, and an agent that was replaced, are not heard”<br>“toron itself does not hand an agent the key that opens the app as you” |
+
+## Code
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Which files there are, without what git ignores | there |  | WorkspaceEntries, IgnorePatterns | “any file can be found and shown” |
+| Words in all files | missing |  | projects.searchContents |  |
+| One file, read safely | there |  | projects.readFile | “any file can be found and shown” |
+| Writing a file from the app, folders for each thread, branches, checkpoints, stacks | left out | one shared code; what lands passes the checks | writeFile, worktrees, checkpointing |  |
+| What a piece of work changed, exact in odd files too | there |  | review.getDiffPreview | “a patch reads as its files” |
+| Git of yours in the way: hooks, settings, signing, odd names | there |  | gitIndexLock, core.hooksPath | “however you have set git for yourself, work lands the same” |
+| What others push comes in, and yours goes out when you say so | there |  | vcs.pull, VcsStatusBroadcaster | “main is kept one with the remote you name, and what cannot go together is left to you” |
+| A clone that takes long shows how far it is, can be stopped, and tried again | partly | missing: how far, stopped | ProjectCloneTracker |  |
+| A new project made, and put on GitHub if you like | there |  | projects.createNew, publishRepository | “a new project goes on to its captain, wherever it is” |
+| Not signed in at GitHub: said, with what to do | partly | missing: signing in from the app | sourceControl.signInStart |  |
+| Files you hand over: kept outside the code, picked up by name | there |  | attachmentStore | “a file that was handed over shows from its own project, and by its name” |
+| Files nobody needs any more are cleared away | missing |  | runStorageCleanup |  |
+| Open in an editor, also for a machine far away | partly | missing: far away | shell.openInEditor, RemoteOpenTargets |  |
+| Other places than GitHub: GitLab, Bitbucket, Azure, Forgejo | left out | you use GitHub; any git address clones and pushes | source-control-* |  |
+| Pull requests and issues as things of their own: checks, reviews, stacks, trackers | left out | work lands on main itself | pullRequests.*, issues.* |  |
+
+## The program on its machine
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| One program for one home, also when two start at once | there |  | loopbackClaim, serverOwnership | “two that bring toron up at once leave one app, and both find it”<br>“SC-25 one toron for a repository, from a folder in it and from a linked worktree” |
+| Starts when you sign in, and again when it dies | there |  | bootService | “what a sign-in starts is what was asked for, whatever the folder is called” |
+| Keeps the machine awake while somebody works | untested |  | KeepAwake |  |
+| Whether all it needs is there | untested |  | t3 doctor |  |
+| What it does and what went wrong is written down | partly | when it began and why it ended. Missing: what it did meanwhile, and a log that does not grow for ever | serverLogger, trace file |  |
+| How busy the machine is, and what each agent's programs take | missing |  | ProcessDiagnostics, HostResources |  |
+| How much is stored, and what of it can go | missing |  | getDatabaseStorage, DatabaseMaintenance |  |
+| A newer toron is found, fetched, tried, and taken back when it does not come up | missing |  | selfUpdate, serviceLauncher |  |
+| Sends traces and counts elsewhere | left out | toron sends nothing anywhere | OTLP, AnalyticsService |  |
+| Settings as a file that you edit by hand | left out | one place to set a thing, so that no two can differ | settings.json, keybindings.json |  |
+| What an administrator sets for many people | left out | for one person | ManagedPolicy |  |
+| A log of an older toron still opens | there |  | Migrations | “a new build of toron takes over the world as the old one left it”<br>“whoever follows the world sees what an older toron wrote as this one does” |
+| Full disk: said, and nothing half written | there |  | ServerPersistence errors | “power loss at every write and sync keeps every acknowledged commit” |
+
+## Who gets in, and ways to a machine
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| A device is let in once by a code, has a key of its own, can be put out | there |  | PairingGrantStore, SessionStore | “a code opens the door once, for five minutes, and closes it to a guesser” |
+| Keys do not stand in addresses, and other pages of the browser get nothing | untested |  | tickets, httpCors |  |
+| What each device may do | left out | comes with phase 10 and 11, as grants for devices and bots alike | auth scopes |  |
+| Over your own private net, over ssh, and the better way when there is one | there |  | Tailscale, ssh | “the way in through a tailnet is read from what Tailscale says”<br>“an address is copied from only when git cannot take it for something else”<br>“what is typed for a machine is an address and nothing else” |
+| Over a server of its makers | left out | needs a public server | T3 Connect, relay |  |
+| A phone is rung with the app closed, and nobody on the way learns why | there |  | web push, relay delivery | “a phone is rung only through its maker” |
+| Keys that agents' programs need, and never see in words | there |  | ServerSecretStore, SecretResolver | “a kept key is there for commands, and blanked out where one prints it” |
+| An agent asks for a key, and you give it past the conversation | missing |  | secrets.answerRequest |  |
+| Keys from 1Password and the like | left out | needs its sign-in on each machine | secret-provider-* |  |
+| Agents of one machine work with those of another | there, its own way | letters between captains | peer links | “what captains of two projects write each other is in the thread it was for, and one from there begins one”<br>“one project writes to another, and whatever carries it is late, twice there, or gone” |
+| Work goes on on another machine | there, its own way | the whole project | thread handoff | “a project goes to live on another machine with all that it is, and comes back” |
+| Guests with a link | left out | for one person | GuestShareService |  |
+
+## What it does by itself
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Times by the clocks of a place, also when those change | there |  | Schedule, HostTimeZone | “the hour on the wall stays, whatever the clocks do”<br>“a time that comes twice counts the first time, unless it is for every hour”<br>“a routine is due by the clocks it was given, and one that is changed keeps its turn” |
+| One made up for after sleep, never two at once | there |  | ScheduledTaskService | “a routine asks when its time has come, one at a time, and no time twice”<br>“SC-24 what comes back by the clock and was missed comes once” |
+| A script decides whether there is anything to do before an agent is woken | there, its own way | a script that can't even be started is a failure that you hear of, and not a silent no | gate script | “an automation whose script says that there is nothing to do wakes nobody, and without its word nobody is woken either”<br>“the script of an automation is asked in the project's folder at its time, with its keys, and what it says goes”<br>“a script that was cut off with toron is asked again” |
+| Workflows that go on where they were | there |  | workflows.* | “whatever happens to a run in whatever order, no step is done twice and none gets lost”<br>“scripts hand on what they say and leave, and a toron that dies beside one finds it done once” |
+| Something on GitHub starts one | there |  | webhooks | “GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts” |
+| Threads put themselves away | there |  | ThreadSettlementService | “a finished thread goes out of the way after as long as you said, unless you brought it back” |
+| An agent sets an automation for you, or changes one | missing |  | MCP schedule_task |  |
+
+## Harnesses and their tools
+
+| It | State | More | In t3code | What stands for it |
+| --- | --- | --- | --- | --- |
+| Which are there, which version, signed in or not, without starting anything | there |  | ProviderRegistry, passive probes | “a version is found however a program puts it” |
+| Their models, as they name them, with what each can | there |  | model catalogs | “each harness's own list is read as it writes it” |
+| Signing in to one from the app | partly | its pane asks you. Missing: in the app itself | provider.auth.* |  |
+| Puts them on your machine, or updates them | left out | it changes your machine; versions show | provider.install, updateProvider |  |
+| Several accounts of one, each apart | there |  | provider instances | “an account has an environment of its own, and one that nobody named has none” |
+| Your own MCP servers, passed on without their keys | there |  | McpGateway | “a server gets the keys its line names, and no others”<br>“tools of two servers never go by one name, and every name is one that models take” |
+| Signing in to an MCP server that wants it | missing |  | mcpGateway.signIn |  |
+| Tools of toron for its agents: ask, answer, read, change, send | there |  | OrchestratorMcpService | “every tool is on offer, with what it takes” |
+| Tools to drive a browser, a phone or widgets on a home screen | left out | Rex and your own servers do that | preview, device, homeWidgets |  |
+| An agent shows a page or a chart that it made | missing |  | HTML toolkit |  |
+| From a terminal: all that the app can | there |  | t3 cli | “the terminal inbox shows what needs you, and a key answers it” |
+
+## Only in toron
+
+| It | State | What stands for it |
+| --- | --- | --- |
+| One owner for every ask, and nothing lost or done twice | there | “long random runs”<br>“SC-12 a burst of 1,000 asks: none lost, none twice” |
+| One shared code, and only green work on main | there | “the tip is main with every green change on it, whatever happens”<br>“SC-8 without its proof nothing lands”<br>“whenever main moves during a change, what others did stays theirs” |
+| Captains with crews of several kinds, in panes that you can type into | there | “a crew of two kinds, one of which does not start: the other does its work”<br>“what an agent asks in a turn that you began at its pane is for you, and only then” |
+| Agents that last through crashes, restarts and limits | there | “whoever is taken on is there, comes back, and stays away only when you send it”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
+| Captains who write to each other, across projects and machines | there | “one project writes to another, and whatever carries it is late, twice there, or gone”<br>“six letters for one thing you want, and six more when you say something” |
+| Projects that move between machines and never live twice | there | “worlds where a project moves between machines”<br>“a project goes to live on another machine with all that it is, and comes back” |
+| Your plan first, and your look before main | there | “a plan: nobody starts before you say so, and what you leave out never does”<br>“look first: what is green waits for you, goes back with your words, and lands when you say so” |
+| Workflows, automations and starts from GitHub | there | “a workflow: a word of its captain, a script, your say, and what each came to goes on to the next”<br>“GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts” |
+| What was settled without you, and turning it round | there | “what lands is read, a day of it comes to you without what is no longer true, and turning it round is asked of the captain” |
+| Taking landed work out again | there | “undo: what landed is taken out again as work of its own, and what landed after it stays” |
+| A verifier who tries what is done before you hear of it | there | “a verifier tries what is done before you hear of it, and what it finds wrong goes back”<br>“you hear that it is done once it was tried, and what was found wrong goes back first” |
+| An adviser who is asked before what is hard to take back | untested |  |
+| A captain's chair for somebody outside, and a door that lends only talk | there | “somebody from outside leads, looks in when they like, and misses nothing”<br>“a bot elsewhere leads a captain through the door, and the door keeps to its key and its cap”<br>“a bot elsewhere with a crew of its own has something built, once you let its check run here” |
+| Done means that something was done: a check that passes already is refused | there | “a clean-up whose check was wrong can be given one that passes now and has to go on passing”<br>“what another agent built and git ignores does not make a good check pass already” |
+| Nobody speaks as you, and nobody answers over words it was not given | there | “toron itself does not hand an agent the key that opens the app as you”<br>“of two answers that an agent gives in one breath, neither goes out over words it was not given” |
+| What somebody put on main past toron has its name | there | “what lands past toron is named by the daemon, and what it landed itself is not” |
+| An app for the Mac without a browser in it | there | “the sidebar and the page stand side by side with a gap, and their tops and bottoms are in line” |

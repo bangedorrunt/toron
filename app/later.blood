@@ -1,0 +1,119 @@
+/// Threads that you put off: what brings one back, and where you pick the time and the menu's rows.
+namespace app
+
+/// What a dialog knows of the time you pick: a day and a time, or so long from now.
+pub struct Pause { span: bool = false, date: str = "", time: str = "", n: str = "2", unit: str = "hours" }
+
+const UNITS: [(str, str, i64); 3] = [("minutes", "Minutes", 1), ("hours", "Hours", 60), ("days", "Days", 1440)]
+const MOST_ROWS: u64 = 8
+const LONGEST: i64 = 43_200
+
+/// Since you put it off it came back, and you have not looked yet.
+fn Model.is_back(m: Model, r: Room, t: Vec<u64>) -> bool { m.woke(r, t) is .Some(_) }
+
+/// The menu's rows as you set them: `after 60,tomorrow 09:00`.
+fn Model.offers(m: Model) -> Vec<flow.Offer> {
+    let all: Vec<flow.Offer> = []
+    for x in m.pref("later").split(",") { if flow.Offer.read(x) is .Some(o) { all.push(o) } }
+    all
+}
+
+fn Model.hour(m: Model, time: str) -> str { if m.twelve && time.len() >= 5 { let i = time.len() - 5; "${time[..i]}${by_twelve(time[i..])}" } else { time.clone() } }
+
+/// What is noted of a thread that you put off until `at`: that time, and what needed you in it by then.
+fn Model.until_then(m: Model, at: i64, room: str, ask: u64) -> str {
+    let r = m.room_of(room)
+    "$at${if r.thread(ask) is .Some(t) { std.text.join([" $c" for c in r.calls(t)], "") } else { "" }}"
+}
+
+/// For the thread that the menu is about, or for all that you chose.
+fn later_menu(m: Model) -> Vec<Node> {
+    let many = !m.several.is_empty()
+    let (room, ask) = if m.subject() is .Some(.Thread { room, ask }) { (room.clone(), ask) } else { ("", 0u64) }
+    if !many && room == "" { return [] }
+    let rows: Vec<Node> = [words("div", "lab", if many { "Show these threads again" } else { "Show this thread again" })]
+    for x in flow.menu(m.offers(), m.clock, m.now) { rows.push(pick(x.label, m.hour(x.hint), false, if many { .Many(.Off(x.until)) } else { .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) } })) }
+    if !many { rows.push(pick("Another time", "", false, .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false })) }
+    rows.push(words("div", "lab", if many { "They wait under Later, and one comes back before that if something new in it needs you. Work goes on." } else { "It waits under Later and comes back before that if something new in it needs you. Work in it goes on." }))
+    rows
+}
+
+/// The time that stands in the dialog, if there is such a time and it is still to come.
+fn Model.until(m: Model, p: Pause) -> Option<i64> {
+    if !p.span { return flow.at_date(m.clock, m.now, p.date, p.time) }
+    for (key, _, n) in UNITS { if key == p.unit { return flow.in_span(m.now, p.n, n * flow.MINUTE) } }
+    .None
+}
+
+priv fn part(kind: str, field: str, now: str, name: str) -> Node { .El(El { tag: "input", attrs: [("class", "inp"), ("type", kind.clone()), ("aria-label", name.clone()), ("value", now.clone())], on: [("input", .Pause { field: field.clone(), value: "" }), ("Enter", .Ok)] }) }
+
+fn until_sheet(m: Model, d: Dialog) -> Node {
+    let p = d.pause
+    let rows: Vec<Node> = [el("div", "slide pills", [words("button", if p.span == span { "tab on" } else { "tab" }, name).with("aria-pressed", if p.span == span { "true" } else { "false" }).when("click", .Pause { field: "span", value: if span { "yes" } else { "no" } }) for (span, name) in [(false, "Day and time"), (true, "For so long")]])]
+    rows.push(el("div", "pair2", if p.span { [part("text", "n", p.n, "How long").with("inputmode", "decimal"), listed("Of what", p.unit, [(key.clone(), name.clone()) for (key, name, _) in UNITS], .Pause { field: "unit", value: "" })] } else { [part("date", "date", p.date, "Day").with("min", m.clock.shows(m.now)[..10].clone()), part("time", "time", p.time, "Time")] }))
+    rows.push(news(d))
+    rows.push(el("button", "pick", [icon("settings"), words("span", "grow", "Change the times in the menu")]).when("click", .Go(.Settings { tab: "general" })))
+    sheet("Show this thread again", [el("div", "bd", rows), feet(d, "Put it off", true)])
+}
+
+fn Model.pausing(mut m: Model, field: str, value: str) {
+    let d = m.dialog.clone() ?? return
+    match field { "span" => d.pause.span = value == "yes", "date" => d.pause.date = value.clone(), "time" => d.pause.time = value.clone(), "n" => d.pause.n = value.clone(), _ => d.pause.unit = value.clone() }
+    d.why = ""
+    m.dialog = .Some(d)
+}
+
+// The rows, in the settings
+
+/// The rows in the order of the menu, those that are over for today last.
+fn Model.sorted(m: Model, all: Vec<flow.Offer>) -> Vec<flow.Offer> {
+    let out: Vec<(i64, flow.Offer)> = []
+    for o in all { let at = if o.row(m.clock, m.now) is .Some(x) { x.until } else { flow.NEVER }; let i = out.len(); while i > 0 && out[i - 1].0 > at { i -= 1 }; let _ = try out.insert(i, (at, o.clone())) }
+    [x.1.clone() for x in out]
+}
+
+fn Model.offering(mut m: Model, i: u64, field: str, value: str) {
+    let all = m.offers()
+    if field == "add" {
+        let more = [x.clone() for x in flow.Offer.offered() if !all.contains(x)]
+        if all.len() < MOST_ROWS { all.push(if more.is_empty() { .After(60) } else { more[0].clone() }) }
+    } else if i >= all.len() { return } else if field == "gone" { let _ = try all.remove(i) } else {
+        let (n, unit) = all[i].span()
+        let now = all[i].clone()
+        let next: Option<flow.Offer> = match field {
+            "when" => flow.Offer.read(if value == "after" { "after 60" } else { "$value ${if now is .At(_, _) { now.time() } else { "09:00" }}" })
+            "time" => flow.Offer.read("${now.day()} $value")
+            "n" => .Some(.After(std.num.max(1, std.text.parse_i64(value.trim()) ?? n) * unit))
+            _ => { let to = now.clone(); for (key, _, k) in UNITS { if key == value { to = .After(n * k) } }; .Some(to) }
+        }
+        all[i] = match next { .Some(.After(k)) => .After(std.num.min(k, LONGEST)), .Some(o) => o, .None => return }
+    }
+    m.on(.Put { spot: .Here, key: "later", value: std.text.join([o.key() for o in m.sorted(all)], ",") })
+}
+
+priv fn set(i: u64, field: str) -> Msg { .Offer { i, field: field.clone(), value: "" } }
+
+fn later_rows(m: Model) -> Node {
+    let kids: Vec<Node> = []
+    let all = m.offers()
+    let seen: Vec<i64> = []
+    for i in 0..all.len() {
+        let o = all[i]
+        let whens: Vec<(str, str)> = [("after", "In"), ("today", "Today"), ("tomorrow", "Tomorrow")]
+        for d in [1u64, 2, 3, 4, 5, 6, 0] { whens.push((std.text.lower(DAYS[d]), DAYS[d].clone())) }
+        let line: Vec<Node> = [listed("When", o.day(), whens, set(i, "when"))]
+        if o is .After(_) {
+            let (n, unit) = o.span()
+            line.push(typed_in("input", "$n", "2", "How many", set(i, "n")).with("inputmode", "numeric"))
+            for (key, _, k) in UNITS { if k == unit { line.push(listed("Of what", key, [(a.clone(), b.clone()) for (a, b, _) in UNITS], set(i, "unit"))) } }
+        } else { line.push(.El(El { tag: "input", attrs: [("class", "inp"), ("type", "time"), ("aria-label", "Time"), ("value", o.time())], on: [("change", set(i, "time"))] })) }
+        line.push(words("small", "grow cut", match o.row(m.clock, m.now) {
+            .None => "Over for today"
+            .Some(x) => if all[..i].any({ x => x == o }) { "As the one above" } else if seen.contains(x.until / flow.MINUTE) { "The same time as one above" } else { seen.push(x.until / flow.MINUTE); "${x.label} ${m.hour(x.hint)}" }
+        }))
+        line.push(tool("x", "Take it out", .Offer { i, field: "gone", value: "" }))
+        kids.push(el("div", "pair2 of-later", line).keyed("later $i"))
+    }
+    kids.push(if all.len() < MOST_ROWS { btn("Add a time", "sm", .Offer { i: 0, field: "add", value: "" }) } else { words("small", "faint", "Up to $MOST_ROWS times") })
+    el("div", "", kids)
+}

@@ -1,0 +1,149 @@
+/// What t3code has and toron keeps, as far as no other test stands for it. `PARITY.md` says which test
+/// stands for what.
+namespace app
+
+/// The page knows these marks of its own machine.
+priv fn Model.marked(mut m: Model, all: Vec<(str, str)>) { assert m.feed("0 ${std.json.encode(core.State { marks: [core.Mark { key: k.clone(), value: v.clone() } for (k, v) in all], ..state(["lantern"]) })}") }
+
+/// The titles of the threads in the list, as they stand there.
+priv fn Model.listed(m: Model) -> Vec<str> { [m.title(m.rooms[i], t) for (i, t, _) in m.threads()] }
+
+fn stands_there(n: Node, f: |El| -> bool) -> Option<El> {
+    let .El(e) = n else { return .None }
+    if f(e) { return .Some(e.clone()) }
+    for k in e.kids { if stands_there(k, f) is .Some(x) { return .Some(x) } }
+    .None
+}
+/// The keys that the message box takes.
+priv fn Model.keys_there(m: Model) -> Vec<str> { if stands_there(view(m), { e => e.tag == "textarea" }) is .Some(e) { [k.0.clone() for k in e.on] } else { [] } }
+fn Model.root(m: Model, key: str) -> str { let .El(e) = view(m) else { return "" }; e.attr(key) ?? "" }
+fn Model.button(m: Model, label: str) -> bool { stands_there(view(m), { e => e.attr("aria-label") == .Some(label.clone()) }) is .Some(_) }
+
+test "the list has what needs you first, then what is at work, then the newest, or goes by time or by project" {
+    let m = started("Old and done")?
+    m.log("1", 3000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "never mind" })
+    for (at, text) in [(4000i64, "At work"), (5000, "Newer and done")] { m.log("1", at, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
+    m.log("1", 6000, .Answer { by: core.YOU, epoch: 0, ask: 2, ok: true, text: "never mind" })
+    assert m.listed() == ["At work", "Newer and done", "Old and done"]
+    m.on(.Put { spot: .Here, key: "order", value: "new" })
+    assert m.listed() == ["Newer and done", "At work", "Old and done"]
+    // One that you keep on top stays there, whatever the order.
+    m.marked([("1/0/pin", "yes")])
+    assert m.listed()[0] == "Old and done"
+}
+
+test "a thread gets the name that you give it, and its first words again when you take that back" {
+    let m = started("Make it fast")?
+    m.on(.Ask { kind: .Name { room: "1", ask: 0 }, hub: "", back: false })
+    m.on(.Type("The slow page"))
+    m.on(.Ok)
+    let mark = std.json.decode<core.Mark>(m.out[m.out.len() - 1].body ?? "")?
+    assert mark == core.Mark { key: "1/0/name", value: "The slow page" }
+    m.marked([("1/0/name", "The slow page")])
+    assert m.listed() == ["The slow page"] && m.says("The slow page")
+    m.marked([])
+    assert m.listed() == ["Make it fast"]
+}
+
+test "the oldest threads wait behind a button, but never one that needs you" {
+    let m = started()?
+    for n in 0..50i64 {
+        m.log("1", 1000 + n, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Thing number $n", after: [] })
+        if n != 3 { m.log("1", 1000 + n, .Answer { by: core.YOU, epoch: 0, ask: n.to_u64(), ok: true, text: "fine" }) }
+    }
+    m.on(.New)
+    assert m.says("Thing number 3 ") && m.says("Thing number 49") && !m.says("Thing number 5 ") && m.says("earlier")
+    m.on(.Fold("earlier"))
+    assert m.says("Thing number 5 ") && m.says("Show fewer")
+}
+
+test "a key goes to the next thread of the list and to the one before" {
+    let m = started("One")?
+    m.log("1", 4000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Two", after: [] })
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.on(.Step(1))
+    assert m.at == ASKED
+    m.on(.Step(-1))
+    assert m.at == .Thread { room: "1", ask: 1 }
+    // At the ends it stays.
+    m.on(.Step(-1))
+    assert m.at == .Thread { room: "1", ask: 1 }
+}
+
+test "you are asked first before what you want to be sure of, and only then" {
+    for (key, msg, about) in [("sure_away", Msg.Away { room: "1", ask: 0, on: true }, "Put"), ("sure_stop", .Stop { room: "1", seats: [1] }, "Stop them?")] {
+        let m = started("Make it fast")?
+        if key == "sure_away" { m.log("1", 3000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "never mind" }) } else { let _ = m.wakes(1) }
+        m.out = []
+        m.on(.Put { spot: .Here, key: key.clone(), value: "yes" })
+        m.on(msg.clone())
+        assert m.dialog is .Some(_) && m.says(about) && m.out.is_empty()
+        m.on(.Ok)
+        assert m.dialog is .None && !m.out.is_empty()
+        m.out = []
+        m.on(.Put { spot: .Here, key: key.clone(), value: "no" })
+        m.on(msg.clone())
+        assert m.dialog is .None && !m.out.is_empty()
+    }
+}
+
+test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
+    let m = started("Make it fast")?
+    assert m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+    m.on(.Put { spot: .Here, key: "enter", value: "mod" })
+    assert !m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+}
+
+test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {
+    let m = started("Make it fast")?
+    for (key, value) in [("look", "dark"), ("theme", "paper"), ("accent", "green"), ("glass", "solid"), ("contrast", "yes"), ("motion", "less"), ("width", "wide"), ("rows", "small"), ("font", "serif"), ("diff_colors", "blue"), ("diff_wrap", "yes")] {
+        let was = m.root("data-${key.replace("_", "-")}")
+        m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() })
+        assert was != value && m.root("data-${key.replace("_", "-")}") == value
+        m.on(.Unset { spot: .Here, key: key.clone() })
+        assert m.root("data-${key.replace("_", "-")}") == was
+    }
+    for (key, value, stands) in [("ui", "110", "--ui:110"), ("size", "18", "--text:18px"), ("code_size", "14", "--code:14px"), ("code_font", "Fira \"Code;", "--mono:\"Fira Code\"")] {
+        m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() })
+        assert m.root("data-vars").contains(stands)
+    }
+}
+
+test "the first page says what is there and what is not, and how a project gets here" {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state([]))}")
+    m.hubs[0].have = .Some(Ready { harnesses: ["claude"], panes: ["rex"], github: true, versions: [], build: "", boot: false })
+    assert m.says("What should we work on?") && m.says("New project") && m.says("From GitHub") && m.says("On another machine") && m.says("OpenCode is not installed") && !m.says("Claude Code is not installed")
+}
+
+test "a button for each thing to run, which runs it in a pane beside the thread" {
+    let m = started("Make it fast")?
+    m.marked([("1/set/acts", "=Start: npm run dev\nLint: npm run lint")])
+    m.on(.Menu(.Acts))
+    assert m.says("Start") && m.says("npm run lint")
+    m.on(.Act { room: "1", name: "Start" })
+    assert m.out[m.out.len() - 1].path == "p/1/act" && m.out[m.out.len() - 1].body == .Some("Start") && m.panel && m.tab == .Panes
+}
+
+test "a button opens the project in the editor that you chose" {
+    let m = started("Make it fast")?
+    assert !m.button("Open in your editor")
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Open in your editor") }) is .Some(e) && e.attr("href") == .Some("zed://file/src/lantern")
+}
+
+test "what an agent thinks shows where you want it, and how full its memory is" {
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    let _ = m.wants()
+    for one in [core.Said { kind: "for", id: "0" }, core.Said { at: 3100, id: "a", kind: "think", text: "Where is it slow?" }, core.Said { at: 3150, id: "t", kind: "tool", name: "bash", given: "make" }, core.Said { at: 3200, id: "b", kind: "use", read: 50_000, wrote: 10 }] { m.hear("p/1/said/1", one.clone()) }
+    m.on(.Fold("did 1/0"))
+    assert m.says("Where is it slow?") && m.says("Keeps 50")
+    for key in ["thoughts", "used"] { m.on(.Put { spot: .Here, key: key.clone(), value: "no" }) }
+    assert !m.says("Where is it slow?") && !m.says("Keeps 50")
+}
+
+test "code in a change and in a file is colored by its language" {
+    let all = colored("a.rs", ["fn main() { let x = \"a\" } // done"])
+    assert all[0].contains("fn") && all[0].contains("class=") && colored("a.unknown", ["words"]) == ["words"]
+}

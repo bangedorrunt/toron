@@ -17,6 +17,14 @@ pub struct Turn { pub month: i64, pub week: i64, pub day: i64, pub at: i64 }
 
 pub fn Zone.utc() -> Zone { Zone { turns: [], first: 0, tail: .None } }
 
+/// As a browser tells it, `since ahead` in seconds for each change of the clocks.
+pub fn Zone.told(turns: str) -> Zone {
+    let z = Zone.utc()
+    for x in turns.split(",") { let i = std.text.find(x, " ") ?? continue; z.turns.push((std.text.parse_i64(x[..i]) ?? 0, std.text.parse_i64(x[i + 1..]) ?? 0)) }
+    if !z.turns.is_empty() { z.first = z.turns[0].1 }
+    z
+}
+
 /// What is in a file of that kind, or nothing when it is none.
 pub fn Zone.of(b: [u8]) -> Option<Zone> {
     if b.len() < 44 || b[0] != 'T' || b[1] != 'Z' || b[2] != 'i' || b[3] != 'f' { return .None }

@@ -52,14 +52,13 @@ pub struct Hands {
     pub read_at: i64 = 0
     /// When the machine was last told to stay awake.
     woke: i64 = 0
+    /// What the scripts of routines that are due have said: which one, for which time, and what.
+    gates: Vec<(u64, i64, core.Gate)> = []
     /// What you were told of, and whether that is written down.
-    pub told: Option<Tidings> = .None
+    pub told: Option<core.Tidings> = .None
     kept: bool = true
     /// The words of what needs you now.
     pub needs: Vec<str> = []
-    /// What you asked for that you ended yourself, and what came to nothing.
-    pub yours: Vec<u64> = []
-    pub vain: Vec<u64> = []
     /// Who was turned away because it had not heard something, when, and with which words.
     pub unheard: Vec<(u64, i64, str)> = []
     /// How long the log was at the last look, and when that was.
@@ -78,18 +77,6 @@ pub struct Hands {
     unread: u64 = 0
     /// When GitHub was last asked.
     listened: i64 = 0
-}
-
-/// What you were told of. It lies beside the log, so that what came up right before toron ended is told once it is back.
-@derive(Eq, std.Json)
-pub struct Tidings {
-    /// Where each thing that needs you comes from.
-    needs: Vec<str> = []
-    /// How many asks and runs were looked at, and which of yours are not over.
-    asks: u64 = 0
-    jobs: u64 = 0
-    open: Vec<u64> = []
-    runs: Vec<u64> = []
 }
 
 /// What to do next.
@@ -197,49 +184,20 @@ priv fn House.keep_told(mut h: House) needs { std.sys.Fs } {
     if !h.hands.kept && h.hands.told is .Some(t) { h.hands.kept = (try std.sys.Fs.write_atomic("${h.dir}/told", std.bytes.of_str(std.json.encode(t)))) is .Ok(_) }
 }
 
-/// What needs you now, and where each comes from: two may ask in the same words.
-priv fn House.needs(h: House) -> Vec<(str, str)> {
-    let all: Vec<(str, str)> = []
-    if h.world.halt != "" { all.push((h.world.halt.clone(), h.world.halt.clone())) }
-    for a in h.world.duties(core.YOU) { all.push(("ask $a", h.world.asks[a].text.clone())) }
-    for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push(("plan $a", "The plan is there: ${h.world.asks[a].text}")) } }
-    for (j, i) in h.world.stuck() { let r = h.world.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push(("job $j $i $nth", "${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why")) } }
-    for s in 1..h.world.seats.len() { let why = h.world.seats[s].why; if h.world.unseen(s) && !all.any({ x => x.1 == why }) { all.push(("seat $s $why", why.clone())) } }
-    all
-}
-
-/// What needs you now and did not a moment ago, and what you asked for that is over since. What you ended
-/// yourself is no news to you, and of a workflow you hear when it is through, not of each step.
+/// What is news to you since the last look.
 priv fn House.tidings(mut h: House) -> Vec<Deed> {
-    let w = h.world
-    let all = h.needs()
-    let was = h.hands.told.clone() ?? Tidings {}
-    let now = Tidings { needs: [x.0.clone() for x in all], asks: w.asks.len(), jobs: w.jobs.len() }
-    let out: Vec<Deed> = [.Tell(x.1.clone()) for x in all if !was.needs.contains(x.0)]
-    let asks = was.open.clone()
-    for a in was.asks..w.asks.len() { if w.asks[a].parent is .None && w.asks[a].from is .None && !(w.asks[a].kind is .Note) && w.asks[a].to != .Some(core.YOU) { asks.push(a) } }
-    for a in asks {
-        if w.open(a) { now.open.push(a); continue }
-        if !(w.asks[a].end is .Paid { .. }) || h.hands.yours.contains(a) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
-        out.push(.Done("${if h.hands.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}"))
-    }
-    let runs = was.runs.clone()
-    for j in was.jobs..w.jobs.len() { runs.push(j) }
-    for j in runs {
-        let run = w.jobs[j].run
-        match run.over {
-            .None => now.runs.push(j)
-            .Some(.Done) => out.push(.Done("Done: ${run.recipe.name}"))
-            .Some(.Held { at }) => out.push(.Done("${run.recipe.name} ended at ${run.recipe.steps[at].name}"))
-            .Some(.Stopped) => {}
-        }
-    }
-    h.hands.yours.retain({ a => now.open.contains(a) })
-    h.hands.vain.retain({ a => now.open.contains(a) })
+    let all = h.world.needs_you()
+    // What is there when toron first comes up is none.
+    let new = h.hands.told is .None
+    let t = h.hands.told.clone() ?? core.Tidings {}
+    let was = t.clone()
+    let out: Vec<Deed> = [.Tell(x.1.clone()) for x in all if !t.needs.contains(x.0)]
+    t.needs = [x.0.clone() for x in all]
+    for text in t.over(h.world) { out.push(.Done(text.clone())) }
     h.hands.needs = [x.1.clone() for x in all]
-    // What is there when toron first comes up is no news.
-    if h.hands.told is .None { out = [] }
-    if !(h.hands.told is .Some(old) && old == now) { h.hands.told = .Some(now); h.hands.kept = false }
+    if new { out = [] }
+    if new || t != was { h.hands.kept = false }
+    h.hands.told = .Some(t)
     out
 }
 

@@ -1,0 +1,247 @@
+/// The page in a real browser.
+namespace seen
+
+priv const PHONE: (u64, u64) = (390, 844)
+priv const DESK: (u64, u64) = (1440, 900)
+
+/// What is wrong with how the page lies there: something that sticks out at the side, words that run out of
+/// their box, a button without a name or too small for a finger.
+priv const LIES: str = "
+const bad = [], wide = innerWidth, seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.01 }
+const what = e => (e.getAttribute('aria-label') || e.innerText || e.className || e.tagName).toString().trim().slice(0, 40)
+// Words that end in dots, and what can be scrolled to, are meant to go on out of sight.
+const meant = (e, stop) => { for (let n = e; n && n !== stop; n = n.parentElement) { const s = getComputedStyle(n); if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return true } return false }
+if (document.scrollingElement.scrollWidth > wide + 1) bad.push('the page is ' + document.scrollingElement.scrollWidth + ' wide')
+for (const e of document.querySelectorAll('.app *')) {
+  if (!seen(e) || e.closest('svg, .acts, [inert]')) continue
+  const r = e.getBoundingClientRect(), over = e.closest('.side, .page, .beside, .dlg, .menu'), page = over?.getBoundingClientRect()
+  if (e.matches('.dlg, .menu') && (r.left < -1 || r.right > wide + 1)) bad.push('lies off the page: ' + what(e))
+  if (page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && !meant(e, over)) bad.push('sticks out: ' + what(e))
+  // One or two letters and dots tell nobody anything.
+  if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
+  if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
+  if (wide < 720 && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
+}
+return [...new Set(bad)].slice(0, 12).join('\\n')"
+
+/// Keeps a picture and says what is wrong with it.
+priv fn Browser.looks(b: Browser, name: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    b.picture(name)?
+    let said = b.js(LIES)?
+    if said != "" { for l in said.split("\n") { wrong.push("$name${if b.phone { ", phone" } else { "" }}: $l") } }
+}
+
+priv fn thread(words: str) -> str { "[...document.querySelectorAll('.card')].find(e => e.innerText.includes(${std.json.encode(words)}))" }
+
+priv const BACK: str = "document.querySelector('.page .back .tool')"
+/// Every page, menu and dialog, in parts that each begin afresh.
+priv const PARTS: [str; 9] = ["threads", "beside", "menus", "new", "adding", "finder", "captains", "by-itself", "settings"]
+
+priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    match part {
+        "threads" => {
+            b.looks("list", mut wrong)?
+            for (name, words) in [("question", "Move the nightly job"), ("work", "Queue edits made"), ("done", "Limit public search"), ("workflow-run", "Release")] {
+                b.opens(words)?
+                b.looks("thread-$name", mut wrong)?
+                if b.phone { b.press(BACK)? }
+            }
+        }
+        "beside" => {
+            b.opens("Limit public search")?
+            if b.phone {
+                for tab in ["Crew", "Changes"] { b.press(named(tab))?; b.looks("beside-${std.text.lower(tab)}", mut wrong)?; b.press("document.querySelector('.beside .phoneonly .tool')")? }
+            } else {
+                b.press(named("Crew, changes, mail"))?
+                for tab in ["Crew", "Changes", "Mail", "Panes"] { b.press("[...document.querySelectorAll('.beside .tabs button')].find(e => e.innerText.trim().startsWith('$tab'))")?; b.looks("beside-${std.text.lower(tab)}", mut wrong)? }
+            }
+        }
+        "menus" => {
+            b.opens("Limit public search")?
+            b.press("document.querySelector('.page .top .name')")?
+            b.looks("menu-thread", mut wrong)?
+            b.press(named("Later"))?
+            b.looks("menu-later", mut wrong)?
+        }
+        "new" => {
+            b.press(named("New thread"))?
+            b.waits("document.querySelector('.comp textarea')")?
+            b.looks("new", mut wrong)?
+            for (class, name) in [(".model", "models"), (".crewed", "crew")] {
+                b.press("document.querySelector('.comp $class')")?
+                b.looks("menu-$name", mut wrong)?
+                b.beside()?
+            }
+        }
+        "adding" => {
+            b.press(named("Add project"))?
+            b.looks("add", mut wrong)?
+        }
+        "finder" => {
+            b.press(named("Search"))?
+            b.waits("document.querySelector('.veil input')")?
+            b.types("lim")?
+            b.looks("finder", mut wrong)?
+        }
+        "captains" => {
+            if b.phone { b.press(named("Captains"))?; b.looks("captains", mut wrong)? }
+            b.press("[...document.querySelectorAll('.caps .row')].find(e => e.innerText.includes('ada'))")?
+            b.looks("captain", mut wrong)?
+        }
+        "by-itself" => for (i, name) in [(0u64, "routines"), (1, "settled")] {
+            b.press("document.querySelectorAll('.autos button')[$i]")?
+            b.looks(name, mut wrong)?
+            if b.phone { b.press(BACK)? }
+        }
+        _ => {
+            b.press(named("Settings"))?
+            b.looks("settings", mut wrong)?
+            for tab in b.js("return [...document.querySelectorAll('.setnav .row')].map(e => e.querySelector('.grow').firstChild.data).join('|')")?.split("|") {
+                b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === ${std.json.encode(tab)})")?
+                b.looks("settings-${std.text.lower(tab).replace(" ", "-")}", mut wrong)?
+                if b.phone { b.press(BACK)? }
+            }
+        }
+    }
+}
+
+/// Opens the thread with these words in it.
+priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Broken } { b.press(thread(words))?; b.waits("document.querySelector('.chat')")? }
+
+test "every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger" { provide { std.sys.Host } {
+    let wrong: Vec<str> = []
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let empty = Browser.open(size.0, size.1, phone)?
+        empty.looks("start", mut wrong)?
+        for l in empty.complaints()? { wrong.push(l.clone()) }
+        empty.close()
+        for part in PARTS {
+            let b = Browser.filled(size.0, size.1, phone)?
+            defer { b.close() }
+            b.part(part, mut wrong) catch { Broken { why } => { wrong.push("$part${if phone { ", phone" } else { "" }}: $why"); b.picture("stopped-$part")? } }
+            for l in b.complaints()? { wrong.push(l.clone()) }
+        }
+    }
+    for l in wrong { std.sys.Stdio.eprintln(l) }
+    assert wrong.is_empty()
+} }
+
+test "by day the pages are as light as the machine they are on" { provide { std.sys.Host } {
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone, false)?
+        defer { b.close() }
+        let back = "(() => { for (let n = document.querySelector('.app'); n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor.match(/[\\d.]+/g).map(Number); if (c.length < 4 || c[3] > 0) return c[0] <= 1 ? c[0] * 255 : c[0] } return 0 })()"
+        b.picture("list-light")?
+        assert (std.num.parse_f64(b.js("return '' + $back")?) ?? 0.0) > 200.0
+        b.opens("Limit public search")?
+        b.picture("thread-light")?
+    }
+} }
+
+test "a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it" { provide { std.sys.Host } {
+    let b = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { b.close() }
+    let row = "document.querySelector('.swipe .acts button')?.closest('.swipe')"
+    b.drags("$row.querySelector('.card')", -140, 0)?
+    b.waits("$row.classList.contains('slid')")?
+    b.picture("swipe")?
+    b.press("$row.querySelector('.acts button')")?
+    b.waits("!document.querySelector('.swipe.slid') || document.querySelectorAll('.card').length > 0")?
+} }
+
+test "an answer and a piece of code are copied as they stand" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("window.kept = []; navigator.clipboard.writeText = async t => { kept.push(t) }")?
+    b.press(thread("Limit public search"))?
+    b.waits("document.querySelector('.chat [data-copy]')")?
+    b.press("document.querySelector('.chat [data-copy]')")?
+    b.waits("kept.length === 1 && kept[0].length > 10 && document.querySelector('.chat').innerText.includes(kept[0].split('\\n')[0])")?
+} }
+
+test "a very long paste becomes a file, and a short one stays words" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("New thread"))?
+    b.waits("document.querySelector('.comp textarea')")?
+    assert b.js(paste(20))? == "words" && b.js(paste(2000))? == "file"
+} }
+
+/// Pastes so many words into the message box, and says what became of them.
+priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'word '.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
+
+priv const CONTROL: str = "\u{E009}"
+priv const ROWS: str = "[...document.querySelectorAll('.thrs .t')].map(e => e.innerText).join('|')"
+
+test "a row of the list has its menu under the other button of the mouse, or under a finger that stays" { provide { std.sys.Host } {
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.asks(thread("Limit public search"))?
+        b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
+        b.picture("menu-row")?
+        // It opened nothing else, and what it does is done to that row.
+        assert b.is("!document.querySelector('.chat')")?
+        b.press(named("Put away"))?
+        b.waits("!${thread("Limit public search")} && document.querySelector('.undone')")?
+        b.picture("undone")?
+        b.press(named("Take it back"))?
+        b.waits("!!${thread("Limit public search")}")?
+    }
+} }
+
+test "several rows are chosen with a finger, and put away together" { provide { std.sys.Host } {
+    let b = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { b.close() }
+    b.asks(thread("Limit public search"))?
+    b.press(named("Choose several"))?
+    b.press(thread("See what broke"))?
+    b.waits("document.querySelector('.chosen')?.innerText.includes('2 chosen')")?
+    b.picture("chosen")?
+    b.press(named("Put away"))?
+    b.waits("!${thread("Limit public search")} && !${thread("See what broke")}")?
+    // What was said of it goes by itself.
+    b.waits("!document.querySelector('.app > .undone')")?
+} }
+
+test "with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.rests(thread("Limit public search"))?
+    b.waits("document.querySelector('.rests')?.innerText.includes('Began')")?
+    b.picture("rests")?
+    b.press(named("Which threads show, and in what order"))?
+    b.picture("menu-list")?
+    b.press(named("My own"))?
+    // The menu stays, so that you see what it does; a press beside it closes it.
+    b.beside()?
+    b.waits("!document.querySelector('.menu')")?
+    let was = b.js("return $ROWS")?.split("|")
+    b.drags(thread(was[0]), 0, 200)?
+    b.waits("$ROWS.split('|')[2] === ${std.json.encode(was[0])}")?
+    b.drags("document.querySelector('.edge')", 90, 0)?
+    b.waits("Math.abs(document.querySelector('.side').getBoundingClientRect().right - 378) < 2")?
+    b.picture("list-wide")?
+    b.press(named("Hide the list"))?
+    b.waits("document.querySelector('.side').getBoundingClientRect().width < 20 || getComputedStyle(document.querySelector('.side')).visibility === 'hidden'")?
+    b.picture("list-hidden")?
+    b.press(named("Show the list"))?
+} }
+
+test "the browser's own way back goes through what you looked at, and a key held leads through the last threads" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let name = "document.querySelector('.page .top .name').innerText"
+    b.opens("Limit public search")?
+    b.opens("Move the nightly job")?
+    let _ = b.js("history.back()")?
+    b.waits("$name.includes('Limit public search')")?
+    let _ = b.js("history.forward()")?
+    b.waits("$name.includes('Move the nightly job')")?
+    b.press(named("Back to what you looked at before"))?
+    b.waits("$name.includes('Limit public search')")?
+    let _ = b.js("history.forward()")?
+    b.waits("$name.includes('Move the nightly job')")?
+    b.holds(CONTROL, "e", 1)?
+    b.waits("$name.includes('Limit public search')")?
+} }

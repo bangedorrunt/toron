@@ -243,7 +243,7 @@ pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
 /// This very program, short.
 priv fn me_now() -> str needs { std.sys.Host } {
     let me = std.sys.Process.self_path() catch { _ => return "" }
-    short_hash(std.sys.Fs.read(me) catch { _ => return "" })
+    core.short_hash(std.sys.Fs.read(me) catch { _ => return "" })
 }
 
 /// Asks a harness what it offers. None of them needs a model for that, so it costs nothing, and a new
@@ -294,7 +294,7 @@ fn claude_models(said: str) -> Vec<core.Model> {
 /// command line gives their names alone, and the server that all of yours share may have been started
 /// with other settings.
 priv fn opencode_says() -> str needs { std.sys.Host } fails { Refused } {
-    let word = hex((std.sys.Random.bytes(16) catch { e => fail Refused { why: "$e" } }).view_of())
+    let word = core.hex((std.sys.Random.bytes(16) catch { e => fail Refused { why: "$e" } }).view_of())
     let log = "${app_home()}/opencode-$word"
     let _ = try std.sys.Fs.make_dir_all(app_home())
     let argv: Vec<str> = ["sh", "-c", "exec \"$$@\" >\"$$0\" 2>&1", log.clone(), "env", "OPENCODE_PASSWORD=$word"]

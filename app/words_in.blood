@@ -1,0 +1,109 @@
+/// Finds words inside a thread, as t3code does: in any case, with straight or curly quotes, over any run of
+/// spaces, and with an accent written either way. What is found is always whole letters.
+namespace app
+
+/// One part of a letter: what it is, the letter's bytes in the text, and whether it is the letter's first part.
+struct Part { c: u32, from: u64, to: u64, first: bool }
+
+pub struct Finder { apart: std.Map<u32, Vec<u32>>, whole: std.Map<str, bool> }
+
+pub fn Finder.new() -> Finder {
+    let f = Finder { apart: std.Map.new(), whole: std.Map.new() }
+    for row in LETTERS {
+        for w in row.trim().split(" ") {
+            let cs: Vec<u32> = []; for c in w.chars() { let n: u32 = c; cs.push(n) }
+            let parts: Vec<u32> = [cs[i] for i in 1..cs.len()]
+            f.whole.insert(spell(parts), true)
+            f.apart.insert(cs[0], parts)
+        }
+    }
+    f
+}
+
+fn spell(cs: Vec<u32>) -> str { let s = ""; for c in cs { std.text.push_scalar(mut s, c) }; s }
+fn space(c: u32) -> bool { c == 32 || c >= 9 && c <= 13 || c == 0xa0 || c == 0x1680 || c >= 0x2000 && c <= 0x200a || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff }
+fn mark(c: u32) -> bool { c >= 0x300 && std.text.char_width(std.text.Char(c)) == 0 || c == 0x3099 || c == 0x309a }
+
+fn Finder.parts(f: Finder, s: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let at: u64 = 0
+    for ch in s.chars() {
+        let size = size_of(ch)
+        let c: u32 = match ch { 0x130 => 0x69, 0x3c2 => 0x3c3, 0x2018 | 0x2019 => 0x27, 0x201c | 0x201d => 0x22, _ => { let low: u32 = std.text.lower_char(ch); low } }
+        if space(c) && !out.is_empty() && out[out.len() - 1].c == 32 {
+            out[out.len() - 1].to = at + size
+        } else {
+            let cs: Vec<u32> = if space(c) { [32] } else if c >= 0xac00 && c <= 0xd7a3 {
+                let n = c - 0xac00
+                let two = [0x1100 + n / 588, 0x1161 + n % 588 / 28]
+                if n % 28 != 0 { two.push(0x11a7 + n % 28) }
+                two
+            } else { f.apart.get_cloned(c) ?? [c] }
+            for i in 0..cs.len() { out.push(Part { c: cs[i], from: at, to: at + size, first: i == 0 }) }
+        }
+        at += size
+    }
+    out
+}
+
+/// Whether what follows part `end` would still belong to the letter that ends there.
+fn Finder.goes_on(f: Finder, t: Vec<Part>, end: u64, accented: bool) -> bool {
+    if end >= t.len() { return false }
+    if !t[end].first { return true }
+    let c = t[end].c
+    let p = t[end - 1].c
+    let ending = c >= 0x1160 && c <= 0x11ff
+    if !ending && !mark(c) { return false }
+    if accented && t[end - 1].first { return true }
+    if ending { return p >= 0x1100 && p < 0x1160 && c < 0x11a8 || p >= 0x1160 && p < 0x11a8 && c >= 0x11a8 }
+    let from = end - 1
+    while from > 0 && mark(t[from].c) { from -= 1 }
+    f.one(t, from, end + 1)
+}
+
+/// Whether these parts make one letter. Dots below come before what is above, in whatever order they were typed.
+fn Finder.one(f: Finder, t: Vec<Part>, from: u64, end: u64) -> bool {
+    let cs: Vec<u32> = [t[from].c]
+    for i in from + 1..end { if t[i].c == 0x323 { cs.push(t[i].c) } }
+    for i in from + 1..end { if t[i].c != 0x323 { cs.push(t[i].c) } }
+    f.whole.contains(spell(cs))
+}
+
+/// Where `what` stands in `text`: the first byte and the one after the last, for each.
+pub fn Finder.find(f: Finder, text: str, what: str) -> Vec<(u64, u64)> {
+    let t = f.parts(text)
+    // A capital I with a dot of its own is the Turkish letter, which any i finds.
+    let w = f.parts(std.text.replace(what, "I\u{307}", "\u{130}"))
+    let out: Vec<(u64, u64)> = []
+    if w.is_empty() { return out }
+    // Whether the words end with a letter that can be spelled in parts.
+    let from = w.len() - 1
+    while from > 0 && !w[from].first { from -= 1 }
+    while from > 0 && mark(w[from].c) { from -= 1 }
+    let accented = from < w.len() - 1 && (!w[w.len() - 1].first || f.any_letter(w, from))
+    let i: u64 = 0
+    while i < t.len() {
+        if meets(t, i, w) is .Some(end) && t[i].first && !f.goes_on(t, end, accented) {
+            out.push((t[i].from, t[end - 1].to))
+            i = end
+        } else { i += 1 }
+    }
+    out
+}
+
+/// How many bytes a letter takes in a text.
+fn size_of(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// Where the words end that begin at part `at`. A dot over an i may stand there unasked.
+fn meets(t: Vec<Part>, at: u64, w: Vec<Part>) -> Option<u64> {
+    let i = at
+    for k in 0..w.len() {
+        if i >= t.len() || t[i].c != w[k].c { return .None }
+        i += 1
+        if w[k].c == 'i' && !(k + 1 < w.len() && w[k + 1].c == 0x307) && i < t.len() && t[i].c == 0x307 { i += 1 }
+    }
+    .Some(i)
+}
+
+/// Whether the letter at `from` and some of its marks make one letter.
+fn Finder.any_letter(f: Finder, w: Vec<Part>, from: u64) -> bool { for i in from + 1..w.len() { if f.one(w, from, i + 1) { return true } }; false }

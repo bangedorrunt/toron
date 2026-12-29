@@ -187,7 +187,9 @@ test "what is new comes in, the mark goes along, and all of it ends where the pa
         d.draw(0)
         assert d.motion.ways.is_empty()
         // A switch: its knob goes from where it was.
-        assert d.clicks("Ask before a thread is put away")
+        assert d.clicks("Conversations")
+        d.moved(d.model.now + 1000)
+        assert d.clicks("Plan first")
         let knob = 0u64
         for i in 0..d.page.bits.len() { if d.page.bits[i].lag_x != 0.0 { knob = i } }
         assert knob > 0 && d.page.bits[knob].lag_x < -10.0

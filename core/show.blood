@@ -122,7 +122,7 @@ priv fn World.went_word(w: World, id: u64) -> str {
     let all = w.routines[id].runs
     if all.is_empty() { return "" }
     let x = all[all.len() - 1]
-    match x.why { .Went => "${x.ask ?? 0}", .Busy => "left out, the last one is still open", .Enough => "left out, that is enough for a day", .Missed => "left out, it was missed", .Nobody => "left out, there is no captain", .Asked => "you are asked first", .Left => "you left it" }
+    match x.why { .Went => "${x.ask ?? 0}", .Busy => "left out, the last one is still open", .Enough => "left out, that is enough for a day", .Missed => "left out, it was missed", .Nobody => "left out, there is no captain", .Asked => "you are asked first", .Left => "you left it", .Nothing => "left out, its script said that there was nothing to do", .Mute => "left out, its script could not say: ${x.about}" }
 }
 
 priv fn numbers(ns: Vec<u64>) -> str {

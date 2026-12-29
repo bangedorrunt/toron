@@ -16,7 +16,7 @@ fn door_at(file: str) -> Option<Caller> needs { std.sys.Fs } {
 fn lasting_name(dir: str) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let file = "$dir/place"
     if there(file) { return (std.sys.Fs.read_text(file) catch { _ => fail Refused { why: "$file cannot be read" } }).trim() }
-    let name = hex(std.sys.Random.bytes(8) catch { _ => fail Refused { why: "no random bytes" } })
+    let name = core.hex(std.sys.Random.bytes(8) catch { _ => fail Refused { why: "no random bytes" } })
     std.sys.Fs.write_atomic(file, std.bytes.of_str(name)) catch { e => fail Refused { why: "$file: $e" } }
     name
 }

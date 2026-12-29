@@ -1,0 +1,206 @@
+/// The parts that toron has from t3code, beside t3code itself: both get the same made-up input, and each difference
+/// is told in its smallest form. It runs t3code's own code, as it lies in a folder with its packages installed.
+///
+///     beside T3CODE [PIECE] [CASES] [SEED]
+///
+/// It ends with 0 when nothing differs but what is a difference on purpose.
+namespace beside
+
+/// Each part, and what it is.
+priv const PIECES: [(str, str); 7] = [
+    ("words", "every place of some words inside a thread")
+    ("messages", "how well a message has what you look for")
+    ("keys", "a pasted key is one, and what it is called")
+    ("menu", "the times that a thread is put off until")
+    ("own", "a time of your own for that")
+    ("wait", "how long it still is")
+    ("due", "when an automation comes next")
+]
+
+struct Dice { r: std.rand.Rng }
+fn Dice.to(mut d: Dice, n: u64) -> u64 { d.r.below(n) }
+fn Dice.one(mut d: Dice, n: u64) -> bool { d.r.below(n) == 0 }
+fn Dice.of(mut d: Dice, all: [str]) -> str { all[d.to(all.len())].clone() }
+fn Dice.some(mut d: Dice, all: [str], most: u64) -> str { let s = ""; for _ in 0..d.to(most + 1) { s.push(d.of(all)) }; s }
+
+const LETTERS: [str; 47] = ["a", "e", "i", "k", "s", "b", "I", "E", "K", "\u{130}", "\u{131}", "\u{212a}", "é", "É", "e\u{301}", "ế", "ê", "ê\u{301}", "I\u{307}", "ς", "σ", "Σ", "'", "’", "‘", "\"", "“", "”", " ", " ", "  ", "\u{a0}", "\n", "\t", "하", "\u{1112}\u{1161}", "한", "が", "か\u{3099}", "か", "ß", "😀", ".", "*", "(", "x", "Ф"]
+const TALK: [str; 34] = ["test", "Test", "tests", "JSON", "JSONSchema", "schema", "v2", "café", "cafe", "’s", "'s", "de", "fade", "a1b2c3d", "7cafe52", "the", "of", "é", "in", " ", " ", " ", " ", " ", "\n", "\n\n", "# ", "- ", "```\n", ".", ", ", "“", "\"", "-"]
+const MARKS: [str; 62] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+const PLACES: [str; 9] = ["UTC", "America/New_York", "Europe/Berlin", "Australia/Melbourne", "Australia/Lord_Howe", "America/Sao_Paulo", "Asia/Kolkata", "Pacific/Apia", "America/St_Johns"]
+const DAYS: [str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+/// How keys begin, how much follows in each part, and what of: h for hex, l for letters, a for both cases and digits,
+/// d for those and dashes, n for digits. The last ones are no keys.
+const SHAPES: [str; 30] = ["sk-or-v1- h64", "sk-ant-api03- d93 .AA", "sk-ant-admin01- d93 .AA", "sk-ant-oat01- d95", "sk-proj- d74 .T3BlbkFJ d74", "sk-svcacct- d58 .T3BlbkFJ d58", "sk- a20 .T3BlbkFJ a20", "ghp_ a36", "ghr_ a36", "github_pat_ a22 ._ a59", "AIza d35", "gsk_ a52", "xai- a80", "hf_ l34", "pplx- a48", "r8_ a37", "sk_live_ a60", "rk_test_ a24", "npm_ a36", "lin_api_ a40", "SG. d22 .. d43", "xoxb- n11 .- n12 .- a24", "xoxp- n11 .- n12 .- n9 .- a32", "ghp_ a35", "sk-or-v1- h63", "sk-proj-My-Project-20 n2 .-backend-service-deployment-config", "sk_test_RunIntegrationSuiteV n1 .Final", "hf_DownloadPretrainedWeightsV2Local1", " a48", " h40"]
+
+fn pad(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A moment worth trying: any in three years, or near a change of the clocks there.
+fn Dice.moment(mut d: Dice, z: flow.Zone) -> i64 {
+    let any = 1_735_689_600_000 + d.to(3 * 365 * 86_400).to_i64() * 1000 + d.to(1000).to_i64()
+    if d.one(2) { return any }
+    for _ in 0..400 { if z.offset(any) != z.offset(any + 86_400_000) { break }; any += 86_400_000 }
+    any + d.to(48 * 60).to_i64() * flow.MINUTE - 12 * flow.HOUR
+}
+
+/// Something to try piece `what` on.
+fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
+    let (place, zone) = zones[d.to(zones.len())]
+    let now = d.moment(zone)
+    match what {
+        "words" => {
+            let few: Vec<str> = if d.one(2) { [x.clone() for x in LETTERS] } else { [d.of(LETTERS) for _ in 0..5u64] }
+            let text = d.some(few, 14)
+            [text.clone(), if d.one(4) { d.some(few, 3) } else { d.piece_of(text) }]
+        }
+        "messages" => {
+            let text = d.some(TALK, 16)
+            let ask = if d.one(3) { d.some(TALK, 4) } else { let some = std.text.split_whitespace(text); let out: Vec<str> = []; if !some.is_empty() { let from = d.to(some.len()); for i in from..std.num.min(some.len(), from + 1 + d.to(3)) { out.push(some[i].clone()) } }; if d.one(4) { out.reverse() }; std.text.join(out, " ") }
+            [text, if d.one(3) { "\"$ask\"" } else { ask }]
+        }
+        "keys" => {
+            let key = ""
+            let shape = d.of(SHAPES).split(" ")
+            for i in 0..shape.len() {
+                let part = shape[i].clone()
+                if i == 0 || part.starts_with(".") { key.push(if i == 0 { part } else { part[1..].clone() }); continue }
+                let some: Vec<str> = match part[..1] { "h" => [x.clone() for x in "0123456789abcdef".split("") if x != ""], "l" => MARKS[..52].to_vec(), "n" => MARKS[52..].to_vec(), "d" => { let all = MARKS.to_vec(); all.push("-"); all.push("_"); all }, _ => MARKS.to_vec() }
+                for _ in 0..(std.text.parse_u64(part[1..]) ?? 0) { key.push(d.of(some)) }
+            }
+            [match d.to(6) { 0 => "export ${d.of(["TOKEN", "my_key", "NEXT_PUBLIC_KEY", "VITE_X", "vite_x"])}=$key", 1 => "KEY = \"$key\"  # mine", 2 => " $key\n", _ => key }]
+        }
+        "menu" => {
+            let out: Vec<str> = [place.clone(), "$now"]
+            for _ in 0..d.to(6) { out.push(match d.to(6) { 0 => "after ${1440 * (d.to(9) + 1)}", 1 => "after ${60 * (d.to(30) + 1)}", 2 => "after ${d.to(600) + 1}", 3 => "today ${d.clock()}", 4 => "tomorrow ${d.clock()}", _ => "${d.of(DAYS)} ${d.clock()}" }) }
+            out
+        }
+        "own" => if d.one(2) {
+            let (y, m, day, _, _) = zone.wall(if d.one(3) { d.moment(zone) } else { now })
+            let date = if d.one(12) { "$y-$m-$day" } else { "$y-${pad(m)}-${pad(day + (if d.one(4) { 1 } else { 0 }))}" }
+            [place.clone(), "$now", "date", date, d.clock()]
+        } else { [place.clone(), "$now", "span", d.some(["0", "1", "2", "5", "9", ".", ",", " "], 4), d.of(["minutes", "hours", "days"])] }
+        "wait" => ["${now + (match d.to(4) { 0 => d.to(200).to_i64() * 1000 - 60_000, 1 => d.to(3000).to_i64() * flow.MINUTE, 2 => d.to(90).to_i64() * flow.MINUTE, _ => d.to(40).to_i64() * 24 * flow.HOUR })}", "$now"]
+        _ => {
+            let days: Vec<str> = []
+            if d.to(3) > 0 { for n in 0..7u64 { if d.one(3) { days.push("$n") } } }
+            [place.clone(), "$now", "${now - d.to(100_000).to_i64() * 1000 * d.to(300).to_i64()}", if d.one(5) { "${d.to(3000) + 1}" } else { "" }, d.clock(), std.text.join(days, ",")]
+        }
+    }
+}
+fn Dice.clock(mut d: Dice) -> str { let m = if d.one(2) { d.to(48).to_i64() * 30 } else { d.to(1440).to_i64() }; "${pad(m / 60)}:${pad(m % 60)}" }
+
+/// A few letters of `text`, written in another way.
+fn Dice.piece_of(mut d: Dice, text: str) -> str {
+    let all: Vec<str> = []
+    for c in text.chars() { let s = ""; std.text.push_char(mut s, c); all.push(s) }
+    if all.is_empty() { return "" }
+    let from = d.to(all.len())
+    let some = std.text.join(all[from..std.num.min(all.len(), from + 1 + d.to(5))].to_vec(), "")
+    match d.to(5) { 0 => std.text.upper(some), 1 => std.text.lower(some), 2 => some.replace("’", "'").replace("‘", "'").replace("“", "\"").replace("”", "\""), 3 => some.replace("é", "e\u{301}"), _ => some }
+}
+
+/// Letters as t3code counts them, up to byte `to`.
+fn wide(s: str, to: u64) -> u64 { let n: u64 = 0; let at: u64 = 0; for c in s.chars() { if at >= to { break }; let x: u32 = c; at += if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }; n += if x > 0xffff { 2 } else { 1 } }; n }
+
+/// What toron makes of it.
+fn ours(what: str, c: Vec<str>, f: app.Finder, zones: Vec<(str, flow.Zone)>) -> str {
+    let zone = flow.Zone.utc()
+    for z in zones { if z.0 == c[0] { zone = z.1.clone() } }
+    let now = if c.len() > 1 { std.text.parse_i64(c[1]) ?? 0 } else { 0 }
+    match what {
+        "words" => std.text.join(["${wide(c[0], a)}+${wide(c[0], b) - wide(c[0], a)}" for (a, b) in f.find(c[0], c[1])], " ")
+        "messages" => { let s = f.sought(c[1]) ?? return "-"; let fit = f.fits(c[0], s) ?? return "-"; "${fit.quality} at ${wide(c[0], fit.at)}" }
+        // What toron takes for a key and t3code lets through is no fault of either.
+        "keys" => if app.key_in(c[0]) is .Some(k) && k.shared { "${k.name} ${k.value}" } else { "-" }
+        "menu" => std.text.join([if r.until == flow.NEVER { "never" } else { "${r.until}" } for r in flow.menu([o for x in c[2..] if flow.Offer.read(x) is .Some(o)], zone, now)], " ")
+        "own" => { let at = if c[2] == "date" { flow.at_date(zone, now, c[3], c[4]) } else { flow.in_span(now, c[3], match c[4] { "minutes" => flow.MINUTE, "hours" => flow.HOUR, _ => 24 * flow.HOUR }) }; if at is .Some(x) { "$x" } else { "-" } }
+        "wait" => flow.wait_label(std.text.parse_i64(c[0]) ?? 0, now)
+        _ => {
+            if c[3] != "" { let w = flow.When.of("every ${c[3]}") ?? return "no time"; let (_, _, next) = w.due(zone, std.text.parse_i64(c[2]) ?? 0, now); return "$next" }
+            let at = c[4].split(":")
+            let w = flow.When.of("${std.text.parse_i64(at[1]) ?? 0} ${std.text.parse_i64(at[0]) ?? 0} * * ${if c[5] == "" { "*" } else { c[5] }}") ?? return "no time"
+            if w.next(zone, now) is .Some(n) { "$n" } else { "-" }
+        }
+    }
+}
+
+/// What t3code makes of all these.
+fn theirs(root: str, what: str, cases: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Host } fails { Broken } {
+    let file = "/tmp/beside-${std.sys.Process.pid()}"
+    defer { let _ = try std.sys.Fs.remove(file) }
+    std.sys.Fs.write(file, std.bytes.of_str(std.text.join([std.json.encode(c) for c in cases], "\n"))) catch { e => fail Broken { why: "$file: $e" } }
+    let cmd = std.sys.argv_command(["sh", "-c", "node --no-warnings beside/beside.mjs \"$$1\" \"$$2\" < \"$$3\"", "sh", root.clone(), what.clone(), file.clone()])
+    cmd.stdout = .Capture
+    let o = std.sys.Process.run_status(cmd) catch { e => fail Broken { why: "node: $e" } }
+    let out: Vec<str> = []
+    for l in o.stdout.split("\n") { if l != "" { out.push(std.json.decode<str>(l) ?? "nonsense") } }
+    if out.len() != cases.len() { fail Broken { why: "t3code answered ${out.len()} of ${cases.len()}: ${o.stderr}" } }
+    out
+}
+struct Broken { why: str }
+
+/// `c` with one letter less, in every way there is. Only words get smaller this way.
+fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if !["words", "messages", "keys"].any({ x => x == what }) { return out }
+    for i in 0..c.len() {
+        let at: u64 = 0
+        for ch in c[i].chars() {
+            let one = ""
+            std.text.push_char(mut one, ch)
+            let less = c.clone()
+            less[i] = "${c[i][..at]}${c[i][at + one.len()..]}"
+            at += one.len()
+            out.push(less)
+        }
+    }
+    out
+}
+
+/// A time that the clocks leave out that day: t3code takes the one after, and toron the next day that has it.
+fn on_purpose(what: str, c: Vec<str>, ours: str, zones: Vec<(str, flow.Zone)>) -> bool {
+    if what != "due" || c[3] != "" { return false }
+    for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }
+    false
+}
+
+fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Host } fails { Broken } {
+    let zones: Vec<(str, flow.Zone)> = []
+    for p in PLACES { let b = std.sys.Fs.read("/usr/share/zoneinfo/$p") catch { _ => continue }; if flow.Zone.of(b.view_of()) is .Some(z) { zones.push((p.clone(), z.clone())) } }
+    let d = Dice { r: std.rand.seeded(seed) }
+    let f = app.Finder.new()
+    let cases = [d.case(what, zones) for _ in 0..count]
+    let said = theirs(root, what, cases)?
+    let wrong: Vec<u64> = []
+    let meant: u64 = 0
+    for i in 0..cases.len() { let mine = ours(what, cases[i], f, zones); if mine != said[i] { if on_purpose(what, cases[i], mine, zones) { meant += 1 } else { wrong.push(i) } } }
+    say("$what: $count tried, ${wrong.len()} differ${if meant > 0 { ", $meant more on purpose" } else { "" }}")
+    for i in wrong[..std.num.min(wrong.len(), 3)] {
+        let small = cases[i].clone()
+        let theirs_now = said[i].clone()
+        while true {
+            let next = smaller(what, small)
+            if next.is_empty() { break }
+            let all = theirs(root, what, next)?
+            let found = false
+            for k in 0..next.len() { if ours(what, next[k], f, zones) != all[k] { small = next[k].clone(); theirs_now = all[k].clone(); found = true; break } }
+            if !found { break }
+        }
+        say("  ${std.json.encode(small)}\n    t3code $theirs_now\n    toron  ${ours(what, small, f, zones)}")
+    }
+    wrong.is_empty()
+}
+
+fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) }
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let a: Vec<str> = []
+    for x in std.os.args() { a.push(x.clone()) }
+    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    let ok = true
+    for (name, _) in PIECES {
+        if a.len() > 1 && a[1] != "all" && a[1] != name { continue }
+        let same = hold(a[0], name, if a.len() > 2 { std.text.parse_u64(a[2]) ?? 1000 } else { 20_000 }, if a.len() > 3 { std.text.parse_u64(a[3]) ?? 1 } else { 1 }) catch { Broken { why } => { say("$name: $why"); false } }
+        if !same { ok = false }
+    }
+    if ok { 0 } else { 1 }
+}

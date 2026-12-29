@@ -125,7 +125,7 @@ fn program_for(there: str, here: str) -> str needs { std.sys.Host } fails { Refu
         let _ = ran("/", ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o", to.clone(), "$from/$what"], 300) catch { Refused { .. } => fail Refused { why: "that machine is ${core.kind_words(there)}, and toron ${core.VERSION} for it can't be had right now" } }
     }
     let sums = std.sys.Fs.read_text("$dir/SHA256SUMS") ?? ""
-    let sum = hex(std.crypto.sha256(std.sys.Fs.read(part) catch { e => fail Refused { why: "$part: $e" } })[..])
+    let sum = core.hex(std.crypto.sha256(std.sys.Fs.read(part) catch { e => fail Refused { why: "$part: $e" } })[..])
     if !sums.split("\n").any({ l => l == "$sum  $name" }) { let _ = try std.sys.Fs.remove(part); fail Refused { why: "what came for that machine is not what was made for it, so toron did not use it" } }
     let _ = ran("/", ["chmod", "755", part.clone()])?
     let _ = ran("/", ["mv", part, "$dir/$name"])?
@@ -136,7 +136,7 @@ fn program_for(there: str, here: str) -> str needs { std.sys.Host } fails { Refu
 /// one that is up is ended before; its projects go on.
 priv fn wake_up(way: str, there: str, anew: bool) needs { std.sys.Host } fails { Refused } {
     let mine = program_for(there, kind(.None)?.platform)?
-    let build = short_hash(std.sys.Fs.read(mine) catch { e => fail Refused { why: "$mine: $e" } })
+    let build = core.short_hash(std.sys.Fs.read(mine) catch { e => fail Refused { why: "$mine: $e" } })
     let place = over_there(way)?
     let program = "$$HOME/.toron/bin/$build"
     // It says so when it is there, since a run over there answers with no more than yes or no.

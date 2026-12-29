@@ -1,0 +1,38 @@
+# The page in a real browser, at the size of a phone and of a desk. The pictures are kept for a week.
+name: Seen
+
+on:
+  push:
+    branches: [main, "claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seen-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  seen:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
+      - run: blood pkg fetch && blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm && blood build trials -o /tmp/trials && /tmp/trials page /tmp/page.html
+        env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
+      # GitHub's machines have Chrome and its driver on them.
+      - run: |
+          mkdir -p /tmp/pictures
+          "$CHROMEWEBDRIVER/chromedriver" --port=9515 > /tmp/driver.log 2>&1 &
+          DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures blood test seen --timeout 600
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: pictures, path: /tmp/pictures, retention-days: 7 }
+      # Where the store of pictures is out of reach, the log is not.
+      - if: always() && startsWith(github.ref, 'refs/heads/claude/')
+        run: for p in /tmp/pictures/*; do echo "PICTURE $(basename "$p")"; base64 -w 6000 "$p"; done

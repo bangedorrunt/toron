@@ -1,0 +1,545 @@
+/// The list at the side: every thread of every project, in the order and of the kind that you want, and what you
+/// do from there. Whatever you fold, sort or leave out, something that needs you says so.
+namespace app
+
+// What you just did, for as long as it can be taken back
+
+const TAKE_BACK: i64 = 5_000
+
+struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", until: i64 }
+/// What was noted under `key` before, and what is now.
+struct Was { hub: str, key: str, was: str, now: str }
+
+fn Model.noted(m: Model, hub: str, key: str) -> str {
+    let .Some(s) = m.hubs[m.hub(hub)].state else { return "" }
+    for x in s.marks { if x.key == key { return x.value.clone() } }
+    ""
+}
+
+/// Notes `value` there; `what` says for a moment that it was done, with a way back.
+fn Model.notes_it(mut m: Model, hub: str, key: str, value: str, what: str) {
+    let was = m.noted(hub, key)
+    m.remember(hub, key, value)
+    if what != "" && was != value { m.did(Undone { what: what.clone(), was: [Was { hub: hub.clone(), key: key.clone(), was, now: value.clone() }], until: 0 }) }
+}
+
+/// The same thing done to one more thread is taken back together with the first.
+fn Model.did(mut m: Model, move u: Undone) {
+    if m.undo.clone() is .Some(old) && old.until > m.now && old.what == u.what && u.draft == "" && !u.was.is_empty() {
+        let all = old.was.clone()
+        for w in u.was { all.push(w.clone()) }
+        u.was = all
+        u.n = old.n + 1
+    }
+    u.until = m.now + TAKE_BACK
+    m.undo = .Some(u)
+}
+
+fn Model.undoes(m: Model) -> Option<Undone> { if m.undo.clone() is .Some(u) && u.until > m.now { .Some(u) } else { .None } }
+
+/// Puts it back, except where somebody noted something else meanwhile.
+fn Model.takes_back(mut m: Model) {
+    let u = m.undoes() ?? return
+    m.undo = .None
+    for w in u.was { if m.noted(w.hub, w.key) == w.now { m.remember(w.hub, w.key, w.was) } }
+    if u.draft != "" && m.draft(.New) == "" { m.set_draft(.New, u.draft) }
+}
+
+fn undone(m: Model) -> Node {
+    let u = m.undoes() ?? return text("")
+    let kids: Vec<Node> = [words("span", "grow cut", if u.n > 1 { "${u.what}: ${u.n}" } else { u.what })]
+    if !u.was.is_empty() || u.draft != "" { kids.push(btn("Take it back", "sm ghost", .TakeBack)) }
+    el("div", "undone g thick", kids).with("role", "status").with("data-until", "${u.until}").keyed("undone")
+}
+
+// Which threads show
+
+/// What a row says beside the name of its thread and how that stands.
+const PARTS: [(str, str); 6] = [("project", "Project"), ("captain", "Captain"), ("machine", "Machine"), ("model", "Model"), ("changes", "What it changed"), ("age", "When something last happened")]
+
+fn Model.shows(m: Model, part: str) -> bool { m.pref("parts").split(",").contains(part) }
+
+/// The project or the machine you want to see alone: `room 1/2`, `hub studio`, or nothing for all of them. One
+/// that is not there any more leaves nothing out.
+fn Model.only(m: Model) -> str {
+    let one = m.pref("only")
+    let there = if one.starts_with("room ") { m.room(one[5..]) is .Some(_) } else if one.starts_with("hub ") { m.rooms.any({ r => r.hub == one[4..] }) } else { false }
+    if there { one } else { "" }
+}
+fn Model.in_view(m: Model, r: Room) -> bool { let one = m.only(); one == "" || one == "room ${r.who}" || one == "hub ${r.hub}" }
+fn Model.only_name(m: Model) -> str {
+    let one = m.only()
+    for x in m.rooms { if one == "room ${x.who}" { return x.name.clone() } }
+    for h in m.hubs { if one == "hub ${h.label}" { return m.machine(h.label) } }
+    ""
+}
+
+/// Whether the threads of `r` are folded away in the list by project.
+fn Model.is_folded(m: Model, r: Room) -> bool { m.pref("order") == "project" && m.pref("folded").split(" ").contains(r.who) }
+
+/// The threads as they stand in the list, those left out that you put away or put off, folded or did not choose.
+fn Model.row_places(m: Model) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for (i, t, how) in m.threads() { let r = m.rooms[i]; if m.is_in_list(r, t, how) { out.push(.Thread { room: r.who.clone(), ask: t[0] }) } }
+    out
+}
+fn Model.is_in_list(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
+    if m.is_later(r, t) || m.is_away(r, t, how) { return false }
+    // Whatever needs you shows in a fold too, and so does the one you are in.
+    let here = m.at == .Thread { room: r.who.clone(), ask: t[0] }
+    m.in_view(r) && (!m.is_folded(r) || how is .Ask || here)
+}
+
+/// The next thread that needs you, after the one you are in.
+fn Model.next_need(m: Model) -> Option<Place> {
+    let all: Vec<Place> = []
+    let at: u64 = 0
+    for (i, t, how) in m.threads() {
+        if !(how is .Ask) || m.is_later(m.rooms[i], t) { continue }
+        let one = Place.Thread { room: m.rooms[i].who.clone(), ask: t[0] }
+        if one == m.at { at = all.len() + 1 }
+        all.push(one)
+    }
+    if all.is_empty() { .None } else { .Some(all[at % all.len()].clone()) }
+}
+
+// Several at once
+
+/// Takes `place` in or out; with `range` all from the last one you took to this one.
+fn Model.chooses(mut m: Model, place: Place, range: bool) {
+    let open: Option<Place> = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
+    if range {
+        let from = if m.several.is_empty() { open } else { m.anchor.clone() }
+        m.several.retain({ p => !m.ranged.contains(p) })
+        m.ranged = []
+        let rows = m.row_places()
+        let (a, b) = (place_in(rows, from), place_in(rows, .Some(place.clone())))
+        if a is .Some(a) && b is .Some(b) {
+            for i in std.num.min(a, b)..std.num.max(a, b) + 1 { if !m.several.contains(rows[i]) { m.several.push(rows[i].clone()); m.ranged.push(rows[i].clone()) } }
+            m.anchor = from
+        } else { if !m.several.contains(place) { m.several.push(place.clone()) }; m.anchor = .Some(place.clone()) }
+        return
+    }
+    m.ranged = []
+    if m.several.contains(place) { m.several.retain({ p => p != place }); if m.anchor == .Some(place.clone()) { m.anchor = .None }; return }
+    // The open one looks chosen, so it is the first of them.
+    if m.several.is_empty() && !m.choosing && open is .Some(o) && o != place { m.several.push(o.clone()) }
+    m.several.push(place.clone())
+    m.anchor = .Some(place.clone())
+}
+priv fn place_in(rows: Vec<Place>, one: Option<Place>) -> Option<u64> { if one is .Some(p) { for i in 0..rows.len() { if rows[i] == p { return .Some(i) } } }; .None }
+
+fn Model.unchooses(mut m: Model) { m.several = []; m.ranged = []; m.anchor = .None; m.choosing = false }
+
+/// What can be done to many threads at once.
+@derive(Eq)
+pub enum Does { Pin(bool), Away(bool), Off(i64), Unseen, Stop }
+
+fn Model.does_all(mut m: Model, does: Does) {
+    let all = m.several.clone()
+    m.unchooses()
+    m.menu = .None
+    let sure = m.sure
+    m.sure = true
+    let left: u64 = 0
+    for p in all {
+        let .Thread { room, ask } = p.clone() else { continue }
+        let r = m.room_of(room)
+        let t = r.thread(ask) ?? continue
+        let how = r.stands(t, r.waits())
+        match does {
+            .Pin(on) => m.on(.Note { room, ask, key: "pin", value: if on { "yes" } else { "" } })
+            .Off(until) => { let value = m.until_then(until, room, ask); m.on(.Note { room, ask, key: "later", value }) }
+            // What is still at work cannot be put away.
+            .Away(on) => if how is .Done { m.on(.Away { room, ask, on }) } else { left += 1 }
+            .Unseen => if how is .Done { m.on(.Unread { room, ask }) } else { left += 1 }
+            .Stop => if how is .Work { m.on(.Stop { room, seats: r.seats_of(t) }) }
+        }
+    }
+    m.sure = sure
+    if left > 0 { m.word = "${count(left, "thread is", "threads are")} not over yet and ${if left == 1 { "stays" } else { "stay" }} as ${if left == 1 { "it is" } else { "they are" }}." }
+}
+
+priv fn chosen_bar(m: Model) -> Node {
+    if m.several.is_empty() && !m.choosing { return text("") }
+    let n = m.several.len()
+    let kids: Vec<Node> = [words("span", "grow cut", if n == 0 { "Press the ones you mean" } else { "$n chosen" })]
+    if n > 0 {
+        let pinned = m.several.all({ p => match p { .Thread { room, ask } => m.notes(m.room_of(room), ask).pin, _ => false } })
+        kids.push(tool("pin", if pinned { "No longer on top" } else { "Keep on top" }, .Many(.Pin(!pinned)), if pinned { "on" } else { "" }))
+        kids.push(tool("clock", "Later", .Menu(.Later)))
+        kids.push(tool("circle-stop", "Stop", .Many(.Stop)))
+        kids.push(tool("archive", "Put away", .Many(.Away(true))))
+    }
+    kids.push(tool("x", "Choose none", .Unchoose))
+    el("div", "chosen", kids).with("role", "toolbar").with("aria-label", "What to do with them").keyed("chosen")
+}
+
+// An order of your own
+
+/// Puts the row at `place` so many places further down, and keeps the order that this gives.
+fn Model.drags(mut m: Model, place: Place, by: i64) {
+    let rows = m.row_places()
+    let from = place_in(rows, .Some(place.clone())) ?? return
+    let to = std.num.clamp(from.to_i64() + by, 0, rows.len().to_i64() - 1).to_u64()
+    if to == from { return }
+    let one = rows.remove(from) ?? return
+    let _ = try rows.insert(to, one)
+    // Those out of sight keep their places behind.
+    for (i, t, _) in m.threads() { let p = Place.Thread { room: m.rooms[i].who.clone(), ask: t[0] }; if !rows.contains(p) && rows.len() < 1000 { rows.push(p) } }
+    m.on(.Put { spot: .Here, key: "mine", value: std.text.join([row_key(p) for p in rows], " ") })
+    m.on(.Put { spot: .Here, key: "order", value: "mine" })
+}
+priv fn row_key(p: Place) -> str { match p { .Thread { room, ask } => "$room/$ask", _ => "" } }
+
+// Where you were
+
+/// Goes back, or forth again, through what you looked at.
+fn Model.walks(mut m: Model, by: i64) {
+    loop {
+        let p = (if by < 0 { (try m.past.pop()).ok() } else { (try m.forth.pop()).ok() }) ?? return
+        if by < 0 && m.deep > 0 { m.deep -= 1 } else if by > 0 { m.deep += 1 }
+        if p == m.at || !m.stands_yet(p) { continue }
+        let here = m.at.clone()
+        if by < 0 { m.forth.push(here) } else { m.past.push(here) }
+        let (past, forth, deep) = (m.past.clone(), m.forth.clone(), m.deep)
+        m.go(p)
+        m.past = past
+        m.forth = forth
+        m.deep = deep
+        return
+    }
+}
+/// Notes where you go on from.
+fn Model.leaves(mut m: Model, was: Place) {
+    m.past.push(was.clone())
+    if m.past.len() > 60 { let _ = try m.past.remove(0) }
+    m.forth = []
+    m.deep += 1
+}
+fn Model.stands_yet(m: Model, p: Place) -> bool {
+    match p {
+        .Thread { room, ask } => m.room_of(room).thread(ask) is .Some(_)
+        .Captain { room, .. } | .Fresh(room) | .Agents(room) | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .Some(_)
+        _ => true
+    }
+}
+
+/// The threads you looked at, the last one first.
+fn Model.latest(m: Model) -> Vec<Place> { [p.clone() for p in m.recent if m.stands_yet(p)] }
+
+/// One further in the list of those; it opens with the one before this.
+fn Model.switches(mut m: Model, by: i64) {
+    let all = m.latest()
+    let first: i64 = if m.at is .Thread { .. } { 0 } else { -1 }
+    if all.is_empty() || all.len() == 1 && first == 0 { return }
+    let n = all.len().to_i64()
+    let now = if m.switcher is .Some(k) { k.to_i64() } else { first }
+    m.switcher = .Some(((now + by + n) % n).to_u64())
+}
+fn Model.switched(mut m: Model) {
+    let k = m.switcher ?? return
+    m.switcher = .None
+    let all = m.latest()
+    if k < all.len() { m.go(all[k].clone()) }
+}
+
+priv fn switcher(m: Model) -> Node {
+    let k = m.switcher ?? return text("")
+    let rows: Vec<Node> = []
+    let i: u64 = 0
+    for p in m.latest() {
+        let .Thread { room, ask } = p.clone() else { continue }
+        let r = m.room_of(room)
+        let t = r.thread(ask) ?? continue
+        rows.push(el("button", if i == k { "pick on" } else { "pick" }, [badge(m, r), words("span", "grow cut", m.title(r, t)), status(m, r, t, r.stands(t, r.waits()), "seen")]).with("aria-selected", if i == k { "true" } else { "false" }).when("click", .Go(p.clone())))
+        i += 1
+    }
+    el("div", "switcher g thick", rows).with("role", "listbox").with("aria-label", "Threads you looked at").keyed("switcher")
+}
+
+// What can be done with a thread, wherever you ask for it
+
+struct Deed { name: str, about: str = "", hint: str = "", picture: str, msg: Msg, copies: str = "" }
+
+/// The thread that a menu is about: the row it was opened from, or the one on the page.
+fn Model.subject(m: Model) -> Option<Place> { if m.row is .Some(p) { .Some(p.clone()) } else if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None } }
+
+fn Model.deeds(m: Model, place: Place) -> Vec<Deed> {
+    let out: Vec<Deed> = []
+    let .Thread { room, ask } = place.clone() else { return out }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return out
+    let last = t[t.len() - 1]
+    let how = r.stands(t, r.waits())
+    let seats = r.seats_of(t)
+    let note = m.notes(r, t[0])
+    let seat = r.heir(t) ?? 0
+    let here = m.at == place
+    out.push(Deed { name: "Rename", picture: "pencil", msg: .Ask { kind: .Name { room: room.clone(), ask: t[0] }, hub: "", back: false } })
+    out.push(Deed { name: if note.pin { "No longer on top" } else { "Keep on top" }, picture: "pin", msg: .Note { room: room.clone(), ask: t[0], key: "pin", value: if note.pin { "" } else { "yes" } } })
+    out.push(if m.is_later(r, t) { Deed { name: "Show it now again", picture: "clock", msg: .Note { room: room.clone(), ask: t[0], key: "later", value: "" } } } else { Deed { name: "Later", about: "Out of sight until a time you pick, or until it needs you", picture: "clock", msg: .Menu(.Later) } })
+    if how is .Done {
+        out.push(Deed { name: "Not seen yet", picture: "mail", msg: .Unread { room: room.clone(), ask: t[0] } })
+        let away = m.is_away(r, t, how)
+        out.push(Deed { name: if away { "Bring back" } else { "Put away" }, hint: "Swipe a thread to the left for this too", picture: "archive", msg: .Away { room: room.clone(), ask, on: !away } })
+    }
+    out.push(Deed { name: "Copy a link to it", about: "Paste it here or elsewhere; whoever may open this app gets there", picture: "link", msg: .Copy("#thread=$room/${t[0]}") })
+    if !here { out.push(Deed { name: "Choose several", picture: "square-check", msg: .Choose { place: place.clone(), range: false } }) }
+    if r.world.open(last) {
+        out.push(if seats.any({ s => r.held(s) }) { Deed { name: "Let it go on", picture: "play", msg: .Resume { room: room.clone(), seats: seats.clone() } } } else { Deed { name: "Stop", about: "What is green so far stays", picture: "circle-stop", msg: .Stop { room: room.clone(), seats: seats.clone() } } })
+        out.push(Deed { name: "Take it back", about: "Its open work ends", picture: "undo-2", msg: .Ask { kind: .Sure { title: "Take this back?", about: "What is open of it ends. What is on main already stays there.", yes: "Take it back", does: .Thread { room: room.clone(), ask: last } }, hub: "", back: false } })
+    }
+    if r.world.undo(last) is .Some(_) { out.push(Deed { name: "Undo it on main", about: "A new piece of work takes it out again", picture: "rotate-ccw", msg: .Undo { room: room.clone(), ask: last } }) }
+    out.push(Deed { name: "Do this again and again", about: "At set times, as an automation", picture: "alarm-clock", msg: .Sketch { room: room.clone(), to: r.world.asks[last].to ?? 0, when: "0 9 * * 1-5", words: r.world.asks[last].text.clone() } })
+    if seat != 0 { out.push(Deed { name: "Settings of ${r.world.seats[seat].name}", picture: "user-round", msg: .Go(.Captain { room: room.clone(), seat }) }) }
+    out
+}
+
+/// What the finder has for the thread on the page: all of its menu, each time to put it off until, and what is
+/// beside it.
+fn Model.deeds_here(m: Model) -> Vec<Deed> {
+    let out: Vec<Deed> = []
+    let .Thread { room, ask } = m.at.clone() else { return out }
+    for d in m.deeds(m.at) { if d.msg == .Menu(.Later) { for x in flow.menu(m.offers(), m.clock, m.now) { out.push(Deed { name: "Later: ${x.label}", about: m.hour(x.hint), picture: "clock", msg: .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) } }) }; out.push(Deed { name: "Later: another time", picture: "clock", msg: .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false } }) } else { out.push(d.clone()) } }
+    for (tab, name) in [(Tab.Crew, "Crew"), (Tab.Changes, "Changes"), (Tab.Mail, "Mail"), (Tab.Panes, "Panes")] { out.push(Deed { name: "Show ${std.text.lower(name)}", picture: "panel-left", msg: .Side(tab) }) }
+    out
+}
+
+/// A thread by its link in this app: `#thread=1/2/7`.
+fn linked(s: str) -> Option<Place> {
+    let i = std.text.find(s, "#thread=") ?? return .None
+    let rest = s[i + 8..].trim()
+    let k = std.text.rfind(rest, "/") ?? return .None
+    if rest.contains(" ") || rest.contains("\n") { return .None }
+    let ask = std.text.parse_u64(rest[k + 1..]) ?? return .None
+    .Some(.Thread { room: rest[..k].clone(), ask })
+}
+
+/// How the thread behind a link goes into words for an agent: by its number where that is known, and by its name.
+pub fn Model.called(m: Model, link: str) -> str {
+    let .Some(.Thread { room, ask }) = linked(link) else { return "" }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return ""
+    let (here, _) = m.about()
+    "ask ${t[0]}${if here == r.who { "" } else { " of ${r.name}" }} (“${m.title(r, t)}”)"
+}
+
+// The page
+
+/// How many threads the list shows before you ask for the earlier ones.
+priv const RECENTLY: u64 = 40
+
+fn side(m: Model) -> Node {
+    let every = m.threads()
+    let captains: Vec<Node> = []
+    for i in 0..m.rooms.len() { if m.in_view(m.rooms[i]) { for s in m.rooms[i].captains() { captains.push(captain_row(m, i, s, every)) } } }
+    if captains.is_empty() { captains.push(words("div", "faint none", "None yet")) }
+    let open: Vec<Node> = []
+    let away: Vec<Node> = []
+    let later: Vec<Node> = []
+    let (asks, out_of_view, earlier) = (0u64, 0u64, 0u64)
+    let all_shown = m.open.any({ k => k == "earlier" })
+    let by_project = m.pref("order") == "project"
+    let whose = ""
+    for (i, t, how) in every {
+        let r = m.rooms[i]
+        let mark = m.mark(r, t)
+        if m.is_later(r, t) { if m.in_view(r) { later.push(card(m, r, t, how, mark)) }; continue }
+        if how is .Ask { asks += 1; if !m.in_view(r) { out_of_view += 1 } }
+        if !m.in_view(r) { continue }
+        if m.is_away(r, t, how) { away.push(card(m, r, t, how, "away")); continue }
+        if by_project && whose != r.who && !m.notes(r, t[0]).pin { whose = r.who.clone(); open.push(project_head(m, r, every)) }
+        if !m.is_in_list(r, t, how) { continue }
+        let here = m.at == .Thread { room: r.who.clone(), ask: t[0] }
+        // The oldest wait behind a button, so that a long past costs nothing.
+        if how is .Done && open.len() >= RECENTLY && !all_shown && !here { earlier += 1; continue }
+        open.push(card(m, r, t, how, mark))
+    }
+    if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
+    if m.draft(.New).trim() != "" && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
+    for (hub, key, back) in m.returned() {
+        let one = el("div", "card back-again", [
+            el("div", "", [stood("warn", "undo-2", "${back.from} did not take it")])
+            words("div", "t", back.words)
+            el("div", "", [words("span", "grow", back.why), btn("Let go", "sm ghost", .LetGo { hub: hub.clone(), key: key.clone() })])
+        ])
+        let _ = try open.insert(0, one.keyed(key))
+    }
+    let head: Vec<Node> = [words("span", "grow cut", if m.only() == "" { "Threads" } else { m.only_name() })]
+    // Where they do not stand on top, or are not all in the list, a press leads through those that need you.
+    if asks > 0 && (m.pref("order") != "needs" || out_of_view > 0) { head.push(el("button", "need", [icon("circle-help"), text(if out_of_view > 0 && asks == out_of_view { "$asks elsewhere" } else { "$asks" })]).with("title", "To the next one that needs you").with("aria-label", "${count(asks, "thread needs", "threads need")} you").when("click", .Urgent)) }
+    if m.only() != "" { head.push(tool("x", "Show all projects", .Put { spot: .Here, key: "only", value: "" })) }
+    head.push(tool("list-filter", "Which threads show, and in what order", .Menu(.List)))
+    let threads: Vec<Node> = [el("div", "sec", head).keyed("head")]
+    for n in move open { threads.push(n) }
+    if earlier > 0 || all_shown { threads.push(btn(if all_shown { "Show fewer" } else { "Show $earlier earlier" }, "sm ghost", .Fold("earlier")).keyed("earlier")) }
+    for (key, name, some) in [("later", "Later", later), ("away", "Put away", away)] {
+        if some.is_empty() { continue }
+        let on = m.open.any({ k => k == key })
+        threads.push(el("button", "sec", [text(name), words("span", "num", "${some.len()}")]).with("aria-expanded", if on { "true" } else { "false" }).when("click", .Fold(key.clone())).keyed(key))
+        if on { for n in some { threads.push(n.clone()) } }
+    }
+    let all: Vec<Node> = [el("div", "sec", [text("Captains"), tool("plus", "New captain", if m.rooms.is_empty() { .Ask { kind: .Add, hub: "", back: false } } else { .Go(.Fresh { room: m.newest() }) })])]
+    for n in move captains { all.push(n) }
+    let dock: Vec<Node> = []
+    for (what, picture, name) in [("threads", "message-square", "Threads"), ("captains", "users", "Captains"), ("settings", "settings", "Settings")] {
+        let kids: Vec<Node> = [icon(picture), text(name)]
+        if what == "threads" && asks > 0 { kids.push(words("span", "badge", "$asks")) }
+        dock.push(el("button", if m.list == what { "on" } else { "" }, kids).when("click", .List(what.clone())))
+    }
+    let settled = m.at is .Settings { .. }
+    el("nav", "side g", [
+        el("div", "brand", [html("span", "", RING), words("span", "grow", "toron"), walker("back", m), walker("forth", m), tool("panel-left", "Hide the list", .Put { spot: .Here, key: "bare", value: "yes" }, "wide")])
+        el("div", "find", [el("button", "", [icon("search"), text("Search")]).when("click", .Find), tool("folder-plus", "Add project", .Ask { kind: .Add, hub: "", back: false }), tool("square-pen", "New thread", .New, "wide")])
+        el("div", "autos", [routines_row(m), settled_row(m)])
+        el("div", "list", [el("div", "caps", all), el("div", "thrs", threads)])
+        chosen_bar(m)
+        el("div", "foot", [tool("settings", "Settings", .Go(.Settings { tab: "general" }), if settled { "on" } else { "" }), tool("monitor", "Machines", .Go(.Settings { tab: "machines" })), tool("chart-no-axes-column", "What it took", .Go(.Settings { tab: "usage" }))])
+        el("div", "dock", [el("div", "g slide lit", dock), el("button", "g plus lit", [icon("square-pen")]).with("aria-label", "New thread").when("click", .New)])
+        el("div", "edge", []).with("role", "separator").with("aria-orientation", "vertical").with("aria-label", "Width of the list").when("wide", .Put { spot: .Here, key: "side", value: "" })
+    ]).with("data-tab", if m.list == "captains" { "captains" } else { "threads" })
+}
+
+/// Back or forth through what you looked at; it is faint when there is nothing there.
+priv fn walker(to: str, m: Model) -> Node {
+    let some = if to == "back" { m.past.any({ p => m.stands_yet(p) }) } else { m.forth.any({ p => m.stands_yet(p) }) }
+    tool(if to == "back" { "arrow-left" } else { "arrow-right" }, if to == "back" { "Back to what you looked at before" } else { "Forth again" }, .Walk(if to == "back" { -1 } else { 1 }), if some { "wide" } else { "wide off" })
+}
+
+/// toron's mark: a ring that is gone round.
+const RING: str = "<svg class=ring viewBox='0 0 24 24' aria-hidden=true><defs><linearGradient id=rg x1=0 y1=0 x2=1 y2=1><stop stop-color='#5ad1ff'/><stop offset=1 stop-color='#7b6cff'/></linearGradient></defs><circle cx=12 cy=12 r=8 fill=none stroke='url(#rg)' stroke-width=5 opacity=.35 /><path d='M12 4a8 8 0 1 1-7.6 5.5' fill=none stroke='url(#rg)' stroke-width=5 stroke-linecap=round /></svg>"
+
+/// The project that came last, for a new captain.
+fn Model.newest(m: Model) -> str { if m.rooms.is_empty() { "" } else { let (room, _) = m.about(); if room != "" { room } else { m.rooms[m.rooms.len() - 1].who.clone() } } }
+
+/// The name of a project over its threads. A press folds them away; how they stand still shows.
+priv fn project_head(m: Model, r: Room, every: Vec<(u64, Vec<u64>, How)>) -> Node {
+    let shut = m.is_folded(r)
+    let (n, busy) = (0u64, false)
+    for (i, t, how) in every { if m.rooms[i].who == r.who && !m.is_later(r, t) && !m.is_away(r, t, how) { n += 1; if how is .Work { busy = true } } }
+    let kids: Vec<Node> = [badge(m, r), words("span", "grow cut", r.name)]
+    if shut { if busy { kids.push(icon("loader-circle", "spin run")) }; kids.push(words("span", "num", "$n")) }
+    kids.push(icon("chevron-right", if shut { "faint" } else { "faint turned-down" }))
+    el("button", "sec head-of", kids).with("aria-expanded", if shut { "false" } else { "true" }).keyed("of ${r.who}").when("click", .FoldProject(r.who.clone()))
+}
+
+priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) -> Node {
+    let r = m.rooms[i]
+    let one = r.world.seats[s]
+    let doing = if ["online", "working"].any({ x => x == r.world.is(s) }) { "ready" } else { "off" }
+    for (k, t, how) in every { if k == i && !(how is .Done) && r.captain_of(t) == .Some(s) { if how is .Ask { doing = "wait"; break } else { doing = "work" } } }
+    let on = m.at == .Captain { room: r.who.clone(), seat: s }
+    el("button", if on { "row on" } else { "row" }, [face(one.name, "dot $doing"), words("span", "grow cut", one.name), words("span", "faint cut small", r.name)]).keyed("c${r.who}/$s").when("click", .Go(.Captain { room: r.who.clone(), seat: s }))
+}
+
+/// Whether nobody goes on with it because its captain is at a limit.
+fn Room.capped(r: Room, t: Vec<u64>) -> bool { r.captain_of(t) is .Some(s) && r.world.seats[s].at is .Capped && r.world.seats[s].until != core.HELD }
+
+/// How a thread stands, in a word with its picture.
+fn status(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
+    match how {
+        .Ask => stood("warn", "circle-help", "Needs you")
+        .Work => { let held = r.captain_of(t) is .Some(s) && r.held(s); if held { stood("faint", "circle-stop", "Stopped") } else if r.capped(t) { stood("warn", "hourglass", "At its limit") } else if r.quiet(t) { stood("faint", "clock", "Silent") } else { el("span", "st run", [icon("loader-circle", "spin"), text("Working")]) } }
+        .Done => if mark == "" { stood("ok", "circle-check", "Done") } else { words("span", "num", ago(m.now, r.moved(t))) }
+    }
+}
+
+/// The words you began in it and did not send, in short.
+fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
+    for d in m.kept.drafts {
+        let there = match d.to { .Thread { room, ask } | .Answer { room, ask } => room == r.who && t.contains(r.world.root(ask)), _ => false }
+        if there && d.text.trim() != "" { return first_line(d.text.trim()) }
+    }
+    ""
+}
+
+/// A new thread that you began to write.
+priv fn begun(m: Model) -> Node {
+    el("div", "swipe", [el("div", "acts", []), el("div", "card", [
+        el("div", "top-of", [stood("faint", "pencil", "Not sent yet"), el("span", "grow", []), tool("x", "Let these words go", .Discard, "little")])
+        words("button", "t cut", first_line(m.draft(.New).trim())).when("click", .New)
+    ])]).keyed("begun")
+}
+
+priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
+    let who = r.who.clone()
+    let first = t[0]
+    let place = Place.Thread { room: who.clone(), ask: first }
+    let acts: Vec<Node> = []
+    if how is .Work { acts.push(tool("circle-stop", "Stop", .Stop { room: who.clone(), seats: r.seats_of(t) })) }
+    if how is .Done { acts.push(tool(if mark == "away" { "rotate-ccw" } else { "archive" }, if mark == "away" { "Bring back" } else { "Put away" }, .Away { room: who.clone(), ask: first, on: mark != "away" })) }
+    let class = "card"
+    if m.at == place { class.push(" on") }
+    if m.several.contains(place) { class.push(" picked") }
+    if how is .Done && mark != "" { class.push(" done") }
+    let note = m.notes(r, first)
+    let back = m.is_back(r, t) && how is .Done
+    let stands = if m.is_later(r, t) { words("span", "num", flow.wait_label(note.later, m.now)) } else if back { stood("run", "clock", "Back") } else { status(m, r, t, how, if mark == "kept" { "seen" } else { mark }) }
+    let top_of: Vec<Node> = if m.shows("project") { [badge(m, r), words("span", "grow cut", r.name)] } else { [words("span", "grow", "")] }
+    if note.pin { top_of.push(icon("pin")) }
+    if m.shows("age") && !(how is .Done && mark != "") { top_of.push(words("span", "num", ago(m.now, r.moved(t)))) }
+    top_of.push(stands)
+    let below: Vec<Node> = []
+    let seat = r.captain_of(t)
+    if m.shows("captain") { if seat is .Some(s) { let name = r.world.seats[s].name; below.push(face(name, "s")); below.push(words("span", "cut", name)) } else { below.push(words("span", "cut", "no captain any more")) } }
+    if m.shows("model") && seat is .Some(s) { below.push(words("span", "cut faint", m.model_words(r.hub, core.bare(r.world.seats[s].model)))) }
+    below.push(el("span", "grow", []))
+    if m.shows("changes") { let (plus, minus) = r.size(t); if plus + minus > 0 { below.push(lines_of(plus, minus)) } }
+    if m.shows("machine") && r.hub != "" { below.push(words("span", "cut", m.machine(r.hub))) }
+    let kids: Vec<Node> = [el("div", "top-of", top_of), words("div", "t cut", m.title(r, t))]
+    let unsent = m.unsent(r, t)
+    if unsent != "" { kids.push(el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)])) }
+    if below.len() > 1 { kids.push(el("div", "below", below)) }
+    let on: Vec<(str, Msg)> = [
+        ("click", if m.choosing { .Choose { place: place.clone(), range: false } } else { .Go(place.clone()) })
+        ("mod+click", .Choose { place: place.clone(), range: false })
+        ("shift+click", .Choose { place: place.clone(), range: true })
+        ("menu", .Row(place.clone()))
+        ("rest", .Over(.Some(place.clone())))
+        ("unrest", .Over(.None))
+        ("drop", .Drag { place: place.clone(), by: 0 })
+    ]
+    let attrs: Vec<(str, str)> = [("class", class)]
+    if m.choosing || !m.several.is_empty() { attrs.push(("aria-pressed", if m.several.contains(place) { "true" } else { "false" })) }
+    el("div", "swipe", [el("div", "acts", acts), .El(El { tag: "button", attrs, on, kids })]).with("data-row", "").keyed("t$who/$first")
+}
+
+/// What there is to know of a thread before you open it, while the mouse rests on its row.
+priv fn rests(m: Model) -> Node {
+    let .Some(place) = m.rest.clone() else { return text("") }
+    let .Thread { room, ask } = place else { return text("") }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return text("")
+    let how = r.stands(t, r.waits())
+    let kids: Vec<Node> = [words("b", "", m.title(r, t))]
+    kids.push(fact("folder", if r.hub == "" { r.name } else { "${r.name}, on ${m.machine(r.hub)}" }))
+    if r.captain_of(t) is .Some(s) { kids.push(fact("user-round", "${r.world.seats[s].name}, ${m.model_words(r.hub, r.world.seats[s].model)}")) }
+    let work = r.work(t)
+    if !work.is_empty() { let done: u64 = 0; for a in work { if !r.world.open(a) { done += 1 } }; kids.push(fact("users", "$done of ${count(work.len(), "piece of work", "pieces of work")} done")) }
+    let (plus, minus) = r.size(t)
+    if plus + minus > 0 { kids.push(el("div", "", [icon("file-diff"), lines_of(plus, minus)])) }
+    kids.push(fact("clock", "Began ${since(m.now, r.times.raised[t[0]])}, last moved ${since(m.now, r.moved(t))}"))
+    let asks = r.needs(t)
+    if how is .Ask && !asks.is_empty() && !r.world.planned(asks[0]) { kids.push(el("div", "", [icon("circle-help", "warn"), words("span", "", title_of(r.world.asks[asks[0]].text))])) }
+    el("div", "rests g thick", kids).with("role", "tooltip").keyed("rest")
+}
+
+priv fn fact(picture: str, what: str) -> Node { el("div", "", [icon(picture), words("span", "", what)]) }
+
+// The menu over the list: what shows, and in which order
+
+fn list_menu(m: Model) -> Vec<Node> {
+    let rows: Vec<Node> = [words("div", "lab", "Order")]
+    for p in prefs() { if p.key == "order" && p.kind is .Pick { all } { for (value, name) in all { rows.push(pick(name, "", m.pref("order") == value, .Put { spot: .Here, key: "order", value: value.clone() })) } } }
+    if m.rooms.len() > 1 {
+        rows.push(words("div", "lab", "Show"))
+        rows.push(pick("All projects", "", m.only() == "", .Put { spot: .Here, key: "only", value: "" }))
+        for r in m.rooms { rows.push(pick(r.name, if r.hub == "" { "" } else { m.machine(r.hub) }, m.only() == "room ${r.who}", .Put { spot: .Here, key: "only", value: "room ${r.who}" })) }
+        if m.rooms.any({ r => r.hub != "" }) { for h in m.hubs { if m.rooms.any({ r => r.hub == h.label }) { rows.push(pick("All on ${m.machine(h.label)}", "", m.only() == "hub ${h.label}", .Put { spot: .Here, key: "only", value: "hub ${h.label}" })) } } }
+    }
+    rows.push(el("hr", "", []))
+    rows.push(pick("Choose several", "To put them away, off or on top together", false, .Choosing))
+    rows.push(pick("What a row shows", "", false, .Go(.Settings { tab: "general" })))
+    rows
+}

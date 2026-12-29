@@ -89,7 +89,7 @@ priv fn heard_of(now: i64, xs: Vec<core.In>) -> str needs { std.sys.Fs, std.sys.
     out
 }
 
-priv fn wanted(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] } }
+fn wanted(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] } }
 priv fn paid(ask: u64) -> core.In { .Answer { by: 1, epoch: 1, ask, ok: true, text: "it is" } }
 
 test "you are told once when what you asked for is done, and not of what you ended yourself" {

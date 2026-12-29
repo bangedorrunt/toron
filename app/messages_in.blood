@@ -1,0 +1,204 @@
+/// Finds messages by the words in them, as t3code does: all of the words have to be there, in any order, in any
+/// case, with accents or without. Whole words are better than the beginning of one, and that is better than the
+/// middle; words side by side as you typed them are better than words apart. In quotes they have to stand together.
+namespace app
+
+/// What a letter is, for where words begin: `JSONSchema` is two, and so is `v2`.
+@derive(Copy, Eq)
+enum Sort { Other, Small, Big, Digit, Letter }
+
+/// One letter of a text without its accents, as it stands there with them, and the bytes that it takes.
+@derive(Copy)
+struct Rune { c: u32, full: u32, sort: Sort, from: u64, to: u64 }
+
+/// What you look for: its words, the longest-lived first, and whether they have to stand together.
+struct Sought { words: Vec<Vec<Rune>>, exact: bool }
+
+/// How well a message has it, in hundredths, and where to look.
+@derive(Copy, Eq)
+pub struct Fit { pub quality: u64, pub at: u64 }
+
+const WHOLE: u64 = 100
+const BEGINS_WORD: u64 = 80
+const IN_WORD: u64 = 30
+const TOGETHER: u64 = 25
+const NEAR: u64 = 10
+/// What is about as wide as a line of results.
+const NEAR_BY: u64 = 60
+/// The most room between two words that stand together.
+const GAP: u64 = 16
+
+fn sort_of(ch: u32) -> Sort {
+    let c = std.text.Char(ch)
+    if ch >= '0' && ch <= '9' { return .Digit }
+    if !std.text.is_alphabetic(c) { return .Other }
+    if std.text.lower_char(c) != c { .Big } else if std.text.upper_char(c) != c { .Small } else { .Letter }
+}
+
+/// The letters of a text, their accents left out.
+fn Finder.runes(f: Finder, s: str) -> Vec<Rune> {
+    let out: Vec<Rune> = []
+    let at: u64 = 0
+    for ch in s.chars() {
+        let c: u32 = ch
+        let size = size_of(c)
+        // An accent belongs to the letter before it.
+        if mark(c) && !out.is_empty() && out[out.len() - 1].sort != .Other { let n = out.len() - 1; out[n].to = at + size; out[n].full = out[n].full.wrapping_mul(31).wrapping_add(c); at += size; continue }
+        let low: u32 = match c { 0x130 => 0x69, 0x3c2 => 0x3c3, 0x2018 | 0x2019 => 0x27, _ => { let l: u32 = std.text.lower_char(ch); l } }
+        let full = if c == 0x2018 || c == 0x2019 { c } else { low }
+        if f.apart.get_cloned(low) is .Some(cs) && !cs.is_empty() && cs[1..].all({ x => mark(x) }) { low = cs[0] }
+        out.push(Rune { c: low, full, sort: sort_of(c), from: at, to: at + size })
+        at += size
+    }
+    out
+}
+
+fn far_east(c: u32) -> bool { c >= 0x3040 && c <= 0x30ff || c >= 0x3400 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3ffff }
+
+/// Whether a word begins at letter `i`.
+fn begins_word(t: Vec<Rune>, i: u64) -> bool {
+    let here = t[i].sort
+    if here == .Other || i == 0 { return true }
+    let was = t[i - 1]
+    // “Julius’s” is one word.
+    if was.c == 0x27 && i > 1 && t[i - 2].sort != .Other { return false }
+    if was.sort == .Other || was.sort == .Small && here == .Big || far_east(t[i].c) { return true }
+    if was.sort == .Big && here == .Big && i + 1 < t.len() && t[i + 1].sort == .Small { return true }
+    (was.sort == .Digit) != (here == .Digit)
+}
+fn ends_word(t: Vec<Rune>, i: u64) -> bool { i >= t.len() || t[i].sort == .Other || begins_word(t, i) }
+
+fn stands_at(t: Vec<Rune>, i: u64, w: Vec<Rune>) -> bool {
+    if i + w.len() > t.len() { return false }
+    for k in 0..w.len() { if t[i + k].c != w[k].c { return false } }
+    true
+}
+
+/// Whether letter `i` lies inside of something like a commit's name, where no word can be.
+fn in_hash(t: Vec<Rune>, i: u64) -> bool {
+    let from = i
+    while from > 0 && t[from - 1].sort != .Other { from -= 1 }
+    if from == i { return false }
+    let end = i
+    let digit = false
+    while end < t.len() && t[end].sort != .Other { end += 1 }
+    for k in from..end { let c = t[k].full; if c >= '0' && c <= '9' { digit = true } else if !(c >= 'a' && c <= 'f') { return false } }
+    digit && end - from >= 7
+}
+
+/// Each place where word `w` fits best, and how well. With `accents` they count too.
+fn best_places(t: Vec<Rune>, w: Vec<Rune>, accents: bool) -> (u64, Vec<u64>) {
+    let best = 0u64
+    let at: Vec<u64> = []
+    for i in 0..t.len() {
+        if t[i].c != w[0].c || !stands_at(t, i, w) || in_hash(t, i) || accents && [k for k in 0..w.len()].any({ k => t[i + k].full != w[k].full }) { continue }
+        let fits = if !begins_word(t, i) { IN_WORD } else if ends_word(t, i + w.len()) { WHOLE } else { BEGINS_WORD }
+        if fits > best { best = fits; at = [] }
+        if fits == best { at.push(i) }
+    }
+    (best, at)
+}
+
+/// Whether the line that ends at letter `end` is a heading: it stands for itself.
+fn is_heading(t: Vec<Rune>, end: u64) -> bool {
+    let fence: Option<(u32, u64)> = .None
+    let from: u64 = 0
+    let heading = false
+    while from <= end {
+        let to = from
+        while to < t.len() && t[to].c != '\n' { to += 1 }
+        let i = from
+        while i < to && i < from + 3 && t[i].c == ' ' { i += 1 }
+        let c: u32 = if i < to { t[i].c } else { 0 }
+        let n: u64 = 0
+        while i + n < to && t[i + n].c == c { n += 1 }
+        heading = false
+        if fence is .Some((mark, long)) { if c == mark && n >= long { fence = .None } } else if (c == '`' || c == '~') && n >= 3 { fence = .Some((c, n)) } else { heading = c == '#' && n <= 6 && (i + n == to || space(t[i + n].c)) }
+        from = to + 1
+    }
+    heading
+}
+
+/// Where all the words stand side by side, as typed.
+fn Sought.together(s: Sought, t: Vec<Rune>) -> Option<u64> {
+    if s.words.len() < 2 { return .None }
+    for i in 0..t.len() {
+        if t[i].c != s.words[0][0].c || !stands_at(t, i, s.words[0]) || !begins_word(t, i) || !s.exact && i > 0 && t[i].sort != .Other && t[i - 1].sort != .Other { continue }
+        let at = i + s.words[0].len()
+        let fits = true
+        for w in s.words[1..] {
+            let lines = 0u64
+            let from = at
+            while at < t.len() && space(t[at].c) { if t[at].c == '\n' { lines += 1; if is_heading(t, at) { fits = false } }; at += 1 }
+            if at == from || lines > 1 || s.exact && at - from > GAP || !fits || !stands_at(t, at, w) { fits = false; break }
+            at += w.len()
+        }
+        if fits && ends_word(t, at) && (s.exact || at >= t.len() || t[at].sort == .Other || t[at - 1].sort == .Other) { return .Some(i) }
+    }
+    .None
+}
+
+/// The shortest stretch that has one place of each: where it begins, and how long it is.
+fn shortest(places: Vec<Vec<u64>>) -> (u64, u64) {
+    let all: Vec<(u64, u64)> = []
+    for w in 0..places.len() { for at in places[w] { all.push((at, w)) } }
+    all.sort()
+    let count = [0u64 for _ in 0..places.len()]
+    let have: u64 = 0
+    let left: u64 = 0
+    let best = (all[0].0, 0xffff_ffff_ffffu64)
+    for (at, w) in all {
+        if count[w] == 0 { have += 1 }
+        count[w] += 1
+        while have == places.len() {
+            let (first, v) = all[left]
+            if at - first < best.1 { best = (first, at - first) }
+            count[v] -= 1
+            if count[v] == 0 { have -= 1 }
+            left += 1
+        }
+    }
+    best
+}
+
+/// What `text` asks for, or nothing when it is too short to look for.
+pub fn Finder.sought(f: Finder, text: str) -> Option<Sought> {
+    let quoted = f.runes(text.trim())
+    let exact = quoted.len() > 2 && is_quote(quoted[0].c) && is_quote(quoted[quoted.len() - 1].c)
+    let words: Vec<Vec<Rune>> = [[]]
+    let from: u64 = 0
+    let to = quoted.len()
+    while from < to && round_it(quoted[from].c) { from += 1 }
+    while to > from && round_it(quoted[to - 1].c) { to -= 1 }
+    for r in quoted[from..to] { let n = words.len() - 1; if !space(r.c) { words[n].push(if r.c == 0x27 { Rune { full: 0x27, ..r } } else { r }) } else if !words[n].is_empty() { words.push([]) } }
+    if !words.any({ w => is_long(w) }) { return .None }
+    .Some(Sought { words, exact })
+}
+fn is_quote(c: u32) -> bool { c == 0x22 || c == 0x201c || c == 0x201d }
+/// What may stand round what you typed without being meant.
+fn round_it(c: u32) -> bool { is_quote(c) || c == 0x27 || c == 0x60 || space(c) }
+fn is_long(w: Vec<Rune>) -> bool { w.len() >= 3 || w.len() == 2 && w.any({ r => far_east(r.c) || r.c >= 0xac00 && r.c <= 0xd7af }) }
+
+/// How well `text` has all that is looked for, or nothing when it has not.
+pub fn Finder.fits(f: Finder, text: str, s: Sought) -> Option<Fit> {
+    let t = f.runes(text)
+    let quality = WHOLE
+    let long: Vec<Vec<u64>> = []
+    let short: Vec<Vec<u64>> = []
+    for w in s.words {
+        // Written as you typed it, it is the one that you mean.
+        let (fit, at) = best_places(t, w, true)
+        if fit != WHOLE { let (other, there) = best_places(t, w, false); fit = other; at = there }
+        // Two or three letters in the middle of a word are noise.
+        if fit == 0 || fit == IN_WORD && w.len() < 4 { return .None }
+        if is_long(w) { quality = std.num.min(quality, fit); long.push(at) } else { short.push(at) }
+    }
+    if s.together(t) is .Some(i) { return .Some(Fit { quality: quality + TOGETHER, at: t[i].from }) }
+    if s.exact && (s.words.len() > 1 || quality < WHOLE) { return .None }
+    let several = long.len() > 1
+    let (first, _) = shortest(long)
+    let all = long
+    for x in move short { all.push(x) }
+    let (at, wide) = shortest(all)
+    .Some(Fit { quality: if several && wide <= NEAR_BY { quality + NEAR } else { quality }, at: t[if wide > NEAR_BY { first } else { at }].from })
+}

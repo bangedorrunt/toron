@@ -1,0 +1,74 @@
+/// What is news to you: something that needs you now and did not, and what you asked for that is over. The daemon
+/// that rings your phone and the page that shows a notice both go by this.
+namespace core
+
+/// What you heard of so far.
+@derive(Eq, std.Json)
+pub struct Tidings {
+    /// Where each thing that needs you comes from.
+    pub needs: Vec<str> = []
+    /// How many asks and runs were looked at, and which of yours are not over.
+    pub asks: u64 = 0
+    pub jobs: u64 = 0
+    pub open: Vec<u64> = []
+    pub runs: Vec<u64> = []
+    /// Those that you ended yourself, and those that came to nothing.
+    pub yours: Vec<u64> = []
+    pub vain: Vec<u64> = []
+}
+
+/// Notes who ended what, as it is said.
+pub fn Tidings.hear(mut t: Tidings, x: In) { if x is .Answer { by, ask, ok, .. } { if by == YOU { t.yours.push(ask) } else if !ok { t.vain.push(ask) } } }
+
+/// What needs you now, and where each comes from: two may ask in the same words.
+pub fn World.needs_you(w: World) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    if w.halt != "" { all.push((w.halt.clone(), w.halt.clone())) }
+    for a in w.duties(YOU) { all.push(("ask $a", w.asks[a].text.clone())) }
+    for a in 0..w.asks.len() { if w.planned(a) { all.push(("plan $a", "The plan is there: ${w.asks[a].text}")) } }
+    for (j, i) in w.stuck() { let r = w.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push(("job $j $i $nth", "${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why")) } }
+    for s in 1..w.seats.len() { let why = w.seats[s].why; if w.unseen(s) && !all.any({ x => x.1 == why }) { all.push(("seat $s $why", why.clone())) } }
+    all
+}
+
+/// What you asked for that is over since the last time, each in a line. What you ended yourself is no news to you,
+/// nor is an automation that found nothing; and of a workflow you hear when it is through, not of each step.
+pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    let asks = std.mem.take(mut t.open)
+    for a in t.asks..w.asks.len() { if w.asks[a].parent is .None && w.asks[a].from is .None && !(w.asks[a].kind is .Note) && w.asks[a].to != .Some(YOU) { asks.push(a) } }
+    t.asks = w.asks.len()
+    for a in asks {
+        if w.open(a) { t.open.push(a); continue }
+        if !(w.asks[a].end is .Paid { .. }) || t.yours.contains(a) || w.quiet(a, .None) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
+        out.push("${if t.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}")
+    }
+    let runs = std.mem.take(mut t.runs)
+    for j in t.jobs..w.jobs.len() { runs.push(j) }
+    t.jobs = w.jobs.len()
+    for j in runs {
+        let run = w.jobs[j].run
+        match run.over {
+            .None => t.runs.push(j)
+            .Some(.Done) => out.push("Done: ${run.recipe.name}")
+            .Some(.Held { at }) => out.push("${run.recipe.name} ended at ${run.recipe.steps[at].name}")
+            .Some(.Stopped) => {}
+        }
+    }
+    let open = t.open.clone()
+    t.yours.retain({ a => open.contains(a) })
+    t.vain.retain({ a => open.contains(a) })
+    out
+}
+
+/// Tells one world from any other: what a page and a daemon say to each other to know that they have the same.
+pub fn World.seal(w: World) -> str { short_hash(std.bytes.of_str(std.json.encode(w))) }
+
+pub fn hex(bytes: [u8]) -> str {
+    let s = ""
+    for b in bytes { std.text.push_hex_u64(mut s, b.to_u64(), 2) }
+    s
+}
+
+/// Tells one thing from another: a build of toron, a file.
+pub fn short_hash(bytes: [u8]) -> str { hex(std.crypto.sha256(bytes)[..8]) }

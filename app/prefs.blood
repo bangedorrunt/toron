@@ -11,6 +11,10 @@ pub enum Kind {
     Pick { all: Vec<(str, str)> }
     Number { low: u64, high: u64, by: u64, unit: str }
     Color
+    /// The rows of the menu for putting a thread off.
+    Later
+    /// As many of these as you like, with a comma between.
+    Many { all: Vec<(str, str)> }
     Words { hint: str }
     Long { hint: str }
     /// A harness, its model and how hard that thinks; `none` is what it says without one.
@@ -21,11 +25,13 @@ pub enum Kind {
 
 pub struct Pref { page: str, reach: Reach, key: str, name: str, about: str, kind: Kind }
 
+const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("red", "Red"), ("orange", "Orange"), ("green", "Green"), ("grey", "Grey")]
+
 /// What holds until you say otherwise.
 fn preset(key: str) -> str {
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "side" => "288", "bare" => "no", "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "used" => "yes"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes"
         "first" => "no", "tidy" => "0", "resume" => "yes", "awake" => "no", "run" => "any", "pin" => "no"
@@ -38,7 +44,9 @@ priv fn a(page: str, reach: Reach, key: str, name: str, about: str, move kind: K
 fn prefs() -> Vec<Pref> {
     [
         a("general", .Here, "tell", "Tell me", "A notice when you look elsewhere, on this computer or phone", .Pick { all: [("needs", "When I am needed"), ("all", "Also when work is done"), ("off", "Never")] })
-        a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project")] })
+        a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })
+        a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Many { all: [(k.clone(), v.clone()) for (k, v) in PARTS] })
+        a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
         a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
         a("general", .Here, "sure_away", "Ask before a thread is put away", "", .Switch)
@@ -166,7 +174,7 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     let name: Vec<Node> = [text(p.name)]
     if yours { name.push(tool("rotate-ccw", if inherits { "${p.name}: as for every project" } else { "${p.name}: as it was" }, .Unset { spot: spot.clone(), key: p.key.clone() }, "undo")) }
     let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
-    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. }
+    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. }
     kids.push(control(m, p, spot, now))
     el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
 }
@@ -196,8 +204,19 @@ priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
         }
         .Color => {
             let kids: Vec<Node> = []
-            for (value, what) in [("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("red", "Red"), ("orange", "Orange"), ("green", "Green"), ("grey", "Grey")] { kids.push(el("button", if value == now { "dye on" } else { "dye" }, []).with("data-dye", value).with("title", what).with("aria-label", "${p.name}: $what").with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
+            for (value, what) in DYES { kids.push(el("button", if value == now { "dye on" } else { "dye" }, []).with("data-dye", value).with("title", what).with("aria-label", "${p.name}: $what").with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
             el("span", "dyes", kids)
+        }
+        .Later => later_rows(m)
+        .Many(all) => {
+            let kids: Vec<Node> = []
+            let on: Vec<str> = [x.clone() for x in now.split(",") if x != ""]
+            for (value, what) in all {
+                let has = on.contains(value)
+                let next: Vec<str> = [v.clone() for (v, _) in all if if v == value { !has } else { on.contains(v) }]
+                kids.push(el("button", if has { "tab on" } else { "tab" }, [icon(if has { "check" } else { "plus" }), text(what)]).with("aria-pressed", if has { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: std.text.join(next, ",") }))
+            }
+            el("div", "chips", kids)
         }
         .Words(hint) => typed_in("input", now, hint, p.name, to)
         .Long(hint) => typed_in("textarea", now, hint, p.name, to).with("rows", "3")

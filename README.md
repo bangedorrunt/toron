@@ -157,7 +157,8 @@ what the program really does, the code that reads what was changed, and what oth
 and is refused while a reader of the change has no word from its author.
 
 **One app over many logs.** `toron app` keeps no work itself. It follows the log of every project, here and through Rex on
-other machines, and the page works out from them what stands where, by the same rules.
+other machines, and the page works out from them what stands where, by the same rules. Now and then it
+holds what it worked out against what the project itself has, and where the two differ the project is right.
 
 **Letters.** There is one toron for each machine, with all your projects in it. A captain asks another one, in any project
 on any of your machines, by name: `cy@attic`. The question stands in both projects, as an ask of theirs and an ask from

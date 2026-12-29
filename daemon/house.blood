@@ -63,8 +63,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
     let whole: Vec<u64> = []
     let void = Set<u64>.new()
     let once = Set<str>.new()
-    let yours: Vec<u64> = []
-    let vain: Vec<u64> = []
+    let ends = core.Tidings {}
     let (l, _) = log.Log.open("$dir/log") { n, text =>
         if bad is .Some(_) { return }
         since += 1
@@ -83,7 +82,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             let e = std.json.decode<core.Entry>(renewed(text)?)?
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
-            if e.x is .Answer { by, ask, ok, .. } { if by == core.YOU { yours.push(ask) } else if !ok { vain.push(ask) } }
+            ends.hear(e.x)
             if w.step(e.x) is .Some(no) { if hand == by { bad = .Some(.Replay { line: n, why: "$no" }) } else { let _ = void.insert(n) } }
             times.see(w, e.at)
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
@@ -93,8 +92,8 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
         fail why
     }
     let h = House { world: move w, times: move times, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, void: move void, once: move once }
-    h.hands.told = (try std.json.decode<Tidings>(std.sys.Fs.read_text("$dir/told") ?? "")).ok()
-    if h.hands.told is .Some(t) { h.hands.yours = [a for a in yours if a >= t.asks || t.open.contains(a)]; h.hands.vain = [a for a in vain if a >= t.asks || t.open.contains(a)] }
+    // What came after the last look that was written down is not told yet.
+    if (try std.json.decode<core.Tidings>(std.sys.Fs.read_text("$dir/told") ?? "")).ok() is .Some(t) { h.hands.told = .Some(core.Tidings { yours: ends.yours, vain: ends.vain, ..t }) }
     if since > LONG || hand != by {
         h.snapshot(now) catch { e => { h.close(); fail e } }
     }
@@ -160,13 +159,13 @@ pub fn House.tell_once(mut h: House, now: i64, x: core.In, once: str) needs { st
     h.log.commit(std.bytes.of_str(text)) catch { e => fail .Log(e) }
     h.failed = false
     if once != "" { let _ = h.once.insert(once.clone()) }
-    if x is .Answer { by, ask, ok, .. } { if by == core.YOU { h.hands.yours.push(ask) } else if !ok { h.hands.vain.push(ask) } }
+    if h.hands.told.clone() is .Some(t) { t.hear(x); h.hands.told = .Some(t) }
 }
 
 /// What the process of `seat`'s launch number `epoch` shows to be believed.
 pub fn House.token(h: House, seat: u64, epoch: u64) -> str {
     let mac = std.crypto.hmac_sha256(h.key.view_of(), std.bytes.of_str("$seat:$epoch"))
-    "$seat.$epoch.${hex(mac[..])}"
+    "$seat.$epoch.${core.hex(mac[..])}"
 }
 
 /// Who a token speaks for.
@@ -178,20 +177,11 @@ pub fn House.who(h: House, token: str) -> Option<(u64, u64)> {
     if std.crypto.ct_eq(std.bytes.of_str(h.token(seat, epoch)), std.bytes.of_str(token)) { .Some((seat, epoch)) } else { .None }
 }
 
-fn hex(bytes: [u8]) -> str {
-    let s = ""
-    for b in bytes { std.text.push_hex_u64(mut s, b.to_u64(), 2) }
-    s
-}
-
 /// A stable id for `what` in this house, in the form harnesses want theirs.
 pub fn House.uuid(h: House, what: str) -> str {
-    let s = hex(std.crypto.hmac_sha256(h.key.view_of(), std.bytes.of_str(what))[..])
+    let s = core.hex(std.crypto.hmac_sha256(h.key.view_of(), std.bytes.of_str(what))[..])
     "${s[0..8]}-${s[8..12]}-4${s[13..16]}-8${s[17..20]}-${s[20..32]}"
 }
-
-/// Tells one build of toron from another.
-pub fn short_hash(bytes: [u8]) -> str { hex(std.crypto.sha256(bytes)[..8]) }
 
 /// A line in today's words, also where an older toron wrote it. Up to 2.1 a crew was one model, how many
 /// of it, and what stood in.

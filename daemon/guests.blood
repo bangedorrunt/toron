@@ -46,7 +46,7 @@ fn opens(mut invite: Option<Invite>, said: str, now: i64) -> bool {
     false
 }
 
-fn seal_of(key: str) -> str { hex(std.crypto.sha256(std.bytes.of_str(key))[..]) }
+fn seal_of(key: str) -> str { core.hex(std.crypto.sha256(std.bytes.of_str(key))[..]) }
 
 /// What a device calls itself, fit to be shown.
 fn device(said: str) -> str {

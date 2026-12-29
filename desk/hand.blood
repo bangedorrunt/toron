@@ -36,6 +36,11 @@ fn path_to(top: app.Node, way: Vec<u64>) -> Vec<app.El> {
 fn said_of(e: app.El, name: str) -> Option<str> { for (k, v) in e.attrs { if k == name { return .Some(v.clone()) } }; .None }
 
 pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    d.meant_by(say)
+    // A link to a thread is one that a browser of this machine can open too.
+    if d.model.copies != "" { let _ = ui.engine.host_clipboard_write(d.window, if d.model.copies.starts_with("#") { "http://127.0.0.1:${d.line.port}/${d.model.copies}" } else { d.model.copies }); d.model.copies = "" }
+}
+priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
     // A hand can be faster than the drawing: what it does is for the page as it has become.
     if d.stale && say is .Down { .. } | .Key { .. } | .Text { .. } | .Mark { .. } { d.draw(d.window) }
     match say {

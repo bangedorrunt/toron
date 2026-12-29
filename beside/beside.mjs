@@ -1,0 +1,25 @@
+// t3code's own code, asked piece by piece: node beside.mjs T3CODE PIECE, a JSON list of strings on each line of the
+// input, and its answer on each line of the output. Everything else is in Blood, beside.blood.
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { pathToFileURL } from 'node:url'
+// Its translations need a running app; here every sentence stays as it is written.
+const said = "const val = v => v !== null && typeof v === 'object' ? String(Object.values(v)[0]) : String(v), tag = (s, ...v) => s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''); export const msg = (s, ...v) => Array.isArray(s) ? tag(s, ...v) : typeof s === 'string' ? s : tag, part = tag, plural = (n, f) => Number(val(n)) === 1 ? f.one : f.other, isMsg = () => false, mSource = s => s, mFallback = s => s"
+registerHooks({ resolve: (name, from, next) => name === 'gt-i18n' ? { url: 'data:text/javascript,' + encodeURIComponent(said), shortCircuit: true } : next(name, from) })
+const [root, piece] = process.argv.slice(2)
+const of = path => import(pathToFileURL(`${root}/${path}`).href)
+const pieces = {
+  async words() { const { findThreadSearchOccurrences: f } = await of('packages/shared/src/threadSearch.ts'); return (text, what) => { const long = []; return f(text, what, long).map((at, i) => `${at}+${long[i] ?? what.length}`).join(' ') } },
+  async messages() { const { messageMatcher: f, messageSearchTokens: t } = await of('packages/shared/src/paletteSearch.ts'); return (text, what) => { if (!t(what).long.length) return '-'; const m = f(what)(text); return m ? `${Math.round(m.quality * 100)} at ${m.offset}` : '-' } },
+  async keys() { const { detectPastedSecret: f } = await of('packages/client-runtime/src/secretRequest.ts'); return text => { const k = f(text); return k ? `${k.name.toUpperCase()} ${k.value}` : '-' } },
+  async menu() { const { resolveSnoozePresets: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); const two = n => String(n).padStart(2, '0'); return (place, now, ...offers) => { process.env.TZ = place; const presets = offers.map(o => { const [day, x] = o.split(' '); return day === 'after' ? { kind: 'after', minutes: +x } : { kind: 'at', day, time: x } }); return f(new Date(+now), { formatTime: d => `${two(d.getHours())}:${two(d.getMinutes())}`, locale: 'en-US', presets }).map(p => p.snoozedUntil.startsWith('9999') ? 'never' : `${Date.parse(p.snoozedUntil)}`).join(' ') } },
+  async own() { const { resolveCustomSnooze: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (place, now, mode, a, b) => { process.env.TZ = place; const at = f(mode === 'date' ? { mode, date: a, time: b } : { mode: 'duration', amount: a, unit: b }, new Date(+now)); return at ? `${Date.parse(at)}` : '-' } },
+  async wait() { const { snoozeWakeLabel: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (until, now) => f(new Date(+until).toISOString(), { now: new Date(+now).toISOString() }) },
+  async due() {
+    const { nextScheduledRunAt: f } = await of('apps/server/src/scheduledTasks/Schedule.ts'), D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
+    return (place, now, slot, every, time, days) => { const at = D.makeZonedUnsafe(+now, { timeZone: D.zoneMakeNamedUnsafe(place) }); const r = every ? f({ type: 'interval', everyMs: +every * 60000 }, at, D.makeUnsafe(+slot)) : f({ type: 'fixed_time', timeOfDay: time, weekdays: days ? days.split(',').map(Number) : [] }, at); return r === null ? '-' : `${D.toEpochMillis(r)}` }
+  },
+}
+const answer = await pieces[piece]()
+const out = readFileSync(0, 'utf8').split('\n').filter(Boolean).map(line => { try { return JSON.stringify(answer(...JSON.parse(line))) } catch (e) { return JSON.stringify(`threw ${e.message}`) } })
+process.stdout.write(out.join('\n') + '\n')

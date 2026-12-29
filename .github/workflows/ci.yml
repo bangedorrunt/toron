@@ -27,7 +27,7 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check flow core code app daemon play desk trials
+      - run: blood check flow core code app daemon play desk trials seen beside
       - run: blood test flow code app daemon play --timeout 300
       # The models of the rules keep millions of worlds in memory: two at a time is what this machine holds.
       - run: taskset -c 0,1 blood test core --release --timeout 900

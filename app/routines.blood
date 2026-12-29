@@ -21,7 +21,13 @@ pub struct Plot {
     /// The next times, or what is wrong with it.
     times: Vec<i64> = []
     why: str = ""
+    /// What it was when it was last looked at, and whether its words were changed there and here.
+    was: core.Routine = core.Routine { name: "", words: "" }
+    torn: bool = false
 }
+
+/// `when` as the page would write it down: one may say the same in other signs.
+fn as_plotted(when: str) -> str { let p = Plot { room: "", id: .None, set: core.Routine { name: "", words: "" } }; p.read(when); p.when() }
 
 /// The same as toron writes it down.
 fn Plot.when(p: Plot) -> str {
@@ -81,7 +87,7 @@ priv fn by_twelve(time: str) -> str {
 }
 
 /// The clocks of wherever you look from, for a window that is no browser.
-pub struct Clocks { pub now: i64 = 0, pub twelve: bool = false, of: flow.Zone = flow.Zone { turns: [], first: 0, tail: .None } }
+pub struct Clocks { pub now: i64 = 0, pub twelve: bool = false, pub of: flow.Zone = flow.Zone { turns: [], first: 0, tail: .None } }
 
 /// Those that `file` tells of, as a machine keeps them.
 pub fn Clocks.read(file: [u8]) -> Clocks { Clocks { of: flow.Zone.of(file) ?? flow.Zone.utc() } }
@@ -131,8 +137,9 @@ fn Model.plot_of(mut m: Model, room: str, id: Option<u64>) {
         if i >= r.world.routines.len() { return }
         p.set = r.world.routines[i].clone()
         p.set.runs = []
+        p.was = p.set.clone()
         p.read(p.set.when)
-        if p.set.own && !(r.world.seats[p.set.to].at is .Gone) { m.form = .Some(Form { room: room.clone(), seat: .Some(p.set.to), post: post_of(r.world.seats[p.set.to]) }); m.settle() }
+        if p.set.own && !(r.world.seats[p.set.to].at is .Gone) { m.form = .Some(Form.of(room, r, p.set.to)); m.settle() }
     }
     if m.form is .None && !(r.captains().contains(p.set.to)) {
         let (who, seat) = m.chosen(room, 0)
@@ -167,6 +174,7 @@ fn Model.replot(mut m: Model, field: str, value: str) {
         "room" => { m.go(.Routine { room: value.clone(), id: .None }); if m.plot is .Some(q) { let set = p.set.clone(); set.to = q.set.to; m.plot = .Some(Plot { room: value.clone(), set, ..p.clone() }) }; m.foresee(); return }
         "name" => p.set.name = value.clone()
         "words" => p.set.words = value.clone()
+        "gate" => p.set.gate = value.clone()
         "zone" => p.set.zone = value.trim()
         "plan" => p.set.plan = value == "yes"
         "same" => p.set.same = value == "yes"
@@ -201,6 +209,8 @@ fn Model.plotted(mut m: Model) {
     p.set.words = p.set.words.trim()
     if p.set.words == "" { return }
     while secret_in(p.set.words) is .Some(key) { p.set.words = m.kept_out(p.room, p.set.words, key) }
+    p.set.gate = if p.how == "hand" || p.how == "github" { "" } else { p.set.gate.trim() }
+    while secret_in(p.set.gate) is .Some(key) { p.set.gate = m.kept_out(p.room, p.set.gate, key) }
     if p.set.name == "" || secret_in(p.set.name) is .Some(_) { p.set.name = title_of(p.set.words) }
     p.set.when = p.when()
     p.set.on = if p.id is .Some(i) { r.world.routines[i].on || r.world.routines[i].when != p.set.when && r.world.routines[i].when.starts_with("at ") } else { true }
@@ -212,7 +222,7 @@ fn Model.plotted(mut m: Model) {
 
 /// Whether what stands on the page is not what is kept.
 priv fn Model.differs(m: Model, r: Room, x: core.Routine, p: Plot) -> bool {
-    if x.when != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most || x.strangers != p.set.strangers { return true }
+    if as_plotted(x.when) != p.when() || x.name != p.set.name || x.words != p.set.words || x.gate != p.set.gate.trim() || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most || x.strangers != p.set.strangers { return true }
     match m.form {
         .Some(f) => if f.seat is .Some(s) { post_of(r.world.seats[s]) != f.post } else { true }
         .None => x.own || x.to != p.set.to
@@ -297,6 +307,7 @@ priv fn came_to(m: Model, r: Room, x: core.Ran) -> str {
         .Went => {
             let a = x.ask ?? return "Ran"
             if r.world.planned(a) { return "Its plan waits for you" }
+            if r.world.quiet(a, .None) { return "Nothing to tell" }
             match r.world.asks[a].end { .Open => if r.thread(a) is .Some(t) && !r.needs(t).is_empty() { "Needs you" } else { "At work" }, .Paid { .. } => if x.failed { "Failed" } else { "Done" }, _ => "Taken back" }
         }
         .Busy => "Skipped, the one before was still at work"
@@ -305,6 +316,8 @@ priv fn came_to(m: Model, r: Room, x: core.Ran) -> str {
         .Nobody => "Skipped, there was no captain"
         .Asked => if x.asked is .Some(q) && r.world.open(q) { "Asks you first" } else { "Not started" }
         .Left => "You left it"
+        .Nothing => "Not needed, says its script"
+        .Mute => "Its script could not say"
     }
 }
 
@@ -315,14 +328,14 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     let acts: Vec<Node> = []
     let there: Option<core.Routine> = if id is .Some(i) && i < r.world.routines.len() && !r.world.routines[i].gone { .Some(r.world.routines[i].clone()) } else { .None }
     if there is .Some(x) && id is .Some(i) {
-        kids.push(el("div", "set", [el("span", "grow", [text(if !x.on { "Paused" } else if x.next > 0 { "On" } else { "Ready when you are" }), el("small", "", if x.on && x.next > 0 { [text("Next "), moment(x.next)] } else { [text(when_words(x.when, m.twelve))] })]), if r.world.at_it(i) { stood("run", "loader-circle", "At work") } else { btn("Run now", "sm", .Run { room: r.who.clone(), id: i }) }, flip("On", x.on, .Rest { room: r.who.clone(), id: i, on: !x.on })]))
+        kids.push(el("div", "set", [el("span", "grow", [text(if x.halt is .Some(_) { "Stopped, it kept failing" } else if !x.on { "Paused" } else if x.next > 0 { "On" } else { "Ready when you are" }), el("small", "", if x.on && x.next > 0 { [text("Next "), moment(x.next)] } else { [text(when_words(x.when, m.twelve))] })]), if r.world.at_it(i) { stood("run", "loader-circle", "At work") } else { btn("Run now", "sm", .Run { room: r.who.clone(), id: i }) }, flip("On", x.on, .Rest { room: r.who.clone(), id: i, on: !x.on })]))
         acts.push(tool("trash-2", "Delete", .Ask { kind: .Sure { title: "Delete “${x.name}”?", about: "It does not come again. The threads it began stay.${if x.own { " Its own captain leaves with it." } else { "" }}", yes: "Delete", does: .Routine { room: r.who.clone(), id: i } }, hub: "", back: false }))
     } else {
         kids.push(words("h1", "", "New automation"))
         if m.rooms.len() > 1 { let all: Vec<(str, str)> = []; for x in m.rooms { all.push((x.who.clone(), x.name.clone())) }; kids.push(fld("Project", [listed("Project", r.who, all, .Plot { field: "room", value: "" })])) }
     }
     kids.push(fld("Name", [say_in("input", "name", set.name, if set.words.trim() == "" { "Morning look" } else { title_of(set.words) }, "Name")]))
-    kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5")]))
+    kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5"), if p.torn { words("p", "bad", TORN) } else { text("") }]))
     kids.push(words("h2", "", "When"))
     kids.push(el("div", "slide pills", [tab(name, p.how == how, .Plot { field: "how", value: how.clone() }) for (how, name) in [("days", "On days"), ("each", "Every so often"), ("once", "Once"), ("line", "Cron line"), ("github", "On GitHub"), ("hand", "By hand")]]))
     match p.how {
@@ -364,6 +377,9 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     }
     kids.push(set_line("Each time", if set.same { "Goes on in one thread, so it remembers the time before" } else { "Begins a new thread" }, listed("Each time", if set.same { "yes" } else { "no" }, [("no", "A new thread"), ("yes", "The same thread")], .Plot { field: "same", value: "" })))
     kids.push(set_line("Plan first", "It shows you what it means to do and waits for your yes, each time", flip("Plan first", set.plan, .Plot { field: "plan", value: if set.plan { "no" } else { "yes" } })))
+    if p.how != "hand" && p.how != "github" {
+        kids.push(fld("Look first, if you like", [say_in("textarea", "gate", set.gate, "test -s errors.log", "A script that looks first").with("rows", "2").with("spellcheck", "false").with("autocapitalize", "off"), words("small", "", "A script, run in the project's folder at each time. The agent is woken only when it ends with 0. It has a minute, and finds the project's keys by their names.")]))
+    }
     if p.how != "hand" {
         if p.how != "github" { kids.push(set_line("Make up for a missed time", "Once, however many were missed while the machine slept or toron was down", flip("Make up for a missed time", set.late, .Plot { field: "late", value: if set.late { "no" } else { "yes" } }))) }
         kids.push(set_line("At most in a day", if set.most == 0 { "As many as come up" } else { "Any more in the same 24 hours are skipped" }, el("span", "num3", [words("button", "", "−").with("aria-label", "One less").when("click", .Plot { field: "most", value: "${if set.most > 0 { set.most - 1 } else { 0 }}" }), words("span", "num", if set.most == 0 { "∞" } else { "${set.most}" }), words("button", "", "+").with("aria-label", "One more").when("click", .Plot { field: "most", value: "${set.most + 1}" })])))

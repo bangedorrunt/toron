@@ -43,7 +43,7 @@ test "scripts hand on what they say and leave, and a toron that dies beside one 
 }
 
 /// Whether anything of that group is there and not only waits to be swept up.
-priv fn works(group: str) -> bool needs { std.sys.Host } { runs(["sh", "-c", "ps -eo pgid=,stat= | grep -v Z | grep -q \"^ *$group \""]) }
+fn works(group: str) -> bool needs { std.sys.Host } { runs(["sh", "-c", "ps -eo pgid=,stat= | grep -v Z | grep -q \"^ *$group \""]) }
 
 test "a script that is cut off is not run again unasked, and one that is stopped ends with all it began" {
     provide { std.sys.Host } {

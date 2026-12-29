@@ -213,13 +213,16 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         // The clock goes in whole steps, and whoever has it may say an old one again.
         for r in 0..w.routines.len() {
             let at = w.routines[r].next
-            for late in [false, true] { for slot in [at - 1, at, at + 1] { out.push(.Routine(.Due { id: r, slot, next: slot + 1, missed: 0, late })) } }
-            out.push(.Routine(.Due { id: r, slot: at, next: 0, missed: 0, late: false }))
+            for late in [false, true] { for slot in [at - 1, at, at + 1] { out.push(.Routine(.Due { id: r, slot, next: slot + 1, missed: 0, late, gate: .Some(.Go) })) } }
+            out.push(.Routine(.Due { id: r, slot: at, next: 0, missed: 0, late: false, gate: .Some(.Go) }))
+            let mute: Vec<Option<Gate>> = [.None, .Some(.Nothing), .Some(.Broken { why: "x" })]
+            for gate in mute { out.push(.Routine(.Due { id: r, slot: at, next: at + 1, missed: 0, late: false, gate: gate.clone() })) }
             out.push(.Routine(.Now { id: r, at }))
             out.push(.Routine(.Set { id: .Some(r), set: Routine { on: false, ..w.routines[r].clone() } }))
             out.push(.Routine(.Set { id: .Some(r), set: Routine { on: true, next: 5, late: !w.routines[r].late, ..w.routines[r].clone() } }))
             out.push(.Routine(.End(r)))
         }
+        for a in 0..w.asks.len() { if w.asks[a].to == .Some(YOU) { out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: true, text: GO_ON }) } }
     }
     if m.page {
         let d = w.decisions
@@ -353,7 +356,7 @@ priv fn start() -> Vec<In> {
 /// The same, and something that is done again and again.
 priv fn daily() -> Vec<In> {
     let out = start()
-    out.push(.Routine(.Set { id: .None, set: Routine { name: "daily", words: "go", when: "x", to: CAPTAIN, next: 5, plan: true, same: true, most: 1 } }))
+    out.push(.Routine(.Set { id: .None, set: Routine { name: "daily", words: "go", when: "x", to: CAPTAIN, next: 5, plan: true, same: true, most: 1, gate: "x" } }))
     out
 }
 
@@ -689,7 +692,7 @@ test "a workflow is a thread: its steps are asks and scripts, and its schedule s
 }
 
 /// What each time of routine 0 came to.
-priv fn went(w: World) -> str { let out = ""; for x in w.routines[0].runs { out.push(match x.why { .Went => "${x.ask ?? 99} ", .Busy => "busy ", .Enough => "enough ", .Missed => "missed ", .Nobody => "nobody ", .Asked => "asked ", .Left => "left " }) }; out }
+priv fn went(w: World) -> str { let out = ""; for x in w.routines[0].runs { out.push(match x.why { .Went => "${x.ask ?? 99} ", .Busy => "busy ", .Enough => "enough ", .Missed => "missed ", .Nobody => "nobody ", .Asked => "asked ", .Left => "left ", .Nothing => "nothing ", .Mute => "mute " }) }; out }
 
 /// Routine 0 is due, on time.
 priv fn due(slot: i64, next: i64) -> In { .Routine(.Due { id: 0, slot, next, missed: 0, late: false }) }
@@ -1031,4 +1034,98 @@ test "nobody argues for ever about whether it is done, and nothing waits for who
         does(mut w, if gone is .Late(_) { .Late(w.asks.len() - 1) } else { gone.clone() })
         assert w.asks[0].end is .Paid { said } && said.starts_with("a door") && said.contains("not tried")
     }
+}
+
+/// The captain answers `ask`.
+priv fn replies(mut w: World, ask: u64, ok: bool, text: str) needs { std.test.Asserts } { hears(mut w, CAPTAIN); does(mut w, .Answer { by: CAPTAIN, epoch: w.seats[CAPTAIN].epoch, ask, ok, text: text.clone() }) }
+
+/// Routine 0 is due on time, and its script has said this.
+priv fn gated(slot: i64, gate: Option<Gate>) -> In { .Routine(.Due { id: 0, slot, next: slot + 10, missed: 0, late: false, gate: gate.clone() }) }
+
+/// An automation has asked something, and what you heard of so far.
+priv fn begun() -> (World, Tidings) needs { std.test.Asserts } {
+    let w = World.new()
+    does(mut w, .Join { name: "captain", role: .Captain, model: "a:big" })
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Look", words: "look", when: "every 1", to: CAPTAIN, next: 10 } }))
+    let t = Tidings {}
+    let _ = t.over(w)
+    does(mut w, due(10, 20))
+    assert t.over(w).is_empty()
+    (w, t)
+}
+
+/// The captain answers it, and that is what you hear.
+priv fn ends(mut w: World, mut t: Tidings, ok: bool, text: str) -> Vec<str> needs { std.test.Asserts } {
+    hears(mut w, CAPTAIN)
+    let x = In.Answer { by: CAPTAIN, epoch: w.seats[CAPTAIN].epoch, ask: 0, ok, text: text.clone() }
+    t.hear(x)
+    does(mut w, x)
+    t.over(w)
+}
+
+test "an automation whose script says that there is nothing to do wakes nobody, and without its word nobody is woken either" {
+    let w = World.new()
+    does(mut w, .Join { name: "captain", role: .Captain, model: "a:big" })
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Look", words: "look", when: "every 1", to: CAPTAIN, next: 10, gate: "test -e new" } }))
+    assert w.step(gated(10, .None)) is .Some(.NotNow) && w.routines[0].next == 10
+    does(mut w, gated(10, .Some(.Nothing)))
+    assert went(w) == "nothing " && w.asks.is_empty() && w.routines[0].next == 20
+    does(mut w, gated(20, .Some(.Go)))
+    assert went(w) == "nothing 0 " && w.duties(CAPTAIN) == [0]
+    // It is not asked while the one before is at work: that one goes by without it.
+    assert w.fate(0, 30, false) is .Busy
+    does(mut w, gated(30, .None))
+    assert went(w) == "nothing 0 busy "
+    // By hand it starts without asking anything.
+    replies(mut w, 0, true, "done")
+    does(mut w, .Routine(.Now { id: 0, at: 35 }))
+    assert went(w) == "nothing 0 busy 1 "
+}
+
+test "an automation that keeps failing stops and asks you once, and goes on when you say so" {
+    let w = World.new()
+    does(mut w, .Join { name: "captain", role: .Captain, model: "a:big" })
+    does(mut w, .Routine(.Set { id: .None, set: Routine { name: "Look", words: "look", when: "every 1", to: CAPTAIN, next: 10, gate: "nope" } }))
+    does(mut w, gated(10, .Some(.Broken { why: "nope: not found" })))
+    does(mut w, gated(20, .Some(.Broken { why: "nope: not found" })))
+    // One that went well in between starts the count over.
+    does(mut w, gated(30, .Some(.Go)))
+    replies(mut w, 0, true, "fine")
+    does(mut w, gated(40, .Some(.Broken { why: "nope: not found" })))
+    does(mut w, gated(50, .Some(.Go)))
+    replies(mut w, 1, false, "no net")
+    assert w.routines[0].on && w.duties(YOU).is_empty()
+    does(mut w, gated(60, .Some(.Broken { why: "nope: not found" })))
+    assert !w.routines[0].on && w.duties(YOU) == [2] && w.asks[2].text == "\"Look\" has failed 3 times in a row, so it is off now. Should it go on?"
+    assert w.step(gated(70, .Some(.Go))) is .Some(.NotNow)
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 2, ok: true, text: "start it again" })
+    assert w.routines[0].on && w.routines[0].next == 70
+    for n in 0..3i64 { does(mut w, gated(70 + n * 10, .Some(.Broken { why: "" }))) }
+    // Turned on by hand, or gone, it asks no more.
+    let set = w.routines[0].clone()
+    let two = w.clone()
+    assert w.duties(YOU) == [3]
+    does(mut w, .Routine(.Set { id: .Some(0), set: Routine { on: true, ..set.clone() } }))
+    assert w.duties(YOU).is_empty() && w.routines[0].on && w.routines[0].fails == 0
+    does(mut two, .Routine(.End(0)))
+    assert two.duties(YOU).is_empty()
+}
+
+test "an automation that found nothing is no news, and one that failed, landed something or asked you is" {
+    let (w, t) = begun()
+    assert w.brief_of(0).contains("answer with an empty text")
+    assert ends(mut w, mut t, true, " ").is_empty() && w.quiet(0, .None)
+    let (w, t) = begun()
+    assert ends(mut w, mut t, true, "two broke") == ["Done: look"] && !w.quiet(0, .None)
+    let (w, t) = begun()
+    assert ends(mut w, mut t, false, "") == ["It could not be done: look"] && !w.quiet(0, .None)
+    let (w, t) = begun()
+    hears(mut w, CAPTAIN)
+    does(mut w, .Ask { by: CAPTAIN, epoch: w.seats[CAPTAIN].epoch, parent: .Some(0), to: .Some(YOU), kind: .Reply { choices: [] }, text: "which?", after: [] })
+    does(mut w, .Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "that" })
+    assert ends(mut w, mut t, true, "") == ["Done: look"]
+    // What you ask yourself always ends in your sight.
+    let (w, t) = begun()
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "mine", after: [] })
+    assert !w.quiet(1, .Some(""))
 }

@@ -1,0 +1,7 @@
+/// What somebody sees and does in a real browser: toron's page with its playing agents, at the size of a phone
+/// and of a desk. It wants two things in its environment: DRIVER, the port of a `chromedriver` that runs, and
+/// PAGE, the file that `trials page` made. Pictures go to the folder PICTURES.
+Package {
+    name: "seen"
+    deps: []
+}

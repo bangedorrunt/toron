@@ -1,0 +1,154 @@
+/// Putting something off until a time of yours: the menu, a date or a span that you type, and how long it still is.
+/// The rules are those of t3code's `threadSettled`. It knows no clock: whoever asks says what time it is.
+namespace flow
+
+pub const MINUTE: i64 = 60_000
+pub const HOUR: i64 = 3_600_000
+/// So far out that it never comes: it stays put off until you wake it.
+pub const NEVER: i64 = 253_402_300_799_000
+
+/// A row of the menu, as you set it: after so many minutes, or at a time of day.
+@derive(std.Eq, std.Show)
+pub enum Offer { After(i64), At(Day, i64) }
+/// 0 for Sunday.
+@derive(std.Eq, std.Show, Copy)
+pub enum Day { Today, Tomorrow, On(i64) }
+
+pub struct Row { pub id: str, pub label: str, pub hint: str, pub until: i64 }
+
+/// What a wall there shows: year, month, day, weekday, minute of the day.
+pub fn Zone.wall(z: Zone, ms: i64) -> (i64, i64, i64, i64, i64) {
+    let s = ms / 1000 + z.offset(ms)
+    let (y, m, d, w) = date_of(s / 86_400)
+    (y, m, d, w, s % 86_400 / 60)
+}
+
+/// The first time that a wall there shows minute `m`, counted from 1970; a minute that is left out counts by the clock of before.
+pub fn Zone.first(z: Zone, m: i64) -> i64 {
+    let wall = m * 60
+    let (before, after) = (z.offset((wall - 86_400) * 1000), z.offset((wall + 86_400) * 1000))
+    let (a, b) = ((wall - before) * 1000, (wall - after) * 1000)
+    let (is_a, is_b) = (z.offset(a) == before, z.offset(b) == after)
+    if is_a && is_b { std.num.min(a, b) } else if is_b && !is_a { b } else { a }
+}
+
+/// A minute that comes twice when the clocks go back: the second one, once the first is over.
+fn Zone.again(z: Zone, at: i64, now: i64) -> i64 {
+    if at > now { return at }
+    let after = z.offset(at + 24 * HOUR)
+    let later = at + (z.offset(at) - after) * 1000
+    if later > at && z.offset(later) == after { later } else { at }
+}
+
+/// Minute `minute` of the day that is `days` later there.
+fn Zone.on(z: Zone, now: i64, days: i64, minute: i64) -> i64 { z.first(((now / 1000 + z.offset(now)) / 86_400 + days) * 1440 + minute) }
+
+priv const DAY_NAMES: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const MONTH_NAMES: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+priv const LOWER: [str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+priv const SHORT: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+fn pad(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn clock_of(minute: i64) -> str { "${pad(minute / 60)}:${pad(minute % 60)}" }
+
+fn many(n: i64, what: str) -> str { "In $n $what${if n == 1 { "" } else { "s" }}" }
+
+/// `after 60` or `tomorrow 09:00`, as the settings keep one, and back.
+pub fn Offer.key(o: Offer) -> str { if o is .After(n) { "after $n" } else { "${o.day()} ${o.time()}" } }
+pub fn Offer.read(s: str) -> Option<Offer> {
+    let i = std.text.find(s, " ") ?? return .None
+    let (day, rest) = (s[..i].clone(), s[i + 1..].clone())
+    if day == "after" { let n = std.text.parse_i64(rest) ?? 0; return if n > 0 { .Some(.After(n)) } else { .None } }
+    let t = digits(rest, "00:00")?
+    let m = t / 100 * 60 + t % 100
+    if t / 100 > 23 || t % 100 > 59 { return .None }
+    if day == "today" { return .Some(.At(.Today, m)) }
+    if day == "tomorrow" { return .Some(.At(.Tomorrow, m)) }
+    for w in 0..7u64 { if LOWER[w] == day { return .Some(.At(.On(w.to_i64()), m)) } }
+    .None
+}
+pub fn Offer.day(o: Offer) -> str { match o { .After(_) => "after", .At(.Today, _) => "today", .At(.Tomorrow, _) => "tomorrow", .At(.On(w), _) => LOWER[w.to_u64()].clone() } }
+pub fn Offer.time(o: Offer) -> str { if o is .At(_, m) { clock_of(m) } else { "" } }
+/// How many of what: 120 minutes are 2 of 60.
+pub fn Offer.span(o: Offer) -> (i64, i64) { let .After(n) = o else { return (1, 60) }; if n % 1440 == 0 { (n / 1440, 1440) } else if n % 60 == 0 { (n / 60, 60) } else { (n, 1) } }
+/// What can be added, in this order.
+pub fn Offer.offered() -> Vec<Offer> { [.After(60), .After(180), .At(.Today, 1080), .At(.Tomorrow, 540), .At(.On(1), 540), .After(30), .At(.On(6), 540), .After(1440)] }
+
+pub fn Offer.id(o: Offer) -> str {
+    match o {
+        .After(n) => "after:$n"
+        .At(day, m) => "at:${match day { .Today => "today", .Tomorrow => "tomorrow", .On(w) => LOWER[w.to_u64()].clone() }}:${clock_of(m)}"
+    }
+}
+
+fn Offer.row(o: Offer, z: Zone, now: i64) -> Option<Row> {
+    let (y, m, d, weekday, _) = z.wall(now)
+    let (until, label, named) = match o {
+        .After(n) => (now + n * MINUTE, if n % 1440 == 0 { many(n / 1440, "day") } else if n % 60 == 0 { many(n / 60, "hour") } else { many(n, "minute") }, false)
+        .At(day, minute) => {
+            let ahead = match day { .Today => 0, .Tomorrow => 1, .On(w) => { let n = (w - weekday + 7) % 7; if n == 0 { 7 } else { n } } }
+            let until = z.again(z.on(now, ahead, minute), now)
+            if until <= now { return .None }
+            let label = if ahead == 0 { if minute < 720 { "This morning" } else if minute < 1020 { "This afternoon" } else { "This evening" } } else if ahead == 1 { "Tomorrow" } else if day == .On(1) { "Next week" } else if day is .On(w) { if ahead == 7 { "Next ${DAY_NAMES[w.to_u64()]}" } else { DAY_NAMES[w.to_u64()].clone() } } else { "" }
+            (until, label, !(ahead > 1 && day == .On(1)))
+        }
+    }
+    let (uy, um, ud, uw, minute) = z.wall(until)
+    let time = clock_of(minute)
+    // A weekday alone could be either of two, a week or more ahead.
+    let near = until < z.on(now, 7, 0)
+    let hint = if named || (uy, um, ud) == (y, m, d) { time } else if near { "${SHORT[uw.to_u64()]} $time" } else { "${MONTH_NAMES[(um - 1).to_u64()]} $ud${if uy == y { "" } else { ", $uy" }} $time" }
+    .Some(Row { id: o.id(), label, hint, until })
+}
+
+/// The menu: the soonest first, one row for each minute.
+pub fn menu(offers: Vec<Offer>, z: Zone, now: i64) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for o in offers {
+        let r = o.row(z, now) ?? continue
+        if rows.any({ x => x.until / MINUTE == r.until / MINUTE }) { continue }
+        let i = rows.len()
+        while i > 0 && rows[i - 1].until / MINUTE > r.until / MINUTE { i -= 1 }
+        let _ = try rows.insert(i, move r)
+    }
+    rows.push(Row { id: "indefinite", label: "Indefinitely", hint: "", until: NEVER })
+    rows
+}
+
+/// A date and a time that you typed, `2026-12-24` and `09:00`; nothing when there is no such time there, or it is over.
+pub fn at_date(z: Zone, now: i64, date: str, time: str) -> Option<i64> {
+    let (d, t) = (digits(date, "0000-00-00")?, digits(time, "00:00")?)
+    let (year, month, day, hour, minute) = (d / 10_000, d / 100 % 100, d % 100, t / 100, t % 100)
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 { return .None }
+    let m = day_of(year, month, day) * 1440 + hour * 60 + minute
+    let first = z.first(m)
+    let (y, mo, da, _, mi) = z.wall(first)
+    let at = z.again(first, now)
+    if (y, mo, da, mi) != (year, month, day, hour * 60 + minute) || at <= now { .None } else { .Some(at) }
+}
+
+/// The digits of `s` where `form` has a 0, as one number; nothing when it has another form.
+fn digits(s: str, form: str) -> Option<i64> {
+    let (a, b) = (std.bytes.of_str(s), std.bytes.of_str(form))
+    if a.len() != b.len() { return .None }
+    let n: i64 = 0
+    for i in 0..a.len() { if b[i] == '0' { if a[i] < '0' || a[i] > '9' { return .None }; n = n * 10 + (a[i] - '0').to_i64() } else if a[i] != b[i] { return .None } }
+    .Some(n)
+}
+
+/// So much time from now, as you typed it.
+pub fn in_span(now: i64, amount: str, unit: i64) -> Option<i64> {
+    let n = std.num.parse_f64(amount.trim().replace(",", ".")) ?? return .None
+    if !(n > 0.0) || n * unit.to_f64() > 8.0e15 { return .None }
+    let at = (now.to_f64() + n * unit.to_f64()).to_i64()
+    if at > now { .Some(at) } else { .None }
+}
+
+/// How long until it is back, in one short word.
+pub fn wait_label(until: i64, now: i64) -> str {
+    if until >= NEVER { return "∞" }
+    if until <= now { return "now" }
+    let m = std.num.max(1, until / MINUTE - now / MINUTE)
+    if m < 60 { "${m}m" } else if m < 1440 { "${(m + 59) / 60}h" } else { "${(m + 1439) / 1440}d" }
+}

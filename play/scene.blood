@@ -144,7 +144,7 @@ priv fn Scene.spent(s: Scene) -> str {
 
 /// Whoever's time has come does the next thing.
 fn Scene.tick(mut s: Scene, now: i64) {
-    for i in 0..s.world.routines.len() { if s.world.ripe(i, now) { if s.world.strikes(i, now, s.zone) is .Some(x) { let _ = s.log(now, x) } } }
+    for i in 0..s.world.routines.len() { if s.world.ripe(i, now) { if s.world.strikes(i, now, s.zone, .Some(.Go)) is .Some(x) { let _ = s.log(now, x) } } }
     for i in 0..s.world.recipes.len() { if s.world.arranges(i) is .Some((id, set)) { let timed = s.world.timed(now, id, set, s.zone) catch { flow.NoTime { .. } => continue }; let _ = s.log(now, .Routine(.Set { id, set: timed })) } }
     s.bakes(now)
     for _ in 0..8 {

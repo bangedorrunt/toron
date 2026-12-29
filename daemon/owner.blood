@@ -270,7 +270,7 @@ fn door_setup(c: Caller, w: core.World, name: str, what: str, cap: str) -> str n
     let port = std.text.parse_u64(what) ?? fail .Status { code: 400, text: "the door needs a port: toron door $name 7730" }
     if port == 0 || port > 65535 { fail .Status { code: 400, text: "$port is no port" } }
     let n = if cap == "" { DOOR_CAP } else { std.text.parse_u64(cap) ?? fail .Status { code: 400, text: "$cap is no number of calls" } }
-    let key = hex(std.sys.Random.bytes(32) catch { _ => fail .Status { code: 500, text: "no random bytes" } })
+    let key = core.hex(std.sys.Random.bytes(32) catch { _ => fail .Status { code: 500, text: "no random bytes" } })
     let _ = try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port"))
     let _ = try std.sys.Fs.write_atomic("$dir/door.key", std.bytes.of_str(key.clone()))
     let _ = try std.sys.Fs.write_atomic("$dir/door.cap", std.bytes.of_str("$n"))

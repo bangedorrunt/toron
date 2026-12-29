@@ -22,7 +22,7 @@ pub fn take_file(house: str, name: str, bytes: [u8]) -> str needs { std.sys.Fs }
     let safe = ""
     for c in name.chars() { if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' { std.text.push_char(mut safe, c) } else { safe.push("_") } }
     if safe.len() > 60 { safe = safe[safe.len() - 60..].clone() }
-    let path = "$house/files/${short_hash(bytes)[..8]}-$safe"
+    let path = "$house/files/${core.short_hash(bytes)[..8]}-$safe"
     std.sys.Fs.make_dir_all("$house/files")?
     std.sys.Fs.write_atomic(path, bytes)?
     "${if picture(safe) is .Some(_) { "!" } else { "" }}[$safe](${if path.contains(" ") || path.contains("(") || path.contains(")") { "<$path>" } else { path.clone() }})"
