@@ -15,7 +15,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch && blood build daemon -o /tmp/toron
       - run: |
-          date; (blood test trials --release --timeout 280 -k "SC-24" > /tmp/play.log 2>&1; echo over >> /tmp/play.log) &
+          set +e; date; (blood test trials --release --timeout 280 -k "SC-24" > /tmp/play.log 2>&1; echo over >> /tmp/play.log) &
           for n in $(seq 60); do sleep 5; if ls -d /tmp/toron-trial-* >/dev/null 2>&1; then break; fi; done
           for n in 1 2 3 4 5 6; do
             sleep 25; echo "== $n"; date; grep -c . /tmp/play.log; tail -3 /tmp/play.log
