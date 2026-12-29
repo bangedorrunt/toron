@@ -93,6 +93,7 @@ test "you say something about one line or several, at once to who wrote it, or k
     let said = m.out[0].body ?? ""
     assert m.out[0].path == "p/1/tell" && said.contains("About src/a.rs lines 4 to 4 (from `four` to `4.5`): Why?") || said.contains("About src/a.rs lines 4 to 5 (from `four` to `4.5`): Why?")
     assert m.line is .None
+    m.reply(m.out[0].id, true, "")
     // Two remarks that wait: they go as one message, each with its lines.
     for (from, to, words) in [(3u64, 4u64, "Say what this is"), (13u64, 13u64, "And this")] {
         m.on(.Line { program: 0, row: from, range: false })

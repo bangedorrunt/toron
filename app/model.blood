@@ -63,6 +63,8 @@ pub struct Hub {
     /// How it was when somebody last looked, and whether it is being asked now.
     health: Option<core.Health> = .None
     asked: bool = false
+    /// Whether this is from the last time the page was open here, and nothing was heard since.
+    old: bool = false
 }
 /// `versions` are what the harnesses say of themselves, by command.
 struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<core.Mark> = [], build: str = "", boot: bool = false }
@@ -148,6 +150,8 @@ priv const SEEN: i64 = 700
 pub struct Model {
     pub hubs: Vec<Hub> = [Hub { label: "" }]
     pub rooms: Vec<Room> = []
+    /// The build of toron that this page is from, where it was told.
+    pub made: str = ""
     /// What the clock says.
     pub now: i64 = 0
     at: Place = .Home { room: "", seat: 0 }
@@ -367,6 +371,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         // Only the app here has a newer page. What another machine says in words of its own is passed over.
         let state = std.json.decode<core.State>(rest) catch { std.json.Bad { .. } => return who != "0" }
         if who == "0" && m.hubs[0].state is .Some(was) && was.build != state.build { return false }
+        if who == "0" && m.made != "" && m.made != state.build { return false }
         // The clock of the machine counts, since what is put off and how long somebody is silent goes by that.
         if who == "0" && state.now != 0 { m.ahead = state.now - (m.now - m.ahead); m.now = state.now }
         m.set_state(if who == "0" { "" } else { who[..who.len() - 2].clone() }, state)
@@ -409,6 +414,27 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     true
 }
 
+/// All that is known here, as lines that a feed could have brought.
+pub fn Model.saved(m: Model) -> str {
+    let out: Vec<str> = []
+    // This is no word on what time it is.
+    for h in m.hubs { if h.state.clone() is .Some(s) { s.now = 0; out.push("${if h.label == "" { "0" } else { "${h.label}/0" }} ${std.json.encode(s)}") } }
+    for r in m.rooms {
+        if !r.here || r.odd { continue }
+        out.push("${r.who} @${r.at - 1}")
+        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: m.now, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone() })}")
+    }
+    std.text.join(out, "\n")
+}
+/// Goes on from what `saved` gave. Nothing is asked for on its word.
+pub fn Model.recall(mut m: Model, text: str) -> bool {
+    for line in text.split("\n") { if !m.feed(line) { return false } }
+    m.out = []
+    m.asked = []
+    for i in 0..m.hubs.len() { m.hubs[i].old = true }
+    true
+}
+
 /// Where each log goes on when the feed was cut off.
 pub fn Model.spot(m: Model) -> str {
     let out: Vec<str> = []
@@ -419,7 +445,8 @@ pub fn Model.spot(m: Model) -> str {
 fn Model.set_state(mut m: Model, label: str, state: core.State) {
     let h = m.hub(label)
     if m.hubs[h].label != label { m.hubs.push(Hub { label: label.clone() }); h = m.hubs.len() - 1 }
-    let first = m.hubs[h].state is .None
+    let first = m.hubs[h].state is .None || m.hubs[h].old
+    m.hubs[h].old = false
     // Whoever the code was for is in.
     if label == "" && m.dialog is .Some(d) && d.kind is .Phone && m.hubs[h].state is .Some(was) && state.guests.len() > was.guests.len() { m.dialog = .None; m.invite = .None }
     m.hubs[h].state = .Some(state.clone())

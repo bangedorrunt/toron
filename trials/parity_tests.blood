@@ -4,7 +4,7 @@ namespace trials
 /// The names of all tests there are.
 priv fn all_tests() -> Vec<str> needs { std.sys.Host } {
     let out: Vec<str> = []
-    for d in ["flow", "core", "code", "app", "daemon", "play", "desk", "trials", "seen"] {
+    for d in ["flow", "core", "code", "app", "daemon", "play", "desk", "trials", "seen", "afar"] {
         for one in std.sys.Fs.list(d) ?? [] {
             let name = one.name.clone()
             if !name.ends_with("_tests.blood") { continue }
@@ -47,7 +47,7 @@ test "whatever toron keeps of t3code, and whatever only it has, has a test that 
 
 test "the files of the page share no name, since one page holds them all" { provide { std.sys.Host } {
     let all: Vec<str> = []
-    for file in ["icons.js", "touch.js", "read.js", "said.js", "write.js", "like.js", "app.js", "try.js"] {
+    for file in ["icons.js", "touch.js", "read.js", "said.js", "write.js", "like.js", "had.js", "app.js", "try.js"] {
         for l in std.sys.Fs.read_text("web/$file")?.split("\n") {
             let s = l.replace("export ", "").replace("async ", "")
             if l.starts_with(" ") || !["const ", "let ", "function "].any({ w => s.starts_with(w) }) { continue }

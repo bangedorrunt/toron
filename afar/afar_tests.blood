@@ -1,0 +1,111 @@
+/// What you see and what gets there while the line to toron breaks. The browser goes to it under a name that is not
+/// this machine's, so everything is packed on its way.
+namespace afar
+
+struct Scene { h: trials.House, app: trials.App, b: seen.Browser }
+
+/// Ada is asked to build a log, and her thread is open in a browser.
+priv fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trials.Broken, seen.Broken } {
+    let h = trials.House.new()?
+    let _ = trials.runs("/", [], ["cp", "-r", "${std.sys.Env.var("PWD") ?? "."}/web", "${h.top}/bin/web"])
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let b = seen.Browser.at(address(app, true), if phone { 390 } else { 1280 }, if phone { 844 } else { 800 }, phone)?
+    b.waits("document.querySelector('.card')")?
+    b.press("document.querySelector('.card')")?
+    b.waits("document.querySelector('.comp textarea') && document.querySelector('.chat')?.innerText.includes('Build a log')")?
+    Scene { h, app, b }
+}
+/// Where it is, with the key or without.
+priv fn address(a: trials.App, key: bool) -> str { "http://far.localhost:${a.house.port}/${if key { "?key=${a.key}" } else { "" }}" }
+priv fn Scene.end(s: Scene) needs { std.sys.Host } { s.b.close(); let _ = s.h.cmd(["app", "down"]); s.h.end() }
+/// Every process of the app gets this signal.
+priv fn Scene.signal(s: Scene, n: u64) needs { std.sys.Host } { for p in s.h.pids("toron app") { let _ = try std.sys.Process.kill(p, n.to_i32()) } }
+priv fn Scene.says(s: Scene, text: str) needs { std.sys.Host } fails { seen.Broken } {
+    s.b.press("document.querySelector('.comp textarea')")?
+    s.b.types("$text\u{e007}")?
+}
+/// What the world holds, in its order: nobody but you says anything there.
+priv fn Scene.said(s: Scene) -> Vec<str> needs { std.sys.Host } { let w = s.h.now_at().world() catch { _ => return [] }; [a.text.clone() for a in w.asks] }
+priv const OFF: str = "(document.querySelector('.off-line')?.textContent ?? 'nothing yet')"
+
+test "what goes over the net is packed, and a file that did not change is not sent again" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let sizes = s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name)).map(r => r.encodedBodySize * 2 < r.decodedBodySize).join()")?
+    assert sizes == "true,true,true"
+    assert s.b.js("return (await fetch('feed', { method: 'GET' })).headers.get('content-encoding')")? == "zstd"
+    let _ = s.b.js("setTimeout(() => location.reload(), 50)")?
+    trials.rest(500)
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Build a log')")?
+    // What came the second time is only the word that it is still that.
+    assert s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name)).every(r => r.transferSize < 1000)")? == "true"
+} }
+
+test "what you say while toron is frozen stays in sight, and gets there once and in order when it goes on" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.says("One")?
+    assert trials.until(10_000, { => s.said().len() == 2 })
+    s.signal(19)
+    s.says("Two")?
+    s.says("Three")?
+    s.b.waits("document.querySelectorAll('.unheard').length === 2")?
+    // A line that only looks open is found out, and the page says how old it is.
+    for _ in 0..3 { if s.b.is("$OFF.includes('This is how it stood today')")? { break }; trials.rest(10_000) }
+    s.b.waits("$OFF.includes('This is how it stood today') && document.querySelector('.chat')?.innerText.includes('Goes by itself when toron answers')")?
+    s.b.picture("afar-frozen")?
+    s.signal(18)
+    s.b.waits("$OFF === '' && !document.querySelector('.unheard') && document.querySelector('.chat')?.innerText.includes('Three')")?
+    trials.rest(3000)
+    assert s.said() == ["Build a log", "One", "Two", "Three"]
+} }
+
+test "a page opened while toron is gone shows what it had, takes your words, and goes on when it is back" { provide { std.sys.Host } {
+    let s = scene(true)?
+    defer s.end()
+    s.b.waits("await (await caches.open('toron')).match('build')")?
+    let _ = s.b.js("dispatchEvent(new Event('pagehide')); await new Promise(go => setTimeout(go, 500))")?
+    s.signal(9)
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Build a log') && $OFF.includes('This is how it stood today')")?
+    s.says("While you were gone")?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Goes by itself when toron answers')")?
+    s.b.picture("afar-gone")?
+    // The page is closed and opened once more, and the words are still there.
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelectorAll('.unheard').length === 1")?
+    let _ = s.h.cmd(["up"])
+    s.b.waits("$OFF === '' && !document.querySelector('.unheard') && document.querySelector('.chat')?.innerText.includes('While you were gone')")?
+    assert s.said() == ["Build a log", "While you were gone"]
+} }
+
+test "a page of another toron than the one that is there gives way to the newer page, once" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.b.waits("await (await caches.open('toron')).match('build')")?
+    let was = s.b.js("sessionStorage.opened = 0; return document.body.dataset.build")?
+    s.signal(9)
+    // The same program with something behind its end is another one to toron.
+    let _ = trials.runs("${s.h.top}/bin", [], ["sh", "-c", "cat toron > next; echo >> next; chmod 755 next; mv next toron"])
+    let _ = s.h.cmd(["up"])
+    s.b.waits("document.body.dataset.build !== '$was' && document.querySelector('.chat')?.innerText.includes('Build a log') && $OFF === ''")?
+    let _ = s.b.js("window.stays = true")?
+    trials.rest(4000)
+    assert s.b.is("window.stays")?
+    s.b.waits("await (await (await caches.open('toron')).match('build'))?.text() === document.body.dataset.build")?
+} }
+
+test "a device that was put out keeps nothing of what it saw" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let _ = s.b.js("dispatchEvent(new Event('pagehide')); await new Promise(go => setTimeout(go, 500))")?
+    let kept = "(await new Promise(go => { const r = indexedDB.open('toron', 1); r.onsuccess = () => { const q = r.result.transaction('had').objectStore('had').get('page'); q.onsuccess = () => go(!!q.result) } }))"
+    assert s.b.is(kept)?
+    s.b.forgets()?
+    let _ = s.h.cmd(["app", "down"])
+    let _ = s.h.cmd(["up"])
+    s.b.waits("document.querySelector('.lock')")?
+    s.b.waits("!$kept")?
+} }

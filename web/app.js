@@ -1,13 +1,15 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
 // not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`,
-// what can be done with what was said in `said.js`, how you write in `write.js`, and how you like it in `like.js`.
+// what can be done with what was said in `said.js`, how you write in `write.js`, how you like it in `like.js`,
+// and what is still here when toron is away in `had.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
 import { reads } from './read.js'
 import { edge, edits, writes } from './write.js'
 import { laid, says } from './said.js'
 import { likes } from './like.js'
+import { had, keeps } from './had.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -141,6 +143,9 @@ export async function open(wasm, root, out) {
     polled: (path, text) => tell('polled', path, text),
     beside: text => tell('beside', text),
     kept: text => tell('kept', text),
+    made: build => tell('made', build),
+    recall: text => tell('recall', text),
+    saved: () => read(e.page_saved(app)),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
     known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
     written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
@@ -260,12 +265,14 @@ async function let_in() {
   at.remove()
 }
 
-// Follows every log there is through the one feed, and goes on where it stopped when it is cut off.
-async function follow(app, tell, there) {
+// Follows every log there is through the one feed, and goes on where it stopped when it is cut off. `app.heard` is when
+// toron last said something, to this page or to the one before it, and `app.up` whether it does now.
+async function follow(app, tell, there, gone) {
   // toron says something every eight seconds. A line that is quiet for three of those is dead, although it may look open:
   // the machine at its end sleeps, or the net there is another one by now.
-  let line = null, heard = 0, wake = null
-  const quiet = () => { if (line && Date.now() - heard > 25000) line.abort() }
+  // The first word comes at once.
+  let line = null, heard = 0, wake = null, began = false
+  const quiet = () => { if (line && Date.now() - heard > (began ? 25000 : 10000)) line.abort() }
   setInterval(quiet, 2000)
   // A device that wakes up looks at once, and does not wait for its turn.
   const now = () => { if (line && Date.now() - heard > 9000) line.abort(); wake?.() }
@@ -273,17 +280,17 @@ async function follow(app, tell, there) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) now() })
   const rest = ms => new Promise(go => { const t = setTimeout(go, ms); wake = () => { clearTimeout(t); go() } }).then(() => { wake = null })
   for (let tries = 0, lost; ; await rest(Math.min(5000, 300 * ++tries))) {
-    line = new AbortController(); heard = Date.now()
+    line = new AbortController(); heard = Date.now(); began = false
     const status = await read('feed?at=' + encodeURIComponent(app.spot()), line.signal, said => {
-      heard = Date.now()
+      app.heard = heard = Date.now(); app.up = began = true
       if (tries || there) { tries = 0; tell(''); app.event('sends', null) }
       there?.(); there = null
       // A line this page cannot follow is of another build: then there is another page too.
       if (!app.feed(said)) lost ??= setTimeout(() => location.reload(), 1500)
     }).catch(() => 0)
-    line = null
-    if (status === 401) { tell(''); await let_in(); tries = 0; continue }
-    if (tries > 2) tell('toron does not answer. Work goes on without this page; it looks again by itself.')
+    line = null; app.up = false
+    if (status === 401) { tell(''); gone(); await let_in(); tries = 0; continue }
+    if (tries > 2 || there && app.heard) tell(`toron does not answer. ${app.heard ? `This is how it stood ${moment(app.heard)}` : 'Work goes on without this page'}; it looks again by itself.`)
   }
 }
 
@@ -313,10 +320,12 @@ function follows(app) {
 // it goes again under the same name, which counts once.
 async function ask(app, { id, path, body, once }) {
   const said = path.endsWith('/tell'), url = said ? `${path}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
+  // Words that take longer than a moment are seen on their way.
+  if (once) setTimeout(app.clock, 700)
   let res
   // A project that is just coming up answers 503 until it is there. Words of yours are not held on to here: the app
   // keeps them, says that they wait, and has them go again.
-  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : 3 : said || body === null ? 8 : 1); k++) {
+  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : app.up ? 3 : 1 : said || body === null ? 8 : 1); k++) {
     if (k) await pause(250 * k)
     res = await fetch(url, { signal: once ? AbortSignal.timeout(8000) : null, ...body === null ? {} : { method: 'POST', body } }).catch(() => null)
   }
@@ -337,6 +346,15 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const store = use => { try { return use(localStorage) } catch { return null } }
   const was = store(s => s.getItem('toron'))
   if (was) app.kept(was)
+  // It opens with what it had, unless that is of another build.
+  const build = document.body.dataset.build ?? '', before = build && await had.get()
+  app.made(build)
+  app.heard = before?.build === build && app.recall(before.text) ? before.at : 0
+  let spot = null
+  const save = () => { if (build && app.heard && spot !== app.spot()) { spot = app.spot(); had.put({ build, at: app.heard, text: app.saved() }) } }
+  setInterval(save, 60000)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save() })
+  addEventListener('pagehide', save)
   app.keep = text => store(s => s.setItem('toron', text))
   app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
   // An address of this app can lead to one of its threads, or bring words along for a new one.
@@ -375,7 +393,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
     if (!navigator.serviceWorker || !globalThis.PushManager) return
     const key = await fetch('alerts').then(r => r.ok ? r.text() : '').catch(() => '')
     if (!key) return
-    const on = Notification.permission === 'granted' && wish(), at = (await navigator.serviceWorker.register('sw.js'), await navigator.serviceWorker.ready).pushManager
+    const on = Notification.permission === 'granted' && wish(), at = (await navigator.serviceWorker.ready).pushManager
     let to = await at.getSubscription()
     if (on && !to) to = await at.subscribe({ userVisibleOnly: true, applicationServerKey: key })
     if (!on && to) { await to.unsubscribe(); to = null }
@@ -391,8 +409,9 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   likes(root, app, says_so)
   listen(root, app)
   app.draw()
-  follow(app, tell, () => rings().catch(() => {}))
-  setInterval(() => { app.clock(); app.event('sends', null) }, 10000)
+  follow(app, tell, () => keeps(build).catch(() => {}).then(rings).catch(() => {}), () => { app.heard = 0; had.drop() })
+  // While the line is down nothing is tried in vain: it goes when the first word comes.
+  setInterval(() => { app.clock(); if (app.up) app.event('sends', null) }, 10000)
   ;(async () => {
     const under = new Set()
     for (; ; await pause(2000)) {

@@ -1,7 +1,7 @@
 namespace app
 
 /// A page over one project with the captain ada, her crew bo, and whatever `first` was asked of her.
-priv fn started(first: str = "") -> Model fails { std.json.Bad } {
+fn started(first: str = "") -> Model fails { std.json.Bad } {
     let m = Model {}
     assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
     m.out = []
@@ -15,7 +15,7 @@ priv fn started(first: str = "") -> Model fails { std.json.Bad } {
     m
 }
 
-priv fn state(names: Vec<str>) -> core.State {
+fn state(names: Vec<str>) -> core.State {
     let projects: Vec<core.Project> = []
     for i in 0..names.len() { projects.push(core.Project { id: i + 1, path: "/src/${names[i]}", name: names[i].clone(), stand: .Up }) }
     core.State { name: "studio", projects, machines: [] }

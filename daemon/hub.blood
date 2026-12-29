@@ -50,6 +50,7 @@ priv struct Hub {
     /// Counts what the page has to hear of.
     turn: u64 = 1
     streams: Vec<Stream> = []
+    packed: Vec<Packed> = []
     invite: Option<Invite> = .None
     /// Which program this is.
     build: str = ""
@@ -82,7 +83,9 @@ priv struct Hub {
 }
 
 /// A reply that goes on.
-priv struct Stream { request: u64, by: u64 = 0, what: Going }
+priv struct Stream { request: u64, by: u64 = 0, what: Going, packs: Vec<std.compress.zstd.Encoder> = [] }
+/// A file of the app, packed for a browser that is not on this machine: `tag` is which one it was made of.
+priv struct Packed { name: str, tag: str, bytes: Vec<u8> }
 priv enum Going {
     /// A wish that is being done, whose answer comes in this file.
     Wish { file: str }
@@ -542,13 +545,13 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
-        if req.route_id() == H_FILE { return .Reply(file(web, req.param(0) ?? "")) }
+        if req.route_id() == H_FILE { return .Reply(app_file(hub, web, req.param(0) ?? "", req)) }
         let query = std.text.from_utf8_slice(req.query()) ?? ""
         let given = query_value(query, "key") ?? ""
         let host = req.header("host") ?? ""
         let (key, port, guests) = hub.with_mutex({ mut h => (h.key.clone(), h.port, h.shelf.guests.clone()) })
         if req.route_id() == H_PAGE {
-            if given == "" { return .Reply(file(web, "index.html")) }
+            if given == "" { return .Reply(app_file(hub, web, "index.html", req)) }
             // The key moves from the address into a cookie that no script can read. It is named after the
             // port, since a browser sends the cookies of one localhost to all of them.
             if !same(key, given) { return .Reply(http.Response.text(401, "this key does not open toron")) }
@@ -593,8 +596,11 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     if k == lines.len() { lines.push(Line { who: one, got: std.bytes.Bytes.new() }) }
                     lines[k].at.push((rest, n))
                 }
-                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Feed { turn: 0, beat: 0, lines } }) })
-                .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+                let packs = goes_far(req) && takes(req, "zstd")
+                hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Feed { turn: 0, beat: 0, lines }, packs: if packs { [std.compress.zstd.Encoder.new()] } else { [] } }) })
+                let head = http.ResponseHead.ok()
+                if packs { head.headers.set("Content-Encoding", "zstd") catch { _ => return .Reply(http.Response.status(500)) } }
+                .Pull { head, flight: http.FlightId.new(meta.request_id) }
             }
             H_WISH => {
                 let text = std.text.from_utf8_slice(req.body_bytes()) ?? ""
@@ -727,8 +733,15 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     }
                     .Feed { turn, beat, lines } => {
                         let (turn, beat, lines) = (turn, beat, lines.clone())
-                        let some = h.pump(mut turn, mut beat, mut lines, now, mut out)
+                        let plain = std.bytes.Bytes.new()
+                        let some = h.pump(mut turn, mut beat, mut lines, now, mut plain)
                         h.streams[i].what = .Feed { turn, beat, lines }
+                        if !h.streams[i].packs.is_empty() {
+                            // Each part is whole by itself, so that it is read as soon as it comes.
+                            let small: Vec<u8> = []
+                            if some { h.streams[i].packs[0].push(plain.view_of(), mut small); h.streams[i].packs[0].flush(mut small) }
+                            out.push_bytes(small[..])
+                        } else { out.push_bytes(plain.view_of()) }
                         return if some { http.PullStep.More } else { http.PullStep.Wait }
                     }
                 }
@@ -847,10 +860,32 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     0
 }
 
-fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
+/// Whether whoever asks is not on this machine, where packing would only cost.
+fn goes_far(req: http.Request) -> bool { let host = req.header("host") ?? ""; !["localhost", "127.0.0.1", "[::1]"].any({ here => host == here || host.starts_with("$here:") }) }
+fn takes(req: http.Request, how: str) -> bool { (req.header("accept-encoding") ?? "").split(",").any({ x => x.trim().split(";")[0] == how }) }
+
+/// A file of the app: nothing where the browser has that very one, and packed where it goes over the net.
+priv fn app_file(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str, name: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let (tag, size) = { let s = std.sys.Fs.stat("$web/$name") catch { _ => return http.Response.status(404) }; ("\"${s.modified.ns}-${s.len}\"", s.len) }
+    if name == "index.html" { return file(web, name, hub.with_mutex({ mut h => h.build.clone() })) }
+    if (req.header("if-none-match") ?? "") == tag { return http.Response.status(304).with_header("ETag", tag).with_header("Cache-Control", "no-cache") }
+    let whole = file(web, name)
+    if whole.status != 200 { return whole }
+    if !goes_far(req) || size < 1000 || !takes(req, "gzip") || name.ends_with(".png") { return whole.with_header("ETag", tag) }
+    let small: Vec<u8> = []
+    hub.with_mutex({ mut h => for p in h.packed { if p.name == name && p.tag == tag { small = p.bytes.clone() } } })
+    if small.is_empty() {
+        std.compress.gzip.compress_into(std.sys.Fs.read("$web/$name") catch { _ => return http.Response.status(404) }, mut small)
+        hub.with_mutex({ mut h => h.packed.retain({ p => p.name != name }); h.packed.push(Packed { name: name.clone(), tag: tag.clone(), bytes: small.clone() }) })
+    }
+    let kind = whole.header("Content-Type") ?? "application/octet-stream"
+    http.Response.bytes(200, small).with_content_type(kind).with_header("Content-Encoding", "gzip").with_header("Vary", "Accept-Encoding").with_header("ETag", tag).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", whole.header("Content-Security-Policy") ?? "")
+}
+
+fn file(web: str, name: str, build: str = "") -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "index.html" => "text/html; charset=utf-8"
-        "app.js" | "touch.js" | "read.js" | "write.js" | "said.js" | "like.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
+        "app.js" | "touch.js" | "read.js" | "write.js" | "said.js" | "like.js" | "had.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
         "app.webmanifest" => "application/manifest+json"
         "icon.svg" => "image/svg+xml"
         "icon.png" => "image/png"
@@ -859,6 +894,8 @@ fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
         _ => return http.Response.status(404)
     }
     let bytes = std.sys.Fs.read("$web/$name") catch { std.sys.IoError { .. } => return http.Response.status(404) }
+    // The page knows which toron it is from, also when it is opened while that is away.
+    if build != "" { bytes = std.bytes.of_str(std.text.from_utf8_lossy(bytes[..]).replace("<body>", "<body data-build=\"$build\">")) }
     http.Response.bytes(200, bytes).with_content_type(kind).with_header("Cache-Control", "no-cache").with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 }
 

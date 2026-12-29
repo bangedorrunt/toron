@@ -21,6 +21,26 @@ pub fn feed(handle: u64, line: [u8]) -> bool {
     p.model.feed(std.text.from_utf8_lossy(line))
 }
 
+/// Which build of toron this page is from.
+@export("page_made")
+pub fn made_by(handle: u64, build: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.made = std.text.from_utf8_lossy(build)
+    true
+}
+
+/// All that is known here, for `recall` when the page is opened again.
+@export("page_saved")
+pub fn saved(handle: u64) -> u32 { says(handle, { p => p.model.saved() }) }
+
+@export("page_recall")
+pub fn recall(handle: u64, text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.recall(std.text.from_utf8_lossy(text))
+}
+
 /// Where the feed goes on after a break.
 @export("page_spot")
 pub fn spot(handle: u64) -> u32 { says(handle, { p => p.model.spot() }) }

@@ -1,0 +1,22 @@
+/// The app of a house, from outside.
+namespace trials
+
+/// The app of `h`, which `toron up` starts beside its project.
+pub struct App { pub house: House, pub key: str }
+
+/// Brings `h` up as you do, with the app, and answers the app.
+pub fn House.app(h: House) -> App needs { std.sys.Host } fails { Broken } {
+    // The app serves its own page, and everything here goes into its own home.
+    let _ = h.cmd(["down"])
+    if !h.cmd(["up"]).ok { fail Broken { why: "toron up" } }
+    h.hall()?
+}
+pub fn House.hall(h: House) -> App needs { std.sys.Host } fails { Broken } {
+    let door = read("${h.top}/home/.toron/door").trim().split(" ")
+    if door.len() != 2 { fail Broken { why: "no app" } }
+    App { house: House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..h.clone() }, key: door[1].clone() }
+}
+pub fn App.says(a: App, path: str, body: Option<str> = .None) -> (u64, str) needs { std.sys.Net, std.sys.Fs } {
+    let text = a.house.call(path, body, a.key) catch { Lost.Away => return (0u64, ""), Lost.Refused { code, text } => return (code, text.clone()) }
+    (200u64, text)
+}

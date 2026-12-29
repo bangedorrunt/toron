@@ -147,3 +147,29 @@ test "code in a change and in a file is colored by its language" {
     let all = colored("rs", ["fn main() { let x = \"a\" } // done"])
     assert all[0].contains("fn") && all[0].contains("class=") && colored("unknown", ["words"]) == ["words"]
 }
+
+test "a page opens with what it had, asks nothing on the word of that, and goes on from there" {
+    let m = started("Build a log")?
+    m.now = 5000
+    let e = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is a log." })
+    let text = m.saved()
+    let again = Model { now: 9000 }
+    assert again.recall(text) && again.out.is_empty() && again.now == 9000 && again.ahead == 0
+    assert again.spot() == m.spot() && std.json.encode(again.rooms[0].world) == std.json.encode(m.rooms[0].world)
+    again.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert again.says("It is a log.") && again.says("lantern")
+    // Then toron is there: what that machine has is asked for now, and the log goes on.
+    again.out = []
+    assert again.feed("0 ${std.json.encode(state(["lantern"]))}") && again.out.any({ o => o.path.ends_with("wish") })
+    again.log("1", 6000, .Ask { by: core.YOU, epoch: 0, parent: .Some(0), to: .Some(1), kind: .Work { check: "", review: false }, text: "And then?", after: [] })
+    m.log("1", 6000, .Ask { by: core.YOU, epoch: 0, parent: .Some(0), to: .Some(1), kind: .Work { check: "", review: false }, text: "And then?", after: [] })
+    assert again.spot() == m.spot() && again.rooms[0].world.seal() == m.rooms[0].world.seal()
+    // A project that was let go meanwhile is gone.
+    assert again.feed("0 ${std.json.encode(state([]))}") && again.rooms.is_empty()
+}
+
+test "a page does not follow a toron of another build" {
+    let m = Model { made: "abc" }
+    assert !m.feed("0 ${std.json.encode(core.State { build: "def", ..state([]) })}") && m.feed("0 ${std.json.encode(core.State { build: "abc", ..state([]) })}")
+}

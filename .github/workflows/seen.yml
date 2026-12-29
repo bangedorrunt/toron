@@ -30,6 +30,12 @@ jobs:
           mkdir -p /tmp/pictures
           "$CHROMEWEBDRIVER/chromedriver" --port=9515 > /tmp/driver.log 2>&1 &
           DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures blood test seen --timeout 600
+      # The same browser with a real toron at the other end of a line that breaks.
+      - if: success() || failure()
+        run: |
+          git config --global user.name you && git config --global user.email you@localhost
+          blood build daemon -o /tmp/toron
+          DRIVER=9515 PICTURES=/tmp/pictures TORON=/tmp/toron blood test afar --timeout 600
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: pictures, path: /tmp/pictures, retention-days: 7 }
