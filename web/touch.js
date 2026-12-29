@@ -97,7 +97,7 @@ export function moves(root, app) {
     const e = ev.target.closest?.('.edge')
     if (!e || ev.button) return
     ev.preventDefault(); e.setPointerCapture(ev.pointerId); root.classList.add('sizing')
-    const from = $('.side').offsetWidth - ev.clientX
+    const from = $('.side').getBoundingClientRect().right - ev.clientX
     let wide = 0
     const go = m => { wide = Math.round(Math.max(LEAST, Math.min(MOST, from + m.clientX))); root.style.setProperty('--side', wide + 'px') }
     const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty('--side')) }

@@ -220,7 +220,7 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.drags(thread(was[0]), 0, 200)?
     b.waits("$ROWS.split('|')[2] === ${std.json.encode(was[0])}")?
     b.drags("document.querySelector('.edge')", 90, 0)?
-    b.waits("document.querySelector('.side').offsetWidth > 360")?
+    b.waits("Math.abs(document.querySelector('.side').getBoundingClientRect().right - 378) < 2")?
     b.picture("list-wide")?
     b.press(named("Hide the list"))?
     b.waits("document.querySelector('.side').getBoundingClientRect().width < 20 || getComputedStyle(document.querySelector('.side')).visibility === 'hidden'")?
