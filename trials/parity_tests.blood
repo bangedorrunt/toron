@@ -1,0 +1,46 @@
+/// Holds `PARITY.md` against the tests, from the folder of the repository.
+namespace trials
+
+/// The names of all tests there are.
+priv fn all_tests() -> Vec<str> needs { std.sys.Host } {
+    let out: Vec<str> = []
+    for d in ["flow", "core", "code", "app", "daemon", "play", "desk", "trials", "seen"] {
+        for one in std.sys.Fs.list(d) ?? [] {
+            let name = one.name.clone()
+            if !name.ends_with("_tests.blood") { continue }
+            for l in read("$d/$name").split("\n") { if l.starts_with("test \"") { let rest = l["test \"".len()..].clone(); out.push(rest.split("\" {")[0].clone()) } }
+        }
+    }
+    out
+}
+
+/// The cells of a line of a table.
+priv fn cells(l: str) -> Vec<str> { if l.starts_with("| ") { let all = l.split(" | "); [all[i].trim().replace("| ", "").replace(" |", "").trim() for i in 0..all.len()] } else { [] } }
+
+test "whatever toron keeps of t3code, and whatever only it has, has a test that stands for it" { provide { std.sys.Host } {
+    let known = all_tests()
+    assert known.len() > 300
+    let text = read("PARITY.md")
+    let sums: Vec<(str, u64)> = [("there", 0u64), ("untested", 0), ("partly", 0), ("missing", 0), ("left out", 0)]
+    let wrong: Vec<str> = []
+    let only = false
+    for l in text.split("\n") {
+        if l == "## Only in toron" { only = true }
+        let all = cells(l)
+        if all.len() < 3 || all[0] == "It" || all[0].starts_with("---") { continue }
+        let state = all[1].replace(", its own way", "")
+        let at = 0u64
+        while at < sums.len() && sums[at].0 != state { at += 1 }
+        if at == sums.len() { wrong.push("${all[0]}: ${all[1]}"); continue }
+        if !only { sums[at].1 += 1 }
+        // The names stand between these quotes.
+        let named: Vec<str> = []
+        for part in l.split("“")[1..] { named.push(part.split("”")[0].clone()) }
+        if state == "there" && named.is_empty() { wrong.push("${all[0]}: nothing stands for it") }
+        for one in named { if !known.contains(one) { wrong.push("${all[0]}: there is no test “$one”") } }
+    }
+    let kept = sums[0].1 + sums[1].1 + sums[2].1 + sums[3].1
+    let line = "Kept: $kept. There: ${sums[0].1}. Untested: ${sums[1].1}. Partly: ${sums[2].1}. Missing: ${sums[3].1}. Left out: ${sums[4].1}."
+    if !text.contains(line) { wrong.push("the sums are: $line") }
+    assert std.text.join(wrong, "\n") == ""
+} }

@@ -1,0 +1,139 @@
+/// A browser that is told what to do over WebDriver: <https://www.w3.org/TR/webdriver2/>.
+namespace seen
+
+/// Why it cannot go on.
+pub struct Broken { pub why: str }
+
+pub struct Browser { port: u16, id: str, pub wide: u64, pub high: u64, pub phone: bool }
+
+fn env(name: str) -> str needs { std.sys.Env } fails { Broken } { std.sys.Env.var(name) ?? fail Broken { why: "$name is not set" } }
+
+/// One request to the driver: what is under `value` in its answer.
+priv fn told(port: u16, how: str, path: str, body: str) -> std.json.Value needs { std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 30, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no driver at port $port" } }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let text = "$how $path HTTP/1.1\r\nHost: localhost:$port\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    std.sys.Net.send(fd, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail Broken { why: "the driver does not take it" } }
+    let all = std.bytes.Bytes.new()
+    // It may keep the line open, so its own word on how long the answer is counts.
+    let end: Option<u64> = .None
+    loop {
+        if end is .Some(n) && all.len() >= n { break }
+        if (std.sys.Net.recv_upto(fd, mut all, 1_048_576) catch { std.sys.IoError { .. } => fail Broken { why: "the driver went away" } }) == 0 { break }
+        if end is .None {
+            let head = std.text.from_utf8_lossy(all.view_of())
+            if (try std.text.find(head, "\r\n\r\n")) is .Ok(at) {
+                for one in head.split("\r\n") { let l = one.clone(); if std.text.lower(l).starts_with("content-length:") { end = .Some(at + 4 + (std.text.parse_u64(l["content-length:".len()..].trim()) ?? 0)) } }
+            }
+        }
+    }
+    let said = std.text.from_utf8_lossy(all.view_of())
+    let at = said.find("\r\n\r\n") ?? fail Broken { why: "the driver said nothing" }
+    let v = std.json.Value.parse(said[at + 4..]) ?? fail Broken { why: "the driver said: ${said[at + 4..std.num.min(said.len(), at + 400)]}" }
+    let value = (v.get_view("value") ?? fail Broken { why: "no value" }).to_owned()
+    if value.get_view("error") is .Some(e) && value.get_view("message") is .Some(m) { fail Broken { why: "${e.as_str() ?? ""}: ${(m.as_str() ?? "").split("\n")[0]}" } }
+    value
+}
+
+/// Opens the page at this size, with a finger or with a mouse, and lets it fill itself with its example.
+pub fn Browser.open(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Clock } fails { Broken } {
+    let port = (std.text.parse_u64(env("DRIVER")?) ?? 0).to_u16()
+    let page = env("PAGE")?
+    let args: Vec<str> = ["--headless=new", "--window-size=$wide,$high", "--hide-scrollbars", "--force-device-scale-factor=${if phone { "3" } else { "2" }}", "--blink-settings=preferredColorScheme=${if dark { "0" } else { "1" }}"]
+    let more = if phone { ",\"mobileEmulation\":{\"deviceMetrics\":{\"width\":$wide,\"height\":$high,\"pixelRatio\":3,\"touch\":true},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1\"}" } else { "" }
+    let v = told(port, "POST", "/session", "{\"capabilities\":{\"alwaysMatch\":{\"browserName\":\"chrome\",\"goog:loggingPrefs\":{\"browser\":\"ALL\"},\"goog:chromeOptions\":{\"args\":${std.json.encode(args)}$more}}}}")?
+    let b = Browser { port, id: (v.get_view("sessionId") ?? fail Broken { why: "no session" }).as_str() ?? "", wide, high, phone }
+    let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Emulation.setEmulatedMedia\",\"params\":{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"${if dark { "dark" } else { "light" }}\"}]}}")?
+    if !phone { let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Emulation.setDeviceMetricsOverride\",\"params\":{\"width\":$wide,\"height\":$high,\"deviceScaleFactor\":2,\"mobile\":false}}")? }
+    let _ = b.does("url", "{\"url\":${std.json.encode("file://$page")}}")?
+    b.waits("document.querySelector('.app')")?
+    b
+}
+
+/// With the example in it.
+pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Clock } fails { Broken } {
+    let b = Browser.open(wide, high, phone, dark)?
+    let _ = b.js("document.getElementById('fill').click()")?
+    b.waits("document.querySelectorAll('.card').length > 3")?
+    std.time.sleep(std.time.millis(1200))
+    b
+}
+
+priv fn Browser.does(b: Browser, what: str, body: str) -> std.json.Value needs { std.sys.Net } fails { Broken } { told(b.port, "POST", "/session/${b.id}/$what", body)? }
+
+pub fn Browser.close(b: Browser) needs { std.sys.Net } { let _ = try told(b.port, "DELETE", "/session/${b.id}", "") }
+
+/// Runs `script` in the page: what it returns, as text; a promise is waited for.
+pub fn Browser.js(b: Browser, script: str) -> str needs { std.sys.Net } fails { Broken } {
+    let v = b.does("execute/async", "{\"script\":${std.json.encode("const done = arguments[0]; (async () => { $script })().then(x => done(x === undefined || x === null ? '' : typeof x === 'string' ? x : JSON.stringify(x)), e => done('THREW ' + (e?.stack ?? e)))")},\"args\":[]}")?
+    let said = v.as_str() ?? ""
+    if said.starts_with("THREW ") { fail Broken { why: said.clone() } }
+    said.clone()
+}
+
+/// Whether `what` holds in the page.
+pub fn Browser.is(b: Browser, what: str) -> bool needs { std.sys.Net } fails { Broken } { b.js("return ($what) ? 'yes' : 'no'")? == "yes" }
+
+/// Waits until it does.
+pub fn Browser.waits(b: Browser, what: str) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    for _ in 0..150 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
+    fail Broken { why: "never: $what. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}" }
+}
+
+/// The middle of the element that `find` gives, once it stands still.
+priv fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    b.waits("(() => { const n = $find; if (!n) return false; const r = n.getBoundingClientRect(), k = r.x + ',' + r.y; const was = window.stood; window.stood = k; return r.width && was === k })()")?
+    let at = b.js("const n = $find; const r = n.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) { n.scrollIntoView({ block: 'center' }); await new Promise(g => setTimeout(g, 300)) } const q = n.getBoundingClientRect(); return Math.round(q.x + q.width / 2) + ' ' + Math.round(q.y + q.height / 2)")?.split(" ")
+    (std.text.parse_i64(at[0]) ?? 0, std.text.parse_i64(at[1]) ?? 0)
+}
+
+/// Presses what `find` gives, the way a hand does: with a finger on a phone, with the mouse on a desk.
+pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Clock } fails { Broken } { let (x, y) = b.spot(find)?; b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])? }
+
+/// The button or link with this label or these words, on top of what lies below.
+pub fn named(name: str) -> str {
+    let n = std.json.encode(name)
+    "[...document.querySelectorAll('button, a, [role=button]')].filter(e => e.offsetWidth && !e.closest('[inert]') && (e.getAttribute('aria-label') === $n || e.innerText.trim() === $n || e.innerText.trim().split('\\n')[0] === $n)).pop()"
+}
+
+/// Draws a finger from here to there.
+pub fn Browser.drags(b: Browser, find: str, dx: i64, dy: i64) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    let (x, y) = b.spot(find)?
+    let steps: Vec<str> = ["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", DOWN]
+    for i in 1..9i64 { steps.push("{\"type\":\"pointerMove\",\"duration\":25,\"x\":${x + dx * i / 8},\"y\":${y + dy * i / 8}}") }
+    steps.push("{\"type\":\"pause\",\"duration\":120}")
+    steps.push(UP.clone())
+    b.acts(steps)?
+}
+priv const DOWN: str = "{\"type\":\"pointerDown\",\"button\":0}"
+priv const UP: str = "{\"type\":\"pointerUp\",\"button\":0}"
+
+priv fn Browser.acts(b: Browser, steps: Vec<str>) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"pointer\",\"id\":\"hand\",\"parameters\":{\"pointerType\":\"${if b.phone { "touch" } else { "mouse" }}\"},\"actions\":[${std.text.join(steps, ",")}]}]}")?
+    std.time.sleep(std.time.millis(150))
+}
+
+/// Presses keys one after the other; the names of those without a letter are in <https://www.w3.org/TR/webdriver2/#keyboard-actions>.
+pub fn Browser.types(b: Browser, text: str) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    let steps: Vec<str> = []
+    for c in text.chars() { let one = ""; std.text.push_char(mut one, c); let k = std.json.encode(one); steps.push("{\"type\":\"keyDown\",\"value\":$k}"); steps.push("{\"type\":\"keyUp\",\"value\":$k}") }
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[${std.text.join(steps, ",")}]}]}")?
+    std.time.sleep(std.time.millis(150))
+}
+
+/// Keeps a picture of the page as it is.
+pub fn Browser.picture(b: Browser, name: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
+    let dir = env("PICTURES")?
+    std.time.sleep(std.time.millis(700))
+    let v = told(b.port, "GET", "/session/${b.id}/screenshot", "")?
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(v.as_str() ?? ""), .Standard)).ok() ?? fail Broken { why: "that is no picture" }
+    std.sys.Fs.write_atomic("$dir/$name-${if b.phone { "phone" } else { "desk" }}.png", bytes) catch { e => fail Broken { why: "$dir: $e" } }
+}
+
+/// What the page complained of.
+pub fn Browser.complaints(b: Browser) -> Vec<str> needs { std.sys.Net } fails { Broken } {
+    let v = b.does("se/log", "{\"type\":\"browser\"}")?
+    let out: Vec<str> = []
+    if v is .List { items } { for i in 0..items.len() { if items[i].get_view("level") is .Some(l) && l.as_str() == .Some("SEVERE") && items[i].get_view("message") is .Some(m) { out.push((m.as_str() ?? "").clone()) } } }
+    out
+}

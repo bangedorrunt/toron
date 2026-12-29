@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A machine is reached again after the app started anew, and one that you took out and added again comes up.
 - Two agents that ask in the same words ring twice, and what came up right before toron ended is told once it is back.
 - Two machines that know each other do not ring each other for ever.
+- One call can hand out pieces for different asks, each with the ask that it is `under`.
+- A page holds the world that it worked out against the one of its project's toron, and goes by that one where the two
+  differ. A project whose toron is of another version shows as that one has it, where the page came up again and again.
+- Two windows of one browser keep each other's drafts, and two who add to the same list at once both get what they want.
+- Saving a captain, a workflow or an automation undoes nothing that was changed elsewhere meanwhile, and says so where both
+  changed the same words.
+- Of two that bring toron up at once one is the app of the machine, and the other says where that is.
+- The app, a phone's ring and the tab go by one rule of what is done and what needs you: a step of a workflow is no news, what
+  you ended yourself neither, and a project in which nothing goes on counts.
+- What is put off, and how long an agent has been silent, goes by the clock of toron's machine and not by the one you look from.
+- A notice goes away once you answered elsewhere, and a phone that was rung for it hears that nothing waits.
 
 ## [2.4.1] — 2026-12-27
 
