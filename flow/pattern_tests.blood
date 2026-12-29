@@ -1,7 +1,7 @@
 namespace flow
 
 test "a pattern stands where JavaScript finds it" {
-    for (pattern, yes, no) in [
+    let all: Vec<(str, Vec<str>, Vec<str>)> = [
         ("^a.c$$", ["abc", "a c"], ["ac", "xabc", "abcd"])
         ("(foo|ba[rz])+$$", ["foo", "xbarbaz", "foofoo"], ["fob", "bar "])
         ("a?b*c+", ["c", "abbc", "xxcc"], ["", "ab"])
@@ -10,11 +10,12 @@ test "a pattern stands where JavaScript finds it" {
         ("^(?:(?!gen/)[^/]+/)*e2e/", ["e2e/", "a/b/e2e/x"], ["a/gen/e2e/x", "gen/e2e/", "e2e"])
         ("^\\d{4,}_\\w{2}$$", ["1234_ab", "123456_a1"], ["123_ab", "1234_a", "1234_abc"])
         ("[a-c-]x|\\/$$", ["-x", "bx", "a/"], ["dx", "/a"])
-    ] {
+    ]
+    for (pattern, yes, no) in all {
         for t in yes { assert Pattern.of(pattern).is_in(t) }
         for t in no { assert !Pattern.of(pattern).is_in(t) }
     }
-    assert Pattern.of("^Readme$$", any_case: true).is_in("README") && !Pattern.of("^Readme$$").is_in("README")
+    assert Pattern.of("^Readme$$", true).is_in("README") && !Pattern.of("^Readme$$").is_in("README")
     // No way through it takes for ever.
     assert !Pattern.of("^(a+)+$$").is_in("${"a".repeat(200)}b")
 }
