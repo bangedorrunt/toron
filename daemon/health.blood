@@ -1,0 +1,192 @@
+/// How this machine is, what agents take of it, what toron keeps on it, and what of that can go.
+namespace toron
+
+const DAY_MS: i64 = 86_400_000
+/// A file that no message names may still be in one that you are writing.
+priv const UNNAMED_MS: i64 = 7 * DAY_MS
+
+/// The answer to a wish for it. With `clear` what nobody needs goes first, and with `panes` one is opened to see what is
+/// found in it.
+fn health_wish(clear: bool, panes: bool) -> core.Done needs { std.sys.Host } {
+    let home = app_home()
+    let s = shelf(home) ?? Shelf {}
+    let h = core.Health { found: machine_findings(panes) }
+    if clear {
+        for p in s.projects { h.gone += clear_away(p.path) }
+        h.gone += clear_home(home)
+    }
+    h.cores = std.text.parse_u64((says(["getconf", "_NPROCESSORS_ONLN"]) ?? "").trim()) ?? 1
+    h.busy = busy_in(says(["uptime"]) ?? "") ?? 0.0
+    let (memory, taken) = memory_here()
+    h.memory = memory
+    h.taken = taken
+    if disk_in(says(["df", "-Pk", home.clone()]) ?? "") is .Some((all, free)) { h.disk = all; h.free = free }
+    let programs = programs_in(says(["ps", "-axo", "pid=,ppid=,pcpu=,rss="]) ?? "")
+    for p in s.projects {
+        let house = "${p.path}/.toron"
+        for x in project_findings(p.path) { if x.health == "bad" { h.found.push(core.Finding { health: "bad", text: x.text.clone() }) } }
+        let agents: Vec<core.Running> = []
+        for d in std.sys.Fs.list("$house/seats") ?? [] {
+            let pid = std.text.parse_u64((std.sys.Fs.read_text("$house/seats/${d.name}/pid") ?? "").split(" ")[0]) ?? continue
+            let r = under(programs, pid)
+            if r.programs > 0 { agents.push(core.Running { name: d.name.clone(), ..r }) }
+        }
+        let log = std.sys.Fs.read_text("$house/up.log") ?? ""
+        let lines = log.trim_end().split("\n")
+        h.projects.push(core.Stored { id: p.id, parts: parts_of(house), loose: loose_in(house), agents, log: std.text.join(lines[lines.len() - std.num.min(lines.len(), 40)..].to_vec(), "\n") })
+    }
+    h.all = kilobytes([home.clone()])
+    h.loose = kilobytes(old_things(home))
+    .Health { health: h }
+}
+
+/// How many cores have had work in the last minute, as uptime says it.
+fn busy_in(said: str) -> Option<f64> {
+    let i = said.find("load average") ?? return .None
+    let j = std.text.find_from(said, ":", i) ?? return .None
+    let first = said[j + 1..].trim().replace(",", " ").split(" ")[0].clone()
+    let x: Option<f64> = try std.num.parse_f64(first)
+    x
+}
+
+/// All of a disk and what is free of it, from the line df prints.
+fn disk_in(said: str) -> Option<(u64, u64)> {
+    let lines = said.trim().split("\n")
+    let cells = [c.clone() for c in lines[lines.len() - 1].split(" ") if c != ""]
+    if lines.len() < 2 || cells.len() < 6 { return .None }
+    .Some((std.text.parse_u64(cells[1]) ?? return .None, std.text.parse_u64(cells[3]) ?? return .None))
+}
+
+/// Memory in all, and what programs hold of it.
+priv fn memory_here() -> (u64, u64) needs { std.sys.Host } {
+    let linux = std.sys.Fs.read_text("/proc/meminfo") ?? ""
+    if linux != "" { return meminfo(linux) }
+    let all = (std.text.parse_u64((says(["sysctl", "-n", "hw.memsize"]) ?? "").trim()) ?? 0) / 1024
+    (all, vm_stat(says(["vm_stat"]) ?? ""))
+}
+fn meminfo(text: str) -> (u64, u64) {
+    let (all, free): (u64, u64) = (0, 0)
+    for l in text.split("\n") {
+        let w = [x.clone() for x in l.split(" ") if x != ""]
+        if w.len() < 2 { continue }
+        if w[0] == "MemTotal:" { all = std.text.parse_u64(w[1]) ?? 0 }
+        if w[0] == "MemAvailable:" { free = std.text.parse_u64(w[1]) ?? 0 }
+    }
+    (all, all - std.num.min(free, all))
+}
+/// What a Mac counts as in use: what is at work, what cannot be moved, and what was pressed together.
+fn vm_stat(said: str) -> u64 {
+    let page: u64 = 4096
+    let i = said.find("page size of ") ?? return 0
+    page = std.text.parse_u64(said[i + 13..].clone().split(" ")[0]) ?? 4096
+    let sum: u64 = 0
+    for l in said.split("\n") { for name in ["Pages active:", "Pages wired down:", "Pages occupied by compressor:"] { if l.starts_with(name) { sum += std.text.parse_u64(l[name.len()..].trim().replace(".", "")) ?? 0 } } }
+    sum * page / 1024
+}
+
+/// A program: its number, whose child it is, how much of a core it takes in percent, and its memory.
+struct Program { id: u64, of: u64, load: f64, memory: u64 }
+fn programs_in(said: str) -> Vec<Program> {
+    let out: Vec<Program> = []
+    for l in said.split("\n") {
+        let w = [x.clone() for x in l.split(" ") if x != ""]
+        if w.len() < 4 { continue }
+        out.push(Program { id: std.text.parse_u64(w[0]) ?? continue, of: std.text.parse_u64(w[1]) ?? continue, load: std.num.parse_f64(w[2].replace(",", ".")) ?? continue, memory: std.text.parse_u64(w[3]) ?? continue })
+    }
+    out
+}
+/// A program and all that it started, together.
+fn under(all: Vec<Program>, root: u64) -> core.Running {
+    let r = core.Running { name: "", load: 0.0, memory: 0, programs: 0 }
+    let ids: Vec<u64> = [root]
+    let i: u64 = 0
+    while i < ids.len() {
+        for p in all {
+            if p.id == ids[i] { r.load += p.load / 100.0; r.memory += p.memory; r.programs += 1 }
+            if p.of == ids[i] && !ids.contains(p.id) { ids.push(p.id) }
+        }
+        i += 1
+    }
+    r
+}
+
+/// How much these take together.
+priv fn kilobytes(paths: Vec<str>) -> u64 needs { std.sys.Host } {
+    let argv: Vec<str> = ["du", "-sk"]
+    for p in paths { if there(p) { argv.push(p.clone()) } }
+    if argv.len() == 2 { return 0 }
+    let sum: u64 = 0
+    for l in (says(argv) ?? "").split("\n") { sum += std.text.parse_u64(l.split("\t")[0].trim()) ?? 0 }
+    sum
+}
+
+/// What toron keeps in a project, by what it is.
+priv fn parts_of(house: str) -> Vec<core.Heap> needs { std.sys.Host } {
+    let (code, said, files, rest): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    for d in std.sys.Fs.list(house) ?? [] {
+        let at = "$house/${d.name}"
+        if d.name.starts_with("bench") || d.name == "tree" || d.name == "view" { code.push(at) } else if d.name == "seats" || d.name == "typed" { said.push(at) } else if d.name == "files" { files.push(at) } else { rest.push(at) }
+    }
+    [core.Heap { what: "Copies of the code, with what was built in them", size: kilobytes(code) }, core.Heap { what: "What agents said and did", size: kilobytes(said) }, core.Heap { what: "Files that you sent", size: kilobytes(files) }, core.Heap { what: "Its record and the rest", size: kilobytes(rest) }]
+}
+
+/// Files that no message names, a week after they came.
+fn unnamed(house: str, now: i64) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list("$house/files") ?? return []
+    if all.is_empty() { return [] }
+    // Every word that was ever said stands there, and nothing is ever taken out.
+    let log = std.sys.Fs.read_text("$house/log") catch { _ => return [] }
+    let typed = std.sys.Fs.read_text("$house/typed") ?? ""
+    let out: Vec<str> = []
+    for d in all {
+        let at = "$house/files/${d.name}"
+        let age = now - (std.sys.Fs.stat(at) catch { _ => continue }).modified.ns / 1_000_000
+        if age > UNNAMED_MS && !log.contains(d.name) && !typed.contains(d.name) { out.push(at) }
+    }
+    out
+}
+
+/// So much of what a project keeps can go: files that nobody named, and what was built in copies of the code.
+priv fn loose_in(house: str) -> u64 needs { std.sys.Host } {
+    let sum = kilobytes(unnamed(house, now_ms()))
+    for d in std.sys.Fs.list(house) ?? [] { if d.name.starts_with("bench") && !d.name.ends_with(".lock") { sum += built_in("$house/${d.name}") } }
+    sum
+}
+/// How much git ignores there: that is what was built, and is built again when it is needed.
+priv fn built_in(bench: str) -> u64 needs { std.sys.Host } {
+    let said = (try git(bench, ["clean", "-ndXff"])).ok() ?? return 0
+    kilobytes(["$bench/${l["Would remove ".len()..]}" for l in said.split("\n") if l.starts_with("Would remove ")])
+}
+
+/// Lets that go in the project at `path`, and answers how much it was. A copy that somebody works in stays as it is.
+fn clear_away(path: str) -> u64 needs { std.sys.Host } {
+    let house = "$path/.toron"
+    let old = unnamed(house, now_ms())
+    let sum = kilobytes(old)
+    for x in old { let _ = try std.sys.Fs.remove(x) }
+    for d in std.sys.Fs.list(house) ?? [] {
+        if !d.name.starts_with("bench") || d.name.ends_with(".lock") { continue }
+        let bench = "$house/${d.name}"
+        let fd = std.sys.Fs.open("$bench.lock", .ReadWriteCreate) catch { std.sys.IoError { .. } => continue }
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) { let much = built_in(bench); if (try git(bench, ["clean", "-ffdqX"])) is .Ok(_) { sum += much } }
+        let _ = try std.sys.Fs.close(move fd)
+    }
+    sum
+}
+
+/// What toron left in its own folder and needs no more: torons of other versions, and what a try that broke off left.
+priv fn old_things(home: str) -> Vec<str> needs { std.sys.Host } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list("$home/builds") ?? [] { if d.name != core.VERSION { out.push("$home/builds/${d.name}") } }
+    let now = now_ms()
+    for (dir, starts) in [(home.clone(), "doctor-"), ("$home/run", "wish-"), ("$home/run", "coming")] {
+        for d in std.sys.Fs.list(dir) ?? [] { if d.name.starts_with(starts) && now - (std.sys.Fs.stat("$dir/${d.name}") catch { _ => continue }).modified.ns / 1_000_000 > DAY_MS { out.push("$dir/${d.name}") } }
+    }
+    out
+}
+priv fn clear_home(home: str) -> u64 needs { std.sys.Host } {
+    let all = old_things(home)
+    let sum = kilobytes(all)
+    for x in all { let _ = try std.sys.Fs.remove_tree(x) }
+    sum
+}

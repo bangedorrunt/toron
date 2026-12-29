@@ -70,6 +70,13 @@ priv struct Hub {
     posted: str = ""
     posted_at: i64 = 0
     out_at: i64 = 0
+    cleared_at: i64 = 0
+    /// What is known of a newer toron, as its file has it, and since when this app is up.
+    newer: str = ""
+    up_at: i64 = 0
+    sought_at: i64 = 0
+    /// When a project was last told to go over to this toron.
+    turned_at: i64 = 0
     moved_at: i64 = 0
     down: bool = false
 }
@@ -101,7 +108,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
 fn Hub.state(h: Hub, now: i64) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now }
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {} }
     for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since, used: g.used }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { let f = h.shelf.machines[i]; let up = h.machines[i].stand is .Up; s.machines.push(core.Reached { name: f.name.clone(), off: f.off, seen: f.seen, stand: if f.off { .No("") } else if up { .Up } else if h.machines[i].trip.stand is .Up { .Coming } else { h.machines[i].trip.stand.clone() }, ..h.machines[i].trip.clone() }) }
@@ -257,7 +264,15 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
             .Reason => h.projects[i].stand = .No(last_line(std.sys.Fs.read_text("$path/.toron/up.log") ?? "toron does not come up there"))
         }
         if was != h.projects[i].stand { h.turn += 1 }
+        // One that another toron looks after goes over to this one when nobody there is at work. It comes up again by itself.
+        if h.projects[i].stand is .Up && now - h.turned_at > OVER_MS && h.projects[i].door is .Some(c) && (try std.json.decode<core.Place>(h.projects[i].said)) is .Ok(p) && p.rests && p.version != "" && p.version != core.VERSION {
+            h.turned_at = now
+            let _ = try c.within(1_000, "POST", "/down", "")
+        }
     }
+    // What is written down there is read again, since another toron does the work.
+    let said = std.json.encode(newer_known(h.home))
+    if said != h.newer { h.newer = said; h.turn += 1 }
     for i in 0..h.machines.len() {
         if h.shelf.machines[i].off { continue }
         let m = h.shelf.machines[i].label.clone()
@@ -296,7 +311,7 @@ fn Hub.places(h: Hub) -> Vec<core.Found> {
     for i in 0..h.projects.len() {
         let place = std.json.decode<core.Place>(h.projects[i].said) ?? continue
         place.name = h.shelf.projects[i].name.clone()
-        place.waits = []
+        place.waits = []; place.version = ""; place.rests = false
         out.push(core.Found { place, id: h.shelf.projects[i].id, up: h.projects[i].stand is .Up })
     }
     out
@@ -338,6 +353,11 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
         h.moved_at = now
         let _ = try goes_on(h.home, [h.me.clone(), "move"], h.run("move.log"))
     }
+    // Once a day, where you want that, what nobody needs goes.
+    if now - h.cleared_at > DAY_MS && core.set_of(h.shelf.marks, 0, "clear") == .Some("yes") { h.cleared_at = now; let _ = try goes_on(h.home, [h.me.clone(), "do", std.json.encode(core.Wish.Health { clear: true })], "/dev/null") }
+    if h.up_at == 0 { h.up_at = now }
+    // And once a day it looks for a newer toron, but not as soon as it is up.
+    if now - h.up_at > OVER_MS * 10 && now - h.sought_at > DAY_MS / 24 && now - newer_known(h.home).looked > DAY_MS && core.set_of(h.shelf.marks, 0, "newer") != .Some("no") { h.sought_at = now; let _ = try goes_on(h.home, [h.me.clone(), "newer", "looks"], "/dev/null") }
     if now - h.out_at > 6_000 && !(std.sys.Fs.list(h.run("out")) ?? []).is_empty() { h.out_at = now; let _ = try goes_on(h.home, [h.me.clone(), "out"], "/dev/null") }
     // One that did not get everywhere goes again in a while.
     if !all.any({ f => f.up && f.place.mail > 0 }) || h.posted == h.places && (now - h.posted_at < POST_AGAIN_MS || (std.sys.Fs.read_text(h.run("carried")) ?? "") == h.places) { return }
@@ -346,6 +366,7 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
     let _ = try goes_on(h.home, [h.me.clone(), "post"], "/dev/null")
 }
 priv const POST_AGAIN_MS: i64 = 3_000
+priv const OVER_MS: i64 = 60_000
 priv const MOVE_AGAIN_MS: i64 = 4_000
 
 /// How exactly it is known when something was last there.
@@ -559,7 +580,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
-            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, done: h.done_at, waits: h.waits(), places: h.places() } })))
+            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, done: h.done_at, waits: h.waits(), places: h.places(), version: core.VERSION } })))
             H_FEED => {
                 let lines: Vec<Line> = []
                 for (who, n) in unspell(query_value(query, "at") ?? "") {

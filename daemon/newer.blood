@@ -1,0 +1,262 @@
+/// A newer toron, taken from the page where its releases are: fetched, held against its sums, tried in a home of its own
+/// and with a copy of what every project here wrote down, and only then put in the place of this one. When it does not
+/// come up, the one before is put back and started again. `toron newer` does the same from a terminal.
+namespace toron
+
+priv const LATEST: str = "https://api.github.com/repos/bangedorrunt/toron/releases/latest"
+priv const THROUGH_MS: i64 = 45_000
+
+/// What the page of releases says of the newest one.
+@derive(std.Json)
+priv struct Release { tag_name: str = "", body: str = "" }
+
+/// What is known. Whoever was at it and is gone left it half done, and says so.
+fn newer_known(home: str) -> core.Newer needs { std.sys.Fs } {
+    let n = (try std.json.decode<core.Newer>(std.sys.Fs.read_text("$home/newer") ?? "{}")).ok() ?? core.Newer {}
+    if n.step == "" { return n }
+    let l = std.sys.Fs.open("$home/newer.lock", .ReadWriteCreate) catch { _ => return n }
+    if (try std.sys.Fs.lock(l, .ExclusiveNonBlocking)) is .Ok(_) { n.step = ""; n.why = "It was broken off half way. Nothing was changed, or it is all there: try again" }
+    std.sys.Fs.close_quiet(move l)
+    n
+}
+priv fn tell(n: core.Newer) needs { std.sys.Fs, std.sys.Env } { let _ = try std.sys.Fs.write_atomic("${app_home()}/newer", std.bytes.of_str(std.json.encode(n))) }
+
+priv fn core.Newer.at_it(mut n: core.Newer, step: str) needs { std.sys.Fs, std.sys.Env } { n.step = step.clone(); n.why = ""; tell(n) }
+
+/// Asks which is the newest, at the folder `from` when somebody names one.
+fn newer_looks(from: str) -> core.Newer needs { std.sys.Host } fails { Refused } {
+    let n = newer_known(app_home())
+    let to = "${app_home()}/run/latest"
+    let _ = try std.sys.Fs.make_dir_all("${app_home()}/run")
+    get(if from == "" { LATEST.clone() } else { "$from/latest" }, to, 20) catch { Refused { .. } => fail Refused { why: "the page of toron's releases can't be reached right now" } }
+    let r = std.json.decode<Release>(std.sys.Fs.read_text(to) ?? "") catch { std.json.Bad { .. } => fail Refused { why: "the page of toron's releases says nothing of the newest" } }
+    let tag = if r.tag_name.starts_with("v") { r.tag_name[1..].clone() } else { r.tag_name.clone() }
+    if tag == "" || folder_name(tag) != .Some(tag.clone()) { fail Refused { why: "the page of toron's releases says nothing of the newest" } }
+    n.tag = tag; n.notes = r.body; n.looked = now_ms()
+    tell(n)
+    n
+}
+
+/// `toron newer`: gets the newest one there is. `looks` only says which that is, and `back` puts the one before back.
+fn newer_word(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let does = if args.is_empty() || args[0].starts_with("--") { "gets" } else { args[0].clone() }
+    let from = flag(args, "--from", "")
+    if !["looks", "gets", "back"].any({ w => w == does }) { return failed("toron newer [looks|back]") }
+    let home = app_home()
+    std.sys.Fs.make_dir_all("$home/run") catch { e => return failed("toron: $home: $e") }
+    let one = std.sys.Fs.open("$home/newer.lock", .ReadWriteCreate) catch { e => return failed("toron: $home/newer.lock: $e") }
+    defer std.sys.Fs.close_quiet(move one)
+    if (try std.sys.Fs.lock(one, .ExclusiveNonBlocking)) is .Err(_) { return failed("toron: it is being done already") }
+    let n = newer_known(home)
+    n.step = ""
+    try {
+        if does != "back" { n = newer_looks(from)? }
+        if does == "looks" { say(if core.is_newer(n.tag, core.VERSION) { "toron ${n.tag} is out. This is ${core.VERSION}.\n" } else { "toron ${core.VERSION} is the newest.\n" }); return 0 }
+        let got = if does == "back" { goes_back(mut n)? } else if !core.is_newer(n.tag, core.VERSION) { say("toron ${core.VERSION} is the newest.\n"); return 0 } else { brings(mut n, from)? }
+        n.step = ""; n.why = ""; n.was = core.VERSION
+        tell(n)
+        say("toron $got is here now, and ${core.VERSION} can be put back: toron newer back\n")
+        0
+    } catch { Refused { why } => { if n.tag != "" && n.tag != core.VERSION { let _ = try std.sys.Fs.remove_tree("$home/builds/${n.tag}") }; n.step = ""; n.why = why.clone(); tell(n); failed("toron: $why") } }
+}
+
+/// What makes up this toron, each a file or a folder that is put in another's place: the whole app on a Mac, or the
+/// program and the pages beside it.
+priv struct Toron { parts: Vec<str>, program: str, web: str }
+priv const IN_APP: str = "/Contents/MacOS/toron"
+priv fn itself() -> Toron needs { std.sys.Host } fails { Refused } {
+    let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
+    if me.ends_with(".app$IN_APP") { let app = me[..me.len() - IN_APP.len()].clone(); return Toron { parts: [app.clone()], program: me, web: "$app/Contents/Resources/web" } }
+    let web = "${std.path.parent(me) ?? "."}/web"
+    if !there("$web/app.wasm") { fail Refused { why: "the pages of this toron do not lie beside it at $web, so it can't be put in its place" } }
+    Toron { parts: [web.clone(), me.clone()], program: me, web }
+}
+
+/// Which toron runs here, as its releases call it.
+priv fn kind_here() -> str needs { std.sys.Process } fails { Refused } {
+    match (says(["uname", "-sm"]) ?? "").trim() {
+        "Linux x86_64" => "linux_amd64", "Linux aarch64" | "Linux arm64" => "linux_arm64", "Darwin arm64" => "darwin_arm64"
+        x => fail Refused { why: "there is no toron for a machine like this: $x" }
+    }
+}
+
+/// Gets `n.tag`, tries it and puts it here. The answer is which it is.
+priv fn brings(mut n: core.Newer, from: str) -> str needs { std.sys.Host } fails { Refused } {
+    let me = itself()?
+    let (tag, dir) = (n.tag.clone(), "${app_home()}/builds/${n.tag}")
+    n.at_it("fetch")
+    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.make_dir_all("$dir/open") catch { e => fail Refused { why: "$dir: $e" } }
+    let at = if from == "" { "$BUILDS/v$tag" } else { "$from/v$tag" }
+    // One in the order of `me.parts` each, opened beside what it is for, so that it only has to take another name.
+    let mac = me.parts.len() == 1
+    let new: Vec<str> = if mac {
+        let zip = fetched(at, "toron-app_${kind_here()?}.zip", dir)?
+        let _ = ran("/", ["ditto", "-x", "-k", zip, "$dir/open"], 120)?
+        ["$dir/open/toron.app"]
+    } else {
+        let pages = fetched(at, "toron-web.tar.gz", dir)?
+        let _ = ran("/", ["tar", "-xzf", pages, "-C", "$dir/open"], 120)?
+        ["$dir/open/web", fetched(at, "toron-${kind_here()?}", dir)?]
+    }
+    me.forget("new")
+    for i in 0..new.len() {
+        let _ = ran("/", ["cp", "-Rp", new[i].clone(), beside_it(me.parts[i], "new")], 120) catch { Refused { .. } => fail Refused { why: "toron may not write to ${std.path.parent(me.parts[i]) ?? "/"}" } }
+    }
+    n.at_it("try")
+    let (program, web) = if mac { ("${beside_it(me.parts[0], "new")}$IN_APP", "${beside_it(me.parts[0], "new")}/Contents/Resources/web") } else { (beside_it(me.parts[1], "new"), beside_it(me.parts[0], "new")) }
+    tried(program, web, tag, "$dir/home") catch { Refused { why } => { me.forget("new"); fail Refused { why } } }
+    n.at_it("swap")
+    me.forget("before")
+    change(me, "new", tag)?
+    let _ = try std.sys.Fs.remove_tree(dir)
+    tag
+}
+
+/// Puts the one before back, and keeps this one in its place.
+priv fn goes_back(mut n: core.Newer) -> str needs { std.sys.Host } fails { Refused } {
+    let me = itself()?
+    let (p, w) = if me.parts.len() == 1 { ("${beside_it(me.parts[0], "before")}$IN_APP", "${beside_it(me.parts[0], "before")}/Contents/Resources/web") } else { (beside_it(me.parts[1], "before"), beside_it(me.parts[0], "before")) }
+    if !there(p) || !there(w) { fail Refused { why: "the toron before this one is not there any more" } }
+    n.at_it("try")
+    let was = says_it_is(p)?
+    tried(p, w, was, "${app_home()}/builds/$was/home")?
+    let _ = try std.sys.Fs.remove_tree("${app_home()}/builds/$was")
+    n.at_it("swap")
+    change(me, "before", was)?
+    was
+}
+/// Takes away what lies beside each part under that name.
+priv fn Toron.forget(me: Toron, what: str) needs { std.sys.Fs } { for p in me.parts { let _ = try std.sys.Fs.remove_tree(beside_it(p, what)); let _ = try std.sys.Fs.remove(beside_it(p, what)) } }
+priv fn beside_it(part: str, what: str) -> str { "$part.$what" }
+
+/// Which version a program says it is.
+priv fn says_it_is(program: str) -> str needs { std.sys.Host } fails { Refused } {
+    let said = (says([program.clone(), "version"]) ?? "").trim()
+    if !said.starts_with("toron ") { fail Refused { why: "it does not run on this machine" } }
+    said[6..].clone()
+}
+
+/// Runs `program` with a home of its own: it has to come up there, give out its pages, and make sense of all that the
+/// projects here wrote down so far.
+priv fn tried(program: str, web: str, version: str, home: str) needs { std.sys.Host } fails { Refused } {
+    let is = says_it_is(program)?
+    if is != version { fail Refused { why: "it says that it is $is and not $version" } }
+    let _ = try std.sys.Fs.remove_tree(home)
+    std.sys.Fs.make_dir_all(home) catch { e => fail Refused { why: "$home: $e" } }
+    let run = started(["env", "TORON_HOME=$home", "TORON_PATH=1", program.clone(), "app", "--web", web.clone()], "$home/log")?
+    let up = comes_up(home, version, .Some(run))
+    let pages = there("$web/app.wasm") && up is .Some(c) && !(c.within(5_000, "GET", "/app.css", "") ?? "").is_empty()
+    if up is .Some(c) { let _ = try c.within(5_000, "POST", "/down", "") }
+    let ended = false
+    for _ in 0..100 { if no_more(run) { ended = true; break }; std.time.sleep(std.time.millis(100)) }
+    if !ended { end_all(run) }
+    if up is .None { fail Refused { why: "$version was tried and did not come up here: ${what_it_said("$home/log")}" } }
+    if !pages { fail Refused { why: "$version was tried and has no pages" } }
+    let _ = try std.sys.Fs.remove_tree(home)
+    let shelf = (try std.json.decode<Shelf>(std.sys.Fs.read_text("${app_home()}/projects") ?? "{}")).ok() ?? Shelf {}
+    for p in shelf.projects {
+        if !there("${p.path}/.toron/log") { continue }
+        let _ = ran("/", [program.clone(), "fits", p.path.clone()], 300) catch { Refused { why } => fail Refused { why: "$version was tried and can't read what was written down in ${p.name}: ${last_line(why)}" } }
+    }
+}
+
+/// Whether this toron can go on from what was written down in the project at `repo`, found out on a copy.
+fn fits(repo: str) -> u8 needs { std.sys.Host } {
+    let dir = ran("/", ["mktemp", "-d"]) catch { Refused { why } => return failed("toron: $why") }
+    defer { let _ = try std.sys.Fs.remove_tree(dir) }
+    let _ = ran("/", ["cp", "$repo/.toron/log", "$dir/log"], 60) catch { Refused { why } => return failed("toron: $why") }
+    let h = House.open(dir, repo, core.VERSION, now_ms()) catch { e => return failed("toron: $e") }
+    h.close()
+    0
+}
+
+/// Ends the app, has what lies beside each part as `from` take its name, and starts the app again. What was there is the
+/// one `before` from then on, and comes back when the other does not come up.
+priv fn change(me: Toron, from: str, version: str) needs { std.sys.Host } fails { Refused } {
+    let home = app_home()
+    let up = app_door()
+    let unit = !(says(["systemctl", "--user", "is-active", "toron-app.service"]) is .None)
+    if unit { let _ = boot(true) }
+    if up is .Some(c) { ends(home, c)? }
+    names(me, from, "after") catch { Refused { why } => { if up is .Some(_) { let _ = try starts(me, unit) }; fail Refused { why } } }
+    for p in me.parts { let _ = try std.sys.Fs.rename(beside_it(p, "after"), beside_it(p, "before")) }
+    if up is .None { return }
+    let run: Option<u64> = (try starts(me, unit)).ok() ?? .None
+    if comes_up(home, version, run) is .Some(_) { return }
+    // It ran when it was tried and does not run here: whatever it is, you have the one before.
+    if app_door() is .Some(c) { let _ = try ends(home, c) }
+    if run is .Some(pid) { end_all(pid) }
+    if unit { let _ = says(["systemctl", "--user", "stop", "toron-app.service"]) }
+    names(me, "before", from)?
+    if from == "new" { me.forget("new") }
+    let _ = starts(me, unit)?
+    let _ = comes_up(home, core.VERSION, .None)
+    fail Refused { why: "$version did not come up here, so ${core.VERSION} is back" }
+}
+/// Has every part that lies there as `from` take the name, and the one that had it is `kept` from then on.
+priv fn names(me: Toron, from: str, kept: str) needs { std.sys.Fs } fails { Refused } {
+    for i in 0..me.parts.len() {
+        let p = me.parts[i]
+        try { std.sys.Fs.rename(p, beside_it(p, kept))?; std.sys.Fs.rename(beside_it(p, from), p)? } catch { e => {
+            // All of it or none.
+            if !there(p) { let _ = try std.sys.Fs.rename(beside_it(p, kept), p) }
+            for q in me.parts[..i] { let _ = try std.sys.Fs.rename(q, beside_it(q, from)); let _ = try std.sys.Fs.rename(beside_it(q, kept), q) }
+            fail Refused { why: "$p: $e" }
+        } }
+    }
+}
+
+/// The last that it said for itself. The address of an app has the key to it, which goes nowhere else.
+priv fn what_it_said(log: str) -> str needs { std.sys.Fs } {
+    let said = last_line(std.sys.Fs.read_text(log) ?? "")
+    if said == "" || said.contains("key=") { "it does not answer" } else { said }
+}
+
+/// The app at `home` when it is up and of that version, for which it has a while, as long as it runs.
+priv fn comes_up(home: str, version: str, run: Option<u64>) -> Option<Caller> needs { std.sys.Host } {
+    let until = now_ms() + THROUGH_MS
+    while now_ms() < until && !(run is .Some(pid) && no_more(pid)) {
+        if door_at("$home/door") is .Some(c) && (try std.json.decode<Standing>(c.within(2_000, "GET", "/ready", "") ?? "")) is .Ok(s) && s.version == version { return .Some(c) }
+        std.time.sleep(std.time.millis(100))
+    }
+    .None
+}
+/// Tells the app to end, and waits until its place is free.
+priv fn ends(home: str, c: Caller) needs { std.sys.Host } fails { Refused } {
+    let _ = try c.within(5_000, "POST", "/down", "")
+    let place = std.sys.Fs.open("$home/app.lock", .ReadWriteCreate) catch { e => fail Refused { why: "$home/app.lock: $e" } }
+    defer std.sys.Fs.close_quiet(move place)
+    let until = now_ms() + 30_000
+    while (try std.sys.Fs.lock(place, .ExclusiveNonBlocking)) is .Err(_) {
+        if now_ms() > until { fail Refused { why: "the app does not come to an end" } }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+priv fn starts(me: Toron, unit: bool) -> Option<u64> needs { std.sys.Host } fails { Refused } {
+    if unit { let _ = ran("/", ["systemctl", "--user", "start", "toron-app.service"])?; return .None }
+    .Some(started([me.program.clone(), "app", "--web", me.web.clone()], "${app_home()}/run/app.log")?)
+}
+
+/// Starts `argv` apart from this one, with what it says in `log`, and answers its number.
+priv fn started(argv: Vec<str>, log: str) -> u64 needs { std.sys.Host } fails { Refused } {
+    let cmd = std.sys.argv_command(["sh", "-c", "\"$$@\" >\"$$0\" 2>&1 </dev/null & echo $$! >\"$$0.pid\"", log.clone()])
+    for a in argv { cmd.args.push(a.clone()) }
+    cmd.cwd = app_home()
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }) catch { e => fail Refused { why: "${argv[0]}: $e" } }
+    let _ = try child.close_exit()
+    let said = std.sys.Fs.read_text("$log.pid") ?? ""
+    let _ = try std.sys.Fs.remove("$log.pid")
+    std.text.parse_u64(said.trim()) ?? fail Refused { why: "${argv[0]} was not started" }
+}
+priv fn no_more(pid: u64) -> bool needs { std.sys.Process } { match says(["ps", "-o", "stat=", "-p", "$pid"]) { .None | .Some("") => true, .Some(how) => how.starts_with("Z") } }
+
+/// Goes on by itself, also when the app that started it ends: systemd would take it along.
+fn on_its_own(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails { Refused } {
+    if says(["systemctl", "--user", "is-active", "toron-app.service"]) is .Some(_) {
+        let all: Vec<str> = ["systemd-run", "--user", "--collect", "--quiet", "--"]
+        for a in argv { all.push(a.clone()) }
+        if says(all) is .Some(_) { return }
+    }
+    goes_on(cwd, argv, log)?
+}

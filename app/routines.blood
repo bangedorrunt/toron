@@ -105,7 +105,7 @@ pub fn Clocks.moment(c: Clocks, at: i64) -> str {
     "$name, ${if c.twelve { by_twelve(time) } else { time }}"
 }
 priv fn Clocks.day(c: Clocks, at: i64) -> i64 { (at / 1000 + c.of.offset(at)) / 86_400 }
-priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 /// When it comes, in words.
 fn when_words(when: str, twelve: bool = false) -> str {

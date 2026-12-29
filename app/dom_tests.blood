@@ -83,7 +83,8 @@ priv fn some_tree(mut t: std.Tape, depth: u64) -> Node {
     for _ in 0..t.pick(6) {
         let kid = some_tree(mut t, depth - 1)
         let key = t.pick(8)
-        if key < 5 && !used.contains(key) { used.push(key); kid = kid.keyed("k$key") }
+        // Now and then two are called the same, which is a mistake that does no harm.
+        if key < 5 && (!used.contains(key) || t.pick(6) == 0) { used.push(key); kid = kid.keyed("k$key") }
         e.kids.push(kid)
     }
     .El(e)
@@ -100,4 +101,9 @@ test "the changes between two pages turn one into the other" {
 test "nothing changed is nothing to say" {
     let n = el("div", "a", [text("x"), words("b", "c", "y").keyed("k")])
     assert diff(n, n) == "[]"
+}
+
+test "what comes from an attribute is not lost when it stands where children stood" {
+    let (kids, whole) = (el("div", "a", [text("x")]), html("div", "b", "<b>y</b>"))
+    for (was, now) in [(kids.clone(), whole.clone()), (whole, kids)] { assert diff(was, now).starts_with("[[\"r\"") }
 }

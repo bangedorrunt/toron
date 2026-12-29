@@ -59,7 +59,8 @@ export default function (pi) {
       if (c.type === "text" && c.text) show({ kind: "text", text: c.text });
       if (c.type === "thinking" && c.thinking) show({ kind: "think", text: c.thinking });
     }
-    show({ kind: "use", read: (m.usage?.input ?? 0) + (m.usage?.cacheRead ?? 0) + (m.usage?.cacheWrite ?? 0), wrote: m.usage?.output ?? 0 });
+    const u = m.usage, [kept, put] = [u?.cacheRead ?? 0, u?.cacheWrite ?? 0];
+    show({ kind: "use", name: `${m.provider}/${m.model}`, given: "pi", read: (u?.input ?? 0) + kept + put, wrote: u?.output ?? 0, kept, put, paid: u?.cost?.total });
     failed = m.stopReason === "error" ? m.errorMessage || "error" : "";
   });
   // pi has tried again by itself, as often as it does.

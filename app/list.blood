@@ -420,6 +420,7 @@ fn side(m: Model) -> Node {
         el("div", "autos", [routines_row(m), settled_row(m)])
         el("div", "list", [el("div", "caps", all), el("div", "thrs", threads)])
         chosen_bar(m)
+        if m.may_get() { let (n, _) = m.newer(); el("button", "new-one", [if n.step == "" { icon("download") } else { icon("loader-circle", "spin") }, words("span", "grow", if n.step == "" { "toron ${n.tag} is out" } else { "Getting toron ${n.tag}" })]).keyed("new-one").when("click", .Go(.Settings { tab: "about" })) } else { text("").keyed("new-one") }
         el("div", "foot", [tool("settings", "Settings", .Go(.Settings { tab: "general" }), if settled { "on" } else { "" }), tool("monitor", "Machines", .Go(.Settings { tab: "machines" })), tool("chart-no-axes-column", "What it took", .Go(.Settings { tab: "usage" }))])
         el("div", "dock", [el("div", "g slide lit", dock), el("button", "g plus lit", [icon("square-pen")]).with("aria-label", "New thread").when("click", .New)])
         el("div", "edge", []).with("role", "separator").with("aria-orientation", "vertical").with("aria-label", "Width of the list").when("wide", .Put { spot: .Here, key: "side", value: "" })

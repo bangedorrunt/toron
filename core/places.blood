@@ -41,6 +41,13 @@ pub enum Wish {
     Have
     /// The models a harness offers, asked from itself.
     Models { harness: str }
+    /// The public list of what models cost, not older than a day.
+    Prices
+    /// How this machine is and what toron keeps on it; with `clear` what nobody needs goes first, and with `panes` one
+    /// is opened to see what is found there.
+    Health { clear: bool = false, panes: bool = false }
+    /// Looks for a newer toron with "looks", gets it with "gets", and puts the one before back with "back".
+    Newer { does: str }
     /// Has toron start whenever somebody signs in there, or no more.
     Boot { on: bool }
     /// The address a phone finds this app at: looks, or opens and closes it.
@@ -81,10 +88,45 @@ pub enum Done {
     Mine { ways: Vec<str>, why: str }
     /// `why` when these are from the last time it answered.
     Models { models: Vec<Model>, why: str = "" }
+    Health { health: Health }
+    Newer { newer: Newer }
+    /// Since when the list of prices is here, and whether it is another one than before.
+    Prices { since: i64, anew: bool }
     /// Without an address `why` says what is missing, if something is; not `ready` when there is no Tailscale.
     Way { at: str, why: str, ready: bool }
     No { why: str }
 }
+
+/// What the doctor found: `good`, `aside` for what is worth knowing, or `bad` for what stops toron from working there.
+@derive(std.Json, Eq)
+pub struct Finding { pub health: str, pub text: str }
+
+/// How a machine is. Sizes are in thousands of bytes, as du and ps count them; `busy` is how many of the cores have work.
+@derive(std.Json, Eq)
+pub struct Health {
+    pub found: Vec<Finding> = []
+    pub cores: u64 = 0
+    pub busy: f64 = 0.0
+    pub memory: u64 = 0
+    pub taken: u64 = 0
+    pub disk: u64 = 0
+    pub free: u64 = 0
+    pub projects: Vec<Stored> = []
+    /// What toron keeps for all of them, and so much of it as can go; and what went now.
+    pub all: u64 = 0
+    pub loose: u64 = 0
+    pub gone: u64 = 0
+}
+
+/// What toron keeps in a project, by what it is, with so much of it as can go; its agents' programs; and the last it wrote
+/// down about itself.
+@derive(std.Json, Eq)
+pub struct Stored { pub id: u64, pub parts: Vec<Heap> = [], pub loose: u64 = 0, pub agents: Vec<Running> = [], pub log: str = "" }
+@derive(std.Json, Eq)
+pub struct Heap { pub what: str, pub size: u64 }
+/// An agent's programs together: how much of a core they take, and memory.
+@derive(std.Json, Eq)
+pub struct Running { pub name: str, pub load: f64, pub memory: u64, pub programs: u64 }
 
 /// A project on its way: the word of the machine it leaves, its lasting name, what you call it and what you
 /// set for it, and the size and the hash of what is carried.
@@ -152,7 +194,26 @@ pub enum Stand { Up, Coming, No { why: str } }
 /// All that one machine's app looks after. `build` tells the program it runs from any
 /// other, and `now` is what its clock shows.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0 }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {} }
+
+/// What is known of a newer toron. `tag` is the newest that is out, with its `notes`, as of `looked`; `step` is what is
+/// being done to get it, `why` what became of the last try, and `was` the one before this, which can be put back.
+@derive(std.Json, Eq)
+pub struct Newer { pub tag: str = "", pub notes: str = "", pub looked: i64 = 0, pub step: str = "", pub why: str = "", pub was: str = "" }
+
+/// Whether version `a` is newer than `than`. One that is being tried out, like 3.0.0-rc.1, is older than itself.
+pub fn is_newer(a: str, than: str) -> bool {
+    let (x, y) = (version_parts(a), version_parts(than))
+    if x.0 != y.0 { return x.0 > y.0 }
+    x.1 == "" && y.1 != ""
+}
+priv fn version_parts(v: str) -> (Vec<u64>, str) {
+    let bare = if v.starts_with("v") { v[1..].clone() } else { v.clone() }
+    let i: Option<u64> = try std.text.find(bare, "-")
+    let nums = [std.text.parse_u64(n) ?? 0 for n in bare[..i ?? bare.len()].clone().split(".")]
+    while nums.len() < 3 { nums.push(0) }
+    (nums, if i is .Some(k) { bare[k + 1..].clone() } else { "" })
+}
 
 /// Where a setting is kept: for project `id`, or with 0 for every one.
 pub fn set_key(id: u64, key: str) -> str { if id == 0 { "set/$key" } else { "$id/set/$key" } }

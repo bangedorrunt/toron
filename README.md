@@ -12,7 +12,10 @@ To get it, take the program for your machine (`darwin_arm64`, `linux_amd64` or `
     curl -fL -o toron "$from/toron-darwin_arm64" && chmod +x toron
     curl -fL "$from/toron-web.tar.gz" | tar xz
 
-`SHA256SUMS` there has the sums. With Blood 0.0.19 and Clang 19 or newer, `tools/build.sh` builds the same from here.
+`SHA256SUMS` there has the sums. A newer one comes from the app itself (Settings, About) or with `toron newer`: it is held
+against its sums, tried beside the one you have with a copy of what your projects wrote down, and put in its place. If it does
+not come up the one before is back in a moment, and `toron newer back` puts it back whenever you like.
+ With Blood 0.0.19 and Clang 19 or newer, `tools/build.sh` builds the same from here.
 
 There you add a project (a new one, a folder, a clone from GitHub, or one on another machine), give it a captain and
 say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app

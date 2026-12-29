@@ -139,6 +139,14 @@ pub enum Msg {
     Unset { spot: Spot, key: str }
     /// One of your own colors, and a theme that you bring.
     Well { night: bool, key: str, color: str }
+    /// Looks for a newer toron, gets it, or puts the one before back.
+    Newer(str)
+    /// Looks at how the machines are, or at one after what nobody needs went from it.
+    Health { clear: Option<str> }
+    /// One of the columns in the picture of what was taken, or all of them again.
+    Column { slot: Option<i64> }
+    /// Your own price for a model: what is read, written, comes from a cache, goes into it, or the model it counts as.
+    Price { model: str, part: u64, value: str }
     Themed { text: str }
     Toggle { hub: str, key: str, one: str }
     /// Takes away the word on what went wrong.
@@ -344,6 +352,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Seeks { how, .. } => .Seeks { text: value.clone(), how }
         .Aside(_) => .Aside(value.clone())
         .Well { night, key, .. } => .Well { night, key, color: value.clone() }
+        .Price { model, part, .. } => .Price { model, part, value: value.clone() }
         .Themed(_) => .Themed(value.clone())
         other => other
     }
@@ -397,7 +406,8 @@ fn Model.go(mut m: Model, move place: Place) {
             m.kept.at = .None
             if room != "" { m.keys_of(room) }
             if tab == "fresh" || tab == "project" { for h in m.hubs.clone() { for one in m.offered(h.label) { m.list(h.label, one) } } }
-            if tab == "usage" { for r in m.rooms.clone() { m.send("${r.base()}/said/0", .None, .Spent(r.who.clone())) } }
+            if tab == "usage" { m.takes() }
+            if tab == "health" { m.looks_after() }
             if tab == "phone" { m.wish("", .Way(.None)); m.wish("", .Mine) }
             if tab == "agents" { for h in m.hubs.clone() { m.wish(h.label, .Have); if h.have is .Some(x) { for one in x.harnesses { m.list(h.label, one) } } } }
         }
@@ -405,6 +415,7 @@ fn Model.go(mut m: Model, move place: Place) {
             m.keys_of(room)
             // What its agents run on goes by the names that their harnesses give it.
             let r = m.room_of(room)
+            if m.now - r.took_at > 60_000 { m.takes_in(room) }
             if r.thread(ask) is .Some(t) { for s in r.seats_of(t) { m.lists_of(r.hub, post_of(r.world.seats[s])) } }
         }
         .Agents(_) | .Routines(_) | .Settled(_) => {}
@@ -516,6 +527,13 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Marked => m.hands("marked")
         .Window(to) => m.hands("window $to")
         .Edits => { let (room, _) = m.about(); let at = m.editor_at(m.room_of(room), ""); if at != "" { m.hands("go $at") } }
+        .Newer(does) => {
+            if does == "looks" { m.seeking = true; m.on(.Go(.Settings { tab: "about" })) } else if m.hubs[0].state is .Some(s) { let now = s.clone(); now.newer.step = if does == "back" { "try" } else { "fetch" }; m.hubs[0].state = .Some(now) }
+            m.wish("", .Newer { does })
+        }
+        .Health(clear) => m.looks_after(clear, clear is .None)
+        .Column(slot) => m.column = slot
+        .Price { model, part, value } => { let all = m.prices_with(model, part, value); for h in m.hubs.clone() { m.put(h.label, 0, "prices", if all == "" { .None } else { .Some(all.clone()) }, .Repriced) } }
         .Well { night, key, color } => {
             let of = if night { "own_night" } else { "own_day" }
             let p = Paint.of(m.pref(of))
@@ -708,7 +726,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Put { spot, key, value } => match spot {
             .Here => { m.kept.set.retain({ s => s.key != key }); if key == "plan" { m.plan = value == "yes" }; m.kept.set.push(core.Mark { key, value }) }
-            .Every => for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) }
+            // A key is kept by one project, and no other has it.
+            .Every => if key == "servers" && secret_in(value) is .Some(_) { m.word = "Keys belong to a project. Keep this one in its settings, and name it here with a dollar sign in front." } else { for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) } }
             .Hub(hub) => { m.put(hub, 0, key, if value == "" { .None } else { .Some(value) }); if key.ends_with("/path") { m.wish(hub, .Have) } }
             .Project(room) => {
                 let text = value

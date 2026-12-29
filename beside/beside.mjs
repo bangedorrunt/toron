@@ -40,6 +40,16 @@ const pieces = {
       return [t.appearance, c('canvas'), has('editorWidget.background') || has('dropdown.background') ? c('surfaceRaised') : '-', c('text'), c('accent'), ink('keyword'), ink('string'), ink('comment'), ink('number'), ink('type'), ink('function')].join(' ')
     }
   },
+  async prices() {
+    const { parseRateTable: list, createOverrideRateTable: mine, priceUsageWithCacheSavings: price } = await of('apps/server/src/usage/usagePricing.ts'), fine = x => String(Math.floor(x * 1e9 + 0.5))
+    return (doc, own, model, fresh, kept, put, hour, wrote, paid, pace) => {
+      const [name, a, b, c, d] = own.split(' '), n = x => x === undefined ? undefined : +x
+      const over = own ? mine({ [name]: { inputCostPerMillionTokens: +a, outputCostPerMillionTokens: +b, cacheReadCostPerMillionTokens: n(c), cacheWriteCostPerMillionTokens: n(d) } }) : undefined
+      const r = price(list(JSON.parse(doc)), { model, totals: { uncachedInputTokens: +fresh, cachedInputTokens: +kept, cacheCreationTokens: +put, outputTokens: +wrote, reasoningTokens: 0 }, cacheCreation1hTokens: +hour, speed: pace || 'standard', reportedCostUsd: paid === '' ? null : +paid }, over)
+      const p = r.categoryCostUsd
+      return [r.costSource === 'unpriced' ? 'none' : fine(r.costUsd), p ? [p.input, p.cacheRead, p.cacheWrite, p.output].map(fine).join(' ') : '-', r.cacheSavingsUsd === null ? '-' : fine(r.cacheSavingsUsd)].join(' ')
+    }
+  },
   async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },

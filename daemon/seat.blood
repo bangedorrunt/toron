@@ -181,7 +181,7 @@ pub fn end_left(mark: str) needs { std.sys.Host } {
 
 /// Ends `pid` with all it started, which may be the program itself where it only begins that. There
 /// is time to save a session, and no more than that.
-priv fn end_all(pid: u64) needs { std.sys.Host } {
+fn end_all(pid: u64) needs { std.sys.Host } {
     let all = family(pid)
     for how in ["-TERM", "-KILL"] {
         let argv: Vec<str> = ["kill", how.clone()]

@@ -1,0 +1,76 @@
+/// The page of how your machines are: what is wrong, how busy they are, what is stored and what of it can go.
+namespace app
+
+/// Looks at every machine again; what nobody needs goes first on `clear`.
+fn Model.looks_after(mut m: Model, clear: Option<str> = .None, panes: bool = false) {
+    for h in m.hubs.clone() {
+        if clear is .Some(c) && c != h.label { continue }
+        m.hubs[m.hub(h.label)].asked = true
+        m.wish(h.label, .Health { clear: clear is .Some(_), panes })
+    }
+}
+
+/// Thousands of bytes as people say them.
+fn size(k: u64) -> str {
+    if k < 1000 { return "$k KB" }
+    let (n, unit) = if k < 1_000_000 { (k, "MB") } else if k < 1_000_000_000 { (k / 1000, "GB") } else { (k / 1_000_000, "TB") }
+    if n < 10_000 { "${n / 1000}.${n / 100 % 10} $unit" } else { "${n / 1000} $unit" }
+}
+
+/// Something that is so much of a whole, as a bar.
+priv fn filled(name: str, says: str, part: f64, whole: f64) -> Node {
+    let p = if whole <= 0.0 { 0.0 } else { std.num.min(part / whole, 1.0) }
+    el("div", "set", [el("span", "grow", [text(name), words("small", "", says), el("span", "took-line", [el("i", if p > 0.9 { "much" } else { "" }, []).with("style", "width:${(p * 100.0).to_i64()}%")])])])
+}
+
+fn Model.health_page(m: Model) -> Vec<Node> {
+    let kids: Vec<Node> = [el("div", "btns more", [btn("Look again", "sm", .Health { clear: .None }).with("title", "Also opens a pane for a moment, to see what your agents find in it")])]
+    for h in m.hubs {
+        if m.hubs.len() > 1 { kids.push(words("h2", "", m.machine(h.label))) }
+        let .Some(x) = h.health.clone() else { kids.push(el("div", "who", [icon("loader-circle", "spin"), text("Looking")])); continue }
+        if h.asked { kids.push(el("div", "who", [icon("loader-circle", "spin"), text("Looking again")])) }
+        // What is wrong stands on top, and what is well behind a press.
+        let well: Vec<Node> = []
+        let any = false
+        for one in x.found {
+            let (class, picture) = match one.health { "good" => ("ok", "circle-check"), "aside" => ("faint", "info"), _ => ("bad", "circle-x") }
+            let line = el("div", "step", [icon(picture, class), words("span", "grow", sentence(one.text))])
+            if one.health == "good" { well.push(line) } else { any = true; kids.push(line) }
+        }
+        let key = "well ${h.label}"
+        let shown = m.open.any({ k => k == key })
+        kids.push(el("button", "step", [icon("circle-check", "ok"), words("span", "grow", if any { "${count(well.len(), "other thing is", "other things are")} as they should be" } else { "Everything toron needs is there" }), icon("chevron-down", if shown { "turned faint" } else { "faint" })]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key)))
+        if shown { for n in move well { kids.push(n) } }
+        kids.push(words("div", "lab", "How busy it is"))
+        kids.push(filled("Processors", "${tenths(x.busy)} of ${x.cores} at work in the last minute", x.busy, x.cores.to_f64()))
+        kids.push(filled("Memory", "${size(x.taken)} of ${size(x.memory)}", x.taken.to_f64(), x.memory.to_f64()))
+        kids.push(filled("Disk", "${size(x.free)} of ${size(x.disk)} free", (x.disk - std.num.min(x.free, x.disk)).to_f64(), x.disk.to_f64()))
+        let agents: Vec<(u64, core.Running, str)> = []
+        for p in x.projects { for a in p.agents { agents.push((p.id, core.Running { name: a.name.clone(), load: a.load, memory: a.memory, programs: a.programs }, a.name.clone())) } }
+        agents.sort_by_key() { a => ~a.1.memory }
+        if !agents.is_empty() { kids.push(words("div", "lab", "What your agents' programs take")) }
+        for (id, a, name) in agents {
+            let r = m.room_at(h.label, id) ?? continue
+            kids.push(el("div", "set took-row", [face(name), el("span", "grow", [text(name), words("small", "", "${r.name}, ${count(a.programs, "program", "programs")}")]), el("span", "took-n", [words("b", "num", size(a.memory)), words("small", "mute num", "${tenths(a.load)} processors")])]).keyed("runs ${r.who} $name"))
+        }
+        let loose = x.loose
+        for p in x.projects { loose += p.loose }
+        kids.push(words("div", "lab", "What toron keeps"))
+        for p in x.projects {
+            let r = m.room_at(h.label, p.id) ?? continue
+            let sum: u64 = 0
+            for part in p.parts { sum += part.size }
+            let key = "kept ${r.who}"
+            let shown = m.open.any({ k => k == key })
+            kids.push(el("div", "set took-row", [badge(m, r), el("button", "grow", [el("span", "named", [text(r.name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", if p.loose == 0 { "Nothing of it can go" } else { "${size(p.loose)} of it can go" })]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), words("b", "num", size(sum))]).keyed(key))
+            if !shown { continue }
+            let inner: Vec<Node> = [el("div", "took-kinds", [el("div", "mline", [words("span", "grow", part.what), words("span", "num mute", size(part.size))]) for part in p.parts if part.size > 0])]
+            if p.log != "" { inner.push(words("div", "lab", "The last that toron wrote down there")); inner.push(words("pre", "pane", p.log)) }
+            kids.push(el("div", "inner", inner).keyed("$key more"))
+        }
+        kids.push(set_line("Clear away what nobody needs", if x.gone > 0 { "${size(x.gone)} went just now. What is left was named by somebody or is in use" } else { "Files that no message names, a week after they came, what was built in copies of the code, and torons of other versions. What was built is built again when it is needed" }, if loose == 0 || h.asked { words("span", "mute", if h.asked { "" } else { "Nothing to clear" }) } else { btn("Clear away ${size(loose)}", "sm", .Health { clear: .Some(h.label.clone()) }) }))
+    }
+    kids
+}
+priv fn tenths(x: f64) -> str { let n = (x * 10.0 + 0.5).floor().to_i64(); "${n / 10}.${n % 10}" }
+priv fn Model.room_at(m: Model, hub: str, id: u64) -> Option<Room> { for r in m.rooms { if r.hub == hub && r.id == id { return .Some(r.clone()) } }; .None }

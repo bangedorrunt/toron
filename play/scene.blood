@@ -175,7 +175,7 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
             fine(std.json.encode(core.Coming { when: one.when.clone(), zone: one.zone.clone(), times: core.coming(now, one.when, s.zone, 3) catch { flow.NoTime { why } => return no(why) } }))
         }
         "servers" => { let none: Vec<core.Tried> = [core.Tried { name: "nothing", why: "in this example nothing is started" }]; fine(std.json.encode(none)) }
-        "said" => fine(s.spent())
+        "took" => fine(std.json.encode(s.took(now)))
         _ => no("This example has no such thing.")
     }
 }
@@ -193,16 +193,25 @@ priv fn Scene.screen(s: Scene, k: u64) -> str {
     out
 }
 
-/// What each thing asked for took: made up, like everything the agents do here.
-priv fn Scene.spent(s: Scene) -> str {
-    let out = ""
-    for a in 0..s.world.asks.len() {
-        if !(s.world.asks[a].parent is .None) { continue }
-        let n: u64 = 6
-        for b in 0..s.world.asks.len() { if b != a && s.world.root(b) == a { n += 11 } }
-        out.push("${std.json.encode(core.Said { kind: "spent", id: "$a", given: "$n", read: n * 14_200 })}\n")
+/// What agents took here in the last weeks: made up, like everything they do here. Every thing asked for has its part of today's.
+priv fn Scene.took(s: Scene, now: i64) -> Vec<core.Took> {
+    let p = core.Prices.of("claude-opus-5-6 4 20 0.2 5\nclaude-haiku-5-5 1 5 0.1 1.25\nopenrouter/tencent/hy-4.1-flash 0.1 0.4 0.02\nanthropic/claude-sonnet-5-6 3 15 0.3 3.75")
+    let l = core.Ledger.new(move p, now)
+    let on: [(str, str); 5] = [("claude", "claude-opus-5-6"), ("opencode", "openrouter/tencent/hy-4.1-flash"), ("claude", "claude-haiku-5-5"), ("pi", "anthropic/claude-sonnet-5-6"), ("opencode", "opencode/quiet-ember")]
+    let own = s.world.asks.len().to_i64() + s.path.len().to_i64() * 7
+    for day in 0..80i64 {
+        // Fewer at the end of a week, and more lately.
+        for k in 0..(if (day + 3) % 7 < 2 { 2i64 } else { 9 - day / 12 }) {
+            let n = (day * 37 + k * 101 + own * 13) % 97
+            let ask = if day == 0 && !s.world.asks.is_empty() { s.world.root((n % own).to_u64() % s.world.asks.len()) } else { 0 }
+            let (harness, name) = on[(n % 11 / 2 % 5).to_u64()].clone()
+            let fresh = (2000 + n * 450).to_u64()
+            let kept = (30_000 + n * 9100).to_u64()
+            let put = if harness == "claude" { (n * 700).to_u64() } else { 0 }
+            l.counts(ask, core.Said { at: now - day * 86_400_000 - k * 5_400_000, kind: "use", name, given: harness, read: fresh + kept + put, kept, put, wrote: (400 + n * 160).to_u64() }, "")
+        }
     }
-    out
+    l.ends()
 }
 
 /// Whoever's time has come does the next thing.

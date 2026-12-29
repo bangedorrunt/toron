@@ -165,7 +165,8 @@ export async function open(wasm, root, out) {
 // ---- hands on it --------------------------------------------------------------------------------
 
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
-const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+// With Shift or Alt a number is another sign on many keyboards.
+const named = ev => /^Digit\d$/.test(ev.code) && (ev.metaKey || ev.ctrlKey) && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
 
 export function listen(root, app) {
   root.addEventListener('click', ev => {

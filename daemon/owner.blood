@@ -393,30 +393,12 @@ priv fn tally(w: core.World, house: str, by_ask: bool) -> Vec<Tally> needs { std
                 all.push(Tally { of: w.seats[s].model.clone(), landed, back })
             }
         }
-        let on = !by_ask
-        let last = core.Said { kind: "" }
-        let was = i
-        for l in (std.sys.Fs.read_text("$house/seats/${w.handle(s)}/said") ?? "").split("\n") {
-            let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
-            if one.kind == "for" && by_ask {
-                i = std.text.parse_u64(one.id) ?? continue
-                on = i < all.len()
-            }
-            if one.kind != "use" || !on { continue }
-            // The same call told again counts once, as told last.
-            if one.id != "" && one.id == last.id { all[was].calls -= 1; all[was].read -= last.read; all[was].wrote -= last.wrote } else { was = i }
-            all[was].calls += 1; all[was].read += one.read; all[was].wrote += one.wrote
-            last = one
+        for (a, one) in calls_of(w, house, s) {
+            if by_ask { i = a ?? continue; if i >= all.len() { continue } }
+            all[i].calls += 1; all[i].read += one.read; all[i].wrote += one.wrote
         }
     }
     all
-}
-
-/// What each thing you asked for took, as lines for the app.
-pub fn spent(w: core.World, house: str) -> str needs { std.sys.Fs } {
-    let s = ""
-    for t in tally(w, house, true) { if t.calls > 0 { s.push("${std.json.encode(core.Said { kind: "spent", id: t.of.clone(), given: "${t.calls}", read: t.read, wrote: t.wrote })}\n") } }
-    s
 }
 
 /// A few lines for each thing you asked for, or for each model, for who picks one.

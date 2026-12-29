@@ -106,8 +106,9 @@ fn laid_out(given: str) -> str {
 fn Room.spent(r: Room, t: Vec<u64>) -> str {
     let calls: u64 = 0
     let read: u64 = 0
-    for (a, c, n) in r.costs { if t.contains(a) { calls += c; read += n } }
-    if calls == 0 { "" } else { "${count(calls, "call", "calls")}, ${short(read)} tokens read" }
+    let cost = 0.0
+    for x in r.took { if t.contains(x.ask) { calls += x.calls; read += x.fresh + x.kept + x.put; cost += x.cost } }
+    if calls == 0 { "" } else { "${count(calls, "step", "steps")}, ${short(read)} tokens read${if cost > 0.0 { ", ${money(cost)} at list prices" } else { "" }}" }
 }
 
 priv fn short(n: u64) -> str {

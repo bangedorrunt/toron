@@ -72,9 +72,11 @@ struct Queued { type: str = "", prompt: Option<std.json.Value> = .None, commandM
 @derive(std.Json)
 struct Origin { kind: str = "" }
 @derive(std.Json)
-struct Message { id: Option<str> = .None, content: Option<std.json.Value> = .None, usage: Option<Usage> = .None }
+struct Message { id: Option<str> = .None, model: Option<str> = .None, content: Option<std.json.Value> = .None, usage: Option<Usage> = .None }
 @derive(std.Json)
-struct Usage { input_tokens: u64 = 0, cache_read_input_tokens: u64 = 0, cache_creation_input_tokens: u64 = 0, output_tokens: u64 = 0 }
+struct Usage { input_tokens: u64 = 0, cache_read_input_tokens: u64 = 0, cache_creation_input_tokens: u64 = 0, output_tokens: u64 = 0, cache_creation: Option<Stored> = .None, speed: Option<str> = .None }
+@derive(std.Json)
+struct Stored { ephemeral_1h_input_tokens: u64 = 0 }
 
 /// Tells toron what the transcript at `path` holds since the last time.
 priv fn Caller.mirror(c: Caller, path: str) needs { std.sys.Host } {
@@ -107,7 +109,8 @@ fn Row.said(r: Row) -> Vec<core.Said> {
     let .Some(m) = r.message else { return out }
     if r.type == "user" && r.promptSource == "typed" { if m.content is .Some(p) && typed(p) is .Some(text) { out.push(core.Said { at, id: r.promptId.clone(), kind: "you", text }) }; return out }
     if r.type == "assistant" && m.usage is .Some(u) {
-        out.push(core.Said { at, id: (m.id ?? "").clone(), kind: "use", read: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, wrote: u.output_tokens })
+        let hour = if u.cache_creation is .Some(c) { c.ephemeral_1h_input_tokens } else { 0 }
+        out.push(core.Said { at, id: (m.id ?? "").clone(), kind: "use", text: if u.speed == .Some("fast") { "fast" } else { "" }, name: (m.model ?? "").clone(), given: "claude", read: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, wrote: u.output_tokens, kept: u.cache_read_input_tokens, put: u.cache_creation_input_tokens, hour })
     }
     let .Some(content) = m.content else { return out }
     if !content.is_array() { return out }

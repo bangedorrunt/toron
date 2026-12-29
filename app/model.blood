@@ -31,8 +31,9 @@ pub struct Room {
     changed: Vec<Vec<Sum>> = []
     /// What each agent did last.
     now: Vec<(u64, core.Said)> = []
-    /// What each thing you asked for took: calls, and tokens read.
-    costs: Vec<(u64, u64, u64)> = []
+    /// What your agents took here, as far as their harnesses tell, and when that was asked for.
+    took: Vec<core.Took> = []
+    took_at: i64 = 0
     /// The files there are, as far as anybody asked, and what keys are kept.
     files: Vec<str> = []
     /// What you wrote down for agents in your own folder on that machine, for all projects.
@@ -59,6 +60,9 @@ pub struct Hub {
     /// What is installed there.
     have: Option<Ready> = .None
     lists: Vec<List> = []
+    /// How it was when somebody last looked, and whether it is being asked now.
+    health: Option<core.Health> = .None
+    asked: bool = false
 }
 /// `versions` are what the harnesses say of themselves, by command.
 struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<core.Mark> = [], build: str = "", boot: bool = false }
@@ -180,6 +184,10 @@ pub struct Model {
     /// Whether this is one of Apple's, whose keys have signs. Which keys do what is on the page.
     pub apple: bool = false
     pub hints: Vec<(Msg, str)> = []
+    /// The hour or day that was pressed in the picture of what was taken.
+    column: Option<i64> = .None
+    /// It is being asked whether there is a newer toron.
+    seeking: bool = false
     /// How each thread stood when that was last told, what is told now, and what is to be heard.
     stood: Option<Vec<(str, How)>> = .None
     call: str = ""
@@ -287,6 +295,8 @@ priv enum About {
     Landings { room: str, skip: u64 }
     Landing { id: str }
     Spent { room: str }
+    /// A price of your own has been set.
+    Repriced
     Keys { room: str }
     Invite
     /// A key is in its place, and stands in the words by its name.
@@ -396,7 +406,7 @@ pub fn Model.spot(m: Model) -> str {
     std.text.join(out, ",")
 }
 
-priv fn Model.set_state(mut m: Model, label: str, state: core.State) {
+fn Model.set_state(mut m: Model, label: str, state: core.State) {
     let h = m.hub(label)
     if m.hubs[h].label != label { m.hubs.push(Hub { label: label.clone() }); h = m.hubs.len() - 1 }
     let first = m.hubs[h].state is .None
@@ -684,12 +694,9 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Landings { room, skip } => m.landed(room, skip, ok, text)
         .Landing(id) => if ok && m.at is .Landed { id: x, .. } && x == id { m.body = .Some((id, text.clone())) }
         .Spent(room) => if ok && m.room(room) is .Some(i) {
-            m.rooms[i].costs = []
-            for l in text.split("\n") {
-                let s = std.json.decode<core.Said>(l) ?? continue
-                if s.kind == "spent" { m.rooms[i].costs.push((std.text.parse_u64(s.id) ?? continue, std.text.parse_u64(s.given) ?? 0, s.read)) }
-            }
+            m.rooms[i].took = std.json.decode<Vec<core.Took>>(text) ?? []
         }
+        .Repriced => if ok { m.takes() } else { m.word = text.clone() }
         .Keys(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
@@ -724,6 +731,11 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
         .Hosts(labels) => if m.dialog.clone() is .Some(d) && d.kind is .Machine | .Far { d.busy = ""; d.labels = labels; if wish is .Host { label, .. } { m.reach(label.clone()) } else { m.dialog = .Some(d) } }
         .Going(words) => m.word = words
         .Packed { .. } | .Past => {}
+        .Newer(newer) => { m.seeking = false; if m.hubs[h].state.clone() is .Some(s) { s.newer = newer; m.hubs[h].state = .Some(s) } }
+        .Health(health) => { m.hubs[h].health = .Some(health); m.hubs[h].asked = false }
+        // Another list of prices than before counts for what was taken, too.
+        .Prices { anew, .. } => if anew { for r in m.rooms.clone() { if r.hub == hub { m.takes_in(r.who) } } }
+        .No(why) if wish is .Newer { .. } => { m.seeking = false; m.word = sentence(why) }
         .No(why) => if m.dialog.clone() is .Some(d) { d.busy = ""; d.why = why; m.dialog = .Some(d) } else if !(wish is .Have) { m.word = why }
         .Models { .. } => {}
         .Mine { ways, why } => { m.mine = ways; m.mine_why = why }

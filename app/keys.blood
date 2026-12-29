@@ -56,7 +56,15 @@ fn commands() -> Vec<Command> {
         ("before", "To the part before", "shift+F6")
         ("look", "Light, dark, or as this machine", "")
         ("colors", "Choose the colors", "")
-        ("usage", "What it took", "")
+        ("health", "How your machines are", "")
+        ("newer", "Look for a newer toron", "")
+        ("usage", "What it took", "mod+u")
+        ("cost", "What it took, in dollars", "c")
+        ("tokens", "What it took, in tokens", "t")
+        ("took_1", "What it took in 24 hours", "mod+shift+1")
+        ("took_7", "What it took in 7 days", "mod+shift+2")
+        ("took_30", "What it took in 30 days", "mod+shift+3")
+        ("took_90", "What it took in 90 days", "mod+shift+4")
         ("settings", "Settings", "mod+,")
     ] { all.push(Command { id: id.clone(), name: name.clone(), key: key.clone() }) }
     all
@@ -70,7 +78,12 @@ pub fn Model.keyed_things(m: Model) -> Vec<Command> {
 }
 
 /// The key of a command, empty when it has none.
-fn Model.bound(m: Model, c: Command) -> str { let own = m.own("key/${c.id}") ?? c.key; if own == "none" { "" } else { own } }
+fn Model.bound(m: Model, c: Command) -> str {
+    let own = m.own("key/${c.id}") ?? c.key
+    // A Mac takes pictures of its screen with these.
+    if m.apple && (own == "mod+shift+3" || own == "mod+shift+4") { own = own.replace("shift", "alt") }
+    if own == "none" { "" } else { own }
+}
 
 /// What a command does on this page, if anything.
 fn Model.does(m: Model, id: str) -> Option<Msg> {
@@ -83,7 +96,10 @@ fn Model.does(m: Model, id: str) -> Option<Msg> {
         "next" => .Some(.Step(1))
         "prev" => .Some(.Step(-1))
         "settings" => .Some(.Go(.Settings { tab: "general" }))
-        "usage" => .Some(.Go(.Settings { tab: "usage" }))
+        "newer" => .Some(.Newer("looks"))
+        "usage" | "health" => .Some(.Go(.Settings { tab: id.clone() }))
+        "cost" | "tokens" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/by", value: id.clone() }) } else { .None }
+        "took_1" | "took_7" | "took_30" | "took_90" => if m.at is .Settings { tab: "usage", .. } { .Some(.Put { spot: .Here, key: "took/days", value: id["took_".len()..].clone() }) } else { .None }
         "colors" => .Some(.Go(.Settings { tab: "look" }))
         "look" => .Some(.Put { spot: .Here, key: "look", value: match m.pref("look") { "auto" => "light", "light" => "dark", _ => "auto" } })
         "after" => .Some(.Part(1))
@@ -147,6 +163,12 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if key == "lift" { return if m.switcher is .Some(_) || !m.numbers.is_empty() { .Some(.Lifted) } else { .None } }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
     if key == "Escape" { return if m.switcher is .Some(_) || m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else { .None } }
+    // The menu of models has numbers for the models it shows, and arrows for whose they are.
+    if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) {
+        let offered = m.offered(m.slot(slot).0)
+        if key == "mod+shift+ArrowDown" || key == "mod+shift+ArrowUp" { let i: u64 = 0; for k in 0..offered.len() { if offered[k] == m.rail_of(slot) { i = k } }; return if offered.is_empty() { .None } else { .Some(.Rail(offered[(i + (if key.ends_with("Down") { 1 } else { offered.len() - 1 })) % offered.len()].clone())) } }
+        for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
+    }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
         let r = m.room_of(room)
@@ -180,6 +202,7 @@ fn key_row(m: Model, c: Command) -> Node {
 pub fn Model.hinting(m: Model) -> Vec<(Msg, str)> {
     let out: Vec<(Msg, str)> = []
     for c in m.keyed_things() { let key = m.bound(c); if key != "" && m.does(c.id) is .Some(msg) { out.push((msg, key)) } }
+    if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) { let all = m.runs_shown(slot); for i in 0..std.num.min(all.len(), 9) { out.push((.Took { slot: slot.clone(), on: all[i].clone() }, "mod+${i + 1}")) } }
     out
 }
 

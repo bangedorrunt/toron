@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Settled without you` names what was put on main past toron.
 - The door of a bot asks you about each new check that it wants run, and runs none that you did not allow.
 - `answer` takes `stays` with a check, as `ask` does.
+- toron finds a newer toron, tries it beside itself, takes its place on your word, and goes back when it does not come up.
+- What your agents took, by day, model, project and thread, in tokens and at list prices.
+- How your machines are: what is wrong, how busy they are, what toron keeps there and what of it can go.
 
 ### Fixed
 - The key of a bot's door lent every tool that runs commands and reads files; now it lends talk.

@@ -135,7 +135,8 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     if tab == "project" { return project_page(m, m.room_of(room)) }
     if tab == "machine" { return machine_page(m, room) }
     let any = false
-    for p in prefs() { if p.page == open && m.serves(p.key) { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
+    if open == "about" { for n in newer_lines(m) { kids.push(n.clone()) } }
+    for p in prefs() { if p.page == open && m.serves(p.key) { any = open != "about"; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
     if any {
         kids.push(words("p", "faint", match open { "fresh" | "work" => "This holds for every project${if m.hubs.len() > 1 { " on each of your machines" } else { "" }}. A project can have its own: open it under Projects.", _ => "These stay on this device; each of your devices has its own." }))
         return kids
@@ -157,11 +158,8 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
         }
         "machines" => for n in machines_page(m) { kids.push(n.clone()) }
         "phone" => for n in doors_page(m) { kids.push(n.clone()) }
-        "usage" => {
-            let any = false
-            for (i, t, _) in m.threads() { let r = m.rooms[i]; let took = r.spent(t); if took == "" { continue }; any = true; let (plus, minus) = r.size(t); kids.push(set_line(m.title(r, t), "${r.name}, +$plus -$minus", words("span", "mute num", took))) }
-            if !any { kids.push(words("p", "mute", "Nothing yet.")) }
-        }
+        "health" => for n in m.health_page() { kids.push(n.clone()) }
+        "usage" => for n in m.took_page() { kids.push(n.clone()) }
         "away" => {
             for (i, t, how) in m.threads() {
                 let r = m.rooms[i]
@@ -173,7 +171,7 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
         _ => {
             for h in m.hubs {
                 let .Some(x) = h.have else { continue }
-                kids.push(set_line(m.machine(h.label), "toron, build ${x.build}", text("")))
+                kids.push(set_line(m.machine(h.label), "toron ${if h.state is .Some(s) { s.version } else { "" }}, build ${x.build}", text("")))
                 kids.push(set_line("Start whenever I sign in", "To ${m.machine(h.label)}: toron and every project it looks after", flip("Start whenever I sign in to ${m.machine(h.label)}", x.boot, .Boot { hub: h.label.clone(), on: !x.boot })))
             }
             kids.push(words("p", "faint", "toron is one program and this page. It sends nothing about you or your code anywhere; your agents talk to their own makers, as they do in a terminal."))
@@ -239,7 +237,7 @@ priv fn project_page(m: Model, r: Room) -> Vec<Node> {
             if group == "project" { kids.push(words("h2", "", "This project")) }
         }
         kids.push(pref_row(m, p, spot))
-        if p.key == "servers" && m.there(r.hub, r.id, "servers") is .Some(_) {
+        if p.key == "servers" && m.ours(r, "servers") != "" {
             kids.push(set_line("Try them", "Starts each one, asks what it can do, and lets it go again.", if m.trying == r.who { words("span", "small mute", "Trying…") } else { btn("Try", "sm", .TryServers(r.who.clone())) }).keyed("try"))
             if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")) } }
         }

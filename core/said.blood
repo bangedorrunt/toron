@@ -22,7 +22,13 @@ pub struct Said {
     pub ms: i64 = 0
     /// A tool that did not do what it was for.
     pub bad: bool = false
-    /// Tokens read and written, for `use`.
+    /// Tokens read and written, for `use`. `kept` of those read came from a cache and `put` went into it, `hour` of them
+    /// for an hour. `name` is the model then, `given` its harness, `text` its pace, and `paid` the dollars that the
+    /// harness counts for it.
     pub read: u64 = 0
     pub wrote: u64 = 0
+    pub kept: u64 = 0
+    pub put: u64 = 0
+    pub hour: u64 = 0
+    pub paid: Option<f64> = .None
 }

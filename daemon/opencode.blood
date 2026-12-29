@@ -64,7 +64,8 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
     },
     "session.tool.success": (d, at) => over(d, at, words(d.content)),
     "session.tool.failed": (d, at) => over(d, at, d.error.message, true),
-    "session.step.ended": ({ assistantMessageID: id, tokens: t }) => show(id, { kind: "use", read: t.input + t.cache.read + t.cache.write, wrote: t.output + t.reasoning }),
+    "session.step.started": (d) => { now.runs = `${d.model.providerID}/${d.model.id}`; },
+    "session.step.ended": ({ assistantMessageID: id, tokens: t, cost }) => show(id, { kind: "use", name: now.runs ?? model, given: "opencode", read: t.input + t.cache.read + t.cache.write, wrote: t.output + t.reasoning, kept: t.cache.read, put: t.cache.write, paid: cost }),
     // The turn is over: go on when something is left, otherwise wait for a ring.
     "session.execution.succeeded": async () => {
       const left = await tell("/turn/end").catch(() => "");

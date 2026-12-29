@@ -26,6 +26,7 @@ struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<
 
 pub struct Play {
     now: i64 = 0
+    newer: core.Newer = core.Newer {}
     machines: Vec<Machine> = [Machine { label: "" }]
     /// Whether phones find it, when one will come, and who came.
     open: bool = false
@@ -60,7 +61,7 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
     if i == 0 { for m in p.machines[1..] { machines.push(m.x.clone()) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -200,6 +201,23 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
             .Way { at: if p.open { "https://studio.example.ts.net" } else { "" }, why: "", ready: true }
         }
         .Models(harness) => .Models { models: models(harness) }
+        .Prices => .Prices { since: 0, anew: false }
+        .Newer { does } => {
+            // It is out, and tried and put in place in three steps of the page's own.
+            p.newer.tag = "3.0.0"; p.newer.looked = p.now; p.newer.notes = "## New\n- An agent sees what a change touches before it lands\n- Diagrams stay sharp when you zoom in"
+            if does == "gets" { p.newer.step = "fetch"; p.newer.why = "" }
+            .Newer { newer: p.newer.clone() }
+        }
+        .Health { clear, .. } => {
+            let found = [core.Finding { health: "good", text: "git version 2.51.0" }, core.Finding { health: "good", text: "panes: rex 1.4.2" }, core.Finding { health: "good", text: "agents: claude 2.1.357 (Claude Code)" }, core.Finding { health: "aside", text: "after Rex was closed agents come back in new panes" }]
+            let h = core.Health { found: found.to_vec(), cores: 10, busy: 3.4, memory: 33_554_432, taken: 19_200_000, disk: 994_662_584, free: 412_000_000, all: 64_000, gone: if clear { 2_330_000 } else { 0 } }
+            for s in p.machines[i].scenes {
+                let agents: Vec<core.Running> = []
+                for k in 1..s.world.seats.len() { if s.world.seats[k].at is .Busy | .Idle { agents.push(core.Running { name: s.world.seats[k].name.clone(), load: if s.world.seats[k].at is .Busy { 0.7 } else { 0.0 }, memory: 410_000 + k * 38_000, programs: 4 + k }) } }
+                h.projects.push(core.Stored { id: s.id, parts: [core.Heap { what: "Copies of the code, with what was built in them", size: 1_800_000 - (if clear { 1_100_000 } else { 0 }) }, core.Heap { what: "What agents said and did", size: 41_000 }, core.Heap { what: "Files that you sent", size: 3_400 }, core.Heap { what: "Its record and the rest", size: 900 }], loose: if clear { 0 } else { 1_165_000 }, agents, log: "2026-12-29 09:12:44 toron: at work on ${s.path}" })
+            }
+            .Health { health: h }
+        }
         .Move { name, to, .. } => .Going { words: "$name is on its way to ${if to == "" { "this machine" } else { to }}." }
         .Leave { .. } | .Enter { .. } | .Bar { .. } | .Left { .. } | .Take { .. } => .Past
     }

@@ -197,6 +197,16 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             grant(.Have)?
         }
         .Way(open) => way(open)?
+        .Prices => prices_wish()?
+        .Health { clear, panes } => health_wish(clear, panes)
+        .Newer { does } => {
+            let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
+            // Looking is quickly done; the rest goes on by itself, since this app ends on the way.
+            if does == "looks" { .Newer { newer: newer_looks("")? } } else {
+                on_its_own(app_home(), [me, "newer", does.clone()], "${app_home()}/newer.log")?
+                .Newer { newer: newer_known(app_home()) }
+            }
+        }
         .Have => {
             let harnesses: Vec<str> = []
             let versions: Vec<core.Mark> = []

@@ -1,11 +1,9 @@
 /// What toron needs on this machine, and whether it is there.
 namespace toron
 
-/// `Bad` stops toron from working here; `Aside` is worth knowing.
-@derive(Eq, std.Show)
-enum Health { Good, Aside, Bad }
-
-priv struct Finding { health: Health, text: str }
+priv fn good(text: str) -> core.Finding { core.Finding { health: "good", text: text.clone() } }
+priv fn aside(text: str) -> core.Finding { core.Finding { health: "aside", text: text.clone() } }
+priv fn bad(text: str) -> core.Finding { core.Finding { health: "bad", text: text.clone() } }
 
 /// `git merge-tree --write-tree`, which lays an agent's changes over main, came with this one.
 priv const GIT: (u64, u64) = (2, 38)
@@ -13,20 +11,20 @@ priv const GIT: (u64, u64) = (2, 38)
 priv const OPENCODE: u64 = 2
 
 /// Opens a pane, as for an agent, and has it say which of `all` it finds.
-priv fn in_a_pane(all: Vec<str>) -> Finding needs { std.sys.Host } {
+priv fn in_a_pane(all: Vec<str>) -> core.Finding needs { std.sys.Host } {
     let dir = "${app_home()}/doctor-${std.sys.Process.pid()}"
     defer { let _ = runs(["rm", "-r", "-f", dir.clone()]) }
     let kind = pane_kind("") ?? .Hidden
     let name = kind.name()
     let look: Vec<str> = ["sh", "-c", "for h; do command -v \"$$h\" >/dev/null && echo \"$$h\"; done > \"$$0.part\"; mv \"$$0.part\" \"$$0\"", "$dir/found"]
     for h in all { look.push(h.clone()) }
-    if (Panes { kind, session: "toron-doctor" }).put("$dir/pane", "doctor", "/", look) is .Some(why) { return Finding { health: .Bad, text: why } }
+    if (Panes { kind, session: "toron-doctor" }).put("$dir/pane", "doctor", "/", look) is .Some(why) { return bad(why) }
     for _ in 0..100 { if there("$dir/found") { break }; std.time.sleep(std.time.millis(100)) }
     if pane_at("$dir/pane") is .Some(p) { let _ = p.close() }
-    if !there("$dir/found") { return Finding { health: .Bad, text: "a pane opens in $name, and nothing runs in it" } }
+    if !there("$dir/found") { return bad("a pane opens in $name, and nothing runs in it") }
     let found = std.sys.Fs.read_text("$dir/found") ?? ""
     let gone = [h.clone() for h in all if !found.split("\n").contains(h)]
-    if gone.is_empty() { Finding { health: .Good, text: "a pane in $name finds ${std.text.join(all, ", ")}" } } else { Finding { health: .Bad, text: "a pane in $name does not find ${std.text.join(gone, ", ")}, which this terminal does" } }
+    if gone.is_empty() { good("a pane in $name finds ${std.text.join(all, ", ")}") } else { bad("a pane in $name does not find ${std.text.join(gone, ", ")}, which toron does here") }
 }
 
 /// The rule in Rex's settings with which it may bring back what toron ran in its panes.
@@ -34,11 +32,11 @@ const TRUST: str = "rex.set(\"resume.trust.toron\", { command = { \"toron\", \"s
 
 /// Whether Rex brings agents back in the panes they had once it runs again. It does so for no program that you
 /// did not name, and where it does not, toron opens new panes after a moment.
-priv fn brings_back() -> Finding needs { std.sys.Host } {
+priv fn brings_back() -> core.Finding needs { std.sys.Host } {
     let home = std.sys.Env.var("HOME") ?? ""
     let file = std.sys.Env.var("REX_CONFIG") ?? "${std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"}/rex/init.lua"
     let trusts = trusted(std.sys.Fs.read_text(file) ?? "")
-    if trusts { Finding { health: .Good, text: "Rex brings agents back in the panes they had" } } else { Finding { health: .Aside, text: "after Rex was closed agents come back in new panes; for the ones they had, put this line into $file: ${TRUST.replace("~", home)}" } }
+    if trusts { good("Rex brings agents back in the panes they had") } else { aside("after Rex was closed agents come back in new panes; for the ones they had, put this line into $file: ${TRUST.replace("~", home)}") }
 }
 /// Whether a line that counts in `lua` names toron to Rex.
 fn trusted(lua: str) -> bool { lua.split("\n").any({ l => let s = l.trim(); !s.starts_with("--") && s.contains("resume.trust.") && s.contains("\"toron\"") }) }
@@ -79,44 +77,57 @@ fn says(argv: Vec<str>, seconds: u64 = 0) -> Option<str> needs { std.sys.Process
     .Some(if out.stdout.trim() == "" { out.stderr.trim() } else { out.stdout.trim() })
 }
 
-/// `toron doctor`: a line for each finding, and 1 when something is in the way.
-pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
-    let found: Vec<Finding> = []
+/// What toron needs of this machine, whatever the project.
+fn machine_findings(panes_too: bool) -> Vec<core.Finding> needs { std.sys.Host } {
+    let found: Vec<core.Finding> = []
     match says(["git", "--version"]) {
-        .None => found.push(Finding { health: .Bad, text: "git is not installed" })
+        .None => found.push(bad("git is not installed"))
         .Some(said) => {
             let v = version(said) ?? (0, 0)
             let old = v.0 < GIT.0 || (v.0 == GIT.0 && v.1 < GIT.1)
-            found.push(if old { Finding { health: .Bad, text: "$said is too old: toron needs ${GIT.0}.${GIT.1} or later" } } else { Finding { health: .Good, text: said } })
+            found.push(if old { bad("$said is too old: toron needs ${GIT.0}.${GIT.1} or later") } else { good(said) })
         }
     }
-    let begun = (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_some()
-    let branch = trunk("$repo/.toron") ?? (try git(repo, ["symbolic-ref", "-q", "HEAD"])).ok() ?? ""
-    found.push(if !begun { Finding { health: .Bad, text: "$repo is not a git repository with a commit in it" } } else if branch == "" { Finding { health: .Bad, text: "$repo is not on a branch, and work lands on one" } } else { Finding { health: .Good, text: "work lands on ${branch.replace("refs/heads/", "")} in $repo" } })
-    let there = remote(repo)
-    found.push(if there != "" { Finding { health: .Good, text: "what lands is pushed to $there" } } else { Finding { health: .Aside, text: "what lands stays on this machine; `git config toron.push origin` has it pushed" } })
-    if says(["df", "-Pk", repo.clone()]) is .Some(said) {
-        if free_gb(said) is .Some(gb) { found.push(Finding { health: if gb < 2 { .Bad } else if gb < 10 { .Aside } else { .Good }, text: "$gb GB free for builds" }) }
-    }
     let panes: u64 = 0
-    for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(Finding { health: .Good, text: "panes: ${said.split("\n")[0]}" }) } }
+    for p in ["rex version", "hc --version", "tmux -V"] { if says(p.split(" ")) is .Some(said) { panes += 1; found.push(good("panes: ${said.split("\n")[0]}")) } }
     if says(["rex", "version"]) is .Some(_) { found.push(brings_back()) }
-    if panes == 0 { found.push(Finding { health: .Bad, text: "neither Rex nor Herdr-Core nor tmux is installed, so agents have no pane to work in" }) }
+    if panes == 0 { found.push(bad("neither Rex nor Herdr-Core nor tmux is installed, so agents have no pane to work in")) }
     let here: Vec<str> = []
     for h in ["claude", "opencode", "pi"] {
         let Some(said) = says([h.clone(), "--version"]) else { continue }
         here.push(h.clone())
         // The one before was another program, with other plugins and settings.
         let old = h == "opencode" && (version(said) ?? (0, 0)).0 < OPENCODE
-        found.push(if old { Finding { health: .Bad, text: "$said is too old: toron needs version $OPENCODE of OpenCode or later" } } else { Finding { health: .Good, text: "agents: $h $said" } })
+        found.push(if old { bad("$said is too old: toron needs version $OPENCODE of OpenCode or later") } else { good("agents: $h $said") })
     }
-    if here.is_empty() { found.push(Finding { health: .Bad, text: "none of claude, opencode and pi is installed" }) } else if panes > 0 { found.push(in_a_pane(here)) }
+    if here.is_empty() { found.push(bad("none of claude, opencode and pi is installed")) } else if panes > 0 && panes_too { found.push(in_a_pane(here)) }
+    found
+}
+
+/// What it needs of the project in `repo`.
+fn project_findings(repo: str) -> Vec<core.Finding> needs { std.sys.Host } {
+    let found: Vec<core.Finding> = []
+    let begun = (try git(repo, ["rev-parse", "--verify", "-q", "HEAD^{commit}"])).ok().is_some()
+    let branch = trunk("$repo/.toron") ?? (try git(repo, ["symbolic-ref", "-q", "HEAD"])).ok() ?? ""
+    found.push(if !begun { bad("$repo is not a git repository with a commit in it") } else if branch == "" { bad("$repo is not on a branch, and work lands on one") } else { good("work lands on ${branch.replace("refs/heads/", "")} in $repo") })
+    let there = remote(repo)
+    found.push(if there != "" { good("what lands is pushed to $there") } else { aside("what lands stays on this machine; `git config toron.push origin` has it pushed") })
+    if says(["df", "-Pk", repo.clone()]) is .Some(said) {
+        if free_gb(said) is .Some(gb) { found.push(core.Finding { health: if gb < 2 { "bad" } else if gb < 10 { "aside" } else { "good" }, text: "$gb GB free for builds" }) }
+    }
     let checked = std.sys.Fs.exists("$repo/.toron-check") ?? false
-    found.push(if checked { Finding { health: .Good, text: "everything that lands passes .toron-check" } } else { Finding { health: .Aside, text: "no .toron-check: work lands on its own check alone" } })
+    found.push(if checked { good("everything that lands passes .toron-check") } else { aside("no .toron-check: work lands on its own check alone") })
+    found
+}
+
+/// `toron doctor`: a line for each finding, and 1 when something is in the way.
+pub fn doctor(repo: str) -> u8 needs { std.sys.Host } {
+    let found = machine_findings(true)
+    for x in project_findings(repo) { found.push(x.clone()) }
     let bad: u8 = 0
-    for f in found {
-        if f.health == .Bad { bad = 1 }
-        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${match f.health { .Good => "ok   ", .Aside => "note ", .Bad => "FAIL " }}${f.text}\n"))
+    for x in found {
+        if x.health == "bad" { bad = 1 }
+        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${match x.health { "good" => "ok   ", "aside" => "note ", _ => "FAIL " }}${x.text}\n"))
     }
     bad
 }

@@ -6,7 +6,7 @@ namespace toron
 /// The session over there that holds the app and this way to it.
 priv const OVER_THERE: str = "toron-app"
 /// Where a toron for another kind of machine comes from.
-priv const BUILDS: str = "https://github.com/bangedorrunt/toron/releases/download"
+const BUILDS: str = "https://github.com/bangedorrunt/toron/releases/download"
 
 /// How far a way has come, kept in a file for the app here to show.
 struct Trip { want: str, now: core.Reached, wait: i64 = 0 }
@@ -119,18 +119,26 @@ fn program_for(there: str, here: str) -> str needs { std.sys.Host } fails { Refu
     if folder_name(name) != .Some(name.clone()) { fail Refused { why: "toron does not know that kind of machine" } }
     if std.sys.Fs.exists("$dir/$name") ?? false { return "$dir/$name" }
     let _ = try std.sys.Fs.make_dir_all(dir)
-    let from = "$BUILDS/v${core.VERSION}"
+    fetched("$BUILDS/v${core.VERSION}", name, dir) catch { Refused { why } => fail Refused { why: "that machine is ${core.kind_words(there)}, and toron ${core.VERSION} for it can't be had right now: $why" } }
+}
+
+/// Fetches `name` into `dir` from where toron's releases are, and answers where it lies. It counts only as what its
+/// sum says.
+fn fetched(from: str, name: str, dir: str) -> str needs { std.sys.Host } fails { Refused } {
     let part = "$dir/$name.part"
-    for (what, to) in [("SHA256SUMS", "$dir/SHA256SUMS"), (name.clone(), part.clone())] {
-        let _ = ran("/", ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o", to.clone(), "$from/$what"], 300) catch { Refused { .. } => fail Refused { why: "that machine is ${core.kind_words(there)}, and toron ${core.VERSION} for it can't be had right now" } }
-    }
-    let sums = std.sys.Fs.read_text("$dir/SHA256SUMS") ?? ""
+    for (what, to) in [("SHA256SUMS", "$dir/SHA256SUMS"), (name.clone(), part.clone())] { get("$from/$what", to, 600)? }
     let sum = core.hex(std.crypto.sha256(std.sys.Fs.read(part) catch { e => fail Refused { why: "$part: $e" } })[..])
-    if !sums.split("\n").any({ l => l == "$sum  $name" }) { let _ = try std.sys.Fs.remove(part); fail Refused { why: "what came for that machine is not what was made for it, so toron did not use it" } }
+    if !(std.sys.Fs.read_text("$dir/SHA256SUMS") ?? "").split("\n").any({ l => l == "$sum  $name" }) { let _ = try std.sys.Fs.remove(part); fail Refused { why: "what came is not what was made, so toron did not use it" } }
     let _ = ran("/", ["chmod", "755", part.clone()])?
-    let _ = ran("/", ["mv", part, "$dir/$name"])?
+    std.sys.Fs.rename(part, "$dir/$name") catch { e => fail Refused { why: "$dir/$name: $e" } }
     "$dir/$name"
 }
+/// Gets what lies at `from` into the file `to`: over https, or from a folder that somebody named.
+fn get(from: str, to: str, within: u64) needs { std.sys.Host } fails { Refused } {
+    let by = if from.starts_with("/") { "file" } else { "https" }
+    let _ = ran("/", ["curl", "-fsSL", "--proto", "=$by", "--proto-redir", "=$by", "-m", "$within", "-H", "User-Agent: toron", "-o", to.clone(), if by == "file" { "file://$from" } else { from.clone() }], within + 10) catch { Refused { .. } => fail Refused { why: "${core_name(from)} can't be fetched right now" } }
+}
+priv fn core_name(from: str) -> str { std.path.file_name(from) ?? from.clone() }
 
 /// Has the app run over there, from a toron of this version that is put there first. With `anew` the
 /// one that is up is ended before; its projects go on.

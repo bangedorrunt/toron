@@ -70,7 +70,15 @@ fn Model.known(m: Model, hub: str, on: str) -> Option<core.Model> {
 
 fn Model.efforts(m: Model, hub: str, on: str) -> Vec<str> { if m.known(hub, on) is .Some(x) { x.efforts.clone() } else { [] } }
 
-fn short_name(id: str) -> str { let parts = id.split("/"); parts[parts.len() - 1].clone() }
+fn short_name(id: str) -> str {
+    let parts = id.split("/")
+    let last = parts[parts.len() - 1].clone()
+    // Claude's own names are its models' words and numbers, some with the day they are from.
+    let rest = (std.text.strip_prefix(last, "claude-") ?? return last).clone()
+    let (name, number): (Vec<str>, Vec<str>) = ([], [])
+    for w in rest.split("-") { if std.bytes.of_str(w).all({ b => b >= '0' && b <= '9' }) { if w.len() < 8 { number.push(w.clone()) } } else { name.push(capital(w)) } }
+    if name.is_empty() { last } else { std.text.join([std.text.join(name, " "), std.text.join(number, ".")], " ").trim() }
+}
 
 /// A level as people say it.
 fn effort_word(e: str) -> str {
@@ -131,12 +139,27 @@ fn mark_of(h: str) -> Node { words("span", "mk", match h { "claude" => "CC", "op
 
 // The menu
 
+/// Whose models the menu shows.
+fn Model.rail_of(m: Model, slot: Slot) -> str {
+    let (hub, on, _) = m.slot(slot)
+    let (now, offered) = (core.runs_of(on), m.offered(hub))
+    if m.rail != "" { m.rail.clone() } else if now.harness != "" { now.harness } else if offered.is_empty() { "" } else { offered[0].clone() }
+}
+
+/// The models it shows, from the top.
+fn Model.runs_shown(m: Model, slot: Slot) -> Vec<str> { let out: Vec<str> = []; chosen_in(runs_menu(m, slot), mut out); out }
+priv fn chosen_in(n: Node, mut out: Vec<str>) {
+    let .El(e) = n else { return }
+    if has_class(e, "pair") { for k in e.kids { if k is .El(b) { for (event, msg) in b.on { if event == "click" && msg is .Took { on, .. } { out.push(on.clone()) } } } }; return }
+    for k in e.kids { chosen_in(k, mut out) }
+}
+
 fn runs_menu(m: Model, slot: Slot) -> Node {
     let (hub, on, title) = m.slot(slot)
     let now = core.runs_of(on)
     let q = std.text.lower(m.sift.trim())
     let offered = m.offered(hub)
-    let rail = if m.rail != "" { m.rail.clone() } else if now.harness != "" { now.harness.clone() } else if offered.is_empty() { "" } else { offered[0].clone() }
+    let rail = m.rail_of(slot)
     let side: Vec<Node> = []
     for h in offered { side.push(el("button", if h == rail && q == "" { "on" } else { "" }, [mark_of(h), words("small", "", harness_name(h))]).with("title", harness_name(h)).with("aria-pressed", if h == rail { "true" } else { "false" }).when("click", .Rail(h.clone()))) }
     let rows: Vec<Node> = []
@@ -189,7 +212,7 @@ priv fn model_row(m: Model, slot: Slot, hub: str, h: str, one: core.Model, star:
     if one.room > 0 { about.push("keeps ${tokens(one.room)} in mind") }
     if !one.efforts.is_empty() { about.push(count(one.efforts.len(), "level", "levels")) }
     el("div", "pair", [
-        el("button", "pick", [if whose { mark_of(h) } else { text("") }, el("span", "grow", [text(one.name), words("small", "", std.text.join(about, " · "))]), if on { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: next.clone() })
+        m.hint(el("button", "pick", [if whose { mark_of(h) } else { text("") }, el("span", "grow", [text(one.name), words("small", "", std.text.join(about, " · "))]), if on { icon("check") } else { text("") }]).when("click", .Took { slot: slot.clone(), on: next.clone() }))
         tool("star", if star { "Take the star from ${one.name}" } else { "Star ${one.name}" }, .Toggle { hub: hub.clone(), key: "$h/star", one: one.id.clone() }, if star { "starred" } else { "" }).with("aria-pressed", if star { "true" } else { "false" })
     ]).keyed("$h:${one.id}")
 }

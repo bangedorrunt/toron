@@ -1,0 +1,316 @@
+/// What a call costs at list prices: read from the public list that t3code reads too, the way it reads it, or from
+/// prices of your own.
+namespace core
+
+/// Dollars for one token.
+@derive(Copy, Eq)
+pub struct Rate {
+    pub read: f64
+    pub wrote: f64
+    /// What came from a cache. None where the list does not say: then it is billed as read, and what was saved is not known.
+    pub kept: Option<f64>
+    /// What went into a cache, for minutes and for an hour.
+    pub put: f64
+    pub hour: f64
+}
+/// The same model at its own pace, and at those that cost more.
+@derive(Copy, Eq)
+pub struct Paces { pub plain: Rate, pub fast: Option<Rate>, pub fastest: Option<Rate> }
+/// `long` is what every token costs of a call that reads more than so many, the most first.
+@derive(Eq)
+pub struct Price { pub at: Paces, pub long: Vec<(u64, Paces)> }
+/// `same` are models that count as another.
+pub struct Prices { names: std.Map<str, Price>, own: std.Map<str, Price>, same: std.Map<str, str> }
+
+/// One call, or the calls of one step, as its harness told them.
+@derive(Eq)
+pub struct Use {
+    pub model: str
+    pub fresh: u64
+    pub kept: u64
+    pub put: u64
+    /// So much of `put` is kept for an hour.
+    pub hour: u64 = 0
+    pub wrote: u64
+    /// What the harness says it cost.
+    pub paid: Option<f64> = .None
+    /// `fast` or `ultrafast` where it was paid to be.
+    pub pace: str = ""
+}
+/// `none` where nobody knows a price. `parts` are what was read, came from a cache, went into it, and was written.
+@derive(Copy, Eq)
+pub struct Cost { pub sum: f64, pub none: bool, pub parts: Option<(f64, f64, f64, f64)>, pub saved: Option<f64> }
+
+/// Whose own prices count for more than what somebody asks who sells them on.
+priv const MAKERS: [str; 10] = ["anthropic", "deepseek", "gemini", "meta", "minimax", "mistral", "moonshot", "openai", "xai", "zai"]
+/// Names that fit more than one model, and words that no model wrote.
+priv const VAGUE: [str; 6] = ["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]
+
+/// No prices but your own: a model and dollars for a million tokens a line, read and written, and where they differ from
+/// what is read, those from a cache and into it. `one = other` has a model count as another.
+pub fn Prices.of(own: str) -> Prices {
+    let p = Prices { names: std.Map.new(), own: std.Map.new(), same: std.Map.new() }
+    for l in own.split("\n") {
+        let w = [x.clone() for x in l.trim().split(" ") if x != ""]
+        if w.len() < 3 { continue }
+        if w.len() == 3 && w[1] == "=" { p.same.insert(w[0].clone(), w[2].clone()); continue }
+        let n = [x / 1_000_000.0 for x in [dollars(x) ?? -1.0 for x in w[1..]]]
+        if n.any({ x => x < 0.0 }) { continue }
+        let put = if n.len() > 3 { n[3] } else { n[0] }
+        p.own.insert(w[0].clone(), Price { at: Paces { plain: Rate { read: n[0], wrote: n[1], kept: .Some(if n.len() > 2 { n[2] } else { n[0] }), put, hour: put }, fast: .None, fastest: .None }, long: [] })
+    }
+    p
+}
+fn dollars(s: str) -> Option<f64> { let x = std.num.parse_f64(s) ?? return .None; if x.is_finite() && x >= 0.0 { .Some(x) } else { .None } }
+
+/// Of the public list only what counts here: the whole says much else, and is long.
+pub fn shortened(list: std.json.Value) -> str {
+    let .Object { keys, values } = list else { return "{}" }
+    let all: Vec<str> = []
+    for i in 0..keys.len() {
+        let .Object { keys: names, values: said } = values[i] else { continue }
+        let some: Vec<str> = []
+        for k in 0..names.len() {
+            let n = names[k]
+            if said[k] is .Number { .. } && ["input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost", "cache_creation_input_token_cost"].any({ x => n.starts_with(x) }) || n == "alias_of" || n == "provider_specific_entry" { some.push("${std.json.encode(n)}:${said[k].encode()}") }
+        }
+        // One without a price still takes the place of another of its name.
+        all.push("${std.json.encode(keys[i])}:{${std.text.join(some, ",")}}")
+    }
+    "{${std.text.join(all, ",\n")}}"
+}
+
+/// Takes the public list in. What names no price is left out, so that nothing looks cheaper than it is.
+pub fn Prices.learn(mut p: Prices, list: std.json.Value) {
+    let .Object { keys, values } = list else { return }
+    let also: std.Map<str, str> = std.Map.new()
+    // Of a name that is in it twice, the last counts.
+    let last: std.Map<str, u64> = std.Map.new()
+    for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+    for name in names_in(last) {
+        let e = values[last.lookup(name) ?? continue]
+        if !(e is .Object { .. }) { continue }
+        let key = std.text.lower(name.trim())
+        if key == "" { continue }
+        let .Some(plain) = rate(e, "", .None, .None) else {
+            if e.get_view("alias_of") is .Some(a) && a.as_str() is .Some(to) { also.insert(key, std.text.lower(to.trim())) }
+            continue
+        }
+        p.names.insert(key, Price { at: paces(e, plain, ""), long: tiers(e, plain) })
+    }
+    let sold_on = p.bare_names()
+    p.corrects(also, sold_on)
+    // What is only another name comes last, so that it takes the place of nothing that has a price itself.
+    let more: Vec<(str, Price)> = []
+    for key in names_in(also) { if !p.names.contains(key) && p.ends(also, key) is .Some(to) && p.names.get_cloned(to) is .Some(x) { more.push((key.clone(), x)) } }
+    for (key, x) in more { p.names.insert(key.clone(), x.clone()) }
+    let _ = p.bare_names()
+}
+
+priv fn number(e: std.json.Value, key: str) -> Option<f64> { let v = e.get_view(key) ?? return .None; if v is .Number { .. } { v.as_f64() } else { .None } }
+
+/// `than` is the plain rate, which others keep their proportions to where the list leaves something out.
+priv fn rate(e: std.json.Value, ends: str, than: Option<Rate>, wrote: Option<f64>) -> Option<Rate> {
+    let read = number(e, "input_cost_per_token$ends") ?? return .None
+    let wrote = if number(e, "output_cost_per_token$ends") is .Some(x) { x } else { wrote ?? return .None }
+    let like: Option<Rate> = if than is .Some(t) && t.read > 0.0 { .Some(t) } else { .None }
+    let kept: Option<f64> = if number(e, "cache_read_input_token_cost$ends") is .Some(x) { .Some(x) } else if like is .Some(t) && t.kept is .Some(k) { .Some(k / t.read * read) } else { .None }
+    let put = number(e, "cache_creation_input_token_cost$ends") ?? (if like is .Some(t) { t.put / t.read * read } else { read })
+    let hour = number(e, "cache_creation_input_token_cost_above_1hr$ends") ?? (if like is .Some(t) { t.hour / t.read * read } else { put })
+    .Some(Rate { read, wrote, kept, put, hour })
+}
+priv fn paces(e: std.json.Value, plain: Rate, ends: str) -> Paces {
+    let times: Option<f64> = if e.get_view("provider_specific_entry") is .Some(own) && number(own, "fast") is .Some(x) && x > 0.0 { .Some(x) } else { .None }
+    let fast: Option<Rate> = if times is .Some(x) { .Some(Rate { read: plain.read * x, wrote: plain.wrote * x, kept: if plain.kept is .Some(k) { .Some(k * x) } else { .None }, put: plain.put * x, hour: plain.hour * x }) } else { rate(e, "${ends}_priority", .Some(plain), .None) }
+    Paces { plain, fast, fastest: rate(e, "${ends}_ultrafast", .Some(plain), .None) }
+}
+priv fn tiers(e: std.json.Value, plain: Rate) -> Vec<(u64, Paces)> {
+    let .Object { keys, .. } = e else { return [] }
+    let out: Vec<(u64, Paces)> = []
+    let had: Vec<str> = []
+    for k in keys.view_of() {
+        let rest = (std.text.strip_prefix(k, "input_cost_per_token_above_") ?? continue).clone()
+        for pace in ["_priority", "_ultrafast"] { if rest.ends_with(pace) { rest = rest[..rest.len() - pace.len()].clone(); break } }
+        let n = std.text.strip_suffix(rest, "k_tokens") ?? continue
+        if n == "" || n.len() > 7 || !std.bytes.of_str(n).all({ b => b >= '0' && b <= '9' }) || had.contains(n) { continue }
+        had.push(n.clone())
+        let ends = "_above_${n}k_tokens"
+        out.push(((std.text.parse_u64(n) ?? 0) * 1000, paces(e, rate(e, ends, .Some(plain), .Some(plain.wrote)) ?? plain, ends)))
+    }
+    out.sort_by_key({ x => ~x.0 })
+    out
+}
+
+/// The names in `m` as they stand now, so that it can be changed meanwhile.
+priv fn names_in<T>(m: std.Map<str, T>) -> Vec<str> { [k.clone() for k in m.keys_view()] }
+priv fn by_maker(key: str) -> bool { let i = std.text.find(key, "/") ?? return false; MAKERS.any({ m => m == key[..i] }) }
+priv fn last_part(key: str) -> str { let i = std.text.rfind(key, "/") ?? return key.clone(); key[i + 1..].clone() }
+
+/// Where the other names of `key` end that has a price.
+priv fn Prices.ends(p: Prices, also: std.Map<str, str>, key: str) -> Option<str> {
+    let at = also.get_cloned(key)
+    // Names can lead round in a circle.
+    for _ in 0..also.len() + 1 { let x = at ?? return .None; if p.names.contains(x) { return .Some(x) }; at = also.get_cloned(x) }
+    .None
+}
+
+/// Gives models their bare names, without who sells them, where all who do ask the same or the maker is among them.
+/// Answers those that have only the price of somebody else.
+priv fn Prices.bare_names(mut p: Prices) -> Vec<str> {
+    let found: std.Map<str, (Option<Price>, bool)> = std.Map.new()
+    for key in names_in(p.names) {
+        let x = p.names.get_cloned(key) ?? continue
+        let bare = if key.contains("/") { last_part(key) } else { std.text.strip_prefix(key, "anthropic.") ?? key }.clone()
+        if bare == "" || bare == key || p.names.contains(bare) { continue }
+        let own = by_maker(key)
+        match found.get_cloned(bare) {
+            .Some((held, first)) => if own && !first { found.insert(bare, (.Some(x.clone()), true)) } else if own == first && held is .Some(h) { found.insert(bare, (h.joined(x), first)) }
+            .None => found.insert(bare, (.Some(x.clone()), own))
+        }
+    }
+    let sold_on: Vec<str> = []
+    for bare in names_in(found) { let (x, own) = found.get_cloned(bare) ?? continue; if x is .Some(x) { p.names.insert(bare.clone(), x.clone()); if !own { sold_on.push(bare.clone()) } } }
+    sold_on
+}
+
+/// A maker's own word that a name is another of its models' counts for more than what somebody asks who sells it on.
+/// Names that lead round in a circle, and those the makers disagree on, stay as they were.
+priv fn Prices.corrects(mut p: Prices, also: std.Map<str, str>, sold_on: Vec<str>) {
+    let to: std.Map<str, Vec<str>> = std.Map.new()
+    for key in names_in(also) {
+        let name = last_part(key)
+        if p.names.contains(key) || !by_maker(key) || !sold_on.contains(name) { continue }
+        let end = p.ends(also, key) ?? continue
+        let all = to.get_cloned(name) ?? []
+        if !all.contains(end) { all.push(end) }
+        to.insert(name, all)
+    }
+    let set: std.Map<str, Price> = std.Map.new()
+    for name in names_in(to) { if leads(to, name, name, mut []) { if p.names.get_cloned(name) is .Some(x) { set.insert(name.clone(), x) } } }
+    for name in names_in(to) { let _ = p.settle(to, name, mut set) }
+    for name in names_in(set) { if set.get_cloned(name) is .Some(x) { p.names.insert(name.clone(), x) } }
+}
+priv fn leads(to: std.Map<str, Vec<str>>, from: str, goal: str, mut seen: Vec<str>) -> bool {
+    for x in to.get_cloned(from) ?? [] {
+        if x == goal { return true }
+        if seen.contains(x) { continue }
+        seen.push(x.clone())
+        if leads(to, x, goal, mut seen) { return true }
+    }
+    false
+}
+priv fn Prices.settle(p: Prices, to: std.Map<str, Vec<str>>, name: str, mut set: std.Map<str, Price>) -> Option<Price> {
+    if set.get_cloned(name) is .Some(x) { return .Some(x) }
+    let all = to.get_cloned(name) ?? return p.names.get_cloned(name)
+    let both: Option<Price> = .None
+    let first = true
+    for x in all {
+        let one = p.settle(to, x, mut set)
+        if first { both = one; first = false } else if both is .Some(b) { both = if one is .Some(o) { b.joined(o) } else { .None } }
+    }
+    let end = if both is .Some(b) { .Some(b) } else { p.names.get_cloned(name) }
+    if end is .Some(x) { set.insert(name.clone(), x.clone()) }
+    end
+}
+
+/// One price from two who ask the same; what only one of them says of paces and long calls holds. None where they differ.
+priv fn Price.joined(a: Price, b: Price) -> Option<Price> {
+    let at = a.at.joined(b.at) ?? return .None
+    if a.long.is_empty() { return .Some(Price { at, long: b.long.clone() }) }
+    if b.long.is_empty() { return .Some(Price { at, long: a.long.clone() }) }
+    if a.long.len() != b.long.len() { return .None }
+    let long: Vec<(u64, Paces)> = []
+    for i in 0..a.long.len() { if a.long[i].0 != b.long[i].0 { return .None }; long.push((a.long[i].0, a.long[i].1.joined(b.long[i].1) ?? return .None)) }
+    .Some(Price { at, long })
+}
+priv fn Paces.joined(a: Paces, b: Paces) -> Option<Paces> {
+    let plain = a.plain.joined(b.plain) ?? return .None
+    let (fast, fastest) = (either(a.fast, b.fast), either(a.fastest, b.fastest))
+    if a.fast is .Some(_) && fast is .None || a.fastest is .Some(_) && fastest is .None { return .None }
+    .Some(Paces { plain, fast, fastest })
+}
+priv fn either(a: Option<Rate>, b: Option<Rate>) -> Option<Rate> { if a is .Some(x) && b is .Some(y) { x.joined(y) } else if a is .Some(_) { a } else { b } }
+priv fn Rate.joined(a: Rate, b: Rate) -> Option<Rate> {
+    if a.read != b.read || a.wrote != b.wrote || (a.kept ?? a.read) != (b.kept ?? b.read) || a.put != b.put || a.hour != b.hour { return .None }
+    .Some(Rate { kept: if b.kept is .None { .None } else { a.kept }, ..a })
+}
+
+/// What `model` costs, by whichever of its names the list has.
+fn Prices.find(p: Prices, model: str) -> Option<Price> {
+    let key = std.text.lower(model.trim())
+    key = key[..std.text.find(key, "[") ?? key.len()].clone()
+    if last_part(key) == "" || VAGUE.any({ v => v == last_part(key) }) { return .None }
+    p.names.get_cloned(key)
+}
+
+/// The model that `model` counts as.
+pub fn Prices.named(p: Prices, model: str) -> str { p.same.get_cloned(model.trim()) ?? model.trim() }
+
+/// What `u` cost: by your own price, else as its harness says, else by the list.
+pub fn Prices.cost(p: Prices, u: Use) -> Cost {
+    let own = p.own.get_cloned(u.model.trim())
+    let paid: Option<f64> = if own is .None && u.paid is .Some(x) && x >= 0.0 && x.is_finite() { .Some(x) } else { .None }
+    let .Some(price) = (if own is .Some(_) { own } else { p.find(u.model) }) else { return Cost { sum: paid ?? 0.0, none: paid is .None, parts: .None, saved: .None } }
+    let all = u.fresh + u.kept + u.put
+    let at = price.at
+    let r = at.of(u.pace) ?? at.plain
+    for (n, x) in price.long { if all > n { r = x.of(u.pace) ?? at.of(u.pace) ?? x.plain; break } }
+    let saved: Option<f64> = if r.kept is .Some(k) { .Some(u.kept.to_f64() * (r.read - k)) } else { .None }
+    let hour = std.num.min(u.hour, u.put)
+    let (a, b, c, d) = (u.fresh.to_f64() * r.read, u.kept.to_f64() * (r.kept ?? r.read), (u.put - hour).to_f64() * r.put + hour.to_f64() * r.hour, u.wrote.to_f64() * r.wrote)
+    let sum = a + b + c + d
+    let .Some(x) = paid else { return Cost { sum, none: false, parts: .Some((a, b, c, d)), saved } }
+    if sum <= 0.0 { return Cost { sum: x, none: false, parts: .None, saved } }
+    let s = x / sum
+    Cost { sum: x, none: false, parts: .Some((a * s, b * s, c * s, d * s)), saved }
+}
+priv fn Paces.of(p: Paces, pace: str) -> Option<Rate> { match pace { "fast" => p.fast, "ultrafast" => p.fastest, _ => .Some(p.plain) } }
+
+/// What the calls took together that one model made within a quarter of an hour, for what you asked as `ask`.
+@derive(std.Json, Eq)
+pub struct Took {
+    /// When that quarter began, or 0 for all that is longer ago than anybody looks back by days.
+    pub at: i64
+    pub ask: u64
+    pub harness: str
+    pub model: str
+    pub calls: u64 = 0
+    pub fresh: u64 = 0
+    pub kept: u64 = 0
+    pub put: u64 = 0
+    pub wrote: u64 = 0
+    /// In dollars: all of it, what was read, came from a cache, went into it and was written, and what the cache saved.
+    pub cost: f64 = 0.0
+    pub parts: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    pub saved: f64 = 0.0
+    /// So many of its tokens have no price that anybody knows.
+    pub blank: u64 = 0
+}
+pub const QUARTER: i64 = 900_000
+/// As far back as anybody looks by days, and one more.
+const LOOK_BACK: i64 = 91 * 86_400_000
+
+/// Tokens in all.
+pub fn Took.tokens(t: Took) -> u64 { t.fresh + t.kept + t.put + t.wrote }
+pub fn Took.adds(mut t: Took, o: Took) {
+    t.calls += o.calls; t.fresh += o.fresh; t.kept += o.kept; t.put += o.put; t.wrote += o.wrote
+    t.cost += o.cost; t.saved += o.saved; t.blank += o.blank
+    for i in 0..4u64 { t.parts[i] += o.parts[i] }
+}
+
+/// Those calls gathered, each with the ask it was for; `on` is what an agent runs on whose calls do not say it.
+pub struct Ledger { prices: Prices, now: i64, rows: Vec<Took>, at: std.Map<str, u64> }
+pub fn Ledger.new(move prices: Prices, now: i64) -> Ledger { Ledger { prices, now, rows: [], at: std.Map.new() } }
+pub fn Ledger.counts(mut l: Ledger, ask: u64, s: Said, on: str) {
+    let r = runs_of(on)
+    let harness = if s.given == "" { r.harness.clone() } else { s.given.clone() }
+    let model = l.prices.named(if s.name == "" { r.model } else { s.name })
+    let fresh = s.read - std.num.min(s.read, s.kept + s.put)
+    let c = l.prices.cost(Use { model: model.clone(), fresh, kept: s.kept, put: s.put, hour: s.hour, wrote: s.wrote, paid: s.paid, pace: s.text.clone() })
+    let one = Took { at: if l.now - s.at > LOOK_BACK { 0 } else { s.at - s.at % QUARTER }, ask, harness, model, calls: 1, fresh, kept: s.kept, put: s.put, wrote: s.wrote, cost: c.sum, saved: c.saved ?? 0.0 }
+    if c.none { one.blank = one.tokens() }
+    if c.parts is .Some((a, b, x, d)) { one.parts = [a, b, x, d] }
+    let key = "${one.at} ${one.ask} ${one.harness} ${one.model}"
+    if l.at.lookup(key) is .Some(i) { l.rows[i].adds(one) } else { l.at.insert(key, l.rows.len()); l.rows.push(one) }
+}
+pub fn Ledger.ends(move l: Ledger) -> Vec<Took> { l.rows }

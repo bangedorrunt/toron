@@ -466,8 +466,10 @@ test "what a thread took shows" {
     let m = started("x")?
     m.on(.Go(.Settings { tab: "usage" }))
     let id = m.out[m.out.len() - 1].id
-    m.reply(id, true, "${std.json.encode(core.Said { kind: "spent", id: "0", given: "12", read: 1_230_000 })}\n")
-    assert m.says("12 calls, 1.2M tokens read")
+    let all: Vec<core.Took> = [core.Took { at: 0, ask: 0, harness: "claude", model: "opus", calls: 12, fresh: 1_000_000, kept: 230_000, cost: 3.5 }]
+    m.reply(id, true, std.json.encode(all))
+    m.on(.Go(ASKED))
+    assert m.says("12 steps, 1.2M tokens read, $$3.50 at list prices")
 }
 
 priv fn find(mut m: Model, words: str) { m.on(.Find); m.on(.Seek(words.clone())); m.on(.Take) }

@@ -40,6 +40,7 @@ priv const GREP: u32 = 42
 priv const RAW: u32 = 43
 priv const LANDED: u32 = 44
 priv const LANDING: u32 = 45
+priv const SPENT: u32 = 46
 priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 
@@ -88,6 +89,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/code", CODE)?
         b.add(.Post, "/grep", GREP)?
         b.add(.Get, "/raw", RAW)?
+        b.add(.Get, "/took", SPENT)?
         b.add(.Get, "/landed", LANDED)?
         b.add(.Get, "/landed/{commit}", LANDING)?
         b.add(.Get, "/now", NOW)?
@@ -135,11 +137,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 // All that you typed at any pane.
                 if req.param(0) == .Some("typed") { return stays(open, meta, .Said { seat: core.YOU, next: from }) }
                 let who = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(400))
-                if who == core.YOU {
-                    let (w, dir) = h.with_mutex({ mut h => (h.world.clone(), h.dir.clone()) })
-                    return .Reply(http.Response.text(200, spent(w, dir)))
-                }
-                if !h.with_mutex({ mut h => who < h.world.seats.len() }) { return .Reply(http.Response.status(404)) }
+                if !h.with_mutex({ mut h => who < h.world.seats.len() && who != core.YOU }) { return .Reply(http.Response.status(404)) }
                 stays(open, meta, .Said { seat: who, next: from })
             }
             TREE_NEXT if seat == core.YOU && epoch == TREE => stays(open, meta, .Round { until: now + 60_000 })
@@ -183,6 +181,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let wall = if kind == "application/pdf" { "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'" } else if kind.starts_with("text/html") { "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:" } else { "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
                 let res = http.Response.bytes(200, bytes).with_content_type(kind).with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", wall)
                 .Reply(if kind == "application/octet-stream" || query.ends_with("&keep") { res.with_header("Content-Disposition", "attachment") } else { res })
+            }
+            SPENT if seat == core.YOU && epoch == 0 => {
+                let (w, dir) = h.with_mutex({ mut h => (h.world.clone(), h.dir.clone()) })
+                .Reply(http.Response.text(200, std.json.encode(took(w, dir, now))))
             }
             LANDED if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })

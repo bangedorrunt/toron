@@ -100,6 +100,13 @@ priv fn all_sheets() -> Vec<(str, app.Msg)> {
     out
 }
 
+/// The keys that two children of one have: the page would take one of them for the other.
+priv fn twice(n: app.Node, mut out: Vec<str>) {
+    let .El(e) = n else { return }
+    for i in 0..e.kids.len() { if e.kids[i].key() != "" && e.kids[..i].any({ x => x.key() == e.kids[i].key() }) { out.push(e.kids[i].key()) } }
+    for k in e.kids { twice(k, mut out) }
+}
+
 /// Goes over all of it in a window this big, and answers what is wrong.
 priv fn reach(w: f32, h: f32) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } fails { std.sys.IoError, std.Malformed } {
     let bad: Vec<str> = []
@@ -111,6 +118,9 @@ priv fn reach(w: f32, h: f32) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std
         d.draw(0)
         for x in d.lost() { bad.push("$name: $x") }
         for x in d.stuck() { bad.push("$name: $x") }
+        let same: Vec<str> = []
+        twice(app.view(d.model), mut same)
+        for x in same { bad.push("$name: two are called $x") }
         // Each field with fixed choices, opened.
         let picks: Vec<Vec<u64>> = []
         for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "select" { picks.push(d.page.way(i.to_u32())) } }

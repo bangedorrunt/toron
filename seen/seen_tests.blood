@@ -534,6 +534,42 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
+test "what it took is read by day and by hour, what a machine keeps is cleared, and a newer toron is at hand" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let wrong: Vec<str> = []
+    b.holds(CONTROL, "u", 1)?
+    b.waits("document.querySelectorAll('.cols .tcol').length === 30")?
+    b.looks("took-days", mut wrong)?
+    // Every column lies on the same line, and the highest fills its place.
+    assert b.js("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
+    b.press("[...document.querySelectorAll('.cols .tcol')].findLast(e => e.querySelector('i')?.getBoundingClientRect().height > 4)")?
+    b.looks("took-one-day", mut wrong)?
+    b.types("t")?
+    b.waits("![...document.querySelectorAll('.page b')].some(e => e.innerText.includes('$'))")?
+    b.looks("took-tokens", mut wrong)?
+    for (tab, name) in [("How they are", "health"), ("About", "about")] {
+        b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.trim().startsWith('$tab'))")?
+        b.waits("document.querySelector('.page .set')")?
+        b.looks(name, mut wrong)?
+        if name == "health" {
+            b.press("[...document.querySelectorAll('.page .took-row button.grow')][0]")?
+            b.waits("document.querySelector('.page .inner pre')")?
+            b.looks("health-open", mut wrong)?
+            b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.startsWith('Clear away'))")?
+            b.waits("[...document.querySelectorAll('.page small')].some(e => e.innerText.includes('went just now'))")?
+        }
+    }
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Look for a newer one')")?
+    b.waits("document.querySelector('.side .new-one')")?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.includes('What is new in it'))")?
+    b.looks("newer", mut wrong)?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Get it')")?
+    b.waits("document.querySelector('.page .steps .run')")?
+    b.looks("newer-comes", mut wrong)?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+} }
+
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?

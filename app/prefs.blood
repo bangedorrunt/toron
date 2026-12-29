@@ -41,7 +41,7 @@ fn preset(key: str) -> str {
         "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
-        "first" => "no", "tidy" => "0", "resume" => "yes", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no"
+        "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no"
         _ => ""
     }
 }
@@ -119,8 +119,11 @@ fn prefs() -> Vec<Pref> {
         a("work", .Each, "push", "Push what lands to", "Empty follows git’s own toron.push; a word like origin names the remote, and no keeps it here", .Words { hint: "origin" })
         a("work", .Each, "notify", "Tell me elsewhere too", "A command that runs when something needs you, with the words in $$TORON_NEED", .Words { hint: "notify-send toron \"$$TORON_NEED\"" })
         a("work", .Each, "resume", "Go on by itself after a limit", "Off, and an agent waits for your word once its limit opens", .Switch)
+        a("work", .Each, "servers", "MCP servers agents may use", "A line each: a name, a colon, and the command that starts it, or its https address and headers. Keys of a project stand in it as $$NAME. Agents get the tools of these and of no others, from their next start; take a line away and they are out of reach at once. toron can’t undo what an agent does through one", .Long { hint: "notes: npx -y some-notes-server\ntracker: https://example.com/mcp Authorization: Bearer $$TRACKER_KEY" })
         a("work", .Each, "less", "Shorten long memories at rest", "An agent with over 200,000 tokens in mind sums them up once it has rested for 3 minutes, so that its next words cost less", .Switch)
         a("work", .Each, "awake", "Keep the machine awake while agents work", "It may sleep again a minute after the last one rests", .Switch)
+        a("about", .Each, "newer", "Look for a newer toron by itself", "Once a day, at the page of its releases. It gets one only when you say so", .Switch)
+        a("work", .Each, "clear", "Clear away what nobody needs", "Once a day: files that no message names, a week after they came, and what was built in copies of the code where nobody works", .Switch)
         a("work", .Each, "tidy", "Put finished threads away", "They stay where you can bring them back", .Pick { all: [("0", "Never by itself"), ("1", "After a day"), ("3", "After 3 days"), ("7", "After a week"), ("30", "After a month")] })
 
         a("project", .Only, "name", "Name", "In this app; the folder keeps its own", .Words { hint: "" })
@@ -128,7 +131,6 @@ fn prefs() -> Vec<Pref> {
         a("project", .Only, "picture", "Picture", "In place of its letters", .Picture { square: true })
         a("project", .Only, "pin", "Keep its threads on top", "", .Switch)
         a("project", .Only, "reader", "Reads what lands", "A model that finds what was settled without you. It gets each change on main and what you asked for, and has no tools. One call for each change and up to eleven once a day, so take a cheap one", .Runs { none: "Nobody" })
-        a("project", .Only, "servers", "MCP servers agents may use", "A line each: a name, a colon, and the command that starts it, or its https address and headers. Keys of this project stand in it as $$NAME. Agents here get the tools of these and of no others, from their next start; take a line away and they are out of reach at once. toron can’t undo what an agent does through one", .Long { hint: "notes: npx -y some-notes-server\ntracker: https://example.com/mcp Authorization: Bearer $$TRACKER_KEY" })
         a("project", .Only, "acts", "Things to run", "A line each: a name, a colon and a command. They get a button in every thread and run in a pane of their own, on the code as it is with every green change", .Long { hint: "Start: npm run dev" })
     ]
 }
@@ -146,10 +148,11 @@ fn pages() -> Vec<(str, str, str, str, str)> {
         ("work", "git-commit-horizontal", "Work and landing", "Checks, pushing, limits", "")
         ("projects", "folder", "Projects", "Each with settings of its own", "Where")
         ("machines", "server", "Machines", "Those you reach from here", "")
+        ("health", "activity", "How they are", "What is wrong, how busy, what is stored", "")
         ("phone", "smartphone", "Who gets in", "Phones and other machines", "")
         ("usage", "chart-no-axes-column", "What it took", "Steps and tokens", "More")
         ("away", "archive", "Put away", "Threads you are done with", "")
-        ("about", "info", "About", "Version, and starting by itself", "")
+        ("about", "info", "About", "Version, a newer one, and starting by itself", "")
     ]
 }
 
@@ -173,8 +176,8 @@ fn Model.there(m: Model, hub: str, id: u64, key: str) -> Option<str> {
 fn Model.ours(m: Model, r: Room, key: str) -> str { m.there(r.hub, r.id, key) ?? m.there(r.hub, 0, key) ?? preset(key) }
 
 /// Sets it there; without a value it is as before anybody set it.
-fn Model.put(mut m: Model, hub: str, id: u64, key: str, value: Option<str>) {
-    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(id, key), value: if value is .Some(v) { "=$v" } else { "" } })), .Any)
+fn Model.put(mut m: Model, hub: str, id: u64, key: str, value: Option<str>, move then: About = .Any) {
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(id, key), value: if value is .Some(v) { "=$v" } else { "" } })), move then)
 }
 
 // How it is drawn
@@ -222,7 +225,10 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     let yours = own is .Some(_)
     let name: Vec<Node> = [text(p.name)]
     if yours { name.push(tool("rotate-ccw", if inherits { "${p.name}: as for every project" } else { "${p.name}: as it was" }, .Unset { spot: spot.clone(), key: p.key.clone() }, "undo")) }
-    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
+    // The other machines may have it otherwise: they came later, or were out of reach when it was set.
+    let apart: Vec<str> = if spot is .Every { [m.machine(h.label) for h in m.hubs if h.state is .Some(_) && m.there(h.label, 0, p.key) != own] } else { [] }
+    if !apart.is_empty() { name.push(btn("The same everywhere", "sm", if own is .Some(v) { Msg.Put { spot: .Every, key: p.key.clone(), value: v } } else { Msg.Unset { spot: .Every, key: p.key.clone() } }).with("title", "${p.name}: as on ${m.machine("")}, on every machine")) }
+    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
     let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme
     kids.push(control(m, p, spot, now))
     el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")

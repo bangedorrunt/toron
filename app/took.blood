@@ -1,0 +1,259 @@
+/// The page of what your agents took: by the hour or the day, by model, project and thread, in dollars or tokens.
+namespace app
+
+/// So many days back, and what that is called.
+const SPANS: [(str, str); 4] = [("1", "24 hours"), ("7", "7 days"), ("30", "30 days"), ("90", "90 days")]
+priv const HOUR_MS: i64 = 3_600_000
+/// How many models have a color of their own; the others share one.
+priv const INKED: u64 = 6
+/// What tokens are, in the order of \`Took.parts\`.
+priv const KINDS: [str; 4] = ["Read", "From a cache", "Into a cache", "Written"]
+
+fn Model.span(m: Model) -> i64 { std.text.parse_i64(m.own("took/days") ?? "30") ?? 30 }
+fn Model.in_dollars(m: Model) -> bool { m.own("took/by") != .Some("tokens") }
+priv fn Model.unseen(m: Model) -> Vec<str> { [x.clone() for x in (m.own("took/off") ?? "").split(",") if x != ""] }
+
+/// Asks for all of it again.
+fn Model.takes(mut m: Model) {
+    for h in m.hubs.clone() { m.wish(h.label, .Prices) }
+    for r in m.rooms.clone() { m.takes_in(r.who) }
+}
+fn Model.takes_in(mut m: Model, room: str) {
+    let i = m.room(room) ?? return
+    m.rooms[i].took_at = m.now
+    m.send("${m.rooms[i].base()}/took", .None, .Spent(room.clone()))
+}
+
+/// An hour or a day in which something was taken, by the clocks you go by: which one, and what it is called.
+priv fn Model.stretch(m: Model, at: i64, hours: bool) -> i64 { let s = at / 1000 + m.clock.offset(at); s / (if hours { 3600 } else { 86_400 }) }
+priv fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str {
+    let day = if hours { slot / 24 } else { slot }
+    let (_, month, d) = date_of(day)
+    let date = "${MONTHS[month.to_u64() - 1]} $d"
+    if !hours { return date }
+    let time = m.hour("${if slot % 24 < 10 { "0" } else { "" }}${slot % 24}:00")
+    if whole { "$date, $time" } else { time }
+}
+
+/// A row of a list: what it is for, and what it took.
+priv struct Share { name: str, harness: str = "", sum: core.Took }
+priv fn none() -> core.Took { core.Took { at: 0, ask: 0, harness: "", model: "" } }
+
+/// All that shows now, with whose it is.
+priv fn Model.taken(m: Model) -> Vec<(u64, core.Took)> {
+    let hours = m.span() == 1
+    let last = m.stretch(m.now, hours)
+    let first = last - (if hours { 24 } else { m.span() }) + 1
+    let off = m.unseen()
+    let out: Vec<(u64, core.Took)> = []
+    for i in 0..m.rooms.len() { for t in m.rooms[i].took { if t.at == 0 || off.contains(t.harness) { continue }; let s = m.stretch(t.at, hours); if s >= first && s <= last { out.push((i, t.clone())) } } }
+    out
+}
+
+/// The models, whoever took most of all first: so a color stays with its model whatever you look at.
+priv fn Model.inks(m: Model) -> Vec<str> {
+    let all: Vec<Share> = []
+    for r in m.rooms { for t in r.took { gather(mut all, t.model, t.harness, t) } }
+    all.sort_by_key({ p => ~p.sum.tokens() })
+    [p.name.clone() for p in all]
+}
+priv fn gather(mut all: Vec<Share>, name: str, harness: str, t: core.Took) {
+    for i in 0..all.len() { if all[i].name == name && all[i].harness == harness { all[i].sum.adds(t); return } }
+    let sum = none()
+    sum.adds(t)
+    all.push(Share { name: name.clone(), harness: harness.clone(), sum })
+}
+priv fn ink(inks: Vec<str>, model: str) -> u64 { for i in 0..std.num.min(inks.len(), INKED) { if inks[i] == model { return i + 1 } }; 0 }
+
+/// Dollars as people write them.
+fn money(x: f64) -> str {
+    let c = (x * 100.0 + 0.5).floor().to_i64()
+    if c == 0 { return if x > 0.0 { "under $$0.01" } else { "$$0" } }
+    let (whole, rest) = (c / 100, c % 100)
+    if whole >= 1_000_000 { "$$${whole / 1_000_000}.${whole / 100_000 % 10}M" } else if whole >= 1000 { "$$${whole / 1000},${padded(whole % 1000, 3)}" } else { "$$$whole.${padded(rest, 2)}" }
+}
+priv fn padded(n: i64, to: u64) -> str { let s = "$n"; while s.len() < to { s = "0$s" }; s }
+priv fn percent(part: f64, all: f64) -> str { if all <= 0.0 { "0%" } else { let p = (part / all * 100.0 + 0.5).floor().to_i64(); if p == 0 && part > 0.0 { "under 1%" } else { "$p%" } } }
+
+/// One of a few, as a row of buttons.
+priv fn one_of(key: str, all: [(str, str)], now: str, name: str) -> Node {
+    el("span", "slide pills", [words("button", if v == now { "tab on" } else { "tab" }, what).with("aria-pressed", if v == now { "true" } else { "false" }).when("click", .Put { spot: .Here, key: key.clone(), value: v.clone() }) for (v, what) in all]).with("role", "group").with("aria-label", name)
+}
+
+fn Model.took_page(m: Model) -> Vec<Node> {
+    let (dollars, hours, inks) = (m.in_dollars(), m.span() == 1, m.inks())
+    let kids: Vec<Node> = [el("div", "took-top", [
+        one_of("took/days", SPANS, "${m.span()}", "How far back"), one_of("took/by", [("cost", "Cost"), ("tokens", "Tokens")], if dollars { "cost" } else { "tokens" }, "What to count")
+        tool("rotate-cw", "Look again", .Go(.Settings { tab: "usage" }))
+    ])]
+    // Which harnesses count, where there is more than one.
+    let kinds: Vec<str> = []
+    for r in m.rooms { for t in r.took { if !kinds.contains(t.harness) { kinds.push(t.harness.clone()) } } }
+    if kinds.is_empty() { kids.push(words("p", "mute", "Nothing yet. What your agents take is counted from their first step on.")); return kids }
+    if kinds.len() > 1 {
+        let off = m.unseen()
+        let chips: Vec<Node> = []
+        for h in ["claude", "opencode", "pi"] {
+            if !kinds.any({ k => k == h }) { continue }
+            let on = !off.contains(h)
+            let next = if on { let all = off.clone(); all.push(h.clone()); all } else { [x.clone() for x in off if x != h] }
+            chips.push(el("button", if on { "tab on" } else { "tab" }, [mark_of(h), text(harness_name(h))]).with("aria-pressed", if on { "true" } else { "false" }).when("click", .Put { spot: .Here, key: "took/off", value: std.text.join(next, ",") }))
+        }
+        kids.push(el("div", "chips", chips))
+    }
+    let all = m.taken()
+    let count = m.span()
+    let last = m.stretch(m.now, hours)
+    let first = last - (if hours { 24 } else { count }) + 1
+    // One column that you pressed, or all of them.
+    let only: Option<i64> = if m.column is .Some(c) && c >= first && c <= last { .Some(c) } else { .None }
+    let sum = none()
+    let (models, rooms, threads): (Vec<Share>, Vec<Share>, Vec<Share>) = ([], [], [])
+    for (i, t) in all {
+        if only is .Some(c) && m.stretch(t.at, hours) != c { continue }
+        sum.adds(t)
+        gather(mut models, t.model, t.harness, t)
+        gather(mut rooms, "$i", "", t)
+        let r = m.rooms[i]
+        gather(mut threads, if t.ask < r.world.asks.len() { "$i ${r.world.root(t.ask)}" } else { "$i" }, "", t)
+    }
+    let when = if only is .Some(c) { m.stretch_name(c, hours, true) } else { "The last ${if hours { "24 hours" } else { "$count days" }}" }
+    let without = [p.name.clone() for p in models if p.sum.blank > 0]
+    kids.push(el("div", "took-sum", [
+        words("b", "num", if dollars { money(sum.cost) } else { short(sum.tokens()) })
+        el("span", "", [text(if dollars { "$when, at list prices. It is not what a subscription bills you." } else { "$when, tokens read and written." }), if dollars && !without.is_empty() { words("small", "warn", "${short(sum.blank)} tokens are not in it: no price is known for ${std.text.join(without, ", ")}. Set yours below.") } else { text("") }])
+        if only is .Some(_) { btn("All of it", "sm", .Column(.None)) } else { text("") }
+    ]))
+    kids.push(m.columns(all, first, last, only, inks))
+    if sum.calls > 0 {
+        let read = sum.fresh + sum.kept + sum.put
+        kids.push(m.shares(sum))
+        let facts: Vec<(str, str)> = [("Steps", "${sum.calls}"), ("Came from a cache", percent(sum.kept.to_f64(), read.to_f64())), ("The cache saved", money(sum.saved))]
+        kids.push(el("div", "took-facts", [el("span", "", [words("b", "num", v), words("small", "mute", k)]) for (k, v) in facts]))
+    }
+    for (title, parts, by) in [("Models", models, "model"), ("Projects", rooms, "room"), ("Threads", threads, "thread")] {
+        if parts.is_empty() { continue }
+        let rows = parts.clone()
+        rows.sort_by_key() { p => if dollars { 0 - (p.sum.cost * 1_000_000.0).to_i64() } else { 0 - p.sum.tokens().to_i64() } }
+        kids.push(words("div", "lab", title))
+        let whole = m.open.any({ k => k == "took all $by" })
+        for i in 0..rows.len() {
+            if i >= 8 && !whole { kids.push(btn("Show ${rows.len() - 8} more", "sm ghost", .Fold("took all $by"))); break }
+            for n in m.took_row(rows[i], by, sum, inks) { kids.push(n.clone()) }
+        }
+    }
+    kids
+}
+
+/// The picture: a column for each hour or day, and in it each model on top of the other.
+priv fn Model.columns(m: Model, all: Vec<(u64, core.Took)>, first: i64, last: i64, only: Option<i64>, inks: Vec<str>) -> Node {
+    let (dollars, hours) = (m.in_dollars(), m.span() == 1)
+    let n = (last - first + 1).to_u64()
+    let sums: Vec<core.Took> = [none() for _ in 0..n]
+    // What each column has of each color, none of its own first.
+    let parts: Vec<Vec<f64>> = [[0.0 for _ in 0..INKED + 1] for _ in 0..n]
+    for (_, t) in all {
+        let k = (m.stretch(t.at, hours) - first).to_u64()
+        sums[k].adds(t)
+        parts[k][ink(inks, t.model)] += if dollars { t.cost } else { t.tokens().to_f64() }
+    }
+    let most = 0.0
+    for t in sums { let x = if dollars { t.cost } else { t.tokens().to_f64() }; if x > most { most = x } }
+    let columns: Vec<Node> = []
+    for k in 0..n {
+        let slot = first + k.to_i64()
+        let bits: Vec<Node> = []
+        // The one that stands first in the lists stands at the bottom.
+        for c in [6u64, 5, 4, 3, 2, 1, 0] { let x = parts[k][c]; if x > 0.0 && most > 0.0 { bits.push(el("i", "ink$c", []).with("style", "height:${share(x, most)}%")) } }
+        let t = sums[k]
+        let says = "${m.stretch_name(slot, hours, true)}: ${if t.calls == 0 { "nothing" } else { "${money(t.cost)}, ${short(t.tokens())} tokens in ${count(t.calls, "step", "steps")}" }}"
+        columns.push(el("button", if only == .Some(slot) { "tcol on" } else if only is .Some(_) { "tcol off" } else { "tcol" }, bits).with("title", says).with("aria-label", says).when("click", .Column(if only == .Some(slot) { Option<i64>.None } else { .Some(slot) })))
+    }
+    let names: Vec<Node> = [words("span", "", m.stretch_name(first, hours, false)), words("span", "", m.stretch_name((first + last) / 2, hours, false)), words("span", "", if hours { "now" } else { "today" })]
+    el("div", "took-chart", [
+        el("div", "took-most", [words("span", "", if most == 0.0 { "" } else if dollars { money(most) } else { short(most.to_u64()) })])
+        el("div", if n > 40 { "cols thin" } else { "cols" }, columns)
+        el("div", "took-days", names)
+    ])
+}
+/// Hundredths of a hundredth are enough for a height.
+priv fn share(x: f64, all: f64) -> str { let p = (x / all * 10_000.0).to_i64(); "${p / 100}.${padded(p % 100, 2)}" }
+
+/// What the tokens were, or what the dollars went for.
+priv fn Model.shares(m: Model, t: core.Took) -> Node {
+    let dollars = m.in_dollars()
+    let each: Vec<f64> = if dollars { t.parts.clone() } else { [t.fresh.to_f64(), t.kept.to_f64(), t.put.to_f64(), t.wrote.to_f64()] }
+    let all = if dollars { t.cost } else { t.tokens().to_f64() }
+    // Some harnesses say what a step cost, and not for what.
+    let rest = all - each[0] - each[1] - each[2] - each[3]
+    let names = [k.clone() for k in KINDS]
+    if rest > all * 0.001 { each.push(rest); names.push("Not said") }
+    let (bar, key): (Vec<Node>, Vec<Node>) = ([], [])
+    for i in 0..each.len() {
+        if each[i] <= 0.0 { continue }
+        let n = if dollars { money(each[i]) } else { short(each[i].to_u64()) }
+        let says = "${names[i]}: $n, ${percent(each[i], all)}"
+        bar.push(el("i", "kind$i", []).with("style", "width:${share(each[i], all)}%").with("title", says))
+        key.push(el("span", "", [el("i", "pip kind$i", []), text(names[i]), words("b", "num", n)]))
+    }
+    el("div", "took-kinds", [el("div", "took-bar", bar).with("aria-hidden", "true"), el("div", "took-key", key)])
+}
+
+/// A line of one of the lists, and for a model what is known of its price once you open it.
+priv fn Model.took_row(m: Model, p: Share, by: str, sum: core.Took, inks: Vec<str>) -> Vec<Node> {
+    let dollars = m.in_dollars()
+    let t = p.sum
+    let blank = t.blank > 0 && t.blank == t.tokens()
+    let part = if dollars { percent(t.cost, sum.cost) } else { percent(t.tokens().to_f64(), sum.tokens().to_f64()) }
+    let value = el("span", "took-n", [words("b", "num", if !dollars { short(t.tokens()) } else if blank { "No price" } else { money(t.cost) }), words("small", "mute num", if dollars && blank { "${short(t.tokens())} tokens" } else { part })])
+    let line = el("span", "took-line", [el("i", "", []).with("style", "width:${if dollars { share(t.cost, if sum.cost > 0.0 { sum.cost } else { 1.0 }) } else { share(t.tokens().to_f64(), sum.tokens().to_f64()) }}%")])
+    let steps = count(t.calls, "step", "steps")
+    if by != "model" {
+        let at = p.name.split(" ")
+        let r = m.rooms[std.text.parse_u64(at[0]) ?? 0]
+        if by == "room" { return [el("div", "set took-row", [badge(m, r), el("span", "grow", [text(r.name), words("small", "", steps), line]), value]).keyed("took ${r.who}")] }
+        let ask = if at.len() > 1 { std.text.parse_u64(at[1]) ?? 0 } else { return [] }
+        let thread = r.thread(ask) ?? return []
+        let (plus, minus) = r.size(thread)
+        return [el("div", "set took-row", [badge(m, r), el("button", "grow", [text(m.title(r, thread)), words("small", "", "${r.name}, $steps${if plus + minus == 0 { "" } else { ", +$plus -$minus" }}"), line]).when("click", .Go(.Thread { room: r.who.clone(), ask: thread[0] })), value]).keyed("took ${r.who} $ask")]
+    }
+    let key = "took ${p.harness} ${p.name}"
+    let shown = m.open.any({ k => k == key })
+    let name = m.model_words("", "${p.harness}:${p.name}")
+    let out: Vec<Node> = [el("div", "set took-row", [el("i", "pip ink${ink(inks, p.name)}", []), mark_of(p.harness), el("button", "grow", [el("span", "named", [text(name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", steps), line]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), value]).keyed(key)]
+    if !shown { return out }
+    let read = t.fresh + t.kept + t.put
+    let known = t.tokens() - t.blank
+    let facts: Vec<Node> = [words("p", "mute small", "${short(read)} tokens read, ${percent(t.kept.to_f64(), read.to_f64())} of them from a cache, and ${short(t.wrote)} written.${if known == 0 { "" } else { " A million of them came to ${money(t.cost / known.to_f64() * 1_000_000.0)}, and the cache saved ${money(t.saved)}." }}")]
+    let own = m.priced(p.name)
+    facts.push(words("div", "lab", "Your own price for a million tokens, in dollars. Empty: as the public list has it"))
+    let cells: Vec<Node> = []
+    for (i, what) in [(0u64, "Read"), (1, "Written"), (2, "From a cache"), (3, "Into a cache")] { cells.push(el("label", "", [words("small", "mute", what), typed_in("input", own[i], if i > 1 { "as read" } else { "" }, "$what, dollars for a million tokens of $name", .Price { model: p.name.clone(), part: i, value: "" }).with("inputmode", "decimal")])) }
+    cells.push(el("label", "", [words("small", "mute", "Counts as"), typed_in("input", own[4], "another model", "$name counts as this model", .Price { model: p.name.clone(), part: 4, value: "" })]))
+    facts.push(el("div", "took-price", cells))
+    out.push(el("div", "inner", facts).keyed("$key more"))
+    out
+}
+
+/// Your own prices are lines, the same for every machine: a model and four prices, or `one = other`.
+fn Model.prices_set(m: Model) -> str { m.there("", 0, "prices") ?? "" }
+priv fn Model.priced(m: Model, model: str) -> Vec<str> {
+    let out: Vec<str> = ["", "", "", "", ""]
+    for l in m.prices_set().split("\n") {
+        let w = [x.clone() for x in l.trim().split(" ") if x != ""]
+        if w.len() < 3 || w[0] != model { continue }
+        if w[1] == "=" { out[4] = w[2].clone(); continue }
+        for i in 1..std.num.min(w.len(), 5) { if w[i] != "-" { out[i - 1] = w[i].clone() } }
+    }
+    out
+}
+fn Model.prices_with(m: Model, model: str, part: u64, value: str) -> str {
+    let own = m.priced(model)
+    let v = std.text.strip_prefix(value.trim(), "$$") ?? value.trim()
+    own[part] = if part < 4 { v.replace(",", ".") } else { v.clone() }
+    let out: Vec<str> = []
+    for l in m.prices_set().split("\n") { if l.trim() != "" && l.trim().split(" ")[0] != model { out.push(l.trim()) } }
+    if [0u64, 1, 2, 3].any({ i => own[i] != "" }) { out.push("$model ${std.text.join([if x == "" { "-" } else { x.clone() } for x in own[..4]], " ")}") }
+    if own[4] != "" { out.push("$model = ${own[4]}") }
+    std.text.join(out, "\n")
+}
