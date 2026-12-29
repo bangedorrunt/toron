@@ -983,6 +983,26 @@ priv fn lands(mut w: World) needs { std.test.Asserts } {
 priv fn tells(mut w: World, by: u64, ask: u64, ok: bool, text: str) needs { std.test.Asserts } { hears(mut w, by); does(mut w, says(by, ask, ok, text)) }
 priv fn says(by: u64, ask: u64, ok: bool, text: str) -> In { .Answer { by, epoch: 0, ask, ok, text: text.clone() } }
 
+test "a captain is told to ask the adviser before what is hard to take back, hears what comes back, and decides" {
+    let w = World.new()
+    whole(mut w)
+    let sage = w.seats[2].name.clone()
+    // It is in what the captain is handed before anything is built.
+    assert w.brief(1).contains("Before you hand out what is hard to take back, put your plan to $sage") && w.asks.len() == 1
+    does(mut w, .Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(2), kind: .Reply { choices: [] }, text: "Drop the old table?", after: [] })
+    assert w.brief(2).contains("Drop the old table?") && w.brief(2).contains("Whoever asked decides, and you change nothing")
+    // A no is a word to weigh. It reaches the captain, and neither ends nor holds up what you asked for.
+    tells(mut w, 2, 1, false, "Copy it first")
+    assert w.news_for(1).contains("Copy it first") && w.open(0) && !w.asks[0].held
+    work(mut w)
+    assert w.asks[2].kind is .Work { .. } && w.open(2)
+    // Where nobody advises, two of different models are asked at once.
+    let alone = World.new()
+    does(mut alone, .Lead { seat: .None, post: Post { name: "ada", model: "a:big", crew: hands(2, 1) } })
+    does(mut alone, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "a door", after: [] })
+    assert alone.brief(1).contains("put the same question to two agents of different models")
+}
+
 test "whoever advises, reviews and tries things out is there from the start, one of each, and builds nothing" {
     let w = World.new()
     whole(mut w)

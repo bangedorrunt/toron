@@ -271,8 +271,8 @@ async function follow(app, tell, there, gone) {
   // toron says something every eight seconds. A line that is quiet for three of those is dead, although it may look open:
   // the machine at its end sleeps, or the net there is another one by now.
   // The first word comes at once.
-  let line = null, heard = 0, wake = null, began = false
-  const quiet = () => { if (line && Date.now() - heard > (began ? 25000 : 10000)) line.abort() }
+  let line = null, heard = 0, wake = null, began = false, dead = false
+  const quiet = () => { if (line && Date.now() - heard > (began ? 25000 : 10000)) { dead = true; line.abort() } }
   setInterval(quiet, 2000)
   // A device that wakes up looks at once, and does not wait for its turn.
   const now = () => { if (line && Date.now() - heard > 9000) line.abort(); wake?.() }
@@ -280,7 +280,7 @@ async function follow(app, tell, there, gone) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) now() })
   const rest = ms => new Promise(go => { const t = setTimeout(go, ms); wake = () => { clearTimeout(t); go() } }).then(() => { wake = null })
   for (let tries = 0, lost; ; await rest(Math.min(5000, 300 * ++tries))) {
-    line = new AbortController(); heard = Date.now(); began = false
+    line = new AbortController(); heard = Date.now(); began = dead = false
     const status = await read('feed?at=' + encodeURIComponent(app.spot()), line.signal, said => {
       app.heard = heard = Date.now(); app.up = began = true
       if (tries || there) { tries = 0; tell(''); app.event('sends', null) }
@@ -290,7 +290,7 @@ async function follow(app, tell, there, gone) {
     }).catch(() => 0)
     line = null; app.up = false
     if (status === 401) { tell(''); gone(); await let_in(); tries = 0; continue }
-    if (tries > 2 || there && app.heard) tell(`toron does not answer. ${app.heard ? `This is how it stood ${moment(app.heard)}` : 'Work goes on without this page'}; it looks again by itself.`)
+    if (dead || tries > 2 || there && app.heard) tell(`toron does not answer. ${app.heard ? `This is how it stood ${moment(app.heard)}` : 'Work goes on without this page'}; it looks again by itself.`)
   }
 }
 

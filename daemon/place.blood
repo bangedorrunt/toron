@@ -131,21 +131,8 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             let _ = try std.sys.Fs.remove("$top/.toron/off")
             .Place { path: top, name: std.path.file_name(top) ?? "project" }
         }
-        .Clone(from) => {
-            let short = folder_name(from) ?? fail Refused { why: "that is no address of a repository" }
-            if !address(from) { fail Refused { why: "that is no address of a repository" } }
-            let root = home_of_projects()
-            let dir = "$root/$short"
-            if there(dir) { fail Refused { why: "$dir is there already: add it as a folder" } }
-            std.sys.Fs.make_dir_all(root) catch { e => fail Refused { why: "$root: $e" } }
-            // `owner/name` alone is on GitHub, and may be private.
-            let plain = !from.contains(":") && !from.starts_with("/") && from.trim().split("/").len() == 2
-            // Nobody is there to type a password.
-            let argv: Vec<str> = if plain { ["gh", "repo", "clone", from.trim(), dir.clone()] } else { ["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "clone", "-q", "--", if from.contains(":") || from.starts_with("/") { from.trim() } else { "https://${from.trim()}" }, dir.clone()] }
-            let _ = ran(root, argv)?
-            if (try ran(dir, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(dir, "Start $short")? }
-            .Place { path: dir, name: short }
-        }
+        .Clone(from) => fetch(from, now_ms())?
+        .Fetch { id, does } => fetch_word(id, does)?
         .Look(at) => {
             let dir = whole_path(if at == "" { home_of_projects() } else { at })
             if at == "" && !there(dir) { dir = whole_path("~") }

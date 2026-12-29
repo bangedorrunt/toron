@@ -167,6 +167,23 @@ pub fn Node.meant(n: Node, place: [u64], event: str) -> Option<Msg> {
     .None
 }
 
+/// The field at `place` holds `value` in the browser by now, whatever was drawn there. What comes next is worked out from
+/// that: words that are typed and sent before anything was drawn would stay in their field else.
+pub fn Node.typed(move n: Node, place: [u64], value: str) -> Node {
+    match move n {
+        .El(e) => {
+            if place.is_empty() {
+                for i in 0..e.attrs.len() { if e.attrs[i].0 == "value" { e.attrs[i].1 = value.clone() } }
+            } else if place[0] < e.kids.len() {
+                let kid = std.mem.replace(mut e.kids[place[0]], Node.Text(""))
+                e.kids[place[0]] = kid.typed(place[1..], value)
+            }
+            .El(e)
+        }
+        other => other
+    }
+}
+
 // Writing views
 
 pub fn El.node(move e: El) -> Node { .El(e) }

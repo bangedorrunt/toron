@@ -148,6 +148,8 @@ pub enum Msg {
     Newer(str)
     /// Looks at how the machines are, or at one after what nobody needs went from it.
     Health { clear: Option<str> }
+    /// What to do about a repository on its way to `hub`.
+    Fetch { hub: str, id: i64, does: str }
     /// One of the columns in the picture of what was taken, or all of them again.
     Column { slot: Option<i64> }
     /// Your own price for a model: what is read, written, comes from a cache, goes into it, or the model it counts as.
@@ -366,6 +368,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
     if !same { m.leaves(m.at.clone()) }
+    m.coming = .None
     m.at = place
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
@@ -535,6 +538,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Unsend(once) => m.unsend(once)
         .Resend(once) => m.resend(once)
         .Sends => m.sends()
+        .Fetch { hub, id, does } => m.wish(hub, .Fetch { id, does })
         .Newer(does) => {
             if does == "looks" { m.seeking = true; m.on(.Go(.Settings { tab: "about" })) } else if m.hubs[0].state is .Some(s) { let now = s.clone(); now.newer.step = if does == "back" { "try" } else { "fetch" }; m.hubs[0].state = .Some(now) }
             m.wish("", .Newer { does })

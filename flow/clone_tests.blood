@@ -1,0 +1,14 @@
+namespace flow
+
+test "how far git is with a copy is read from what it says over and over" {
+    assert clone_far("") == ("", 0) && clone_far("Cloning into 'x'...\n") == ("", 0)
+    let said = "Cloning into 'x'...\nremote: Enumerating objects: 512, done.        \nremote: Counting objects:  12% (62/512)        \rremote: Counting objects: 100% (512/512), done.        \n"
+    assert clone_far(said) == ("Counting objects", 100)
+    said.push("Receiving objects:   7% (20/286)\rReceiving objects:  43% (123/286), 1.21 MiB | 500.00 KiB/s\r")
+    assert clone_far(said) == ("Receiving objects", 43)
+    said.push("Receiving objects: 100% (286/286), 2 MiB | 1 MiB/s, done.\nResolving deltas:   0% (0/90)\r")
+    assert clone_far(said) == ("Resolving deltas", 0)
+    // A word of a server with a sign in it is no progress.
+    said.push("remote: 20% off today\nfatal: nothing: of that\n")
+    assert clone_far(said) == ("Resolving deltas", 0)
+}

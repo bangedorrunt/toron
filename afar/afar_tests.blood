@@ -7,7 +7,10 @@ struct Scene { h: trials.House, app: trials.App, b: seen.Browser }
 /// Ada is asked to build a log, and her thread is open in a browser.
 priv fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trials.Broken, seen.Broken } {
     let h = trials.House.new()?
-    let _ = trials.runs("/", [], ["cp", "-r", "${std.sys.Env.var("PWD") ?? "."}/web", "${h.top}/bin/web"])
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    // Each has a port of its own, which nobody else gets while its toron is gone.
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
     let app = h.app()?
     let _ = h.now_at().join("ada", .Captain)?
     let _ = h.now_at().ask(.Some(1), "Build a log")?
@@ -33,8 +36,8 @@ priv const OFF: str = "(document.querySelector('.off-line')?.textContent ?? 'not
 test "what goes over the net is packed, and a file that did not change is not sent again" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
-    let sizes = s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name)).map(r => r.encodedBodySize * 2 < r.decodedBodySize).join()")?
-    assert sizes == "true,true,true"
+    let sizes = s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name) && r.decodedBodySize).map(r => r.name.split('/').pop() + ' ' + (r.encodedBodySize * 2 < r.decodedBodySize)).join()")?
+    assert ["app.wasm", "app.css", "app.js"].all({ x => sizes.contains("$x true") && !sizes.contains("$x false") })
     assert s.b.js("return (await fetch('feed', { method: 'GET' })).headers.get('content-encoding')")? == "zstd"
     let _ = s.b.js("setTimeout(() => location.reload(), 50)")?
     trials.rest(500)

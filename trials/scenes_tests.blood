@@ -532,7 +532,7 @@ fn crew_of(w: core.World, c: u64) -> Vec<str> { [s.name.clone() for s in w.seats
 
 /// Whether the one agent there is shows as `word` before long.
 priv fn House.shows(h: House, word: str) -> bool needs { std.sys.Host } { until(10_000, { => let w = h.world() catch { _ => return false }; w.is(1) == word }) }
-priv fn House.came(h: House) -> Vec<str> needs { std.sys.Fs } { [l.clone() for l in read("${h.top}/came").split("\n") if l != ""] }
+fn House.came(h: House) -> Vec<str> needs { std.sys.Fs } { [l.clone() for l in read("${h.top}/came").split("\n") if l != ""] }
 
 test "whoever is taken on is there, comes back, and stays away only when you send it" { provide { std.sys.Host } {
     let h = House.new()?

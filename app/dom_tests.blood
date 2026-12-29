@@ -107,3 +107,12 @@ test "what comes from an attribute is not lost when it stands where children sto
     let (kids, whole) = (el("div", "a", [text("x")]), html("div", "b", "<b>y</b>"))
     for (was, now) in [(kids.clone(), whole.clone()), (whole, kids)] { assert diff(was, now).starts_with("[[\"r\"") }
 }
+
+priv fn empty_field() -> Node { el("div", "comp", [Node.El(El { tag: "textarea", attrs: [("class", ""), ("value", "")] })]) }
+test "words that are typed and sent before anything was drawn leave their field" {
+    let shown = empty_field()
+    // Nothing was drawn between the last letter and the sending, so both trees say that the field is empty.
+    assert diff(shown, empty_field()) == "[]"
+    let now = shown.typed([0u64][..], "One")
+    assert diff(now, empty_field()).contains("\"value\",\"\"")
+}

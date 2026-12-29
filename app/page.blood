@@ -141,6 +141,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
+    if name == "input" { p.shown = std.mem.replace(mut p.shown, Node.Text("")).typed(place.view_of(), value) }
     let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "sends" => .Sends, "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
     p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "file", "linked", "ref", "run", "aside"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true

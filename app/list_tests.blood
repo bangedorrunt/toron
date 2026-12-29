@@ -478,3 +478,34 @@ test "messages are found by all of the words in them, whole ones first, and in q
 
 /// What the finder shows of what was said.
 priv fn Model.said(mut m: Model, what: str) -> Vec<str> { m.on(.Find); m.on(.Seek(what.clone())); let out = if m.find is .Some(f) { [h.what.clone() for h in f.hits if h.seeks != ""] } else { [] }; m.on(.Find); out }
+
+test "a repository on its way shows how far it is, can be stopped and tried again, and leads to its project when you waited" {
+    let m = started()?
+    m.on(.Ask { kind: .Github, hub: "", back: true })
+    m.on(.Type("me/tidepool"))
+    m.on(.Ok)
+    let wish = m.out[m.out.len() - 1].clone()
+    assert (wish.body ?? "").contains("me/tidepool")
+    m.reply(wish.id, true, std.json.encode(core.Done.Fetching { at: "/src/tidepool" }))
+    assert m.dialog is .None
+    let one = core.Fetch { id: 7, from: "me/tidepool", at: "/src/tidepool", part: "Receiving objects", share: 43 }
+    let s = state(["lantern"])
+    s.fetches = [one.clone()]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("tidepool") && m.says("Fetching it, 43%") && m.says("Stop")
+    let bar = view(m).all_of("far")
+    assert bar.len() == 1 && bar[0].attr("aria-valuenow") == .Some("43") && bar[0].attr("role") == .Some("progressbar")
+    m.out = []
+    m.on(.Fetch { hub: "", id: 7, does: "stop" })
+    assert (m.out[0].body ?? "").contains("stop") && m.out[0].path == "wish"
+    // Why it did not come stands there until you say what to do.
+    one.why = "remote: Repository not found."
+    s.fetches = [one]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Did not come") && m.says("Repository not found") && m.says("Try again") && m.says("Let go") && view(m).all_of("far").is_empty()
+    // It comes, and the page goes there; but not when you are at something else by then.
+    let come = state(["lantern"])
+    come.projects.push(core.Project { id: 2, path: "/src/tidepool", name: "tidepool", stand: .Up })
+    let elsewhere = m.clone()
+    elsewhere.on(.Go(.Settings { tab: "look" }))
+    assert m.feed("0 ${std.json.encode(come)}") && m.at is .Fresh { room: "2" } && !m.says("Did not come")
+    assert elsewhere.feed("0 ${std.json.encode(come)}") && elsewhere.at is .Settings { .. }
+}

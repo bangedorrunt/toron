@@ -3,7 +3,7 @@
 namespace trials
 
 /// What its feed begins with: its state and the world of its first project.
-priv fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails { Broken } {
+fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
     defer { let _ = try std.sys.Net.close(move fd) }
     std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "no feed" } }

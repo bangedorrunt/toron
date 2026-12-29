@@ -22,7 +22,7 @@ struct Scene {
 /// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
 struct Hand { step: u64 = 0, at: i64 = 0, said: str = "", capped: bool = false }
 
-struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
+struct Machine { label: str, scenes: Vec<Scene> = [], fetches: Vec<core.Fetch> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
 
 pub struct Play {
     now: i64 = 0
@@ -61,7 +61,7 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
     if i == 0 { for m in p.machines[1..] { machines.push(m.x.clone()) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, fetches: p.machines[i].fetches.clone(), marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -183,7 +183,19 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
     let done: core.Done = match wish {
         .New { name, .. } => if name.contains("/") || name.trim() == "" { .No("A name is one word, like my-project.") } else { p.add(i, name.trim(), "~/code/${name.trim()}") }
         .Folder { path, begin } => if last_part(path) == "notes" && !begin { .Bare { path: path.clone() } } else { p.add(i, last_part(path), path) }
-        .Clone(from) => p.add(i, last_part(from), "~/code/${last_part(from)}")
+        // One that is nowhere shows what that looks like.
+        .Clone(from) => {
+            let at = "~/code/${last_part(from)}"
+            p.machines[i].fetches.push(core.Fetch { id: p.now, from: from.clone(), at: at.clone() })
+            p.machines[i].told = false
+            .Fetching { at }
+        }
+        .Fetch { id, does } => {
+            for k in 0..p.machines[i].fetches.len() { if p.machines[i].fetches[k].id == id { p.machines[i].fetches[k] = core.Fetch { id: if does == "again" { p.now } else { id }, from: p.machines[i].fetches[k].from.clone(), at: p.machines[i].fetches[k].at.clone() } } }
+            if does != "again" { p.machines[i].fetches = [x.clone() for x in p.machines[i].fetches if x.id != id] }
+            p.machines[i].told = false
+            .Past
+        }
         .Look(at) => if at == "~" || at == "~/" { .Spots { at: "~", spots: [spot("code", false, ""), spot("lantern", true, ""), spot("notes", false, "")] } } else if at.ends_with("code") || at.ends_with("code/") { .Spots { at: "~/code", spots: [spot("quay", true, ""), spot("tidepool", true, "")] } } else { .Spots { at: at.clone(), spots: [] } }
         .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }
         .Hosts => .Hosts { labels: ["studio", "attic"] }
@@ -248,7 +260,24 @@ pub fn Play.tick(mut p: Play, now: i64) {
     // The phone in this example comes by itself.
     if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now, used: now }); p.machines[0].told = false }
     for i in 1..p.machines.len() { p.comes(i) }
+    for i in 0..p.machines.len() { p.brings(i) }
     for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { if (core.set_of(p.machines[i].marks, p.machines[i].scenes[k].id, "reader") ?? "") != "" { p.machines[i].scenes[k].reads(now) }; p.machines[i].scenes[k].zone.first = p.clocks; p.machines[i].scenes[k].tick(now) } }
+}
+
+/// Repositories on their way get a little further.
+priv fn Play.brings(mut p: Play, i: u64) {
+    for x in p.machines[i].fetches.clone() {
+        let since = p.now - x.id
+        let now = x.clone()
+        if x.from.contains("nowhere") { if since > 1200 { now.why = "remote: Repository not found." } } else if since > 4600 {
+            p.machines[i].fetches = [y.clone() for y in p.machines[i].fetches if y.id != x.id]
+            let _ = p.add(i, last_part(x.from), x.at)
+            continue
+        } else if since > 3800 { now.part = "Resolving deltas"; now.share = ((since - 3800) / 8).to_u64() } else if since > 400 { now.part = "Receiving objects"; now.share = ((since - 400) / 34).to_u64() }
+        if now == x { continue }
+        for k in 0..p.machines[i].fetches.len() { if p.machines[i].fetches[k].id == x.id { p.machines[i].fetches[k] = now.clone() } }
+        p.machines[i].told = false
+    }
 }
 
 /// What an agent has said so far, for whoever follows it.

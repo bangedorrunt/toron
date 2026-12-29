@@ -76,6 +76,8 @@ priv struct Hub {
     newer: str = ""
     up_at: i64 = 0
     sought_at: i64 = 0
+    /// Copies of repositories that are on their way.
+    fetches: Vec<core.Fetch> = []
     /// When a project was last told to go over to this toron.
     turned_at: i64 = 0
     moved_at: i64 = 0
@@ -111,7 +113,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
 fn Hub.state(h: Hub, now: i64) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {} }
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now, newer: (try std.json.decode<core.Newer>(h.newer)).ok() ?? core.Newer {}, fetches: h.fetches.clone() }
     for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since, used: g.used }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { let f = h.shelf.machines[i]; let up = h.machines[i].stand is .Up; s.machines.push(core.Reached { name: f.name.clone(), off: f.off, seen: f.seen, stand: if f.off { .No("") } else if up { .Up } else if h.machines[i].trip.stand is .Up { .Coming } else { h.machines[i].trip.stand.clone() }, ..h.machines[i].trip.clone() }) }
@@ -273,6 +275,9 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
             let _ = try c.within(1_000, "POST", "/down", "")
         }
     }
+    let (going, come) = fetches_in("${h.home}/run")
+    for (path, name) in come { let _ = try h.add(path, name) }
+    if going != h.fetches { h.fetches = going; h.turn += 1 }
     // What is written down there is read again, since another toron does the work.
     let said = std.json.encode(newer_known(h.home))
     if said != h.newer { h.newer = said; h.turn += 1 }

@@ -25,6 +25,8 @@ pub enum Wish {
     Folder { path: str, begin: bool = false }
     /// A copy of the repository at `from`, an address or `owner/name` on GitHub.
     Clone { from: str }
+    /// Stops a copy that is on its way with "stop", tries one that did not come with "again", or lets it go with "away".
+    Fetch { id: i64, does: str }
     /// What folders are in `at`, for whoever is choosing one.
     Look { at: str }
     /// Your repositories on GitHub.
@@ -75,6 +77,8 @@ pub enum Done {
     Packed { pack: Pack }
     /// It moved since, or has come there already.
     Past
+    /// It is on its way and will lie at `at`; how far it is stands in the state.
+    Fetching { at: str }
     /// It goes on by itself, and this is what to tell you.
     Going { words: str }
     /// Nothing was done: the folder there has no commit to work on top of.
@@ -194,7 +198,12 @@ pub enum Stand { Up, Coming, No { why: str } }
 /// All that one machine's app looks after. `build` tells the program it runs from any
 /// other, and `now` is what its clock shows.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {} }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {}, pub fetches: Vec<Fetch> = [] }
+
+/// A copy of the repository at `from` on its way to the folder `at`: which part git is at and how much of it is done, in
+/// hundredths, or `why` it did not come.
+@derive(std.Json, Eq)
+pub struct Fetch { pub id: i64, pub from: str, pub at: str, pub part: str = "", pub share: u64 = 0, pub why: str = "" }
 
 /// What is known of a newer toron. `tag` is the newest that is out, with its `notes`, as of `looked`; `step` is what is
 /// being done to get it, `why` what became of the last try, and `was` the one before this, which can be put back.

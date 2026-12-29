@@ -1,0 +1,17 @@
+/// How far git is with a copy.
+namespace flow
+
+/// The part that is being done and how much of it, in hundredths, from all that `git clone --progress` said so far.
+pub fn clone_far(said: str) -> (str, u64) {
+    let out = ("", 0u64)
+    for one in said.replace("\r", "\n").split("\n") {
+        let l = one.clone()
+        let i: Option<u64> = try std.text.find(l, "%")
+        let k: Option<u64> = try std.text.find(l, ":")
+        let (Some(i), Some(k)) = (i, k) else { continue }
+        if k > i { continue }
+        let part = l[..k].clone().replace("remote: ", "").trim()
+        out = (part, std.num.min(std.text.parse_u64(l[k + 1..i].trim()) ?? continue, 100))
+    }
+    out
+}
