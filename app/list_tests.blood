@@ -378,3 +378,67 @@ test "a link leads to a thread, and pasted into words it says which thread that 
     // A project of another machine has a slash of its own.
     assert linked("#thread=studio/2/7") == .Some(.Thread { room: "studio/2", ask: 7 })
 }
+
+/// The automation 0 of project 1 comes, and its captain says this of it.
+priv fn Model.comes(mut m: Model, slot: i64, ok: bool, said: str) {
+    m.log("1", slot, .Routine(.Due { id: 0, slot, next: slot + 60_000, missed: 0, late: false }))
+    let a = m.w().asks.len() - 1
+    let epoch = m.wakes(1)
+    m.log("1", slot + 10, .Answer { by: 1, epoch, ask: a, ok, text: said.clone() })
+    m.log("1", slot + 10, .TurnEnd { seat: 1, epoch })
+    assert !m.w().open(a)
+    m.now = slot + 20
+}
+
+test "an automation that found nothing is out of the way at once, and leaves what it told you before as it was" {
+    for same in [false, true] {
+        let s = state(["lantern"])
+        let m = started()?
+        m.log("1", 1000, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: 10_000, same } }))
+        m.comes(10_000, true, "")
+        assert !m.says("See what broke") && m.says("Put away 1") && m.waiting() == 0
+        // What it tells is news, also after that, and stays news when the next look finds nothing.
+        m.comes(70_000, true, "Two tests fail")
+        assert m.says("See what broke") && m.says("Done")
+        let (i, t, _) = m.threads()[0]
+        let moved = m.rooms[i].moved(t)
+        m.comes(130_000, true, " ")
+        assert m.says("See what broke") && m.says("Done")
+        for (i, t, _) in m.threads() { if m.mark(m.rooms[i], t) == "" { assert m.rooms[i].moved(t) == moved } }
+        // Seen stays seen.
+        m.on(.Go(.Thread { room: "1", ask: if same { 0 } else { 1 } }))
+        m.shown()
+        m.minds(mut s)?
+        assert !m.says("Done")
+        if same { assert m.says("ada looked, and there is nothing to tell") }
+        m.comes(190_000, true, "")
+        m.on(.Go(.Home { room: "1", seat: 1 }))
+        assert m.says("See what broke") && !m.says("Done")
+        // One that failed shows, whatever it said.
+        m.comes(250_000, false, "")
+        assert m.says("Done")
+        m.on(.Go(.Routine { room: "1", id: .Some(0) }))
+        assert m.says("Nothing to tell") && m.says("Failed")
+    }
+}
+
+test "an automation has a script that looks first, without a key in it, and its history says what came of it" {
+    let m = started()?
+    m.on(.Go(.Routine { room: "1", id: .None }))
+    m.on(Msg.Plot { field: "words", value: "" }.saying("See what broke"))
+    m.on(.Plot { field: "how", value: "each" })
+    m.on(Msg.Plot { field: "gate", value: "" }.saying("  curl -H sk-demo-0123456789abcdefgh x | grep red "))
+    m.on(.Plotted)
+    let said = m.out[m.out.len() - 1].body ?? ""
+    assert !said.contains("sk-demo-0123456789abcdefgh") && said.contains("grep red\"")
+    // On GitHub it has none: there the event is the reason.
+    m.on(.Plot { field: "how", value: "hand" })
+    assert !m.says("Look first")
+    m.log("1", 1000, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: 10_000, gate: "nope" } }))
+    m.log("1", 10_000, .Routine(.Due { id: 0, slot: 10_000, next: 20_000, missed: 0, late: false, gate: .Some(.Nothing) }))
+    for slot in [20_000i64, 30_000, 40_000] { assert m.waiting() == 0; m.log("1", slot, .Routine(.Due { id: 0, slot, next: slot + 10_000, missed: 0, late: false, gate: .Some(.Broken { why: "nope: not found" }) })) }
+    m.on(.Go(.Routine { room: "1", id: .Some(0) }))
+    assert m.says("Not needed, says its script") && m.says("Its script could not say") && m.says("nope: not found") && m.says("Stopped, it kept failing")
+    // Three in a row, and it asks you.
+    assert m.waiting() == 1 && m.says("has failed 3 times in a row")
+}

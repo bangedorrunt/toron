@@ -52,6 +52,8 @@ pub struct Hands {
     pub read_at: i64 = 0
     /// When the machine was last told to stay awake.
     woke: i64 = 0
+    /// What the scripts of routines that are due have said: which one, for which time, and what.
+    gates: Vec<(u64, i64, core.Gate)> = []
     /// What you were told of, and whether that is written down.
     pub told: Option<core.Tidings> = .None
     kept: bool = true

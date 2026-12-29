@@ -171,6 +171,7 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     if w.asks[a].held && open { if !work.is_empty() { out.push(Bit { at: END, node: plan_box(m, r, a, work).keyed("plan$a") }) } } else if !work.is_empty() { out.push(Bit { at: r.times.raised[work[0]], node: crew_box(m, r, work).keyed("work$a") }) }
     for n in move limits(m, r, t, a) { out.push(Bit { at: END, node: n }) }
     match w.asks[a].end {
+        .Paid { .. } if w.quiet(a, .None) => out.push(Bit { at: to, node: el("div", "who msg", [icon("circle-check"), text("$name looked, and there is nothing to tell")]).keyed("e$a") })
         .Paid { .. } => out.push(Bit { at: to, node: el("div", "msg", came_out(m, r, a, name)).keyed("e$a") })
         .Dropped(why) => out.push(Bit { at: to, node: el("div", "who msg", [icon("circle-stop"), text("Taken back${if why == "" || why == "you took it back" { "" } else { ": $why" }}")]).keyed("e$a") })
         .Open => {}

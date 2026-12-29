@@ -25,7 +25,7 @@ for (const e of document.querySelectorAll('.app *')) {
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
 /// Keeps a picture and says what is wrong with it.
-priv fn Browser.looks(b: Browser, name: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
+priv fn Browser.looks(b: Browser, name: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     b.picture(name)?
     let said = b.js(LIES)?
     if said != "" { for l in said.split("\n") { wrong.push("$name${if b.phone { ", phone" } else { "" }}: $l") } }
@@ -37,7 +37,7 @@ priv const BACK: str = "document.querySelector('.page .back .tool')"
 /// Every page, menu and dialog, in parts that each begin afresh.
 priv const PARTS: [str; 9] = ["threads", "beside", "menus", "new", "adding", "finder", "captains", "by-itself", "settings"]
 
-priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
+priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     match part {
         "threads" => {
             b.looks("list", mut wrong)?
@@ -106,7 +106,7 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
 }
 
 /// Opens the thread with these words in it.
-priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Clock } fails { Broken } { b.press(thread(words))?; b.waits("document.querySelector('.chat')")? }
+priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Broken } { b.press(thread(words))?; b.waits("document.querySelector('.chat')")? }
 
 test "every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger" { provide { std.sys.Host } {
     let wrong: Vec<str> = []

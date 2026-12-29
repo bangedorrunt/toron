@@ -260,7 +260,7 @@ priv fn switcher(m: Model) -> Node {
 
 // What can be done with a thread, wherever you ask for it
 
-struct Deed { name: str, about: str = "", picture: str, msg: Msg, copies: str = "" }
+struct Deed { name: str, about: str = "", hint: str = "", picture: str, msg: Msg, copies: str = "" }
 
 /// The thread that a menu is about: the row it was opened from, or the one on the page.
 fn Model.subject(m: Model) -> Option<Place> { if m.row is .Some(p) { .Some(p.clone()) } else if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None } }
@@ -282,7 +282,7 @@ fn Model.deeds(m: Model, place: Place) -> Vec<Deed> {
     if how is .Done {
         out.push(Deed { name: "Not seen yet", picture: "mail", msg: .Unread { room: room.clone(), ask: t[0] } })
         let away = m.is_away(r, t, how)
-        out.push(Deed { name: if away { "Bring back" } else { "Put away" }, about: "Swipe a thread to the left for this too", picture: "archive", msg: .Away { room: room.clone(), ask, on: !away } })
+        out.push(Deed { name: if away { "Bring back" } else { "Put away" }, hint: "Swipe a thread to the left for this too", picture: "archive", msg: .Away { room: room.clone(), ask, on: !away } })
     }
     out.push(Deed { name: "Copy a link to it", about: "Paste it here or elsewhere; whoever may open this app gets there", picture: "link", msg: .Copy("#thread=$room/${t[0]}") })
     if !here { out.push(Deed { name: "Choose several", picture: "square-check", msg: .Choose { place: place.clone(), range: false } }) }

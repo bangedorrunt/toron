@@ -34,3 +34,70 @@ test "a routine is due by the clocks it was given, and one that is changed keeps
         assert (try h.timed(9, .None, core.Routine { when: "61 * * * *", ..set.clone() })) is .Err(Refused { why: w2 }) && w2.contains("minute goes from 0 to 59")
     }
 }
+
+test "the script of an automation is asked in the project's folder at its time, with its keys, and what it says goes" {
+    provide { std.sys.Host } {
+        let dir = ran("/tmp", ["mktemp", "-d"])?
+        std.sys.Fs.make_dir_all("$dir/.toron")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let h = House.open("$dir/.toron", dir, "x", 1)?
+        defer House.close(move h)
+        keep_key("$dir/.toron", "WORD", "open sesame")?
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        h.tell(1, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "go", when: "every 1", to: 1, next: 1000, gate: "test \"$$WORD\" = 'open sesame' && test -e new" } }))?
+        let clock = 1000i64
+        // Nothing starts before the script has spoken, and it is asked once for each time.
+        h.strike(clock)
+        assert h.world.routines[0].runs.is_empty()
+        for (n, there, gate, came) in [
+            (0u64, false, "", core.Why.Nothing), (1, true, "", .Went), (2, true, "echo so; nope --now", .Mute), (3, true, "sleep 77 & echo $$! > pid; wait", .Mute)
+        ] {
+            if there && n == 1 { std.sys.Fs.write("$dir/new", [])? }
+            if gate != "" { h.world.routines[0].gate = gate.clone() }
+            for _ in 0..200 {
+                h.asks_scripts(clock)
+                h.strike(clock)
+                if h.world.routines[0].runs.len() > n { break }
+                std.time.sleep(std.time.millis(20))
+                // Sixty seconds are up when the script that hangs has had its look.
+                if n == 3 && std.sys.Fs.exists("$dir/pid")? { clock += 61_000 }
+            }
+            let ran = h.world.routines[0].runs[n]
+            assert ran.why == came
+            if n == 2 { assert ran.failed && ran.about.contains("nope") }
+            if n == 3 { assert ran.about == "it had said nothing after 60 seconds" }
+            if ran.ask is .Some(a) { h.tell(clock, .Drop { by: core.YOU, epoch: 0, ask: a, why: "" })? }
+            clock = h.world.routines[0].next
+        }
+        // Nothing of it is left, and what hung is gone.
+        h.asks_scripts(1)
+        assert [e.name.clone() for e in std.sys.Fs.list("$dir/.toron/gates")?].is_empty()
+        let pid = std.sys.Fs.read_text("$dir/pid")?.trim()
+        std.time.sleep(std.time.millis(100))
+        assert !works(pid)
+    }
+}
+
+test "a script that was cut off with toron is asked again" {
+    provide { std.sys.Host } {
+        let dir = ran("/tmp", ["mktemp", "-d"])?
+        std.sys.Fs.make_dir_all("$dir/.toron")?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        begins_a_look(dir)?
+        std.sys.Fs.write("$dir/go", [])?
+        let h = House.open("$dir/.toron", dir, "x", 2)?
+        defer House.close(move h)
+        for _ in 0..200 { h.asks_scripts(1000); h.strike(1000); if !h.world.routines[0].runs.is_empty() { break }; std.time.sleep(std.time.millis(20)) }
+        assert h.world.routines[0].runs[0].why is .Went && std.sys.Fs.read_text("$dir/looks")? == "x\nx\n"
+    }
+}
+
+/// A toron that goes away while a script is being asked.
+priv fn begins_a_look(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { HouseError, std.sys.IoError } {
+    let h = House.open("$dir/.toron", dir, "x", 1)?
+    defer House.close(move h)
+    h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+    h.tell(1, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "go", when: "every 1", to: 1, next: 1000, gate: "echo x >> looks; test -e go || sleep 60" } }))?
+    h.asks_scripts(1000)
+    for _ in 0..200 { if std.sys.Fs.exists("$dir/looks")? { break }; std.time.sleep(std.time.millis(20)) }
+}

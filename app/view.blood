@@ -186,9 +186,11 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
 // Menus
 
 /// One line of a menu.
-priv fn pick(name: str, about: str, on: bool, move msg: Msg) -> Node {
+priv fn pick(name: str, about: str, on: bool, move msg: Msg, hint: str = "") -> Node {
     let said: Vec<Node> = [text(name)]
     if about != "" { said.push(words("small", "", about)) }
+    // What a finger can do is no news to a mouse.
+    if hint != "" { said.push(words("small", "phoneonly", hint)) }
     let kids: Vec<Node> = [el("span", "grow", said)]
     if on { kids.push(icon("check")) }
     el("button", "pick", kids).when("click", move msg)
@@ -218,7 +220,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
             rows.push(pick("Change this list", "", false, .Go(.Settings { tab: "project", room: room.clone() })))
         }
-        .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone())) } }
+        .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone(), d.hint)) } }
     }
     el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", rows).when("click", .Stay)]).keyed("menu")
 }

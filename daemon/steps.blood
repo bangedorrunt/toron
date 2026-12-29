@@ -5,16 +5,18 @@
 namespace toron
 
 /// How long a process may take to show itself.
-priv const SHOW_MS: i64 = 15_000
+const SHOW_MS: i64 = 15_000
 /// The most of what a script says that goes on to the next step, and into its environment.
 priv const GOES_ON: u64 = 30_000
 
-/// $$1 its folder, $$2 the script, $$3 the repository, $$4 where it runs, $$5 what it runs on.
-priv const RUNNER: str = "mkdir \"$$1\" 2>/dev/null || exit 0
+/// $$1 its folder, $$2 the script, $$3 the repository.
+priv const BEGINS: str = "mkdir \"$$1\" 2>/dev/null || exit 0
 end() { echo \"$$1\" > \"$$at/end.new\"; mv \"$$at/end.new\" \"$$at/end\"; exit; }
 at=$$1
 echo $$$$ > \"$$at/pid.new\"; mv \"$$at/pid.new\" \"$$at/pid\"
-if [ ! -e \"$$4.ok\" ]; then { git -C \"$$3\" worktree remove --force \"$$4\"; git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\" && : > \"$$4.ok\"; } > \"$$at/out\" 2>&1 || end 1; fi
+"
+/// $$4 where it runs, $$5 what it runs on.
+priv const RUNNER: str = "if [ ! -e \"$$4.ok\" ]; then { git -C \"$$3\" worktree remove --force \"$$4\"; git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\" && : > \"$$4.ok\"; } > \"$$at/out\" 2>&1 || end 1; fi
 cd \"$$4\" || end 1
 "
 
@@ -26,6 +28,7 @@ fn House.bake(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.s
     if now - h.hands.baked < 300 { return }
     h.hands.baked = now
     h.arrange(now)
+    h.asks_scripts(now)
     for j in 0..h.world.jobs.len() {
         let job = h.world.jobs[j].clone()
         if job.run.over is .None && job.run.stirs(now) { let _ = try h.tell(now, .Recipe(.Tick { job: j, at: now })); job = h.world.jobs[j].clone() }
@@ -78,7 +81,7 @@ priv fn House.sweeps(mut h: House) needs { std.sys.Fs, std.sys.Process, std.sys.
         let r = h.world.jobs[j].run
         if r.over is .None && r.at[i] is .On { nth: n, .. } && n == nth { continue }
         let at = step_dir(h.dir, j, i, nth)
-        if !(std.sys.Fs.exists("$at/end") ?? true) && alive(at) is .Some(pid) { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
+        cut_off(at)
         if r.over is .Some(_) {
             // What it said is in the log. A folder with no run left to need it goes.
             let _ = try std.sys.Fs.remove_tree(at)
@@ -89,7 +92,7 @@ priv fn House.sweeps(mut h: House) needs { std.sys.Fs, std.sys.Process, std.sys.
     }
 }
 
-priv fn try_u64(s: str) -> Option<u64> { let n: Option<u64> = try std.text.parse_u64(s); n }
+fn try_u64(s: str) -> Option<u64> { let n: Option<u64> = try std.text.parse_u64(s); n }
 
 /// What the try in `at` came to, when it has ended: the last of what it said, with no key in it.
 priv fn ended(at: str) -> Option<(bool, str)> needs { std.sys.Fs } {
@@ -106,7 +109,7 @@ priv fn ended(at: str) -> Option<(bool, str)> needs { std.sys.Fs } {
 
 /// The process of the try in `at`, while it is there. Its number may be somebody else's by now, so it
 /// has to know the folder.
-priv fn alive(at: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
+fn alive(at: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
     let pid = try_u64((std.sys.Fs.read_text("$at/pid") ?? return .None).trim()) ?? return .None
     if runs(["sh", "-c", "ps -ww -o args= -p \"$$1\" | grep -qF -- \"$$2\"", "sh", "$pid", at.clone()]) { .Some(pid) } else { .None }
 }
@@ -114,13 +117,22 @@ priv fn alive(at: str) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
 /// Starts try `nth` of a script, on main as it is when the first script of its run starts; the later
 /// ones find what the earlier ones left there.
 priv fn House.sets_off(h: House, j: u64, i: u64, nth: u64, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Refused } {
-    let at = step_dir(h.dir, j, i, nth)
-    let _ = try std.sys.Fs.make_dir_all("${h.dir}/steps")
+    let env = ["$name=${value[..std.text.floor_char_boundary(value, std.num.min(value.len(), GOES_ON))]}" for (name, value) in h.world.jobs[j].run.variables()]
+    h.lets_go(step_dir(h.dir, j, i, nth), script, env, "$RUNNER$KEYS_OUT", ["${h.dir}/job-$j", trunk(h.dir) ?? "HEAD"])?
+}
+
+/// Starts `script` as a process of its own that keeps what it says in the folder `at`, after `first`.
+fn House.lets_go(h: House, at: str, script: str, env: Vec<str>, first: str, more: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { Refused } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(at) ?? h.dir)
     std.sys.Fs.write_atomic("$at.sh", std.bytes.of_str(script)) catch { e => fail Refused { why: "its script could not be written: $e" } }
     let argv: Vec<str> = ["env"]
-    for (name, value) in h.world.jobs[j].run.variables() { argv.push("$name=${value[..std.text.floor_char_boundary(value, std.num.min(value.len(), GOES_ON))]}") }
+    for e in env { argv.push(e.clone()) }
     // A group of its own, so that all it starts can be ended with it.
     let line = "if command -v setsid >/dev/null; then setsid sh -c \"$$0\" \"$$@\" & else set -m; nohup sh -c \"$$0\" \"$$@\" & fi >/dev/null 2>&1 </dev/null"
-    for a in ["sh", "-c", line.clone(), "$RUNNER${KEYS_OUT}sh \"$$2\" > \"$$at/out\" 2>&1; end $$?\n", "toron-step", at.clone(), "$at.sh", h.repo.clone(), "${h.dir}/job-$j", trunk(h.dir) ?? "HEAD"] { argv.push(a.clone()) }
+    for a in ["sh", "-c", line.clone(), "$BEGINS${first}sh \"$$2\" > \"$$at/out\" 2>&1; end $$?\n", "toron-step", at.clone(), "$at.sh", h.repo.clone()] { argv.push(a.clone()) }
+    for a in more { argv.push(a.clone()) }
     let _ = ran(h.repo, argv)?
 }
+
+/// Ends all that the try in `at` started, when it is still at it.
+fn cut_off(at: str) needs { std.sys.Fs, std.sys.Process } { if !(std.sys.Fs.exists("$at/end") ?? true) && alive(at) is .Some(pid) { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) } }

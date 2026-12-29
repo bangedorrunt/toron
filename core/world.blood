@@ -1164,16 +1164,16 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 .Note => return .Some(.NotNow)
                 .Reply { .. } => {
                     if w.open_work_below(ask) { return .Some(.OpenWork) }
-                    if ok && w.tried_by(ask, by) is .Some(v) {
+                    if ok && !w.quiet(ask, .Some(text.clone())) && w.tried_by(ask, by) is .Some(v) {
                         let _ = w.add(Ask { parent: .Some(ask), to: .Some(v), kind: .Trial, text: text.clone() })
                         w.did(by)
                         return .None
                     }
                     let said = if ok && w.asks[ask].reds >= w.limits.reds && w.found_wrong(ask) is .Some((who, what)) { "$text\n\n$who tried it and was not satisfied: $what" } else { text.clone() }
                     w.finish(ask, .Paid(said.clone()))
-                    if !ok { w.fell(ask) }
+                    w.came_out(ask, ok)
                     w.served(ask, ok, said)
-                    if by == YOU && ok { w.let_in(ask, text) }
+                    if by == YOU && ok { w.let_in(ask, text); w.goes_on(ask, text) }
                 }
                 .Trial => w.tried(ask, .Paid(text.clone()), ok)
                 .Review(program) => {

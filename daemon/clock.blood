@@ -20,13 +20,74 @@ fn House.timed(h: House, now: i64, id: Option<u64>, set: core.Routine) -> core.R
     h.world.timed(now, id, set, z) catch { flow.NoTime { why } => fail Refused { why } }
 }
 
-/// Starts what is due. A place this machine has lost the clocks of goes by its own.
+/// The clocks that routine `i` goes by. A place that this machine has lost the clocks of goes by its own.
+priv fn House.clocks(h: House, i: u64) -> flow.Zone needs { std.sys.Fs } { zone_named(h.world.routines[i].zone) ?? zone_named("") ?? flow.Zone.utc() }
+
+/// Starts what is due, once its script has spoken, if it has one.
 fn House.strike(mut h: House, now: i64) needs { std.sys.Fs } {
     for i in 0..h.world.routines.len() {
         if !h.world.ripe(i, now) { continue }
-        let zone = zone_named(h.world.routines[i].zone) ?? zone_named("") ?? flow.Zone.utc()
-        if h.world.strikes(i, now, zone) is .Some(x) { let _ = try h.tell(now, x) }
+        let due = h.world.routines[i].next
+        let gate: Option<core.Gate> = .None
+        for x in h.hands.gates { if x.0 == i && x.1 == due { gate = .Some(x.2.clone()) } }
+        let Option.Some(x) = h.world.strikes(i, now, h.clocks(i), gate) else { continue }
+        h.hands.gates.retain({ x => x.0 != i })
+        let _ = try h.tell(now, x)
     }
+}
+
+/// How long the script of a routine may take to say whether there is anything to do.
+priv const GATE_MS: i64 = 60_000
+
+/// Asks the scripts of the routines that are due whether there is anything to do. It is a look and no deed, so one that
+/// was cut off with toron is asked again.
+fn House.asks_scripts(mut h: House, now: i64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let live: Vec<str> = []
+    for i in 0..h.world.routines.len() {
+        if h.world.routines[i].gate == "" || !h.world.ripe(i, now) || h.world.strikes(i, now, h.clocks(i), .None) is .Some(_) { continue }
+        let due = h.world.routines[i].next
+        if h.hands.gates.any({ x => x.0 == i && x.1 == due }) { continue }
+        let at = "${h.dir}/gates/$i-$due"
+        live.push("$i-$due")
+        if h.script_says(at, h.world.routines[i].gate, now) is .Some(gate) {
+            h.hands.gates.retain({ x => x.0 != i })
+            h.hands.gates.push((i, due, gate))
+            live.retain({ x => x != "$i-$due" })
+        }
+    }
+    for e in std.sys.Fs.list("${h.dir}/gates") ?? [] {
+        let name = if e.name.ends_with(".sh") { e.name[..e.name.len() - 3].clone() } else { e.name.clone() }
+        if live.contains(name) { continue }
+        let at = "${h.dir}/gates/$name"
+        cut_off(at)
+        h.hands.sent.retain({ x => x.0 != at })
+        let _ = try std.sys.Fs.remove_tree(at)
+        let _ = try std.sys.Fs.remove("$at.sh")
+    }
+}
+
+/// What the script that is asked in `at` says, once it has. It ends with 0 when there is something to do; what can't
+/// even be started is a fault, and not a no.
+priv fn House.script_says(mut h: House, at: str, script: str, now: i64) -> Option<core.Gate> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let since: Option<i64> = .None
+    for x in h.hands.sent { if x.0 == at { since = .Some(x.1) } }
+    if since is .None {
+        if std.sys.Fs.exists(at) ?? false { cut_off(at); let _ = try std.sys.Fs.remove_tree(at) }
+        h.hands.sent.push((at.clone(), now))
+        if (try h.lets_go(at, script, [], "cd \"$$at/..\" && ${KEYS_OUT}cd \"$$3\" || end 126\n", [])) is .Err(Refused { why }) { return .Some(.Broken { why }) }
+        return .None
+    }
+    let took = now - (since ?? now)
+    let code: Option<str> = try std.sys.Fs.read_text("$at/end")
+    if code is .Some(code) {
+        if code.trim() == "0" { return .Some(.Go) }
+        if code.trim() != "126" && code.trim() != "127" { return .Some(.Nothing) }
+        let said = last_line(masked(std.text.from_utf8_lossy((std.sys.Fs.read("$at/out") ?? [])[..]), "${h.dir}/gates"))
+        return .Some(.Broken { why: if said == "" { "it ended with ${code.trim()}" } else { said } })
+    }
+    if took > GATE_MS { return .Some(.Broken { why: "it had said nothing after ${GATE_MS / 1000} seconds" }) }
+    if took > SHOW_MS && alive(at) is .None && !(std.sys.Fs.exists("$at/end") ?? true) { return .Some(.Broken { why: "it was cut off" }) }
+    .None
 }
 
 /// Keeps what recipes say of their own times.

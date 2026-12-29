@@ -119,6 +119,9 @@ export function moves(root, app) {
   function stay(m) {
     if (!m.from) return
     const x = Math.max(10, Math.min(m.from.left, innerWidth - m.offsetWidth - 10))
+    // What doesn't fit under or over it is scrolled to.
+    m.most ??= parseFloat(getComputedStyle(m).maxHeight) || innerHeight
+    m.style.maxHeight = Math.min(m.most, (m.style.bottom ? m.from.top : innerHeight - m.from.bottom) - 16) + 'px'
     m.wide = m.offsetWidth; m.style.left = x + 'px'; m.style.setProperty('--ox', m.from.left + m.from.width / 2 - x + 'px')
   }
   function tall(f) {

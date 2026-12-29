@@ -32,7 +32,7 @@ pub fn World.needs_you(w: World) -> Vec<(str, str)> {
 }
 
 /// What you asked for that is over since the last time, each in a line. What you ended yourself is no news to you,
-/// and of a workflow you hear when it is through, not of each step.
+/// nor is an automation that found nothing; and of a workflow you hear when it is through, not of each step.
 pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
     let out: Vec<str> = []
     let asks = std.mem.take(mut t.open)
@@ -40,7 +40,7 @@ pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
     t.asks = w.asks.len()
     for a in asks {
         if w.open(a) { t.open.push(a); continue }
-        if !(w.asks[a].end is .Paid { .. }) || t.yours.contains(a) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
+        if !(w.asks[a].end is .Paid { .. }) || t.yours.contains(a) || w.quiet(a, .None) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
         out.push("${if t.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}")
     }
     let runs = std.mem.take(mut t.runs)

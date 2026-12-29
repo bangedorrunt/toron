@@ -424,12 +424,21 @@ fn Model.look(mut m: Model) {
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
 fn Model.mark(m: Model, r: Room, t: Vec<u64>) -> str {
     let .Some(s) = m.hubs[m.hub(r.hub)].state else { return "" }
+    // An automation that found nothing leaves its thread as it was, and one that never found anything is out of the way.
+    let last = r.loud(t)
     for x in s.marks {
         if x.key != "${r.id}/${t[0]}" { continue }
         let i = std.text.find(x.value, " ") ?? return ""
-        if x.value[i + 1..] == "${t[t.len() - 1]}" { return x.value[..i].clone() }
+        if (std.text.parse_u64(x.value[i + 1..]) ?? 0) >= (last ?? 0) { return x.value[..i].clone() }
     }
-    ""
+    if last is .None && !m.notes(r, t[0]).pin { "away" } else { "" }
+}
+
+/// The newest in a thread that there is anything to hear of.
+priv fn Room.loud(r: Room, t: Vec<u64>) -> Option<u64> {
+    let n = t.len()
+    while n > 0 { n -= 1; if !r.world.quiet(t[n], .None) { return .Some(t[n]) } }
+    .None
 }
 
 /// One line of what an agent does.
@@ -735,7 +744,8 @@ fn Room.stands(r: Room, t: Vec<u64>, waits: Vec<u64>) -> How {
 /// When something last happened in it.
 fn Room.moved(r: Room, t: Vec<u64>) -> i64 {
     let at: i64 = 0
-    for a in t { at = std.num.max(at, std.num.max(r.times.raised[a], r.times.ended[a])) }
+    let last = r.loud(t) ?? t[t.len() - 1]
+    for a in t { if a <= last { at = std.num.max(at, std.num.max(r.times.raised[a], r.times.ended[a])) } }
     at
 }
 

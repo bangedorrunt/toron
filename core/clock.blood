@@ -28,12 +28,15 @@ pub fn World.timed(w: World, now: i64, id: Option<u64>, set: Routine, zone: flow
 /// How long after its time something still counts as on time.
 priv const SOON_MS: i64 = 120_000
 
-/// What to say of routine `id` when its time has come by `now`.
-pub fn World.strikes(w: World, id: u64, now: i64, zone: flow.Zone) -> Option<In> {
+/// What to say of routine `id` when its time has come by `now`, and its script has said `gate`. Nothing yet when that
+/// has to be asked first.
+pub fn World.strikes(w: World, id: u64, now: i64, zone: flow.Zone, gate: Option<Gate>) -> Option<In> {
     let r = w.routines[id]
     let when = flow.When.of(r.when) ?? return .None
     let (slot, missed, next) = when.due(zone, r.next, now)
-    .Some(.Routine(.Due { id, slot, next, missed, late: now - slot > SOON_MS }))
+    let late = now - slot > SOON_MS
+    if r.gate != "" && gate is .None && w.fate(id, slot, late) is .Went { return .None }
+    .Some(.Routine(.Due { id, slot, next, missed, late, gate: gate.clone() }))
 }
 
 /// Whether the time of routine `id` has come.
