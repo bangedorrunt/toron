@@ -25,6 +25,8 @@ pub struct Line {
     looked: i64 = 0
     /// How often the feed was not there, one after the other.
     pub lost: u64 = 0
+    /// When what waits to be sent last got its turn.
+    swept: i64 = 0
     /// toron speaks of things that this app does not know: they are not of one build.
     pub odd: bool = false
 }
@@ -128,7 +130,7 @@ pub fn Line.turn(mut l: Line, mut m: app.Model, now: i64) -> bool needs { std.sy
     for w in due { l.start(w, m, now) }
     for o in m.out {
         let once = ""
-        for b in std.sys.Random.bytes(12) ?? [] { once.push("$b") }
+        if o.once != "" { once = o.once.clone() } else { for b in std.sys.Random.bytes(12) ?? [] { once.push("$b") } }
         l.start(.Ask { id: o.id, path: o.path.clone(), body: o.body.clone(), once, tries: 0 }, m, now)
     }
     m.out = []
@@ -152,7 +154,7 @@ pub fn Line.turn(mut l: Line, mut m: app.Model, now: i64) -> bool needs { std.sy
         let ok = l.talks[i].code / 100 == 2
         match what {
             .Feed => {
-                if ok { for line in l.talks[i].lines() { l.lost = 0; news = true; if !m.feed(line) { l.odd = true } } }
+                if ok { for line in l.talks[i].lines() { if l.lost > 0 || now - l.swept > 10_000 { l.swept = now; m.on(.Sends) }; l.lost = 0; news = true; if !m.feed(line) { l.odd = true } } }
                 if over { l.again(.Feed, now) }
             }
             .Said { path, from } => {
@@ -165,7 +167,7 @@ pub fn Line.turn(mut l: Line, mut m: app.Model, now: i64) -> bool needs { std.sy
             // A project that is just coming up says 503 until it is there.
             .Ask { id, path, body, tries, .. } => if over {
                 let code = l.talks[i].code
-                if (code == 0 || code == 503) && tries < (if path.ends_with("/tell") || body is .None { 8 } else { 1 }) { l.again(what, now) } else { news = true; m.reply(id, ok, l.talks[i].said().trim()) }
+                if (code == 0 || code == 503) && tries < (if path.ends_with("/tell") || body is .None { 8 } else { 1 }) { l.again(what, now) } else { news = true; m.reply(id, ok, if code == 0 || code == 503 { "" } else { l.talks[i].said().trim() }) }
             }
         }
         if over { done.push(i) }

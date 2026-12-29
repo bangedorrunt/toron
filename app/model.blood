@@ -289,7 +289,8 @@ struct Way { at: str, why: str, ready: bool }
 
 /// Something to ask of a daemon; without a body it only looks.
 @derive(std.Json)
-pub struct Out { pub id: u64, pub path: str, pub body: Option<str> }
+/// Under `once` it counts once, however often it goes there; where that is empty whoever sends it finds a name for it.
+pub struct Out { pub id: u64, pub path: str, pub body: Option<str>, pub once: str = "" }
 
 /// What an answer is about.
 priv enum About {
@@ -656,8 +657,9 @@ pub fn Model.polled(mut m: Model, path: str, text: str) {
 // What goes out
 
 fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
+    let once = if about is .Words(name) { name.clone() } else { "" }
     m.asked.push((m.next, about))
-    m.out.push(Out { id: m.next, path: path.clone(), body: body.clone() })
+    m.out.push(Out { id: m.next, path: path.clone(), body: body.clone(), once })
     m.next += 1
 }
 
@@ -678,7 +680,7 @@ pub fn Model.sends(mut m: Model) {
         if busy.contains(s.path) { continue }
         busy.push(s.path.clone())
         if m.under_way(s.once) || m.stale(s) { continue }
-        m.send("${s.path}?once=${s.once}", .Some(s.body.clone()), .Words(s.once.clone()))
+        m.send(s.path, .Some(s.body.clone()), .Words(s.once.clone()))
     }
 }
 /// Whether it is being tried at this moment.

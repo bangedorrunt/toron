@@ -262,13 +262,26 @@ async function let_in() {
 
 // Follows every log there is through the one feed, and goes on where it stopped when it is cut off.
 async function follow(app, tell, there) {
-  for (let tries = 0, lost; ; await pause(Math.min(5000, 300 * ++tries))) {
-    const status = await read('feed?at=' + encodeURIComponent(app.spot()), null, line => {
-      if (tries) { tries = 0; tell('') }
+  // toron says something every eight seconds. A line that is quiet for three of those is dead, although it may look open:
+  // the machine at its end sleeps, or the net there is another one by now.
+  let line = null, heard = 0, wake = null
+  const quiet = () => { if (line && Date.now() - heard > 25000) line.abort() }
+  setInterval(quiet, 2000)
+  // A device that wakes up looks at once, and does not wait for its turn.
+  const now = () => { if (line && Date.now() - heard > 9000) line.abort(); wake?.() }
+  addEventListener('online', now); addEventListener('pageshow', now)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) now() })
+  const rest = ms => new Promise(go => { const t = setTimeout(go, ms); wake = () => { clearTimeout(t); go() } }).then(() => { wake = null })
+  for (let tries = 0, lost; ; await rest(Math.min(5000, 300 * ++tries))) {
+    line = new AbortController(); heard = Date.now()
+    const status = await read('feed?at=' + encodeURIComponent(app.spot()), line.signal, said => {
+      heard = Date.now()
+      if (tries || there) { tries = 0; tell(''); app.event('sends', null) }
       there?.(); there = null
       // A line this page cannot follow is of another build: then there is another page too.
-      if (!app.feed(line)) lost ??= setTimeout(() => location.reload(), 1500)
+      if (!app.feed(said)) lost ??= setTimeout(() => location.reload(), 1500)
     }).catch(() => 0)
+    line = null
     if (status === 401) { tell(''); await let_in(); tries = 0; continue }
     if (tries > 2) tell('toron does not answer. Work goes on without this page; it looks again by itself.')
   }
@@ -298,15 +311,17 @@ function follows(app) {
 
 // Asks a daemon and brings its answer back. A word may have arrived although the link broke on it, so
 // it goes again under the same name, which counts once.
-async function ask(app, { id, path, body }) {
-  const said = path.endsWith('/tell'), url = said ? `${path}?once=${[...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
+async function ask(app, { id, path, body, once }) {
+  const said = path.endsWith('/tell'), url = said ? `${path}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
   let res
-  // A project that is just coming up answers 503 until it is there.
-  for (let k = 0; (!res || res.status === 503) && k < (said || body === null ? 8 : 1); k++) {
+  // A project that is just coming up answers 503 until it is there. Words of yours are not held on to here: the app
+  // keeps them, says that they wait, and has them go again.
+  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : 3 : said || body === null ? 8 : 1); k++) {
     if (k) await pause(250 * k)
-    res = await fetch(url, body === null ? {} : { method: 'POST', body }).catch(() => null)
+    res = await fetch(url, { signal: once ? AbortSignal.timeout(8000) : null, ...body === null ? {} : { method: 'POST', body } }).catch(() => null)
   }
-  app.reply(id, !!res?.ok, (await res?.text().catch(() => ''))?.trim() ?? '')
+  const away = once && (!res || res.status === 503 || res.status === 401)
+  app.reply(id, !!res?.ok, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
 }
 
 // ---- together -----------------------------------------------------------------------------------
@@ -377,7 +392,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   listen(root, app)
   app.draw()
   follow(app, tell, () => rings().catch(() => {}))
-  setInterval(app.clock, 10000)
+  setInterval(() => { app.clock(); app.event('sends', null) }, 10000)
   ;(async () => {
     const under = new Set()
     for (; ; await pause(2000)) {

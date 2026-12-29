@@ -171,10 +171,10 @@ priv fn Model.columns(m: Model, all: Vec<(u64, core.Took)>, first: i64, last: i6
         let bits: Vec<Node> = []
         // The one that stands first in the lists stands at the bottom.
         // What lies between two of them belongs to the height, too.
-        let whole = 0.0
-        let gaps = -1.0
-        for c in 0..INKED + 1 { if parts[k][c] > 0.0 { whole += parts[k][c]; gaps += 1.0 } }
-        let fits = if whole > 0.0 && most > 0.0 { std.num.max(1.0 - std.num.max(gaps, 0.0) * BETWEEN * most / whole, 0.2) } else { 1.0 }
+        let (whole, gaps): (f64, f64) = (0.0, 0.0)
+        for c in 0..INKED + 1 { if parts[k][c] > 0.0 { if whole > 0.0 { gaps += 1.0 }; whole += parts[k][c] } }
+        let fits: f64 = 1.0
+        if gaps > 0.0 { fits = std.num.max(1.0 - gaps * BETWEEN * most / whole, 0.2) }
         for c in [6u64, 5, 4, 3, 2, 1, 0] { let x = parts[k][c]; if x > 0.0 && most > 0.0 { bits.push(el("i", "ink$c", []).with("style", "height:${share(x * fits, most)}%")) } }
         let t = sums[k]
         let says = "${m.stretch_name(slot, hours, true)}: ${if t.calls == 0 { "nothing" } else { "${money(t.cost)}, ${short(t.tokens())} tokens in ${count(t.calls, "step", "steps")}" }}"

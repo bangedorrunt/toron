@@ -28,7 +28,7 @@ test "what it took shows by day and by hour, by model, project and thread, in do
     // 30 days: three of the steps, the highest of a color's own height.
     assert m.says("$$2.00") && !m.says("$$6.00") && view(m).all_of("tcol").len() == 30
     assert m.heights() == ["ink2 height:33.33%", "ink1 height:100.00%"]
-    assert m.says("8.0k tokens are not in it") || m.says("8k tokens are not in it: no price is known for p/quiet")
+    assert m.says("no price is known for p/quiet")
     assert m.says("1 step") && m.says("lantern") && m.says("Make it fast")
     m.sets("took/days", "90")
     assert m.says("$$6.00") && view(m).all_of("tcol").len() == 90
@@ -130,9 +130,8 @@ test "models on top of each other are as high together as the line says, with wh
     let m = eaten()?
     m.sets("took/days", "90")
     for e in view(m).all_of("tcol") {
-        let sum = 0.0
-        let n = 0.0
+        let (sum, n): (f64, f64) = (0.0, 0.0)
         for k in e.kids { if k is .El(i) { let h = (i.attr("style") ?? "").replace("height:", "").replace("%", ""); sum += std.num.parse_f64(h) ?? 1000.0; n += 1.0 } }
-        assert sum + std.num.max(n - 1.0, 0.0) * 1.17 <= 100.01
+        assert n == 0.0 || sum + (n - 1.0) * 1.17 <= 100.01
     }
 }
