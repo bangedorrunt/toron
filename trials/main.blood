@@ -14,6 +14,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "page" if args.len() == 2 => return page(args[1])?
             "mutants" => return mutants(at(args, 1, ""))?
             "mutant" => return mutant(std.text.parse_u64(at(args, 1, "0")) ?? 0)?
+            "pace" => return pace((std.text.parse_u64(at(args, 1, "0")) ?? 0).to_u16(), at(args, 2, "."))
             "model" => return model((std.text.parse_u64(at(args, 1, "0")) ?? 0).to_u16(), at(args, 2, "."))
             "notes" => return notes(at(args, 1, "/dev/null"), (std.text.parse_u64(at(args, 2, "0")) ?? 0).to_u16())
             "harness" if args.len() > 2 => return harness(args[1], std.path.resolve(args[2]) ?? args[2].clone(), args[3..].to_vec())?

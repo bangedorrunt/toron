@@ -1088,6 +1088,20 @@ priv fn ends(mut w: World, mut t: Tidings, ok: bool, text: str) -> Vec<str> need
     t.over(w)
 }
 
+test "what is over is told once, also to whoever is told a log again from further back" {
+    let w = World.new()
+    does(mut w, .Join { name: "captain", role: .Captain, model: "a:big" })
+    let early = w.clone()
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "one", after: [] })
+    let t = Tidings {}
+    assert t.over(w).is_empty()
+    // The world from before has no asks yet: that one is neither over nor forgotten.
+    assert t.over(early).is_empty() && t.over(w).is_empty()
+    replies(mut w, 0, true, "done")
+    assert t.over(w) == ["Done: one"]
+    assert t.over(early).is_empty() && t.over(w).is_empty()
+}
+
 test "an automation whose script says that there is nothing to do wakes nobody, and without its word nobody is woken either" {
     let w = World.new()
     does(mut w, .Join { name: "captain", role: .Captain, model: "a:big" })

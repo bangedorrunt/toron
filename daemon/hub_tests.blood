@@ -1,5 +1,9 @@
 namespace toron
 
+test "what stands in an address is read as it was meant" {
+    assert query_value("at=1%3A204%2Cfar%2F2%3A17&key=a+b%20c", "at") == .Some("1:204,far/2:17") && query_value("at=1&key=a+b%20c", "key") == .Some("a b c") && query_value("at=1", "a") is .None
+}
+
 test "a machine's logs go on where each of them stopped" {
     let l = Line { who: "studio", got: std.bytes.Bytes.new(), at: unspell("1:204,far/2:17,junk,3:x") }
     assert spell(l.at) == "1:204,far/2:17"

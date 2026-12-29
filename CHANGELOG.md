@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Colors, fonts and keys of your own, others at night, themes of VS Code, 12 or 24 hours, and a sound if you want one.
 
 ### Fixed
+- A page whose line to toron broke goes on where it was, and is no longer sent the whole history of each project again.
 - A press in a project with a long past is answered at once: a page copied the whole project for each, several times over.
 - What says that toron does not answer lay over the button that sends, on a phone.
 - The key of a bot's door lent every tool that runs commands and reads files; now it lends talk.

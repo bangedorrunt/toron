@@ -92,9 +92,9 @@ pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
 
 /// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
 pub fn Model.beside(mut m: Model, p: Piece) {
+    if p.name == "last" { return }
     m.stored.retain({ x => x.name != p.name })
     if p.value is .Some(_) { m.stored.push(p.clone()) }
-    if p.name == "last" { return }
     m.kept.takes(p)
     if p.name == "set plan" { m.plan = m.yes("plan") }
 }

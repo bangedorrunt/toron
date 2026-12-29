@@ -44,7 +44,7 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     let (code, list) = door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}") catch { _ => fail Broken { why: "the door does not answer" } }
     assert code == 200 && list.contains("\"turn\"") && list.contains("\"rest\"") && list.contains("\"ask\"") && list.contains("\"answer\"")
     let (tcode, nothing) = door_tool(port, key, 2, "turn", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
-    assert nothing.contains("Nothing waits for you")
+    if !nothing.contains("Nothing waits for you") { fail Broken { why: "at first it hears: $tcode $nothing" } }
     // You ask the captain something; the bot hears of it on its next turn.
     let ask = h.ask(.Some(1), "a door for the cat")?
     assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })

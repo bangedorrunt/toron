@@ -173,8 +173,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             }
             RAW if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
-                let path = ""
-                let _ = try std.url.decode_segment(query_value(query, "at") ?? "", mut path)
+                let path = query_value(query, "at") ?? ""
                 let kind = kind_of(path)
                 let bytes = raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
                 // Nothing in it reaches toron or the net. The browser's own reader of PDFs does not work behind that wall, and a PDF runs nothing here.
@@ -474,7 +473,7 @@ priv fn yours(x: core.In) -> bool {
 }
 
 fn query_value(query: str, name: str) -> Option<str> {
-    for pair in query.split("&") { if pair.starts_with("$name=") { return .Some(pair[name.len() + 1..].clone()) } }
+    for pair in query.split("&") { if pair.starts_with("$name=") { return .Some(unpercent(pair[name.len() + 1..].clone())) } }
     .None
 }
 

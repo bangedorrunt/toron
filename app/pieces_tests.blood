@@ -70,3 +70,15 @@ test "what a browser kept is there again, also from an older toron that had it i
         assert again.keeps().is_empty() == text.starts_with("[")
     }
 }
+
+test "where one window is, another one neither goes to nor writes over" {
+    let (a, b) = (started("One")?, started("One")?)
+    let _ = a.keeps()
+    let _ = b.keeps()
+    a.on(.New)
+    let news = a.keeps()
+    assert news.len() == 1 && news[0].name == "last"
+    let was = b.at.clone()
+    b.beside(news[0])
+    assert b.at == was && b.keeps().is_empty()
+}

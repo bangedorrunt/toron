@@ -23,8 +23,10 @@ pub struct Room {
     odd: bool = false
     torn: bool = false
     sealed: u64 = 0
-    /// What is over there of what you asked for.
+    /// What is over there of what you asked for, and up to when: a log that is told again from further back holds no news
+    /// until it is past that.
     told: core.Tidings = core.Tidings {}
+    news: i64 = 0
     /// What was asked and answered as it was laid out, for so much of it as somebody looked at.
     laid: Vec<Laid> = []
     /// The files each program changes.
@@ -408,6 +410,8 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         m.rooms[i].odd = false
         m.rooms[i].torn = false
         m.rooms[i].takes(s.world, core.Times.new(s.raised, s.ended), s.at)
+        // What is over by now is no news.
+        if s.at >= m.rooms[i].news { let _ = m.rooms[i].told.over(s.world); m.rooms[i].news = s.at }
         m.tidy(s.at)
         return true
     }
@@ -417,9 +421,12 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if e.once != "" { m.arrived(e.once) }
     if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
-    for x in e.all() { m.rooms[i].told.hear(x) }
     m.rooms[i].see(e.at)
-    m.overs(i)
+    if e.at >= m.rooms[i].news {
+        m.rooms[i].news = e.at
+        for x in e.all() { m.rooms[i].told.hear(x) }
+        m.overs(i)
+    }
     // What you began is there now, and so is the captain you made.
     if e.x is .Ask { by, parent, text, .. } && by == core.YOU && parent is .None && m.coming_thread == .Some((who.clone(), text.clone())) {
         m.coming_thread = .None
@@ -443,7 +450,7 @@ pub fn Model.saved(m: Model) -> str {
     for r in m.rooms {
         if !r.here || r.odd { continue }
         out.push("${r.who} @${r.at - 1}")
-        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: m.now, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone() })}")
+        out.push("${r.who} ${std.json.encode(core.Snapshot { by: "page", at: r.news, world: r.world.clone(), raised: r.times.raised.clone(), ended: r.times.ended.clone() })}")
     }
     std.text.join(out, "\n")
 }
@@ -514,8 +521,6 @@ priv fn Room.takes(mut r: Room, w: core.World, move times: core.Times, at: i64) 
     r.times = times
     r.laid = []
     r.changed = []
-    // What is over by now is no news.
-    let _ = r.told.over(r.world)
     r.see(at)
 }
 

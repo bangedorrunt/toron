@@ -222,8 +222,8 @@ test "a page that nobody sees calls you all the same, and what is done there is 
     s.b.waits("called.some(x => x.includes('Which store do you want'))")?
     let q = s.h.now_at().mine()?[0]
     let _ = s.h.cmd(["answer", "$q", "The near one"])
-    let _ = ada.answer(0, "It is there")
-    assert trials.until(10_000, { => s.h.now_at().paid(0) ?? false })
+    // Before it can answer it has to hear what you said.
+    assert trials.until(10_000, { => let _ = ada.turn("tool"); let _ = ada.answer(0, "It is there"); s.h.now_at().paid(0) ?? false })
     trials.rest(1_000)
     assert !trials.read("${s.h.top}/home/.toron/projects").contains("seen")
     let _ = s.b.js("delete document.hidden; window.requestAnimationFrame = draws; document.dispatchEvent(new Event('visibilitychange'))")?

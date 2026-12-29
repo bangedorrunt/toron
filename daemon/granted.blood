@@ -131,7 +131,7 @@ fn answer_to(came: str, state: str) -> Option<str> {
     let i: Option<u64> = try std.text.find(came, "?")
     let query = (if i is .Some(k) { came[k + 1..].clone() } else { came.clone() }).split("#")[0].trim()
     if query_value(query, "state") != .Some(state.clone()) { return .None }
-    .Some(unpercent(query_value(query, "code") ?? ""))
+    .Some(query_value(query, "code") ?? "")
 }
 
 priv fn good_until(t: Token) -> i64 needs { std.sys.Clock } { if t.expires_in > 0.0 { now_ms() + t.expires_in.to_i64() * 1000 } else { 0 } }

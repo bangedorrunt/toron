@@ -169,6 +169,26 @@ test "a page opens with what it had, asks nothing on the word of that, and goes 
     assert again.feed("0 ${std.json.encode(state([]))}") && again.rooms.is_empty()
 }
 
+test "a page that is told a log again from further back stands, and calls you for nothing that it told you before" {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}") && m.feed("1 @0")
+    let w = core.World.new()
+    let all: Vec<str> = ["1 ${std.json.encode(core.Snapshot { by: "x", at: 1, world: w.clone(), raised: [], ended: [] })}"]
+    let at = 1000i64
+    for x in [core.In.Join { name: "ada", role: .Captain, model: "" }, said("Build a log"), .Called(1), .TurnStart { seat: 1, epoch: 1 }, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "It is a log." }
+        .TurnEnd { seat: 1, epoch: 1 }, said("And a door"), .Called(1), .TurnStart { seat: 1, epoch: 2 }] { at += 1000; assert w.step(x) is .None; all.push("1 ${std.json.encode(core.Entry { at, x: x.clone() })}") }
+    for l in all { assert m.feed(l) }
+    assert !m.rooms[0].odd && m.over() == 1
+    // All of it once more, as a daemon sends it that cannot go on where the page was.
+    assert m.feed("1 @0")
+    for l in all { assert m.feed(l) }
+    assert !m.rooms[0].odd && m.over() == 1
+    // What is new after that is news.
+    m.log("1", at + 1000, .Answer { by: 1, epoch: 2, ask: 1, ok: true, text: "It is a door." })
+    assert !m.rooms[0].odd && m.over() == 2 && m.ended()[1] == "Done: And a door"
+}
+priv fn said(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] } }
+
 test "a page does not follow a toron of another build" {
     let m = Model { made: "abc" }
     assert !m.feed("0 ${std.json.encode(core.State { build: "def", ..state([]) })}") && m.feed("0 ${std.json.encode(core.State { build: "abc", ..state([]) })}")

@@ -167,3 +167,18 @@ test "a phone that was let in a second time rings once for each thing" { provide
     rest(1_000)
     assert [l.clone() for l in read("${h.top}/rang").split("\n") if l != ""].len() == 1
 } }
+
+test "a page whose line broke goes on where it was, and is not told everything again" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let a = h.app()?
+    let _ = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    // As a browser writes what is in an address.
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at=1%3A2 HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n"))
+    let all = std.bytes.Bytes.new()
+    let _ = until(10_000, { => let _ = try std.sys.Net.recv_upto(fd, mut all, 65536); std.text.from_utf8_lossy(all.view_of()).contains("\n1 @") })
+    assert std.text.from_utf8_lossy(all.view_of()).contains("\n1 @2\n") && !std.text.from_utf8_lossy(all.view_of()).contains("\"world\"")
+} }
