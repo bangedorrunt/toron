@@ -8,6 +8,8 @@ struct Within {
     at: u64 = 0
     /// What stood at the top of the page when you began, by its name: the first one looked at is there or below.
     from: str = ""
+    /// It looks in the changes beside the thread, and not in what was said.
+    beside: bool = false
 }
 
 /// The texts in HTML with the place of each byte in it, blocks apart from each other.
@@ -83,7 +85,7 @@ priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64) -> Node {
     let .El(e) = n else { return n.clone() }
     let out = e.clone()
     if e.attr("html") is .Some(inner) {
-        if !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
+        if e.tag != "code" && !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
         for i in 0..out.attrs.len() { if out.attrs[i].0 == "html" { out.attrs[i].1 = marked(f, inner, what, mut seen, at) } }
         return .El(out)
     }
@@ -106,7 +108,8 @@ fn Model.counted(m: Model) -> (u64, u64) {
     let .Thread { room, ask } = m.at else { return (0, 0) }
     if s.text.trim() == "" { return (0, 0) }
     let r = m.room_of(room)
-    let rows = m.said_rows(r, r.thread(ask) ?? return (0, 0))
+    let t = r.thread(ask) ?? return (0, 0)
+    let rows = if s.beside { all_changes(m, r, t) } else { m.said_rows(r, t) }
     let ends = mark_all(mut rows, s.text, 0)
     let all = if ends.is_empty() { 0 } else { ends[ends.len() - 1] }
     let first: u64 = 0
@@ -118,10 +121,10 @@ fn Model.counted(m: Model) -> (u64, u64) {
 fn Node.named(n: Node, name: str) -> bool { match n { .Text(_) => false, .El(e) => e.attr("data-name") == .Some(name.clone()) || e.kids.any({ k => k.named(name) }) } }
 
 fn Model.sought(mut m: Model, text: str) {
-    let from = if m.within is .Some(s) { s.from.clone() } else { "" }
-    m.within = .Some(Within { text: text.clone(), from: from.clone() })
+    let was = m.within.clone() ?? Within {}
+    m.within = .Some(Within { text: text.clone(), at: 0, ..was.clone() })
     let (_, at) = m.counted()
-    m.within = .Some(Within { text: text.clone(), at, from })
+    m.within = .Some(Within { text: text.clone(), at, ..was })
     m.hands("see mark")
 }
 

@@ -1,0 +1,104 @@
+/// What a file is, by its name alone: whether it is a test, and how it can be shown.
+namespace app
+
+/// How a file is shown as it looks, or `text` when it is only read, or `other` when it is neither.
+fn look_of(path: str) -> str {
+    match std.text.lower(ending_of(path)) {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" | "svg" => "picture"
+        "pdf" => "pdf"
+        "mp4" | "m4v" | "webm" | "mov" => "film"
+        "mp3" | "wav" | "ogg" | "oga" | "m4a" | "flac" => "sound"
+        "csv" | "tsv" => "sheet"
+        "md" | "markdown" | "mdx" => "words"
+        "html" | "htm" => "page"
+        "mmd" | "mermaid" => "drawing"
+        "zip" | "gz" | "tgz" | "xz" | "bz2" | "7z" | "rar" | "jar" | "wasm" | "exe" | "dll" | "so" | "dylib" | "a" | "o" | "class" | "woff" | "woff2" | "ttf" | "otf" | "eot" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "epub" | "sqlite" | "db" | "bin" | "psd" | "icns" => "other"
+        _ => "text"
+    }
+}
+
+/// Whether its text is asked for, to be shown as it is written.
+fn has_text(path: str) -> bool { !["pdf", "film", "sound", "other"].any({ k => k == look_of(path) }) && (look_of(path) != "picture" || std.text.lower(ending_of(path)) == "svg") }
+
+/// The rules of t3code for whether a file is there for tests, in the order it asks them: what each looks at, whether
+/// letters may be large or small, and its pattern as it stands there.
+priv const MADE: [(str, bool, str); 3] = [
+    ("name", true, "(^zz_generated\\.|\\.generated\\.|\\.gen\\.|\\.(g|freezed)\\.dart$$|\\.designer\\.(cs|vb)$$|\\.g(\\.i)?\\.cs$$|\\.pb\\.((gw|validate)\\.)?go$$|\\.connect\\.go$$|_easyjson\\.go$$|\\.sql\\.go$$|_templ\\.go$$|\\.twirp\\.go$$|_generated\\.(go|h|rs|swift|dart)$$|\\.(pb|grpc)\\.swift$$|\\.pb(grpc|enum|json|server)?\\.dart$$|_pb2(_grpc)?\\.pyi?$$|_pb\\.(js|ts|d\\.ts|rb)$$|\\.pb-c\\.[ch]$$|\\.pb\\.(cc|h)$$|\\.tsbuildinfo$$|\\.min\\.(js|css)$$|\\.([cm]?js|jsx|d\\.[cm]?ts|css)\\.map$$)")
+    ("path", false, "(^|/)\\.yarn/(?:(?:releases|plugins)/.+\\.[cm]?js|sdks/.+)$$")
+    ("path", false, "(^|/)sorbet/rbi/(?:gems|dsl|annotations)/.+\\.rbi$$")
+]
+priv const PROPS: [(str, bool, str); 6] = [
+    ("name", true, "(\\.snap$$|\\.(mocks?|fixtures?|stubs?|fakes?)\\.[^.]+$$|_(mocks?|fakes?)\\.go$$)")
+    ("name", false, "\\.(approved|verified)\\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$$")
+    ("name", false, "^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$$)")
+    ("name", true, "(?:(?:^|[._-])test[-_]?fixtures?|\\.testkit)\\.(?:[cm]?[jt]s|[jt]sx)$$")
+    ("name", false, "TestFixtures?\\.(?:[cm]?[jt]s|[jt]sx)$$")
+    ("low dir", false, "\\.(?:test|spec)\\.[cm]?[jt]sx?-snapshots$$")
+]
+priv const TRIED: [(str, bool, str); 7] = [
+    ("name", true, "(\\.(test|spec|e2e|eval|stories)\\.[^.]+$$|\\.(test|spec)-d\\.[cm]?[jt]sx?$$|\\.(cy|story)\\.[cm]?[jt]sx?$$|_tests?\\.[^.]+$$|_spec\\.(?!(mdx?|markdown|rst|adoc|txt)$$)[^.]+$$|^test_.+\\.py$$|^tests\\.(py|rs)$$|\\.tftest\\.(hcl|json)$$|^conftest\\.py$$|^(vitest|jest)\\.setup\\.[^.]+$$|^setupTests\\.[cm]?[jt]sx?$$|\\.bats$$|\\.feature$$|\\.robot$$|\\.tests\\.ps1$$)")
+    ("name", false, "((Tests?|Spec)\\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|m)|Tests?\\.mm)$$")
+    ("name", true, "^(test|spec)\\.([cm]?[jt]s|[jt]sx)$$")
+    ("dir", false, "\\.(?:[A-Z][A-Za-z0-9]*)?Tests?$$")
+    ("path", false, "(^|/)x?t/(?:.+/)?[^/]+\\.t$$")
+    ("path", false, "(^|/)src/[a-z]\\w*Test/(?:(?:assets|groovy|java|kotlin|res|resources|scala)/|AndroidManifest\\.xml$$)")
+    ("path", false, "[^/]Tests/.*\\.(?:swift|mm?|h|plist)$$")
+]
+priv const APART: [(str, bool, str); 5] = [
+    ("path", false, "(^|/)vendor/(?:modules\\.txt$$|[a-z\\d.-]+\\.[a-z]+/.+\\.go$$)")
+    ("path", false, "ContextModelSnapshot\\.cs$$|(^|/)meta/(?:\\d{4,}_snapshot|_journal)\\.json$$|(^|/)\\d{14}_[^/]+/snapshot\\.json$$|(^|/)db/(?:\\w+_)?(?:schema\\.rb|structure\\.sql)$$")
+    ("path", false, "(^|/)schemas/\\w+(?:\\.\\w+)+/\\d+\\.json$$")
+    ("path", false, "(^|/)\\.sqlx/query-[\\da-f]+\\.json$$")
+    ("path", false, "(^|/)(Assets|Packages)/.+\\.meta$$")
+]
+priv const MADE_FILES: Vec<str> = [".terraform.lock.hcl", "bun.lock", "bun.lockb", "cargo.lock", "composer.lock", "deno.lock", "flake.lock", "gemfile.lock", "generated-uniwind-default-theme-variables.json", "generated-uniwind-theme-names.json", "generated-uniwind-themes.css", "go.sum", "go.work.sum", "gradle.lockfile", "gradlew", "gradlew.bat", "lint-baseline.xml", "mix.lock", "module.bazel.lock", "mvnw", "mvnw.cmd", "next-env.d.ts", "npm-shrinkwrap.json", "package-lock.json", "package.resolved", "packages.lock.json", "pdm.lock", "pipfile.lock", "pixi.lock", "pnpm-lock.yaml", "podfile.lock", "poetry.lock", "pubspec.lock", "uniwind-types.d.ts", "uv.lock", "verification-metadata.xml", "worker-configuration.d.ts", "yarn.lock"]
+priv const MADE_DIRS: Vec<str> = ["__generated__", "_generated", "generated"]
+priv const PROP_DIRS: Vec<str> = ["__fixtures__", "__image_snapshots__", "__mocks__", "__screenshots__", "__snapshots__", "fakes", "fixture", "fixtures", "mock", "mocks", "stubs", "testdata", "testfixtures"]
+priv const TEST_DIRS: Vec<str> = ["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]
+priv const SPEC_DIRS: Vec<str> = ["spec", "specs"]
+priv const DOCS: [(bool, str); 5] = [
+    (true, "^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$$|\\.(md|mdx|markdown|rst|adoc|txt)$$")
+    (false, "^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\\w-]+(?:\\.\\d+)*$$")
+    (true, "^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|meson_options|conanfile|baseline-prof|robots|llms)\\.txt$$")
+    (true, "\\.(mdx?|markdown|rst|adoc)$$")
+    (true, "\\.(cc|cpp|cxx|mm|h|hpp)$$")
+]
+priv const CPP: [(bool, str); 3] = [
+    (true, "_unittests?\\.[^.]+$$")
+    (false, "Tests?\\.(cc|cpp|cxx)$$")
+    (false, "^(ut|ft|unittests|localtests)_")
+]
+priv const LATE: [(bool, str); 2] = [
+    (true, "(^|/)requirements/[^/]+\\.txt$$")
+    (true, "^(?:(?!generators/)[^/]+/)*(?:e2e-tests|integration[-_]tests?)/")
+]
+
+/// Tells tests from other files. Making it takes longer than asking it.
+struct Tests { made: Vec<(str, flow.Pattern)>, props: Vec<(str, flow.Pattern)>, tried: Vec<(str, flow.Pattern)>, apart: Vec<(str, flow.Pattern)>, docs: Vec<flow.Pattern>, cpp: Vec<flow.Pattern>, late: Vec<flow.Pattern> }
+
+fn Tests.new() -> Tests {
+    Tests {
+        made: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in MADE], props: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in PROPS]
+        tried: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in TRIED], apart: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in APART]
+        docs: [flow.Pattern.of(p, i) for (i, p) in DOCS], cpp: [flow.Pattern.of(p, i) for (i, p) in CPP], late: [flow.Pattern.of(p, i) for (i, p) in LATE]
+    }
+}
+
+/// Whether `path` is a test, or something that tests lean on.
+fn Tests.has(t: Tests, path: str) -> bool {
+    let dirs = path.split("/")
+    let name = dirs[dirs.len() - 1].clone()
+    let _ = try dirs.pop()
+    let lows: Vec<str> = [std.text.lower(d) for d in dirs]
+    if MADE_FILES.contains(std.text.lower(name)) || name == "wire_gen.go" || lows.any({ d => MADE_DIRS.contains(d) }) || any_of(t.made, path, name, dirs, lows) { return false }
+    if lows.any({ d => PROP_DIRS.contains(d) }) || any_of(t.props, path, name, dirs, lows) { return true }
+    let (docs, variant, not_docs, spec_doc, cpp) = (t.docs[0].is_in(name), t.docs[1].is_in(name), t.docs[2].is_in(name), t.docs[3].is_in(name), t.docs[4].is_in(name))
+    if lows.any({ d => TEST_DIRS.contains(d) }) || lows.any({ d => SPEC_DIRS.contains(d) }) && !spec_doc || any_of(t.tried, path, name, dirs, lows) { return true }
+    if cpp && (t.cpp[0].is_in(name) || lows.contains("unittests") || t.cpp[1].is_in(name) && lows.any({ d => t.cpp[2].is_in(d) })) { return true }
+    if (docs || variant) && !not_docs && !t.late[0].is_in(path) || any_of(t.apart, path, name, dirs, lows) { return false }
+    t.late[1].is_in(path)
+}
+
+priv fn any_of(rules: Vec<(str, flow.Pattern)>, path: str, name: str, dirs: Vec<str>, lows: Vec<str>) -> bool {
+    rules.any({ r => match r.0 { "name" => r.1.is_in(name), "path" => r.1.is_in(path), "dir" => dirs.any({ d => r.1.is_in(d) }), _ => lows.any({ d => r.1.is_in(d) }) } })
+}

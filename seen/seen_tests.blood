@@ -419,6 +419,88 @@ priv const KEEPS: str = "window.kept = []; window.ClipboardItem = class { constr
 /// Marks from the first words in `a` to the last in `b`, copies, and says what that gave.
 priv fn copied(a: str, b: str) -> str { "const r = document.createRange(), s = getSelection(); r.setStart($a, 0); const z = $b; r.setEnd(z, z.childNodes.length); s.removeAllRanges(); s.addRange(r); const d = new DataTransfer(), e = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: d }); document.querySelector('.chat').dispatchEvent(e); s.removeAllRanges(); return e.defaultPrevented ? d.getData('text/plain') : 'as it is'" }
 
+test "files and changes: folders, words in all files, files as they look, remarks on several lines, and what landed" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        let wrong: Vec<str> = []
+        b.opens("Limit public search")?
+        // Changes: a tree of files over them, lines between two, and three lines at once by drawing along their numbers.
+        b.press(if phone { named("Changes") } else { "[...document.querySelectorAll('.facts button, .aside button, button')].find(e => e.innerText.trim().startsWith('Changes'))" })?
+        b.waits("document.querySelectorAll('.beside .diff').length > 1 && document.querySelector('.act.files')")?
+        b.looks("changes", mut wrong)?
+        b.press("document.querySelectorAll('.beside .diff .l[data-row]')[1]")?
+        b.waits("document.querySelector('.remark textarea')?.placeholder.includes('about this line')")?
+        if !phone {
+            b.press("document.querySelectorAll('.beside .diff .l[data-row]')[1].querySelector('code')")?
+            b.waits("!document.querySelector('.remark')")?
+            b.drags("document.querySelectorAll('.beside .diff .l[data-row]>span')[1]", 0, 45)?
+            b.waits("/about these [3-4] lines/.test(document.querySelector('.remark textarea')?.placeholder)")?
+        }
+        b.press("document.querySelector('.remark textarea')")?
+        b.types("Why so?")?
+        b.looks("remark", mut wrong)?
+        b.press(named("Keep it for the message"))?
+        b.waits("!document.querySelector('.remark') && document.querySelector('.cite')")?
+        if !phone {
+            // Words are looked for where you are.
+            b.press("document.querySelector('.act.files summary')")?
+            b.holds(CONTROL, "f", 1)?
+            b.waits("document.querySelector('.beside .within input') === document.activeElement")?
+            b.types("minute")?
+            b.waits("document.querySelector('.beside mark.on')")?
+            b.looks("within-changes", mut wrong)?
+            b.types("\u{E00C}")?
+            b.waits("!document.querySelector('.within')")?
+            // It takes the page, and gives it back.
+            b.press(named("As large as it goes"))?
+            b.waits("document.querySelector('.beside').getBoundingClientRect().width > 900 && getComputedStyle(document.querySelector('.page')).visibility === 'hidden'")?
+            b.looks("changes-full", mut wrong)?
+            b.press(named("Beside the thread again"))?
+            b.waits("getComputedStyle(document.querySelector('.page')).visibility === 'visible'")?
+            let was = b.js("return document.querySelector('.beside').getBoundingClientRect().width")?
+            b.drags("document.querySelector('.edge.left')", -120, 0)?
+            b.waits("document.querySelector('.beside').getBoundingClientRect().width > $was + 90")?
+        }
+        // Files.
+        b.press("[...document.querySelectorAll('.beside .tab')].find(e => e.innerText.trim() === 'Files')")?
+        b.waits("document.querySelectorAll('.beside .leaf').length > 3")?
+        b.press("[...document.querySelectorAll('.beside .leaf')].find(e => e.innerText.trim() === 'docs')")?
+        b.waits("[...document.querySelectorAll('.beside .leaf')].some(e => e.innerText.trim() === 'callers.csv')")?
+        b.looks("folders", mut wrong)?
+        for (name, has) in [("callers.csv", ".look.sheet th"), ("look.svg", ".look img"), ("README.md", ".look h1")] {
+            b.press("[...document.querySelectorAll('.beside .leaf')].find(e => e.innerText.trim() === '$name')")?
+            b.waits("document.querySelector('.beside $has')")?
+            b.looks("file-${name.split(".")[0]}", mut wrong)?
+            b.press("document.querySelector('.beside .head [aria-label=\"All files\"]')")?
+            b.waits("document.querySelector('.beside .hunt')")?
+        }
+        b.press("document.querySelector('.beside .hunt input')")?
+        b.types("minute")?
+        b.waits("document.querySelectorAll('.beside .hit-line mark').length > 2")?
+        b.looks("search", mut wrong)?
+        b.press("document.querySelector('.beside .hit-line')")?
+        b.waits("document.querySelector('.beside .l.here')")?
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+    }
+    // What landed is a page of its own.
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let wrong: Vec<str> = []
+    b.opens("Limit public search")?
+    b.holds(CONTROL, "k", 1)?
+    b.waits("document.activeElement?.closest('.dlg')")?
+    b.types("landed")?
+    b.waits("[...document.querySelectorAll('.pick')].some(e => e.innerText.includes('What landed'))")?
+    b.press("[...document.querySelectorAll('.pick')].find(e => e.innerText.includes('What landed'))")?
+    b.waits("document.querySelectorAll('.box .row.to').length > 1")?
+    b.looks("landed", mut wrong)?
+    b.press("document.querySelector('.box .row.to')")?
+    b.waits("document.querySelector('.diff')")?
+    b.looks("landing", mut wrong)?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+} }
+
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?

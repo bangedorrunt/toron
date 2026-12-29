@@ -1,0 +1,309 @@
+/// The files of a project as they are now: its folders, words in the text of all of them, and what one looks like.
+/// It fills a page of its own, or stands beside a thread.
+namespace app
+
+/// The file that stands beside a thread, at a line or 0; all files without a path.
+struct Sight { path: str = "", line: u64 = 0 }
+
+/// What is looked for in the text of all files, and what was found.
+struct Hunt { room: str, q: core.Sought, got: Option<core.Passages> = .None, asked: Option<core.Sought> = .None }
+
+/// The most lines that are shown of one file.
+priv const LINES: u64 = 5000
+/// The most rows of a table, and of a folder.
+priv const ROWS: u64 = 2000
+priv const FOLDER: u64 = 400
+
+// What the page does with them
+
+/// Opens a file, or the folders when `path` is empty: beside the thread that you are in, else on a page of its own.
+fn Model.looks(mut m: Model, path: str, line: u64) {
+    let (room, _) = m.about()
+    if m.at is .Thread { .. } {
+        m.panel = true
+        m.tab = .Files
+        m.sight = Sight { path: path.clone(), line }
+        m.loads(room, path)
+    } else { m.go(.File { room, path: path.clone(), line }) }
+}
+
+/// Asks for what a file holds, or for the names of all.
+fn Model.loads(mut m: Model, room: str, path: str) {
+    if path == "" { m.files_of(); return }
+    if !has_text(path) { return }
+    m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room: room.clone(), path: path.clone() })
+}
+
+/// The file on the screen, if one is.
+fn Model.seen_file(m: Model) -> Option<(str, str, u64)> {
+    match m.at {
+        .File { room, path, line } => .Some((room.clone(), path.clone(), line))
+        .Thread { room, .. } => if m.panel && m.tab == .Files { .Some((room.clone(), m.sight.path.clone(), m.sight.line)) } else { .None }
+        _ => .None
+    }
+}
+
+/// Looks for words in all files: how they are looked for changes by `how`, the words by typing.
+fn Model.hunts(mut m: Model, text: str, how: str) {
+    let (room, _) = m.about()
+    let h = if m.hunt.clone() is .Some(was) && was.room == room { was } else { Hunt { room, q: core.Sought { text: "" } } }
+    match how { "exact" => { h.q.exact = !h.q.exact }, "word" => { h.q.word = !h.q.word }, "pattern" => { h.q.pattern = !h.q.pattern }, _ => { h.q.text = text.clone() } }
+    m.hunt = .Some(h)
+    m.hunt_on()
+}
+
+/// One question at a time: what you type meanwhile is asked once that is answered.
+fn Model.hunt_on(mut m: Model) {
+    let .Some(h) = m.hunt.clone() else { return }
+    if h.asked is .Some(_) { return }
+    if h.q.text.trim().len() < 2 { h.got = .None; m.hunt = .Some(h); return }
+    h.asked = .Some(h.q.clone())
+    m.hunt = .Some(h.clone())
+    m.send("${m.room_of(h.room).base()}/grep", .Some(std.json.encode(h.q)), .Hunted { room: h.room.clone(), q: h.q.clone() })
+}
+
+fn Model.hunted(mut m: Model, room: str, q: core.Sought, ok: bool, text: str) {
+    let .Some(h) = m.hunt.clone() else { return }
+    if h.room != room || h.asked != .Some(q.clone()) { return }
+    h.asked = .None
+    if ok { h.got = (try std.json.decode<core.Passages>(text)).ok() }
+    m.hunt = .Some(h.clone())
+    if h.q != q && ok { m.hunt_on() }
+}
+
+// Folders
+
+/// What stands in `dir`, which is empty or ends in a stroke: folders first, each through to where it parts, then files.
+fn inside(files: Vec<str>, dir: str) -> (Vec<str>, Vec<str>) {
+    let dirs: Vec<str> = []
+    let here: Vec<str> = []
+    for f in files {
+        if !f.starts_with(dir) { continue }
+        let rest = f[dir.len()..].clone()
+        if { let i: Option<u64> = try std.text.find(rest, "/"); i } is .Some(i) {
+            let d = "$dir${rest[..i + 1]}"
+            // They come in their order, so that a folder is one run.
+            if dirs.is_empty() || dirs[dirs.len() - 1] != d { if !dirs.contains(d) { dirs.push(d) } }
+        } else { here.push(f.clone()) }
+    }
+    (dirs, here)
+}
+
+/// A folder that holds one folder and nothing else is one with it.
+fn through(files: Vec<str>, dir: str) -> str {
+    let at = dir.clone()
+    while true { let (dirs, here) = inside(files, at); if dirs.len() == 1 && here.is_empty() { at = dirs[0].clone() } else { return at } }
+    at
+}
+
+priv fn tree(m: Model, r: Room, dir: str, deep: u64, mut rows: Vec<Node>) {
+    let (dirs, here) = inside(r.files, dir)
+    for d in dirs {
+        let to = through(r.files, d)
+        let key = "dir ${r.who} $to"
+        let open = m.open.any({ k => k == key })
+        rows.push(el("button", "leaf", [icon("chevron-right", if open { "faint turned-down" } else { "faint" }), icon(if open { "folder-open" } else { "folder" }), words("span", "cut", to[dir.len()..to.len() - 1])]).with("style", "--deep:$deep").with("aria-expanded", if open { "true" } else { "false" }).when("click", .Fold(key)).keyed(to))
+        if open { tree(m, r, to, deep + 1, mut rows) }
+    }
+    for n in 0..std.num.min(here.len(), FOLDER) { rows.push(leaf(m, here[n], here[n][dir.len()..].clone(), deep)) }
+    if here.len() > FOLDER { rows.push(words("p", "mute", "and ${here.len() - FOLDER} more. Type a part of the name.")) }
+}
+
+priv fn leaf(m: Model, path: str, name: str, deep: u64) -> Node {
+    el("button", "leaf", [icon("file-text", "mute"), words("span", "cut", name)]).with("style", "--deep:$deep").with("title", path).when("click", .Look { path: path.clone(), line: 0 }).keyed(path)
+}
+
+/// Folders, and over them the field for a name or for words in the text.
+fn folders(m: Model, r: Room) -> Vec<Node> {
+    let h = if m.hunt.clone() is .Some(h) && h.room == r.who { h } else { Hunt { room: r.who.clone(), q: core.Sought { text: "" } } }
+    let field = El {
+        tag: "input"
+        attrs: [("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("data-name", "hunt"), ("placeholder", "A file, or words in all files"), ("aria-label", "A file, or words in all files"), ("value", h.q.text.clone())]
+        on: [("input", .Seeks { text: "", how: "" })]
+    }
+    let ways: Vec<Node> = []
+    for (how, picture, name, on) in [("exact", "case-sensitive", "Large and small letters differ", h.q.exact), ("word", "whole-word", "Whole words", h.q.word), ("pattern", "regex", "It is a pattern", h.q.pattern)] {
+        ways.push(tool(picture, name, .Seeks { text: "", how: how.clone() }, if on { "on" } else { "" }).with("aria-pressed", if on { "true" } else { "false" }))
+    }
+    let kids: Vec<Node> = [el("div", "hunt", [icon("search", "mute"), .El(field), el("span", "ways", ways)]).with("role", "search").keyed("hunt")]
+    let rows: Vec<Node> = []
+    if h.q.text.trim() == "" {
+        tree(m, r, "", 0, mut rows)
+        if rows.is_empty() { rows.push(words("p", "mute", "Looking for the files.")) }
+        kids.push(el("div", "tree", rows).keyed("tree"))
+        return kids
+    }
+    // By their names first.
+    let named: Vec<str> = []
+    let matcher = fuzzy.Matcher.new(.Smart)
+    for x in matcher.rank_lines(h.q.text, r.files.view_of(), 12, .Fuzzy) { named.push(r.files[x.index].clone()) }
+    if !named.is_empty() {
+        kids.push(words("h4", "", "Files").keyed("h files"))
+        for n in named { rows.push(leaf(m, n, n, 0)) }
+        kids.push(el("div", "tree", rows).keyed("named"))
+    }
+    if h.q.text.trim().len() < 2 { return kids }
+    kids.push(el("h4", "", [text("In the text"), if h.asked is .Some(_) { icon("loader-circle", "spin") } else { text("") }]).keyed("h text"))
+    let .Some(got) = h.got else { return kids }
+    if got.why != "" { kids.push(words("p", "mute", got.why).keyed("why")) }
+    if got.all.is_empty() { kids.push(words("p", "mute", "These words are in no file.").keyed("none")); return kids }
+    let files: u64 = 0
+    let i: u64 = 0
+    let found: Vec<Node> = []
+    while i < got.all.len() {
+        let path = got.all[i].path.clone()
+        let some: Vec<Node> = []
+        while i < got.all.len() && got.all[i].path == path { some.push(passage(got.all[i])); i += 1 }
+        files += 1
+        found.push(el("details", "hits", [el("summary", "", [icon("file-text", "mute"), words("span", "grow cut", path), words("span", "faint num", "${some.len()}")]), el("div", "", some)]).with("open", "").keyed(path))
+    }
+    kids.push(words("p", "faint small", "${if got.more { "More than " } else { "" }}${count(got.all.len(), "line", "lines")} in ${count(files, "file", "files")}").with("role", "status").keyed("sum"))
+    kids.push(el("div", "found", found).keyed("found"))
+    kids
+}
+
+/// A line that has the words, with them marked.
+priv fn passage(p: core.Passage) -> Node {
+    let s = ""
+    let done: u64 = 0
+    // It begins where there are words.
+    let cut: u64 = 0
+    while cut < p.text.len() && (p.text.byte(cut) == ' ' || p.text.byte(cut) == '\t') { cut += 1 }
+    if !p.at.is_empty() && p.at[0].from < cut { cut = p.at[0].from }
+    done = cut
+    for x in p.at { if x.from >= done && x.to <= p.text.len() { s.push(escaped(p.text[done..x.from].clone())); s.push("<mark>${escaped(p.text[x.from..x.to].clone())}</mark>"); done = x.to } }
+    s.push(escaped(p.text[done..].clone()))
+    el("button", "hit-line", [words("span", "num faint", "${p.line}"), html("code", "cut", s)]).when("click", .Look { path: p.path.clone(), line: p.line })
+}
+
+// One file
+
+/// Where the browser gets a file as it is.
+fn Room.raw(r: Room, path: str) -> str {
+    let s = ""
+    std.url.encode_component(mut s, path)
+    "${r.base()}/raw/$s"
+}
+
+/// What can be done with a file, beside its name.
+priv fn file_acts(m: Model, r: Room, path: str) -> Vec<Node> {
+    if path == "" { return [] }
+    let out: Vec<Node> = []
+    let plain = m.open.any({ k => k == "plain $path" })
+    if look_of(path) != "text" && has_text(path) { out.push(tool(if plain { "eye" } else { "code" }, if plain { "Show how it looks" } else { "Show how it is written" }, .Fold("plain $path"))) }
+    out.push(tool("copy", "Copy its path", .Copy(path.clone())))
+    out.push(el("a", "tool wide", [icon("download")]).with("href", "${r.raw(path)}?keep").with("download", "").with("aria-label", "Keep a copy").with("title", "Keep a copy"))
+    if m.pref("editor") != "none" && r.hub == "" { out.push(opens_in(m, r, path)) }
+    out
+}
+
+/// What is in a file: as it looks, or line by line.
+priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
+    let kind = if m.open.any({ k => k == "plain $path" }) { "text" } else { look_of(path) }
+    let at = escaped(r.raw(path))
+    let name = escaped(path)
+    match kind {
+        "picture" => return [html("div", "md look", "<button class=\"pic\" data-do=\"large\" aria-label=\"Large: $name\"><img src=\"$at\" alt=\"$name\"></button>")]
+        "film" => return [html("div", "md look", "<video class=\"plays\" controls preload=\"metadata\" src=\"$at\" title=\"$name\"></video>")]
+        "sound" => return [html("div", "md look", "<audio class=\"plays\" controls preload=\"metadata\" src=\"$at\" title=\"$name\"></audio>")]
+        "pdf" => return [html("div", "look whole", "<iframe src=\"$at\" title=\"$name\"></iframe>")]
+        // It runs behind the same wall as a page that an agent shows.
+        "page" => return [html("div", "look whole", "<iframe src=\"$at\" sandbox=\"allow-scripts\" title=\"$name\"></iframe>")]
+        "other" => return [el("p", "mute", [text("This is no file to read here. "), el("a", "", [text("Keep a copy")]).with("href", "${r.raw(path)}?keep").with("download", "")])]
+        _ => {}
+    }
+    let .Some((of, body)) = m.body else { return [words("p", "mute", "Looking at it.")] }
+    if of != path { return [words("p", "mute", "Looking at it.")] }
+    match kind {
+        "words" => return [html("div", "md look", html_of(body, "", r.files))]
+        "drawing" => if diagram(body) is .Some(svg) { return [html("div", "md look", "<div class=\"code drawn\"><div class=\"rolls\">$svg</div></div>")] }
+        "sheet" => return sheet_of(body, if std.text.lower(path).ends_with(".tsv") { '\t' } else { ',' })
+        _ => {}
+    }
+    let all = body.split("\n")
+    if all[all.len() - 1] == "" { let _ = try all.pop() }
+    let lines = all[..std.num.min(all.len(), LINES)].to_vec()
+    let s = ""
+    let colors = colored(ending_of(path), lines)
+    for n in 0..colors.len() { s.push("<div ${if n + 1 == line { "class=\"l here\" data-name=\"line\"" } else { "class=l" }}><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
+    [words("p", "faint small", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"), html("div", "diff", s)]
+}
+
+/// The cells of a table in text: what stands between marks may hold a comma, a mark twice, or a new line.
+fn cells_of(text: str, comma: u8) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '"' && cell == "" {
+            let end = i + 1
+            while true {
+                end = std.text.find_from(text, "\"", end) ?? text.len()
+                if end + 1 < text.len() && text.byte(end + 1) == '"' { end += 2 } else { break }
+            }
+            cell = text[i + 1..std.num.min(end, text.len())].clone().replace("\"\"", "\"")
+            i = end + 1
+            continue
+        }
+        if b == comma { row.push(cell); cell = ""; i += 1; continue }
+        if b == '\n' || b == '\r' {
+            row.push(cell)
+            out.push(row)
+            row = []
+            cell = ""
+            i += if b == '\r' && i + 1 < text.len() && text.byte(i + 1) == '\n' { 2 } else { 1 }
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && text.byte(end) != comma && text.byte(end) != '\n' && text.byte(end) != '\r' { end += 1 }
+        cell.push(text[i..end])
+        i = end
+    }
+    if cell != "" || !row.is_empty() { row.push(cell); out.push(row) }
+    out
+}
+
+priv fn sheet_of(body: str, comma: u8) -> Vec<Node> {
+    let all = cells_of(body, comma)
+    if all.is_empty() { return [words("p", "mute", "There is nothing in it.")] }
+    let wide: u64 = 0
+    for r in all { wide = std.num.max(wide, r.len()) }
+    let s = ""
+    for n in 0..std.num.min(all.len(), ROWS + 1) {
+        let tag = if n == 0 { "th" } else { "td" }
+        s.push("<tr><td class=\"num faint\">${if n == 0 { "" } else { "$n" }}</td>")
+        for k in 0..wide { let c = if k < all[n].len() { all[n][k].clone() } else { "" }; s.push("<$tag${if n > 0 && is_number(c) { " align=\"right\"" } else { "" }}>${escaped(c)}</$tag>") }
+        s.push("</tr>")
+    }
+    [words("p", "faint small", "${count(all.len() - 1, "row", "rows")}, ${count(wide, "column", "columns")}${if all.len() > ROWS + 1 { "; the first $ROWS rows" } else { "" }}"), html("div", "md look sheet", "<table>$s</table>")]
+}
+priv fn is_number(s: str) -> bool { let t = s.trim().replace(",", "").replace("%", ""); let n: Option<f64> = try std.num.parse_f64(t); t != "" && n is .Some(_) }
+
+/// The way to a file, each folder by itself.
+priv fn crumbs(path: str) -> Vec<Node> {
+    let i = std.text.rfind(path, "/") ?? return [words("b", "cut", path)]
+    [words("span", "mute cut", "${path[..i]}/"), words("b", "cut", path[i + 1..])]
+}
+
+/// A page of its own.
+fn file_page(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
+    if path == "" { return paper(top(m, [badge(m, r), words("span", "cut", "Files of ${r.name}")], [tool("git-commit-horizontal", "What landed", .Go(.Landed { room: r.who.clone(), id: "" }))]), folders(m, r), "file") }
+    let acts = file_acts(m, r, path)
+    acts.push(tool("folder", "All files", .Go(.File { room: r.who.clone(), path: "" })))
+    let name: Vec<Node> = [icon("file-text")]
+    for n in move crumbs(path) { name.push(n) }
+    paper(top(m, name, acts), file_body(m, r, path, line), "file")
+}
+
+/// The same beside a thread.
+fn files_beside(m: Model, r: Room) -> Vec<Node> {
+    let (path, line) = (m.sight.path.clone(), m.sight.line)
+    if path == "" { return folders(m, r) }
+    let head: Vec<Node> = [tool("chevron-left", "All files", .Look { path: "", line: 0 }), el("span", "way", crumbs(path)), el("span", "grow", [])]
+    for n in move file_acts(m, r, path) { head.push(n) }
+    let kids: Vec<Node> = [el("div", "head", head).keyed("head")]
+    for n in move file_body(m, r, path, line) { kids.push(n) }
+    kids
+}

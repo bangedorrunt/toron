@@ -13,7 +13,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     let seat = r.captain_of(t)
     let how = r.stands(t, r.waits())
     let rows = m.said_rows(r, t)
-    if m.within is .Some(s) && s.text.trim() != "" { let _ = mark_all(mut rows, s.text, s.at) }
+    if m.within is .Some(s) && !s.beside && s.text.trim() != "" { let _ = mark_all(mut rows, s.text, s.at) }
     rows.push(trouble(m, r))
     if how is .Work { rows.push(now_line(m, r, t)); for n in move changing(m, r, r.seats_of(t)) { rows.push(n) } }
     let wait = r.needs(t)

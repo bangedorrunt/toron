@@ -6,7 +6,7 @@ pub fn view(m: Model) -> Node {
     let bare = m.rooms.is_empty()
     let beside = m.panel && m.at is .Thread { .. }
     let class = "app"
-    if beside { class.push(" panel") }
+    if beside { class.push(if m.full { " panel full" } else { " panel" }) }
     if bare { class.push(" bare in") } else if m.inside { class.push(" in") }
     if m.yes("bare") { class.push(" alone") }
     let kids: Vec<Node> = [side(m), el("div", "page", [el("div", "view", page(m)).keyed(page_key(m.at))]), el("div", "beside", if beside { [panel(m)] } else { [] })]
@@ -25,13 +25,14 @@ pub fn view(m: Model) -> Node {
 /// The sizes you chose, as the style sheet takes them.
 priv fn vars(m: Model) -> str {
     let font = m.pref("code_font").replace("\"", "").replace(";", "").replace("\\", "")
-    "--side:${m.pref("side")}px;--ui:${m.pref("ui")};--text:${m.pref("size")}px;--code:${m.pref("code_size")}px${if font == "" { "" } else { ";--mono:\"$font\"" }}"
+    let wide = if m.pref("beside") == "" { "" } else { "--wide:${m.pref("beside")}px;" }
+    "$wide--side:${m.pref("side")}px;--ui:${m.pref("ui")};--text:${m.pref("size")}px;--code:${m.pref("code_size")}px${if font == "" { "" } else { ";--mono:\"$font\"" }}"
 }
 
 priv fn page_key(at: Place) -> str {
     match at {
         .Home { .. } => "home", .Thread { room, ask } => "t$room/$ask", .Captain { room, seat } => "c$room/$seat", .Fresh(room) => "f$room"
-        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path, .. } => "$room $path", .Settings { .. } => "settings"
+        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path, .. } => "$room $path", .Landed { room, id } => "l$room/$id", .Settings { .. } => "settings"
     }
 }
 
@@ -46,6 +47,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Routine { room, id } => routine_page(m, m.room_of(room), id)
         .Recipe { room, id } => recipe_page(m, m.room_of(room), id)
         .File { room, path, line } => file_page(m, m.room_of(room), path, line)
+        .Landed { room, id } => landed_page(m, m.room_of(room), id)
         .Settings { tab, room } => settings(m, tab, room)
     }
 }

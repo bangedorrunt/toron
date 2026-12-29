@@ -51,9 +51,13 @@ pub fn Browser.open(wide: u64, high: u64, phone: bool, dark: bool = true) -> Bro
     b
 }
 
+/// The last things that were done to the page, for whoever has to find out why it stopped.
+priv const DID: str = "window.did = []; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true)"
+
 /// With the example in it.
 pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let b = Browser.open(wide, high, phone, dark)?
+    let _ = b.js(DID)?
     let _ = b.js("document.getElementById('fill').click()")?
     b.waits("document.querySelectorAll('.card').length > 3")?
     std.time.sleep(std.time.millis(1200))
@@ -85,7 +89,7 @@ pub fn Browser.waits(b: Browser, what: str) needs { std.sys.Net, std.sys.Env, st
 
 /// Says why it goes no further, with what the page complained of and a picture of it.
 pub fn Browser.stops(b: Browser, why: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    std.sys.Stdio.eprintln("$why\nIt complained of: ${std.text.join((b.complaints() ?? []), "\n")}")
+    std.sys.Stdio.eprintln("Done last: ${b.js("return (window.did ?? []).join(', ')")?}\n$why\nIt complained of: ${std.text.join((b.complaints() ?? []), "\n")}")
     b.picture("stopped-${why.len()}")?
     fail Broken { why: why.clone() }
 }

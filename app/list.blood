@@ -220,7 +220,7 @@ fn Model.leaves(mut m: Model, was: Place) {
 fn Model.stands_yet(m: Model, p: Place) -> bool {
     match p {
         .Thread { room, ask } => m.room_of(room).thread(ask) is .Some(_)
-        .Captain { room, .. } | .Fresh(room) | .Agents(room) | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .Some(_)
+        .Captain { room, .. } | .Fresh(room) | .Agents(room) | .File { room, .. } | .Landed { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .Some(_)
         _ => true
     }
 }
@@ -311,9 +311,16 @@ fn Model.remembers(m: Model, r: Room, seat: u64) -> Vec<Deed> {
 /// beside it.
 fn Model.deeds_here(m: Model) -> Vec<Deed> {
     let out: Vec<Deed> = []
+    let (about, _) = m.about()
+    if m.room(about) is .Some(i) {
+        let name = m.rooms[i].name.clone()
+        out.push(Deed { name: "Files of $name", about: "Its folders, and what each file holds", picture: "folder", msg: .Look { path: "", line: 0 } })
+        out.push(Deed { name: "Find words in all files", about: "In the text of everything in $name", picture: "search", msg: .Seeks { text: "", how: "open" } })
+        out.push(Deed { name: "What landed in $name", about: "Commit by commit, whoever brought it", picture: "git-commit-horizontal", msg: .Go(.Landed { room: about, id: "" }) })
+    }
     let .Thread { room, ask } = m.at.clone() else { return out }
     for d in m.deeds(m.at) { if d.msg == .Menu(.Later) { for x in flow.menu(m.offers(), m.clock, m.now) { out.push(Deed { name: "Later: ${x.label}", about: m.hour(x.hint), picture: "clock", msg: .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) } }) }; out.push(Deed { name: "Later: another time", picture: "clock", msg: .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false } }) } else { out.push(d.clone()) } }
-    for (tab, name) in [(Tab.Crew, "Crew"), (Tab.Changes, "Changes"), (Tab.Mail, "Mail"), (Tab.Panes, "Panes")] { out.push(Deed { name: "Show ${std.text.lower(name)}", picture: "panel-left", msg: .Side(tab) }) }
+    for (tab, name) in [(Tab.Crew, "Crew"), (Tab.Changes, "Changes"), (Tab.Files, "Files"), (Tab.Mail, "Mail"), (Tab.Panes, "Panes")] { out.push(Deed { name: "Show ${std.text.lower(name)}", picture: "panel-left", msg: .Side(tab) }) }
     out
 }
 

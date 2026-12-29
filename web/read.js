@@ -17,6 +17,9 @@ export function reads(root, app, move) {
   let did = root.dataset.hand ?? '', want = null
   const does = {
     see(name) { want = { name, until: Date.now() + 4000 }; look() },
+    into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
+    // What changed comes up beside a thread only where there is room for both.
+    side() { if (innerWidth > 1000) app.event('side', null) },
     turn(by) {
       const chat = $('.chat')
       if (!chat) return
@@ -36,6 +39,7 @@ export function reads(root, app, move) {
     if (!want) return
     const n = want.name === 'mark' ? $('mark.on') : named(want.name)
     if (!n) { if (Date.now() > want.until) want = null; return }
+    if (want.into) { want = null; n.focus(); n.select?.(); return }
     if (want.name !== 'mark') { n.classList.remove('here'); void n.offsetWidth; n.classList.add('here'); setTimeout(() => n.classList.remove('here'), 1600) }
     want = null
     if (n.tagName === 'DETAILS') n.open = true
@@ -112,17 +116,22 @@ export function reads(root, app, move) {
   bar.className = 'marks g thick'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'What to do with what you marked')
   const button = (name, what, go) => { const b = bar.appendChild(document.createElement('button')); b.className = 'pk'; b.append(Object.assign(document.createElement('span'), { className: 'i', innerHTML: `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>` }), what); b.addEventListener('click', go); return b }
   let said = null
-  button('text-quote', 'Quote', () => { const s = said; hide(); if (s) app.event('quote', s.at, s.text) })
+  // Lines of a change that are marked are taken like those you press.
+  const about = button('message-square-plus', 'Say something about it', () => { const [a, z] = said?.lines ?? []; hide(); getSelection()?.removeAllRanges(); if (a) { app.event('click', a); if (z !== a) app.event('shift+click', z) } })
+  const quote = button('text-quote', 'Quote', () => { const s = said; hide(); if (s) app.event('quote', s.at, s.text) })
   button('copy', 'Copy', () => { navigator.clipboard?.writeText(chosen(app)?.text ?? said?.text ?? '').catch(() => {}); hide() })
   const from = button('volume-2', 'Read from here', () => { const s = said; hide(); if (s) { start = s.range; app.event('aloud', s.at) } })
   bar.addEventListener('pointerdown', ev => ev.preventDefault())
   function hide() { if (bar.isConnected) bar.remove() }
   function marks() {
     const s = getSelection(), text = String(s ?? '').trim(), node = s?.anchorNode
-    const at = (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.('[data-quotes]')
+    const near = q => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(q), at = near('[data-quotes]') ?? near('.beside .diff')
     if (!text || !at || !root.contains(at) || !at.contains(s.focusNode)) return hide()
-    said = { at, text, range: s.getRangeAt(0).cloneRange() }
-    from.hidden = root.dataset.aloud !== 'yes' || !globalThis.speechSynthesis
+    const change = at.matches('.diff'), range = s.getRangeAt(0).cloneRange()
+    said = { at, text, range, lines: change ? [...at.querySelectorAll('.l[data-row]')].filter(l => range.intersectsNode(l)) : [] }
+    if (change) { said.lines = said.lines.length ? [said.lines[0], said.lines.at(-1)] : [] }
+    about.hidden = !said.lines.length; quote.hidden = change
+    from.hidden = change || root.dataset.aloud !== 'yes' || !globalThis.speechSynthesis
     document.body.append(bar)
     const r = said.range.getBoundingClientRect(), under = r.top < 70 || matchMedia('(hover: none)').matches
     bar.style.left = Math.max(10, Math.min(r.left + r.width / 2 - bar.offsetWidth / 2, innerWidth - bar.offsetWidth - 10)) + 'px'

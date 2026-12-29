@@ -18,6 +18,8 @@ export function laid(el, html) {
   el.innerHTML = html
   for (const i of el.querySelectorAll('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
   el.querySelectorAll('iframe[data-page]').forEach(shows)
+  // The example has its files with it.
+  if (typeof framed === 'function') for (const x of el.querySelectorAll('[src^="p/"]')) x.src = 'data:image/svg+xml,' + encodeURIComponent(framed(x.getAttribute('src')))
   el.querySelectorAll('.code').forEach((c, i) => was[i]?.length && c.classList.add(...was[i]))
 }
 
@@ -160,7 +162,7 @@ export function says(root, app) {
 
   // ---- a picture as large as it goes
   function large(from) {
-    const all = [...root.querySelectorAll('.chat .pic img, .chat .plays:is(video), .chat svg.dia')], veil = document.createElement('div')
+    const all = [...(from.closest('.scroll') ?? root).querySelectorAll('.pic img, .plays:is(video), svg.dia')], veil = document.createElement('div')
     let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia'))), zoom = 1, x = 0, y = 0, pic
     veil.className = 'big'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true')
     const tool = (icon, name, go) => { const b = Object.assign(document.createElement('button'), { className: 'tool g', title: name, ariaLabel: name, innerHTML: drawn(icon), onclick: go }); return b }
@@ -174,6 +176,7 @@ export function says(root, app) {
     const show = by => {
       at = (at + by + all.length) % all.length; zoom = 1; x = y = 0
       const now = all[at].cloneNode(true)
+      for (const k of now.matches('img') ? ['width', 'height'] : []) now.removeAttribute(k)
       if (pic) pic.replaceWith(now); else veil.append(now)
       pic = now; pic.draggable = false
       pic.onerror = () => { name.textContent = 'This picture does not open.' }

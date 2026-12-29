@@ -332,7 +332,7 @@ test "what an answer names opens where it is said, once the names of the files a
     m.on(.RunLine("cargo test"))
     assert m.out[0].path == "p/1/act" && m.out[0].body == .Some("$$ cargo test") && m.panel && m.tab == .Panes && m.polls().contains("p/1/act")
     m.on(.Ref("src/a.rs:2"))
-    assert m.at == .File { room: "1", path: "src/a.rs", line: 2 }
+    assert m.panel && m.tab == .Files && m.seen_file() == .Some(("1", "src/a.rs", 2)) && m.at is .Thread { .. }
     m.reply(m.out[m.out.len() - 1].id, true, "one\ntwo\nthree\n")
     assert m.says("<div class=\"l here\" data-name=\"line\"><span>2</span>") && m.hand == "see line"
 }
