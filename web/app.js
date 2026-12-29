@@ -1,13 +1,12 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
 // not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`,
-// what can be done with what was said in `said.js`, how you write in `write.js`, and how you like it in `like.js`.
+// what can be done with what was said in `said.js`, and how you write in `write.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
 import { reads } from './read.js'
 import { edge, edits, writes } from './write.js'
 import { laid, says } from './said.js'
-import { likes } from './like.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -132,7 +131,7 @@ export async function open(wasm, root, out) {
   // How far the clocks are ahead, and each change of that in the next ten years.
   const ahead = ms => -60 * new Date(ms).getTimezoneOffset(), turns = []
   for (let d = -1, was; d < 3653; d++, was = turns.at(-1)[1]) { let b = Date.now() + d * 864e5, a = b - 864e5; const now = ahead(b); if (now === was) continue; while (d >= 0 && b - a > 1000) { const c = (a + b) / 2; if (ahead(c) === now) b = c; else a = c }; turns.push([Math.floor(b / 1000), now]) }
-  tell('zone', clock.timeZone ?? '', (clock.hour12 ? '12' : '24') + (/Mac|iP(hone|ad)/.test(navigator.platform) ? ' apple' : ''), turns.map(t => t.join(' ')).join())
+  tell('zone', clock.timeZone ?? '', clock.hour12 ? '12' : '24', turns.map(t => t.join(' ')).join())
   const page = {
     draw,
     clock: soon,
@@ -370,9 +369,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   moves(root, app)
   says(root, app)
   reads(root, app, move)
-  const says_so = why => { tell(why); setTimeout(() => tell(''), 6000) }
-  writes(root, app, says_so)
-  likes(root, app, says_so)
+  writes(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
   listen(root, app)
   app.draw()
   follow(app, tell, () => rings().catch(() => {}))

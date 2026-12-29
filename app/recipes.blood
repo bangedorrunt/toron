@@ -91,7 +91,7 @@ priv fn recipe_line(m: Model, r: Room, i: u64) -> Node {
     let one = flow.Recipe.of(r.world.recipes[i].text) ?? flow.Recipe { name: r.world.recipes[i].name.clone() }
     let who = r.who.clone()
     let last = r.last_job(i)
-    let about = "${count(one.steps.len(), "step", "steps")} · ${if one.when == "" { "" } else { "${when_words(one.when, m.halves())} · " }}${r.name}"
+    let about = "${count(one.steps.len(), "step", "steps")} · ${if one.when == "" { "" } else { "${when_words(one.when, m.twelve)} · " }}${r.name}"
     let state = if last is .Some(j) { el("small", "faint", [text("${job_word(r, j)}, "), moment(r.times.raised[r.world.jobs[j].head])]) } else { words("small", "faint", "Has not run yet") }
     let go = Msg.Go(.Recipe { room: who.clone(), id: .Some(i) })
     el("div", "set routine", [
@@ -123,7 +123,7 @@ fn recipe_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     if there is .Some(k) && id is .Some(i) {
         acts.push(tool("trash-2", "Delete", .Ask { kind: .Sure { title: "Delete “${k.name}”?", about: "It can't be run any more, and its schedule ends. Runs under way go on, and the threads of old ones stay.", yes: "Delete", does: .Recipe { room: r.who.clone(), id: i } }, hub: "", back: false }))
         kids.push(words("h1", "", k.name))
-        if one.when != "" { kids.push(words("p", "mute", "Starts by itself: ${when_words(one.when, m.halves())}. You can pause that under Automations.")) }
+        if one.when != "" { kids.push(words("p", "mute", "Starts by itself: ${when_words(one.when, m.twelve)}. You can pause that under Automations.")) }
         if one.about != "" { kids.push(words("p", "mute", one.about)) }
         // Running it.
         if kept {

@@ -30,16 +30,6 @@ const pieces = {
   async lists() { const { listContinuationForEnter: n, listIndentForTab: i, listOutdentForTab: o } = await of('packages/client-runtime/src/composerEditor/listContinuation.ts'); return (how, text, a, b) => { const e = how === 'new' ? a === b ? n(text, +a) : null : (how === 'in' ? i : o)(text, +a, +b); return e ? `${e.cursorAfter} ${text.slice(0, e.start)}${e.replacement}${text.slice(e.end)}` : '-' } },
   async linked() { const { sanitizeLinkedPrompt: f } = await of('packages/shared/src/promptLinks.ts'); return raw => { const p = f(raw); return `${p.hiddenCharacters} ${p.text}` } },
   async titled() { const { extractFenceTitle: f } = await of('apps/web/src/components/chat/MarkdownCodeBlock.logic.ts'); return info => f(info) ?? '' },
-  async themes() {
-    const { parseThemeImport: f } = await of('packages/shared/src/vscodeThemeImport.ts'), { themeColorToHex: hex } = await of('packages/shared/src/themeColors.ts')
-    // Colors that t3code made up itself, where the theme says none, are its own business.
-    const all = text => { const s = text.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, ''); return k => new RegExp('"' + k.replace('.', '\\.') + '": "#?(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})"').test(s) }
-    return text => {
-      let t; try { t = f(text) } catch { return 'none' }
-      const has = all(text), c = k => (hex(t.colors[k]) ?? t.colors[k]).toLowerCase(), code = t.syntax?.[t.appearance] ?? {}, ink = k => (code[k]?.color ?? '-').toLowerCase()
-      return [t.appearance, c('canvas'), has('editorWidget.background') || has('dropdown.background') ? c('surfaceRaised') : '-', c('text'), c('accent'), ink('keyword'), ink('string'), ink('comment'), ink('number'), ink('type'), ink('function')].join(' ')
-    }
-  },
   async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },

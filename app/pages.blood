@@ -116,12 +116,12 @@ priv fn found(m: Model, q: str) -> Vec<Node> {
     for (key, _, name, about, _) in pages() {
         let rows: Vec<Node> = []
         for p in prefs() {
-            if p.page != key || p.reach is .Only || !m.serves(p.key) { continue }
+            if p.page != key || p.reach is .Only { continue }
             let all = "$name ${p.name} ${p.about}"
             if p.kind is .Pick(some) { for (_, what) in some { all.push(" $what") } }
             if std.text.lower(all).contains(q) { rows.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) }
         }
-        if key == "keys" { for c in m.keyed_things() { if std.text.lower("${c.name} shortcut key").contains(q) { rows.push(key_row(m, c)) } } }
+        if key == "keys" { for c in commands() { if std.text.lower("${c.name} shortcut key").contains(q) { rows.push(key_row(m, c)) } } }
         if rows.is_empty() && !std.text.lower("$name $about").contains(q) { continue }
         out.push(el("button", "lab go-to", [text(name), icon("chevron-right")]).when("click", .Go(.Settings { tab: key.clone() })))
         for r in move rows { out.push(r) }
@@ -135,14 +135,14 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     if tab == "project" { return project_page(m, m.room_of(room)) }
     if tab == "machine" { return machine_page(m, room) }
     let any = false
-    for p in prefs() { if p.page == open && m.serves(p.key) { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
+    for p in prefs() { if p.page == open { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
     if any {
         kids.push(words("p", "faint", match open { "fresh" | "work" => "This holds for every project${if m.hubs.len() > 1 { " on each of your machines" } else { "" }}. A project can have its own: open it under Projects.", _ => "These stay on this device; each of your devices has its own." }))
         return kids
     }
     match open {
         "keys" => {
-            for c in m.keyed_things() { kids.push(key_row(m, c)) }
+            for c in commands() { kids.push(key_row(m, c)) }
             kids.push(words("p", "faint", "Press a key to change it, then the new one. Escape leaves it as it was. Digits answer a question that is open."))
         }
         "agents" => for h in m.hubs {
@@ -270,6 +270,32 @@ priv fn moves(m: Model, r: Room) -> Vec<Node> {
     } else if m.far(r.hub) is .Some(x) && x.away {
         out.push(set_line("Go on without ${m.machine(r.hub)}", "For a project that lived here before, when that machine is lost.", btn("It is lost", "sm bad", .Ask { kind: .Sure { title: "Is ${m.machine(r.hub)} lost?", about: "${r.name} goes on here with what it had when it left. What was done over there since is not in it. Should that machine come back, the project ends there.", yes: "It is lost", does: .Move { room: r.who.clone(), to: "", lost: true } }, hub: "", back: false })).keyed("lost"))
     }
+    out
+}
+
+// Keys
+
+/// A shortcut and what sets it.
+priv fn key_row(m: Model, c: Command) -> Node {
+    let now = m.bound(c)
+    let own = m.own("key/${c.id}") is .Some(_)
+    let wait = m.hears == .Some(c.id.clone())
+    let twice = ""
+    for x in commands() { if x.id != c.id && now != "" && m.bound(x) == now { twice = x.name.clone() } }
+    let name: Vec<Node> = [text(c.name)]
+    if own { name.push(tool("rotate-ccw", "${c.name}: as it was", .Unset { spot: .Here, key: "key/${c.id}" }, "undo")) }
+    el("div", "set", [
+        el("span", "grow", [el("span", "named", name), words("small", if twice != "" { "warn" } else { "" }, if twice != "" { "Also: $twice. Only the first one works." } else { "" })])
+        if now != "" && !wait { tool("x", "No key for ${c.name}", .Put { spot: .Here, key: "key/${c.id}", value: "none" }) } else { text("") }
+        el("button", if wait { "keycap on" } else { "keycap" }, if wait { [text("Press a key")] } else { key_words(now) }).with("aria-label", "Key for ${c.name}: ${if now == "" { "none" } else { now }}").when("click", .Hear(c.id.clone()))
+    ]).keyed("key ${c.id}")
+}
+
+/// A key as its caps.
+fn key_words(key: str) -> Vec<Node> {
+    if key == "" { return [words("span", "faint", "none")] }
+    let out: Vec<Node> = []
+    for part in key.split("+") { out.push(words("kbd", "", match part { "mod" => "⌘/Ctrl", "shift" => "⇧", "alt" => "⌥/Alt", "Enter" => "⏎", "ArrowDown" => "↓", "ArrowUp" => "↑", "" => "+", _ => std.text.upper(part) })) }
     out
 }
 

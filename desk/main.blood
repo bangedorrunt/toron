@@ -80,9 +80,7 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.stale = false
     d.model.now = std.time.wall_ns() / 1_000_000
     d.clocks.now = d.model.now
-    d.clocks.twelve = d.model.halves()
-    d.model.apple = d.mac
-    d.model.readies()
+    d.clocks.twelve = d.model.twelve
     d.shown = d.told(app.view(d.model))
     let html: Vec<(str, str)> = if d.mac { [("data-window", ""), ("data-mac", "")] } else { [("data-window", "")] }
     let more: Vec<app.Node> = []

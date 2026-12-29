@@ -14,26 +14,19 @@ pub fn view(m: Model) -> Node {
     if m.menu is .None && m.dialog is .None { kids.push(rests(m)) }
     kids.push(switcher(m))
     kids.push(undone(m))
-    kids.push(el("div", "aloud-only", [text(m.call)]).with("role", "status").with("aria-live", "polite").keyed("call"))
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
     let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
-    all = all.with("data-night", if m.pref("night") == "" { m.pref("theme") } else { m.pref("night") }).with("data-ring", m.ring)
-    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
 /// The sizes you chose, as the style sheet takes them.
 priv fn vars(m: Model) -> str {
-    let named = [("--mono", "code_font", ""), ("--font", "own_font", ",-apple-system,sans-serif"), ("--type", "write_font", ",var(--font)")]
-    let more = ""
-    for (name, key, rest) in named { let font = m.pref(key).replace("\"", "").replace(";", "").replace("\\", ""); if font != "" { more.push(";$name:\"$font\"$rest") } }
-    if m.pref("theme") == "own" { more.push(";${Paint.of(m.pref("own_day")).vars(false)}") }
-    if m.pref("night") == "own" || m.pref("night") == "" && m.pref("theme") == "own" { more.push(";${Paint.of(m.pref("own_night")).vars(true)}") }
-    if m.pref("behind") != "" { more.push(";--dim:${m.pref("dim")}%") }
+    let font = m.pref("code_font").replace("\"", "").replace(";", "").replace("\\", "")
     let wide = if m.pref("beside") == "" { "" } else { "--wide:${m.pref("beside")}px;" }
-    "$wide--side:${m.pref("side")}px;--ui:${m.pref("ui")};--text:${m.pref("size")}px;--code:${m.pref("code_size")}px$more"
+    "$wide--side:${m.pref("side")}px;--ui:${m.pref("ui")};--text:${m.pref("size")}px;--code:${m.pref("code_size")}px${if font == "" { "" } else { ";--mono:\"$font\"" }}"
 }
 
 priv fn page_key(at: Place) -> str {
@@ -71,9 +64,7 @@ fn top(m: Model, move name: Vec<Node>, move acts: Vec<Node>, menu: Option<Menu> 
     }
     kids.push(title)
     kids.push(el("span", "grow wide", []))
-    let told: Vec<Node> = []
-    for n in move acts { told.push(m.hint(n)) }
-    kids.push(if told.is_empty() { el("span", "phoneonly room", []) } else { el("div", "g lit", told) })
+    kids.push(if acts.is_empty() { el("span", "phoneonly room", []) } else { el("div", "g lit", acts) })
     el("div", "top", kids).keyed("top")
 }
 
@@ -258,9 +249,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
         }
         .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone(), d.hint)) } }
     }
-    let shown: Vec<Node> = []
-    for n in move rows { shown.push(m.hint(n)) }
-    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", shown).when("click", .Stay)]).keyed("menu")
+    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", rows).when("click", .Stay)]).keyed("menu")
 }
 
 /// What a project has to run by a press, as its settings say: a name and a command to a line.

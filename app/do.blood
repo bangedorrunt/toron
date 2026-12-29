@@ -31,12 +31,6 @@ pub enum Msg {
     Linked { text: str, project: str }
     /// Sends, and then begins a `new` one, goes to the `next` thread, or `stay`s.
     SendOn { to: To, then: str }
-    /// To the next part of the page or the one before, for who has no mouse.
-    Part { by: i64 }
-    /// Quotes what is marked. Opens a thread in a window of its own, and the project in your editor.
-    Marked
-    Window { to: str }
-    Edits
     Send { to: To }
     /// Answers with one of the words the question offered.
     Say { room: str, ask: u64, text: str }
@@ -137,9 +131,6 @@ pub enum Msg {
     /// Sets something, or lets it be as it was; `Toggle` has `one` in a list or takes it out.
     Put { spot: Spot, key: str, value: str }
     Unset { spot: Spot, key: str }
-    /// One of your own colors, and a theme that you bring.
-    Well { night: bool, key: str, color: str }
-    Themed { text: str }
     Toggle { hub: str, key: str, one: str }
     /// Takes away the word on what went wrong.
     Hush
@@ -343,10 +334,132 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Remark { i, .. } => .Remark { i, text: value.clone() }
         .Seeks { how, .. } => .Seeks { text: value.clone(), how }
         .Aside(_) => .Aside(value.clone())
-        .Well { night, key, .. } => .Well { night, key, color: value.clone() }
-        .Themed(_) => .Themed(value.clone())
         other => other
     }
+}
+
+// Keys
+
+/// Something a key does, and by which key unless you chose another.
+pub struct Command { pub id: str, pub name: str, pub key: str }
+
+fn commands() -> Vec<Command> {
+    let all: Vec<Command> = []
+    for (id, name, key) in [
+        ("find", "Search, or say what to do", "mod+k")
+        ("new", "New thread", "n")
+        ("next", "Next thread", "j")
+        ("prev", "Thread before", "k")
+        ("need", "Next thread that needs you", "u")
+        ("recent", "The threads you looked at last", "mod+e")
+        ("back", "Back to what you looked at before", "mod+[")
+        ("forth", "Forth again", "mod+]")
+        ("list", "Hide the list, or show it", "mod+b")
+        ("panel", "Crew, changes, files, mail and panes", "b")
+        ("full", "The same as large as it goes", "mod+alt+e")
+        ("files", "Files of this project", "f")
+        ("seek", "Find words in all files", "mod+shift+f")
+        ("landed", "What landed in this project", "")
+        ("changes", "Changes of this thread", "d")
+        ("model", "Choose the model", "m")
+        ("effort", "Choose how hard it thinks", "t")
+        ("crew", "Choose the crew", "c")
+        ("plan", "Plan first, on or off", "p")
+        ("stash", "Put what you write by, or take it back", "mod+s")
+        ("first", "Say the first that waits its turn at once", "mod+shift+Enter")
+        ("reword", "Change the last that waits its turn", "alt+ArrowUp")
+        ("less", "One level less thinking", "mod+shift+<")
+        ("more", "One level more thinking", "mod+shift+>")
+        ("away", "Put this thread away", "e")
+        ("later", "Show this thread later", "l")
+        ("pin", "Keep this thread on top, or not", "alt+p")
+        ("undo", "Take back what you just did to a thread", "mod+z")
+        ("up", "This thread further up, in an order of your own", "alt+shift+ArrowUp")
+        ("down", "This thread further down", "alt+shift+ArrowDown")
+        ("link", "Copy a link to this thread", "mod+shift+c")
+        ("within", "Find in this thread", "mod+f")
+        ("mine_up", "To your message before this", "mod+alt+ArrowUp")
+        ("mine_down", "To your message after this", "mod+alt+ArrowDown")
+        ("end", "To the end of this thread", "mod+ArrowDown")
+        ("stop", "Stop everybody in this thread", "mod+.")
+        ("settings", "Settings", "mod+,")
+    ] { all.push(Command { id: id.clone(), name: name.clone(), key: key.clone() }) }
+    all
+}
+
+/// The key of a command, empty when it has none.
+fn Model.bound(m: Model, c: Command) -> str { let own = m.own("key/${c.id}") ?? c.key; if own == "none" { "" } else { own } }
+
+/// What a command does on this page, if anything.
+fn Model.does(m: Model, id: str) -> Option<Msg> {
+    let (room, seat) = m.about()
+    let talks = seat != 0 && m.at is .Home { .. } | .Thread { .. }
+    let slot = Slot.Seat { room: room.clone(), seat, field: "model" }
+    match id {
+        "find" => .Some(.Find)
+        "new" => .Some(.New)
+        "next" => .Some(.Step(1))
+        "prev" => .Some(.Step(-1))
+        "settings" => .Some(.Go(.Settings { tab: "general" }))
+        "need" => .Some(.Urgent)
+        "recent" => .Some(.Recent(1))
+        "back" => .Some(.Walk(-1))
+        "forth" => .Some(.Walk(1))
+        "list" => .Some(.Put { spot: .Here, key: "bare", value: if m.yes("bare") { "no" } else { "yes" } })
+        // Once you go on writing, that key is the field's own again.
+        "undo" => if m.undoes() is .Some(u) && !(u.was.is_empty() && u.draft == "" && u.files.is_empty()) { .Some(.TakeBack) } else { .None }
+        "model" => if talks { .Some(.Runs(slot)) } else { .None }
+        "effort" => if talks && !m.efforts(m.room_of(room).hub, m.room_of(room).world.seats[seat].model).is_empty() { .Some(.Menu(.Effort)) } else { .None }
+        "less" => m.thinks(slot, -1)
+        "more" => m.thinks(slot, 1)
+        "crew" => if talks { .Some(.Menu(.Crew)) } else { .None }
+        "plan" => if m.at is .Home { .. } { .Some(.Plan) } else { .None }
+        "files" => if m.room(room) is .Some(_) { .Some(.Look { path: "", line: 0 }) } else { .None }
+        "seek" => if m.room(room) is .Some(_) { .Some(.Seeks { text: "", how: "open" }) } else { .None }
+        "landed" => if m.room(room) is .Some(_) { .Some(.Go(.Landed { room, id: "" })) } else { .None }
+        "stash" => match m.at { .Home { .. } => .Some(.Stash(.New)), .Thread { room, ask } => { let r = m.room_of(room); let t = r.thread(ask) ?? return .None; .Some(.Stash(m.writes_to(r, t))) }, _ => .None }
+        _ => {
+            let .Thread { room, ask } = m.at else { return .None }
+            let r = m.room_of(room)
+            let t = r.thread(ask) ?? return .None
+            let how = r.stands(t, r.waits())
+            match id {
+                "panel" => .Some(.Panel)
+                "full" => if m.panel { .Some(.Full) } else { .None }
+                "changes" => .Some(.Side(.Changes))
+                "away" => if how is .Done { .Some(.Away { room: room.clone(), ask, on: !m.is_away(r, t, how) }) } else { .None }
+                "later" => .Some(.Menu(.Later))
+                "pin" => .Some(.Note { room: room.clone(), ask: t[0], key: "pin", value: if m.notes(r, t[0]).pin { "" } else { "yes" } })
+                "link" => .Some(.Copy("#thread=$room/${t[0]}"))
+                "within" => .Some(.Hunt)
+                "mine_up" => .Some(.Turn(-1))
+                "mine_down" => .Some(.Turn(1))
+                "end" => .Some(.End)
+                "up" => .Some(.Shift(-1))
+                "down" => .Some(.Shift(1))
+                "first" => if r.lined(t).is_empty() { .None } else { .Some(.First) }
+                "reword" => { let all = r.lined(t); if all.is_empty() { .None } else { .Some(.Reword { room: room.clone(), ask: all[all.len() - 1] }) } }
+                "stop" => if how is .Work { .Some(.Stop { room: room.clone(), seats: r.seats_of(t) }) } else { .None }
+                _ => .None
+            }
+        }
+    }
+}
+
+/// What a key means when nothing under the cursor wants it.
+pub fn Model.key(m: Model, key: str) -> Option<Msg> {
+    if m.hears is .Some(_) { return .Some(.Heard(key.clone())) }
+    if key == "lift" { return if m.switcher is .Some(_) || !m.numbers.is_empty() { .Some(.Lifted) } else { .None } }
+    if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
+    if key == "Escape" { return if m.switcher is .Some(_) || m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else { .None } }
+    if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
+    if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
+        let r = m.room_of(room)
+        if ask < r.world.asks.len() && r.world.open(ask) && r.world.asks[ask].kind is .Reply { choices } { for i in 0..choices.len() { if key == "${i + 1}" { return .Some(.Say { room: room.clone(), ask, text: choices[i].clone() }) } } }
+    }
+    for c in commands() { if m.bound(c) == key { return m.does(c.id) } }
+    for n in 1..10u64 { if key == "mod+$n" { let all = if m.numbers.is_empty() { m.row_places() } else { m.numbers.clone() }; return if n <= all.len() { .Some(.Go(all[n - 1].clone())) } else { .None } } }
+    if key == "/" { .Some(.Find) } else { .None }
 }
 
 fn Model.go(mut m: Model, move place: Place) {
@@ -512,22 +625,6 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Asis => { if m.edits.clone() is .Some((room, ask)) { m.clears(.Waits { room, ask }) }; m.edits = .None }
         .First => if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && !r.lined(t).is_empty() { m.on(.Now { room: room.clone(), ask: r.lined(t)[0] }) } }
         .Linked { text, project } => m.linked(text, project)
-        .Part(by) => m.hands("part $by")
-        .Marked => m.hands("marked")
-        .Window(to) => m.hands("window $to")
-        .Edits => { let (room, _) = m.about(); let at = m.editor_at(m.room_of(room), ""); if at != "" { m.hands("go $at") } }
-        .Well { night, key, color } => {
-            let of = if night { "own_night" } else { "own_day" }
-            let p = Paint.of(m.pref(of))
-            if rgb_of(color) is .Some(c) { p.put(key, c); m.on(.Put { spot: .Here, key: of, value: p.word() }) }
-        }
-        .Themed(text) => if text.trim() != "" {
-            let t = theme_of(text) catch { NoTheme { why } => { m.word = why.clone(); return } }
-            m.on(.Put { spot: .Here, key: if t.night { "own_night" } else { "own_day" }, value: t.paint.word() })
-            // By day the others stay as they were, unless it was made for the day.
-            m.on(.Put { spot: .Here, key: if t.night { "night" } else { "theme" }, value: "own" })
-            m.word = "${if t.paint.name == "" { "This theme" } else { "“${t.paint.name}”" }} is what you see ${if t.night { "at night" } else { "by day" }} now"
-        }
         .SendOn { to, then } => {
             if m.blank(to) || !m.fetching.is_empty() { return }
             m.send_words(to, m.pref("busy") == "next")

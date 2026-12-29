@@ -277,14 +277,14 @@ fn tab(name: str, on: bool, move msg: Msg) -> Node { words("button", if on { "ta
 
 /// An example to begin with.
 priv fn idea(m: Model, room: str, picture: str, when: str, what: str) -> Node {
-    el("button", "set row-like", [icon(picture, "faint"), el("span", "grow", [text(when_words(when, m.halves())), words("small", "", what)]), icon("chevron-right", "faint")]).when("click", .Sketch { room: room.clone(), to: 0, when: when.clone(), words: what.clone() })
+    el("button", "set row-like", [icon(picture, "faint"), el("span", "grow", [text(when_words(when, m.twelve)), words("small", "", what)]), icon("chevron-right", "faint")]).when("click", .Sketch { room: room.clone(), to: 0, when: when.clone(), words: what.clone() })
 }
 
 /// One of them in a list: what, how often, and how it stands.
 priv fn routine_line(m: Model, r: Room, k: u64) -> Node {
     let x = r.world.routines[k]
     let who = r.who.clone()
-    let about: Vec<Node> = [text("${when_words(x.when, m.halves())} · ${r.name}")]
+    let about: Vec<Node> = [text("${when_words(x.when, m.twelve)} · ${r.name}")]
     if x.on && x.next > 0 { about.push(text(" · next ")); about.push(moment(x.next)) } else if !x.on { about.push(text(if x.when.starts_with("at ") && !x.runs.is_empty() { " · over" } else { " · paused" })) }
     el("div", if x.on { "set routine" } else { "set routine rests" }, [
         el("button", "grow", [el("span", "cut", [text(x.name)]), el("small", "", about), if x.on && x.deaf != "" { words("small", "bad", "GitHub is not heard: ${x.deaf}") } else { last_run(m, r, k) }]).when("click", .Go(.Routine { room: who.clone(), id: .Some(k) }))
@@ -328,7 +328,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     let acts: Vec<Node> = []
     let there: Option<core.Routine> = if id is .Some(i) && i < r.world.routines.len() && !r.world.routines[i].gone { .Some(r.world.routines[i].clone()) } else { .None }
     if there is .Some(x) && id is .Some(i) {
-        kids.push(el("div", "set", [el("span", "grow", [text(if x.halt is .Some(_) { "Stopped, it kept failing" } else if !x.on { "Paused" } else if x.next > 0 { "On" } else { "Ready when you are" }), el("small", "", if x.on && x.next > 0 { [text("Next "), moment(x.next)] } else { [text(when_words(x.when, m.halves()))] })]), if r.world.at_it(i) { stood("run", "loader-circle", "At work") } else { btn("Run now", "sm", .Run { room: r.who.clone(), id: i }) }, flip("On", x.on, .Rest { room: r.who.clone(), id: i, on: !x.on })]))
+        kids.push(el("div", "set", [el("span", "grow", [text(if x.halt is .Some(_) { "Stopped, it kept failing" } else if !x.on { "Paused" } else if x.next > 0 { "On" } else { "Ready when you are" }), el("small", "", if x.on && x.next > 0 { [text("Next "), moment(x.next)] } else { [text(when_words(x.when, m.twelve))] })]), if r.world.at_it(i) { stood("run", "loader-circle", "At work") } else { btn("Run now", "sm", .Run { room: r.who.clone(), id: i }) }, flip("On", x.on, .Rest { room: r.who.clone(), id: i, on: !x.on })]))
         acts.push(tool("trash-2", "Delete", .Ask { kind: .Sure { title: "Delete “${x.name}”?", about: "It does not come again. The threads it began stay.${if x.own { " Its own captain leaves with it." } else { "" }}", yes: "Delete", does: .Routine { room: r.who.clone(), id: i } }, hub: "", back: false }))
     } else {
         kids.push(words("h1", "", "New automation"))

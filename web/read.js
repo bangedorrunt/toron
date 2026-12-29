@@ -32,7 +32,6 @@ export function reads(root, app, move) {
     },
     end() { const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }) },
     place() { const bar = $('.within input'), at = first(); if (bar && at) app.event('place', bar, at.dataset.name) },
-    marked() { if (said && bar.isConnected && !quote.hidden) quote.click(); else { marks(); if (said && bar.isConnected && !quote.hidden) quote.click() } },
     quoted() { if (move.keys()) [...$$('.cite input')].pop()?.focus(); getSelection()?.removeAllRanges() },
     aloud(how) { voice[how.split(' ')[0]]?.(how.slice(how.indexOf(' ') + 1)) },
   }
