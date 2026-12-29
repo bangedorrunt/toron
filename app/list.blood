@@ -6,7 +6,7 @@ namespace app
 
 const TAKE_BACK: i64 = 5_000
 
-struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", until: i64 }
+struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", files: Vec<str> = [], until: i64 }
 /// What was noted under `key` before, and what is now.
 struct Was { hub: str, key: str, was: str, now: str }
 
@@ -25,7 +25,7 @@ fn Model.notes_it(mut m: Model, hub: str, key: str, value: str, what: str) {
 
 /// The same thing done to one more thread is taken back together with the first.
 fn Model.did(mut m: Model, move u: Undone) {
-    if m.undo.clone() is .Some(old) && old.until > m.now && old.what == u.what && u.draft == "" && !u.was.is_empty() {
+    if m.undo.clone() is .Some(old) && old.until > m.now && old.what == u.what && u.draft == "" && u.files.is_empty() && !u.was.is_empty() {
         let all = old.was.clone()
         for w in u.was { all.push(w.clone()) }
         u.was = all
@@ -42,13 +42,13 @@ fn Model.takes_back(mut m: Model) {
     let u = m.undoes() ?? return
     m.undo = .None
     for w in u.was { if m.noted(w.hub, w.key) == w.now { m.remember(w.hub, w.key, w.was) } }
-    if u.draft != "" && m.draft(.New) == "" { m.set_draft(.New, u.draft) }
+    if (u.draft != "" || !u.files.is_empty()) && m.draft(.New) == "" && m.files_to(.New).is_empty() { m.writes(.New, u.draft, u.files) }
 }
 
 fn undone(m: Model) -> Node {
     let u = m.undoes() ?? return text("")
     let kids: Vec<Node> = [words("span", "grow cut", if u.n > 1 { "${u.what}: ${u.n}" } else { u.what })]
-    if !u.was.is_empty() || u.draft != "" { kids.push(btn("Take it back", "sm ghost", .TakeBack)) }
+    if !u.was.is_empty() || u.draft != "" || !u.files.is_empty() { kids.push(btn("Take it back", "sm ghost", .TakeBack)) }
     el("div", "undone g thick", kids).with("role", "status").with("data-until", "${u.until}").keyed("undone")
 }
 
@@ -57,7 +57,7 @@ fn undone(m: Model) -> Node {
 /// What a row says beside the name of its thread and how that stands.
 const PARTS: [(str, str); 6] = [("project", "Project"), ("captain", "Captain"), ("machine", "Machine"), ("model", "Model"), ("changes", "What it changed"), ("age", "When something last happened")]
 
-fn Model.shows(m: Model, part: str) -> bool { m.pref("parts").split(",").contains(part) }
+fn Model.shows(m: Model, part: str, of: str = "parts") -> bool { m.pref(of).split(",").contains(part) }
 
 /// The project or the machine you want to see alone: `room 1/2`, `hub studio`, or nothing for all of them. One
 /// that is not there any more leaves nothing out.
@@ -220,7 +220,7 @@ fn Model.leaves(mut m: Model, was: Place) {
 fn Model.stands_yet(m: Model, p: Place) -> bool {
     match p {
         .Thread { room, ask } => m.room_of(room).thread(ask) is .Some(_)
-        .Captain { room, .. } | .Fresh(room) | .Agents(room) | .File { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .Some(_)
+        .Captain { room, .. } | .Fresh(room) | .Agents(room) | .File { room, .. } | .Landed { room, .. } | .Routine { room, .. } | .Recipe { room, .. } => m.room(room) is .Some(_)
         _ => true
     }
 }
@@ -292,17 +292,35 @@ fn Model.deeds(m: Model, place: Place) -> Vec<Deed> {
     }
     if r.world.undo(last) is .Some(_) { out.push(Deed { name: "Undo it on main", about: "A new piece of work takes it out again", picture: "rotate-ccw", msg: .Undo { room: room.clone(), ask: last } }) }
     out.push(Deed { name: "Do this again and again", about: "At set times, as an automation", picture: "alarm-clock", msg: .Sketch { room: room.clone(), to: r.world.asks[last].to ?? 0, when: "0 9 * * 1-5", words: r.world.asks[last].text.clone() } })
+    if here && seat != 0 { for d in m.remembers(r, seat) { out.push(d.clone()) } }
     if seat != 0 { out.push(Deed { name: "Settings of ${r.world.seats[seat].name}", picture: "user-round", msg: .Go(.Captain { room: room.clone(), seat }) }) }
     out
+}
+
+/// What can be done with what an agent has in mind of its conversation.
+fn Model.remembers(m: Model, r: Room, seat: u64) -> Vec<Deed> {
+    let one = r.world.seats[seat]
+    if one.at is .Gone || !["claude", "opencode", "pi"].any({ x => x == harness_of(if one.runs == "" { one.model } else { one.runs }) }) { return [] }
+    [
+        Deed { name: "Shorten its memory", about: "${one.name} sums up what it has in mind of this conversation${if one.at is .Busy { ", once this turn ends" } else { "" }}", picture: "brain", msg: .Mind { room: r.who.clone(), seat, how: "less" } }
+        Deed { name: "Begin afresh", about: "${one.name} forgets the conversation so far. What it owes, and what it keeps in mind, stays", picture: "rotate-ccw", msg: .Ask { kind: .Sure { title: "Should ${one.name} begin afresh?", about: "It forgets the conversation so far, in all its threads. What it owes and what it keeps in mind stays.${if one.at is .Busy { " The turn it is in is cut short and begins again." } else { "" }}", yes: "Begin afresh", does: .Forget { room: r.who.clone(), seat } }, hub: "", back: false } }
+    ]
 }
 
 /// What the finder has for the thread on the page: all of its menu, each time to put it off until, and what is
 /// beside it.
 fn Model.deeds_here(m: Model) -> Vec<Deed> {
     let out: Vec<Deed> = []
+    let (about, _) = m.about()
+    if m.room(about) is .Some(i) {
+        let name = m.rooms[i].name.clone()
+        out.push(Deed { name: "Files of $name", about: "Its folders, and what each file holds", picture: "folder", msg: .Look { path: "", line: 0 } })
+        out.push(Deed { name: "Find words in all files", about: "In the text of everything in $name", picture: "search", msg: .Seeks { text: "", how: "open" } })
+        out.push(Deed { name: "What landed in $name", about: "Commit by commit, whoever brought it", picture: "git-commit-horizontal", msg: .Go(.Landed { room: about, id: "" }) })
+    }
     let .Thread { room, ask } = m.at.clone() else { return out }
     for d in m.deeds(m.at) { if d.msg == .Menu(.Later) { for x in flow.menu(m.offers(), m.clock, m.now) { out.push(Deed { name: "Later: ${x.label}", about: m.hour(x.hint), picture: "clock", msg: .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) } }) }; out.push(Deed { name: "Later: another time", picture: "clock", msg: .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false } }) } else { out.push(d.clone()) } }
-    for (tab, name) in [(Tab.Crew, "Crew"), (Tab.Changes, "Changes"), (Tab.Mail, "Mail"), (Tab.Panes, "Panes")] { out.push(Deed { name: "Show ${std.text.lower(name)}", picture: "panel-left", msg: .Side(tab) }) }
+    for (tab, name) in [(Tab.Crew, "Crew"), (Tab.Changes, "Changes"), (Tab.Files, "Files"), (Tab.Mail, "Mail"), (Tab.Panes, "Panes")] { out.push(Deed { name: "Show ${std.text.lower(name)}", picture: "panel-left", msg: .Side(tab) }) }
     out
 }
 
@@ -317,6 +335,13 @@ fn linked(s: str) -> Option<Place> {
 }
 
 /// How the thread behind a link goes into words for an agent: by its number where that is known, and by its name.
+/// What a link to a thread leads to: its name, and how it stands.
+pub fn Model.leads(m: Model, link: str) -> Vec<str> {
+    let .Some(.Thread { room, ask }) = linked(link) else { return ["", ""] }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return ["", ""]
+    [m.title(r, t), words_on(status(m, r, t, r.stands(t, r.waits()), ""))]
+}
 pub fn Model.called(m: Model, link: str) -> str {
     let .Some(.Thread { room, ask }) = linked(link) else { return "" }
     let r = m.room_of(room)
@@ -357,7 +382,7 @@ fn side(m: Model) -> Node {
         open.push(card(m, r, t, how, mark))
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
-    if m.draft(.New).trim() != "" && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
+    if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
     for (hub, key, back) in m.returned() {
         let one = el("div", "card back-again", [
             el("div", "", [stood("warn", "undo-2", "${back.from} did not take it")])
@@ -450,6 +475,7 @@ fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
     for d in m.kept.drafts {
         let there = match d.to { .Thread { room, ask } | .Answer { room, ask } => room == r.who && t.contains(r.world.root(ask)), _ => false }
         if there && d.text.trim() != "" { return first_line(d.text.trim()) }
+        if there && !d.files.is_empty() { return count(d.files.len(), "file", "files") }
     }
     ""
 }
@@ -458,7 +484,7 @@ fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
 priv fn begun(m: Model) -> Node {
     el("div", "swipe", [el("div", "acts", []), el("div", "card", [
         el("div", "top-of", [stood("faint", "pencil", "Not sent yet"), el("span", "grow", []), tool("x", "Let these words go", .Discard, "little")])
-        words("button", "t cut", first_line(m.draft(.New).trim())).when("click", .New)
+        words("button", "t cut", if m.draft(.New).trim() == "" { count(m.files_to(.New).len(), "file", "files") } else { first_line(m.draft(.New).trim()) }).when("click", .New)
     ])]).keyed("begun")
 }
 
@@ -479,7 +505,9 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     let top_of: Vec<Node> = if m.shows("project") { [badge(m, r), words("span", "grow cut", r.name)] } else { [words("span", "grow", "")] }
     if note.pin { top_of.push(icon("pin")) }
     if m.shows("age") && !(how is .Done && mark != "") { top_of.push(words("span", "num", ago(m.now, r.moved(t)))) }
-    top_of.push(stands)
+    let number: Option<u64> = .None
+    for i in 0..m.numbers.len() { if m.numbers[i] == place { number = .Some(i + 1) } }
+    top_of.push(if number is .Some(n) { words("kbd", "jump", "$n") } else { stands })
     let below: Vec<Node> = []
     let seat = r.captain_of(t)
     if m.shows("captain") { if seat is .Some(s) { let name = r.world.seats[s].name; below.push(face(name, "s")); below.push(words("span", "cut", name)) } else { below.push(words("span", "cut", "no captain any more")) } }

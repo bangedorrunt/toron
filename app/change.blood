@@ -1,39 +1,59 @@
 /// What a piece of work changes, file by file.
 namespace app
 
-/// `rows` are a kind, a line, and its number in the new text (in the old one for a line that went).
-struct File { path: str, word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<(str, str, u64)> = [] }
+/// A line of a patch: `same`, `plus` or `minus`, with its number before and after, 0 where it is not there. A `gap` is
+/// `n` lines from those numbers on that the patch leaves out, or all up to the end when that is `REST`.
+@derive(Eq)
+struct Row { kind: str, text: str = "", old: u64 = 0, new: u64 = 0, n: u64 = 0 }
+struct File { path: str, was: str = "", word: str = "", plus: u64 = 0, minus: u64 = 0, rows: Vec<Row> = [] }
+const REST: u64 = 0xffff_ffff
 
-/// The files of a patch as git writes it, each with its rows: a kind and a line.
+/// The files of a patch as git writes it.
 fn files_of(patch: str) -> Vec<File> {
     let out: Vec<File> = []
     let head = true
-    let old: u64 = 0
-    let new: u64 = 0
+    let ended = false
+    let old: u64 = 1
+    let new: u64 = 1
     for l in patch.split("\n") {
         if l.starts_with("diff --git ") {
+            if !ended { to_end(mut out, old, new) }
             let i = std.text.find(l, " b/") ?? continue
             out.push(File { path: l[i + 3..].clone() })
             head = true
+            ended = false
+            old = 1
+            new = 1
             continue
         }
         if out.is_empty() { continue }
         let n = out.len() - 1
         if l.starts_with("@@ ") {
-            if !head { out[n].rows.push(("skip", "", 0)) }
             head = false
             let (a, b) = starts(l)
+            if a > old && b > new { out[n].rows.push(Row { kind: "gap", old, new, n: a - old }) }
             old = a
             new = b
         } else if head {
             if l.starts_with("new file") { out[n].word = "new" }
             if l.starts_with("deleted file") { out[n].word = "gone" }
-            if l == "GIT binary patch" { out[n].word = "not text" }
-        } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(("plus", l[1..].clone(), new)); new += 1 }
-        else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(("minus", l[1..].clone(), old)); old += 1 }
-        else if l.starts_with(" ") { out[n].rows.push(("same", l[1..].clone(), new)); old += 1; new += 1 }
+            if l.starts_with("rename from ") { out[n].word = "moved"; out[n].was = l["rename from ".len()..].clone() }
+            if l == "GIT binary patch" || l.starts_with("Binary files ") { out[n].word = "not text" }
+        } else if l.starts_with("+") { out[n].plus += 1; out[n].rows.push(Row { kind: "plus", text: l[1..].clone(), new }); new += 1; ended = false }
+        else if l.starts_with("-") { out[n].minus += 1; out[n].rows.push(Row { kind: "minus", text: l[1..].clone(), old }); old += 1; ended = false }
+        else if l.starts_with(" ") { out[n].rows.push(Row { kind: "same", text: l[1..].clone(), old, new }); old += 1; new += 1; ended = false }
+        else if l.starts_with("\\") { ended = true }
     }
+    if !ended { to_end(mut out, old, new) }
     out
+}
+
+/// Git gives three lines around a change: where there are fewer, the file ends.
+priv fn to_end(mut all: Vec<File>, old: u64, new: u64) {
+    if all.is_empty() { return }
+    let n = all.len() - 1
+    let k = all[n].rows.len()
+    if k >= 3 && !all[n].rows[k - 3..].any({ l => l.kind != "same" }) { all[n].rows.push(Row { kind: "gap", old, new, n: REST }) }
 }
 
 /// Where a hunk begins on both sides, from its `@@ -a,b +c,d @@`.
@@ -45,17 +65,35 @@ priv fn starts(l: str) -> (u64, u64) {
 
 priv fn begin(s: str) -> u64 { std.text.parse_u64(s[1..].clone().split(",")[0]) ?? 0 }
 
-/// What `row`, counted over all files, of a program is, for the agent that wrote it.
-fn Room.place_of(r: Room, program: u64, row: u64) -> str {
+/// Row `row`, counted over all files, of a program, with its file.
+priv fn Room.row_at(r: Room, program: u64, row: u64) -> Option<(str, Row)> {
     let at = row
     for f in files_of(r.world.programs[program].patch) {
-        if at < f.rows.len() {
-            let l = f.rows[at]
-            return "About ${f.path} line ${l.2}${if l.0 == "minus" { ", which you took out" } else { "" }} (`${l.1.trim()}`)"
-        }
+        if at < f.rows.len() { return .Some((f.path.clone(), f.rows[at].clone())) }
         at -= f.rows.len()
     }
-    "About your change"
+    .None
+}
+priv fn Row.at(l: Row) -> u64 { if l.kind == "minus" { l.old } else { l.new } }
+
+/// What the rows from `row` to `last` of a program are, for the agent that wrote them.
+fn Room.place_of(r: Room, program: u64, row: u64, last: u64) -> str {
+    let .Some((path, l)) = r.row_at(program, row) else { return "About your change" }
+    let gone = if l.kind == "minus" { ", which you took out" } else { "" }
+    if last > row && r.row_at(program, last) is .Some((to, z)) && to == path { return "About $path lines ${l.at()} to ${z.at()} (from `${l.text.trim()}` to `${z.text.trim()}`)" }
+    "About $path line ${l.at()}$gone (`${l.text.trim()}`)"
+}
+
+/// The same rows as they stand in the change.
+fn Room.rows_of(r: Room, program: u64, row: u64, last: u64) -> (str, str) {
+    let path = ""
+    let out: Vec<str> = []
+    for k in row..std.num.min(last, row + 200) + 1 {
+        let .Some((of, l)) = r.row_at(program, k) else { break }
+        if path == "" { path = of } else if of != path { break }
+        if l.kind != "gap" { out.push("${match l.kind { "plus" => "+", "minus" => "-", _ => " " }}${l.text}") }
+    }
+    (path, std.text.join(out, "\n"))
 }
 
 /// What the author says of the code that reads its change: where that is, and its word on it.
@@ -70,87 +108,128 @@ fn words_of(patch: str) -> Vec<(str, str)> {
     out
 }
 
+/// A patch to be shown. Its lines can be spoken of when it is a `program`; `at` is `COMMIT:` where the files are to be
+/// had as it left them.
+struct Diff { key: str, patch: str, at: str = "", program: Option<u64> = .None, tests: Vec<str> = [] }
+
 fn changes(m: Model, r: Room, program: u64) -> Vec<Node> {
-    let out: Vec<Node> = []
     let p = r.world.programs[program]
-    let row: u64 = 0
-    for f in files_of(p.patch) {
-        let lines: Vec<str> = []
-        for l in f.rows { lines.push(l.1.clone()) }
-        let html_lines = colored(f.path, lines)
-        let rows: Vec<Node> = []
-        let two = m.pref("diff") == "two"
-        let quiet = m.yes("white")
-        let i: u64 = 0
-        while i < f.rows.len() {
-            if f.rows[i].0 == "skip" { rows.push(el("div", "skip", [])); i += 1; continue }
-            // Lines that went and what came for them, up to the next one that stayed.
-            let gone: Vec<u64> = []
-            let came: Vec<u64> = []
-            while i < f.rows.len() && f.rows[i].0 == "minus" { gone.push(i); i += 1 }
-            while i < f.rows.len() && f.rows[i].0 == "plus" { came.push(i); i += 1 }
-            if gone.is_empty() && came.is_empty() {
-                rows.push(if two { el("div", "l two", [half(f, i, html_lines, program, row + i), half(f, i, html_lines, program, row + i)]) } else { one_line(f, i, html_lines, program, row + i, "") })
-                if m.line == .Some((program, row + i)) { rows.push(remark(m, r, program, row + i)) }
-                i += 1
-                continue
-            }
-            // Only the spaces are different: then nothing is.
-            if quiet && gone.len() == came.len() && same_words(f, gone, came) { for k in came { rows.push(one_line(f, k, html_lines, program, row + k, "")) }; continue }
-            if two {
-                for k in 0..std.num.max(gone.len(), came.len()) { rows.push(el("div", "l two", [if k < gone.len() { half(f, gone[k], html_lines, program, row + gone[k]) } else { el("div", "none", []) }, if k < came.len() { half(f, came[k], html_lines, program, row + came[k]) } else { el("div", "none", []) }])) }
-                for k in gone { if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
-                for k in came { if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
-            } else {
-                for k in gone { rows.push(one_line(f, k, html_lines, program, row + k, "d")); if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
-                for k in came { rows.push(one_line(f, k, html_lines, program, row + k, "a")); if m.line == .Some((program, row + k)) { rows.push(remark(m, r, program, row + k)) } }
-            }
-        }
-        row += f.rows.len()
-        let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", f.path)]
-        if f.word != "" { top.push(words("span", "mute", f.word)) }
-        if f.plus > 0 { top.push(words("span", "ok num", "+${f.plus}")) }
-        if f.minus > 0 { top.push(words("span", "bad num", "-${f.minus}")) }
-        if f.word != "gone" && f.word != "not text" { top.push(tool("external-link", "Open the whole file", .Go(.File { room: r.who.clone(), path: f.path.clone() }))) }
-        let whole = el("details", if two { "diff both" } else { "diff" }, [el("summary", "hd", top), el("div", "", rows)]).keyed("f$program ${f.path}")
-        out.push(if m.yes("files_open") { whole.with("open", "") } else { whole })
-    }
+    let at = if p.stage is .Landed && r.world.asks[p.asks[0]].end is .Paid { said } && said.len() == 40 { "$said:" } else { "" }
+    let out = patch_rows(m, r, Diff { key: "p$program", patch: p.patch.clone(), at, program: .Some(program), tests: [s.path.clone() for s in r.changed[program] if s.tries] })
     let said: Vec<Node> = []
     for (at, word) in words_of(p.patch) { said.push(el("li", "", [words("code", "", at), text(" $word")])) }
     if !said.is_empty() { out.push(el("details", "act", [el("summary", "", [icon("list-checks"), words("span", "grow", "${count(said.len(), "place reads", "places read")} this, and what its author says of each")]), el("ul", "md", said)]).keyed("r$program")) }
     out
 }
 
-priv fn one_line(f: File, i: u64, colors: Vec<str>, program: u64, row: u64, class: str) -> Node {
-    el("div", "l $class", [words("span", "", "${f.rows[i].2}"), html("code", "", if colors[i] == "" { " " } else { colors[i].clone() })]).when("click", .Line { program, row })
+fn patch_rows(m: Model, r: Room, d: Diff) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let two = m.pref("diff") == "two"
+    let quiet = m.yes("white")
+    let sought = m.within is .Some(s) && s.beside && s.text.trim() != ""
+    let first: u64 = 0
+    for f in files_of(d.patch) {
+        let from = first
+        first += f.rows.len()
+        if m.yes("tests_out") && d.tests.contains(f.path) { continue }
+        let colors = colored(ending_of(f.path), [l.text.clone() for l in f.rows])
+        let show = Shown { f: f.clone(), colors, first: from, program: d.program }
+        let rows: Vec<Node> = []
+        let i: u64 = 0
+        while i < f.rows.len() {
+            if f.rows[i].kind == "gap" { for n in move between(m, r, d, f, i, two) { rows.push(n) }; i += 1; continue }
+            // Lines that went and what came for them, up to the next one that stayed.
+            let gone: Vec<u64> = []
+            let came: Vec<u64> = []
+            while i < f.rows.len() && f.rows[i].kind == "minus" { gone.push(i); i += 1 }
+            while i < f.rows.len() && f.rows[i].kind == "plus" { came.push(i); i += 1 }
+            if gone.is_empty() && came.is_empty() {
+                rows.push(if two { el("div", "l two", [show.line(m, i, ""), show.line(m, i, "")]) } else { show.line(m, i, "") })
+                show.asks(m, r, [i], mut rows)
+                i += 1
+                continue
+            }
+            // Only the spaces are different: then nothing is.
+            if quiet && gone.len() == came.len() && same_words(f, gone, came) { for k in came { rows.push(show.line(m, k, "")) }; continue }
+            if two {
+                for k in 0..std.num.max(gone.len(), came.len()) { rows.push(el("div", "l two", [if k < gone.len() { show.line(m, gone[k], "d") } else { el("div", "none", []) }, if k < came.len() { show.line(m, came[k], "a") } else { el("div", "none", []) }])) }
+                show.asks(m, r, gone, mut rows)
+                show.asks(m, r, came, mut rows)
+            } else {
+                for k in gone { rows.push(show.line(m, k, "d")); show.asks(m, r, [k], mut rows) }
+                for k in came { rows.push(show.line(m, k, "a")); show.asks(m, r, [k], mut rows) }
+            }
+        }
+        let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", if f.was != "" { "${f.was} → ${f.path}" } else { f.path.clone() })]
+        if f.word != "" { top.push(words("span", "mute", f.word)) }
+        for n in move sums_of(f.plus, f.minus) { top.push(n) }
+        if f.word != "gone" && f.word != "not text" || look_of(f.path) == "picture" { top.push(tool("external-link", "Open the whole file", .Look { path: f.path.clone(), line: 0 })) }
+        let whole = el("details", if two { "diff both" } else { "diff" }, [el("summary", "hd", top), el("div", "", rows)]).keyed("f${d.key} ${f.path}").with("data-name", "file ${f.path}")
+        out.push(if m.yes("files_open") || sought { whole.with("open", "") } else { whole })
+    }
+    out
 }
 
-/// One side of a line, where both stand beside each other.
-priv fn half(f: File, i: u64, colors: Vec<str>, program: u64, row: u64) -> Node { one_line(f, i, colors, program, row, match f.rows[i].0 { "plus" => "a", "minus" => "d", _ => "" }) }
+fn sums_of(plus: u64, minus: u64) -> Vec<Node> {
+    let out: Vec<Node> = []
+    if plus > 0 { out.push(words("span", "ok num", "+$plus")) }
+    if minus > 0 { out.push(words("span", "bad num", "-$minus")) }
+    out
+}
 
-priv fn remark(m: Model, r: Room, program: u64, row: u64) -> Node { el("div", "remark", [composer(m, .Line { room: r.who.clone(), program, row }, "Tell ${r.name_of(r.world.owner(program))} about this line", false)]).keyed("remark") }
+/// A file of a change as it is drawn, and where its rows begin among those of the whole change.
+priv struct Shown { f: File, colors: Vec<str>, first: u64, program: Option<u64> }
+
+priv fn Shown.line(s: Shown, m: Model, i: u64, class: str) -> Node {
+    let row = s.first + i
+    let on = s.program is .Some(p) && m.line is .Some(x) && x.program == p && row >= x.from && row <= x.to
+    let n = el("div", if on { "l on $class" } else { "l $class" }, [words("span", "", "${s.f.rows[i].at()}"), html("code", "", if s.colors[i] == "" { " " } else { s.colors[i].clone() })])
+    if s.program is .Some(program) { n.with("data-row", "$row").when("click", .Line { program, row, range: false }).when("shift+click", .Line { program, row, range: true }) } else { n }
+}
+
+/// The field for a remark, under the last of the lines that it is about.
+priv fn Shown.asks(s: Shown, m: Model, r: Room, rows: Vec<u64>, mut out: Vec<Node>) {
+    let (.Some(program), .Some(x)) = (s.program, m.line) else { return }
+    if x.program != program || !rows.any({ i => s.first + i == x.to }) { return }
+    let to = To.Line { room: r.who.clone(), program, row: x.from, last: x.to }
+    let who = r.name_of(r.world.owner(program))
+    out.push(el("div", "remark", [
+        composer(m, to, if x.to > x.from { "Tell $who about these ${x.to - x.from + 1} lines" } else { "Tell $who about this line" }, false)
+        el("div", "btns", [btn("Keep it for the message", "sm", .Collect(to)).with("title", "It waits over the field of this thread, with others, and goes to its captain when you send"), if x.to > x.from { text("") } else { words("span", "faint small wide", "Press another line with Shift for more than one") }])
+    ]).keyed("remark"))
+}
+
+/// Lines that the patch leaves out: how many, or what they are.
+priv fn between(m: Model, r: Room, d: Diff, f: File, i: u64, two: bool) -> Vec<Node> {
+    let g = f.rows[i]
+    let key = "gap ${d.key} ${g.new} ${f.path}"
+    let what = "${d.at}${f.path}"
+    if !m.open.any({ k => k == key }) {
+        return [el("button", "l more", [icon("unfold-vertical"), text(if g.n == REST { "Show what comes after" } else { "Show ${count(g.n, "line", "lines")} between" })]).when("click", .Between { room: r.who.clone(), key, what })]
+    }
+    let body = ""
+    for (of, said) in m.texts { if of == what { body = said.clone() } }
+    if body == "" { return [el("div", "l more", [icon("loader-circle", "spin")])] }
+    let lines = body.split("\n")
+    if lines[lines.len() - 1] == "" { let _ = try lines.pop() }
+    // What is not on main yet was made on a file that may be another by now.
+    let from = if d.at == "" { g.old } else { g.new }
+    let next = if i + 1 < f.rows.len() { f.rows[i + 1].clone() } else { f.rows[i - 1].clone() }
+    let there = if d.at == "" { next.old } else { next.new }
+    if next.kind == "same" && (there == 0 || there > lines.len() || lines[there - 1] != next.text) { return [words("div", "l more", "This file is another one by now. The whole file shows how it is.")] }
+    let end = std.num.min(if g.n == REST { lines.len() + 1 } else { from + g.n }, lines.len() + 1)
+    if from >= end { return if g.n == REST { [words("div", "l more", "That is the end of the file")] } else { [] } }
+    let colors = colored(ending_of(f.path), lines[..end - 1].to_vec())
+    let out: Vec<Node> = []
+    for k in from..end {
+        let n = el("div", "l", [words("span", "", "${g.new + (k - from)}"), html("code", "", if colors[k - 1] == "" { " " } else { colors[k - 1].clone() })])
+        out.push(if two { el("div", "l two", [n.clone(), n]) } else { n })
+    }
+    out
+}
 
 priv fn same_words(f: File, gone: Vec<u64>, came: Vec<u64>) -> bool {
-    for k in 0..gone.len() { if bare_words(f.rows[gone[k]].1) != bare_words(f.rows[came[k]].1) { return false } }
+    for k in 0..gone.len() { if bare_words(f.rows[gone[k]].text) != bare_words(f.rows[came[k]].text) { return false } }
     true
 }
 priv fn bare_words(s: str) -> str { s.replace(" ", "").replace("\t", "") }
-
-/// The most lines that are shown of one file.
-priv const LINES: u64 = 5000
-
-/// One file as it is now.
-fn file_page(m: Model, r: Room, path: str) -> Vec<Node> {
-    let kids: Vec<Node> = []
-    if m.body is .Some((of, body)) && of == path {
-        let all = body.trim_end().split("\n")
-        let lines: Vec<str> = []
-        for l in all { if lines.len() < LINES { lines.push(l.clone()) } }
-        kids.push(words("p", "mute", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"))
-        let s = ""
-        let colors = colored(path, lines)
-        for n in 0..colors.len() { s.push("<div class=l><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
-        kids.push(html("div", "diff", s))
-    }
-    paper(top(m, [icon("file-text"), words("span", "cut", path)], if m.pref("editor") == "none" || r.hub != "" { [] } else { [opens_in(m, r, path)] }), kids, "file")
-}

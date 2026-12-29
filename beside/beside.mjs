@@ -1,13 +1,25 @@
 // t3code's own code, asked piece by piece: node beside.mjs T3CODE PIECE, a JSON list of strings on each line of the
 // input, and its answer on each line of the output. Everything else is in Blood, beside.blood.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 // Its translations need a running app; here every sentence stays as it is written.
-const said = "const val = v => v !== null && typeof v === 'object' ? String(Object.values(v)[0]) : String(v), tag = (s, ...v) => s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''); export const msg = (s, ...v) => Array.isArray(s) ? tag(s, ...v) : typeof s === 'string' ? s : tag, part = tag, plural = (n, f) => Number(val(n)) === 1 ? f.one : f.other, isMsg = () => false, mSource = s => s, mFallback = s => s"
-registerHooks({ resolve: (name, from, next) => name === 'gt-i18n' ? { url: 'data:text/javascript,' + encodeURIComponent(said), shortCircuit: true } : next(name, from) })
+const said = "const val = v => v !== null && typeof v === 'object' ? String(Object.values(v)[0]) : String(v), tag = (s, ...v) => s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''); export const msg = (s, ...v) => Array.isArray(s) ? tag(s, ...v) : typeof s === 'string' ? s : tag, part = tag, plural = (n, f) => Number(val(n)) === 1 ? f.one : f.other, isMsg = () => false, mSource = s => s, mFallback = s => s, useGT = () => tag, useMessages = () => tag, T = 0, Var = 0, Plural = 0, Num = 0, Branch = 0"
+const blank = text => ({ url: 'data:text/javascript,' + encodeURIComponent(text), shortCircuit: true })
+// A formula in what you wrote is drawn, which asks for the whole page; nothing here is about that. Its own files are named without what they end with.
+registerHooks({ resolve: (name, from, next) => /^gt-(i18n|react)/.test(name) ? blank(said) : name.endsWith('/composer-markdown-math') ? blank('') : !from.parentURL?.includes("/node_modules/") && /^\.\.?\/[\w/.-]*\/?[\w-]+$/.test(name) && !/\.\w+$/.test(name) ? next(name + '.ts', from) : next(name, from) })
 const [root, piece] = process.argv.slice(2)
 const of = path => import(pathToFileURL(`${root}/${path}`).href)
+// Its own files that work on a page get one.
+const page = async () => {
+  const { JSDOM } = await of(readdirSync(`${root}/node_modules/.pnpm`).filter(n => n.startsWith('jsdom@')).map(n => `node_modules/.pnpm/${n}/node_modules/jsdom/lib/api.js`)[0]).then(m => m.default ?? m)
+  const { window } = new JSDOM('')
+  for (const k of ['document', 'Node', 'Element', 'HTMLElement', 'Range']) globalThis[k] = window[k]
+  const c = await of('packages/shared/src/markdownClipboard.ts'), { renderToHtml: read } = await of('apps/web/node_modules/@pierre/words/dist/index.js')
+  // Where a bare address ends is what its own reader of Markdown says.
+  c.setBareLinkMeasure(text => { const b = document.createElement('div'); b.innerHTML = new TextDecoder().decode(read(text)); const a = b.querySelector('p')?.firstChild; return a?.nodeName === 'A' ? a.textContent.length : undefined })
+  return c
+}
 const pieces = {
   async words() { const { findThreadSearchOccurrences: f } = await of('packages/shared/src/threadSearch.ts'); return (text, what) => { const long = []; return f(text, what, long).map((at, i) => `${at}+${long[i] ?? what.length}`).join(' ') } },
   async messages() { const { messageMatcher: f, messageSearchTokens: t } = await of('packages/shared/src/paletteSearch.ts'); return (text, what) => { if (!t(what).long.length) return '-'; const m = f(what)(text); return m ? `${Math.round(m.quality * 100)} at ${m.offset}` : '-' } },
@@ -15,6 +27,26 @@ const pieces = {
   async menu() { const { resolveSnoozePresets: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); const two = n => String(n).padStart(2, '0'); return (place, now, ...offers) => { process.env.TZ = place; const presets = offers.map(o => { const [day, x] = o.split(' '); return day === 'after' ? { kind: 'after', minutes: +x } : { kind: 'at', day, time: x } }); return f(new Date(+now), { formatTime: d => `${two(d.getHours())}:${two(d.getMinutes())}`, locale: 'en-US', presets }).map(p => p.snoozedUntil.startsWith('9999') ? 'never' : `${Date.parse(p.snoozedUntil)}`).join(' ') } },
   async own() { const { resolveCustomSnooze: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (place, now, mode, a, b) => { process.env.TZ = place; const at = f(mode === 'date' ? { mode, date: a, time: b } : { mode: 'duration', amount: a, unit: b }, new Date(+now)); return at ? `${Date.parse(at)}` : '-' } },
   async wait() { const { snoozeWakeLabel: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (until, now) => f(new Date(+until).toISOString(), { now: new Date(+now).toISOString() }) },
+  async lists() { const { listContinuationForEnter: n, listIndentForTab: i, listOutdentForTab: o } = await of('packages/client-runtime/src/composerEditor/listContinuation.ts'); return (how, text, a, b) => { const e = how === 'new' ? a === b ? n(text, +a) : null : (how === 'in' ? i : o)(text, +a, +b); return e ? `${e.cursorAfter} ${text.slice(0, e.start)}${e.replacement}${text.slice(e.end)}` : '-' } },
+  async linked() { const { sanitizeLinkedPrompt: f } = await of('packages/shared/src/promptLinks.ts'); return raw => { const p = f(raw); return `${p.hiddenCharacters} ${p.text}` } },
+  async titled() { const { extractFenceTitle: f } = await of('apps/web/src/components/chat/MarkdownCodeBlock.logic.ts'); return info => f(info) ?? '' },
+  async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
+  async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
+  async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },
+  async tables() { const c = await page(); return (how, html) => { const box = document.createElement('div'); box.innerHTML = html; const t = box.firstChild; return how === 'markdown' ? c.serializeTableElementToMarkdown(t) : how === 'csv' ? c.serializeTableElementToCsv(t) : c.serializeTableElementForChat(t).text } },
+  // What a field says after each key: back, forth, a letter, all of it gone, or one more message was sent.
+  async history() {
+    const { stepComposerPromptHistory: f } = await of('apps/web/src/components/chat/composerPromptHistory.ts')
+    return (keys, ...sent) => {
+      const entries = [], add = prompt => { if (entries.at(-1)?.prompt === prompt) entries.pop(); entries.push({ id: String(add.n = (add.n ?? 0) + 1), prompt, mentions: {} }) }
+      sent.forEach(add)
+      let now = '', position = null
+      return [...keys].map(k => {
+        if (k === 't') now += 'x'; else if (k === 'c') now = ''; else if (k === 's') add('new'); else { const s = f({ direction: k === 'b' ? 'backward' : 'forward', entries, position, currentPrompt: now }); if (s) { now = s.prompt; position = s.position } }
+        return now
+      }).join('|')
+    }
+  },
   async due() {
     const { nextScheduledRunAt: f } = await of('apps/server/src/scheduledTasks/Schedule.ts'), D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
     return (place, now, slot, every, time, days) => { const at = D.makeZonedUnsafe(+now, { timeZone: D.zoneMakeNamedUnsafe(place) }); const r = every ? f({ type: 'interval', everyMs: +every * 60000 }, at, D.makeUnsafe(+slot)) : f({ type: 'fixed_time', timeOfDay: time, weekdays: days ? days.split(',').map(Number) : [] }, at); return r === null ? '-' : `${D.toEpochMillis(r)}` }

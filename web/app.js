@@ -1,8 +1,12 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
-// not decided here; how it moves is in `touch.js`.
+// not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`,
+// what can be done with what was said in `said.js`, and how you write in `write.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
+import { reads } from './read.js'
+import { edge, edits, writes } from './write.js'
+import { laid, says } from './said.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -19,14 +23,11 @@ export function make(node) {
 }
 
 // Classes that say how something moves right now; the app knows nothing of them.
-const OURS = ['down', 'held', 'snap', 'out', 'slid']
+const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near', 'drop']
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
-  else if (name === 'html') {
-    el.innerHTML = value ?? ''; el.whole = true
-    if (/<pre/.test(value)) for (const pre of el.querySelectorAll('pre')) pre.append(Object.assign(document.createElement('button'), { className: 'copy', title: 'Copy', ariaLabel: 'Copy this code', innerHTML: `<svg viewBox="0 0 24 24">${ICONS.copy}</svg>` }))
-  }
+  else if (name === 'html') { laid(el, value ?? ''); el.whole = true }
   else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true; el.setAttribute(name, value) }
   // A moment by the clocks here, and the places whose clocks there are.
   else if (name === 'moment') { el.dataset.at = value ?? ''; el.textContent = moment(+value); el.whole = true }
@@ -49,7 +50,7 @@ function flow(el) {
   let n = 0
   const walk = at => {
     for (const kid of [...at.childNodes]) {
-      if (kid.nodeType === 1) { if (kid.tagName !== 'PRE' && kid.tagName !== 'TABLE') walk(kid); continue }
+      if (kid.nodeType === 1) { if (!kid.matches('pre, table, svg, math, .cap')) walk(kid); continue }
       const parts = kid.data.split(/(\s+)/)
       if (n > 400 || parts.length < 2 && !kid.data.trim()) continue
       kid.replaceWith(...parts.map(p => p.trim() ? Object.assign(document.createElement('span'), { className: 'w', textContent: p, style: `--n:${n++}` }) : p))
@@ -76,7 +77,8 @@ export function apply(root, changes) {
 function place(root, node) {
   const out = []
   for (let n = node; n !== root; n = n.parentNode) {
-    if (!n) return null
+    // It was taken off the page by what the same press did.
+    if (!n?.parentNode) return null
     if (n.whole) out.length = 0
     out.unshift([...n.parentNode.childNodes].indexOf(n))
   }
@@ -139,7 +141,11 @@ export async function open(wasm, root, out) {
     beside: text => tell('beside', text),
     kept: text => tell('kept', text),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
+    written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
+    table: (html, how) => read(lend([html, how], (p, n, q, m) => e.page_table(app, p, n, q, m))),
     called: link => read(lend([link], (p, n) => e.page_called(app, p, n))),
+    writes: (text, from, to, how) => { const said = read(lend([text, how], (p, n, q, m) => e.page_writes(app, p, n, from, to, q, m))); return said ? JSON.parse(said) : null },
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
@@ -157,94 +163,17 @@ export async function open(wasm, root, out) {
 
 // ---- hands on it --------------------------------------------------------------------------------
 
-// Files that are pasted, dropped or picked, and very long text, are kept by the daemon; the field gets
-// the words that speak of them.
-const LONG = 6000
-async function attach(field, files, tell) {
-  const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
-  for (const file of files) {
-    const name = (file.name || 'file').replace(/[^\w.-]/g, '_')
-    const res = await fetch(`${to}/files/${name}`, { method: 'POST', body: file }).catch(() => null)
-    if (!res?.ok) { tell(!res ? 'toron does not answer. The file is not attached.' : res.status === 413 ? `${file.name} is too big: 20 MB is the most.` : await res.text()); continue }
-    const word = await res.text(), at = field.selectionEnd ?? field.value.length, text = field.value
-    const put = (at && text[at - 1] !== '\n' ? '\n' : '') + word + '\n'
-    field.value = text.slice(0, at) + put + text.slice(at)
-    field.selectionStart = field.selectionEnd = at + put.length
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  }
-  field.focus()
-}
-
-// Writes words where the cursor is.
-function put_in(field, words) {
-  const at = field.selectionStart ?? field.value.length, to = field.selectionEnd ?? at
-  field.value = field.value.slice(0, at) + words + field.value.slice(to)
-  field.selectionStart = field.selectionEnd = at + words.length
-  field.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
 
-// The words an answer or a piece of code is made of go to the clipboard; the button says so for a moment.
-async function copied(b) {
-  const from = b.matches('.copy') ? b.parentNode.querySelector('code') ?? b.parentNode : b.closest('.msg').querySelector('.md')
-  try { await navigator.clipboard.writeText(from.innerText ?? from.textContent) } catch { return }
-  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
-}
-
-// What is marked in an answer, or all of it, goes into the field as a quote, above what stands there.
-let marked = ''
-document.addEventListener('selectionchange', () => { const s = document.getSelection(), at = s?.anchorNode?.parentElement?.closest('.msg'); if (at && String(s).trim()) marked = { at, text: String(s) } })
-function quoted(b, root, app) {
-  const at = b.closest('.msg'), said = marked.at === at ? marked.text : at.querySelector('.md').innerText ?? at.querySelector('.md').textContent, field = root.querySelector('.compose textarea')
-  marked = ''
-  if (!field) return
-  field.value = said.trim().slice(0, 4000).split('\n').map(l => `> ${l}`.trimEnd()).join('\n') + '\n\n' + field.value
-  app.event('input', field, field.value); field.focus(); field.selectionStart = field.selectionEnd = field.value.length
-}
-
-// Reads an answer with a voice of the device itself; a second press ends it.
-function read_out(b) {
-  const says = globalThis.speechSynthesis
-  if (!says) return
-  if (says.speaking) return says.cancel()
-  const words = new SpeechSynthesisUtterance(b.closest('.msg').querySelector('.md').innerText), here = says.getVoices().filter(v => v.localService)
-  words.voice = here.find(v => v.default) ?? here.find(v => v.lang.startsWith(navigator.language.slice(0, 2))) ?? here[0] ?? null
-  if (words.voice) says.speak(words)
-}
-
-export function listen(root, app, tell = () => {}) {
-  const near = el => el.closest?.('.comp')?.querySelector('textarea')
-  root.addEventListener('paste', ev => {
-    const field = near(ev.target), data = ev.clipboardData
-    if (!field || !data) return
-    const text = data.getData('text/plain'), files = [...data.files]
-    // A link to a thread of this app says which one it is, in words that an agent understands.
-    const known = !files.length && /^\S+#thread=\S+$/.test(text.trim()) && app.called(text.trim())
-    if (known) { ev.preventDefault(); return put_in(field, known) }
-    if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
-    if (!files.length) return
-    ev.preventDefault(); attach(field, files, tell)
-  })
-  root.addEventListener('dragover', ev => { if (near(ev.target)) ev.preventDefault() })
-  root.addEventListener('drop', ev => {
-    const field = near(ev.target)
-    if (field && ev.dataTransfer?.files.length) { ev.preventDefault(); attach(field, [...ev.dataTransfer.files], tell) }
-  })
+export function listen(root, app) {
   root.addEventListener('click', ev => {
+    // A server of a project is on the machine that this page comes from.
+    const port = ev.target.closest('a[data-port]')
+    if (port) port.href = `http://${location.hostname}:${port.dataset.port}/`
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
-    const field = ev.target.closest('[data-attach]') && near(ev.target)
-    if (field) {
-      const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true })
-      pick.addEventListener('change', () => attach(field, [...pick.files], tell))
-      return pick.click()
-    }
-    const copy = ev.target.closest('[data-copy], .copy'), aloud = ev.target.closest('[data-aloud]'), quote = ev.target.closest('[data-quote]')
-    if (copy) return copied(copy)
-    if (aloud) return read_out(aloud)
-    if (quote) return quoted(quote, root, app)
+    if (ev.target.closest('[data-halt], [data-attach]')) return
     move.pressed(ev.target.closest('button'))
     const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''
     if (how && app.event(how, ev.target) || app.event('click', ev.target)) ev.preventDefault()
@@ -267,15 +196,27 @@ export function listen(root, app, tell = () => {}) {
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
     const mod = ev.metaKey || ev.ctrlKey
-    if (typing && ev.key === 'Enter' && mod) { if (app.event('mod+Enter', ev.target)) ev.preventDefault(); return }
-    if (typing && ev.key.length > 1 && !ev.shiftKey && !line && app.event(ev.key, ev.target)) return ev.preventDefault()
+    const box = ev.target.matches?.('.comp textarea'), key = named(ev)
+    // The numbers of the threads show while that key is held.
+    clearTimeout(holds)
+    if (/^(Control|Meta)$/.test(ev.key)) holds = setTimeout(() => app.event('key', null, 'hold'), 200)
+    if (typing && ev.key === 'Enter' && ev.shiftKey && !mod && app.event('shift+Enter', ev.target)) return ev.preventDefault()
+    if (typing && ev.key === 'Enter' && mod) { if (app.event(key, ev.target) || app.event('key', null, key)) ev.preventDefault(); return }
+    // Up and down go through the words first.
+    const stays = box && /^Arrow(Up|Down)$/.test(ev.key) && !edge(ev.target, ev.key === 'ArrowUp')
+    if (typing && ev.key.length > 1 && !ev.shiftKey && !ev.altKey && !line && !stays && app.event(ev.key, ev.target)) return ev.preventDefault()
+    if (box && !mod && !ev.altKey && (ev.key === 'Enter' && edits(ev.target, app, 'on') || ev.key === 'Tab' && edits(ev.target, app, ev.shiftKey ? 'out' : 'in'))) return ev.preventDefault()
+    const mark = box && ev.target.selectionStart !== ev.target.selectionEnd && { 'mod+b': '**', 'mod+i': '*', 'mod+e': '`' }[key]
+    if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
-    const key = named(ev)
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
-    if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
+    if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) app.event('key', null, 'lift') })
+  let holds = 0
+  const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
+  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
+  addEventListener('blur', lift)
 }
 
 // ---- the daemons --------------------------------------------------------------------------------
@@ -381,8 +322,15 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   if (was) app.kept(was)
   app.keep = text => store(s => s.setItem('toron', text))
   app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
-  // An address of this app can lead to one of its threads.
-  const lead = () => { if (/^#thread=/.test(location.hash)) { const to = location.hash; history.replaceState(history.state, '', location.pathname); app.event('open', null, to) } }
+  // An address of this app can lead to one of its threads, or bring words along for a new one.
+  const lead = () => {
+    const to = location.hash
+    if (!/^#(thread|ask)=/.test(to)) return
+    history.replaceState(history.state, '', location.pathname)
+    if (to.startsWith('#thread=')) return app.event('open', null, to)
+    const said = new URLSearchParams(to.slice(1))
+    app.event('linked', null, `${(said.get('in') ?? '').replace(/\s+/g, ' ')}\n${said.get('ask')}`)
+  }
   addEventListener('hashchange', lead); lead()
   // Another window of this browser wrote there: this one goes on from that, so that neither undoes the other's.
   addEventListener('storage', ev => { if (ev.key === 'toron' && ev.newValue) app.beside(ev.newValue) })
@@ -419,7 +367,10 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   }
   app.streams = follows(app)
   moves(root, app)
-  listen(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
+  says(root, app)
+  reads(root, app, move)
+  writes(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
+  listen(root, app)
   app.draw()
   follow(app, tell, () => rings().catch(() => {}))
   setInterval(app.clock, 10000)

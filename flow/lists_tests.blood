@@ -1,0 +1,32 @@
+/// The lists that you write. `beside` holds them against t3code's own code; here is what must hold without it.
+namespace flow
+
+priv fn done_to(text: str, e: Option<Edit>) -> str { if e is .Some(e) { "${text[..e.start]}${e.words}${text[e.end..]}" } else { "-" } }
+
+test "a new line of a list begins with its mark, and an empty one ends the list" {
+    for (was, now) in [("- one", "- one\n- "), ("9. one", "9. one\n10. "), ("- [x] one", "- [x] one\n- [ ] "), ("  * one", "  * one\n  * "), ("words", "-")] { assert done_to(was, new_item(was, was.len())) == now }
+    assert done_to("a\n> said", new_quote("a\n> said", 8)) == "a\n> said\n> " && done_to("> said\n> ", new_quote("> said\n> ", 9)) == "> said\n" && new_quote("> said\nmore", 11) is .None
+    let was = "- one\n- "
+    assert done_to(was, new_item(was, was.len())) == "- one\n"
+}
+
+test "a line goes in under the one before it and out again" {
+    let text = "1. one\n2. two\n3. three"
+    let e = move_items(text, 9, 9, true) ?? return
+    let now = done_to(text, .Some(e))
+    assert now == "1. one\n   1. two\n2. three"
+    assert done_to(now, move_items(now, 13, 13, false)) == text
+    assert move_items("words", 2, 2, true) is .None
+}
+
+test "a mark goes round what is chosen and away again, without the spaces at its edges, and one star is not half of two" {
+    let text = "make it fast now"
+    let e = marks(text, 8, 13, "**")
+    assert done_to(text, .Some(e.clone())) == "make it **fast** now" && e.at == 10
+    let bold = "make it **fast** now"
+    for (a, b) in [(10u64, 14u64), (8, 16)] { assert done_to(bold, .Some(marks(bold, a, b, "**"))) == text }
+    assert done_to(bold, .Some(marks(bold, 10, 14, "*"))) == "make it ***fast*** now"
+    assert done_to("make it ***fast*** now", .Some(marks("make it ***fast*** now", 11, 15, "*"))) == bold
+    let ready = marks("ab", 1, 1, "`")
+    assert done_to("ab", .Some(ready.clone())) == "a``b" && ready.at == 2
+}

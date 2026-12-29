@@ -1,0 +1,14 @@
+namespace toron
+
+test "what a program that you started listens on is found, and one that listens on nothing has no address" { provide { std.sys.Host } {
+    let house = (says(["mktemp", "-d"]) ?? "").trim()
+    std.sys.Fs.make_dir_all("$house/panes")?
+    defer { let _ = try std.sys.Fs.remove_tree(house) }
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+    defer { let _ = try std.sys.Net.close(move fd) }
+    let port = std.sys.Net.local_port(fd)?
+    let group = says(["ps", "-o", "pgid=", "-p", "${std.sys.Process.pid()}"]) ?? ""
+    std.sys.Fs.write("$house/panes/run-a-server.pid", std.bytes.of_str("${group.trim()}\n"))?
+    assert act_ports(house, "A server").contains("$port")
+    assert act_ports(house, "Another").is_empty()
+} }

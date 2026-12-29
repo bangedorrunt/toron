@@ -262,3 +262,19 @@ test "what was done or asked just before toron was killed is told once it is up 
         assert out.contains("well?") && out.contains("Done: one")
     }
 }
+
+test "what a running tool has said so far shows with it, is kept nowhere, and comes too late once it is over" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/far", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { at: 5, id: "t", kind: "tool", name: "look", given: "x" })).view_of())
+        let kept = h.shown_size(1)
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { kind: "far", text: "3 of 9" })).view_of())
+        assert h.doing().contains("3 of 9") && h.doing().contains("\"name\":\"look\"") && h.shown_size(1) == kept
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { at: 9, id: "t", kind: "tool", name: "look", given: "x", text: "done", ms: 4 })).view_of())
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { kind: "far", text: "4 of 9" })).view_of())
+        assert !h.doing().contains("of 9") && h.doing().contains("done")
+    }
+}
+priv fn House.shown_size(h: House, seat: u64) -> u64 needs { std.sys.Fs } { let out = std.bytes.Bytes.new(); h.shown(seat, 0, mut out) }

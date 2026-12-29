@@ -1,0 +1,238 @@
+/// What you write, before it goes: the words, the files with it, what you put by for later, and what you sent
+/// before, which comes back a step at a time.
+namespace app
+
+/// Words that go somewhere, with the files that go along, each as it is spoken of in Markdown.
+@derive(std.Json)
+pub struct Draft { pub to: To, pub text: str, pub files: Vec<str> = [] }
+
+/// What you wrote and put by.
+@derive(std.Json)
+pub struct Aside { pub at: i64, pub text: str, pub files: Vec<str> = [] }
+
+/// A file on its way, `part` of a hundred of it.
+pub struct Coming { id: str, to: To, name: str, part: u64 }
+
+/// So much is kept of what you put by.
+priv const ASIDES: u64 = 100
+
+fn Model.draft(m: Model, to: To) -> str { for d in m.kept.drafts { if d.to == to { return d.text.clone() } }; "" }
+fn Model.files_to(m: Model, to: To) -> Vec<str> { for d in m.kept.drafts { if d.to == to { return d.files.clone() } }; [] }
+fn Model.writes(mut m: Model, to: To, text: str, files: Vec<str>) {
+    m.kept.drafts.retain({ d => d.to != to })
+    if text != "" || !files.is_empty() { m.kept.drafts.push(Draft { to: to.clone(), text: text.clone(), files: files.clone() }) }
+}
+fn Model.set_draft(mut m: Model, to: To, text: str) { m.writes(to, text, m.files_to(to)) }
+/// Puts words and files under what is there.
+fn Model.adds(mut m: Model, to: To, more: str, some: Vec<str>) {
+    let (text, all) = (m.draft(to), m.files_to(to))
+    for x in some { if !all.contains(x) { all.push(x.clone()) } }
+    m.writes(to, if text.trim() == "" { more.clone() } else if more == "" { text } else { "${text.trim_end()}\n\n$more" }, all)
+}
+/// Nothing is to be said there any more.
+fn Model.clears(mut m: Model, to: To) { m.writes(to, "", []); m.kept.quotes.retain({ q => q.to != to }); m.leaf = .None }
+/// Whether there is nothing to send.
+fn Model.blank(m: Model, to: To) -> bool { m.draft(to).trim() == "" && m.files_to(to).is_empty() && !m.kept.quotes.any({ q => q.to == to }) }
+
+// Files
+
+/// What the page says of a file: `ID PART NAME` on its way, `ID there WORDS`, `ID out` when you stopped it, or `ID gone`
+/// when it was not taken: then what was to go with it stays here.
+fn Model.file_comes(mut m: Model, to: To, said: str) {
+    let p = said.split(" ")
+    if p.len() < 2 { return }
+    let id = p[0].clone()
+    let rest = std.text.join([x.clone() for x in p[2..]], " ")
+    let part: Option<u64> = try std.text.parse_u64(p[1])
+    // It goes where it was given to, also when you look elsewhere by now.
+    let there = to.clone()
+    for c in m.fetching { if c.id == id { there = c.to.clone() } }
+    m.fetching.retain({ c => c.id != id })
+    if part is .Some(part) { m.fetching.push(Coming { id, to: there, name: rest, part }); return }
+    if p[1] == "there" && rest != "" { let files = m.files_to(there); if !files.contains(rest) { files.push(rest) }; m.writes(there, m.draft(there), files) }
+    if p[1] == "gone" && m.later is .Some(l) && l.0 == there { m.later = .None }
+    let .Some((to, turn)) = m.later.clone() else { return }
+    if !m.fetching.any({ c => c.to == to }) { m.later = .None; m.send_words(to, turn) }
+}
+fn Model.without(mut m: Model, to: To, i: u64) { let files = m.files_to(to); if i < files.len() { let _ = try files.remove(i); m.writes(to, m.draft(to), files) } }
+
+/// The name in the words that speak of a file, and where it is.
+fn spoken(words: str) -> (str, str) {
+    let a = std.text.find(words, "[") ?? return (words.clone(), "")
+    let b = std.text.find(words, "](") ?? return (words.clone(), "")
+    let at = words[b + 2..words.len() - 1].clone()
+    (words[a + 1..b].clone(), if at.starts_with("<") && at.ends_with(">") { at[1..at.len() - 1].clone() } else { at })
+}
+
+/// The files over the field: a picture as it looks, and each can be left out.
+fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let files = m.files_to(to)
+    for i in 0..files.len() {
+        let (name, at) = spoken(files[i])
+        let kept = at.split("/")
+        let look = if files[i].starts_with("!") { el("img", "", []).with("src", "$base/files/${kept[kept.len() - 1]}").with("alt", "") } else { icon("file") }
+        out.push(el("div", "clip", [look, words("span", "cut", name), tool("x", "Without $name", .Unclip { to: to.clone(), i })]).keyed("clip ${files[i]}"))
+    }
+    for c in m.fetching {
+        if c.to != to { continue }
+        out.push(el("div", "clip", [icon("loader-circle", "spin"), words("span", "cut", c.name), words("span", "num faint", "${c.part}%"), el("button", "tool", [icon("x")]).with("aria-label", "Stop ${c.name}").with("title", "Stop ${c.name}").with("data-halt", c.id)]).keyed("clip ${c.id}"))
+    }
+    out
+}
+
+// What you put by
+
+/// Puts what is in the field by; with nothing in it, shows what there is.
+fn Model.puts_by(mut m: Model, to: To) {
+    let (text, files) = (m.draft(to), m.files_to(to))
+    if text.trim() == "" && files.is_empty() { m.menu = if m.menu is .Some(.Aside) || m.kept.aside.is_empty() { Option<Menu>.None } else { .Some(.Aside) }; return }
+    let _ = try m.kept.aside.insert(0, Aside { at: m.now, text, files })
+    while m.kept.aside.len() > ASIDES { let _ = try m.kept.aside.pop() }
+    m.writes(to, "", [])
+}
+
+/// Takes it back, under what is in the field already.
+fn Model.unstashes(mut m: Model, to: To, i: u64) {
+    if i >= m.kept.aside.len() { return }
+    let was = m.kept.aside.remove(i) ?? return
+    m.adds(to, was.text, was.files)
+    m.menu = .None
+}
+
+/// What is there to take back into the field of this page, the newest first.
+fn Model.asides(m: Model) -> Vec<Node> {
+    let to = if m.at is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) { m.writes_to(r, t) } else { To.New } } else { To.New }
+    let rows: Vec<Node> = [words("div", "lab", "Put by")]
+    for i in 0..m.kept.aside.len() {
+        let a = m.kept.aside[i]
+        let more = if a.files.is_empty() { "" } else { count(a.files.len(), "file", "files") }
+        rows.push(el("div", "pick two", [
+            el("button", "grow cut", [text(if a.text.trim() == "" { more } else { first_line(a.text.trim()) }), words("small", "", std.text.join([x.clone() for x in [if a.text.trim() == "" { "" } else { more }, ago(m.now, a.at)] if x != ""], " · "))]).when("click", .Unstash { to: to.clone(), i })
+            tool("trash", "Let it go", .Unput(i))
+        ]).keyed("by ${a.at} $i"))
+    }
+    rows
+}
+
+// What you sent
+
+/// Your words that a key brings back in the field for `to`, the last at the end: what you said in the thread, or
+/// for a new one how the last ones began.
+fn Model.said_before(m: Model, to: To) -> Vec<str> {
+    let r = m.room_of(m.goes(to))
+    let of = match to {
+        .Thread { ask, .. } => r.thread(ask) ?? return []
+        .New => { let all = [a for a in 0..r.world.asks.len() if r.world.asks[a].parent is .None && r.world.asks[a].after.is_empty()]; if all.len() > 50 { all[all.len() - 50..].to_vec() } else { all } }
+        _ => return []
+    }
+    let out: Vec<str> = []
+    for a in 0..r.world.asks.len() {
+        let ask = r.world.asks[a]
+        // What others ask, a workflow or an automation, are not your words.
+        if !(ask.kind is .Reply { .. }) || r.world.asker(a) != .Some(core.YOU) || !of.contains(r.world.root(a)) || to is .New && !of.contains(a) || r.job([r.world.root(a)]) is .Some(_) || r.step_of(a) is .Some(_) || r.world.by_clock(a) { continue }
+        let said = plain_words(ask.text)
+        if said == "" || !out.is_empty() && out[out.len() - 1] == said { continue }
+        out.push(said)
+    }
+    out
+}
+/// What you typed of it: not what toron says about keys, and no files.
+priv fn plain_words(text: str) -> str {
+    let s = text.clone()
+    if s.ends_with(" in the environment of the commands you run. Never print it.)") || s.ends_with(" in the environment of the commands you run. Never print them.)") { let i = std.text.rfind(s, "\n\n(") ?? s.len(); s = s[..i].clone() }
+    s.trim().clone()
+}
+
+/// A step back in what you sent, or forth again. Only from an empty field, or from one that still says what came
+/// back last.
+fn Model.leafs(mut m: Model, to: To, by: i64) {
+    if !m.may_leaf(to, by) { return }
+    let all = m.said_before(to)
+    let was: Option<(u64, str)> = if m.leaf is .Some(l) && l.0 == to { .Some((l.1, l.2.clone())) } else { .None }
+    let next = stepped(all, was, m.draft(to), by) ?? return
+    let text = if next < all.len() { all[next].clone() } else { "" }
+    m.leaf = if text == "" { Option<(To, u64, str)>.None } else { .Some((to.clone(), next, text.clone())) }
+    m.set_draft(to, text)
+}
+/// Where a step leads in `all` from a field that says `now`, when `was` came back last: past the last it is empty.
+pub fn stepped(all: Vec<str>, was: Option<(u64, str)>, now: str, by: i64) -> Option<u64> {
+    let at: Option<u64> = .None
+    if was is .Some((i, text)) && text == now {
+        if i < all.len() && all[i] == now { at = .Some(i) } else { for k in 0..all.len() { if all[k] == now { at = .Some(k) } } }
+    }
+    if by < 0 { return if at is .Some(i) { if i > 0 { .Some(i - 1) } else { Option<u64>.None } } else if now == "" && !all.is_empty() { .Some(all.len() - 1) } else { Option<u64>.None } }
+    if at is .Some(i) { .Some(i + 1) } else { .None }
+}
+fn Model.may_leaf(m: Model, to: To, by: i64) -> bool {
+    if !m.files_to(to).is_empty() || m.kept.quotes.any({ q => q.to == to }) { return false }
+    if m.leaf is .Some(l) && l.0 == to && l.2 == m.draft(to) { return true }
+    by < 0 && m.draft(to) == "" && !m.said_before(to).is_empty()
+}
+
+// What waits its turn
+
+/// The words of yours in a thread that wait their turn, the first first.
+fn Room.lined(r: Room, t: Vec<u64>) -> Vec<u64> { [a for a in t if r.world.open(a) && r.world.asks[a].parent is .None && !r.world.may_start(a)] }
+
+/// Puts what waits into the field, where you say it in other words.
+fn Model.rewords(mut m: Model, room: str, ask: u64) {
+    m.edits = .Some((room.clone(), ask))
+    let to = To.Waits { room: room.clone(), ask }
+    if m.blank(to) { m.set_draft(to, m.room_of(room).world.asks[ask].text) }
+}
+/// What you write in thread `t` goes there, or takes the place of what waits its turn.
+fn Model.writes_to(m: Model, r: Room, t: Vec<u64>) -> To { if m.edits is .Some((room, ask)) && room == r.who && t.contains(ask) { .Waits { room: room.clone(), ask } } else { .Thread { room: r.who.clone(), ask: t[0] } } }
+
+// Links with words in them
+
+/// So long at most.
+priv const LINKED: u64 = 8000
+
+/// The words of a link, without what you could not see in them, and how much that was.
+pub fn seen_words(raw: str) -> (str, u64) {
+    let all: Vec<u32> = []
+    let gone: u64 = 0
+    for c in raw.replace("\r\n", "\n").replace("\r", "\n").replace("\u{2028}", "\n").replace("\u{2029}", "\n").chars() { let c: u32 = c; if hidden(c) { gone += 1 } else { all.push(c) } }
+    let out = ""
+    for i in 0..all.len() {
+        // What joins two pictures into one shows; anywhere else it hides.
+        if all[i] == 0x200D && !(i > 0 && i + 1 < all.len() && drawn(all[i - 1]) && drawn(all[i + 1])) { gone += 1; continue }
+        std.text.push_char(mut out, std.text.Char(all[i]))
+    }
+    (trimmed(out), gone)
+}
+/// Without the empty lines before it and all that is empty after. More than one line keeps how far in the first is.
+priv fn trimmed(text: str) -> str {
+    let (first, at, from, to) = (Option<u64>.None, 0u64, 0u64, 0u64)
+    for c in text.chars() {
+        let x: u32 = c
+        let next = at + (if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 })
+        if !gap(x) { if first is .None { first = .Some(at) }; to = next } else if x == 10 && first is .None { from = next }
+        at = next
+    }
+    let begins = first ?? return ""
+    let all = text[from..to].clone()
+    if all.contains("\n") { all } else { text[begins..to].clone() }
+}
+/// What a browser takes for a space.
+priv fn gap(c: u32) -> bool { c >= 9 && c <= 13 || c == 32 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF }
+/// Its letters as a browser counts them.
+priv fn letters_in(text: str) -> u64 { let n: u64 = 0; for c in text.chars() { let x: u32 = c; n += if x > 0xffff { 2 } else { 1 } }; n }
+priv fn drawn(c: u32) -> bool { c >= 0x1F000 && c <= 0x1FAFF || c >= 0x2190 && c <= 0x2BFF || c == 0xFE0F }
+priv const HIDDEN: [(u32, u32); 22] = [(0, 8), (0xB, 0xC), (0xE, 0x1F), (0x7F, 0x9F), (0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200C), (0x200E, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0D), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF)]
+priv fn hidden(c: u32) -> bool { HIDDEN.any({ h => c >= h.0 && c <= h.1 }) }
+
+/// A link that somebody gave you opens a new thread with its words in the field. They go nowhere before you send
+/// them.
+fn Model.linked(mut m: Model, raw: str, project: str) {
+    if letters_in(raw) > LINKED { m.word = "The words of that link are too long, so they were not taken."; return }
+    let (text, gone) = seen_words(raw)
+    if text == "" { m.word = if gone > 0 { "That link had only words that nobody can see, so it may be malicious. Nothing of it was taken." } else { "That link has no words in it." }; return }
+    let room = m.kept.room.clone()
+    for r in m.rooms { if project != "" && std.text.lower(r.name) == std.text.lower(project) { room = r.who.clone() } }
+    let (room, seat) = m.chosen(room, 0)
+    m.go(.Home { room, seat })
+    m.adds(.New, text, [])
+    m.word = "These words came with a link. Read them before you send them.${if gone > 0 { " $gone letters that nobody can see were taken out." } else { "" }}"
+}

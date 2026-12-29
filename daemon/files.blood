@@ -28,15 +28,171 @@ pub fn take_file(house: str, name: str, bytes: [u8]) -> str needs { std.sys.Fs }
     "${if picture(safe) is .Some(_) { "!" } else { "" }}[$safe](${if path.contains(" ") || path.contains("(") || path.contains(")") { "<$path>" } else { path.clone() }})"
 }
 
-/// The names of all files as they are on the tip, one to a line, or for a `path` what is in it.
-pub fn code_of(repo: str, path: str) -> str needs { std.sys.Process } fails { Refused } {
-    let rev = (try git(repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? "HEAD"
+priv fn tip_of(repo: str, house: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let main = trunk(house) ?? "HEAD"
+    let tip = (try git(repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? return main
+    // The tip follows main when somebody works next. What you brought there meanwhile is there at once.
+    if (try git(repo, ["merge-base", tip.clone(), main.clone()])).ok() == .Some(tip.clone()) { main } else { tip }
+}
+
+/// Whether `s` names a commit in full.
+pub fn is_commit(s: str) -> bool {
+    for c in s.chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    s.len() == 40
+}
+
+/// The names of all files as they are on the tip, one to a line, or for a `path` what is in it; for `COMMIT:path` what
+/// was in it then.
+pub fn code_of(repo: str, house: str, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let rev = tip_of(repo, house)
     if path == "." { return git(repo, ["ls-tree", "-r", "--name-only", rev])? }
-    let what = "$rev:$path"
+    let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
     if (std.text.parse_u64(git(repo, ["cat-file", "-s", what.clone()])?) ?? 0) > 2_000_000 { fail Refused { why: "$path is too big to show" } }
     let text = git_any(repo, ["show", what])?.said
     if text.contains("\0") { fail Refused { why: "$path is no text" } }
     text
+}
+
+/// How the browser takes a file of the project that it shows as it looks: what cannot be shown it takes as a file to keep.
+pub fn kind_of(path: str) -> str {
+    let parts = std.text.lower(path).split(".")
+    match parts[parts.len() - 1].clone() {
+        "svg" => "image/svg+xml", "avif" => "image/avif", "bmp" => "image/bmp", "ico" => "image/x-icon"
+        "pdf" => "application/pdf"
+        "mp3" => "audio/mpeg", "wav" => "audio/wav", "ogg" | "oga" => "audio/ogg", "m4a" => "audio/mp4", "flac" => "audio/flac"
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime"
+        "html" | "htm" => "text/html; charset=utf-8"
+        _ => picture(path) ?? "application/octet-stream"
+    }
+}
+
+/// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
+pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo, house)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
+    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "$path is too big to show" } }
+    let _ = try std.sys.Fs.make_dir_all("$house/run")
+    let at = "$house/run/look-$blob"
+    let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", blob])
+    cmd.stdout = .File { path: at.clone() }
+    let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let bytes = try std.sys.Fs.read(at)
+    let _ = try std.sys.Fs.remove(at)
+    if made is .None { fail Refused { why: "git does not give $path" } }
+    bytes.ok() ?? fail Refused { why: "$path cannot be read" }
+}
+
+/// More places than these are not looked through.
+priv const SPOTS_MOST: u64 = 1000
+/// Nor is more of a line shown than this.
+priv const LINE_MOST: u64 = 400
+
+/// Where `what` stands next in `text`, as a whole word if that was asked.
+priv fn next_of(text: str, what: str, from: u64, word: bool) -> u64 {
+    let i = from
+    while true {
+        i = std.text.find_from(text, what, i) ?? return text.len()
+        let end = i + what.len()
+        if !word || (i == 0 || !in_word(text.byte(i - 1))) && (end == text.len() || !in_word(text.byte(end))) { return i }
+        i = end
+    }
+    text.len()
+}
+priv fn in_word(b: u8) -> bool { b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn asked_so(q: core.Sought, rev: str, more: Vec<str>) -> Vec<str> {
+    let argv: Vec<str> = ["grep", "-n", "-I", "-z", "--full-name", "--max-count=100"]
+    if !q.exact { argv.push("-i") }
+    if q.word { argv.push("-w") }
+    for a in more { argv.push(a.clone()) }
+    argv.push("-e")
+    argv.push(q.text.clone())
+    argv.push(rev.clone())
+    argv
+}
+
+/// Where words stand in the text of all files on the tip. What is no pattern is looked for as it is, and that is said.
+pub fn grep(repo: str, house: str, q: core.Sought) -> core.Passages needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if q.text.trim() == "" { return core.Passages { all: [] } }
+    let rev = tip_of(repo, house)
+    let how = if q.pattern { "-P" } else { "-F" }
+    let why = ""
+    let said = git_any(repo, asked_so(q, rev, [how.clone()]))?
+    // Nothing found is no failure; a pattern that is none says so.
+    if !said.ok && said.said.contains("fatal:") {
+        if !q.pattern { fail Refused { why: said.said.split("\n")[0].clone() } }
+        why = "That is no pattern, so it is looked for as it stands."
+        how = "-F"
+        said = git_any(repo, asked_so(q, rev, [how.clone()]))?
+    }
+    if !said.ok { return core.Passages { all: [], why } }
+    let parts = git_any(repo, asked_so(q, rev, [how.clone(), "--column", "-o"]))?
+    // PATH NUL LINE NUL what stands there; the second also with a column, one for each place. That column is right
+    // for the first place in a line alone, so the others are looked for behind it.
+    let at: Vec<(str, u64, u64, str)> = []
+    for l in parts.said.split("\n") {
+        let w = l.split("\0")
+        if w.len() < 4 { continue }
+        at.push((w[0].clone(), std.text.parse_u64(w[1]) ?? continue, (std.text.parse_u64(w[2]) ?? continue) - 1, std.text.join(w[3..].to_vec(), "\0")))
+    }
+    let out = core.Passages { all: [], why }
+    let k: u64 = 0
+    for l in said.said.split("\n") {
+        let w = l.split("\0")
+        if w.len() < 3 { continue }
+        if out.all.len() == SPOTS_MOST { out.more = true; break }
+        let line = std.text.parse_u64(w[1]) ?? continue
+        let text = std.text.join(w[2..].to_vec(), "\0")
+        let spans: Vec<core.Span> = []
+        while k < at.len() && at[k].0 == w[0] && at[k].1 == line {
+            let what = at[k].3
+            let from = if spans.is_empty() { at[k].2 } else { next_of(text, what, spans[spans.len() - 1].to, q.word) }
+            if what != "" && from + what.len() <= text.len() { spans.push(core.Span { from, to: from + what.len() }) }
+            k += 1
+        }
+        // A long line is shown from a little before the first place on.
+        let from = if text.len() > LINE_MOST && !spans.is_empty() && spans[0].from > 80 { spans[0].from - 80 } else { 0 }
+        while !std.text.is_char_boundary(text, from) { from -= 1 }
+        let to = std.num.min(text.len(), from + LINE_MOST)
+        while !std.text.is_char_boundary(text, to) { to -= 1 }
+        out.all.push(core.Passage { path: w[0][rev.len() + 1..].clone(), line, text: text[from..to].clone(), at: [core.Span { from: s.from - from, to: s.to - from } for s in spans if s.to <= to] })
+    }
+    out
+}
+
+/// What came to main last, `skip` of them left out.
+pub fn landings(repo: str, main: str, skip: u64) -> Vec<core.Landing> needs { std.sys.Process } fails { Refused } {
+    let out: Vec<core.Landing> = []
+    for one in git(repo, ["log", "--first-parent", "-m", "--max-count=50", "--skip=$skip", "--format=%x1e%H%x1f%ct%x1f%an%x1f%s%x1f", "--shortstat", main.clone()])?.split("\u{1E}") {
+        let w = one.split("\u{1F}")
+        if w.len() < 5 { continue }
+        let l = core.Landing { id: w[0].clone(), at: (std.text.parse_i64(w[1]) ?? 0) * 1000, by: w[2].clone(), title: w[3].clone() }
+        for part in w[4].trim().split(", ") {
+            let n = std.text.parse_u64(part.trim().split(" ")[0]) ?? 0
+            if part.contains("file") { l.files = n } else if part.contains("(+)") { l.plus = n } else if part.contains("(-)") { l.minus = n }
+        }
+        out.push(l)
+    }
+    out
+}
+
+/// What `commit` says, and what it changes.
+pub fn landing(repo: str, commit: str) -> str needs { std.sys.Process } fails { Refused } {
+    if !is_commit(commit) { fail Refused { why: "that is no commit" } }
+    let said = git_any(repo, ["show", "-m", "--first-parent", "--format=%B%x1e", "--patch", commit.clone()])?
+    if !said.ok { fail Refused { why: "there is no such commit here" } }
+    if said.said.len() > 4_000_000 { "${said.said.split("\u{1E}")[0]}\u{1E}" } else { said.said }
+}
+
+/// The skills and commands that you wrote down for agents in your own folder.
+pub fn own_notes(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in [".claude/skills", ".agents/skills", ".config/opencode/skills", ".pi/agent/skills"] {
+        for e in std.sys.Fs.list("$home/$dir") ?? [] { if std.sys.Fs.exists("$home/$dir/${e.name}/SKILL.md") ?? false { out.push("~/$dir/${e.name}/SKILL.md") } }
+    }
+    for dir in [".claude/commands", ".config/opencode/commands", ".pi/agent/prompts"] {
+        for e in std.sys.Fs.list("$home/$dir") ?? [] { if e.name.ends_with(".md") { out.push("~/$dir/${e.name}") } }
+    }
+    out
 }
 
 /// The kept file that `path` means, if it is one.

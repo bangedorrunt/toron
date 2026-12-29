@@ -31,10 +31,10 @@ const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", 
 fn preset(key: str) -> str {
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "side" => "288", "bare" => "no", "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
-        "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "used" => "yes"
-        "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes"
-        "first" => "no", "tidy" => "0", "resume" => "yes", "awake" => "no", "run" => "any", "pin" => "no"
+        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
+        "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
+        "first" => "no", "tidy" => "0", "resume" => "yes", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no"
         _ => ""
     }
 }
@@ -46,6 +46,7 @@ fn prefs() -> Vec<Pref> {
         a("general", .Here, "tell", "Tell me", "A notice when you look elsewhere, on this computer or phone", .Pick { all: [("needs", "When I am needed"), ("all", "Also when work is done"), ("off", "Never")] })
         a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })
         a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Many { all: [(k.clone(), v.clone()) for (k, v) in PARTS] })
+        a("general", .Here, "facts", "What stands beside a thread", "On a wide screen, while nothing else is open there", .Many { all: [(k.clone(), v.clone()) for (k, v) in FACTS] })
         a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
         a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
@@ -72,15 +73,19 @@ fn prefs() -> Vec<Pref> {
         a("write", .Here, "busy", "What you send while a captain works", "Cmd or Ctrl and Enter does the other one", .Pick { all: [("now", "Reaches it at once"), ("next", "Waits its turn")] })
         a("write", .Here, "plan", "Plan first", "A new thread starts with a plan that waits for your yes, unless you switch it off there", .Switch)
         a("write", .Here, "preview", "Show how it will read", "While you write lists, code or links", .Switch)
-        a("write", .Here, "steps", "What a captain does", "Its steps between what you ask and what it answers", .Pick { all: [("folded", "Folded"), ("open", "Open"), ("off", "Left out")] })
+        a("write", .Here, "code_wrap", "Break long lines of code", "In answers; each piece of code has a button for the other way", .Switch)
+        a("write", .Here, "math", "Draw formulas", "What stands between dollar signs, as mathematics is written", .Switch)
+        a("write", .Here, "steps", "What a captain does", "Its steps between what you ask and what it answers", .Pick { all: [("folded", "Folded"), ("open", "Open"), ("failed", "Only what failed"), ("off", "Left out"), ("words", "Only your words and the answers")] })
         a("write", .Here, "thoughts", "Show what it thinks", "Where a model lets that be seen", .Switch)
-        a("write", .Here, "used", "Show how full its memory is", "Beside a thread, from the last call it made", .Switch)
         a("write", .Here, "aloud", "Read answers aloud", "Adds a button that reads with a voice of this device; nothing is sent anywhere", .Switch)
+        a("write", .Here, "speed", "How fast it reads", "", .Pick { all: [("0.75", "Slowly"), ("1", "As it speaks"), ("1.25", "Faster"), ("1.5", "Fast")] })
 
         a("changes", .Here, "diff", "Old and new", "", .Pick { all: [("one", "One below the other"), ("two", "Side by side")] })
         a("changes", .Here, "diff_colors", "Colors", "Blue and orange are easier to tell apart for many", .Pick { all: [("green", "Green and red"), ("blue", "Blue and orange")] })
         a("changes", .Here, "diff_wrap", "Break long lines", "", .Switch)
         a("changes", .Here, "white", "Leave out changes of spaces alone", "", .Switch)
+        a("changes", .Here, "tests_out", "Leave tests out", "What they lean on too; how many there are is said", .Switch)
+        a("changes", .Here, "comes_up", "They come up by themselves", "When a turn ends that you watch on a wide screen, and three files or fifty lines are different", .Switch)
         a("changes", .Here, "files_open", "Files are open", "Off, and each file waits folded until you press it", .Switch)
 
         a("fresh", .Each, "captain", "A new captain runs on", "", .Runs { none: "The first that is installed" })
@@ -97,6 +102,7 @@ fn prefs() -> Vec<Pref> {
         a("work", .Each, "push", "Push what lands to", "Empty follows git’s own toron.push; a word like origin names the remote, and no keeps it here", .Words { hint: "origin" })
         a("work", .Each, "notify", "Tell me elsewhere too", "A command that runs when something needs you, with the words in $$TORON_NEED", .Words { hint: "notify-send toron \"$$TORON_NEED\"" })
         a("work", .Each, "resume", "Go on by itself after a limit", "Off, and an agent waits for your word once its limit opens", .Switch)
+        a("work", .Each, "less", "Shorten long memories at rest", "An agent with over 200,000 tokens in mind sums them up once it has rested for 3 minutes, so that its next words cost less", .Switch)
         a("work", .Each, "awake", "Keep the machine awake while agents work", "It may sleep again a minute after the last one rests", .Switch)
         a("work", .Each, "tidy", "Put finished threads away", "They stay where you can bring them back", .Pick { all: [("0", "Never by itself"), ("1", "After a day"), ("3", "After 3 days"), ("7", "After a week"), ("30", "After a month")] })
 

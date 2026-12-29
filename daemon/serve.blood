@@ -34,6 +34,12 @@ priv const SERVERS: u32 = 28
 priv const ACTED: u32 = 27
 priv const BACK: u32 = 30
 priv const SHUT: u32 = 31
+priv const MIND: u32 = 36
+priv const SHOWN: u32 = 41
+priv const GREP: u32 = 42
+priv const RAW: u32 = 43
+priv const LANDED: u32 = 44
+priv const LANDING: u32 = 45
 priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 
@@ -78,7 +84,12 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/replies", REPLIES)?
         b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
         b.add(.Get, "/files/{name}", KEPT)?
+        b.add(.Get, "/shown/{ask}/{nth}", SHOWN)?
         b.add(.Post, "/code", CODE)?
+        b.add(.Post, "/grep", GREP)?
+        b.add(.Get, "/raw", RAW)?
+        b.add(.Get, "/landed", LANDED)?
+        b.add(.Get, "/landed/{commit}", LANDING)?
         b.add(.Get, "/now", NOW)?
         b.add(.Get, "/past", PAST)?
         b.add(.Get, "/pane/{seat}", PANE)?
@@ -90,6 +101,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/when", WHEN)?
         b.add(.Post, "/back/{name}", BACK)?
         b.add(.Post, "/shut/{seat}", SHUT)?
+        b.add(.Post, "/mind/{seat}/{how}", MIND)?
         b.add(.Post, "/as/{seat}/{nth}", AS)?
         b.add(.Post, "/as/{seat}/{nth}/heard", AS_HEARD)?
     }
@@ -143,9 +155,43 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 // Whatever is in it, the browser takes it for a picture or for text, and runs nothing.
                 .Reply(http.Response.bytes(200, bytes).with_content_type(picture(name) ?? "text/plain; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "default-src 'none'; sandbox"))
             }
+            SHOWN if seat == core.YOU && epoch == 0 => {
+                let (a, n) = (std.text.parse_u64(req.param(0) ?? "") ?? ~0, std.text.parse_u64(req.param(1) ?? "") ?? ~0)
+                let said = h.with_mutex({ mut h => if a < h.world.asks.len() && h.world.asks[a].end is .Paid { said } { said.clone() } else { "" } })
+                let all = flow.pages_in(said)
+                if n >= all.len() || all[n].1.len() > flow.PAGE_MOST { return .Reply(http.Response.status(404)) }
+                .Reply(http.Response.text(200, flow.page_of(all[n].0, all[n].1, query_value(query, "look") == .Some("dark"))).with_content_type("text/html; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", flow.PAGE_WALL))
+            }
             CODE if seat == core.YOU && epoch == 0 => {
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
+                let path = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let said = code_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                .Reply(http.Response.text(200, if path == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
+            }
+            GREP if seat == core.YOU && epoch == 0 => {
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
+                let q = std.json.decode_bytes<core.Sought>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
+                .Reply(http.Response.text(200, std.json.encode(grep(repo, dir, q) catch { Refused { why } => return .Reply(http.Response.text(409, why)) })))
+            }
+            RAW if seat == core.YOU && epoch == 0 => {
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
+                let path = ""
+                let _ = try std.url.decode_segment(query_value(query, "at") ?? "", mut path)
+                let kind = kind_of(path)
+                let bytes = raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                // Nothing in it reaches toron or the net. The browser's own reader of PDFs does not work behind that wall, and a PDF runs nothing here.
+                let wall = if kind == "application/pdf" { "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'" } else if kind.starts_with("text/html") { "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:" } else { "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
+                let res = http.Response.bytes(200, bytes).with_content_type(kind).with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", wall)
+                .Reply(if kind == "application/octet-stream" || query.ends_with("&keep") { res.with_header("Content-Disposition", "attachment") } else { res })
+            }
+            LANDED if seat == core.YOU && epoch == 0 => {
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
+                let skip = std.text.parse_u64(query_value(query, "skip") ?? "") ?? 0
+                .Reply(http.Response.text(200, std.json.encode(landings(repo, trunk(dir) ?? "HEAD", skip) catch { Refused { why } => return .Reply(http.Response.text(404, why)) })))
+            }
+            LANDING if seat == core.YOU && epoch == 0 => {
                 let repo = h.with_mutex({ mut h => h.repo.clone() })
-                .Reply(http.Response.text(200, code_of(repo, std.text.from_utf8_slice(req.body_bytes()) ?? "") catch { Refused { why } => return .Reply(http.Response.text(404, why)) }))
+                .Reply(http.Response.text(200, landing(repo, req.param(0) ?? "") catch { Refused { why } => return .Reply(http.Response.text(404, why)) }))
             }
             PAST if seat == core.YOU => {
                 let (repo, dir, landed) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone(), h.world.landings()) })
@@ -160,14 +206,17 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             ACT if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let name = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                let line = act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run."))
+                // Nothing to run ends what runs.
+                if name == "" { end_act(dir, (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""); return .Reply(http.Response.status(204)) }
+                // A line of its own, or one that the project has a name for.
+                let line = if name.starts_with("$$ ") { name[2..].clone() } else { act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run.")) }
                 start_act(panes, repo, dir, name, line) catch { Refused { why } => return .Reply(http.Response.text(409, why)) }
                 .Reply(http.Response.status(204))
             }
             ACTED if seat == core.YOU && epoch == 0 => {
                 let dir = h.with_mutex({ mut h => h.dir.clone() })
                 let name = (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""
-                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${(pane_at("$dir/panes/${act_pane(name)}") ?? Pane { kind: .Hidden, id: "" }).screen() ?? "It has ended, and its pane is closed."}" }))
+                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\t${std.text.join(act_ports(dir, name), " ")}\n${(pane_at("$dir/panes/${act_pane(name)}") ?? Pane { kind: .Hidden, id: "" }).screen() ?? "It has ended, and its pane is closed."}" }))
             }
             WHEN if seat == core.YOU => {
                 let set = std.json.decode_bytes<core.Coming>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
@@ -237,6 +286,11 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let name = req.param(0) ?? ""
                 let (key, why) = h.with_mutex({ mut h => h.let_back(now, name) })
                 .Reply(if key != "" { http.Response.text(200, key) } else { http.Response.text(409, why) })
+            }
+            MIND if seat == core.YOU && epoch == 0 => {
+                let whose = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(404))
+                let how = req.param(1) ?? ""
+                .Reply(if h.with_mutex({ mut h => h.minds(now, whose, how) ?? false }) { http.Response.status(200) } else { http.Response.text(409, "It has nothing in mind yet that could be shorter.") })
             }
             SHUT if seat == core.YOU && epoch == 0 => {
                 let (who, was) = (std.text.parse_u64(req.param(0) ?? "") ?? 0, std.text.parse_u64(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? 0)
@@ -323,6 +377,7 @@ try {
                         }
                         .Wait { seat, epoch } => {
                             if h.world.seats[seat].epoch != epoch { return http.PullStep.Abort }
+                            if h.shortens(seat) { out.push_str("less"); return http.PullStep.Done }
                             if h.world.seats[seat].ear { return http.PullStep.Wait }
                             out.push_str(h.rung(seat))
                             http.PullStep.Done
@@ -414,7 +469,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
     fn on_tick(_now_ms: u64) -> http.TickAction {
         let now = std.time.wall_ns() / 1_000_000
         h.with_mutex({ mut h =>
-            if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
+            if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no"; h.hands.tidies = setting(h.repo, "less") == "yes" }
             let deeds = h.look(now) catch {
                 // One step that the rules refuse is no reason to leave everybody alone.
                 HouseError.No(why) => { if h.hands.sorry != "$why" { h.hands.sorry = "$why"; notes("a step was refused: $why") }; return .Continue }
@@ -521,6 +576,8 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
         }
     }
     if moved_on(dir) is .Some(why) { house.close(); return failed("toron: $why") }
+    // The one before was ended for good while this one waited for its place.
+    if there("$dir/off") { house.close(); return failed("toron: it was ended before this one came up") }
     // The key in it speaks for you, so no other user of this machine may look.
     if !runs(["chmod", "700", dir.clone()]) { house.close(); return failed("toron: $dir cannot be closed to others") }
     if (try settle(repo, dir, house.world.asks.is_empty())) is .Err(Refused { why }) { house.close(); return failed("toron: $why") }
@@ -528,8 +585,6 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     house.home = app_home()
     house.place = lasting_name(dir) catch { Refused { why } => { house.close(); return failed("toron: $why") } }
     house.term = home_at(dir).term
-    // It is up, whoever ended it before.
-    let _ = try std.sys.Fs.remove("$dir/off")
     // There from the start, since agents are started in it.
     let _ = try Works { repo: repo.clone(), house: dir.clone(), name: "" }.relay([])
     let key = house.token(core.YOU, 0)

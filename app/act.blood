@@ -1,9 +1,6 @@
 /// What an agent does, as it does it.
 namespace app
 
-/// How many of them show before you ask for all.
-priv const RECENT: u64 = 40
-
 pub struct Act {
     pub said: core.Said
     /// The ask that began with you and that it was for.
@@ -12,9 +9,8 @@ pub struct Act {
     html: str = ""
 }
 
-pub fn Act.of(said: core.Said, root: u64, base: str) -> Act {
-    Act { said: said.clone(), root, html: if said.kind == "text" || said.kind == "think" || said.kind == "you" { html_of(said.text, base) } else { "" } }
-}
+pub fn Act.of(said: core.Said, root: u64, base: str, files: Vec<str> = []) -> Act { let a = Act { said: said.clone(), root }; a.lay(base, files); a }
+fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(a.said.text, base, files) } }
 
 /// The same act told again, further on.
 fn Act.more(mut a: Act, s: core.Said) {
@@ -25,7 +21,7 @@ fn Act.more(mut a: Act, s: core.Said) {
         name: if s.name != "" { s.name.clone() } else { was.name }
         given: if s.given != "" { s.given.clone() } else { was.given }
         ms: if s.ms > 0 { s.ms } else if s.at > was.at { s.at - was.at } else { 0 }
-        read: s.read, wrote: s.wrote
+        read: s.read, wrote: s.wrote, bad: s.bad || was.bad
     }
 }
 
@@ -34,48 +30,18 @@ fn Model.stream(m: Model, room: str, seat: u64) -> Option<Stream> {
     .None
 }
 
-/// What an agent did for `root`, or in all, as a list; the oldest only when you ask for them.
-fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to: i64) -> Vec<Node> {
-    let s = m.stream(room, seat) ?? return []
-    let shown: Vec<u64> = []
-    let thinks = m.yes("thoughts")
-    for i in 0..s.acts.len() {
-        let a = s.acts[i]
-        if a.said.kind == "use" || a.said.kind == "think" && !thinks || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to { continue }
-        shown.push(i)
-    }
-    let key = "all ${s.path}"
-    let start = if m.open.any({ k => k == key }) || shown.len() <= RECENT { 0 } else { shown.len() - RECENT }
-    let rows: Vec<Node> = []
-    if start > 0 { rows.push(btn("Show $start earlier", "sm ghost", .Fold(key)).keyed("earlier")) }
-    for i in shown[start..] { rows.push(s.acts[i].node().keyed("act$i")) }
-    rows
-}
-
-priv fn Act.node(a: Act) -> Node {
-    let s = a.said
-    if s.kind == "text" { return html("div", "md", a.html) }
-    if s.kind == "you" { return el("div", "say", [html("div", "md bubble", a.html)]) }
-    if s.kind == "think" { return el("details", "act", [el("summary", "", [icon("brain"), words("span", "grow cut", first_line(s.text))]), html("div", "md mute", a.html)]) }
-    let took = if s.text == "" && s.ms == 0 { icon("loader-circle", "spin") } else if s.ms >= 1000 { words("span", "num faint", span(s.ms)) } else { text("") }
-    let kids: Vec<Node> = [el("summary", "", [icon(picture_of(s.name)), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]
-    if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
-    if s.text != "" { kids.push(words("pre", "gave", s.text)) }
-    el("details", "act", kids)
-}
-
 /// What somebody does, in a line.
 fn doing_line(s: core.Said) -> str {
     let what = if s.kind == "text" { first_line(s.text) } else if s.kind == "" { "" } else { "${verb(s.name)} ${about(s.given)}" }
     if s.quiet == 0 { what } else { "Silent for ${count(s.quiet.to_u64(), "minute", "minutes")}${if what == "" { "" } else { ", after: $what" }}" }
 }
 
-priv fn picture_of(name: str) -> str {
+fn picture_of(name: str) -> str {
     match verb(name) { "Ran" => "square-terminal", "Read" | "Looked at" => "file-text", "Edited" | "Changed" => "square-pen", "Searched" | "Looked up" => "search", "Asked" | "Answered" | "Handed out" => "mail", "Sent code" => "arrow-up", _ => "circle-dot" }
 }
 
 /// A tool's name in plain words.
-priv fn verb(name: str) -> str {
+fn verb(name: str) -> str {
     match std.text.lower(name) {
         "bash" | "shell" => "Ran"
         "read" => "Read"
@@ -96,7 +62,7 @@ priv fn verb(name: str) -> str {
 }
 
 /// The one thing to know of what a tool was given.
-priv fn about(given: str) -> str {
+fn about(given: str) -> str {
     let v = std.json.Value.parse(given) ?? return first_line(given)
     if v.get_view("what") is .Some(.List { items: all }) {
         let said: Vec<str> = []
@@ -115,14 +81,14 @@ priv fn about(given: str) -> str {
 }
 
 /// `s` as a path in the repository, when it is one in the folder agents see it in.
-priv fn in_folder(s: str) -> str {
+fn in_folder(s: str) -> str {
     if !s.starts_with("/") || s.contains(" ") { return s.clone() }
     let at = std.text.find(s, "/view/") ?? return s.clone()
     s[at + 6..].clone()
 }
 
 /// What a tool was given, a line for each part and texts as they are.
-priv fn laid_out(given: str) -> str {
+fn laid_out(given: str) -> str {
     let v = std.json.Value.parse(given) ?? return given.clone()
     let .Object { keys, values } = v else { return given.clone() }
     if keys.len() == 1 && values[0].as_str() is .Some(s) { return s }

@@ -1,0 +1,376 @@
+/// Lists as you write them: the next mark comes by itself, an item goes in or out with all that hangs on it,
+/// and the numbers after it stay right. The rules are t3code's, and `beside` holds them against its own.
+namespace flow
+
+/// The text from `start` to `end` becomes `words`, and the cursor stands at `at` then.
+@derive(Eq, std.Json)
+pub struct Edit { pub start: u64, pub end: u64, pub words: str, pub at: u64 }
+
+@derive(Copy, Eq)
+priv enum Kind { Numbered, Box, Plain }
+
+/// What an item begins with, up to byte `ends` of its line. What hangs on it begins at `column` or behind it.
+priv struct Mark { kind: Kind, indent: str, number: str, by: str, bare: bool, box: bool, ends: u64, column: i64 }
+
+priv fn blank(b: u8) -> bool { b == ' ' || b == '\t' }
+priv fn spaces(n: i64) -> str { let s = ""; for _ in 0..n { s.push(" ") }; s }
+priv fn indent_of(line: str) -> str { let i: u64 = 0; while i < line.len() && blank(line.byte(i)) { i += 1 }; line[..i].clone() }
+
+/// How wide the blanks are that `line` begins with; a tab goes on to the next fourth column.
+priv fn wide(line: str, from: i64 = 0) -> i64 {
+    let at = from
+    for b in std.bytes.of_str(line) { if b == ' ' { at += 1 } else if b == '\t' { at += 4 - at % 4 } else { break } }
+    at - from
+}
+
+/// Where the blank behind a mark ends: some of it, or nothing but that up to the end of the line.
+priv fn gap(line: str, from: u64) -> Option<u64> {
+    let i = from
+    while i < line.len() && blank(line.byte(i)) { i += 1 }
+    if i > from { .Some(i) } else if line[from..].trim() == "" { .Some(line.len()) } else { .None }
+}
+/// Where a box to tick at `from` ends, with the blank behind it.
+priv fn box_at(line: str, from: u64) -> Option<u64> {
+    if from + 3 > line.len() || line.byte(from) != '[' || line.byte(from + 1) >= 0x80 || line.byte(from + 2) != ']' { return .None }
+    if " xX".contains(line[from + 1..from + 2]) { gap(line, from + 3) } else { .None }
+}
+/// Behind more than four blanks begins code: then what hangs on the item begins right behind its mark.
+priv fn column(indent: str, mark: i64, behind: str) -> i64 {
+    let end = wide(indent) + mark
+    let n = wide(behind, end)
+    end + (if n >= 1 && n <= 4 { n } else { 1 })
+}
+
+priv fn mark_of(line: str) -> Option<Mark> {
+    let indent = indent_of(line)
+    let at = indent.len()
+    let i = at
+    while i < line.len() && i < at + 9 && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i > at && i < line.len() && (line.byte(i) == '.' || line.byte(i) == ')') {
+        if gap(line, i + 1) is .Some(end) {
+            let behind = line[i + 1..end].clone()
+            let box = if behind == "" { Option<u64>.None } else { box_at(line, end) }
+            let bare = if box is .Some(b) { b == end + 3 } else { behind == "" }
+            return .Some(Mark { kind: .Numbered, indent: indent.clone(), number: line[at..i].clone(), by: line[i..i + 1].clone(), bare, box: box is .Some(_), ends: box ?? end, column: column(indent, (i - at).to_i64() + 1, behind) })
+        }
+    }
+    if at >= line.len() || !(line.byte(at) == '-' || line.byte(at) == '*' || line.byte(at) == '+') { return .None }
+    let by = line[at..at + 1].clone()
+    let s = at + 1
+    while s < line.len() && s < at + 5 && blank(line.byte(s)) { s += 1 }
+    // The box is what the item says, so what hangs on it begins behind the dash.
+    if s > at + 1 && wide(line[at + 1..s], wide(indent) + 1) <= 4 && box_at(line, s) is .Some(end) { return .Some(Mark { kind: .Box, indent: indent.clone(), number: "", by, bare: end == s + 3, box: true, ends: end, column: column(indent, 1, line[at + 1..s]) }) }
+    let end = gap(line, at + 1) ?? return .None
+    .Some(Mark { kind: .Plain, indent: indent.clone(), number: "", by, bare: end == at + 1, box: false, ends: end, column: column(indent, 1, line[at + 1..end]) })
+}
+
+/// `n`, as wide as `like` where that has zeros in front.
+priv fn as_wide(n: u64, like: str) -> str { let s = "$n"; while s.len() < like.len() { s = "0$s" }; s }
+priv fn after(number: str) -> str { let n = as_wide((std.text.parse_u64(number) ?? 0) + 1, number); if n.len() <= 9 { n } else { number.clone() } }
+/// What the item after it begins with.
+priv fn Mark.next(m: Mark) -> str {
+    match m.kind {
+        .Numbered => "${m.indent}${after(m.number)}${m.by} ${if m.box { "[ ] " } else { "" }}"
+        .Box => "${m.indent}${m.by} [ ] "
+        .Plain => "${m.indent}${m.by} "
+    }
+}
+priv fn Mark.first(m: Mark) -> u64 { std.text.parse_u64(m.number) ?? 0 }
+
+priv fn line_from(text: str, at: u64) -> u64 { let i = at; while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }; i }
+priv fn line_to(text: str, at: u64) -> u64 { let i = at; while i < text.len() && text.byte(i) != '\n' { i += 1 }; i }
+
+/// The items right above the line at `from`, the nearest first.
+priv fn above(text: str, from: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let from = from
+    while from > 0 {
+        let to = from - 1
+        from = line_from(text, to)
+        out.push(mark_of(text[from..to]) ?? break)
+    }
+    out
+}
+/// The item that one hangs on.
+priv fn holder(text: str, from: u64, m: Mark) -> Option<Mark> { for a in above(text, from) { if wide(a.indent) < wide(m.indent) { return .Some(a.clone()) } }; .None }
+
+/// An item that went out, as those behind it have to know it: where what hangs on it begins now and how far that
+/// moved, how far the marked text goes, and whether it went on with the numbers of the list that it is in now.
+@derive(Copy)
+priv struct Out { column: i64 = 0, shift: i64 = 0, upto: u64 = 0, goes_on: bool = true }
+priv struct Carry { column: i64, shift: i64, was: str, now: str }
+
+/// Gives the items behind the line that ends at `from` their numbers, from `first` on, as long as they are of the
+/// list of `m`; what hangs on them goes along. `moved` is how deep the item was that went in with all that hangs
+/// on it. Up to where the text is another one, and that text.
+priv fn numbered(text: str, from: u64, m: Mark, first: u64, out: Out = Out {}, moved: Option<i64> = .None) -> Option<(u64, str)> {
+    let base = wide(m.indent)
+    let pad: Option<str> = .None
+    let said = ""
+    let any = false
+    // Where what hangs on something began: a tab behind a mark can swallow what is new.
+    let over: Vec<Carry> = []
+    // What moved and could hold the next line, as it was and as it is.
+    let open: Vec<(str, str)> = []
+    let next = first
+    let at = from
+    let done = from
+    while at < text.len() && next <= 999_999_999 {
+        let start = at + 1
+        let end = line_to(text, start)
+        at = end
+        let line = text[start..end].clone()
+        let deep = wide(line)
+        let marked = start < out.upto
+        if line.trim() == "" { break }
+        if moved is .Some(was) && marked && deep > was { continue }
+        if deep < base || moved is .Some(_) && !line.starts_with(m.indent) { break }
+        while !over.is_empty() && over[over.len() - 1].column > deep { let _ = try over.pop() }
+        if deep > base {
+            if pad is .None && deep + (if marked { out.shift } else { 0 }) < out.column { pad = .Some("") }
+            if over.is_empty() { continue }
+            let indent = indent_of(line)
+            let up: Option<u64> = .None
+            for k in 0..over.len() { if indent.starts_with(over[k].was) { up = .Some(k) } }
+            let goes = indent.clone()
+            if up is .Some(k) {
+                while over.len() > k + 1 { let _ = try over.pop() }
+                goes = "${over[k].now}${spaces(deep + over[k].shift - wide(over[k].now))}"
+            }
+            // One that a tab kept beside a narrower one would hang on that now, so it begins as that does.
+            while !open.is_empty() {
+                let (was, now) = open[open.len() - 1].clone()
+                if indent != was && indent.starts_with(was) { break }
+                if goes.starts_with(now) { goes = now }
+                let _ = try open.pop()
+            }
+            said.push("${text[done..start]}$goes")
+            any = true
+            done = start + indent.len()
+            if mark_of(line) is .Some(kid) {
+                open.push((indent.clone(), goes.clone()))
+                if !(up is .None) && mark_of("$goes${line[indent.len()..]}") is .Some(now) { over.push(Carry { column: kid.column, shift: now.column - kid.column, was: indent.clone(), now: goes.clone() }) }
+            }
+            continue
+        }
+        let one = mark_of(line) ?? break
+        if one.kind != .Numbered || one.by != m.by { break }
+        // Another that is marked goes out next. Under one that begins a list it keeps its number until then.
+        if marked && !out.goes_on { break }
+        let more = pad.clone() ?? if marked { "" } else { spaces(out.column - base) }
+        pad = .Some(more.clone())
+        let wider = "${one.indent}$more"
+        let indent = if open.any({ o => wider.starts_with(o.1) }) { one.indent.clone() } else { wider }
+        open.clear()
+        let number = if one.number.starts_with("0") { as_wide(next, one.number) } else { "$next" }
+        if indent != one.indent || number != one.number {
+            let behind = start + one.indent.len() + one.number.len()
+            said.push("${text[done..start]}$indent$number")
+            any = true
+            done = behind
+            if indent != one.indent { over.push(Carry { column: base + 1, shift: more.len().to_i64(), was: one.indent.clone(), now: indent.clone() }) }
+            if (more != "" || number.len() != one.number.len()) && mark_of("$indent$number${text[behind..end]}") is .Some(now) {
+                let shift = now.column - one.column
+                if more != "" || shift != 0 { over.push(Carry { column: one.column, shift, was: one.indent.clone(), now: indent.clone() }) }
+            }
+        }
+        next += 1
+    }
+    if any { .Some((done, said)) } else { .None }
+}
+
+/// The numbers of what was left behind, and then those of the list it is in now.
+priv fn both(left: Option<(u64, str)>, list: Option<(u64, str)>, from: u64) -> Option<(u64, str)> {
+    let .Some((end, words)) = left else { return list.clone() }
+    let .Some((far, more)) = list else { return .Some((end, words.clone())) }
+    .Some((far, "$words${if end - from < more.len() { more[end - from..].clone() } else { "" }}"))
+}
+
+/// A new line at `at`, in a list: the next item begins, or the list ends where nothing was written in this one.
+pub fn new_item(text: str, at: u64) -> Option<Edit> {
+    let (from, to) = (line_from(text, at), line_to(text, at))
+    let m = mark_of(text[from..to]) ?? return .None
+    let begins = from + m.ends
+    if m.bare || at < begins { return .None }
+    if text[begins..to].trim() == "" {
+        let up = holder(text, from, m)
+        let words = if up is .Some(u) { u.next() } else { "" }
+        let end = std.num.max(at, begins)
+        let left: Option<(u64, str)> = .None
+        let list: Option<(u64, str)> = .None
+        if up is .Some(u) {
+            if u.kind is .Numbered { list = numbered(text, to, u, u.first() + 2) }
+            if m.kind is .Numbered && mark_of("$words${text[end..to]}") is .Some(now) { left = numbered(text, to, m, 1, Out { column: now.column, shift: now.column - m.column, upto: 0, goes_on: true }) }
+        }
+        return if both(left, list, to) is .Some((far, more)) { .Some(Edit { start: from, end: far, words: "$words${text[end..to]}$more", at: from + words.len() }) } else { .Some(Edit { start: from, end, at: from + words.len(), words }) }
+    }
+    // In front of what a ticked one says, the new one comes above it, and the tick stays with the words.
+    let head = text[from..at].trim_end()
+    let ticked = at == begins && (head.ends_with("[x]") || head.ends_with("[X]"))
+    let start = if ticked { from + head.len() - 3 } else { at }
+    let words = if ticked { let tick = text[start..at].clone(); "[ ]${tick[3..]}\n${m.next().replace("[ ]", tick[..3])}" } else { "\n${m.next()}" }
+    if m.kind is .Numbered && numbered(text, to, m, m.first() + 2) is .Some((far, more)) { return .Some(Edit { start, end: far, at: start + words.len(), words: "$words${text[at..to]}$more" }) }
+    .Some(Edit { start, end: at, at: start + words.len(), words })
+}
+
+/// How many letters of the number go, and the one that comes instead, behind `before`.
+priv fn Mark.renumbered(m: Mark, before: Option<Mark>) -> (u64, str) {
+    if m.kind != .Numbered { return (0, "") }
+    (m.number.len(), if before is .Some(b) && b.kind is .Numbered && b.by == m.by { after(b.number) } else { "1" })
+}
+/// Where the cursor at `at` stands once the text up to `end` of its line is `words`.
+priv fn stands(at: u64, from: u64, end: u64, words: str, indent: str) -> u64 { if at < end { from + indent.len() } else { at - end + from + words.len() } }
+
+priv fn deeper(text: str, at: u64, upto: u64) -> Option<Edit> {
+    let (from, to) = (line_from(text, at), line_to(text, at))
+    let m = mark_of(text[from..to]) ?? return .None
+    let deep = wide(m.indent)
+    let kid: Option<Mark> = .None
+    for up in above(text, from) {
+        let there = wide(up.indent)
+        if there < deep { break }
+        if there > deep { if kid is .None || kid is .Some(k) && there < wide(k.indent) { kid = .Some(up.clone()) }; continue }
+        let indent = if kid is .Some(k) { k.indent.clone() } else { "${up.indent}${spaces(up.column - there)}" }
+        let (gone, number) = m.renumbered(kid)
+        let end = from + m.indent.len() + gone
+        let words = "$indent$number"
+        let stand = stands(at, from, end, words, indent)
+        if m.kind is .Numbered {
+            let list = numbered(text, to, m, m.first())
+            let mine = numbered(text, to, Mark { indent: indent.clone(), number: number.clone(), ..m.clone() }, (std.text.parse_u64(number) ?? 0) + 1, Out { upto }, .Some(deep))
+            if both(mine, list, to) is .Some((far, more)) { return .Some(Edit { start: from, end: far, words: "$words${text[end..to]}$more", at: stand }) }
+        }
+        return .Some(Edit { start: from, end, words, at: stand })
+    }
+    .Some(Edit { start: from, end: from, words: "  ", at: at + 2 })
+}
+
+priv fn higher(text: str, at: u64, upto: u64) -> Option<Edit> {
+    let (from, to) = (line_from(text, at), line_to(text, at))
+    let m = mark_of(text[from..to]) ?? return .None
+    if m.indent == "" { return .None }
+    let up = holder(text, from, m)
+    let goes_on = up is .Some(u) && u.kind is .Numbered && m.kind is .Numbered && u.by == m.by
+    let indent = if up is .Some(u) { u.indent.clone() } else { m.indent[if m.indent.starts_with("\t") || m.indent.len() == 1 || !m.indent.starts_with("  ") { 1 } else { 2 }..].clone() }
+    let (gone, number) = if goes_on { m.renumbered(up) } else { (0u64, "") }
+    let end = from + m.indent.len() + gone
+    let words = "$indent$number"
+    let stand = stands(at, from, end, words, indent)
+    let list = if up is .Some(u) && goes_on { numbered(text, to, u, u.first() + 2) } else { Option<(u64, str)>.None }
+    let now = mark_of("$words${text[end..to]}") ?? return .None
+    // Those that came after it hang on it now, so they begin at 1 and reach to where its words begin.
+    let left = if m.kind is .Numbered { numbered(text, to, m, 1, Out { column: now.column, shift: now.column - m.column, upto, goes_on }) } else { Option<(u64, str)>.None }
+    if both(left, list, to) is .Some((far, more)) { return .Some(Edit { start: from, end: far, words: "$words${text[end..to]}$more", at: stand }) }
+    .Some(Edit { start: from, end, words, at: stand })
+}
+
+/// The fence that a piece of code is open with after `line`, empty for none.
+priv fn fence(line: str, open: str) -> str {
+    let n: u64 = 0
+    let by = if line.starts_with("`") { '`' } else { '~' }
+    while n < line.len() && line.byte(n) == by { n += 1 }
+    if n < 3 { return open.clone() }
+    let more = line[n..].clone()
+    if open == "" { return if by == '`' && more.contains("`") { "" } else { line[..n].clone() } }
+    if open.byte(0) == by && n >= open.len() && [b for b in std.bytes.of_str(if more.ends_with("\r") { more[..more.len() - 1] } else { more[..] }) if !blank(b)].is_empty() { "" } else { open.clone() }
+}
+
+/// The item at the cursor goes `inward` or out, and with some text marked all items in it. One that hangs on
+/// another in it goes as far as that does.
+pub fn move_items(text: str, start: u64, end: u64, inward: bool) -> Option<Edit> {
+    if start == end { return if inward { deeper(text, start, 0) } else { higher(text, start, 0) } }
+    let tops: Vec<(i64, u64)> = []
+    let kids: Vec<(u64, i64, u64, u64)> = []
+    let open: Vec<(u64, i64, u64)> = []
+    let begins: Vec<u64> = []
+    let code = ""
+    let (end_line, back, at_start, last) = (0u64, 0u64, false, 0u64)
+    let from: u64 = 0
+    loop {
+        let i = begins.len()
+        begins.push(from)
+        let to = line_to(text, from)
+        if from <= end && end <= to { end_line = i; back = to - end; at_start = end == from }
+        // The marked text can begin inside a piece of code that opens above it.
+        code = fence(text[from..to], code)
+        // Where it ends at the start of a line, that line is not in it.
+        if to >= start && from < end {
+            last = i
+            if code == "" && mark_of(text[from..to]) is .Some(m) {
+                let deep = wide(m.indent)
+                while !open.is_empty() && open[open.len() - 1].1 >= deep { let _ = try open.pop() }
+                if open.is_empty() { tops.push((deep, i)); open.push((i, deep, i)) } else { let (up, _, top) = open[open.len() - 1]; kids.push((i, deep, up, top)); open.push((i, deep, top)) }
+            } else { open.clear() }
+        }
+        if to >= text.len() || from > end { break }
+        from = to + 1
+    }
+    let m = Moving { was: text.clone(), now: text.clone(), begins, shifts: [Option<i64>.None for _ in 0..last + 1], last, inward }
+    tops.sort()
+    for (_, top) in tops {
+        m.goes(top)
+        // Those that hang on one that went in go at once, so that the next does not take one for its neighbour;
+        // after one that went out they wait, so that none looks like what holds the next.
+        if (m.shifts[top] ?? 0) > 0 { for k in kids { if k.3 == top { m.along(k.0, k.1, k.2) } } }
+    }
+    for k in kids { if (m.shifts[k.3] ?? 0) <= 0 { m.along(k.0, k.1, k.2) } }
+    if m.now == text { return .None }
+    let same: u64 = 0
+    while same < text.len() && same < m.now.len() && text.byte(same) == m.now.byte(same) { same += 1 }
+    let tail: u64 = 0
+    while tail < text.len() - same && tail < m.now.len() - same && text.byte(text.len() - 1 - tail) == m.now.byte(m.now.len() - 1 - tail) { tail += 1 }
+    let line = m.start(end_line)
+    let line_end = line_to(m.now, line)
+    .Some(Edit { start: same, end: text.len() - tail, words: m.now[same..m.now.len() - tail].clone(), at: if at_start { line } else { std.num.max(line, if line_end > back { line_end - back } else { 0 }) } })
+}
+
+/// Items on their way, one after the other: the text as it was and as it is, and how far each went.
+priv struct Moving { was: str, now: str, begins: Vec<u64>, shifts: Vec<Option<i64>>, last: u64, inward: bool }
+
+priv fn Moving.start(m: Moving, line: u64) -> u64 { let at: u64 = 0; for _ in 0..line { at = line_to(m.now, at) + 1 }; at }
+priv fn column_at(text: str, from: u64) -> i64 { if mark_of(text[from..line_to(text, from)]) is .Some(m) { m.column } else { 0 } }
+priv fn Moving.shifted(mut m: Moving, line: u64) { m.shifts[line] = .Some(column_at(m.now, m.start(line)) - column_at(m.was, m.begins[line])) }
+
+priv fn Moving.goes(mut m: Moving, line: u64) {
+    let from = m.start(line)
+    let upto = line_to(m.now, m.start(m.last))
+    let e = (if m.inward { deeper(m.now, from, upto) } else { higher(m.now, from, upto) }) ?? return
+    m.now = "${m.now[..e.start]}${e.words}${m.now[e.end..]}"
+    m.shifted(line)
+}
+priv fn Moving.along(mut m: Moving, line: u64, deep: i64, up: u64) {
+    let .Some(by) = m.shifts[up] else { m.goes(line); return }
+    if by == 0 { m.shifts[line] = .Some(0); return }
+    let from = m.start(line)
+    m.now = "${m.now[..from]}${spaces(deep + by)}${m.now[from + indent_of(m.now[from..]).len()..]}"
+    m.shifted(line)
+}
+
+/// A new line of a quote, or the end of one with nothing on its last line.
+pub fn new_quote(text: str, at: u64) -> Option<Edit> {
+    let from = if { let i: Option<u64> = try std.text.rfind(text[..at], "\n"); i } is .Some(i) { i + 1 } else { 0 }
+    let line = text[from..at].clone()
+    if !line.starts_with(">") { return .None }
+    if line.trim() == ">" { return .Some(Edit { start: from, end: at, words: "", at: from }) }
+    .Some(Edit { start: at, end: at, words: "\n> ", at: at + 3 })
+}
+
+/// What a new line begins with, in a list or in a quote.
+pub fn new_line(text: str, at: u64) -> Option<Edit> { if new_item(text, at) is .Some(e) { .Some(e) } else { new_quote(text, at) } }
+
+/// Puts `mark` round what is chosen, or takes it away where it is; with nothing chosen it stands ready round the place.
+/// What was chosen stays chosen: it begins at `at` then.
+pub fn marks(text: str, start: u64, end: u64, mark: str) -> Edit {
+    let n = mark.len()
+    // Spaces at the edges stay outside, or the mark is none.
+    let (a, b) = (start, end)
+    while a < b && text[a..].starts_with(" ") { a += 1 }
+    while b > a && text[..b].ends_with(" ") { b -= 1 }
+    if a == b { a = start; b = start }
+    let within = text[a..b].clone()
+    // One star is not half of two.
+    let twice = mark == "*" && (text[..a].ends_with("**") && !text[..a].ends_with("***") || within.starts_with("**") && !within.starts_with("***"))
+    if !twice && text[..a].ends_with(mark) && text[b..].starts_with(mark) { return Edit { start: a - n, end: b + n, words: within, at: a - n } }
+    if !twice && within.len() > 2 * n && within.starts_with(mark) && within.ends_with(mark) { return Edit { start: a, end: b, words: within[n..within.len() - n].clone(), at: a } }
+    Edit { start: a, end: b, words: "$mark$within$mark", at: a + n }
+}

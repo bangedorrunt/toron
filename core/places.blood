@@ -231,6 +231,24 @@ pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 }, 
 @derive(std.Json, Eq)
 pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "" }
 
+/// Words looked for in the text of all files: with their case, as whole words, or as a pattern.
+@derive(std.Json, Eq)
+pub struct Sought { pub text: str, pub exact: bool = false, pub word: bool = false, pub pattern: bool = false }
+
+/// A line that has them, and where in it, by bytes.
+@derive(std.Json, Eq)
+pub struct Passage { pub path: str, pub line: u64, pub text: str, pub at: Vec<Span> }
+@derive(std.Json, Eq, Copy)
+pub struct Span { pub from: u64, pub to: u64 }
+
+/// Where words stand. `more` when there are more places than these, `why` when a pattern was none.
+@derive(std.Json, Eq)
+pub struct Passages { pub all: Vec<Passage>, pub more: bool = false, pub why: str = "" }
+
+/// Something that is on main: who brought it when, and how much it is.
+@derive(std.Json, Eq)
+pub struct Landing { pub id: str, pub at: i64, pub by: str, pub title: str, pub files: u64 = 0, pub plus: u64 = 0, pub minus: u64 = 0 }
+
 /// The next times of a schedule, as one asks for them and as they come back.
 @derive(std.Json, Eq)
 pub struct Coming { pub when: str, pub zone: str, pub times: Vec<i64> = [] }

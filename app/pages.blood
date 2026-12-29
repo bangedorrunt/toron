@@ -80,7 +80,8 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
     let who = r.who.clone()
     rows.push(el("div", "btns more", [btn("New captain", "main", .Go(.Fresh { room: who.clone() })), btn("Add a reviewer", "", .Ask { kind: .Join { room: who.clone() }, hub: r.hub.clone(), back: false })]))
     rows.push(words("p", "faint", "A reviewer judges a change before it goes to main, when a captain asks for that. The captains of your other projects are asked by those here when they need to know something; what they write each other is in the thread it was for."))
-    paper(top(m, [badge(m, r), words("span", "cut", r.name)], []), rows)
+    let to: Vec<Node> = [tool("folder", "All files", .Go(.File { room: r.who.clone(), path: "" })), tool("git-commit-horizontal", "What landed", .Go(.Landed { room: r.who.clone(), id: "" }))]
+    paper(top(m, [badge(m, r), words("span", "cut", r.name)], to), rows)
 }
 
 // Settings

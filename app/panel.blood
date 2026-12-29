@@ -7,19 +7,26 @@ fn panel(m: Model) -> Node {
     let r = m.room_of(room)
     let .Some(t) = r.thread(ask) else { return text("") }
     let tabs: Vec<Node> = []
-    for (tab, picture, name) in [(Tab.Crew, "users", "Crew"), (Tab.Changes, "file-diff", "Changes"), (Tab.Mail, "mail", "Mail"), (Tab.Panes, "square-terminal", "Panes")] {
+    for (tab, picture, name) in [(Tab.Crew, "users", "Crew"), (Tab.Changes, "file-diff", "Changes"), (Tab.Files, "folder", "Files"), (Tab.Mail, "mail", "Mail"), (Tab.Panes, "square-terminal", "Panes")] {
         tabs.push(el("button", if m.tab == tab { "tab on" } else { "tab" }, [icon(picture), text(name)]).when("click", .Side(tab)))
     }
     let body = match m.tab {
         .Crew => if m.one is .Some(a) && a < r.world.asks.len() { one_piece(m, r, a) } else { crew(r, t) }
-        .Changes => all_changes(m, r, t)
+        .Changes => { let all = all_changes(m, r, t); if m.within is .Some(s) && s.beside && s.text.trim() != "" { let _ = mark_all(mut all, s.text, s.at) }; all }
+        .Files => files_beside(m, r)
         .Mail => mail(r, t)
         .Panes => panes(m, r, t)
     }
-    el("div", "pin", [
-        el("div", "tabs", [el("div", "g lit phoneonly", [tool("chevron-left", "Back", .Panel)]), el("div", "slide", tabs), el("span", "grow", []), tool("x", "Close", .Panel, "wide")])
-        el("div", "scroll", [el("div", "in", body).keyed("${m.tab is .Crew}${m.tab is .Changes}${m.tab is .Mail}${m.one ?? 0}")])
-    ])
+    let bar: Vec<Node> = [el("div", "g lit phoneonly", [tool("chevron-left", "Back", .Panel)]), el("div", "slide", tabs), el("span", "grow", [])]
+    if m.tab == .Changes && !r.programs(t).is_empty() { bar.push(tool("search", "Find in these changes", .Within("beside"))) }
+    bar.push(tool(if m.full { "minimize-2" } else { "maximize-2" }, if m.full { "Beside the thread again" } else { "As large as it goes" }, .Full, "wide"))
+    bar.push(tool("x", "Close", .Panel, "wide"))
+    let kids: Vec<Node> = [el("div", "tabs", bar)]
+    if m.within is .Some(s) && s.beside { kids.push(within_bar(m)) }
+    kids.push(el("div", "scroll", [el("div", "in", body).keyed("${m.tab is .Crew}${m.tab is .Changes}${m.tab is .Files}${m.tab is .Mail}${m.one ?? 0}${m.sight.path}")]))
+    // As wide as you draw it, on a desk.
+    kids.push(el("div", "edge left", []).with("role", "separator").with("aria-orientation", "vertical").with("aria-label", "Width of what stands beside the thread").when("wide", .Put { spot: .Here, key: "beside", value: "" }))
+    el("div", "pin", kids)
 }
 
 priv fn crew(r: Room, t: Vec<u64>) -> Vec<Node> {
@@ -53,10 +60,48 @@ priv fn one_piece(m: Model, r: Room, a: u64) -> Vec<Node> {
     kids
 }
 
-priv fn all_changes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+/// The files of a change by their folders, with what each has more and less; a press leads to one. Tests can be left out.
+fn listed_files(m: Model, all: Vec<Sum>) -> Node {
+    let out: Vec<Node> = []
+    let tests: u64 = 0
+    let names: Vec<str> = []
+    for s in all { if s.tries { tests += 1; if m.yes("tests_out") { continue } }; if !names.contains(s.path) { names.push(s.path.clone()) } }
+    names.sort()
+    folds(names, all, "", 0, mut out)
+    let head: Vec<Node> = [icon("list-tree"), words("span", "grow", count(names.len(), "file", "files"))]
+    let plus: u64 = 0
+    let minus: u64 = 0
+    for s in all { if !(s.tries && m.yes("tests_out")) { plus += s.plus; minus += s.minus } }
+    for n in move sums_of(plus, minus) { head.push(n) }
+    let kids: Vec<Node> = [el("summary", "", head), el("div", "tree", out)]
+    if tests > 0 { let hid = m.yes("tests_out"); kids.push(el("div", "btns", [btn(if hid { "Show ${count(tests, "test", "tests")}" } else { "Leave ${count(tests, "test", "tests")} out" }, "sm", .Put { spot: .Here, key: "tests_out", value: if hid { "no" } else { "yes" } })])) }
+    el("details", "act files", kids).with("open", "").keyed("files")
+}
+
+priv fn folds(names: Vec<str>, all: Vec<Sum>, dir: str, deep: u64, mut out: Vec<Node>) {
+    let (dirs, here) = inside(names, dir)
+    for d in dirs {
+        let to = through(names, d)
+        out.push(el("div", "leaf", [icon("folder-open", "mute"), words("span", "cut mute", to[dir.len()..to.len() - 1])]).with("style", "--deep:$deep").keyed(to))
+        folds(names, all, to, deep + 1, mut out)
+    }
+    for f in here {
+        let plus: u64 = 0
+        let minus: u64 = 0
+        for s in all { if s.path == f { plus += s.plus; minus += s.minus } }
+        let row: Vec<Node> = [icon("file-text", "mute"), words("span", "grow cut", f[dir.len()..])]
+        for n in move sums_of(plus, minus) { row.push(n) }
+        out.push(el("button", "leaf", row).with("style", "--deep:$deep").with("title", f).when("click", .See("file $f")).keyed(f))
+    }
+}
+
+fn all_changes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let all = r.programs(t)
     if all.is_empty() { return [words("p", "mute", "Nothing has changed yet.")] }
     let out: Vec<Node> = []
+    let sums: Vec<Sum> = []
+    for p in all { for s in r.changed[p] { sums.push(s.clone()) } }
+    if sums.len() > 1 { out.push(listed_files(m, sums)) }
     let i = all.len()
     while i > 0 {
         i -= 1
@@ -96,7 +141,7 @@ fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "letter",
 priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let out: Vec<Node> = []
     // What was started by a press has a pane too.
-    for (path, said) in m.screens { if path == "${r.base()}/act" && said.trim() != "" { let gap = std.text.find(said, "\n") ?? said.len(); out.push(el("div", "head", [icon("play"), words("b", "grow", said[..gap])]).keyed("acth")); out.push(words("pre", "pane", said[gap..].trim()).keyed("act")) } }
+    for (path, said) in m.screens { if path == "${r.base()}/act" && said.trim() != "" { let gap = std.text.find(said, "\n") ?? said.len(); let one = r.running(m); let kids: Vec<Node> = [icon("play"), words("b", "grow", one.name)]; for p in one.ports { kids.push(server(r, p)) }; if one.runs { kids.push(tool("square", "End it", .Act { room: r.who.clone(), name: "" })) }; out.push(el("div", "head", kids).keyed("acth")); out.push(words("pre", "pane", said[gap..].trim()).keyed("act")) } }
     for s in r.seats_of(t) {
         let one = r.world.seats[s]
         let screen = ""

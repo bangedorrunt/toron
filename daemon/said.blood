@@ -10,10 +10,22 @@ priv fn House.said_file(h: House, seat: u64) -> str { if seat == core.YOU { "${h
 pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     if lines.len() == 0 { return }
     let path = h.said_file(seat)
+    let words = std.text.from_utf8_slice(lines) ?? ""
+    if words.starts_with("{\"at\":0,\"id\":\"\",\"kind\":\"far\"") {
+        let far = std.json.decode<core.Said>(words) ?? return
+        for i in 0..h.hands.now.len() {
+            if h.hands.now[i].0 != seat { continue }
+            let was = std.json.decode<core.Said>(h.hands.now[i].1) ?? continue
+            // It may have ended meanwhile.
+            if was.kind == "tool" && was.name != "" && was.ms == 0 { h.hands.now[i].1 = std.json.encode(core.Said { text: far.text.clone(), ..was }) }
+        }
+        return
+    }
     let all = std.bytes.Bytes.new()
     // What it is at now, for whoever looks at all of them.
     let last = ""
     for l in (std.text.from_utf8_slice(lines) ?? "").split("\n") { if l.contains("\"kind\":\"tool\"") || l.contains("\"kind\":\"text\"") { last = l.clone() } }
+    for l in words.split("\n") { if l.contains("\"kind\":\"use\"") && (try std.json.decode<core.Said>(l)) is .Ok(s) && s.read > 0 { h.hands.holds.retain({ x => x.0 != seat }); h.hands.holds.push((seat, s.read)) } }
     h.typed_at(seat, std.text.from_utf8_slice(lines) ?? "")
     if last != "" { h.hands.now.retain({ x => x.0 != seat }); h.hands.now.push((seat, last)) }
     let owed = h.world.duties(seat)

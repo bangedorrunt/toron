@@ -1,0 +1,424 @@
+/// The kinds of diagrams that are boxes with lines between them: what leads to what, states, classes, things of a
+/// database, and a mind map.
+namespace app
+
+/// Goes through a line, mark by mark.
+priv struct Eye { s: str, i: u64 = 0 }
+priv fn Eye.over(e: Eye) -> bool { e.i >= e.s.len() }
+priv fn Eye.sees(e: Eye, what: str) -> bool { e.s[e.i..].starts_with(what) }
+priv fn Eye.gaps(mut e: Eye) { while e.i < e.s.len() && e.s.byte(e.i) == ' ' { e.i += 1 } }
+priv fn Eye.takes(mut e: Eye, what: str) -> bool { if e.sees(what) { e.i += what.len(); true } else { false } }
+priv fn Eye.run(mut e: Eye, c: u8) -> u64 { let n: u64 = 0; while e.i < e.s.len() && e.s.byte(e.i) == c { e.i += 1; n += 1 }; n }
+/// Up to `what`, which is taken too; nothing when it does not come. What stands in quotes ends nothing.
+priv fn Eye.until(mut e: Eye, what: str) -> Option<str> {
+    let (k, quoted) = (e.i, false)
+    while k < e.s.len() {
+        if !quoted && e.s[k..].starts_with(what) { let out = e.s[e.i..k].clone(); e.i = k + what.len(); return .Some(out) }
+        if e.s.byte(k) == '"' { quoted = !quoted }
+        k += 1
+        while k < e.s.len() && e.s.byte(k) >= 0x80 && e.s.byte(k) < 0xc0 { k += 1 }
+    }
+    .None
+}
+/// A name: letters, digits, and signs in it that begin no line.
+priv fn Eye.name(mut e: Eye) -> str {
+    let from = e.i
+    while e.i < e.s.len() {
+        let c = e.s.byte(e.i)
+        let next = if e.i + 1 < e.s.len() { e.s.byte(e.i + 1) } else { ' ' }
+        let ok = c >= 0x80 || std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || (c == '-' || c == '.' || c == '/' || c == '#') && e.i > from && (next >= 0x80 || std.text.is_ascii_alpha(next) || std.text.is_ascii_digit(next) || next == '_') && !(c == '-' && (next == 'x' || next == 'o') && false)
+        if !ok { break }
+        e.i += 1
+    }
+    e.s[from..e.i].clone()
+}
+
+/// The shapes that brackets stand for: how they open, how they close, and what that is.
+priv const SHAPES: [(str, str, str); 16] = [("(((", ")))", "rings"), ("((", "))", "ring"), ("([", "])", "pill"), ("[(", ")]", "tank"), ("[[", "]]", "sub"), ("{{", "}}", "hex"), ("[/", "/]", "lean"), ("[/", "\\]", "trap"), ("[\\", "\\]", "lean2"), ("[\\", "/]", "trap2"), ("{", "}", "dia"), ("(", ")", "round"), ("[", "]", "box"), (">", "]", "flag"), ("", "", ""), ("", "", "")]
+/// What `shape:` can say, where it is one that is drawn here; any other is a box.
+priv fn shape_named(name: str) -> str { match name { "rounded" | "event" => "round", "stadium" | "terminal" | "pill" => "pill", "fr-rect" | "subprocess" | "subproc" | "framed-rectangle" | "subroutine" => "sub", "cyl" | "db" | "database" | "cylinder" => "tank", "circle" | "circ" => "ring", "dbl-circ" | "double-circle" => "rings", "diam" | "diamond" | "decision" | "question" => "dia", "hex" | "hexagon" | "prepare" => "hex", "lean-r" | "lean-right" | "in-out" => "lean", "lean-l" | "lean-left" | "out-in" => "lean2", "trap-b" | "trapezoid" | "trapezoid-bottom" | "priority" => "trap", "trap-t" | "manual" | "trapezoid-top" | "inv-trapezoid" => "trap2", "odd" => "flag", "sm-circ" | "small-circle" | "start" => "dot", "fr-circ" | "framed-circle" | "stop" => "end", "fork" | "join" => "bar", "text" => "bare", "comment" | "brace" | "note" => "note", _ => "box" } }
+
+/// The knot that stands here, with its shape, its words and its class.
+priv fn Graph.reads(mut g: Graph, mut e: Eye, inside: Option<u64>, styles: Vec<(str, str)>) -> Option<u64> {
+    e.gaps()
+    let name = e.name()
+    if name == "" { return .None }
+    if e.sees("@{") {
+        let k = g.knot(name)
+        let said = e.until("}") ?? return .None
+        for p in said[2..].clone().split(",") { let i = if { let i: Option<u64> = try std.text.find(p, ":"); i } is .Some(i) { i } else { continue }; let (key, value) = (p[..i].trim(), unquoted(p[i + 1..].clone())); if key == "shape" { g.knots[k].shape = shape_named(value) } else if key == "label" { g.knots[k].lines = label(value) } }
+        g.joins(k, inside)
+        return .Some(k)
+    }
+    let k = g.knot(name)
+    for (open, close, shape) in SHAPES {
+        if open == "" || !e.sees(open) { continue }
+        let was = e.i
+        e.i += open.len()
+        if e.until(close) is .Some(text) && !(shape == "lean" && text.contains("\\]")) && !(shape == "lean2" && text.contains("/]")) { g.knots[k].shape = shape.clone(); g.knots[k].lines = label(text); break }
+        e.i = was
+    }
+    while e.takes(":::") { let class = e.name(); for (n, s) in styles { if n == class { g.knots[k].style.push("$s;") } } }
+    g.joins(k, inside)
+    .Some(k)
+}
+priv fn Graph.joins(mut g: Graph, k: u64, inside: Option<u64>) { if inside is .Some(_) && g.knots[k].bunch is .None { g.knots[k].bunch = inside } }
+
+/// A line that stands here: how it looks, its ends, its words, how long it is.
+priv fn Eye.tie(mut e: Eye) -> Option<Tie> {
+    e.gaps()
+    let was = e.i
+    // It may have a name of its own.
+    let name = e.name()
+    if name != "" && !e.takes("@") { e.i = was }
+    let t = Tie { a: 0, b: 0 }
+    if e.takes("~~~") { let _ = e.run('~'); t.line = "none"; return .Some(t) }
+    for (sign, end) in [("<", "arrow"), ("x", "cross"), ("o", "ring")] { if t.from == "" && (e.sees("$sign--") || e.sees("$sign==") || e.sees("$sign-.")) { e.i += 1; t.from = end.clone() } }
+    let kind = if e.sees("--") { "--" } else if e.sees("==") { "==" } else if e.sees("-.") { "-." } else { e.i = was; return .None }
+    if kind == "-." {
+        e.i += 1
+        let dots = e.run('.')
+        t.line = "dots"
+        if !e.takes("-") { let text = e.until(".-") ?? return .None; t.text = label(text); let _ = e.run('-') } else { t.long = std.num.max(dots, 1) }
+    } else {
+        let c: u8 = kind.byte(0)
+        let n = e.run(c)
+        if c == '=' { t.line = "thick" }
+        let ends = e.sees(">") || n == 2 && (e.sees("x") || e.sees("o")) && (e.i + 1 >= e.s.len() || any_in(e.s.byte(e.i + 1), " |"))
+        if n > 2 || ends { t.long = if ends { std.num.max(n - 1, 1) } else { std.num.max(n - 2, 1) } } else {
+            let text = e.until(kind) ?? return .None
+            t.text = label(text)
+            let _ = e.run(c)
+        }
+    }
+    if e.takes(">") { t.to = "arrow" } else if (e.sees("x") || e.sees("o")) && (e.i + 1 >= e.s.len() || any_in(e.s.byte(e.i + 1), " |")) { t.to = if e.takes("x") { "cross" } else { e.i += 1; "ring" } }
+    e.gaps()
+    if e.takes("|") { t.text = label(e.until("|") ?? return .None) }
+    .Some(t)
+}
+
+priv fn way_of(s: str) -> str { let w = s.split(";")[0].trim(); match w { "LR" | "RL" | "BT" => w, _ => "TB" } }
+/// The statements of its lines: a semicolon ends one too, except in brackets or quotes.
+priv fn statements(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        let (from, deep, quoted): (u64, i64, bool) = (0, 0, false)
+        for i in 0..l.len() {
+            let c = l.byte(i)
+            if c == '"' { quoted = !quoted } else if quoted { } else if any_in(c, "([{") { deep += 1 } else if any_in(c, ")]}") { deep -= 1 } else if c == ';' && deep <= 0 && !(i > 0 && l[..i].contains("#") && letter_sign(l, i)) { if l[from..i].trim() != "" { out.push(l[from..i].trim()) }; from = i + 1 }
+        }
+        if l[from..].trim() != "" { out.push(l[from..].trim()) }
+    }
+    out
+}
+priv fn letter_sign(l: str, end: u64) -> bool { let i = end; while i > 0 && (std.text.is_ascii_alpha(l.byte(i - 1)) || std.text.is_ascii_digit(l.byte(i - 1))) { i -= 1 }; i > 0 && i < end && l.byte(i - 1) == '#' }
+
+/// The styles that classes have there: each name with what it says.
+priv fn styles_in(lines: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in lines { if l.starts_with("classDef ") { let rest = l[9..].trim(); let i = if { let i: Option<u64> = try std.text.find(rest, " "); i } is .Some(i) { i } else { continue }; for n in rest[..i].clone().split(",") { out.push((n.trim(), rest[i..].clone().replace(",", ";").trim())) } } }
+    out
+}
+/// Whether `l` only says how something looks, and what it says of it.
+priv fn Graph.dressed_by(mut g: Graph, l: str, styles: Vec<(str, str)>) -> bool {
+    if l.starts_with("style ") {
+        let rest = l[6..].trim()
+        let i = std.text.find(rest, " ") ?? return true
+        let s = rest[i..].clone().replace(",", ";")
+        for n in rest[..i].clone().split(",") { if g.bunch(n) is .Some(b) { g.bunches[b].style = s.clone() } else { for k in 0..g.knots.len() { if g.knots[k].id == n { g.knots[k].style.push("$s;") } } } }
+        return true
+    }
+    if l.starts_with("class ") && !l.contains("{") {
+        let rest = l[6..].trim()
+        let i = std.text.rfind(rest, " ") ?? return true
+        for n in rest[..i].clone().split(",") { for (name, s) in styles { if name == rest[i..].trim() { for k in 0..g.knots.len() { if g.knots[k].id == n.trim() { g.knots[k].style.push("$s;") } } } } }
+        return true
+    }
+    ["classDef ", "linkStyle ", "click ", "href "].any({ w => l.starts_with(w) })
+}
+
+fn flow_chart(mut k: Ink, way: str, lines: Vec<str>) -> bool {
+    let g = Graph { way: way_of(way) }
+    let all = statements(lines)
+    let styles = styles_in(all)
+    let open: Vec<u64> = []
+    let looks: Vec<str> = []
+    for l in all {
+        let inside: Option<u64> = if open.is_empty() { .None } else { .Some(open[open.len() - 1]) }
+        if l == "end" { if open.is_empty() { return false }; let _ = try open.pop(); continue }
+        if l == "subgraph" || l.starts_with("subgraph ") {
+            let e = Eye { s: l[8..].trim() }
+            let name = e.name()
+            let title = name.clone()
+            e.gaps()
+            if e.takes("[") { title = std.text.join(label(e.until("]") ?? return false), " ") } else if !e.over() || name == "" { title = std.text.join(label(e.s), " "); name = title.clone() }
+            g.bunches.push(Bunch { id: name, title, up: inside })
+            open.push(g.bunches.len() - 1)
+            continue
+        }
+        if l.starts_with("direction ") { continue }
+        if ["style ", "class ", "classDef ", "linkStyle ", "click ", "href "].any({ w => l.starts_with(w) }) { looks.push(l.clone()); continue }
+        let e = Eye { s: l.clone() }
+        let from: Vec<u64> = []
+        let tie: Option<Tie> = .None
+        loop {
+            let some: Vec<u64> = []
+            loop { some.push(g.reads(mut e, inside, styles) ?? return false); e.gaps(); if !e.takes("&") { break } }
+            if tie is .Some(t) { for a in from { for b in some { let one = t.clone(); one.a = a; one.b = b; g.ties.push(one) } } }
+            from = some
+            e.gaps()
+            if e.over() { break }
+            tie = .Some(e.tie() ?? return false)
+        }
+    }
+    if !open.is_empty() { return false }
+    for l in looks { let _ = g.dressed_by(l, styles) }
+    g.draw(mut k)
+}
+
+fn state_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let g = Graph {}
+    let styles = styles_in(lines)
+    let open: Vec<u64> = []
+    let looks: Vec<str> = []
+    let note: Option<(str, str)> = .None
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = lines[i].clone()
+        i += 1
+        let inside: Option<u64> = if open.is_empty() { .None } else { .Some(open[open.len() - 1]) }
+        if note is .Some((of, text)) { if l == "end note" { g.notes(of, text, inside); note = .None } else { note = .Some((of.clone(), "$text\n$l")) }; continue }
+        if l == "}" { if open.is_empty() { return false }; let _ = try open.pop(); continue }
+        if l == "--" || l.starts_with("hide ") || l.starts_with("scale ") { continue }
+        if l.starts_with("direction ") { if inside is .None { g.way = way_of(l[10..].clone()) }; continue }
+        if ["style ", "class ", "classDef "].any({ w => l.starts_with(w) }) { looks.push(l); continue }
+        if l.starts_with("note ") {
+            let rest = l[5..].trim()
+            let rest = if rest.starts_with("right of ") { rest[9..].clone() } else if rest.starts_with("left of ") { rest[8..].clone() } else { return false }
+            if { let c: Option<u64> = try std.text.find(rest, ":"); c } is .Some(c) { g.notes(rest[..c].trim(), rest[c + 1..].trim(), inside) } else { note = .Some((rest.trim(), "")) }
+            continue
+        }
+        if l.starts_with("state ") {
+            let e = Eye { s: l[6..].trim() }
+            let title = if e.takes("\"") { e.until("\"") ?? return false } else { "" }
+            e.gaps()
+            if title != "" && !e.takes("as ") { return false }
+            e.gaps()
+            let name = e.name()
+            e.gaps()
+            if name == "" { return false }
+            if e.takes("{") { g.bunches.push(Bunch { id: name.clone(), title: if title == "" { name } else { title }, up: inside }); open.push(g.bunches.len() - 1); continue }
+            let n = g.knot(name)
+            g.knots[n].shape = "round"
+            g.joins(n, inside)
+            if title != "" { g.knots[n].lines = label(title) }
+            if e.takes("<<") { let what = e.until(">>") ?? return false; g.knots[n].shape = match what { "fork" | "join" => "bar", "choice" => "dia", _ => "round" }; if what != "" { g.knots[n].lines = [""] } }
+            continue
+        }
+        let e = Eye { s: l }
+        let a = g.state(mut e, inside, true, styles) ?? return false
+        e.gaps()
+        if e.over() { continue }
+        if e.takes(":") { let text = label(e.s[e.i..].clone()); g.knots[a].lines = if g.knots[a].lines == [g.knots[a].id.clone()] { text } else { let all = g.knots[a].lines.clone(); for t in text { all.push(t.clone()) }; all }; continue }
+        if !e.takes("-->") { return false }
+        let b = g.state(mut e, inside, false, styles) ?? return false
+        e.gaps()
+        let text: Vec<str> = if e.takes(":") { label(e.s[e.i..].clone()) } else if e.over() { [] } else { return false }
+        g.ties.push(Tie { a, b, text, to: "arrow" })
+    }
+    if !open.is_empty() || !(note is .None) { return false }
+    for l in looks { let _ = g.dressed_by(l, styles) }
+    g.draw(mut k)
+}
+/// The state that stands here; `[*]` is where it begins or ends.
+priv fn Graph.state(mut g: Graph, mut e: Eye, inside: Option<u64>, first: bool, styles: Vec<(str, str)>) -> Option<u64> {
+    e.gaps()
+    if e.takes("[*]") {
+        let n = g.knot("${if first { "begins" } else { "ends" }} ${if inside is .Some(b) { "$b" } else { "" }}")
+        g.knots[n].shape = if first { "dot" } else { "end" }
+        g.knots[n].lines = []
+        g.joins(n, inside)
+        return .Some(n)
+    }
+    let name = e.name()
+    if name == "" { return .None }
+    let n = g.knot(name)
+    if g.knots[n].shape == "box" { g.knots[n].shape = "round" }
+    while e.takes(":::") { let class = e.name(); for (c, s) in styles { if c == class { g.knots[n].style.push("$s;") } } }
+    g.joins(n, inside)
+    .Some(n)
+}
+priv fn Graph.notes(mut g: Graph, of: str, text: str, inside: Option<u64>) {
+    let a = g.knot(of)
+    if g.knots[a].shape == "box" { g.knots[a].shape = "round" }
+    let n = g.knot("note ${g.knots.len()}")
+    g.knots[n].shape = "note"
+    g.knots[n].lines = label(text.trim())
+    g.joins(n, if g.knots[a].bunch is .Some(b) { .Some(b) } else { inside })
+    g.ties.push(Tie { a, b: n, line: "dots" })
+}
+
+/// How the ends of a line between classes are written, the longer ones first.
+priv const HEADS: [(str, str); 6] = [("<|", "tri"), ("|>", "tri"), ("*", "full"), ("o", "empty"), ("<", "vee"), (">", "vee")]
+fn class_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let g = Graph {}
+    let styles = styles_in(lines)
+    let looks: Vec<str> = []
+    let (open, space): (Option<u64>, Option<u64>) = (.None, .None)
+    for l in lines {
+        if open is .Some(n) {
+            if l == "}" { open = .None } else { g.member(n, l) }
+            continue
+        }
+        if l == "}" { if space is .None { return false }; space = .None; continue }
+        if l.starts_with("direction ") { g.way = way_of(l[10..].clone()); continue }
+        if ["style ", "classDef ", "click ", "link ", "callback ", "cssClass "].any({ w => l.starts_with(w) }) { looks.push(l.clone()); continue }
+        if l.starts_with("namespace ") { let name = l[10..].clone().replace("{", "").trim(); g.bunches.push(Bunch { id: name.clone(), title: name }); space = .Some(g.bunches.len() - 1); continue }
+        if l.starts_with("note ") {
+            let rest = l[5..].trim()
+            let of = if rest.starts_with("for ") { let e = Eye { s: rest[4..].trim() }; let n = e.name(); rest = e.s[e.i..].trim(); n } else { "" }
+            let n = g.knot("note ${g.knots.len()}")
+            g.knots[n].shape = "note"
+            g.knots[n].lines = label(rest)
+            if of != "" { let a = g.class(of, .None); g.ties.push(Tie { a, b: n, line: "dots" }) }
+            continue
+        }
+        if l.starts_with("<<") { let e = Eye { s: l[2..].clone() }; let what = e.until(">>") ?? return false; e.gaps(); let n = g.class(e.name(), space); let _ = try g.knots[n].parts[0].insert(0, "«$what»"); continue }
+        let e = Eye { s: l.clone() }
+        if e.takes("class ") {
+            e.gaps()
+            let n = g.class(e.class_name(), space)
+            if e.takes("[") { g.knots[n].parts[0] = label(e.until("]") ?? return false) }
+            while e.takes(":::") { let class = e.name(); for (c, s) in styles { if c == class { g.knots[n].style.push("$s;") } } }
+            e.gaps()
+            if e.takes("<<") { let what = e.until(">>") ?? return false; let _ = try g.knots[n].parts[0].insert(0, "«$what»"); e.gaps() }
+            if e.takes("{") { let rest = e.s[e.i..].trim(); if rest.ends_with("}") { for m in rest[..rest.len() - 1].clone().split(";") { if m.trim() != "" { g.member(n, m.trim()) } } } else { if rest != "" { g.member(n, rest) }; open = .Some(n) } } else if !e.over() { return false }
+            continue
+        }
+        let a = e.class_name()
+        if a == "" { return false }
+        e.gaps()
+        if e.takes(":") { let n = g.class(a, space); g.member(n, e.s[e.i..].trim()); continue }
+        if e.over() { let _ = g.class(a, space); continue }
+        let t = Tie { a: g.class(a, space), b: 0 }
+        if e.takes("\"") { t.near = e.until("\"") ?? return false; e.gaps() }
+        for (sign, what) in HEADS { if t.from == "" && (e.sees("$sign--") || e.sees("$sign..")) { e.i += sign.len(); t.from = what.clone() } }
+        if e.takes("..") { t.line = "dots" } else if !e.takes("--") { return false }
+        for (sign, what) in HEADS { if t.to == "" && e.takes(sign) { t.to = what.clone() } }
+        e.gaps()
+        if e.takes("\"") { t.far = e.until("\"") ?? return false; e.gaps() }
+        let b = e.class_name()
+        if b == "" { return false }
+        t.b = g.class(b, space)
+        e.gaps()
+        if e.takes(":") { t.text = label(e.s[e.i..].clone()) } else if !e.over() { return false }
+        g.ties.push(t)
+    }
+    if !(open is .None) || !(space is .None) { return false }
+    for i in 0..g.knots.len() { if !g.knots[i].parts.is_empty() { while g.knots[i].parts.len() > 1 && g.knots[i].parts[g.knots[i].parts.len() - 1].is_empty() { let _ = try g.knots[i].parts.pop() }; g.knots[i].fits() } }
+    for l in looks { let _ = g.dressed_by(l, styles) }
+    g.draw(mut k)
+}
+/// A name of a class, with `~T~` as `<T>`.
+priv fn Eye.class_name(mut e: Eye) -> str { if e.takes("`") { return e.until("`") ?? "" }; let n = e.name(); if e.takes("~") { "$n<${e.until("~") ?? ""}>" } else { n } }
+priv fn Graph.class(mut g: Graph, name: str, inside: Option<u64>) -> u64 { let n = g.knot(name); if g.knots[n].parts.is_empty() { g.knots[n].parts = [[name.clone()], [], []] }; g.joins(n, inside); n }
+priv fn Graph.member(mut g: Graph, n: u64, said: str) {
+    if said.starts_with("<<") { let _ = try g.knots[n].parts[0].insert(0, "«${said.replace("<<", "").replace(">>", "")}»"); return }
+    let (s, open) = ("", false)
+    for c in said.replace("$$", "").replace("*", "").chars() { let x: u32 = c; if x == '~' { s.push(if open { ">" } else { "<" }); open = !open } else { std.text.push_scalar(mut s, x) } }
+    let at: u64 = if said.contains("(") { 2 } else { 1 }
+    g.knots[n].parts[at].push(s.trim())
+}
+
+/// How many there are of each side, as an ER diagram writes them.
+priv const COUNTS: [(str, str); 7] = [("||", "1"), ("|o", "01"), ("o|", "01"), ("}|", "1n"), ("|{", "1n"), ("}o", "0n"), ("o{", "0n")]
+fn things_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let g = Graph {}
+    let open: Option<u64> = .None
+    for l in lines {
+        if open is .Some(n) { if l == "}" { open = .None } else { g.knots[n].parts[1].push(l.replace("\"", "")) }; continue }
+        if l.starts_with("direction ") { g.way = way_of(l[10..].clone()); continue }
+        if ["style ", "class ", "classDef "].any({ w => l.starts_with(w) }) { continue }
+        let e = Eye { s: l.clone() }
+        let a = g.thing(mut e) ?? return false
+        e.gaps()
+        if e.over() { continue }
+        if e.takes("{") { if e.s.ends_with("}") { for x in e.s[e.i..e.s.len() - 1].clone().split(";") { if x.trim() != "" { g.knots[a].parts[1].push(x.trim()) } } } else { open = .Some(a) }; continue }
+        let t = Tie { a, b: 0 }
+        for (sign, what) in COUNTS { if t.from == "" && e.takes(sign) { t.from = what.clone() } }
+        if e.takes("..") || e.takes(".-") || e.takes("-.") { t.line = "dots" } else if !e.takes("--") { return false }
+        for (sign, what) in COUNTS { if t.to == "" && e.takes(sign) { t.to = what.clone() } }
+        if t.from == "" || t.to == "" { return false }
+        t.b = g.thing(mut e) ?? return false
+        e.gaps()
+        if e.takes(":") { t.text = label(e.s[e.i..].clone()) } else if !e.over() { return false }
+        g.ties.push(t)
+    }
+    if !(open is .None) { return false }
+    for i in 0..g.knots.len() { if g.knots[i].parts[1].is_empty() { let _ = try g.knots[i].parts.pop() }; g.knots[i].fits() }
+    g.draw(mut k)
+}
+priv fn Graph.thing(mut g: Graph, mut e: Eye) -> Option<u64> {
+    e.gaps()
+    let name = if e.takes("\"") { e.until("\"") ?? return .None } else { e.name() }
+    if name == "" { return .None }
+    let n = g.knot(name)
+    if g.knots[n].parts.is_empty() { g.knots[n].parts = [[name.clone()], []] }
+    if e.takes("[") { g.knots[n].parts[0] = label(e.until("]") ?? return .None) }
+    .Some(n)
+}
+
+/// A mind map grows to both sides of what it is about.
+fn mind_chart(mut k: Ink, text: str) -> bool {
+    let all: Vec<(u64, Knot, Option<u64>)> = []
+    let began = false
+    for raw in text.replace("\t", "    ").split("\n") {
+        let l = raw.trim()
+        if l == "" || l.starts_with("%%") || l.starts_with("::icon") || l.starts_with(":::") { continue }
+        if !began { if l == "mindmap" { began = true }; continue }
+        let deep: u64 = 0
+        while raw.byte(deep) == ' ' { deep += 1 }
+        let one = Knot { id: "", lines: label(l), shape: "bare" }
+        for (open, close, shape) in SHAPES { if open == "" || shape == "flag" { continue }; if { let i: Option<u64> = try std.text.find(l, open); i } is .Some(i) && l.ends_with(close) && i + open.len() + close.len() <= l.len() && one.shape == "bare" { one = Knot { id: "", lines: label(l[i + open.len()..l.len() - close.len()].clone()), shape: shape.clone() } } }
+        if one.shape == "bare" && all.is_empty() { one.shape = "round" }
+        let up: Option<u64> = .None
+        for i in 0..all.len() { if all[i].0 < deep { up = .Some(i) } }
+        // It has one beginning, and all else hangs on something.
+        if up is .None && !all.is_empty() { return false }
+        if up is .Some(p) && all.len() > 0 { let i = all.len(); while i > 0 { i -= 1; if all[i].0 < deep { p = i; break } }; up = .Some(p) }
+        one.w = widest(one.lines) + (if one.shape == "bare" { 10 } else { 30 })
+        one.h = LINE * one.lines.len().to_i64() + (if one.shape == "bare" { 6 } else { 16 })
+        if one.shape == "ring" { one.w = std.num.max(one.w, one.h); one.h = one.w }
+        all.push((deep, one, up))
+    }
+    if all.is_empty() || all.len() > 400 { return false }
+    let kids: Vec<Vec<u64>> = [[] for _ in all]
+    for i in 1..all.len() { if all[i].2 is .Some(p) { kids[p].push(i) } }
+    let tall: Vec<i64> = [0i64 for _ in all]
+    let i = all.len()
+    while i > 0 { i -= 1; let h: i64 = 0; for c in kids[i] { h += tall[c] + 8 }; tall[i] = std.num.max(all[i].1.h, h - 8) }
+    // The first half of its branches to the right, the rest to the left.
+    let (right, left): (Vec<u64>, Vec<u64>) = ([], [])
+    let (sum, so_far): (i64, i64) = (0, 0)
+    for c in kids[0] { sum += tall[c] }
+    for c in kids[0] { if so_far * 2 < sum || kids[0].len() < 3 { right.push(c) } else { left.push(c) }; so_far += tall[c] }
+    let knots = [x.1.clone() for x in all]
+    branch(mut k, mut knots, kids, tall, 0, right, 1)
+    branch(mut k, mut knots, kids, tall, 0, left, -1)
+    for n in knots { n.draw(mut k) }
+    true
+}
+priv fn branch(mut k: Ink, mut knots: Vec<Knot>, kids: Vec<Vec<u64>>, tall: Vec<i64>, up: u64, some: Vec<u64>, to: i64) {
+    let all: i64 = -8
+    for c in some { all += tall[c] + 8 }
+    let y = knots[up].y - all / 2
+    for c in some {
+        knots[c].x = knots[up].x + to * (knots[up].w / 2 + 44 + knots[c].w / 2)
+        knots[c].y = y + tall[c] / 2
+        y += tall[c] + 8
+        let (x0, x1) = (knots[up].x + to * knots[up].w / 2, knots[c].x - to * knots[c].w / 2)
+        let m = (x0 + x1) / 2
+        k.out.push("<path class=\"e\" d=\"M$x0 ${knots[up].y}C$m ${knots[up].y} $m ${knots[c].y} $x1 ${knots[c].y}\"/>")
+        branch(mut k, mut knots, kids, tall, c, kids[c], to)
+    }
+}

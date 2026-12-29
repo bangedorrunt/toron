@@ -1,0 +1,206 @@
+// How a thread is read: what you go to comes into sight, you come back to the place you left, what you mark
+// can be quoted or read aloud from there on, and what counts the time goes on by itself. What the app wants
+// of the page that no picture of it can say stands in `data-hand`, with a number so that each is done once.
+
+import { ICONS } from './icons.js'
+import { chosen } from './said.js'
+
+const lasted = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : `${Math.floor(s / 86400)} days` }
+
+export function reads(root, app, move) {
+  const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
+  const smooth = () => move.calm() ? 'auto' : 'smooth'
+  const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
+  const OVER = 84 // What the bar over the page hides.
+
+  // ---- what the app asks for
+  let did = root.dataset.hand ?? '', want = null
+  const does = {
+    see(name) { want = { name, until: Date.now() + 4000 }; look() },
+    into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
+    // What changed comes up beside a thread only where there is room for both.
+    side() { if (innerWidth > 1000) app.event('side', null) },
+    turn(by) {
+      const chat = $('.chat')
+      if (!chat) return
+      const top = chat.getBoundingClientRect().top + OVER, all = [...chat.querySelectorAll('[data-name^="ask "]')]
+      const next = by < 0 ? all.filter(n => n.getBoundingClientRect().top < top - 8).pop() : all.find(n => n.getBoundingClientRect().top > top + 8)
+      if (!next && by < 0 && $('.earlier') && !again) { again = true; earlier(); return }
+      again = false
+      if (next) chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() })
+      else if (by > 0) does.end()
+    },
+    end() { const chat = $('.chat'); chat?.scrollTo({ top: chat.scrollHeight, behavior: smooth() }) },
+    place() { const bar = $('.within input'), at = first(); if (bar && at) app.event('place', bar, at.dataset.name) },
+    quoted() { if (move.keys()) [...$$('.cite input')].pop()?.focus(); getSelection()?.removeAllRanges() },
+    aloud(how) { voice[how.split(' ')[0]]?.(how.slice(how.indexOf(' ') + 1)) },
+  }
+  function look() {
+    if (!want) return
+    const n = want.name === 'mark' ? $('mark.on') : named(want.name)
+    if (!n) { if (Date.now() > want.until) want = null; return }
+    if (want.into) { want = null; n.focus(); n.select?.(); return }
+    if (want.name !== 'mark') { n.classList.remove('here'); void n.offsetWidth; n.classList.add('here'); setTimeout(() => n.classList.remove('here'), 1600) }
+    want = null
+    if (n.tagName === 'DETAILS') n.open = true
+    n.closest('details')?.setAttribute('open', '')
+    const tall = n.offsetHeight > innerHeight / 2
+    n.scrollIntoView({ block: tall ? 'start' : 'center', behavior: smooth() })
+  }
+  // Those before the first that is drawn come when you near the top, and what you look at stays where it is.
+  let hold = null, again = false
+  function earlier() {
+    const chat = $('.chat'), n = first()
+    if (hold || !n) return
+    hold = { name: n.dataset.name, top: chat.querySelector('[data-name]').dataset.name, off: n.getBoundingClientRect().top, until: Date.now() + 2000 }
+    chat.querySelector('.earlier')?.click()
+  }
+  function held() {
+    if (!hold) return
+    const n = named(hold.name), chat = $('.chat')
+    if (n && chat && chat.querySelector('[data-name]').dataset.name !== hold.top) {
+      chat.scrollTop += n.getBoundingClientRect().top - hold.off
+      hold = null
+      if (again) does.turn(-1)
+    } else if (Date.now() > hold.until) hold = null
+  }
+  const was = app.drawn
+  app.drawn = () => {
+    was?.()
+    held()
+    const now = root.dataset.hand ?? ''
+    if (now !== did) { did = now; const [, what, ...rest] = now.split(' '); does[what]?.(rest.join(' ')) }
+    look(); ends()
+  }
+
+  // ---- the place you left, and the way to the end
+  const places = new Map()
+  // The first message that can be seen.
+  function first() {
+    const chat = $('.chat')
+    if (!chat) return null
+    const top = chat.getBoundingClientRect().top + OVER
+    return [...chat.querySelectorAll('[data-name]')].find(n => n.getBoundingClientRect().bottom > top) ?? null
+  }
+  const below = chat => chat.scrollHeight - chat.scrollTop - chat.clientHeight
+  function ends() {
+    const chat = $('.chat'), tail = $('.tail')
+    if (!chat) return
+    tail?.classList.toggle('up', below(chat) > 260)
+    const top = chat.getBoundingClientRect().top + innerHeight / 3
+    let at = null
+    for (const s of $$('.stroke')) { const n = named(s.dataset.to); if (n && n.getBoundingClientRect().top < top) at = s }
+    for (const s of $$('.stroke')) s.classList.toggle('near', s === at)
+  }
+  let due = 0
+  root.addEventListener('scroll', ev => {
+    const chat = ev.target
+    if (!chat.matches?.('.chat')) return
+    hide()
+    if (chat.scrollTop < 300 && $('.earlier')) earlier()
+    const n = first()
+    if (below(chat) < 90 || !n) places.delete(chat.dataset.of)
+    else places.set(chat.dataset.of, { name: n.dataset.name, off: n.getBoundingClientRect().top - chat.getBoundingClientRect().top })
+    due ||= requestAnimationFrame(() => { due = 0; ends() })
+  }, true)
+  // Puts a thread that comes back where you were in it, if you had left its end.
+  app.back = chat => {
+    const at = places.get(chat.dataset.of), n = at && named(at.name)
+    if (!n) return false
+    chat.scrollTop += n.getBoundingClientRect().top - chat.getBoundingClientRect().top - at.off
+    return true
+  }
+
+  // ---- what you mark
+  const bar = document.createElement('div')
+  bar.className = 'marks g thick'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'What to do with what you marked')
+  const button = (name, what, go) => { const b = bar.appendChild(document.createElement('button')); b.className = 'pk'; b.append(Object.assign(document.createElement('span'), { className: 'i', innerHTML: `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>` }), what); b.addEventListener('click', go); return b }
+  let said = null
+  // Lines of a change that are marked are taken like those you press.
+  const about = button('message-square-plus', 'Say something about it', () => { const [a, z] = said?.lines ?? []; hide(); getSelection()?.removeAllRanges(); if (a) { app.event('click', a); if (z !== a) app.event('shift+click', z) } })
+  const quote = button('text-quote', 'Quote', () => { const s = said; hide(); if (s) app.event('quote', s.at, s.text) })
+  button('copy', 'Copy', () => { navigator.clipboard?.writeText(chosen(app)?.text ?? said?.text ?? '').catch(() => {}); hide() })
+  const from = button('volume-2', 'Read from here', () => { const s = said; hide(); if (s) { start = s.range; app.event('aloud', s.at) } })
+  bar.addEventListener('pointerdown', ev => ev.preventDefault())
+  function hide() { if (bar.isConnected) bar.remove() }
+  function marks() {
+    const s = getSelection(), text = String(s ?? '').trim(), node = s?.anchorNode
+    const near = q => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(q), at = near('[data-quotes]') ?? near('.beside .diff')
+    if (!text || !at || !root.contains(at) || !at.contains(s.focusNode)) return hide()
+    const change = at.matches('.diff'), range = s.getRangeAt(0).cloneRange()
+    said = { at, text, range, lines: change ? [...at.querySelectorAll('.l[data-row]')].filter(l => range.intersectsNode(l)) : [] }
+    if (change) { said.lines = said.lines.length ? [said.lines[0], said.lines.at(-1)] : [] }
+    about.hidden = !said.lines.length; quote.hidden = change
+    from.hidden = change || root.dataset.aloud !== 'yes' || !globalThis.speechSynthesis
+    document.body.append(bar)
+    const r = said.range.getBoundingClientRect(), under = r.top < 70 || matchMedia('(hover: none)').matches
+    bar.style.left = Math.max(10, Math.min(r.left + r.width / 2 - bar.offsetWidth / 2, innerWidth - bar.offsetWidth - 10)) + 'px'
+    bar.style.top = Math.max(10, Math.min(under ? r.bottom + 12 : r.top - bar.offsetHeight - 8, innerHeight - bar.offsetHeight - 10)) + 'px'
+  }
+  let soon = 0
+  document.addEventListener('selectionchange', () => { clearTimeout(soon); if (!String(getSelection() ?? '').trim()) return hide(); soon = setTimeout(() => { if (!down) marks() }, 250) })
+  let down = false
+  addEventListener('pointerdown', ev => { down = true; if (!bar.contains(ev.target)) hide() }, true)
+  addEventListener('pointerup', () => { down = false; clearTimeout(soon); soon = setTimeout(marks, 30) }, true)
+
+  // ---- a voice of the device itself, sentence by sentence, so that it can stop, go on and go back
+  const says = globalThis.speechSynthesis
+  let start = null, parts = [], at = 0, turn = 0, goes = false
+  const light = globalThis.CSS?.highlights && globalThis.Highlight ? range => { CSS.highlights.delete('aloud'); if (range) CSS.highlights.set('aloud', new Highlight(range)) } : () => {}
+  // The sentences of a message, each with where it stands; code is not read.
+  function sentences(msg) {
+    const out = []
+    for (const block of msg.querySelectorAll('.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th)')) {
+      if (block.closest('pre') || block.querySelector('p, li')) continue
+      const nodes = [], walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+      let text = ''
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg')) { nodes.push([text.length, n]); text += n.data }
+      const spot = (i, end) => { let k = nodes.length - 1; while (k > 0 && (end ? nodes[k][0] >= i : nodes[k][0] > i)) k--; return [nodes[k][1], i - nodes[k][0]] }
+      const cut = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)].map(s => [s.index, s.segment]) : [[0, text]]
+      for (const [i, words] of cut) {
+        if (!words.trim()) continue
+        const range = document.createRange()
+        range.setStart(...spot(i)); range.setEnd(...spot(i + words.trimEnd().length, true))
+        out.push({ words: words.trim(), range })
+      }
+    }
+    return out
+  }
+  function say() {
+    const mine = ++turn
+    says.cancel()
+    const p = parts[at]
+    if (!p) { light(null); goes = false; return app.event('spoken', null) }
+    light(p.range)
+    const box = p.range.getBoundingClientRect()
+    if (box.top < 90 || box.bottom > innerHeight - 190) p.range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: smooth() })
+    const words = new SpeechSynthesisUtterance(p.words), here = says.getVoices().filter(v => v.localService)
+    words.voice = here.find(v => v.default) ?? here.find(v => v.lang.startsWith(navigator.language.slice(0, 2))) ?? here[0] ?? null
+    // Only a voice of this device: what an agent wrote goes to nobody.
+    if (!words.voice) { light(null); return app.event('spoken', null) }
+    words.rate = Number(root.dataset.speed) || 1
+    words.onend = () => { if (mine === turn && goes) { at++; say() } }
+    words.onerror = () => { if (mine === turn && goes) { light(null); goes = false; app.event('spoken', null) } }
+    says.speak(words)
+  }
+  const voice = {
+    read(name) {
+      const msg = named(name)
+      if (!says || !msg) return app.event('spoken', null)
+      parts = sentences(msg); at = 0
+      if (start) { const i = parts.findIndex(p => p.range.compareBoundaryPoints(Range.START_TO_END, start) > 0); if (i > 0) at = i }
+      start = null; goes = true; say()
+    },
+    pause() { goes = false; turn++; says?.cancel() },
+    go() { goes = true; say() },
+    next() { if (at + 1 < parts.length) { at++; if (goes) say(); else light(parts[at].range) } },
+    before() { if (at > 0) at--; if (goes) say(); else light(parts[at]?.range) },
+    speed() { if (goes) say() },
+    stop() { goes = false; turn++; says?.cancel(); light(null) },
+  }
+  addEventListener('pagehide', () => says?.cancel())
+
+  // ---- times that go on
+  setInterval(() => { for (const t of $$('time[data-from]')) { const now = lasted(Date.now() + ahead() - t.dataset.from); if (t.textContent !== now) t.textContent = now } }, 1000)
+  const ahead = () => Number(root.dataset.ahead) || 0
+}

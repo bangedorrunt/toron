@@ -83,7 +83,9 @@ priv layer Model(dir: str): http.Exchange needs { std.sys.Host } {
         let _ = try std.sys.Fs.write("$dir/model.log", std.bytes.of_str("${read("$dir/model.log")}${std.json.encode(Said { tools: tools.clone(), tail: tail.clone() })}\n"))
         let next = past.with({ mut p => plan(tail, text, tools, mut p) })
         let w = Wire { openai, stream: body.get_view("stream") is .Some(.Bool(true)), nth: n }
-        .Reply(if openai { w.chat(next) } else { w.message(next) })
+        // One that is to sum up what was said is held to the headings it was given.
+        let last = if tail.contains("<template>") { SUMMED.clone() } else { "Nothing left." }
+        .Reply(if openai { w.chat(next, last) } else { w.message(next, last) })
     }
 }
 
@@ -155,11 +157,13 @@ priv fn events(rows: Vec<(str, str)>) -> http.Response {
     http.Response.text(200, out).with_content_type("text/event-stream")
 }
 
+priv const SUMMED: str = "## Objective\n- To answer what is asked.\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- All so far.\n\n### Active\n- (none)\n\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n(none)\n\n## Important Context\n- (none)"
+
 /// As Anthropic says it.
-priv fn Wire.message(w: Wire, next: Option<Use>) -> http.Response {
+priv fn Wire.message(w: Wire, next: Option<Use>, last: str) -> http.Response {
     let (kind, end, empty, delta, block) = match next {
         .Some(u) => ("tool_use", "tool_use", "\"id\":\"toolu_${w.nth}\",\"name\":\"${u.name}\",\"input\":{}", "{\"type\":\"input_json_delta\",\"partial_json\":${std.json.encode(u.args)}}", "\"id\":\"toolu_${w.nth}\",\"name\":\"${u.name}\",\"input\":${u.args}")
-        .None => ("text", "end_turn", "\"text\":\"\"", "{\"type\":\"text_delta\",\"text\":\"Nothing left.\"}", "\"text\":\"Nothing left.\"")
+        .None => ("text", "end_turn", "\"text\":\"\"", "{\"type\":\"text_delta\",\"text\":${std.json.encode(last)}}", "\"text\":${std.json.encode(last)}")
     }
     let head = "\"id\":\"msg_${w.nth}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"script\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":1}"
     if !w.stream { return whole("{$head,\"content\":[{\"type\":\"$kind\",$block}],\"stop_reason\":\"$end\"}") }
@@ -174,10 +178,10 @@ priv fn Wire.message(w: Wire, next: Option<Use>) -> http.Response {
 }
 
 /// As OpenAI says it.
-priv fn Wire.chat(w: Wire, next: Option<Use>) -> http.Response {
+priv fn Wire.chat(w: Wire, next: Option<Use>, last: str) -> http.Response {
     let (delta, end) = match next {
         .Some(u) => ("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"call_${w.nth}\",\"type\":\"function\",\"function\":{\"name\":\"${u.name}\",\"arguments\":${std.json.encode(u.args)}}}]}", "tool_calls")
-        .None => ("{\"role\":\"assistant\",\"content\":\"Nothing left.\"}", "stop")
+        .None => ("{\"role\":\"assistant\",\"content\":${std.json.encode(last)}}", "stop")
     }
     let head = "\"id\":\"c${w.nth}\",\"created\":0,\"model\":\"script\""
     let usage = "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}"

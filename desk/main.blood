@@ -49,6 +49,18 @@ pub struct Desk {
     /// How far everything is scrolled, by name, and how tall it was then.
     rolled: std.Map<str, f32>
     grown: std.Map<str, f32>
+    /// The last thing the app wanted done by hand, what is still to come into sight, and how often that is tried.
+    did: str = ""
+    want: str = ""
+    wants: i64 = 0
+    /// Whether there is more below in a thread, and which of your messages you are at.
+    below: bool = false
+    near: str = ""
+    /// What was the first in sight, and where, when those before it were asked for.
+    kept: Option<(str, f32)> = .None
+    voice: Voice = Voice {}
+    voice_dir: str = ""
+    voice_with: str = "say"
 }
 @derive(Copy, Eq)
 enum Pull { Nothing, Words, Marks }
@@ -69,8 +81,8 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.model.now = std.time.wall_ns() / 1_000_000
     d.clocks.now = d.model.now
     d.clocks.twelve = d.model.twelve
-    d.shown = app.view(d.model)
-    let html: Vec<(str, str)> = if d.mac { [("data-mac", "")] } else { [] }
+    d.shown = d.told(app.view(d.model))
+    let html: Vec<(str, str)> = if d.mac { [("data-window", ""), ("data-mac", "")] } else { [("data-window", "")] }
     let more: Vec<app.Node> = []
     if d.choice is .Some(c) { more.push(c.clone()) }
     let why = if d.line.odd { "This app and the toron at work here are of different versions. Quit both and open this one again." } else if d.line.lost > 2 { "toron does not answer. Work goes on without this window; it looks again by itself." } else { "" }
@@ -80,7 +92,8 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
         t => { d.shown = t }
     }
     let look = ""
-    for (k, v) in html { if k == "data-look" { look = v.clone() } }
+    let asked = ""
+    for (k, v) in html { if k == "data-look" { look = v.clone() }; if k == "data-hand" { asked = v.clone() } }
     d.sheet.at(d.wide, d.tall, if look == "light" { false } else if look == "dark" { true } else { d.dark })
     let now = page_of(mut d.sheet, d.shown, html, d.clocks)
     let was = std.mem.replace(mut d.page, now)
@@ -91,6 +104,9 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.page.lay(mut d.ruler, d.wide, d.tall)
     d.menus()
     d.scrolls()
+    d.keeps()
+    d.by_hand(asked)
+    d.stands()
     d.caret()
     d.marks_shown()
     d.motions(d.model.now, d.sized, html.any({ a => a.0 == "data-motion" && a.1 == "less" }))

@@ -1,0 +1,83 @@
+/// How answers look, and that nothing in them can do what it should not.
+namespace app
+
+priv const THERE: [str; 4] = ["src/a.rs", "src/deep/b.rs", "README.md", "web/a b.css"]
+priv fn seen(text: str) -> str { html_of(text, "p/1", THERE.to_vec()) }
+
+test "code has its colors, its language or the name of its file, and one line for a shell can be run" {
+    let h = seen("```rust\nfn main() {}\n```")
+    assert h.contains("<span class=\"grow cut\">rust</span>") && h.contains("<i class=k>fn</i>") && h.contains("data-do=\"copy\"") && !h.contains("data-do=\"run\"")
+    assert seen("```ts src/my file.ts title=\"src/my file.ts\"\nlet a = 1\n```").contains("<span class=\"grow cut\">src/my file.ts</span>")
+    assert seen("- one\n\n  ```js app.js\n  let a\n  ```").contains("<span class=\"grow cut\">app.js</span>")
+    assert seen("```sh\nnpm test\n```").contains("data-do=\"run\"") && !seen("```sh\nnpm test\nrm x\n```").contains("data-do=\"run\"") && !seen("```sh\nnpm \u{202E}test\n```").contains("data-do=\"run\"")
+    // What agents write stays text.
+    let bad = seen("```html\n<script>alert(1)</script>\n```\n\n<img src=x onerror=alert(1)>\n\n```\"><script>\nx\n```")
+    assert !bad.contains("<script") && !bad.contains("<img src=x")
+}
+
+test "a file of the project that an answer names opens at its line, and other words stay words" {
+    for (text, at) in [("See `src/a.rs:12`.", "src/a.rs:12"), ("See `src/a.rs`.", "src/a.rs"), ("See [here](src/a.rs#L7).", "src/a.rs:7"), ("`/home/me/x/src/a.rs:3:9`", "src/a.rs:3"), ("`deep/b.rs`", "src/deep/b.rs"), ("[css](<web/a b.css>)", "web/a b.css"), ("`./README.md`", "README.md")] {
+        assert "$text ${seen(text).contains("data-file=\"$at\"")}" == "$text true"
+    }
+    for text in ["`foo.rs`", "`a.rs`", "`npm run src/a.rs`", "[web](https://x.org/src/a.rs)", "`src/a.rs is old`", "```\nsrc/a.rs\n```"] { assert "$text ${seen(text).contains("data-file")}" == "$text false" }
+}
+
+test "a formula is drawn, money is not one, and what is not known stays as it was written" {
+    let h = seen("So $\\frac{a_1}{2} \\le x^2$ holds.")
+    assert h.contains("<mfrac><mrow><msub><mi>a</mi><mn>1</mn></msub></mrow><mrow><mn>2</mn></mrow></mfrac><mo>≤</mo><msup><mi>x</mi><mn>2</mn></msup></math>") && h.contains("<span class=\"raw\">$$\\frac{a_1}{2} \\le x^2$$</span>")
+    assert seen("$$$$\\sum_{i=1}^n i$$$$").contains("<munderover><mo>∑</mo>") && seen("\\[\\int_0^1 x\\,dx\\]").contains("<msubsup><mo>∫</mo>")
+    for text in ["It costs $$5 and $$10.", "a$$b$$c", "`$$x$$`", "$$\\unknown{x}$$", "```\n$$x$$\n```"] { assert "$text ${seen(text).contains("<math")}" == "$text false" }
+    assert seen("$$\\unknown{x}$$").contains("$$\\unknown{x}$$")
+    assert formula("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", true) is .Some(m) && m.contains("<mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>")
+    for bad in ["\\frac{a}", "{", "}", "a & b", "\\left( x", "\\begin{matrix} a", "x_", "\\sqrt[3"] { assert "$bad ${formula(bad, false) is .None}" == "$bad true" }
+    // Nothing in it becomes a tag.
+    assert seen("$$a<b$$").contains("<mo>&lt;</mo>") && !seen("$$\\text{<script>}$$").contains("<script")
+}
+
+test "Arabic and Hebrew run from right to left, each part by most of its words" {
+    assert direction("مرحبا بالعالم") == "rtl" && direction("Hello there") == "ltr" && direction("12 + 3") == ""
+    assert direction("React هو إطار عمل جيد") == "rtl" && direction("The word שלום means peace") == "ltr"
+    let h = seen("مرحبا بالعالم\n\nHello there\n\n- אחת\n- two words")
+    assert h.contains("<p dir=\"rtl\">") && h.contains("<p dir=\"ltr\">Hello") && h.contains("<li dir=\"rtl\">") && h.contains("<li dir=\"ltr\">two")
+    assert !seen("Hello there").contains("dir=")
+}
+
+test "a picture can be made large, films and sound play, and a table can be copied" {
+    let h = seen("![A shot](</h/me/files/1-a.png>) ![](https://x.org/a.mp4) ![](a.mp3)")
+    assert h.contains("<button class=\"pic\" data-do=\"large\" aria-label=\"Large: A shot\"><img src=\"p/1/files/1-a.png\" alt=\"A shot\"></button>") && h.contains("<video class=\"plays\"") && h.contains("<audio class=\"plays\"")
+    assert seen("[![a](b.png)](https://x.org)").contains("<a href=\"https://x.org\"") && !seen("[![a](b.png)](https://x.org)").contains("data-do=\"large\"")
+    assert seen("| a | b |\n|---|--:|\n| 1 | 2 |").contains("</table></div><button class=\"tool\" data-do=\"table\"")
+}
+
+test "what is copied from an answer is what it was written as" {
+    for text in ["Two **big** things, *one* `a|b` and [a link](https://x.org/a_b?c=1).", "- one\n- two\n  - three\n\n1. a\n2. b", "> said\n>\n> and more", "# Head\n\nText", "| a | b |\n| --- | ---: |\n| `x` | 1 |", "---", "- [x] done\n- [ ] not", "a\nb", "See https://x.org/a.", "3. three\n4. four"] { assert written_as(html_of(text)) == text }
+    // What would read as marks is kept from that, and code alone is code.
+    assert written_as("<p>1. *not* a_list_ [x] &lt;b&gt; # a</p><p># no</p>") == "1\\. \\*not\\* a_list\\_ \\[x] \\<b> # a\n\n\\# no"
+    assert written_as(html_of("```js\nlet a = 1\n\n\n  b\n```")) == "let a = 1\n\n\n  b"
+    assert written_as(html_of("Do\n\n```\n- x\n```")) == "Do\n\n- x"
+    assert written_as(html_of("See `src/a.rs:3` and [it](src/a.rs#L7)", "", THERE.to_vec())) == "See `src/a.rs:3` and [it](src/a.rs#L7)"
+    assert written_as(html_of("So $$x^2$$ it is")) == "So $$x^2$$ it is"
+}
+
+test "a table goes as it is read there: as Markdown, for a sheet, for a document, for a chat" {
+    let h = html_of("| Name | N |\n|:--|--:|\n| a, \"b\" | 1 |\n| **c** | 200 |")
+    assert table_of(h, "markdown") == "| Name | N |\n| :--- | ---: |\n| a, \"b\" | 1 |\n| **c** | 200 |"
+    assert table_of(h, "csv") == "Name,N\n\"a, \"\"b\"\"\",1\nc,200"
+    assert table_of(h, "chat") == "```\nName      N\n------  ---\na, \"b\"    1\nc       200\n```"
+    assert table_of(h, "html").contains("<td style=\"border:1px solid #d0d7de;padding:6px 12px;vertical-align:top;text-align:right\">200</td>")
+    assert table_of("$h$h<table><tr><td>z</td></tr></table>", "csv", 2) == "z" && table_of("<p>no</p>", "csv") == ""
+}
+
+test "a small page in an answer stands behind a wall, once it is said to its end" {
+    let text = "Here:\n\n```page How it grew\n<b>1</b>\n```\n\n```page\n<i>2</i>\n```"
+    let h = html_of(text, "p/1", [], "p/1/shown/7")
+    assert h.contains("<iframe data-page=\"p/1/shown/7/0\" sandbox=\"allow-scripts\" title=\"How it grew\"></iframe>") && h.contains("data-page=\"p/1/shown/7/1\"") && h.contains("data-do=\"whole\"") && h.contains("&lt;")
+    assert !h.contains("allow-same-origin") && !h.contains("<b>")
+    // While it is being said, it is a piece of code; and it is copied as one.
+    assert !html_of(text, "p/1").contains("<iframe") && written_as(h).contains("<i>2</i>")
+}
+
+test "words are looked for in what was said, not in what stands around it" {
+    let text = Bare.of(html_of("```rust a.rs\nfn main() {}\n```\n\nSo $$x^2$$.\n\n```mermaid\ngraph TD\n  a[Hidden]-->b\n```\n\nEnd")).text
+    assert text.contains("fn main() {}") && text.contains("$$x^2$$") && text.contains("End") && !text.contains("a.rs") && !text.contains("Hidden") && text.replace("\n", "").contains("So $$x^2$$.")
+}

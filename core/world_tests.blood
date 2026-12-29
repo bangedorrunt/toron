@@ -62,7 +62,8 @@ pub fn In.detail(x: In) -> str {
         .Ask { by, parent, to, kind, after, .. } => "by $by under ${parent ?? 99} to ${to ?? 99} work=${kind is .Work { .. }} after ${ids(after)}"
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
         .Drop { by, ask, .. } => "by $by ask $ask"
-        .Late(a) | .Go(a) => "ask $a"
+        .Late(a) => "ask $a"
+        .Go(ask) => "ask $ask"
         .Send { by, asks, .. } => "by $by asks ${ids(asks)}"
         .Back { program, .. } => "program $program"
         .Gate(m) => ids(m)
@@ -239,6 +240,7 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     if m.talk {
         for a in 0..w.asks.len() {
             out.push(.Go(a))
+            out.push(again(a, "else"))
             if room { out.push(.Ask { by: YOU, epoch: 0, parent: .Some(a), to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [] }) }
             if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: false, text: "no" }) }
         }
@@ -437,6 +439,9 @@ test "worlds where whoever tries it fails" { provide { std.sys.Host } { walk("tr
 test "another model stands in" { provide { std.sys.Host } { walk("stand", Small { asks: 2, epochs: 3, programs: 1, stand: true, ears: true }, 700_000) } }
 
 /// Steps `w`, which must accept it.
+/// You say `a` in other words, which waits its turn.
+fn again(a: u64, text: str) -> In { .Ask { by: YOU, epoch: 0, parent: .Some(a), to: .None, kind: .Note, text: text.clone(), after: [] } }
+
 fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
 /// `by` is shown all there is for it, as in a turn.
 priv fn hears(mut w: World, by: u64) {
@@ -1128,4 +1133,21 @@ test "an automation that found nothing is no news, and one that failed, landed s
     let (w, t) = begun()
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "mine", after: [] })
     assert !w.quiet(1, .Some(""))
+}
+
+test "what waits its turn is said in other words, and what is taken back lets nothing in before its turn" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big" } })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "first", after: [] })
+    for n in 0..3u64 { does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "$n", after: [n] }) }
+    does(mut w, .Called(1))
+    does(mut w, .TurnStart { seat: 1, epoch: 1 })
+    // The one it has stays as it was said.
+    assert w.step(again(0, "else")) == .Some(.NotNow)
+    does(mut w, again(2, "in other words"))
+    assert w.asks[2].text == "in other words" && w.duties(1) == [0] && !w.may_start(2)
+    does(mut w, .Drop { by: YOU, epoch: 0, ask: 1, why: "" })
+    assert !w.may_start(2) && !w.may_start(3) && w.duties(1) == [0]
+    does(mut w, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" })
+    assert w.may_start(2) && !w.may_start(3)
 }

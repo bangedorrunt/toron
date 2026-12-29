@@ -1,0 +1,141 @@
+/// Patterns as JavaScript writes them, as far as rules about names need them: letters, `.`, sets, groups, `|`, `?`,
+/// `*`, `+`, `{n}`, `{n,}`, `^`, `$` and `(?!…)`. Every way is followed at once, so none takes long.
+namespace flow
+
+pub struct Pattern { code: Vec<Hop>, any_case: bool }
+
+/// Leads are counted from where they stand.
+@derive(Eq)
+priv enum Hop {
+    One(u8)
+    Set { not: bool, of: Vec<(u8, u8)> }
+    Both(i64, i64)
+    Go(i64)
+    Begin
+    End
+    /// What follows, up to there, must not come here.
+    Not(i64)
+    Done
+}
+
+pub fn Pattern.of(text: str, any_case: bool = false) -> Pattern {
+    let r = Reading { text: if any_case { std.text.lower(text) } else { text.clone() }, at: 0 }
+    let code = r.either()
+    code.push(.Done)
+    Pattern { code, any_case }
+}
+
+/// Whether it stands anywhere in `text`.
+pub fn Pattern.is_in(p: Pattern, text: str) -> bool { p.from(if p.any_case { std.text.lower(text) } else { text.clone() }, 0, 0, false) }
+
+priv fn Pattern.from(p: Pattern, text: str, begin: u64, first: u64, only: bool) -> bool {
+    let now: Vec<bool> = [false for _ in p.code]
+    let i = first
+    while true {
+        if (i == first || !only) && p.goes(text, i, begin, mut now) { return true }
+        if i == text.len() { return false }
+        let next: Vec<bool> = [false for _ in p.code]
+        let b = text.byte(i)
+        for k in 0..p.code.len() {
+            if now[k] && p.code[k].takes(b) && p.goes(text, i + 1, k + 1, mut next) { return true }
+        }
+        now = next
+        i += 1
+    }
+    false
+}
+
+/// All that can stand at `i` from step `k` on; true when the pattern is through.
+priv fn Pattern.goes(p: Pattern, text: str, i: u64, k: u64, mut all: Vec<bool>) -> bool {
+    if all[k] { return false }
+    all[k] = true
+    match p.code[k] {
+        .Done => true
+        .Go(d) => p.goes(text, i, (k.to_i64() + d).to_u64(), mut all)
+        .Both(a, b) => { let one = p.goes(text, i, (k.to_i64() + a).to_u64(), mut all); one || p.goes(text, i, (k.to_i64() + b).to_u64(), mut all) }
+        .Begin => i == 0 && p.goes(text, i, k + 1, mut all)
+        .End => i == text.len() && p.goes(text, i, k + 1, mut all)
+        .Not(d) => !p.from(text, k + 1, i, true) && p.goes(text, i, (k.to_i64() + d).to_u64(), mut all)
+        _ => false
+    }
+}
+
+priv fn Hop.takes(s: Hop, b: u8) -> bool { match s { .One(x) => x == b, .Set { not, of } => of.any({ r => b >= r.0 && b <= r.1 }) != not, _ => false } }
+
+priv struct Reading { text: str, at: u64 }
+
+priv fn Reading.sees(r: Reading, what: str) -> bool { r.text[r.at..].starts_with(what) }
+priv fn Reading.takes(mut r: Reading, what: str) -> bool { if r.sees(what) { r.at += what.len(); true } else { false } }
+priv fn Reading.next(mut r: Reading) -> u8 { r.at += 1; r.text.byte(r.at - 1) }
+
+priv fn Reading.either(mut r: Reading) -> Vec<Hop> {
+    let one = r.row()
+    if !r.takes("|") { return one }
+    let more = r.either()
+    let out: Vec<Hop> = [.Both(1, one.len().to_i64() + 2)]
+    let after = more.len().to_i64() + 1
+    for s in move one { out.push(s) }
+    out.push(.Go(after))
+    for s in move more { out.push(s) }
+    out
+}
+
+priv fn Reading.row(mut r: Reading) -> Vec<Hop> {
+    let out: Vec<Hop> = []
+    while r.at < r.text.len() && !r.sees("|") && !r.sees(")") {
+        let one = r.part()
+        let n = one.len().to_i64()
+        if r.takes("?") { out.push(.Both(1, n + 1)); for s in one { out.push(s.clone()) } }
+        else if r.takes("*") { again(one, mut out) }
+        else if r.takes("+") { for s in one { out.push(s.clone()) }; out.push(.Both(-n, 1)) }
+        else if r.takes("{") {
+            let times: u64 = 0
+            while std.text.is_ascii_digit(r.text.byte(r.at)) { times = times * 10 + (r.next() - '0').to_u64() }
+            for _ in 0..times { for s in one { out.push(s.clone()) } }
+            if r.takes(",") { again(one, mut out) }
+            let _ = r.takes("}")
+        } else { for s in one { out.push(s.clone()) } }
+    }
+    out
+}
+
+priv fn again(one: Vec<Hop>, mut out: Vec<Hop>) {
+    let n = one.len().to_i64()
+    out.push(.Both(1, n + 2))
+    for s in one { out.push(s.clone()) }
+    out.push(.Go(-n - 1))
+}
+
+priv fn Reading.part(mut r: Reading) -> Vec<Hop> {
+    if r.takes("(?!") {
+        let inner = r.either()
+        let _ = r.takes(")")
+        let out: Vec<Hop> = [.Not(inner.len().to_i64() + 2)]
+        for s in move inner { out.push(s) }
+        out.push(.Done)
+        return out
+    }
+    if r.takes("(?:") || r.takes("(") { let inner = r.either(); let _ = r.takes(")"); return inner }
+    if r.takes("^") { return [.Begin] }
+    if r.takes("$$") { return [.End] }
+    if r.takes("[") {
+        let not = r.takes("^")
+        let of: Vec<(u8, u8)> = []
+        while !r.sees("]") {
+            if r.takes("\\") { for x in r.named() { of.push(x) }; continue }
+            let a = r.next()
+            if r.sees("-") && !r.sees("-]") { let _ = r.next(); of.push((a, r.next())) } else { of.push((a, a)) }
+        }
+        let _ = r.next()
+        return [.Set { not, of }]
+    }
+    if r.takes("\\") { let of = r.named(); return if of.len() == 1 && of[0].0 == of[0].1 { [.One(of[0].0)] } else { [.Set { not: false, of }] } }
+    if r.takes(".") { return [.Set { not: true, of: [('\n', '\n')] }] }
+    [.One(r.next())]
+}
+
+/// What a letter behind a stroke stands for.
+priv fn Reading.named(mut r: Reading) -> Vec<(u8, u8)> {
+    let b = r.next()
+    match b { 'd' => [('0', '9')], 'w' => [('0', '9'), ('a', 'z'), ('A', 'Z'), ('_', '_')], 's' => [(' ', ' '), ('\t', '\r')], _ => [(b, b)] }
+}

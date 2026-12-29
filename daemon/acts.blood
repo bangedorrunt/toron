@@ -1,0 +1,45 @@
+/// What you run by a press: it has a pane of its own and goes on until it ends, you end it, or you run
+/// it again. What it listens on, as a server does, is found by asking the machine.
+namespace toron
+
+/// The pane of a thing to run by a press.
+fn act_pane(name: str) -> str {
+    let out = "run-"
+    for b in std.bytes.of_str(std.text.lower(name)) { out.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
+    out
+}
+
+/// Runs `line` in a pane of its own, on the code as it is with every green change. The same one from
+/// before ends first. What it said stays to be read for a while after it ended.
+fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { std.sys.Host } fails { Refused } {
+    let pane = act_pane(name)
+    let mark = "$house/panes/$pane.pid"
+    end_act(house, name)
+    let dir = "$house/run"
+    lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
+    let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))
+    let why = panes.put("$house/panes/$pane", pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
+    if why is .Some(why) { fail Refused { why } }
+}
+
+/// The process group of the one called `name`, 0 for none.
+priv fn act_group(house: str, name: str) -> u64 needs { std.sys.Fs } { std.text.parse_u64(((try std.sys.Fs.read_text("$house/panes/${act_pane(name)}.pid")).ok() ?? "").trim()) ?? 0 }
+
+fn end_act(house: str, name: str) needs { std.sys.Fs, std.sys.Process } {
+    let pid = act_group(house, name)
+    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
+}
+
+/// The ports that a process listens on: Linux says it in files, and a Mac by a program it always has.
+priv const LISTENS: str = "if [ -r /proc/net/tcp ]; then
+s=\" $$(for p; do ls -l /proc/$$p/fd 2>/dev/null; done | sed -n 's/.*socket:.\\([0-9]*\\).*/\\1/p' | tr '\\n' ' ')\"
+cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | while read -r _ at _ st _ _ _ _ _ i _; do [ \"$$st\" = 0A ] || continue; case \"$$s\" in *\" $$i \"*) echo $$((0x$${at##*:}));; esac; done | sort -nu
+else lsof -nP -a -iTCP -sTCP:LISTEN -p \"$$(echo \"$$*\" | tr ' ' ,)\" -Fn 2>/dev/null | sed -n 's/^n.*:\\([0-9]*\\)$$/\\1/p' | sort -nu; fi"
+
+/// The ports of the one called `name`.
+fn act_ports(house: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let group = act_group(house, name)
+    let argv: Vec<str> = ["sh", "-c", LISTENS.clone(), "sh"]
+    if group > 1 { for p in processes() { if p.group == group { argv.push("${p.pid}") } } }
+    if argv.len() == 4 { [] } else { [x.clone() for x in (says(argv) ?? "").split("\n") if x != ""] }
+}

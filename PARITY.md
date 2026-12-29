@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
+Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
 
 ## The list of threads, and the finder
 
@@ -27,7 +27,7 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Words you began and did not send show in the list | there |  | SidebarDraftBlock | “words that you began and did not send show in the list, and can be let go and had back” |
 | Choose several threads and act on all | there |  | threadSelectionStore | “several threads are chosen one by one or all between two, and what you do is done to all of them”<br>“several rows are chosen with a finger, and put away together” |
 | Drag into your own order | there, its own way | what needs you says so wherever you put it | Sidebar.drag | “rows go where you drag them, what is new stands above, and what needs you says so wherever it is”<br>“with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more” |
-| Drop files on a thread in the list | missing |  | SidebarFolderDrop |  |
+| Drop files on a thread in the list | there | it opens, with the files in its field | SidebarFolderDrop | “a file shows how far it is, goes along with what you say, and falls on a thread of the list too” |
 | Groups of threads | left out | in t3code they hold together what agents start; here that is one thread with its crew | SidebarThreadGroup |  |
 | By project | there, its own way | a thread that needs you shows also when its project is folded | Boring sidebar | “a project folds away, and a thread in it that needs you shows all the same” |
 | Show only one project or some machines | there, its own way | what needs you elsewhere is said | SidebarProjectScopeMenu, SidebarEnvironmentFilter | “one project or one machine alone shows, and what needs you elsewhere is said” |
@@ -37,7 +37,7 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Swipe on a phone | there |  | mobile app | “a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it” |
 | Earlier ones behind a button | there |  | Settled paging | “the oldest threads wait behind a button, but never one that needs you” |
 | Make the list narrower, or hide it | there |  | sidebar.toggle, threadSidebarWidth | “the list gets narrower, wider or out of the way, and what needs you is still said” |
-| Keys 1 to 9 open a thread, with their numbers shown while you hold the key | missing | digits answer a question in toron | useThreadJumpHintsVisible |  |
+| Keys 1 to 9 open a thread, with their numbers shown while you hold the key | there | a digit alone answers a question in toron; the Mac app opens by the same keys and shows no numbers | useThreadJumpHintsVisible | “a number opens the thread that shows it while its key is held”<br>“a link brings words for a new thread, and the numbers of the threads show while the key is held” |
 | Next thread and the one before | there |  | thread.next, thread.previous | “a key goes to the next thread of the list and to the one before” |
 | Switch between the last ones you looked at | there |  | recentThreadSwitcher | “a key held down leads through the last threads, and letting go opens the one” |
 | Back and forward through what you looked at | there |  | navigationHistory | “back and forth go through what you looked at, past what is gone”<br>“the browser's own way back goes through what you looked at, and a key held leads through the last threads” |
@@ -45,7 +45,7 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Finding words inside threads | there | both ways to find are held against t3code by `beside` | threadSearch | “messages are found by all of the words in them, whole ones first, and in quotes by the words together”<br>“words are found inside threads, and a slash offers what can be done from there” |
 | The finder does what the menus do | there |  | CommandPaletteThreadActions, CommandPaletteSettingsItems | “the finder has everything that the menus and the settings do” |
 | New thread, to any captain of any project | there |  | chat.new | “what you start goes to the captain, opens, and shows at the side” |
-| Send and begin another at once, or go to the next thread | missing |  | composer.sendBackground, sendAndNextThread |  |
+| Send and begin another at once, or go to the next thread | there |  | composer.sendBackground, sendAndNextThread | “you send and stay, send and go on to the next thread, or send and begin another” |
 | A thread without a project | left out | agents work on a project's one shared code | No project |  |
 | The same words to several models at once | left out | both would land on the same main; a captain asks two models for a hard choice | useMultipleModelSend |  |
 | Side chats and forks | left out | a captain is free to talk while its crew works, and keeps one line of work | useSideChat, /fork |  |
@@ -58,12 +58,12 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | --- | --- | --- | --- | --- |
 | You, the captain, the crew and what came out, in the order of time | there, its own way |  | MessagesTimeline | “what you start goes to the captain, opens, and shows at the side” |
 | Words come in as they are written | there |  | responseStreaming | “the doings of one agent never show under another” |
-| Its steps, folded, open or left out | partly | Missing: only what failed, and only your words and the answers | toolCallVisibility |  |
-| Steps in groups that say what they came to | partly | a plain list, the last 40. Missing: ten files read as one line | TimelineWorkGroupRows |  |
-| A step opens to its command, its output and how long it took | partly | Missing: whether it failed, and output while it runs | TimelineWorkEntryRow, CommandOutputPanel |  |
-| From an edit straight to the change it made | missing |  | Open diff |  |
+| Its steps, folded, open or left out | there | also only what failed, and only your words and the answers | toolCallVisibility | “you choose which steps show: all, those that failed, none, or nothing but your words and the answers” |
+| Steps in groups that say what they came to | there |  | TimelineWorkGroupRows | “many steps in a row are one line that says what they came to, and opens”<br>“what steps came to names the two kinds that matter most, and counts a file once” |
+| A step opens to its command, its output and how long it took | there |  | TimelineWorkEntryRow, CommandOutputPanel | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over” |
+| From an edit straight to the change it made | there |  | Open diff | “from a step that changed a file it is one press to what changed in it” |
 | What it thinks | there |  |  | “what an agent thinks shows where you want it, and how full its memory is” |
-| Its own list of steps, beside the thread | missing |  | ThreadDetailsTasks |  |
+| Its own list of steps, beside the thread | there, its own way | what is to be done is work of the crew, each part with who is at it and how it stands, planned first when you want that | ThreadDetailsTasks | “a plan waits for you, and can lose a part before it starts” |
 | Questions with choices, by press, by digit or in your own words, also with files | there |  | ComposerPendingUserInputPanel | “a digit answers what needs you here, and only once you can have read it”<br>“your own words answer what was asked last, or go to the captain while it works, or go on after it” |
 | Several questions in one card | left out | each question is an ask of its own here, so each can wait or be answered alone | ComposerPendingUserInputPanel |  |
 | Your yes before something happens | there, its own way | the plan first, and a look before main, in place of a yes to each command | TimelinePendingApprovalRow | “a plan waits for you, and can lose a part before it starts”<br>“a plan waits for your word, and a change for your look”<br>“look first: what is green waits for you, goes back with your words, and lands when you say so” |
@@ -71,26 +71,27 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Who works on it, live, and one of them beside the thread | there |  | ThreadSubagentsPanel | “the crew comes, asks you once, lands all of it, and the captain says so” |
 | Stop all, stop one, let go on | there |  | thread.stop | “SC-5 you take work away from its holder, and another gets it” |
 | Go back to an earlier message and change it | left out | toron's record only grows; landed work is taken out again as new work | useTimelineRewind |  |
-| Find inside this thread | missing |  | chat.find |  |
-| Jump from one of your messages to the next, with a small map | missing |  | thread.previousTurn, TimelineMinimap |  |
-| Where the page stands | partly | opens at the end or your last words, follows when you are near the end. Missing: a button to the end, and the place you left | useTimelineFollow, useTimelinePositionRestore |  |
-| When something was said | partly | "5 min ago" at your words. Missing: the exact time, and for the answers | formatChatTimestampTooltip |  |
+| Find inside this thread | there |  | chat.find | “words are found in a thread where they stand, and you go from one to the next and round”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Jump from one of your messages to the next, with a small map | there |  | thread.previousTurn, TimelineMinimap | “each of your messages has a stroke at the edge that leads there, and every message its time”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Where the page stands | there |  | useTimelineFollow, useTimelinePositionRestore | “a thread opens where you left it, and a button leads to its end”<br>“what the app goes to comes into sight, there is a way to the end, and your messages lead there” |
+| When something was said | there |  | formatChatTimestampTooltip | “each of your messages has a stroke at the edge that leads there, and every message its time” |
 | Copy an answer or a piece of code | there |  | MessageCopyButton | “an answer and a piece of code are copied as they stand” |
-| Copy your own message | missing |  | TimelineUserMessageRow |  |
-| Quote an answer or what you marked in it | partly | Missing: a remark with the quote, several quotes, and the way back to it | AssistantSelectionToolbar, citations |  |
-| Read an answer aloud | partly | with a voice of the device. Missing: pause, speed, from a word on, and the place shown | ReadAloudBar |  |
+| Copy your own message | there |  | TimelineUserMessageRow | “your own words are copied as you wrote them, and an answer as it was written” |
+| Quote an answer or what you marked in it | there |  | AssistantSelectionToolbar, citations | “what you quote goes with what you say to it, and leads back to where it stands”<br>“a quote can be taken out again, stays in this browser, and a key in it stays out”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Read an answer aloud | there | with a voice of the device itself, so that nothing goes to anybody | ReadAloudBar | “an answer is read aloud, stops for a moment, goes faster, and ends by the same button or by itself”<br>“an answer is read a sentence at a time, without its code, and stops when you say so” |
 | Voices from a service, or from large models on your machine | left out | costs money, or needs a big download | ReadAloudSettingsSection |  |
 | What it changed, file by file with counts | there |  | ChangedFiles | “a patch reads as its files” |
-| What there is to know beside a thread | partly | machine, captain, crew, changes, mail, panes, memory. Missing: choosing which | ThreadDetailsCard |  |
+| What there is to know beside a thread | there |  | ThreadDetailsCard | “beside a thread stands what you chose, and nothing at all when you chose nothing” |
 | How full its memory is | there |  | Context window | “what an agent thinks shows where you want it, and how full its memory is” |
 | At a limit: who waits, until when, who takes over | there, its own way | goes on by itself, with a model you named | UsageLimitRecoveryBanner | “a stand-in goes on for a crew that is at its limit, and nobody is stuck”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
 | What stands in the way of a project | there |  | ThreadErrorBanner | “when no pane opens, the thread says what is in the way until one does” |
-| How long it has been at it, while it works | missing |  | AgentElapsed |  |
-| Answers with a drawing, a chart or a small page in them | missing | needs a wall round what agents write | HtmlRenderFrame, McpAppFrame |  |
-| Very long threads | partly | the oldest wait behind a button in steps only. Not measured | virtualized rows |  |
-| Servers that its agents started, with their address | missing |  | ThreadServersPanel |  |
+| How long it has been at it, while it works | there |  | AgentElapsed | “each of your messages has a stroke at the edge that leads there, and every message its time” |
+| Answers with a drawing, a chart or a small page in them | there, its own way | an agent writes them right into its answer, so every harness can: a diagram, or a small page, which stands behind a wall and reaches no net and nothing of toron | HtmlRenderFrame, McpAppFrame | “a small page in an answer stands behind a wall, once it is said to its end”<br>“the pages in an answer are those that say so, each with its title”<br>“a small page in an answer comes behind a wall, and only to you”<br>“an answer draws: a diagram that can be large, and a small page that works behind its wall” |
+| Small apps that a tool of a harness brings along (MCP apps) | left out | the harnesses work in panes of a terminal, and hand on no such thing there | McpAppFrame |  |
+| Very long threads | there | the last 20 of your messages with all that came of them; those before come as you near the top | virtualized rows | “a long thread draws its last messages, those before when you want them, and all while you look for words”<br>“the start of a long thread comes when you near it, and what you look at stays where it was” |
+| Servers that its agents started, with their address | there | what you run by a press, in its own pane. What an agent starts ends with its command | ThreadServersPanel | “a server that runs shows its address, and ends by a press”<br>“what a program that you started listens on is found, and one that listens on nothing has no address” |
 | What waits its turn, said at once after all, or taken back | there |  | QueuedRunsControl | “words wait their turn when you want that, and may be said at once after all”<br>“a change that waits for the end of a turn says so, and can be had at once” |
-| Shorten its memory now, or begin a fresh session in the same thread | missing | only Claude Code's own limit can be set | /compact, /clear |  |
+| Shorten its memory now, or begin a fresh session in the same thread | there |  | /compact, /clear | “an agent's memory is shortened or begun afresh from its thread, and only where it has one”<br>“a memory is shortened once at rest: by its plugin, or for Claude Code as it starts again”<br>“one that has had no turn has nothing to shorten, and one that begins afresh knows its last session no more” |
 | A goal it works towards until it is met | left out | an ask only ends when it is on main and its check passes | /goal |  |
 | Go on with it on another machine | there, its own way | the whole project moves, with all that is under way | ThreadHandoffDialog | “a project goes to live on another machine with all that it is, and comes back”<br>“a project moves to another machine when you say so, and comes here without one only when you call that lost” |
 | A next message suggested by a model | left out | an extra call after each turn | usePromptSuggestion |  |
@@ -103,18 +104,18 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Grows with your words, keeps them for each thread, also after closing | there |  | composerDraftStore | “the thread you were in is there again after the page was closed”<br>“two windows of one browser keep each other's drafts” |
 | Send with Enter, or with Cmd or Ctrl and Enter | there |  | sendShortcut | “Enter sends, or makes a new line where you want Cmd and Enter for that” |
 | While it works: at once or in turn, and the other way by one key | there |  | followUpBehavior | “words wait their turn when you want that, and may be said at once after all” |
-| What waits, from the keyboard | partly | Missing: send the first by key, and change one that waits | thread.steerQueuedMessage, editQueuedMessage |  |
-| Put words by and take them back | partly | the last one only. Missing: a list to choose from, with files | ComposerStashMenu |  |
-| Bring back what you sent | partly | the last one only. Missing: all of them, up and down | composerPromptHistory |  |
-| Files: picked, pasted, dropped | partly | 20 MB each, as words in the field. Missing: chips with a picture, progress, taking one out | ComposerAttachmentStrip |  |
+| What waits, from the keyboard | there | what you change keeps its place; what began meanwhile is not changed | thread.steerQueuedMessage, editQueuedMessage | “what waits its turn is changed in place, and what began meanwhile is not”<br>“the first that waits is said at once by its key”<br>“what waits its turn is said in other words, and what is taken back lets nothing in before its turn” |
+| Put words by and take them back | there | 100, with their files | ComposerStashMenu | “what you put by is kept in a list, with its files, and comes back under what you write by then” |
+| Bring back what you sent | there |  | composerPromptHistory | “what you sent comes back a step at a time, and goes when you step past the last”<br>“what you sent comes back from an empty field, and the arrows go through long words first” |
+| Files: picked, pasted, dropped | there | 20 MB each | ComposerAttachmentStrip | “a file shows how far it is, what you send waits for it, and one that was not taken holds it back”<br>“files stand over the words, a picture as itself, and any of them can be taken out”<br>“a file shows how far it is, goes along with what you say, and falls on a thread of the list too”<br>“lists go on, marks go round, and a file goes along with what is typed” |
 | A very long paste becomes a file | there |  | long paste | “a very long paste becomes a file, and a short one stays words” |
-| Lists, quotes and code while you write | partly | a preview above the field. Missing: the next list line by itself, Tab to move it in, marks round what is chosen | composer rich text |  |
+| Lists, quotes and code while you write | there | marks stay letters in the field, and a preview over it shows how they read | composer rich text | “a new line of a list begins with its mark, and an empty one ends the list”<br>“a line goes in under the one before it and out again”<br>“a mark goes round what is chosen and away again, without the spaces at its edges, and one star is not half of two”<br>“a list goes on by itself, its lines go in and out, and marks go round what is chosen” |
 | Name a thread, an agent or a file with @ | there |  | composerThreadItems | “an @ names what is picked and leaves you where you were” |
 | Name a pull request with # | left out | toron has none of its own | pullRequestComposerTrigger |  |
-| Commands with / | partly | workflows, things to run, automations, this project's skills. Missing: your own skills, and the harness's own commands | ComposerCommandMenu |  |
+| Commands with / | there | workflows, things to run and automations too | ComposerCommandMenu | “words are found inside threads, and a slash offers what can be done from there”<br>“what you wrote down for all your agents is there with a slash, and not among the files of the project”<br>“the skills and commands in your own folder are named, and nothing else in it” |
 | Choose the model: search, stars, hidden ones, your own names, accounts | there |  | ProviderModelPicker | “a harness with more than one account shows them where a model is chosen”<br>“a captain is made from what is there, and nothing that costs by the call is chosen for you” |
 | How hard it thinks | there |  | TraitsPicker | “a level is offered only where the harness names one, and goes along to the model that has it too” |
-| One level more or less by a key | missing |  | composer.increaseEffort |  |
+| One level more or less by a key | there |  | composer.increaseEffort | “one level more or less thinking by a key, from its own choice on, and never past the ends” |
 | Faster at a higher price | left out | costs extra, and the three harnesses do not offer it in their lists | TraitsSpeed |  |
 | What agents may do | there, its own way | any command or only the checks, for each project | ComposerPermissionsSection | “only a command that can do nothing but tell is run unasked” |
 | Folder and branch to work in | left out | no folders: one shared code | BranchToolbar |  |
@@ -123,22 +124,23 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | A pasted key is kept out of the conversation | there, its own way | all kinds that t3code knows, held against it by `beside`, and also in the middle of other words; four more kinds | pastedSecrets | “a pasted key is known by its shape and called what it is, and a long name that begins like one is none”<br>“something like a key stays out: of what is sent, of this browser, and by name in the words” |
 | Collect remarks on several lines and files, and send them as one message | missing | each remark goes to its author at once | reviewCommentContext |  |
 | Dictation | left out | a phone's keyboard has its own | ComposerSpeechButton |  |
-| Links that open toron with words filled in | missing |  | promptLinks |  |
+| Links that open toron with words filled in | there | a link names a project of yours, and not a repository to clone | promptLinks | “words of a link stand in a new thread and go nowhere, without what you could not see in them”<br>“a link brings words for a new thread, and the numbers of the threads show while the key is held” |
 
 ## The text of messages
 
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
 | Headings, lists, tables, tasks, links, safe from what agents write | there |  | ChatMarkdown | “marks show how they will read while you type, plain words do not” |
-| Code | partly | with a copy button. Missing: colors, the language, long lines broken, long pieces folded | MarkdownCodeBlock |  |
-| A file named in an answer opens at its line | missing |  | MarkdownFileLink |  |
-| Pictures | partly | they show. Missing: large by a press, next and before, films and sound | ExpandedImageDialog |  |
-| Tables | partly | they scroll. Missing: copied as a table | MarkdownTable |  |
-| Copied text keeps its marks | missing | it copies what you see | MarkdownCopy |  |
-| Formulas | missing | off by default in t3code | renderMath |  |
-| Diagrams written as Mermaid | missing |  | MermaidDiagram |  |
-| Arabic and Hebrew from right to left | missing |  | textDirection |  |
-| A link to a thread shows its name and how it stands | missing |  | MarkdownThreadLink |  |
+| Code | there | its colors, its language or the name of its file; copied, long lines broken, how it is written, and one line for a shell run beside. `titled` in `beside` holds the names against t3code | MarkdownCodeBlock | “code has its colors, its language or the name of its file, and one line for a shell can be run”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| A file named in an answer opens at its line | there | only files that the project has. `linked` in `beside` holds it against t3code | MarkdownFileLink | “a file of the project that an answer names opens at its line, and other words stay words”<br>“what an answer names opens where it is said, once the names of the files are there” |
+| Pictures | there | large by a press, nearer with the wheel or two fingers, next and before; films and sound play | ExpandedImageDialog | “a picture can be made large, films and sound play, and a table can be copied”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| Tables | there | copied as Markdown, for a sheet, for a document, for a chat, or as a picture. `tables` in `beside` holds the words against t3code | MarkdownTable | “a table goes as it is read there: as Markdown, for a sheet, for a document, for a chat”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| Copied text keeps its marks | there | `copied` in `beside` holds it against t3code | MarkdownCopy | “what is copied from an answer is what it was written as” |
+| Formulas | there, its own way | off to begin with, as in t3code. toron sets them itself with the browser's own MathML; what it does not know stays as it was written | renderMath | “a formula is drawn, money is not one, and what is not known stays as it was written” |
+| Diagrams written as Mermaid | there, its own way | toron draws 14 kinds itself, without a library of some megabytes; the others are a row of their own below | MermaidDiagram | “each kind of diagram is drawn, with all that it says”<br>“a line to a whole group ends at its wall, a line back goes round, and nobody stands on anybody”<br>“whatever leads where, everything is there, and no two boxes meet”<br>“what cannot be read is not drawn, and what an agent writes in it stays words” |
+| The rarer Mermaid diagrams: Sankey, radar, treemap, packet, block, C4, requirement, architecture, ZenUML | left out | each is a drawing program of its own, and agents hardly write them; they stay as they are written | MermaidDiagram |  |
+| Arabic and Hebrew from right to left | there | `way` in `beside` holds it against t3code | textDirection | “Arabic and Hebrew run from right to left, each part by most of its words” |
+| A link to a thread shows its name and how it stands | there |  | MarkdownThreadLink | “what an answer names opens where it is said, once the names of the files are there” |
 
 ## Files and changes
 
@@ -154,7 +156,7 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Show the lines between two changes | missing |  | collapsed context |  |
 | The files of a change as a tree, tests left out | missing |  | DiffFileTree, useHideTestFiles |  |
 | Find inside the changes | missing |  | find in diff |  |
-| One whole file | partly | colored, 5,000 lines. Missing: opening at a line, copying its path | FilePreviewPanel |  |
+| One whole file | partly | colored, 5,000 lines, opens at a line. Missing: copying its path | FilePreviewPanel | “what an answer names opens where it is said, once the names of the files are there” |
 | Look through the project's folders | missing | the finder has the names only | FileBrowserPanel |  |
 | Search in the text of all files | missing |  | projectSearch.toggle |  |
 | Pictures, PDF, tables and Markdown as they look | missing |  | components/files |  |
@@ -266,14 +268,14 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Words into the middle of a turn, or after it | there |  | queued runs, steer | “SC-27 a word of yours reaches an agent in the middle of its turn”<br>“a word on what is under way reaches the captain in its turn, and its answer comes back” |
 | Stop, and end it when it does not listen | untested |  | run.interrupt, forceStopThread |  |
 | Idle sessions are ended after a while | left out | agents last here, and you see them; you can send one away | idle session cleanup |  |
-| What an agent left running when its turn ended is known, and shows | missing |  | background work, subscribeDiscoveredLocalServers |  |
-| What each step was, what it gave, how long, and whether it failed | partly | missing: whether it failed, and output while it runs | turn items, CommandOutputHub |  |
+| What an agent left running when its turn ended is known, and shows | there | nothing is left: all that a command started ends with it | background work, subscribeDiscoveredLocalServers | “a check is over when its command is, and what it left running goes with it” |
+| What each step was, what it gave, how long, and whether it failed | there |  | turn items, CommandOutputHub | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over” |
 | What it took: steps, tokens, how full its memory is | there |  | turnUsageCheckpoints | “what a thread took shows” |
 | Going back to an earlier turn, forks, side chats | left out | the record only grows | CheckpointRollbackService, thread.fork |  |
 | Yes or no to each command of an agent | left out | toron's own way: what they may run is set for each project, a plan before and a look after | runtime requests |  |
 | Agents of an agent: who works for whom | there | the crew. What a harness starts inside itself shows as a step | subagents, DelegateLaunches | “a captain, its crew, their processes and all that can happen to them” |
 | Helpers of a harness that toron does not know, over a protocol | left out | left out by your word: no ACP | ACP registry |  |
-| Its memory shortened by itself when nobody waits | missing |  | IdleCompactionService |  |
+| Its memory shortened by itself when nobody waits | there | when you want that | IdleCompactionService | “what is much is shortened by itself after a rest, when you want that, and not twice for the same” |
 | An agent is told apart from you, in what it says and may do | there, its own way |  | auth scopes, MCP access levels | “SC-29 a stranger, and an agent that was replaced, are not heard”<br>“toron itself does not hand an agent the key that opens the app as you” |
 
 ## Code
@@ -356,7 +358,7 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Signing in to an MCP server that wants it | missing |  | mcpGateway.signIn |  |
 | Tools of toron for its agents: ask, answer, read, change, send | there |  | OrchestratorMcpService | “every tool is on offer, with what it takes” |
 | Tools to drive a browser, a phone or widgets on a home screen | left out | Rex and your own servers do that | preview, device, homeWidgets |  |
-| An agent shows a page or a chart that it made | missing |  | HTML toolkit |  |
+| An agent shows a page or a chart that it made | there, its own way | in its answer, where every harness can write it, and not by a tool of toron | HTML toolkit | “a small page in an answer comes behind a wall, and only to you” |
 | From a terminal: all that the app can | there |  | t3 cli | “the terminal inbox shows what needs you, and a key answers it” |
 
 ## Only in toron

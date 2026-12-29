@@ -271,7 +271,8 @@ pub enum In {
     /// `by` raises an ask in pursuit of `parent`, which it owes. `to` `None`: up the tree, or for
     /// work, whichever crew takes it. Without a `parent` it is what you want, which an agent may also take
     /// up for itself when you said it at its pane; or an agent of another project asks it.
-    /// Work without words under a question about work is that work with another check: the one it had was wrong.
+    /// Work without words under a question about work is that work with another check: the one it had was wrong. And a
+    /// note of yours to nobody under what you said, while that waits its turn, is said in its place.
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
     /// You have seen the plan, and it may start.
     Go { ask: u64 }
@@ -748,6 +749,10 @@ pub fn World.count(mut w: World) {
 
 /// Ends `ask` with all under it, unanswered.
 fn World.dropped(mut w: World, ask: u64, why: str) {
+    // What was to come after it comes no sooner for that.
+    if !w.may_start(ask) {
+        for b in 0..w.asks.len() { if w.open(b) && w.asks[b].after.contains(ask) { for x in w.asks[ask].after.clone() { if !w.asks[b].after.contains(x) { w.asks[b].after.push(x) } } } }
+    }
     w.finish(ask, .Dropped(why.clone()))
     // What was dropped does not land: its program goes back, for the rest to be sent again.
     for p in 0..w.programs.len() {
@@ -1122,6 +1127,12 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                 if w.asks[p].to != .Some(by) && by != YOU { return .Some(.NotYours) }
                 if w.asks[p].kind is .Note | .Review { .. } | .Trial || w.in_flight(p) { return .Some(.NotNow) }
                 if kind is .Work { check, .. } && text == "" { return w.checked_by(p, by, check) }
+                if kind is .Note && by == YOU && to is .None {
+                    // Nobody was handed it yet.
+                    if text == "" || w.asker(p) != .Some(YOU) || !(w.asks[p].kind is .Reply { .. }) || w.may_start(p) { return .Some(.NotNow) }
+                    w.asks[p].text = text.clone()
+                    return .None
+                }
             } else if by != YOU {
                 if by >= w.seats.len() || !(kind is .Reply { .. }) { return .Some(.NotYours) }
                 if w.elsewhere(by) {

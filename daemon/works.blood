@@ -313,14 +313,13 @@ priv fn Bench.shown(b: Bench, line: str, home: str) -> str needs { Machine } {
     let line = in_place(line, b.repo)
     let cmd = std.sys.argv_command(alone(line))
     cmd.cwd = b.dir.clone()
-    cmd.stdout = .Capture
-    cmd.stderr = .Capture
-    cmd.timeout_ns = 60_000_000_000
     let env: Vec<str> = []
     for (k, v) in b.vars { if k != "TORON_KEY" && !(k == "HOME" && home != "") { env.push("$k=$v") } }
     if home != "" { env.push("HOME=$home") }
     cmd.env = .Some(env)
-    let (end, out, err) = try { let o = std.sys.Process.run_status(cmd)?; ("${o.status}", o.stdout.clone(), o.stderr.clone()) } catch { std.sys.IoError { .. } => ("did not run, or not within a minute", "", "") }
+    let ran = followed(cmd, 60, true, teller(b.vars), b.dir)
+    let end = if ran.end is .Some(e) { "$e" } else { "did not run, or not within a minute" }
+    let (out, err) = (ran.out.clone(), ran.err.clone())
     "$$ $line\n$end\n${if out.trim() == "" { "stdout: nothing\n" } else { "stdout:\n${short(bare(masked(out, b.dir)), 3000)}\n" }}${if err.trim() == "" { "" } else { "stderr:\n${short(bare(masked(err, b.dir)), 3000)}\n" }}"
 }
 
@@ -659,11 +658,11 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
     let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", tip.clone(), open.clone()])?.said
     let said: Vec<str> = []
     let suite = suite_of(w.home(), w.repo, dir, ".toron-check", "check")
-    let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite) }
+    let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite, teller(w.vars)) }
     if machine(ran.said) is .Some(_) {
         // A build folder only grows. Emptied once, it is as good as new.
         let _ = git(dir, ["clean", "-ffdqx"])?
-        ran = quiet_run(dir, suite)
+        ran = quiet_run(dir, suite, teller(w.vars))
     }
     said.push(if ran.ok { "GREEN: ${if suite == "" { "there is no check to run" } else { "every check of the project passes" }}." } else { "RED:\n${short(ran.said, 7000)}" })
     let late = false
@@ -775,13 +774,60 @@ priv fn near_text(text: str, find: str, file: str) -> str {
 }
 
 /// Runs a line for its verdict and keeps the end of what it said.
-fn quiet_run(dir: str, line: str) -> Ran needs { Machine } {
+fn quiet_run(dir: str, line: str, who: Option<Caller> = .None) -> Ran needs { Machine } {
     let cmd = std.sys.argv_command(alone("exec 2>&1; $line"))
     cmd.cwd = dir.clone()
-    cmd.stdout = .Capture
-    cmd.timeout_ns = 1_800_000_000_000
-    let o = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return Ran { ok: false, said: "$line did not run" } }
-    Ran { ok: o.status is .Code { code: 0 }, said: masked(plain(o.stdout), dir) }
+    let ran = followed(cmd, 1800, false, who, dir)
+    if ran.end is .None && ran.out == "" { return Ran { ok: false, said: "$line did not run" } }
+    Ran { ok: ran.end is .Some(.Code { code: 0 }), said: masked(plain(ran.out), dir) }
+}
+
+/// What came of a command, `end` when it ended by itself in time.
+struct Followed { end: Option<std.sys.Exit>, out: str = "", err: str = "" }
+
+/// Whoever is to hear how far a command of the agent with this environment is.
+fn teller(vars: Vec<(str, str)>) -> Option<Caller> {
+    let (key, port) = ("", "")
+    for (k, v) in vars { if k == "TORON_KEY" { key = v.clone() } else if k == "TORON_PORT" { port = v.clone() } }
+    if key == "" { .None } else { .Some(Caller { port: (std.text.parse_u64(port) ?? return .None).to_u16(), key }) }
+}
+
+/// How often that is told, and how much of it.
+priv const FAR_NS: i64 = 2_000_000_000
+priv const FAR: u64 = 2_000
+
+/// Runs `cmd`, which has a process group of its own, for so many seconds at most. While it runs, `who` hears the end of
+/// what it has said.
+fn followed(cmd: std.sys.Command, seconds: i64, apart: bool, who: Option<Caller>, dir: str) -> Followed needs { Machine } {
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: if apart { .Capture } else { .MergeStdout }, own_group: true, reset_sigpipe: true }) catch { _ => return Followed { end: .None } }
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let from = std.time.wall_ns()
+    let told = from
+    let last: u64 = 0
+    let end: Option<std.sys.Exit> = .None
+    // Something may have gone its own way and keep the output open: what counts is the command.
+    while end is .None && std.time.wall_ns() - from < seconds * 1_000_000_000 {
+        end = (try child.try_wait()).ok() ?? .None
+        let round = std.time.wall_ns()
+        loop { let n = child.read_stdout_within(mut out, if end is .None { 100_000_000 } else { 0 }) catch { std.sys.IoError { .. } => 0 }; if n == 0 || std.time.wall_ns() - told >= FAR_NS { break } }
+        if apart { loop { let n = child.read_stderr_within(mut err, 0) catch { std.sys.IoError { .. } => 0 }; if n == 0 { break } } }
+        let now = std.time.wall_ns()
+        if end is .None && now - told >= FAR_NS && out.len() + err.len() != last && who is .Some(c) {
+            last = out.len() + err.len()
+            let said = plain(std.text.from_utf8_lossy(if out.len() > 0 { out.view_of() } else { err.view_of() }))
+            let start = if said.len() > FAR { std.text.floor_char_boundary(said, said.len() - FAR) } else { 0 }
+            let _ = try c.call("POST", "/said", std.json.encode(core.Said { kind: "far", text: masked(said[start..].clone(), dir) }))
+            told = std.time.wall_ns()
+        }
+        // One that closed what it says and works on is not asked all the time.
+        if end is .None && std.time.wall_ns() - round < 5_000_000 { std.time.sleep(std.time.millis(20)) }
+    }
+    // What was still on its way when it ended.
+    loop { let n = child.read_stdout_within(mut out, 0) catch { std.sys.IoError { .. } => 0 }; if n == 0 { break } }
+    if apart { loop { let n = child.read_stderr_within(mut err, 0) catch { std.sys.IoError { .. } => 0 }; if n == 0 { break } } }
+    child.abort()
+    Followed { end, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
 }
 
 // ---- what a change causes
@@ -892,24 +938,3 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
 /// An agent's word on one reader of what it changed.
 @derive(std.Json)
 pub struct Word { pub reader: str, pub word: str }
-
-/// The pane of a thing to run by a press.
-fn act_pane(name: str) -> str {
-    let out = "run-"
-    for b in std.bytes.of_str(std.text.lower(name)) { out.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
-    out
-}
-
-/// Runs `line` in a pane of its own, on the code as it is with every green change. The same one from
-/// before ends first. What it said stays to be read for a while after it ended.
-fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { std.sys.Host } fails { Refused } {
-    let pane = act_pane(name)
-    let mark = "$house/panes/$pane.pid"
-    let pid = std.text.parse_u64(((try std.sys.Fs.read_text(mark)).ok() ?? "").trim()) ?? 0
-    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
-    let dir = "$house/run"
-    lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
-    let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))
-    let why = panes.put("$house/panes/$pane", pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
-    if why is .Some(why) { fail Refused { why } }
-}

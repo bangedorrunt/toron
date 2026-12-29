@@ -1,0 +1,185 @@
+/// How a thread is read in the window, as `web/read.js` does it in a browser: what you go to comes into sight,
+/// there is a way to the end, and an answer is read aloud with the voice of the Mac itself.
+namespace desk
+
+/// What the bar over a page hides.
+priv const OVER: f32 = 84.0
+
+/// An answer that is being read: its sentences, the one it is at, whether it goes on, and what you asked for last.
+struct Voice { parts: Vec<str> = [], at: u64 = 0, goes: bool = false, turn: u64 = 0, asked: str = "" }
+
+/// Says on the page what only a hand can know: that there is more below, and which of your messages is near.
+fn Desk.told(d: Desk, n: app.Node) -> app.Node {
+    let .El(e) = n else { return n.clone() }
+    let out = e.clone()
+    let class = e.attr("class") ?? ""
+    if class.starts_with("tail") && d.below || class == "stroke" && e.attr("data-to") == .Some(d.near.clone()) {
+        for i in 0..out.attrs.len() { if out.attrs[i].0 == "class" { out.attrs[i].1 = "$class ${if class == "stroke" { "near" } else { "up" }}" } }
+    }
+    for i in 0..out.kids.len() { out.kids[i] = d.told(e.kids[i]) }
+    .El(out)
+}
+
+/// Whether there is more below, and which of your messages you are at; the page is drawn anew when that changed.
+fn Desk.stands(mut d: Desk) {
+    let (below, near) = (false, "")
+    if d.page.first("chat") is .Some(c) {
+        let b = d.page.bits[c.to_u64()]
+        below = b.full - b.h - b.rolled > 260.0
+        let (_, top, _, tall) = d.page.rect(c)
+        for i in 0..d.page.bits.len() { if d.page.bits[i].name.starts_with("ask ") && d.page.rect(i.to_u32()).1 < top + tall / 3.0 { near = d.page.bits[i].name.clone() } }
+    }
+    if below != d.below || near != d.near { d.below = below; d.near = near; d.stale = true }
+}
+
+/// Those before the first that is drawn come as you near the top.
+fn Desk.nears(mut d: Desk) {
+    let c = d.page.first("chat") ?? return
+    if !(d.kept is .None) || !(d.page.first("earlier") is .Some(_)) || d.page.bits[c.to_u64()].rolled >= 300.0 { return }
+    let name = d.first_seen() ?? return
+    for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { d.kept = .Some((name.clone(), d.page.rect(i.to_u32()).1)) } }
+    d.model.on(.Earlier)
+    d.stale = true
+}
+
+/// Where you were stays where it was, with more above it now.
+fn Desk.keeps(mut d: Desk) {
+    let .Some((name, y)) = d.kept.clone() else { return }
+    d.kept = .None
+    let c = d.page.first("chat") ?? return
+    for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { d.roll(c, d.page.bits[c.to_u64()].rolled + d.page.rect(i.to_u32()).1 - y); return } }
+}
+
+/// Does what the app asked for last, once.
+fn Desk.by_hand(mut d: Desk, asked: str) needs { std.sys.Clock } {
+    if asked != d.did {
+        d.did = asked.clone()
+        let words = asked.split(" ")
+        if words.len() < 2 { return }
+        let rest = std.text.join([x.clone() for x in words[2..]], " ")
+        match words[1] {
+            "see" => { d.want = rest; d.wants = 40 }
+            "end" => if d.page.first("chat") is .Some(c) { d.roll(c, d.page.bits[c.to_u64()].full) }
+            "turn" => d.turns(rest == "-1")
+            "place" => if d.first_seen() is .Some(name) { d.model.on(.Stood(name)) }
+            "quoted" => { let last: Option<u32> = .None; for i in 0..d.page.bits.len() { if d.page.bits[i].kind is .Field && d.page.near(i.to_u32(), { b => b.has("cite") }) is .Some(_) { last = .Some(i.to_u32()) } }; if last is .Some(i) { d.enter(i) } }
+            "aloud" => {
+                if words[2] == "read" {
+                    let name = std.text.join([x.clone() for x in words[3..]], " ")
+                    d.voice.parts = []
+                    d.voice.at = 0
+                    for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { d.voice.parts = sentences(d.page.said_in(i.to_u32())) } }
+                }
+                d.voice.asked = words[2].clone()
+            }
+            _ => {}
+        }
+    }
+    if d.want == "" { return }
+    for i in 0..d.page.bits.len() {
+        let b = d.page.bits[i]
+        if b.name != d.want { continue }
+        let i = i.to_u32()
+        d.want = ""
+        let s = d.page.scroller(i) ?? return
+        let (_, y, _, h) = d.page.rect(i)
+        let (_, top, _, tall) = d.page.rect(s)
+        let aim = if h > tall / 2.0 { top + OVER } else { top + (tall - h) / 2.0 }
+        d.roll(s, d.page.bits[s.to_u64()].rolled + y - aim)
+        return
+    }
+    // It may still be on its way.
+    d.wants -= 1
+    if d.wants <= 0 { d.want = "" }
+}
+
+/// The first message that can be seen.
+priv fn Desk.first_seen(d: Desk) -> Option<str> {
+    let c = d.page.first("chat") ?? return .None
+    let top = d.page.rect(c).1 + OVER
+    for i in 0..d.page.bits.len() { let b = d.page.bits[i]; if b.name.starts_with("ask ") || b.name.starts_with("end ") { let (_, y, _, h) = d.page.rect(i.to_u32()); if y + h > top { return .Some(b.name.clone()) } } }
+    .None
+}
+
+/// To your message before or after what you look at.
+priv fn Desk.turns(mut d: Desk, back: bool) {
+    let c = d.page.first("chat") ?? return
+    let top = d.page.rect(c).1 + OVER
+    let to: Option<f32> = .None
+    for i in 0..d.page.bits.len() {
+        if !d.page.bits[i].name.starts_with("ask ") { continue }
+        let y = d.page.rect(i.to_u32()).1
+        if back && y < top - 8.0 || !back && y > top + 8.0 && to is .None { to = .Some(y) }
+    }
+    let rolled = d.page.bits[c.to_u64()].rolled
+    if to is .Some(y) { d.roll(c, rolled + y - top) } else if back { d.nears() } else { d.roll(c, d.page.bits[c.to_u64()].full) }
+}
+
+// Aloud
+
+priv fn Desk.speaks(mut d: Desk, how: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    match how {
+        "read" => { d.voice.goes = true; d.says_next() }
+        "pause" | "stop" => { d.voice.goes = false; d.quiet() }
+        "go" | "speed" => if how == "go" || d.voice.goes { d.voice.goes = true; d.says_next() }
+        "next" => { if d.voice.at + 1 < d.voice.parts.len() { d.voice.at += 1 }; if d.voice.goes { d.says_next() } }
+        "before" => { if d.voice.at > 0 { d.voice.at -= 1 }; if d.voice.goes { d.says_next() } }
+        _ => {}
+    }
+}
+
+/// All words of an answer but its code.
+fn Page.said_in(p: Page, i: u32) -> str {
+    let out = ""
+    for k in 0..p.bits.len() {
+        let k = k.to_u32()
+        let b = p.bits[k.to_u64()]
+        if !p.chain(k).contains(i) || p.near(k, { b => b.has("md") }) is .None || p.near(k, { b => b.tag == "pre" }) is .Some(_) { continue }
+        if ["p", "li", "h1", "h2", "h3", "h4", "td", "th"].any({ t => t == b.tag }) && out != "" { out.push("\n") }
+        if b.kind is .Words { out.push(b.text) }
+    }
+    out
+}
+
+/// A text in sentences, each short enough to stop after.
+fn sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let one = ""
+        for word in line.trim().split(" ") {
+            if one != "" { one.push(" ") }
+            one.push(word)
+            if [".", "!", "?", ":"].any({ x => word.ends_with(x) }) { out.push(one); one = "" }
+        }
+        if one.trim() != "" { out.push(one) }
+    }
+    out.retain({ s => s.trim() != "" })
+    out
+}
+
+/// Says the sentence it is at, in a program of its own, which leaves word when it is through.
+priv fn Desk.says_next(mut d: Desk) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    d.quiet()
+    if d.voice.at >= d.voice.parts.len() { d.voice.goes = false; d.model.on(.Aloud { of: "", does: "over" }); d.stale = true; return }
+    d.voice.turn += 1
+    let rate = match d.model.pref("speed") { "0.75" => "135", "1.25" => "225", "1.5" => "270", _ => "180" }
+    let cmd = std.sys.argv_command(["sh", "-c", "(\"$$5\" -r \"$$1\" -- \"$$2\" & echo $$! > \"$$3/pid\"; wait $$!; echo \"$$4\" > \"$$3/over\") &", "sh", rate, d.voice.parts[d.voice.at].clone(), d.voice_dir.clone(), "${d.voice.turn}", d.voice_with.clone()])
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { _ => { d.voice.goes = false; d.model.on(.Aloud { of: "", does: "over" }); return } }
+    let _ = try child.close_exit()
+}
+
+/// Ends the sentence it is at.
+priv fn Desk.quiet(mut d: Desk) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if d.voice_dir == "" { d.voice_dir = "/tmp/toron-voice-${std.time.wall_ns()}"; let _ = try std.sys.Fs.make_dir_all(d.voice_dir) }
+    let pid = (std.sys.Fs.read_text("${d.voice_dir}/pid") ?? "").trim()
+    if (std.text.parse_u64(pid) ?? 0) > 1 { let _ = says(["kill", pid.clone()]) }
+    let _ = try std.sys.Fs.remove_tree("${d.voice_dir}/pid")
+}
+
+/// Goes on to the next sentence when this one is through. Whether something is being read.
+fn Desk.listens(mut d: Desk) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if d.voice.asked != "" { let how = d.voice.asked.clone(); d.voice.asked = ""; d.speaks(how) }
+    if !d.voice.goes { return false }
+    if (std.sys.Fs.read_text("${d.voice_dir}/over") ?? "").trim() == "${d.voice.turn}" { let _ = try std.sys.Fs.remove_tree("${d.voice_dir}/pid"); d.voice.at += 1; d.says_next() }
+    d.voice.goes
+}

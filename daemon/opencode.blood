@@ -49,6 +49,8 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
       if (rung.endsWith("go") || rung.endsWith("no")) now.resting = false;
       if (rung.endsWith("go")) return wake("There is news.");
       if (rung.endsWith("no")) return;
+      // Its memory is to be shorter: it is summed up before anything else, and it goes on waiting.
+      if (rung.endsWith("less")) await session.compact({ sessionID: root }).catch(() => {});
       await pause(1000);
     }
   };
@@ -61,7 +63,7 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
       if (c) show(d.id, { at, kind: "tool", name: c.name, given: c.given = clip(d.input, 20000) }), c.at = at;
     },
     "session.tool.success": (d, at) => over(d, at, words(d.content)),
-    "session.tool.failed": (d, at) => over(d, at, d.error.message),
+    "session.tool.failed": (d, at) => over(d, at, d.error.message, true),
     "session.step.ended": ({ assistantMessageID: id, tokens: t }) => show(id, { kind: "use", read: t.input + t.cache.read + t.cache.write, wrote: t.output + t.reasoning }),
     // The turn is over: go on when something is left, otherwise wait for a ring.
     "session.execution.succeeded": async () => {
@@ -70,10 +72,10 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
     },
     "session.execution.failed": ({ error: e }, at) => tell("/turn/fail", [e.type, e.status, e.message, e.retryAfterMs && `reset=${at + e.retryAfterMs}`].filter(Boolean).join(" ")),
   };
-  const over = (d, at, text) => {
+  const over = (d, at, text, bad) => {
     const c = calls.get(d.id);
     calls.delete(d.id);
-    if (c) show(d.id, { at, kind: "tool", name: c.name, given: c.given, text: clip(text, 8000), ms: at - (c.at ?? at) });
+    if (c) show(d.id, { at, kind: "tool", name: c.name, given: c.given, text: clip(text, 8000), ms: at - (c.at ?? at), ...(bad && { bad }) });
   };
   (async () => {
     for await (const { type, data, created } of event.subscribe({ signal: gone.signal })) if (data?.sessionID === root) await on[type]?.(data, created)?.catch?.(() => {});

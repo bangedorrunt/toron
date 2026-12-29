@@ -1,0 +1,412 @@
+/// Boxes and lines between them, laid out in rows: whatever a line leads to stands further on, lines cross as seldom
+/// as a few sweeps can make them, and each box stands over the middle of its neighbors.
+namespace app
+
+struct Knot { id: str, lines: Vec<str> = [], shape: str = "box", style: str = "", bunch: Option<u64> = .None, w: i64 = 0, h: i64 = 0, x: i64 = 0, y: i64 = 0, parts: Vec<Vec<str>> = [] }
+/// `from` and `to` are the ends of a line: `arrow`, `ring`, `cross`, `tri`, `full`, `empty`, `vee`, those of a thing
+/// (`1`, `01`, `1n`, `0n`), or nothing.
+/// `ina` and `inb` are the bunches that it stands for, when it leads from or to a whole one.
+struct Tie { a: u64, b: u64, ina: Option<u64> = .None, inb: Option<u64> = .None, text: Vec<str> = [], line: str = "e", from: str = "", to: str = "", near: str = "", far: str = "", long: u64 = 1 }
+struct Bunch { id: str, title: str, up: Option<u64> = .None, style: str = "" }
+struct Graph { knots: Vec<Knot> = [], ties: Vec<Tie> = [], bunches: Vec<Bunch> = [], way: str = "TB" }
+
+/// The knot called `id`, a new one if there is none.
+fn Graph.knot(mut g: Graph, id: str) -> u64 {
+    for i in 0..g.knots.len() { if g.knots[i].id == id { return i } }
+    g.knots.push(Knot { id: id.clone(), lines: [id.clone()] })
+    g.knots.len() - 1
+}
+fn Graph.bunch(g: Graph, id: str) -> Option<u64> { for i in 0..g.bunches.len() { if g.bunches[i].id == id { return .Some(i) } }; .None }
+
+/// A line to a bunch leads to what comes first in it, and one from it begins at what comes last.
+priv fn Graph.whole(mut g: Graph) {
+    for b in 0..g.bunches.len() {
+        let at: Option<u64> = .None
+        for i in 0..g.knots.len() { if g.knots[i].id == g.bunches[b].id && !g.within(g.knots[i].bunch, b) { at = .Some(i) } }
+        let .Some(k) = at else { continue }
+        let some = [i for i in 0..g.knots.len() if i != k && g.within(g.knots[i].bunch, b)]
+        if some.is_empty() { continue }
+        let (first, last) = (some[0], some[some.len() - 1])
+        for i in some { if !g.ties.any({ t => t.b == i && t.a != i && some.contains(t.a) }) { first = i; break } }
+        for i in some { if !g.ties.any({ t => t.a == i && t.b != i && some.contains(t.b) }) { last = i } }
+        for t in 0..g.ties.len() { if g.ties[t].b == k { g.ties[t].b = first; g.ties[t].inb = .Some(b) }; if g.ties[t].a == k { g.ties[t].a = last; g.ties[t].ina = .Some(b) } }
+        let _ = try g.knots.remove(k)
+        for t in 0..g.ties.len() { if g.ties[t].a > k { g.ties[t].a -= 1 }; if g.ties[t].b > k { g.ties[t].b -= 1 } }
+    }
+}
+fn Graph.within(g: Graph, at: Option<u64>, b: u64) -> bool { let x = at; for _ in 0..20 { let .Some(i) = x else { return false }; if i == b { return true }; x = g.bunches[i].up }; false }
+
+/// A place in a row: a knot, a bend of a long line, or the words on one.
+priv struct Item { w: i64, h: i64, row: u64, bunch: Option<u64>, real: bool, x: f64 = 0.0, key: f64 = 0.0, ups: Vec<u64> = [], downs: Vec<u64> = [] }
+
+/// The bunches that `b` is in, from the outside in.
+priv fn Graph.chain(g: Graph, b: Option<u64>) -> Vec<u64> { let out: Vec<u64> = []; let at = b; for _ in 0..20 { let .Some(i) = at else { break }; out.push(i); at = g.bunches[i].up }; out.reverse(); out }
+
+fn Graph.draw(mut g: Graph, mut k: Ink) -> bool {
+    g.whole()
+    let n = g.knots.len()
+    if n == 0 || n > 400 || g.ties.len() > 800 { return false }
+    let side = g.way == "LR" || g.way == "RL"
+    for i in 0..n {
+        let one = g.knots[i].clone()
+        if one.w > 0 { continue }
+        let (w, h) = (widest(one.lines), LINE * one.lines.len().to_i64())
+        let more: i64 = if one.shape == "rings" { 10 } else { 0 }
+        let (ww, hh): (i64, i64) = match one.shape { "ring" | "rings" => { let d = std.num.max(w, h) + 26 + more; (d, d) }, "dia" => { let d = w + h + 30; (d, std.num.max(d * 2 / 3, h + 44)) }, "hex" | "lean" | "lean2" | "trap" | "trap2" => (w + 52, h + 18), "tank" => (w + 32, h + 34), "dot" | "end" => (18, 18), "bar" => if side { (8, 70) } else { (70, 8) }, "sub" => (w + 44, h + 20), _ => (w + 32, h + 20) }
+        g.knots[i].w = ww
+        g.knots[i].h = hh
+    }
+    // Which lines go back, so that the rest leads on.
+    let state: Vec<u64> = [0u64 for _ in 0..n]
+    let back: Vec<bool> = [false for _ in g.ties]
+    let outs: Vec<Vec<u64>> = [[] for _ in 0..n]
+    for t in 0..g.ties.len() { if g.ties[t].a != g.ties[t].b { outs[g.ties[t].a].push(t) } }
+    for i in 0..n { if state[i] == 0 { visit(g.ties, outs, i, mut state, mut back) } }
+    let labeled = g.ties.any({ t => !t.text.is_empty() })
+    let items: Vec<Item> = [Item { w: if side { x.h } else { x.w }, h: if side { x.w } else { x.h }, row: 0, bunch: x.bunch, real: true } for x in g.knots]
+    // Each stands as far down as the longest way to it.
+    for _ in 0..n + 1 {
+        let moved = false
+        for t in 0..g.ties.len() {
+            let tie = g.ties[t]
+            if tie.a == tie.b { continue }
+            let (a, b) = if back[t] { (tie.b, tie.a) } else { (tie.a, tie.b) }
+            let to = items[a].row + tie.long * (if labeled { 2 } else { 1 })
+            if items[b].row < to { items[b].row = to; moved = true }
+        }
+        if !moved { break }
+    }
+    // What nothing leads to comes close to what it leads to.
+    for i in 0..n {
+        let (near, any) = (1_000_000u64, false)
+        for t in 0..g.ties.len() { let tie = g.ties[t]; if tie.a == tie.b { continue }; let (a, b) = if back[t] { (tie.b, tie.a) } else { (tie.a, tie.b) }; if b == i { any = true }; if a == i { let r = items[b].row - std.num.min(items[b].row, tie.long * (if labeled { 2 } else { 1 })); near = std.num.min(near, r) } }
+        if !any && near < 1_000_000 { items[i].row = near }
+    }
+    // Long lines bend in every row that they pass.
+    let ways: Vec<Vec<u64>> = []
+    for t in 0..g.ties.len() {
+        let tie = g.ties[t].clone()
+        if tie.a == tie.b { ways.push([]); continue }
+        let (a, b) = if back[t] { (tie.b, tie.a) } else { (tie.a, tie.b) }
+        let way: Vec<u64> = [a]
+        let (from, to) = (items[a].row, items[b].row)
+        let common = { let (x, y) = (g.chain(items[a].bunch), g.chain(items[b].bunch)); let c: Option<u64> = .None; for i in 0..std.num.min(x.len(), y.len()) { if x[i] == y[i] { c = .Some(x[i]) } else { break } }; c }
+        for r in from + 1..to {
+            let here = !tie.text.is_empty() && r == (from + to) / 2
+            let (w, h) = if here { (widest(tie.text) + 12, LINE * tie.text.len().to_i64() + 4) } else { (0i64, 0i64) }
+            items.push(Item { w: if side { h } else { w }, h: if side { w } else { h }, row: r, bunch: common, real: false })
+            way.push(items.len() - 1)
+        }
+        way.push(b)
+        for i in 1..way.len() { let (x, y) = (way[i - 1], way[i]); items[x].downs.push(y); items[y].ups.push(x) }
+        ways.push(way)
+    }
+    if items.len() > 6000 { return false }
+    let last: u64 = 0
+    for x in items { last = std.num.max(last, x.row) }
+    let rows: Vec<Vec<u64>> = [[] for _ in 0..last + 1]
+    for i in 0..items.len() { rows[items[i].row].push(i) }
+    // Rows sorted by where their neighbors are, back and forth; what belongs together stays together.
+    let chains: Vec<Vec<u64>> = [g.chain(x.bunch) for x in items]
+    for r in rows { for i in 0..r.len() { items[r[i]].key = i.to_f64() } }
+    let best = rows.clone()
+    let least = crossings(rows, items)
+    for round in 0..10u64 {
+        for q in 0..rows.len() {
+            let r = if round % 2 == 0 { q } else { rows.len() - 1 - q }
+            let at: Vec<f64> = []
+            for i in rows[r] {
+                let some = if round % 2 == 0 { items[i].ups.clone() } else { items[i].downs.clone() }
+                let s = 0.0
+                for j in some { s += items[j].key }
+                at.push(if some.is_empty() { items[i].key } else { s / some.len().to_f64() })
+            }
+            for i in 0..rows[r].len() { items[rows[r][i]].key = at[i] }
+            let mid = middles(g.bunches.len(), items, chains)
+            let row = rows[r].clone()
+            row.sort_by({ a, b => first_of(a, b, items, chains, mid) })
+            for i in 0..row.len() { items[row[i]].key = i.to_f64() }
+            rows[r] = row
+        }
+        let now = crossings(rows, items)
+        if now < least { least = now; best = rows.clone() }
+    }
+    rows = best
+    // Side by side, each as near as there is room to the middle of its neighbors.
+    for r in rows { let x = 0.0; for i in 0..r.len() { if i > 0 { x += apart(items, chains, side, r[i - 1], r[i]) }; items[r[i]].x = x } }
+    for round in 0..26u64 {
+        for q in 0..rows.len() {
+            let r = if round % 2 == 0 { q } else { rows.len() - 1 - q }
+            let row = rows[r].clone()
+            let (want, weight): (Vec<f64>, Vec<f64>) = ([], [])
+            for i in row {
+                let (s, w): (f64, f64) = (0.0, 0.0)
+                let some = if round > 21 { let all = items[i].ups.clone(); for d in items[i].downs { all.push(d) }; all } else if round % 2 == 0 { items[i].ups.clone() } else { items[i].downs.clone() }
+                for j in some { let one = if items[i].real && items[j].real { 1.0 } else if items[i].real || items[j].real { 2.0 } else { 8.0 }; s += items[j].x * one; w += one }
+                want.push(if w > 0.0 { s / w } else { items[i].x })
+                weight.push(if w > 0.0 { w } else { 0.2 })
+            }
+            let gaps: Vec<f64> = [if i == 0 { 0.0 } else { apart(items, chains, side, row[i - 1], row[i]) } for i in 0..row.len()]
+            let x = settled(want, weight, gaps)
+            for i in 0..row.len() { items[row[i]].x = x[i] }
+        }
+    }
+    for _ in 0..3 { for b in 0..g.bunches.len() { g.clears(b, rows, mut items, chains, side) } }
+    // How far down each row is, with room for the names of the bunches that begin there.
+    let (tops, heights): (Vec<i64>, Vec<i64>) = ([], [])
+    let y: i64 = 0
+    for r in 0..rows.len() {
+        let h: i64 = 0
+        for i in rows[r] { h = std.num.max(h, items[i].h) }
+        let (opens, shuts): (i64, i64) = (0, 0)
+        for b in 0..g.bunches.len() { if g.rows_of(b, items, chains) is .Some((from, to)) { if from == r { opens += 1 }; if to + 1 == r { shuts += 1 } } }
+        if r > 0 { y += if labeled { 26 } else { 46 } }
+        y += opens * (if side { 14 } else { 28 }) + shuts * 14
+        tops.push(y)
+        heights.push(h)
+        y += h
+    }
+    let flip = g.way == "BT" || g.way == "RL"
+    let at: Vec<(i64, i64)> = []
+    for i in 0..items.len() { let v = tops[items[i].row] + heights[items[i].row] / 2; let v = if flip { y - v } else { v }; let u = items[i].x.round().to_i64(); at.push(if side { (v, u) } else { (u, v) }) }
+    // The bunches lie under all, the outer ones first.
+    let walls: Vec<Knot> = [Knot { id: "" } for _ in g.bunches]
+    let deep = [(g.chain(.Some(b)).len(), b) for b in 0..g.bunches.len()]
+    deep.sort_by({ a, b => a.0.cmp(b.0) })
+    for (_, b) in deep {
+        let (x0, y0, x1, y1): (i64, i64, i64, i64) = (1_000_000, 1_000_000, -1_000_000, -1_000_000)
+        let inner: i64 = 0
+        for i in 0..items.len() { if chains[i].contains(b) { let (x, y) = at[i]; let (w, h) = if side { (items[i].h, items[i].w) } else { (items[i].w, items[i].h) }; let d = (chains[i].len() - index_in(chains[i], b)).to_i64() * 14; inner = std.num.max(inner, d); x0 = std.num.min(x0, x - w / 2 - d); x1 = std.num.max(x1, x + w / 2 + d); y0 = std.num.min(y0, y - h / 2 - d - 14); y1 = std.num.max(y1, y + h / 2 + d) } }
+        if x1 < x0 { continue }
+        let title = g.bunches[b].title.clone()
+        let more = std.num.max(0, wide_of(title) + 24 - (x1 - x0)) / 2
+        walls[b] = Knot { id: "", w: x1 - x0 + 2 * more, h: y1 - y0, x: (x0 + x1) / 2, y: (y0 + y1) / 2 }
+        k.box("g", x0 - more, y0, x1 - x0 + 2 * more, y1 - y0, 12, g.bunches[b].style)
+        k.say("small", (x0 + x1) / 2, y0 + 12, "middle", title)
+    }
+    for i in 0..n { g.knots[i].x = at[i].0; g.knots[i].y = at[i].1 }
+    let lines: Vec<Vec<(i64, i64)>> = []
+    for t in 0..g.ties.len() { let way = [at[i] for i in ways[t]]; if back[t] { way.reverse() }; lines.push(way) }
+    // Lines that leave a knot on the same side share it, in the order of where they go.
+    let doors: Vec<(i64, i64)> = [(500, 500) for _ in g.ties]
+    for i in 0..n {
+        for down in [true, false] {
+            let some: Vec<(i64, u64, bool)> = []
+            for t in 0..g.ties.len() {
+                let tie = g.ties[t]
+                if tie.a == tie.b || tie.line == "none" { continue }
+                let w = lines[t]
+                if tie.a == i && tie.ina is .None { let to = w[1]; if (if side { to.0 > w[0].0 } else { to.1 > w[0].1 }) == down { some.push((if side { to.1 } else { to.0 }, t, true)) } }
+                if tie.b == i && tie.inb is .None { let to = w[w.len() - 2]; if (if side { to.0 > at[i].0 } else { to.1 > at[i].1 }) == down { some.push((if side { to.1 } else { to.0 }, t, false)) } }
+            }
+            some.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } })
+            for q in 0..some.len() { let v = 1000 * (q.to_i64() + 1) / (some.len().to_i64() + 1); if some[q].2 { doors[some[q].1].0 = v } else { doors[some[q].1].1 = v } }
+        }
+    }
+    for t in 0..g.ties.len() {
+        if g.ties[t].line == "none" { continue }
+        if g.ties[t].a == g.ties[t].b { g.round_trip(mut k, t); continue }
+        let (a, b) = (if g.ties[t].ina is .Some(x) { walls[x].clone() } else { g.knots[g.ties[t].a].clone() }, if g.ties[t].inb is .Some(x) { walls[x].clone() } else { g.knots[g.ties[t].b].clone() })
+        g.tie(mut k, t, lines[t].clone(), side, a, b, doors[t])
+    }
+    for i in 0..n { g.knots[i].draw(mut k) }
+    true
+}
+priv fn index_in(all: Vec<u64>, x: u64) -> u64 { for i in 0..all.len() { if all[i] == x { return i } }; 0 }
+
+priv fn visit(ties: Vec<Tie>, outs: Vec<Vec<u64>>, i: u64, mut state: Vec<u64>, mut back: Vec<bool>) {
+    state[i] = 1
+    for t in outs[i] { let b = ties[t].b; if state[b] == 1 { back[t] = true } else if state[b] == 0 { visit(ties, outs, b, mut state, mut back) } }
+    state[i] = 2
+}
+/// Where the middle of each bunch is, by the places of what is in it.
+priv fn middles(n: u64, items: Vec<Item>, chains: Vec<Vec<u64>>) -> Vec<f64> {
+    let (sum, count): (Vec<f64>, Vec<f64>) = ([0.0 for _ in 0..n], [0.0 for _ in 0..n])
+    for i in 0..items.len() { for b in chains[i] { sum[b] += items[i].key; count[b] += 1.0 } }
+    [if count[b] > 0.0 { sum[b] / count[b] } else { 0.0 } for b in 0..n]
+}
+priv fn first_of(a: u64, b: u64, items: Vec<Item>, chains: Vec<Vec<u64>>, mid: Vec<f64>) -> std.Ordering {
+    let d: u64 = 0
+    while d < chains[a].len() && d < chains[b].len() && chains[a][d] == chains[b][d] { d += 1 }
+    let (x, y) = (if d < chains[a].len() { mid[chains[a][d]] } else { items[a].key }, if d < chains[b].len() { mid[chains[b][d]] } else { items[b].key })
+    if x < y { .Less } else if x > y { .Greater } else { let (p, q) = (if d < chains[a].len() { chains[a][d] } else { 100_000 + a }, if d < chains[b].len() { chains[b][d] } else { 100_000 + b }); p.cmp(q) }
+}
+priv fn crossings(rows: Vec<Vec<u64>>, items: Vec<Item>) -> u64 {
+    let place: Vec<u64> = [0u64 for _ in items]
+    for r in rows { for i in 0..r.len() { place[r[i]] = i } }
+    let n: u64 = 0
+    for r in rows {
+        let ends: Vec<(u64, u64)> = []
+        for i in 0..r.len() { for d in items[r[i]].downs { ends.push((i, place[d])) } }
+        for i in 0..ends.len() { for j in i + 1..ends.len() { if ends[i].0 < ends[j].0 && ends[i].1 > ends[j].1 || ends[i].0 > ends[j].0 && ends[i].1 < ends[j].1 { n += 1 } } }
+    }
+    n
+}
+/// How far apart the middles of two neighbors in a row have to be.
+priv fn apart(items: Vec<Item>, chains: Vec<Vec<u64>>, side: bool, a: u64, b: u64) -> f64 {
+    let d: u64 = 0
+    while d < chains[a].len() && d < chains[b].len() && chains[a][d] == chains[b][d] { d += 1 }
+    let walls = chains[a].len() - d + chains[b].len() - d
+    (items[a].w + items[b].w).to_f64() / 2.0 + (if items[a].real && items[b].real { 34.0 } else { 18.0 }) + (if side { 26.0 } else { 16.0 }) * walls.to_f64()
+}
+/// The places nearest to those wanted that keep the gaps: neighbors that come too close go on as one.
+priv fn settled(want: Vec<f64>, weight: Vec<f64>, gaps: Vec<f64>) -> Vec<f64> {
+    let off: Vec<f64> = []
+    let s = 0.0
+    for g in gaps { s += g; off.push(s) }
+    let some: Vec<(f64, f64, u64)> = []
+    for i in 0..want.len() {
+        let now = (want[i] - off[i], weight[i], 1u64)
+        while !some.is_empty() && some[some.len() - 1].0 > now.0 { let was = some[some.len() - 1]; let _ = try some.pop(); now = ((was.0 * was.1 + now.0 * now.1) / (was.1 + now.1), was.1 + now.1, was.2 + now.2) }
+        some.push(now)
+    }
+    let out: Vec<f64> = []
+    for (x, _, n) in some { for _ in 0..n { out.push(x + off[out.len()]) } }
+    out
+}
+priv fn Graph.rows_of(g: Graph, b: u64, items: Vec<Item>, chains: Vec<Vec<u64>>) -> Option<(u64, u64)> {
+    let (from, to, any) = (1_000_000u64, 0u64, false)
+    for i in 0..items.len() { if chains[i].contains(b) { any = true; from = std.num.min(from, items[i].row); to = std.num.max(to, items[i].row) } }
+    if any { .Some((from, to)) } else { .None }
+}
+/// What does not belong to a bunch stands beside it.
+priv fn Graph.clears(g: Graph, b: u64, rows: Vec<Vec<u64>>, mut items: Vec<Item>, chains: Vec<Vec<u64>>, side: bool) {
+    let (from, to) = g.rows_of(b, items, chains) ?? return
+    let (left, right): (f64, f64) = (1.0e9, -1.0e9)
+    for i in 0..items.len() { if chains[i].contains(b) { let half = items[i].w.to_f64() / 2.0 + 14.0 * (chains[i].len() - index_in(chains[i], b)).to_f64(); left = std.num.min(left, items[i].x - half - (if side { 14.0 } else { 0.0 })); right = std.num.max(right, items[i].x + half) } }
+    let mid = (left + right) / 2.0
+    for r in from..to + 1 {
+        let row = rows[r].clone()
+        let (first, last): (Option<u64>, u64) = (.None, 0)
+        for i in 0..row.len() { if chains[row[i]].contains(b) { if first is .None { first = .Some(i) }; last = i } }
+        let cut = if first is .Some(f) { f } else { let c: u64 = 0; while c < row.len() && items[row[c]].x < mid { c += 1 }; c }
+        let next = if first is .Some(_) { last + 1 } else { cut }
+        let edge = left - 12.0
+        let i = cut
+        while i > 0 { i -= 1; let half = items[row[i]].w.to_f64() / 2.0; if items[row[i]].x + half > edge { items[row[i]].x = edge - half }; edge = items[row[i]].x - half - 18.0 }
+        let edge = right + 12.0
+        for i in next..row.len() { let half = items[row[i]].w.to_f64() / 2.0; if items[row[i]].x - half < edge { items[row[i]].x = edge + half }; edge = items[row[i]].x + half + 18.0 }
+    }
+}
+
+/// Where a line leaves a knot, on the side `to` lies on: `at` in a thousand along it. From a whole bunch it goes straight.
+priv fn Knot.door(k: Knot, to: (i64, i64), side: bool, at: i64, wall: bool) -> (i64, i64) {
+    let (dx, dy) = (to.0 - k.x, to.1 - k.y)
+    if side {
+        let y = if wall { std.num.max(-k.h * 4 / 10, std.num.min(k.h * 4 / 10, dy)) } else { k.h * (at - 500) / 1000 * 7 / 10 }
+        let w = k.half_at(y, k.h, k.w)
+        (if dx >= 0 { k.x + w } else { k.x - w }, k.y + y)
+    } else {
+        let x = if wall { std.num.max(-k.w * 4 / 10, std.num.min(k.w * 4 / 10, dx)) } else { k.w * (at - 500) / 1000 * 7 / 10 }
+        let h = k.half_at(x, k.w, k.h)
+        (k.x + x, if dy >= 0 { k.y + h } else { k.y - h })
+    }
+}
+/// Half of how far it goes one way, `off` its middle the other way.
+priv fn Knot.half_at(k: Knot, off: i64, across: i64, along: i64) -> i64 {
+    match k.shape {
+        "dia" => along / 2 - (if across > 0 { unsigned(off) * along / across } else { 0 })
+        "ring" | "rings" | "dot" | "end" => { let r = (across / 2).to_f64(); std.f64.sqrt(std.num.max(0.0, r * r - (off * off).to_f64())).round().to_i64() }
+        _ => along / 2
+    }
+}
+
+priv fn Graph.tie(g: Graph, mut k: Ink, t: u64, move way: Vec<(i64, i64)>, side: bool, a: Knot, b: Knot, doors: (i64, i64)) {
+    let tie = g.ties[t]
+    let n = way.len()
+    way[0] = a.door(if n > 2 { way[1] } else { (b.x, b.y) }, side, doors.0, tie.ina is .Some(_))
+    way[n - 1] = b.door(if n > 2 { way[n - 2] } else { (a.x, a.y) }, side, doors.1, tie.inb is .Some(_))
+    // Which way it goes at each end.
+    let s0: i64 = if (if side { way[1].0 - way[0].0 } else { way[1].1 - way[0].1 }) >= 0 { 1 } else { -1 }
+    let s1: i64 = if (if side { way[n - 1].0 - way[n - 2].0 } else { way[n - 1].1 - way[n - 2].1 }) >= 0 { 1 } else { -1 }
+    let (first, last) = (way[0], way[n - 1])
+    let (cut0, cut1) = (tip_len(tie.from), tip_len(tie.to))
+    if side { way[0].0 += s0 * cut0; way[n - 1].0 -= s1 * cut1 } else { way[0].1 += s0 * cut0; way[n - 1].1 -= s1 * cut1 }
+    let d = "M${way[0].0} ${way[0].1}"
+    k.see(way[0].0, way[0].1)
+    for i in 1..n {
+        let ((x, y), (u, v)) = (way[i - 1], way[i])
+        k.see(u, v)
+        if side { let m = (x + u) / 2; d.push("C$m $y $m $v $u $v") } else { let m = (y + v) / 2; d.push("C$x $m $u $m $u $v") }
+    }
+    k.out.push("<path class=\"${tie.line}\" d=\"$d\"/>")
+    k.tip(tie.from, first, if side { (-s0, 0) } else { (0, -s0) })
+    k.tip(tie.to, last, if side { (s1, 0) } else { (0, s1) })
+    if !tie.text.is_empty() { let (x, y) = way[n / 2]; let (x, y) = if n % 2 == 0 { ((x + way[n / 2 - 1].0) / 2, (y + way[n / 2 - 1].1) / 2) } else { (x, y) }; let w = widest(tie.text) + 8; let h = LINE * tie.text.len().to_i64(); k.box("lab", x - w / 2, y - h / 2, w, h, 5); k.says("small", x, y, "middle", tie.text) }
+    for (words, (x, y), s) in [(tie.near.clone(), first, s0), (tie.far.clone(), last, -s1)] { if words != "" { if side { k.say("small mute", x + s * 14, y - 12, if s > 0 { "start" } else { "end" }, words) } else { k.say("small mute", x + 10, y + s * 18, "start", words) } } }
+}
+/// A line that leads back to where it began.
+priv fn Graph.round_trip(g: Graph, mut k: Ink, t: u64) {
+    let tie = g.ties[t]
+    let a = g.knots[tie.a]
+    let (x, y) = (a.x + a.half_at(9, a.h, a.w), a.y)
+    k.see(x + 40, y - 20); k.see(x + 40, y + 20)
+    k.out.push("<path class=\"${tie.line}\" d=\"M$x ${y - 9}C${x + 46} ${y - 26} ${x + 46} ${y + 26} ${x + tip_len(tie.to)} ${y + 9}\"/>")
+    k.tip(tie.to, (x, y + 9), (-1, 0))
+    k.says("small", x + 42, y, "start", tie.text)
+}
+priv fn tip_len(tip: str) -> i64 { match tip { "arrow" => 8, "ring" => 8, "tri" => 13, "full" | "empty" => 16, _ => 0 } }
+/// The end of a line at `at`, which it reaches going `to`.
+fn Ink.tip(mut k: Ink, tip: str, at: (i64, i64), to: (i64, i64)) {
+    let (x, y) = at
+    match tip {
+        "arrow" => k.shape("h", [back_to(at, to, 0, 0), back_to(at, to, 9, 5), back_to(at, to, 9, -5)])
+        "tri" => k.shape("n", [back_to(at, to, 0, 0), back_to(at, to, 13, 8), back_to(at, to, 13, -8)])
+        "full" => k.shape("h", [back_to(at, to, 0, 0), back_to(at, to, 8, 5), back_to(at, to, 16, 0), back_to(at, to, 8, -5)])
+        "empty" => k.shape("n", [back_to(at, to, 0, 0), back_to(at, to, 8, 5), back_to(at, to, 16, 0), back_to(at, to, 8, -5)])
+        "ring" => { let (u, v) = back_to(at, to, 4, 0); k.ring("n", u, v, 4) }
+        "cross" => { let (a, b, c, d) = (back_to(at, to, 2, 5), back_to(at, to, 12, -5), back_to(at, to, 2, -5), back_to(at, to, 12, 5)); k.line("e", a.0, a.1, b.0, b.1); k.line("e", c.0, c.1, d.0, d.1) }
+        "vee" => { let (a, b) = (back_to(at, to, 9, 5), back_to(at, to, 9, -5)); k.line("e", x, y, a.0, a.1); k.line("e", x, y, b.0, b.1) }
+        "1" | "01" | "1n" | "0n" => {
+            if tip.ends_with("n") { for s in [6i64, -6] { let (a, b) = (back_to(at, to, 12, 0), back_to(at, to, 0, s)); k.line("e", a.0, a.1, b.0, b.1) } } else { let (a, b) = (back_to(at, to, 6, 6), back_to(at, to, 6, -6)); k.line("e", a.0, a.1, b.0, b.1) }
+            if tip.starts_with("0") { let (u, v) = back_to(at, to, if tip == "01" { 14 } else { 17 }, 0); k.ring("n", u, v, 5) } else { let far = if tip == "1" { 11i64 } else { 16 }; let (a, b) = (back_to(at, to, far, 6), back_to(at, to, far, -6)); k.line("e", a.0, a.1, b.0, b.1) }
+        }
+        _ => {}
+    }
+}
+priv fn back_to(at: (i64, i64), to: (i64, i64), far: i64, aside: i64) -> (i64, i64) { (at.0 - to.0 * far + to.1 * aside, at.1 - to.1 * far + to.0 * aside) }
+
+fn Knot.draw(n: Knot, mut k: Ink) {
+    let (x, y, w, h) = (n.x - n.w / 2, n.y - n.h / 2, n.w, n.h)
+    let s = n.style.clone()
+    match n.shape {
+        "round" => k.box("n", x, y, w, h, 12, s)
+        "pill" => k.box("n", x, y, w, h, h / 2, s)
+        "ring" => k.ring("n", n.x, n.y, w / 2, s)
+        "rings" => { k.ring("n", n.x, n.y, w / 2, s); k.ring("n", n.x, n.y, w / 2 - 5, s) }
+        "dot" => k.ring("h", n.x, n.y, 8)
+        "end" => { k.ring("n", n.x, n.y, 9); k.ring("h", n.x, n.y, 5) }
+        "bar" => k.box("h", x, y, w, h, 3)
+        "dia" => k.shape("n", [(n.x, y), (x + w, n.y), (n.x, y + h), (x, n.y)], s)
+        "hex" => k.shape("n", [(x + 14, y), (x + w - 14, y), (x + w, n.y), (x + w - 14, y + h), (x + 14, y + h), (x, n.y)], s)
+        "lean" => k.shape("n", [(x + 14, y), (x + w, y), (x + w - 14, y + h), (x, y + h)], s)
+        "lean2" => k.shape("n", [(x, y), (x + w - 14, y), (x + w, y + h), (x + 14, y + h)], s)
+        "trap" => k.shape("n", [(x + 14, y), (x + w - 14, y), (x + w, y + h), (x, y + h)], s)
+        "trap2" => k.shape("n", [(x, y), (x + w, y), (x + w - 14, y + h), (x + 14, y + h)], s)
+        "flag" => k.shape("n", [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x + 12, n.y)], s)
+        "sub" => { k.box("n", x, y, w, h, 3, s); k.line("e", x + 8, y, x + 8, y + h); k.line("e", x + w - 8, y, x + w - 8, y + h) }
+        "tank" => { k.see(x, y); k.see(x + w, y + h); k.out.push("<path class=\"n\" d=\"M$x ${y + 8}a${w / 2} 8 0 0 1 $w 0v${h - 16}a${w / 2} 8 0 0 1 -$w 0z\"${looks(s)}/><path class=\"e\" d=\"M$x ${y + 8}a${w / 2} 8 0 0 0 $w 0\"/>") }
+        "note" => k.box("note", x, y, w, h, 4, s)
+        "parts" => {
+            k.box("n", x, y, w, h, 8, s)
+            let at = y + 8
+            for p in 0..n.parts.len() {
+                if p > 0 { k.line("e", x, at - 1, x + w, at - 1); at += 6 }
+                for l in n.parts[p] { if p == 0 { k.say(if l.starts_with("«") { "small mute" } else { "b" }, n.x, at + LINE / 2, "middle", l, s) } else { k.say("small", x + 12, at + LINE / 2, "start", l, s) }; at += LINE }
+                at += 5
+            }
+            return
+        }
+        "bare" => {}
+        _ => k.box("n", x, y, w, h, 6, s)
+    }
+    if !["dot", "end", "bar"].any({ q => q == n.shape }) { k.says("", if n.shape == "flag" { n.x + 6 } else { n.x }, if n.shape == "tank" { n.y + 5 } else { n.y }, "middle", n.lines, words_style(s)) }
+}
+/// What a style says of the words: their color is `color` there, and `fill` in a drawing.
+priv fn words_style(s: str) -> str { let out = ""; for one in s.split(";") { if one.trim().starts_with("color:") { out = "fill:${one.trim()[6..]}" } }; out }
+/// Knots that hold several parts, one below the other, are as large as these.
+fn Knot.fits(mut n: Knot) {
+    let (w, h): (i64, i64) = (60, 10)
+    for p in 0..n.parts.len() { if p > 0 { h += 6 }; h += LINE * n.parts[p].len().to_i64() + 5; w = std.num.max(w, widest(n.parts[p]) + 26) }
+    n.shape = "parts"; n.w = w; n.h = h
+}

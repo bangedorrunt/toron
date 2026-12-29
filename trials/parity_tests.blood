@@ -44,3 +44,17 @@ test "whatever toron keeps of t3code, and whatever only it has, has a test that 
     if !text.contains(line) { wrong.push("the sums are: $line") }
     assert std.text.join(wrong, "\n") == ""
 } }
+
+test "the files of the page share no name, since one page holds them all" { provide { std.sys.Host } {
+    let all: Vec<str> = []
+    for file in ["icons.js", "touch.js", "read.js", "said.js", "write.js", "app.js", "try.js"] {
+        for l in std.sys.Fs.read_text("web/$file")?.split("\n") {
+            let s = l.replace("export ", "").replace("async ", "")
+            if l.starts_with(" ") || !["const ", "let ", "function "].any({ w => s.starts_with(w) }) { continue }
+            let rest = s[(std.text.find(s, " ") ?? 0) + 1..].clone()
+            let names: Vec<str> = if s.starts_with("function") { [rest.split("(")[0].clone()] } else { rest.split(" = ")[0].split(",") }
+            for one in names { let name = one.split("(")[0].trim(); if name.contains("{") || name == "" { continue }; assert "$file $name ${all.contains(name)}" == "$file $name false"; all.push(name) }
+        }
+    }
+    assert all.len() > 40
+} }

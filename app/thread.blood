@@ -12,21 +12,8 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     let name = m.title(r, t)
     let seat = r.captain_of(t)
     let how = r.stands(t, r.waits())
-    let bits: Vec<Bit> = []
-    for a in t { turn(m, r, t, a, mut bits) }
-    // In the order of time.
-    let rows: Vec<Node> = []
-    let left = bits.len()
-    let used: Vec<bool> = []
-    for _ in 0..left { used.push(false) }
-    while left > 0 {
-        let best: Option<u64> = .None
-        for i in 0..bits.len() { if !used[i] && (best is .None || best is .Some(b) && bits[i].at < bits[b].at) { best = .Some(i) } }
-        let .Some(b) = best else { break }
-        used[b] = true
-        left -= 1
-        rows.push(bits[b].node.clone())
-    }
+    let rows = m.said_rows(r, t)
+    if m.within is .Some(s) && !s.beside && s.text.trim() != "" { let _ = mark_all(mut rows, s.text, s.at) }
     rows.push(trouble(m, r))
     if how is .Work { rows.push(now_line(m, r, t)); for n in move changing(m, r, r.seats_of(t)) { rows.push(n) } }
     let wait = r.needs(t)
@@ -43,9 +30,73 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         facts(m, r, t, seat)
         el("div", "fade", []).keyed("fade")
         el("div", "fade low", []).keyed("low")
-        el("div", "scroll chat", [el("div", "col", rows)]).keyed("chat")
-        if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, .Thread { room: r.who.clone(), ask: t[0] }, hint, false)]).keyed("compose") }
+        el("div", "scroll chat", [el("div", "col", rows)]).with("data-of", "${r.who}/${t[0]}").keyed("chat")
+        strokes(r, t)
+        within_bar(m)
+        aloud_bar(m)
+        el("button", "tail g lit", [icon("arrow-down")]).with("aria-label", "To the end").with("title", "To the end").when("click", .End).keyed("tail")
+        if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
     ]
+}
+
+/// All that is said in it, in the order of time.
+fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+    let bits: Vec<Bit> = []
+    let from = m.drawn_from(r, t)
+    for i in from..t.len() { turn(m, r, t, t[i], mut bits) }
+    let rows: Vec<Node> = []
+    if from > 0 { rows.push(el("button", "more earlier", [text("Show earlier")]).when("click", .Earlier).keyed("earlier")) }
+    let left = bits.len()
+    let used: Vec<bool> = []
+    for _ in 0..left { used.push(false) }
+    while left > 0 {
+        let best: Option<u64> = .None
+        for i in 0..bits.len() { if !used[i] && (best is .None || best is .Some(b) && bits[i].at < bits[b].at) { best = .Some(i) } }
+        let .Some(b) = best else { break }
+        used[b] = true
+        left -= 1
+        rows.push(bits[b].node.clone())
+    }
+    rows
+}
+
+/// So many of your last messages are drawn, with all that came of them. Those before wait, so that a thread opens
+/// as fast after a year.
+const LAST: u64 = 20
+
+/// The first in `t` that is drawn. Whoever looks for words looks through all.
+fn Model.drawn_from(m: Model, r: Room, t: Vec<u64>) -> u64 {
+    if m.within is .Some(_) { return 0 }
+    let from = if t.len() > LAST { t.len() - LAST } else { 0 }
+    if m.earlier is .Some((of, back)) && of == "${r.who}/${t[0]}" { std.num.min(from, back) } else { from }
+}
+
+/// Draws from `name` on, "ask N" or "end N", when that is not drawn yet.
+fn Model.back_to(mut m: Model, name: str) {
+    let .Thread { room, ask } = m.at else { return }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return
+    let n = std.text.parse_u64((name.split(" "))[name.split(" ").len() - 1]) ?? return
+    let i = if n == 0 { 0 } else { let at = [i for i in 0..t.len() if t[i] == n]; if at.is_empty() { return }; at[0] }
+    if i < m.drawn_from(r, t) || n == 0 { m.earlier = .Some(("${r.who}/${t[0]}", i)) }
+}
+fn Model.more_back(mut m: Model) {
+    let .Thread { room, ask } = m.at else { return }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return
+    let from = m.drawn_from(r, t)
+    m.earlier = .Some(("${r.who}/${t[0]}", if from > LAST { from - LAST } else { 0 }))
+}
+
+/// Your messages in it, a stroke for each at the edge: what you said and what came of it, and a press goes there.
+fn strokes(r: Room, t: Vec<u64>) -> Node {
+    let rows: Vec<Node> = []
+    for a in t {
+        if r.job([a]) is .Some(_) || r.world.asks[a].from is .Some(_) || r.step_of(a) is .Some(_) { continue }
+        let said = first_line(r.world.asks[a].text)
+        rows.push(el("button", "stroke", [el("i", "", []), el("span", "g thick tip", [words("b", "cut", said), words("span", "cut mute", if r.world.asks[a].end is .Paid { said } { first_line(said) } else if r.world.open(a) { "at work" } else { "taken back" })])]).with("aria-label", "To: $said").with("data-to", "ask $a").when("click", .See("ask $a")))
+    }
+    if rows.len() < 2 { text("") } else { el("nav", "strokes wide", rows).with("aria-label", "Your messages in this thread").keyed("map") }
 }
 
 /// A button that opens the project, or a file of it, in your editor. Only where it can: on the machine
@@ -61,18 +112,37 @@ fn opens_in(m: Model, r: Room, path: str) -> Node {
 priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     let (plus, minus) = r.size(t)
     let work = r.work(t)
-    let kids: Vec<Node> = [el("button", "row", [icon("monitor"), words("span", "cut", m.machine(r.hub))]).when("click", .Go(.Settings { tab: "machines" }))]
-    if seat is .Some(s) { kids.push(el("button", "row", [icon("user-round"), words("span", "cut", "${r.world.seats[s].name}, captain")]).when("click", .Go(.Captain { room: r.who.clone(), seat: s }))) }
-    kids.push(el("hr", "", []))
-    kids.push(el("button", "row", [icon("users"), words("span", "grow", "Crew"), words("span", "mute", "${work.len()}")]).when("click", .Side(.Crew)))
-    kids.push(el("button", "row", [icon("file-diff"), words("span", "grow", "Changes"), if plus + minus == 0 { words("span", "mute", "none yet") } else { lines_of(plus, minus) }]).when("click", .Side(.Changes)))
-    kids.push(el("button", "row", [icon("mail"), words("span", "grow", "Mail")]).when("click", .Side(.Mail)))
-    kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes)))
-    if seat is .Some(s) && m.yes("used") && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
+    let kids: Vec<Node> = []
+    if m.shows("machine", "facts") { kids.push(el("button", "row", [icon("monitor"), words("span", "cut", m.machine(r.hub))]).when("click", .Go(.Settings { tab: "machines" }))) }
+    if m.shows("captain", "facts") && seat is .Some(s) { kids.push(el("button", "row", [icon("user-round"), words("span", "cut", "${r.world.seats[s].name}, captain")]).when("click", .Go(.Captain { room: r.who.clone(), seat: s }))) }
+    if !kids.is_empty() { kids.push(el("hr", "", [])) }
+    if m.shows("crew", "facts") { kids.push(el("button", "row", [icon("users"), words("span", "grow", "Crew"), words("span", "mute", "${work.len()}")]).when("click", .Side(.Crew))) }
+    if m.shows("changes", "facts") { kids.push(el("button", "row", [icon("file-diff"), words("span", "grow", "Changes"), if plus + minus == 0 { words("span", "mute", "none yet") } else { lines_of(plus, minus) }]).when("click", .Side(.Changes))) }
+    if m.shows("mail", "facts") { kids.push(el("button", "row", [icon("mail"), words("span", "grow", "Mail")]).when("click", .Side(.Mail))) }
+    if m.shows("panes", "facts") { kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes))) }
+    let now = r.running(m)
+    if m.shows("servers", "facts") { for p in now.ports { kids.push(el("div", "row still", [icon("globe"), server(r, p), tool("square", "End ${now.name}", .Act { room: r.who.clone(), name: "" })])) } }
+    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
-    if took != "" { kids.push(words("div", "faint small none", took)) }
-    el("div", "det", kids).keyed("facts")
+    if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
+    if kids.is_empty() { text("") } else { el("div", "det", kids).keyed("facts") }
 }
+
+/// What can stand there.
+const FACTS: [(str, str); 9] = [("machine", "Machine"), ("captain", "Captain"), ("crew", "Crew"), ("changes", "Changes"), ("mail", "Mail"), ("panes", "Panes"), ("servers", "Servers that run"), ("memory", "How full its memory is"), ("time", "How long it took")]
+
+/// What you started by a press, whether it goes on, and what it listens on.
+struct Running { name: str = "", runs: bool = false, ports: Vec<str> = [] }
+fn Room.running(r: Room, m: Model) -> Running {
+    for (path, said) in m.screens {
+        if path != "${r.base()}/act" || said == "" { continue }
+        let head = said.split("\n")[0].split("\t")
+        return Running { name: head[0].clone(), runs: !said.contains("\nIt ended with "), ports: if head.len() > 1 && head[1] != "" { head[1].split(" ") } else { [] } }
+    }
+    Running {}
+}
+/// The way to a server of this project. One on another machine has none from here.
+fn server(r: Room, port: str) -> Node { if r.hub == "" { words("a", "grow cut", "localhost:$port").with("data-port", port).with("target", "_blank").with("rel", "noopener") } else { words("span", "grow cut", "Port $port") } }
 
 /// How much an agent had in mind at its last call, and the most its model keeps, 0 when nobody said.
 fn Model.holds(m: Model, r: Room, seat: u64) -> Option<(u64, u64)> {
@@ -120,25 +190,30 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
         let steps: u64 = 0
         // What you typed at its pane has its answer in sight as well.
         let owes = false
+        let bad: u64 = 0
+        let only = m.pref("steps") == "words"
         if m.stream(r.who, s) is .Some(st) {
             for i in 0..st.acts.len() {
                 let x = st.acts[i]
                 if x.root != a { continue }
-                if x.said.kind == "tool" { steps += 1 }
+                if x.said.kind == "tool" { steps += 1; if x.said.bad { bad += 1 } }
                 if x.said.kind == "you" { owes = true }
                 let after = !open && x.said.at > to
-                if x.said.kind == "text" && (open || owes) {
+                if x.said.kind == "text" && (open && !only || owes) {
                     if !after { owes = false }
                     out.push(Bit { at: x.said.at, node: el("div", "msg", [who_line(name, "captain"), flowing(m, x.said.at, html("div", "md", x.html))]).keyed("w$i") })
                 }
             }
         }
         let key = "did ${r.who}/$a"
-        let shown = m.open.any({ k => k == key }) != (m.pref("steps") == "open")
-        if (steps > 0 || !open) && m.pref("steps") != "off" {
-            let label = if open { "$name has taken ${count(steps, "step", "steps")}" } else { "Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}" } else { "" }}" }
+        let how = m.pref("steps")
+        let shown = m.open.any({ k => k == key }) != (how == "open" || how == "failed")
+        if (steps > 0 || !open) && how != "off" && !only {
+            let went = if bad > 0 { ", $bad of them failed" } else { "" }
+            let label: Vec<Node> = if open { [text("$name has worked for "), ticks(m, from), text("${if steps > 0 { "· ${count(steps, "step", "steps")}$went" } else { "" }}")] } else { [text("Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}$went" } else { "" }}")] }
+            label.push(icon("chevron-right"))
             out.push(Bit { at: if open { from + 1 } else { to - 1 }, node: el("div", "msg", [
-                el("button", if shown { "fold open" } else { "fold" }, [text(label), icon("chevron-right")]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key))
+                el("button", if shown { "fold open" } else { "fold" }, label).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key))
                 el("div", if shown { "drop open" } else { "drop" }, [el("div", "acts-list", if shown { did } else { [] })])
             ]).keyed("d$a") })
         }
@@ -159,7 +234,7 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
         if b == a || w.root(b) != a { continue }
         if one.yours {
             out.push(Bit { at: r.times.raised[b], node: said_by_you(m, r, b).keyed("q$b") })
-            if one.end is .Paid { .. } { out.push(Bit { at: r.times.ended[b], node: el("div", "msg", [who_line(r.name_of(one.to), "captain"), flowing(m, r.times.ended[b], html("div", "md", r.asked[b].end))]).keyed("r$b") }) }
+            if one.end is .Paid { .. } { out.push(Bit { at: r.times.ended[b], node: el("div", "msg", [who_line(r.name_of(one.to), "captain"), flowing(m, r.times.ended[b], html("div", "md", r.asked[b].end))]).marks(r, t, "end $b").keyed("r$b") }) }
         } else if one.to == .Some(core.YOU) && one.kind is .Reply { choices } {
             out.push(Bit { at: r.times.raised[b], node: question(m, r, b, choices).keyed("a$b") })
         } else if one.kind is .Trial && one.end is .Paid { .. } {
@@ -172,11 +247,17 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     for n in move limits(m, r, t, a) { out.push(Bit { at: END, node: n }) }
     match w.asks[a].end {
         .Paid { .. } if w.quiet(a, .None) => out.push(Bit { at: to, node: el("div", "who msg", [icon("circle-check"), text("$name looked, and there is nothing to tell")]).keyed("e$a") })
-        .Paid { .. } => out.push(Bit { at: to, node: el("div", "msg", came_out(m, r, a, name)).keyed("e$a") })
+        .Paid { .. } => out.push(Bit { at: to, node: el("div", "msg", came_out(m, r, a, name)).marks(r, t, "end $a").keyed("e$a") })
         .Dropped(why) => out.push(Bit { at: to, node: el("div", "who msg", [icon("circle-stop"), text("Taken back${if why == "" || why == "you took it back" { "" } else { ": $why" }}")]).keyed("e$a") })
         .Open => {}
     }
 }
+
+/// A message goes by its name, and what you mark in it can be quoted or read from there on.
+fn Node.marks(move n: Node, r: Room, t: Vec<u64>, name: str) -> Node { n.with("data-name", name).with("data-quotes", "").when("quote", .Quote { to: .Thread { room: r.who.clone(), ask: t[0] }, of: name.clone(), text: "" }).when("aloud", .Aloud { of: name.clone(), does: "from" }) }
+
+/// How long it has been at it, going on by itself.
+fn ticks(m: Model, from: i64) -> Node { words("time", "num", span(std.num.max(m.now - from, 0))).with("data-from", "$from") }
 
 /// Words that have just come in come in one after the other.
 priv fn flowing(m: Model, at: i64, move n: Node) -> Node { if m.now - at < 4000 { n.with("flow", "") } else { n } }
@@ -184,10 +265,15 @@ priv fn flowing(m: Model, at: i64, move n: Node) -> Node { if m.now - at < 4000 
 priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
     let w = r.world
     if w.open(a) && w.asks[a].parent is .None && !w.asks[a].after.is_empty() && w.open(w.asks[a].after[0]) {
-        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.asked[a].text)]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.asked[a].text)]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
     }
-    el("div", "msg", [el("div", "say", [html("div", "md bubble", r.asked[a].text)]), words("div", "when", { let s = ago(m.now, r.times.raised[a]); if s == "now" { "just now" } else if s == "" { "" } else { "$s ago" } })])
+    let said = w.asks[a].text
+    let when: Vec<Node> = [when_said(m, r.times.raised[a]), tool("copy", "Copy what you said", .Copy(said.clone()))]
+    el("div", "msg", [el("div", "say", [your_words(r, a)]), el("div", "when", when)]).with("data-name", "ask $a")
 }
+
+/// When something was said: how long ago, and the time itself for whoever looks closer.
+fn when_said(m: Model, at: i64) -> Node { let s = ago(m.now, at); el("span", "at", [text(if s == "now" { "just now" } else if s == "" { "" } else { "$s ago" }), moment(at)]) }
 
 /// What a workflow asks of the captain is not yours, so it does not look like it.
 priv fn asked_by_step(r: Room, a: u64, step: str) -> Node { el("div", "msg", [step_line(step), html("div", "md mute", r.asked[a].text)]) }
@@ -360,9 +446,10 @@ priv fn now_line(m: Model, r: Room, t: Vec<u64>) -> Node {
 /// What you have in the end.
 priv fn came_out(m: Model, r: Room, a: u64, name: str) -> Vec<Node> {
     let out: Vec<Node> = [who_line(name, "captain"), flowing(m, r.times.ended[a], html("div", "md", r.asked[a].end)).keyed("said")]
-    let under: Vec<Node> = [el("button", "tool", [icon("copy")]).with("data-copy", "").with("aria-label", "Copy the answer").with("title", "Copy the answer")]
-    under.push(el("button", "tool", [icon("text-quote")]).with("data-quote", "").with("aria-label", "Quote it, or what you marked in it").with("title", "Quote it, or what you marked in it"))
-    if m.yes("aloud") { under.push(el("button", "tool", [icon("volume-2")]).with("data-aloud", "").with("aria-label", "Read it aloud").with("title", "Read it aloud")) }
+    let said = if r.world.asks[a].end is .Paid { said } { said.clone() } else { "" }
+    let under: Vec<Node> = [tool("copy", "Copy the answer", .Copy(said)), tool("text-quote", "Quote it", .Quote { to: .Thread { room: r.who.clone(), ask: (r.thread(r.world.root(a)) ?? [a])[0] }, of: "end $a", text: "" })]
+    if m.yes("aloud") { under.push(tool(if m.reads is .Some(x) && x.of == "end $a" { "square" } else { "volume-2" }, if m.reads is .Some(x) && x.of == "end $a" { "Stop reading" } else { "Read it aloud" }, .Aloud { of: "end $a", does: "read" })) }
+    under.push(when_said(m, r.times.ended[a]))
     out.push(el("div", "under", under).keyed("under"))
     let landed: Vec<u64> = []
     for p in 0..r.world.programs.len() { if r.world.programs[p].stage is .Landed && r.world.root(r.world.programs[p].asks[0]) == a { landed.push(p) } }

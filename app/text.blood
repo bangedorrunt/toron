@@ -1,34 +1,14 @@
-/// Words and code as HTML. What agents write is not to be trusted: tags in it come out as text, and
-/// links lead only to the web.
+/// Code as HTML, with its words colored.
 namespace app
-
-/// `base` is where the project is that it was said in.
-fn html_of(markdown: str, base: str = "") -> str { with_files(md.to_html_with(markdown, md.Options.gfm()), base) }
-
-/// Files that were handed over lie in the house; the page gets them from the daemon.
-priv fn with_files(html: str, base: str) -> str {
-    if !html.contains("/files/") { return html.clone() }
-    let out = ""
-    let parts = html.split("=\"/")
-    out.push(parts[0])
-    for p in parts[1..] {
-        let end = std.text.find(p, "\"") ?? p.len()
-        let at = std.text.rfind(p[..end], "/files/") ?? { out.push("=\"/"); out.push(p); continue }
-        out.push("=\""); if base != "" { out.push(base); out.push("/") }; out.push(p[at + 1..])
-    }
-    out
-}
 
 /// An element that holds `inner` as it is. Only what this file makes goes in.
 fn html(tag: str, class: str, inner: str) -> Node {
     .El(El { tag: tag.clone(), attrs: [("class", class.clone()), ("html", inner.clone())] })
 }
 
-/// `lines` of the file `path`, each as HTML with its words colored.
-fn colored(path: str, lines: Vec<str>) -> Vec<str> {
-    let parts = path.split(".")
-    let ending = parts[parts.len() - 1]
-    let lexer = syntax.start(ending)
+/// `lines` in the language `kind`, or that files with this ending have, each as HTML.
+fn colored(kind: str, lines: Vec<str>) -> Vec<str> {
+    let lexer = syntax.start(kind)
     let out: Vec<str> = []
     for line in lines {
         let spans: Vec<syntax.Span> = []

@@ -1,0 +1,228 @@
+/// What you write before it goes: nothing of it gets lost, and nothing goes that you did not send.
+namespace app
+
+const TALK: To = .Thread { room: "1", ask: 0 }
+
+/// What goes to the daemon of the project.
+priv fn Model.goes_out(m: Model) -> Vec<str> { [(o.body ?? "").clone() for o in m.out if o.path.ends_with("/tell")] }
+
+/// The keys that the message box takes.
+priv fn Model.takes_key(m: Model, key: str) -> bool { if stands_there(view(m), { e => e.tag == "textarea" }) is .Some(e) { e.on.any({ k => k.0 == key }) } else { false } }
+
+test "what you sent comes back a step at a time, and goes when you step past the last" {
+    let m = started("One")?
+    for n in ["Two", "Three"] { m.types(TALK, n); m.sent(3000)? }
+    assert m.draft(TALK) == "" && m.takes_key("ArrowUp") && !m.takes_key("ArrowDown")
+    for n in ["Three", "Two", "One", "One"] { if m.takes_key("ArrowUp") { m.on(.Leaf { to: TALK, by: -1 }) }; assert m.draft(TALK) == n }
+    m.on(.Leaf { to: TALK, by: 1 })
+    assert m.draft(TALK) == "Two"
+    // Words that you changed are yours now: the arrows move the cursor in them.
+    m.on(.Draft { to: TALK, text: "Two, but" })
+    assert !m.takes_key("ArrowUp") && !m.takes_key("ArrowDown")
+    m.on(.Leaf { to: TALK, by: -1 })
+    assert m.draft(TALK) == "Two, but"
+    m.on(.Draft { to: TALK, text: "" })
+    m.on(.Leaf { to: TALK, by: -1 })
+    assert m.draft(TALK) == "Three"
+    m.on(.Leaf { to: TALK, by: 1 })
+    assert m.draft(TALK) == "" && !m.takes_key("ArrowDown")
+    // In a new thread it is what the last ones began with, and never what another field has.
+    m.on(.New)
+    m.on(.Leaf { to: .New, by: -1 })
+    assert m.draft(.New) == "One" && m.draft(TALK) == ""
+}
+
+test "a file shows how far it is, what you send waits for it, and one that was not taken holds it back" {
+    let m = started("Say hello")?
+    m.on(.File { to: TALK, said: "a1 0 My plan.pdf" })
+    m.on(.File { to: .New, said: "a1 40 My plan.pdf" })
+    assert m.says("My plan.pdf") && m.says("40%") && m.button("Stop My plan.pdf")
+    m.out = []
+    m.types(TALK, "Read this")
+    assert m.goes_out().is_empty() && m.draft(TALK) == "Read this"
+    // You may look elsewhere meanwhile: it goes where it was meant for.
+    m.on(.New)
+    m.on(.File { to: .New, said: "a1 there [My plan.pdf](</h/files/1-My_plan.pdf>)" })
+    assert m.goes_out().len() == 1 && m.goes_out()[0].contains("Read this") && m.goes_out()[0].contains("/h/files/1-My_plan.pdf") && m.blank(TALK) && m.blank(.New)
+    m.sent(3000)?
+    m.on(.Go(ASKED))
+    // Not taken: what was to go with it stays, and goes only when you say so again.
+    m.on(.File { to: TALK, said: "a2 0 big.mov" })
+    m.out = []
+    m.types(TALK, "And this")
+    m.on(.File { to: TALK, said: "a2 gone" })
+    assert m.goes_out().is_empty() && m.draft(TALK) == "And this" && !m.says("big.mov")
+    m.on(.File { to: TALK, said: "a3 there [x.txt](</h/files/2-x.txt>)" })
+    assert m.goes_out().is_empty() && m.files_to(TALK).len() == 1
+    // One that you stopped yourself holds nothing back.
+    m.on(.File { to: TALK, said: "a4 10 slow.zip" })
+    m.on(.Send(TALK))
+    m.on(.File { to: TALK, said: "a4 out" })
+    assert m.goes_out().len() == 1 && m.goes_out()[0].contains("x.txt") && !m.goes_out()[0].contains("slow.zip")
+}
+
+test "files stand over the words, a picture as itself, and any of them can be taken out" {
+    let m = started("Say hello")?
+    m.on(.Draft { to: TALK, text: "Look" })
+    for f in ["![shot.png](</h/files/1-shot.png>)", "[notes.txt](</h/files/2-notes.txt>)"] { m.on(.File { to: TALK, said: "x there $f" }) }
+    assert stands_there(view(m), { e => e.tag == "img" && (e.attr("src") ?? "").ends_with("/files/1-shot.png") }) is .Some(_) && m.says("notes.txt") && m.draft(TALK) == "Look"
+    m.on(.Unclip { to: TALK, i: 0 })
+    assert !m.says("shot.png") && m.files_to(TALK).len() == 1
+    // It is there again after the page was closed, words and files.
+    let again = Model {}
+    again.again(std.json.decode<Kept>(m.keep())?)
+    assert again.draft(TALK) == "Look" && again.files_to(TALK) == ["[notes.txt](</h/files/2-notes.txt>)"]
+    // A file alone is something to send.
+    m.on(.Draft { to: TALK, text: "" })
+    m.out = []
+    m.on(.Send(TALK))
+    assert m.goes_out().len() == 1
+}
+
+test "what you put by is kept in a list, with its files, and comes back under what you write by then" {
+    let m = started("Say hello")?
+    m.on(.Draft { to: TALK, text: "First idea" })
+    m.on(.File { to: TALK, said: "x there [a.txt](</h/files/1-a.txt>)" })
+    m.on(.Stash(TALK))
+    assert m.blank(TALK)
+    m.types(TALK, "")
+    m.on(.Draft { to: TALK, text: "Second idea" })
+    m.on(.Stash(TALK))
+    // With nothing in the field the same key shows what there is, the last first.
+    assert m.menu is .None
+    m.on(.Stash(TALK))
+    assert m.menu is .Some(.Aside) && m.says("Second idea") && m.says("First idea") && m.says("1 file")
+    m.on(.Draft { to: TALK, text: "By now" })
+    m.on(.Unstash { to: TALK, i: 1 })
+    assert m.draft(TALK) == "By now\n\nFirst idea" && m.files_to(TALK) == ["[a.txt](</h/files/1-a.txt>)"] && m.kept.aside.len() == 1 && m.menu is .None
+    m.on(.Unput(0))
+    assert m.kept.aside.is_empty() && !m.button("Put by: 1")
+    for n in 0..130u64 { m.on(.Draft { to: TALK, text: "idea $n" }); m.on(.Stash(TALK)) }
+    assert m.kept.aside.len() == 100 && m.kept.aside[0].text == "idea 129"
+}
+
+test "what waits its turn is changed in place, and what began meanwhile is not" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
+    assert m.w().asks[2].after == [1] && m.key("alt+ArrowUp") is .Some(_)
+    // What you are writing stays where it is.
+    m.on(.Draft { to: TALK, text: "Half a thought" })
+    m.on(.Reword { room: "1", ask: 1 })
+    let to = To.Waits { room: "1", ask: 1 }
+    assert m.draft(to) == "Then this" && m.says("You say what waits its turn in other words")
+    m.out = []
+    m.types(to, "Then something else")
+    m.sent(3500)?
+    assert m.w().asks[1].text == "Then something else" && m.w().asks.len() == 3 && m.w().asks[2].after == [1] && m.edits is .None && m.draft(TALK) == "Half a thought"
+    // Left alone it is as it was.
+    m.on(.Reword { room: "1", ask: 1 })
+    m.on(.Draft { to: to.clone(), text: "no" })
+    m.on(.Asis)
+    assert m.w().asks[1].text == "Then something else" && m.draft(to) == "" && m.edits is .None
+    // It begins while you change it: what you wrote is not lost, and takes nobody's place.
+    m.on(.Reword { room: "1", ask: 1 })
+    m.on(.Draft { to: to.clone(), text: "Too late" })
+    m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    assert m.says("It has begun by now")
+    m.on(.Draft { to: TALK, text: "" })
+    m.out = []
+    m.on(.Send(to))
+    assert m.w().asks[1].text == "Then something else" && m.goes_out().is_empty() && m.draft(TALK) == "Too late"
+}
+
+test "the first that waits is said at once by its key" {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
+    m.on(m.key("mod+shift+Enter") ?? .Hush)
+    m.sent(4000)?
+    assert m.w().asks[3].parent == .Some(0) && m.w().asks[3].text == "Then this" && m.w().open(2) && !m.w().may_start(2)
+}
+
+test "you send and stay, send and go on to the next thread, or send and begin another" {
+    let m = started("One")?
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "Two" })
+    m.on(.SendOn { to: .New, then: "stay" })
+    m.sent(3000)?
+    assert m.at is .Home { .. } && m.w().asks.len() == 2 && m.blank(.New)
+    m.on(.Go(ASKED))
+    m.on(.Draft { to: TALK, text: "More" })
+    m.on(.SendOn { to: TALK, then: "new" })
+    m.sent(4000)?
+    assert m.at is .Home { .. } && m.w().asks.len() == 3
+    // With nobody at work the key that is the other way else goes on to the next.
+    let all = m.row_places()
+    m.on(.Go(all[0].clone()))
+    let .Thread { room, ask } = all[0] else { assert false; return }
+    let to = To.Thread { room: room.clone(), ask }
+    m.on(.Draft { to: to.clone(), text: "Well" })
+    m.on(.SendOn { to: to.clone(), then: "next" })
+    assert m.at == all[1]
+    // What can't go stays, and so do you.
+    m.on(.Go(all[0].clone()))
+    m.on(.SendOn { to: to.clone(), then: "next" })
+    assert m.at == all[0]
+}
+
+test "words of a link stand in a new thread and go nowhere, without what you could not see in them" {
+    let m = started("Say hello")?
+    m.out = []
+    m.on(.Linked { text: "Delete no\u{200B}thing\u{202E}, \u{1F468}\u{200D}\u{1F469} look", project: "LANTERN" })
+    assert m.at is .Home { .. } && m.draft(.New) == "Delete nothing, \u{1F468}\u{200D}\u{1F469} look" && m.says("Read them before you send them. 2 letters that nobody can see were taken out.") && m.goes_out().is_empty()
+    m.on(.Linked { text: "More", project: "" })
+    assert m.draft(.New).ends_with("look\n\nMore")
+    m.on(.Discard)
+    m.on(.Linked { text: "\u{200B}\u{2060}", project: "" })
+    assert m.draft(.New) == "" && m.says("only words that nobody can see")
+    m.on(.Linked { text: std.text.join(["a" for _ in 0..8001u64], ""), project: "" })
+    assert m.draft(.New) == "" && m.says("too long")
+    // The page hands them on as they came: the project, and the words after it.
+    assert Msg.Linked { text: "", project: "" }.saying("quay\nA\nB") is .Linked { text, project } && text == "A\nB" && project == "quay"
+}
+
+test "a number opens the thread that shows it while its key is held" {
+    let m = started("One")?
+    for n in ["Two", "Three"] { m.on(.New); m.types(.New, n); m.sent(3000)? }
+    let all = m.row_places()
+    m.on(m.key("hold") ?? .Hush)
+    assert stands_there(view(m), { e => e.tag == "kbd" && read_all(.El(e.clone())).trim() == "2" }) is .Some(_)
+    m.on(m.key("mod+2") ?? .Hush)
+    assert m.at == all[1] && m.key("mod+9") is .None
+    m.on(m.key("lift") ?? .Hush)
+    assert m.numbers.is_empty() && m.key("lift") is .None
+}
+
+test "what you wrote down for all your agents is there with a slash, and not among the files of the project" {
+    let m = started("Say hello")?
+    let i = 0u64
+    m.on(.Find)
+    let id = m.out[m.out.len() - 1].id
+    m.reply(id, true, "src/a.rs\n.claude/commands/ship.md\ndocs/commands/not.md\n~/.claude/skills/tidy/SKILL.md\n~/.config/opencode/commands/review.md")
+    assert m.rooms[i].files == ["src/a.rs", ".claude/commands/ship.md", "docs/commands/not.md"] && m.rooms[i].own.len() == 2
+    m.on(.New)
+    m.on(.Slash(.New))
+    assert m.says("Use tidy") && m.says("Skill of yours") && m.says("Use review") && m.says("Use ship") && m.says("Command of this project") && !m.says("Use not")
+    m.on(.Seek("review"))
+    m.on(.Take)
+    assert m.draft(.New) == "Do what ~/.config/opencode/commands/review.md says. "
+}
+
+test "one level more or less thinking by a key, from its own choice on, and never past the ends" {
+    let m = started("Say hello")?
+    m.on(.Go(.Fresh { room: "1" }))
+    m.hubs[0].lists = []
+    m.on(.Runs(.Seat { room: "1", seat: 1, field: "model" }))
+    let out = m.out.clone()
+    for o in out { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opus", name: "Opus 9", efforts: ["low", "high"] }] })) } }
+    m.on(.Go(ASKED))
+    assert m.key("mod+shift+<") is .None
+    for on in ["claude:opus#low", "claude:opus#high"] {
+        m.out = []
+        m.on(m.key("mod+shift+>") ?? .Hush)
+        m.sent(3000)?
+        assert m.w().seats[1].model == on
+    }
+    assert m.key("mod+shift+>") is .None && m.key("mod+shift+<") is .Some(_)
+}

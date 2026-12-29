@@ -204,13 +204,13 @@ test "SC-24 what comes back by the clock and was missed comes once" { provide { 
     assert h.cmd(["every", "1", "Read the news"]).ok
     let shown = h.status()
     assert shown.contains("Automation 0  Read the news: next 20") && shown.contains(", for ada")
-    h.kill()
-    rest(65_000)
+    h.dark()
+    rest(125_000)
     h.up()?
     assert until(20_000, { => !(h.world() ?? core.World.new()).asks.is_empty() })
     rest(1000)
     let w = h.world()?
-    assert w.asks.len() == 1 && w.asks[0].text == "Read the news" && w.routines[0].runs.len() == 1
+    assert w.asks.len() == 1 && w.asks[0].text == "Read the news" && w.routines[0].runs.len() == 1 && w.routines[0].runs[0].missed == 1
 } }
 
 test "SC-25 one toron for a repository, from a folder in it and from a linked worktree" { provide { std.sys.Host } {
@@ -685,6 +685,62 @@ test "with the app closed an agent brings its toron back, and not where you ende
     assert (try h.call("/world")) is .Err(_) && read(log).contains("ends, as you wanted")
 } }
 
+test "your files: a picture as it is, words in all of them, and what landed" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.run(["mkdir", "-p", "${h.repo}/a b"])
+    write("${h.repo}/a b/look #1.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")?
+    write("${h.repo}/a b/off.txt", "Three = 3\nthree\nthreefold\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "More files"])
+    // You brought them to main yourself, so nobody had to work for them to be there. A picture, by a name that needs care, as a picture and behind a wall.
+    let seen = h.whole("/raw?at=a%20b%2Flook%20%231.svg")?
+    let head = std.text.lower(seen.split("\r\n\r\n")[0])
+    assert seen.ends_with("<svg xmlns='http://www.w3.org/2000/svg'/>") && head.contains("content-type: image/svg+xml") && head.contains("sandbox") && head.contains("nosniff")
+    for at in ["/raw?at=nothing.png", "/raw?at=..%2F..%2Fetc%2Fpasswd", "/raw", "/landed/nothing", "/landed/--all"] { assert "$at ${(try h.call(at)) is .Err(.Refused { .. })}" == "$at true" }
+    // Words, as you ask for them.
+    let all = h.finds(core.Sought { text: "three" })?
+    assert [(p.path.clone(), p.line) for p in all.all] == [("a b/off.txt", 1), ("a b/off.txt", 2), ("a b/off.txt", 3)] && !all.more
+    assert [p.line for p in h.finds(core.Sought { text: "three", exact: true })?.all] == [2, 3]
+    assert [p.line for p in h.finds(core.Sought { text: "three", word: true })?.all] == [1, 2]
+    let by = h.finds(core.Sought { text: "^(one|two) = [0-9]$$", pattern: true })?
+    assert [p.text.clone() for p in by.all] == ["one = 1", "two = 2"] && by.all[0].at[0] == core.Span { from: 0, to: 7 }
+    assert h.finds(core.Sought { text: "(", pattern: true })?.why != ""
+    // What landed, the newest first, whoever brought it.
+    let a = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    let _ = bo.land(a, "one = 1\n", "one = 10\n")
+    assert until(20_000, { => h.paid(a) ?? false })
+    let landed = std.json.decode<Vec<core.Landing>>(h.call("/landed")?) ?? []
+    assert landed.len() == 3 && landed[0].files == 1 && landed[0].plus == 1 && landed[0].minus == 1 && landed[1].title == "More files" && landed[1].files == 2 && landed[2].title == "start"
+    let one = h.call("/landed/${landed[0].id}")?
+    assert one.contains("\n-one = 1\n+one = 10\n") && !one.contains("off.txt")
+    // They are yours: no agent asks for them this way.
+    for at in ["/raw?at=words.txt", "/landed", "/landed/${landed[0].id}"] { assert "$at ${(try h.call(at, .None, bo.key())) is .Err(.Refused { .. })}" == "$at true" }
+} }
+
+/// Looks for words in all files, as you.
+fn House.finds(h: House, s: core.Sought) -> core.Passages needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    let said = h.call("/grep", .Some(std.json.encode(s))) catch { _ => fail Broken { why: "it does not look for words" } }
+    std.json.decode<core.Passages>(said) catch { e => fail Broken { why: said } }
+}
+
+test "you end it while a second one waits for its place, and both are gone until you start it again" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    for _ in 0..5u64 {
+        // The second one, which an agent or an app had started before you ended the first.
+        let _ = h.back(0)
+        rest(300)
+        assert runs(h.repo, h.vars, ["toron", "down"], 20).ok
+        rest(1500)
+        assert h.pids("toron serve").is_empty() && there("${h.repo}/.toron/off")
+        h.up()?
+        assert !there("${h.repo}/.toron/off")
+    }
+} }
+
 test "undo: what landed is taken out again as work of its own, and what landed after it stays" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()
@@ -731,4 +787,37 @@ test "a verifier tries what is done before you hear of it, and what it finds wro
     let _ = vic.turn("rest", 5)
     let _ = vic.answer(h.world()?.asks.len() - 1, "I read it there")
     assert until(20_000, { => h.paid(0) ?? false })
+} }
+
+test "what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over" { provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "Look around")?
+    let _ = bo.start()?
+    // Its harness tells that the tool begins, and toron's own tool what comes of it meanwhile.
+    let _ = h.call("/said", .Some(std.json.encode(core.Said { at: now(), id: "t1", kind: "tool", name: "look", given: "compile" })), bo.key()) ?? ""
+    let (said, heard) = all { bo.tool("look", "{\"what\":[\"$$ echo compiling one; sleep 5; echo and two; exit 3\"]}"), h.hears_of("compiling one") }
+    assert heard && said.contains("compiling one") && said.contains("and two")
+    // What it had said so far is kept nowhere.
+    let file = read("${h.repo}/.toron/seats/bo/said")
+    assert file.contains("compile") && !file.contains("compiling one")
+} }
+
+/// Whether somebody hears that of a tool that still runs, before it is over.
+priv fn House.hears_of(h: House, what: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock } { until(4_500, { => (h.call("/now") ?? "").contains(what) }) }
+
+test "a small page in an answer comes behind a wall, and only to you" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "How did it grow?")?
+    let _ = bo.start()?
+    assert bo.answer(a, "Like this:\n\n```page How it grew\n<b id=x>1</b><script>x.textContent = 2</script>\n```").contains("Answered")
+    let all = h.whole("/shown/$a/0?look=dark")?
+    assert all.starts_with("HTTP/1.1 200") && all.contains("data-look=\"dark\"") && all.contains("<b id=x>1</b><script>x.textContent = 2</script>")
+    let head = std.text.lower(all.split("\r\n\r\n")[0])
+    assert head.contains("content-security-policy: sandbox allow-scripts; default-src 'none'") && head.contains("content-type: text/html") && head.contains("nosniff")
+    for at in ["/shown/$a/1", "/shown/99/0", "/shown/x/0"] { assert "$at ${(try h.call(at)) is .Err(.Refused { code: 404, .. })}" == "$at true" }
+    assert (try h.call("/shown/$a/0", .None, bo.key())) is .Err(_)
 } }

@@ -75,7 +75,7 @@ test "what you start goes to the captain, opens, and shows at the side" {
     assert m.w().asks[0].to == .Some(1) && m.at == ASKED
     assert m.says("Make it fast ") && m.says("And cheap too.")
     m.on(.New)
-    m.on(.Recall(.New))
+    m.on(.Leaf { to: .New, by: -1 })
     assert m.draft(.New) == "Make it fast. And cheap too."
 }
 
@@ -454,7 +454,7 @@ test "the doings of one agent never show under another" {
     m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
     m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
     m.on(.Fold("did 1/0"))
-    assert m.says("Ran  ls -la") && m.says("has taken 1 step")
+    assert m.says("Ran  ls -la") && m.says("has worked for") && m.says("1 step")
     m.hear("p/1/said/1", core.Said { at: 7500, id: "t1", kind: "tool", text: "3 files" })
     m.hear("p/1/said/1", core.Said { at: 7600, kind: "text", text: "Look: <script>alert(1)</script>" })
     assert m.says("3 files") && m.says("2 s") && !m.says("<script")
@@ -512,7 +512,7 @@ test "any file can be found and shown" {
     m.on(.Take)
     assert m.at == .File { room: "1", path: "src/main.rs" }
     m.reply(m.out[m.out.len() - 1].id, true, "fn main() { 1 < 2 }\n")
-    assert m.says("src/main.rs") && m.says("1 line,") && m.says("&lt;")
+    assert m.says("src/") && m.says("main.rs") && m.says("1 line,") && m.says("&lt;")
 }
 
 test "a new project goes on to its captain, wherever it is" {
@@ -576,7 +576,7 @@ test "words about a line go to who wrote it" {
     let patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n one\n-two\n+three\n"
     let r = m.rooms[0].clone()
     r.world.programs.push(core.Program { asks: [0], patch })
-    assert r.place_of(0, 2) == "About a.py line 2 (`three`)" && r.place_of(0, 1) == "About a.py line 2, which you took out (`two`)"
+    assert r.place_of(0, 2, 2) == "About a.py line 2 (`three`)" && r.place_of(0, 1, 1) == "About a.py line 2, which you took out (`two`)"
 }
 
 test "what an author says of a change's readers is kept apart from the change" {
@@ -586,7 +586,7 @@ test "what an author says of a change's readers is kept apart from the change" {
 test "a patch reads as its files" {
     let files = files_of("diff --git a/x/a.py b/x/a.py\nindex 1..2 100644\n--- a/x/a.py\n+++ b/x/a.py\n@@ -1,2 +1,2 @@\n one\n--- two\n++two\n@@ -9 +9 @@\n nine\ndiff --git a/new b/new\nnew file mode 100755\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+x\n")
     assert files.len() == 2 && files[0].path == "x/a.py" && files[1].word == "new"
-    assert files[0].rows == [("same", "one", 1), ("minus", "-- two", 2), ("plus", "+two", 2), ("skip", "", 0), ("same", "nine", 9)]
+    assert files[0].rows == [Row { kind: "same", text: "one", old: 1, new: 1 }, Row { kind: "minus", text: "-- two", old: 2 }, Row { kind: "plus", text: "+two", new: 2 }, Row { kind: "gap", old: 3, new: 3, n: 6 }, Row { kind: "same", text: "nine", old: 9, new: 9 }]
     assert files[1].plus == 1 && files[1].minus == 0
 }
 

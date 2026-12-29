@@ -1,0 +1,315 @@
+/// Files, folders, search in all files, what a change looks like and what you say about it, and what landed.
+namespace app
+
+/// A thread with a piece of work in it that changes these.
+priv fn altered(patch: str) -> Model fails { std.json.Bad } {
+    let m = some_said([("Do it", "Done")])?
+    m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
+    m.rooms[0].see(m.now)
+    m.on(.Side(.Changes))
+    m
+}
+priv fn Model.last(m: Model) -> Out { m.out[m.out.len() - 1].clone() }
+
+/// What an attribute says anywhere on the page.
+priv fn said_by(n: Node, name: str) -> str { match n { .Text(_) => "", .El(e) => { let s = if e.attr(name) is .Some(v) { "$v\n" } else { "" }; for k in e.kids { s.push(said_by(k, name)) }; s } } }
+
+priv const TWO: str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -3,4 +3,5 @@\n three\n-four\n+4\n+4.5\n five\n six\n@@ -20,3 +21,3 @@\n twenty\n-one\n+1\n end\n\\ No newline at end of file\ndiff --git a/tests/a_test.rs b/tests/a_test.rs\nnew file mode 100644\n--- /dev/null\n+++ b/tests/a_test.rs\n@@ -0,0 +1 @@\n+check\n"
+
+test "a change stands below each other or side by side, without what is spaces alone, open or folded" {
+    let m = altered("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,3 @@\n one\n-two\n+three\n-if x:\n+  if x:\n")?
+    let row = "class=\"l d\""
+    assert view(m).all_of("two").is_empty() && view(m).all_of("d").len() == 2 && view(m).all_of("a").len() == 2
+    m.on(.Put { spot: .Here, key: "diff", value: "two" })
+    // Old and new stand in one row, and a line that stayed stands on both sides.
+    assert view(m).all_of("two").len() == 3 && view(m).all_of("both").len() == 1 && view(m).all_of("none").is_empty()
+    m.on(.Put { spot: .Here, key: "diff", value: "one" })
+    m.on(.Put { spot: .Here, key: "white", value: "yes" })
+    assert view(m).all_of("d").len() == 1
+    m.rooms[0].world.programs[0].patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-if x:\n+  if x:\n"
+    assert view(m).all_of("d").is_empty() && view(m).all_of("a").is_empty() && m.says("if")
+    m.on(.Put { spot: .Here, key: "white", value: "no" })
+    assert view(m).all_of("d").len() == 1
+    // Folded, each waits for a press; the colors and long lines are for the style sheet.
+    let open = view(m).all_of("diff")[0].attr("open")
+    m.on(.Put { spot: .Here, key: "files_open", value: "no" })
+    assert open is .Some(_) && view(m).all_of("diff")[0].attr("open") is .None
+    for (key, value) in [("diff_colors", "blue"), ("diff_wrap", "yes")] { m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() }); assert m.root("data-${key.replace("_", "-")}") == value }
+}
+
+test "the lines between two changes come when you ask for them, before the first and after the last too" {
+    let m = altered(TWO)?
+    assert m.says("Show 2 lines between") && m.says("Show 13 lines between") && !m.says("Show what comes after")
+    let gaps = view(m).all_of("more")
+    m.out = []
+    for g in gaps { if g.on[0].1 is .Between { .. } { m.on(g.on[0].1.clone()) } }
+    // It is asked for once: both are in one file.
+    assert m.out.len() == 1 && m.last().path == "p/1/code" && m.last().body == .Some("src/a.rs")
+    let was: Vec<str> = []
+    for i in 1..23u64 { was.push(match i { 3 => "three", 4 => "four", 5 => "five", 6 => "six", 20 => "twenty", 21 => "one", 22 => "end", _ => "line $i" }) }
+    m.reply(m.last().id, true, "${std.text.join(was, "\n")}\n")
+    assert m.says("line") && !m.says("lines between") && !m.says("another one by now")
+    // They have the numbers that they have now.
+    let numbers: Vec<str> = []
+    for l in view(m).all_of("l") { if l.kids.len() == 2 && l.kids[0] is .El(n) && n.kids.len() == 1 && n.kids[0] is .Text(t) { numbers.push(t.clone()) } }
+    assert numbers == ["1", "2", "3", "4", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "21", "22", "23", "1"]
+    // A file that is another one by now is not taken for it.
+    let far = altered(TWO)?
+    let g = view(far).all_of("more")[0].on[0].1.clone()
+    far.on(g)
+    far.reply(far.last().id, true, "something\nelse\n")
+    assert far.says("This file is another one by now")
+    // Nor does it wait for ever for one that is gone.
+    let gone = altered(TWO)?
+    let g = view(gone).all_of("more")[0].on[0].1.clone()
+    gone.on(g)
+    gone.reply(gone.last().id, false, "there is no such file")
+    assert gone.says("Show 2 lines between")
+}
+
+test "once it is on main the lines between come from the file as that change left it" {
+    let m = altered(TWO)?
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    m.rooms[0].world.programs[0].stage = .Landed
+    m.rooms[0].world.asks[0].end = .Paid { said: id.clone() }
+    let g = view(m).all_of("more")[0].on[0].1.clone()
+    m.on(g)
+    assert m.last().body == .Some("$id:src/a.rs")
+}
+
+test "you say something about one line or several, at once to who wrote it, or kept for your next words" {
+    let m = altered(TWO)?
+    // The rows are counted with the gap before them: three, -four, +4, +4.5.
+    m.on(.Line { program: 0, row: 2, range: false })
+    assert said_by(view(m), "placeholder").contains("about this line") && view(m).all_of("on").filter({ e => e.attr("data-row") is .Some(_) }).len() == 1
+    let one = To.Line { room: "1", program: 0, row: 2, last: 2 }
+    m.on(.Draft { to: one.clone(), text: "Why?" })
+    m.on(.Line { program: 0, row: 4, range: true })
+    // What you began goes along, and the lines are marked.
+    let some = To.Line { room: "1", program: 0, row: 2, last: 4 }
+    assert m.draft(some) == "Why?" && m.draft(one) == "" && said_by(view(m), "placeholder").contains("about these 3 lines") && view(m).all_of("on").filter({ e => e.attr("data-row") is .Some(_) }).len() == 3
+    m.out = []
+    m.on(.Send(some.clone()))
+    let said = m.out[0].body ?? ""
+    assert m.out[0].path == "p/1/tell" && said.contains("About src/a.rs lines 4 to 4 (from `four` to `4.5`): Why?") || said.contains("About src/a.rs lines 4 to 5 (from `four` to `4.5`): Why?")
+    assert m.line is .None
+    // Two remarks that wait: they go as one message, each with its lines.
+    for (from, to, words) in [(3u64, 4u64, "Say what this is"), (13u64, 13u64, "And this")] {
+        m.on(.Line { program: 0, row: from, range: false })
+        if to != from { m.on(.Line { program: 0, row: to, range: true }) }
+        let at = To.Line { room: "1", program: 0, row: from, last: to }
+        m.on(.Draft { to: at.clone(), text: words.clone() })
+        m.on(.Collect(at))
+    }
+    let thread = To.Thread { room: "1", ask: 0 }
+    let all = m.whole(thread)
+    assert all.contains("> +4\n> +4.5\n") && all.contains("Say what this is") && all.contains("And this") && m.line is .None && m.draft(some) == ""
+    m.out = []
+    m.on(.Send(thread.clone()))
+    assert m.out.filter({ o => o.path == "p/1/tell" }).len() == 1 && m.kept.quotes.is_empty()
+}
+
+test "a remark that waits leads back to its file, and pressing a line twice lets it go" {
+    let m = altered(TWO)?
+    m.on(.Line { program: 0, row: 2, range: false })
+    m.on(.Line { program: 0, row: 2, range: false })
+    assert m.line is .None
+    m.on(.Line { program: 0, row: 2, range: false })
+    m.on(.Collect(.Line { room: "1", program: 0, row: 2, last: 2 }))
+    m.on(.Panel)
+    m.on(.See(m.kept.quotes[0].of.clone()))
+    assert m.panel && m.tab == .Changes && m.hand == "see file src/a.rs"
+}
+
+test "the files of a change stand by their folders, and tests can be left out" {
+    let m = altered(TWO)?
+    assert m.says("2 files") && m.says("Leave 1 test out") && view(m).all_of("diff").len() == 2
+    let rows: Vec<str> = []
+    for l in view(m).all_of("leaf") { rows.push("${l.attr("style") ?? ""} ${l.attr("title") ?? "folder"}") }
+    assert rows == ["--deep:0 folder", "--deep:1 src/a.rs", "--deep:0 folder", "--deep:1 tests/a_test.rs"]
+    m.on(.Put { spot: .Here, key: "tests_out", value: "yes" })
+    assert m.says("Show 1 test") && view(m).all_of("diff").len() == 1 && !m.says("check")
+}
+
+test "words are found inside the changes when you look there, and in the thread when you look in that" {
+    let m = altered(TWO)?
+    m.on(.Aside("yes"))
+    m.on(.Put { spot: .Here, key: "files_open", value: "no" })
+    m.on(.Hunt)
+    m.on(.Within("4"))
+    assert m.within is .Some(s) && s.beside && m.counted().0 == 2 && m.says("<mark class=on>4</mark>") && view(m).all_of("diff")[0].attr("open") is .Some(_)
+    m.on(.Along(1))
+    assert m.within is .Some(s) && s.at == 1 && m.hand == "see mark"
+    m.on(.Hunt)
+    m.on(.Aside("no"))
+    m.on(.Hunt)
+    m.on(.Within("Done"))
+    assert m.within is .Some(s) && !s.beside && m.counted().0 == 1
+}
+
+test "folders open one by one, a way through folders that hold one thing is one, and a file opens beside the thread" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Side(.Files))
+    m.reply(m.last().id, true, "README.md\na/b/c/one.rs\na/b/c/two.rs\nsrc/x/y.rs\nsrc/z.rs\n")
+    assert m.says("a/b/c") && m.says("README.md") && !m.says("one.rs") && m.says("src") && !m.says("z.rs")
+    m.on(.Fold("dir 1 a/b/c/"))
+    assert m.says("one.rs") && m.says("two.rs")
+    m.on(.Look { path: "a/b/c/one.rs", line: 0 })
+    assert m.last().path == "p/1/code" && m.last().body == .Some("a/b/c/one.rs")
+    m.reply(m.last().id, true, "fn one() {}\n")
+    assert m.says("1 line,") && m.at is .Thread { .. }
+    // Its path goes to the clipboard, and it can be had whole.
+    let acts = [e.attr("aria-label") ?? "" for e in view(m).all_of("tool")]
+    assert acts.contains("Copy its path") && acts.contains("Keep a copy") && acts.contains("All files")
+    m.on(.Copy("a/b/c/one.rs"))
+    assert m.copies == "a/b/c/one.rs"
+    // From a page of its own it opens there.
+    m.on(.Go(.Agents { room: "1" }))
+    m.on(.Look { path: "src/z.rs", line: 3 })
+    assert m.at == .File { room: "1", path: "src/z.rs", line: 3 }
+}
+
+test "words are looked for in all files, one question at a time, by their case, whole, or as a pattern" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Seeks { text: "", how: "open" })
+    assert m.panel && m.tab == .Files && m.hand == "into hunt"
+    m.out = []
+    m.on(.Seeks { text: "l", how: "" })
+    assert m.out.is_empty()
+    m.on(.Seeks { text: "la", how: "" })
+    m.on(.Seeks { text: "lamp", how: "" })
+    m.on(.Seeks { text: "", how: "exact" })
+    // The first is still on its way.
+    assert m.out.len() == 1 && m.out[0].path == "p/1/grep" && m.out[0].body == .Some(std.json.encode(core.Sought { text: "la" }))
+    m.reply(m.out[0].id, true, std.json.encode(core.Passages { all: [] }))
+    assert m.out.len() == 2 && m.out[1].body == .Some(std.json.encode(core.Sought { text: "lamp", exact: true }))
+    m.reply(m.out[1].id, true, std.json.encode(core.Passages { all: [
+        core.Passage { path: "a.rs", line: 7, text: "    let <lamp> = lamp;", at: [core.Span { from: 9, to: 13 }, core.Span { from: 17, to: 21 }] }
+        core.Passage { path: "a.rs", line: 9, text: "lamp", at: [core.Span { from: 0, to: 4 }] }
+        core.Passage { path: "b.rs", line: 1, text: "a lamp", at: [core.Span { from: 2, to: 6 }] }
+    ], more: true }))
+    assert m.says("More than 3 lines in 2 files") && m.says("let &lt;<mark>lamp</mark>&gt; = <mark>lamp</mark>;") && view(m).all_of("hits").len() == 2
+    m.on(view(m).all_of("hit-line")[0].on[0].1.clone())
+    assert m.seen_file() == .Some(("1", "a.rs", 7))
+}
+
+test "a file shows as it looks when it is more than text, and as it is written when you ask for that" {
+    let m = some_said([("Do", "Done")])?
+    for (path, has) in [("a b/c.png", "src=\"p/1/raw?at=a%20b%2Fc.png\""), ("a.pdf", "<iframe src=\"p/1/raw?at=a.pdf\""), ("a.mp4", "<video"), ("a.mp3", "<audio"), ("x.html", "sandbox=\"allow-scripts\""), ("a.zip", "This is no file to read here")] {
+        m.out = []
+        m.on(.Look { path: path.clone(), line: 0 })
+        assert m.says(has) && m.out.is_empty() == !has_text(path)
+    }
+    for (path, body, looks, plain) in [
+        ("a.md", "# Title\n\nSee `a.md`", "<h1>Title</h1>", "# Title")
+        ("a.csv", "Name,Much\n\"Lamp, small\",\"1,200\"\n\"say \"\"hi\"\"\",x\n", "<td>Lamp, small</td><td align=\"right\">1,200</td>", "&quot;Lamp, small&quot;")
+        ("a.mmd", "graph TD\n  a-->b", "<svg class=\"dia\"", "graph")
+    ] {
+        m.on(.Look { path: path.clone(), line: 0 })
+        m.reply(m.last().id, true, body)
+        assert m.says(looks)
+        m.on(.Fold("plain $path"))
+        assert !m.says(looks) && m.says("class=l")
+    }
+}
+
+test "the cells of a table in text are read whole, whatever stands in them" {
+    assert cells_of("a,b\r\n\"1,\n2\",\"\"\n", ',') == [["a", "b"], ["1,\n2", ""]]
+    assert cells_of("a\tb,c\n\nd", '\t') == [["a", "b,c"], [""], ["d"]]
+    assert cells_of("", ',').is_empty() && cells_of("\"open", ',') == [["open"]]
+    // Whatever is written so is read so.
+    verify.property(name: "cells", trials: 2000) { mut t =>
+        let rows: Vec<Vec<str>> = []
+        for _ in 0..1 + t.pick(5) { let row: Vec<str> = []; for _ in 0..1 + t.pick(5) { let c = ""; for _ in 0..t.pick(7) { c.push(["a", ",", "\"", "\n", " ", "é"][t.pick(6)]) }; row.push(c) }; rows.push(row) }
+        let text = ""
+        for r in rows { text.push(std.text.join([ "\"${c.replace("\"", "\"\"")}\"" for c in r], ",")); text.push("\n") }
+        cells_of(text, ',') == rows
+    }
+}
+
+test "what landed is listed by its days, more of it when you ask, and one is seen whole with a way to its thread" {
+    let m = some_said([("Do", "Done")])?
+    m.now = 1_798_200_000_000
+    m.out = []
+    m.on(.Go(.Landed { room: "1", id: "" }))
+    assert m.last().path == "p/1/landed?skip=0"
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    let all: Vec<core.Landing> = []
+    for i in 0..50i64 { all.push(core.Landing { id: if i == 0 { id } else { "$i" }, at: 1_798_200_000_000 - i * 3_600_000, by: "Ada", title: "Number $i", plus: 3 }) }
+    m.reply(m.last().id, true, std.json.encode(all))
+    assert m.says("Number 49") && m.says("today") && m.says("yesterday") && m.says("Ada") && m.says("Show earlier ones")
+    m.on(.MoreLanded)
+    assert m.last().path == "p/1/landed?skip=50"
+    m.reply(m.last().id, true, "[]")
+    assert !m.says("Show earlier ones")
+    m.on(.Go(.Landed { room: "1", id: id.clone() }))
+    assert m.last().path == "p/1/landed/$id"
+    m.reply(m.last().id, true, "Number 0\n\nWith a word.\u{1E}\n$TWO")
+    assert m.says("With a word.") && view(m).all_of("diff").len() == 2 && !m.says("Its thread")
+    // Nobody is told about a line of what is on main; the lines between come from that commit.
+    assert view(m).all_of("l").filter({ e => e.attr("data-row") is .Some(_) }).is_empty()
+    m.on(view(m).all_of("more")[0].on[0].1.clone())
+    assert m.last().body == .Some("$id:src/a.rs")
+    m.rooms[0].world.programs.push(core.Program { asks: [0], stage: .Landed, patch: "" })
+    m.rooms[0].world.asks[0].end = .Paid { said: id.clone() }
+    m.rooms[0].see(m.now)
+    assert m.says("Its thread")
+    // Its name may be a short one.
+    m.on(.Go(.Landed { room: "1", id: "0a" }))
+    m.reply(m.last().id, true, "Small\u{1E}\n$TWO")
+    assert view(m).all_of("diff").len() == 2
+}
+
+test "a file opens in the editor that you chose, and nowhere when you chose none or it is on another machine" {
+    let m = some_said([("Do", "Done")])?
+    m.rooms[0].path = "/src/my lantern"
+    m.on(.Go(.File { room: "1", path: "a.rs" }))
+    for (one, to) in [("vscode", "vscode://file/src/my%20lantern/a.rs"), ("cursor", "cursor://file/src/my%20lantern/a.rs"), ("idea", "idea://open?file=/src/my%20lantern/a.rs"), ("zed", "zed://file/src/my%20lantern/a.rs"), ("windsurf", "windsurf://file/src/my%20lantern/a.rs")] {
+        m.on(.Put { spot: .Here, key: "editor", value: one.clone() })
+        assert said_by(view(m), "href").contains(to)
+    }
+    m.on(.Put { spot: .Here, key: "editor", value: "none" })
+    assert !said_by(view(m), "title").contains("Open in your editor")
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    m.rooms[0].hub = "studio"
+    assert !said_by(view(m), "title").contains("Open in your editor")
+}
+
+test "the changes of a turn that you watch come up when it ends, if you want that and chose nothing else meanwhile" {
+    for (wanted, chose, much, comes) in [(true, false, true, true), (true, true, true, false), (true, false, false, false), (false, false, true, false)] {
+        let m = at_work([])?
+        if wanted { m.on(.Put { spot: .Here, key: "comes_up", value: "yes" }) }
+        m.look()
+        m.comes_up()
+        if chose { m.on(.Panel); m.on(.Panel) }
+        let lines = "+x\n".repeat(if much { 60 } else { 5 })
+        let i = m.room("1") ?? 0
+        let ask = if m.at is .Thread { ask, .. } { ask } else { 0 }
+        m.rooms[i].world.programs.push(core.Program { asks: [ask], patch: "diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1,60 @@\n$lines" })
+        for a in 0..m.rooms[i].world.asks.len() { m.rooms[i].world.asks[a].end = .Paid { said: "ok" } }
+        m.rooms[i].see(m.now)
+        m.hand = ""
+        m.comes_up()
+        assert (m.hand == "side") == comes
+    }
+}
+
+test "what stands beside a thread is as wide as you draw it, or takes the whole page" {
+    let m = altered(TWO)?
+    m.on(.Put { spot: .Here, key: "beside", value: "700" })
+    assert m.root("data-vars").contains("--wide:700px")
+    m.on(.Put { spot: .Here, key: "beside", value: "" })
+    assert !m.root("data-vars").contains("--wide")
+    assert m.key("mod+alt+e") == .Some(.Full)
+    m.on(.Full)
+    assert m.root("class") == "app panel full in"
+    m.on(.Panel)
+    m.on(.Panel)
+    assert m.root("class") == "app panel in"
+}
+
+test "tests and what they lean on are told from other files by their names" {
+    let t = Tests.new()
+    for p in ["src/a_test.go", "tests/x.txt", "a/b.spec.ts", "spec/a.rb", "x/__mocks__/y.js", "FooTest.java", "a/testdata/b", "home.spec.ts-snapshots/a.png", "t/one.t", "Shop.Tests/A.cs", "pkg/ut_host/SVGTests.cpp"] { assert t.has(p) }
+    for p in ["src/a.go", "API_SPEC.md", "Latest.java", "docs/spec/readme.md", "contest.ts", "tests.lock/x", "package-lock.json", "SVGTests.cpp", "src/generated/a_test.go", "a.min.js"] { assert !t.has(p) }
+}

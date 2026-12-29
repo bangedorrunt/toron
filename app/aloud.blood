@@ -1,0 +1,43 @@
+/// An answer read aloud with a voice of the device: it can stop and go on, go back a sentence or skip one, and
+/// be faster or slower, while the page shows where it is.
+namespace app
+
+struct Reads { of: str, paused: bool = false }
+
+priv const SPEEDS: [str; 4] = ["0.75", "1", "1.25", "1.5"]
+
+fn Model.aloud(mut m: Model, of: str, does: str) {
+    match does {
+        "read" => {
+            // The same button ends it.
+            if m.reads is .Some(x) && x.of == of { m.reads = .None; m.hands("aloud stop"); return }
+            m.reads = .Some(Reads { of: of.clone() })
+            m.hands("aloud read $of")
+        }
+        "from" => { m.reads = .Some(Reads { of: of.clone() }); m.hands("aloud read $of") }
+        "over" => m.reads = .None
+        "stop" => { m.reads = .None; m.hands("aloud stop") }
+        "speed" => {
+            let now = m.pref("speed")
+            let next = SPEEDS[0].clone()
+            for i in 0..SPEEDS.len() { if SPEEDS[i] == now { next = SPEEDS[(i + 1) % SPEEDS.len()].clone() } }
+            m.on(.Put { spot: .Here, key: "speed", value: next })
+            m.hands("aloud speed")
+        }
+        _ => if m.reads.clone() is .Some(x) { m.reads = .Some(Reads { paused: if does == "pause" { true } else if does == "go" { false } else { x.paused }, ..x }); m.hands("aloud $does") }
+    }
+}
+
+priv fn act(name: str, what: str, does: str) -> Node { tool(name, what, .Aloud { of: "", does: does.clone() }) }
+
+fn aloud_bar(m: Model) -> Node {
+    let .Some(x) = m.reads else { return text("") }
+    el("div", "aloud g thick", [
+        icon("volume-2", if x.paused { "mute" } else { "shine" })
+        act("chevron-left", "The sentence before", "before")
+        if x.paused { act("play", "Go on reading", "go") } else { act("pause", "Stop for a moment", "pause") }
+        act("chevron-right", "The next sentence", "next")
+        el("button", "pk num", [text("${m.pref("speed")}×")]).with("aria-label", "How fast it reads").with("title", "How fast it reads").when("click", .Aloud { of: "", does: "speed" })
+        act("x", "Stop reading", "stop")
+    ]).with("role", "toolbar").with("aria-label", "Reading aloud").keyed("aloud")
+}

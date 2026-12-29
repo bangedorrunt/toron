@@ -1,0 +1,97 @@
+namespace toron
+
+test "the skills and commands in your own folder are named, and nothing else in it" {
+    provide { std.sys.MemFs } {
+        for (at, text) in [(".claude/skills/tidy/SKILL.md", "x"), (".claude/skills/half/notes.md", "x"), (".claude/commands/ship.md", "x"), (".claude/commands/ship.sh", "x"), (".agents/skills/draw/SKILL.md", "x"), (".config/opencode/commands/review.md", "x"), (".ssh/id.md", "x")] {
+            std.sys.Fs.make_dir_all("/h/${at[..std.text.rfind(at, "/") ?? 0]}")?
+            std.sys.Fs.write_atomic("/h/$at", std.bytes.of_str(text))?
+        }
+        let all = own_notes("/h")
+        all.sort()
+        assert all == ["~/.agents/skills/draw/SKILL.md", "~/.claude/commands/ship.md", "~/.claude/skills/tidy/SKILL.md", "~/.config/opencode/commands/review.md"]
+        assert own_notes("/nobody").is_empty()
+    }
+}
+
+/// A repository with these files in it, one commit for each.
+priv fn a_repo(files: Vec<(str, str)>) -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let at = ran("/tmp", ["mktemp", "-d"])?
+    let _ = git(at, ["init", "-q"])?
+    std.sys.Fs.make_dir_all("$at/house/run")?
+    std.sys.Fs.write("$at/.git/info/exclude", std.bytes.of_str("house\n"))?
+    for (file, words) in files {
+        if (try std.text.rfind(file, "/")) is .Ok(i) { std.sys.Fs.make_dir_all("$at/${file[..i]}")? }
+        std.sys.Fs.write("$at/$file", std.bytes.of_str(words))?
+        let _ = git(at, ["add", "-A"])?
+        let _ = git(at, ["commit", "-qm", "Adds $file\n\nWith a word on it."])?
+    }
+    at
+}
+
+test "words are found in the text of all files, with their case or as whole words or as a pattern, each where it stands" {
+    provide { std.sys.Host } {
+        try {
+            let at = a_repo([("src/a.rs", "let lamp = 1;\nlet Lamp2 = lamp + lamp;\n"), ("docs/ü ber.md", "Die Lampe: ü lamp\n"), ("blob", "lamp\0lamp")])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let where_in = grep(at, "$at/house", core.Sought { text: "lamp" })?
+            assert !where_in.more && where_in.why == "" && [(p.path.clone(), p.line, p.at.len()) for p in where_in.all] == [("docs/ü ber.md", 1, 2), ("src/a.rs", 1, 1), ("src/a.rs", 2, 3)]
+            for p in where_in.all { for s in p.at { assert std.text.lower(p.text[s.from..s.to].clone()) == "lamp" } }
+            assert [p.line for p in grep(at, "$at/house", core.Sought { text: "Lamp", exact: true })?.all] == [1, 2]
+            assert [p.at.len() for p in grep(at, "$at/house", core.Sought { text: "lamp", word: true })?.all] == [1, 1, 2]
+            let by = grep(at, "$at/house", core.Sought { text: "l[ae]t? \\w+ =", pattern: true })?
+            assert by.why == "" && [p.text[p.at[0].from..p.at[0].to].clone() for p in by.all] == ["let lamp =", "let Lamp2 ="]
+            // What is no pattern is looked for as it stands, and says so.
+            let odd = grep(at, "$at/house", core.Sought { text: "lamp + (", pattern: true })?
+            assert odd.why != "" && odd.all.is_empty()
+            assert grep(at, "$at/house", core.Sought { text: "nowhere" })? == core.Passages { all: [] } && grep(at, "$at/house", core.Sought { text: "  " })?.all.is_empty()
+            // An option of git is a word like any other.
+            assert grep(at, "$at/house", core.Sought { text: "--help" })?.all.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "of a very long line the place where the words stand is shown, and of very many places the first" {
+    provide { std.sys.Host } {
+        try {
+            let long = "${"ü".repeat(3000)}lamp${"x".repeat(3000)}"
+            let at = a_repo([("min.js", long), ("many", "lamp\n".repeat(90))])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let all = grep(at, "$at/house", core.Sought { text: "lamp" })?.all
+            assert all.len() == 91
+            for p in all { if p.path == "min.js" { assert p.text.len() <= 400 && p.text[p.at[0].from..p.at[0].to] == "lamp" } }
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "what landed is listed with its size, the last first, and each can be seen whole" {
+    provide { std.sys.Host } {
+        try {
+            let at = a_repo([("a", "1\n2\n"), ("a", "1\n3\n"), ("b", "x\n")])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let all = landings(at, "HEAD", 0)?
+            assert [(l.title.clone(), l.files, l.plus, l.minus) for l in all] == [("Adds b", 1, 1, 0), ("Adds a", 1, 1, 1), ("Adds a", 1, 2, 0)] && all[0].at > 0 && all[0].by != ""
+            assert [l.id.clone() for l in landings(at, "HEAD", 2)?] == [all[2].id.clone()]
+            let whole = landing(at, all[1].id)?
+            assert whole.starts_with("Adds a\n\nWith a word on it.") && whole.contains("-2\n+3")
+            for bad in ["HEAD", "--help", "", "0123456789012345678901234567890123456789"] { assert (try landing(at, bad)).is_err() }
+            // A file as it was then.
+            assert code_of(at, "$at/house", "${all[2].id}:a")? == "1\n2\n" && code_of(at, "$at/house", "a")? == "1\n3\n"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a file of the project comes byte for byte, as what it is, and what can't be shown is only kept" {
+    provide { std.sys.Host } {
+        try {
+            let at = a_repo([("a b/dot.png", "x"), ("page.html", "<script>1</script>")])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let raw: Vec<u8> = [0x89, 0x50, 0, 0xff, 0x0a, 0x0d, 0x0a]
+            std.sys.Fs.write("$at/a b/dot.png", raw)?
+            let _ = git(at, ["commit", "-qam", "Bytes"])?
+            assert raw_of(at, "$at/house", "a b/dot.png")? == raw
+            assert (std.sys.Fs.list("$at/house/run")?).is_empty()
+            for bad in ["nowhere", "../x", ".git/config", "a b"] { assert (try raw_of(at, "$at/house", bad)).is_err() }
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+    assert [kind_of(p) for p in ["A.PNG", "a.svg", "b.pdf", "c.mp4", "d.html", "e.exe", "Makefile"]] == ["image/png", "image/svg+xml", "application/pdf", "video/mp4", "text/html; charset=utf-8", "application/octet-stream", "application/octet-stream"]
+}

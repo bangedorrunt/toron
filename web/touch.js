@@ -33,18 +33,23 @@ export function moves(root, app) {
 
   // ---- around a change of the page
   let field // Where you were typing before something was laid over it.
+  let came = 0 // When this thread came up: what still loads then moves nothing, it just is there.
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
     const chat = $('.chat'), low = chat && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90
+    const high = chat?.scrollHeight
     const veil = $('.veil'), at = document.activeElement
     return () => {
       for (const [n, top] of rows) { if (!n.isConnected) continue; const d = top - n.getBoundingClientRect().top; if (d) glide(n, `translateY(${d}px)`) }
       const box = $('.page .comp')
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
-      if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
-      else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
+      if (now !== chat) came = performance.now()
+      if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
+      else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
+      // Whoever stands near the end goes along with what comes, and stays where they are while nothing does.
+      else if (now && (now !== chat || low && now.scrollHeight !== high)) now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over
@@ -82,6 +87,8 @@ export function moves(root, app) {
     const r = over.getBoundingClientRect()
     n.style.left = r.right + 14 + 'px'; n.style.top = Math.max(10, Math.min(r.top, innerHeight - n.offsetHeight - 10)) + 'px'
   }
+  // Once you press, you know what it is.
+  root.addEventListener('pointerdown', () => { clearTimeout(soon); if ($('.rests')) app.event('unrest', null) }, true)
   // ---- its menu comes with the other button of the mouse, or when a finger stays on it
   const menu = (c, x, y) => { last = { left: x, top: y, bottom: y, width: 0 }; clearTimeout(soon); app.event('menu', c) }
   root.addEventListener('contextmenu', ev => {
@@ -91,19 +98,43 @@ export function moves(root, app) {
     if (ev.pointerType !== 'touch') menu(c, ev.clientX, ev.clientY)
   })
 
-  // ---- the edge of the list
-  const LEAST = 220, MOST = 520
+  // ---- where you do something: in the thread, or in what stands beside it
+  let beside = false
+  for (const e of ['pointerdown', 'focusin']) root.addEventListener(e, ev => { const now = !!ev.target.closest?.('.beside'); if (now !== beside) app.event('aside', null, (beside = now) ? 'yes' : 'no') }, true)
+
+  // ---- lines of a change are taken by drawing along their numbers
+  root.addEventListener('pointerdown', ev => {
+    const a = ev.pointerType === 'mouse' && !ev.button && !ev.shiftKey && ev.target.matches?.('.l[data-row]>span') && ev.target.closest('.l')
+    if (!a) return
+    ev.preventDefault()
+    let z = a
+    const all = [...a.closest('.diff').querySelectorAll('.l[data-row]')], from = all.indexOf(a)
+    const go = m => {
+      const l = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('.l[data-row]'), to = all.indexOf(l)
+      if (to < 0 || l === z) return
+      z = l; all.forEach((x, i) => x.classList.toggle('draws', i >= Math.min(from, to) && i <= Math.max(from, to)))
+    }
+    const end = () => {
+      removeEventListener('pointermove', go); all.forEach(x => x.classList.remove('draws'))
+      if (z !== a) { app.event('click', a); app.event('shift+click', z); addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => removeEventListener('click', stop, true)) }
+    }
+    const stop = c => { c.stopPropagation(); c.preventDefault() }
+    addEventListener('pointermove', go); addEventListener('pointerup', end, { once: true })
+  })
+
+  // ---- the edge of the list, and that of what stands beside a thread
   root.addEventListener('pointerdown', ev => {
     const e = ev.target.closest?.('.edge')
     if (!e || ev.button) return
     ev.preventDefault(); e.setPointerCapture(ev.pointerId); root.classList.add('sizing')
-    const from = $('.side').getBoundingClientRect().right - ev.clientX
+    const left = e.matches('.left'), box = (left ? e.closest('.beside') : $('.side')).getBoundingClientRect(), name = left ? '--wide' : '--side'
+    const from = left ? box.right + (ev.clientX - box.left) : box.right - ev.clientX, least = left ? 340 : 220, most = left ? Math.max(340, innerWidth - 700) : 520
     let wide = 0
-    const go = m => { wide = Math.round(Math.max(LEAST, Math.min(MOST, from + m.clientX))); root.style.setProperty('--side', wide + 'px') }
-    const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty('--side')) }
+    const go = m => { wide = Math.round(Math.max(least, Math.min(most, left ? from - m.clientX : from + m.clientX))); root.style.setProperty(name, wide + 'px') }
+    const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty(name)) }
     e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
   })
-  root.addEventListener('dblclick', ev => { if (ev.target.closest?.('.edge')) app.event('wide', ev.target, '288') })
+  root.addEventListener('dblclick', ev => { const e = ev.target.closest?.('.edge'); if (e) app.event('wide', e, e.matches('.left') ? '' : '288') })
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {

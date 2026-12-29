@@ -29,7 +29,7 @@ priv fn stories() -> Vec<Story> {
         Story {
             word: "search", opens: "Two parts: count the calls of each caller, and answer kindly when there are too many."
             asks: "Should calls that are signed in count too?", choices: ["Only public ones", "Everybody"], about: "who is counted"
-            ends: "Public search takes 60 calls a minute from one caller now; the next one is told how long to wait."
+            ends: "Public search takes 60 calls a minute from one caller now; the next one is told how long to wait.\n\nThe counting is in `src/limit.rs`, and what a caller is told is in `src/http.rs:3`:\n\n| Who calls | A minute | Then |\n|:--|--:|:--|\n| **Anybody** | 60 | waits for the next one |\n| Signed in | no limit | |\n\nTry it with:\n\n```sh\ncargo test limit\n```"
             pieces: [
                 Piece { text: "Count the calls of each caller, a minute at a time", check: "cargo test limit", file: "src/limit.rs"
                     lines: "+/// Calls by caller in this minute.\n+pub struct Limit { seen: HashMap<IpAddr, (u64, u32)> }\n+\n+impl Limit {\n+    pub fn take(&mut self, who: IpAddr, minute: u64) -> bool {\n+        let one = self.seen.entry(who).or_default();\n+        if one.0 != minute { *one = (minute, 0) }\n+        one.1 += 1;\n+        one.1 <= 60\n+    }\n+}\n"
@@ -54,6 +54,11 @@ priv fn stories() -> Vec<Story> {
         }
         // What an automation has done over and over.
         Story { word: "broke", opens: "", asks: "", choices: [], about: "", ends: "Nothing broke since the last time: every check on main is green, and no issue came in.", pieces: [] }
+        // An answer that is drawn.
+        Story {
+            word: "hangs", opens: "", asks: "", choices: [], about: "", pieces: []
+            ends: "A search passes the limit first, and only what is over it is turned away:\n\n```mermaid\nflowchart LR\n  c([Caller]) --> l{Over 60?}\n  l -- no --> s[Search]\n  l -- yes --> w[Told to wait]\n  s --> d[(Notes)]\n```\n\nWhoever calls $$n$$ times waits $$60 - s$$ seconds. Try other limits:\n\n```page What a limit lets through\n<label>A minute: <input id=at type=range min=10 max=120 value=60> <b id=is>60</b></label>\n<p>Of 100 calls <b id=through>60</b> go through.</p>\n<script>at.oninput = () => { is.textContent = at.value; through.textContent = Math.min(100, at.value) }</script>\n```"
+        }
     ]
 }
 
@@ -73,6 +78,37 @@ priv fn Piece.patch(p: Piece) -> str {
     "diff --git a/$f b/$f\n${if gone { "deleted file mode 100644\n--- a/$f" } else if old { "--- a/$f" } else { "new file mode 100644\n--- /dev/null" }}\n+++ ${if gone { "/dev/null" } else { "b/$f" }}\n@@ -${if kept > 0 { "1,$kept" } else { "0,0" }} +${if gone { "0,0" } else { "1,$new" }} @@\n${p.lines}"
 }
 
+/// The files of the example, as they are once all is done.
+priv fn all_files() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        ("README.md", "# The example\n\nNothing here is real, but the app is.\n\n- `src/` holds what runs\n- `docs/callers.csv` who called how often\n")
+        ("docs/callers.csv", "Caller,Calls,Turned away\nAnybody,\"1,204\",31\nSigned in,860,0\n")
+        ("docs/look.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 120\" width=\"240\" height=\"120\"><rect width=\"240\" height=\"120\" rx=\"16\" fill=\"#0b3954\"/><circle cx=\"60\" cy=\"60\" r=\"30\" fill=\"#f2c14e\"/><path d=\"M110 80l30-40 30 40z\" fill=\"#5fad56\"/></svg>\n")
+    ]
+    for t in stories() { for one in t.pieces {
+        let text = ""
+        for l in one.lines.split("\n") { if !l.starts_with("-") && l != "" { text.push("${l[1..]}\n") } }
+        if text != "" && !out.any({ x => x.0 == one.file }) { out.push((one.file.clone(), text)) }
+    } }
+    out
+}
+
+/// What landed in the example, the last first.
+priv fn Scene.landings(s: Scene, now: i64) -> Vec<core.Landing> {
+    let out: Vec<core.Landing> = []
+    let n = s.world.programs.len()
+    while n > 0 {
+        n -= 1
+        let p = s.world.programs[n]
+        if !(p.stage is .Landed) { continue }
+        let .Paid { said } = s.world.asks[p.asks[0]].end else { continue }
+        let l = core.Landing { id: said.clone(), at: now, by: "toron", title: s.world.asks[p.asks[0]].text.clone(), files: 1 }
+        for x in p.patch.split("\n") { if x.starts_with("+") && !x.starts_with("+++") { l.plus += 1 }; if x.starts_with("-") && !x.starts_with("---") { l.minus += 1 } }
+        out.push(l)
+    }
+    out
+}
+
 /// Something that happens, told to the feed when the rules take it.
 fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool {
     if s.world.step(x) is .Some(_) { return false }
@@ -85,7 +121,8 @@ fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool {
 priv fn Scene.says(mut s: Scene, seat: u64, one: core.Said) { s.hands[seat].said.push("${std.json.encode(one)}\n") }
 
 fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
-    match parts[0] {
+    let whole = parts[0].split("?")
+    match whole[0] {
         "tell" => {
             let x = std.json.decode<core.In>(body) ?? return no("not something to say")
             if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: s.world.timed(now, id, set, s.zone) catch { flow.NoTime { why } => return no(why) }, post: post.clone() }) }
@@ -102,9 +139,35 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
         }
         "pane" => { let k = std.text.parse_u64(parts[1]) ?? 0; fine(if k < s.hands.len() && !(s.world.seats[k].at is .Off) { s.screen(k) } else { "" }) }
         "code" => {
-            let names: Vec<str> = ["README.md"]
-            for t in stories() { for one in t.pieces { names.push(one.file.clone()); if one.file == body { let out = ""; for l in one.lines.split("\n") { if !l.starts_with("-") && l != "" { out.push("${l[1..]}\n") } }; return fine(out) } } }
+            // As a commit left it, it is what it is.
+            let what = if body.contains(":") { body[(std.text.find(body, ":") ?? 0) + 1..].clone() } else { body.clone() }
+            let names: Vec<str> = []
+            for (path, text) in all_files() { if path == what { return fine(text) }; names.push(path.clone()) }
+            names.sort()
             fine(if body == "." { std.text.join(names, "\n") } else { "# Not part of the example\n" })
+        }
+        "grep" => {
+            let q = std.json.decode<core.Sought>(body) ?? return no("what?")
+            let out = core.Passages { all: [] }
+            for (path, text) in all_files() {
+                let lines = text.split("\n")
+                for n in 0..lines.len() {
+                    let (hay, what) = if q.exact { (lines[n].clone(), q.text.clone()) } else { (std.text.lower(lines[n]), std.text.lower(q.text)) }
+                    let at: Vec<core.Span> = []
+                    let i: u64 = 0
+                    while what != "" { i = std.text.find_from(hay, what, i) ?? break; at.push(core.Span { from: i, to: i + what.len() }); i += what.len() }
+                    if !at.is_empty() { out.all.push(core.Passage { path: path.clone(), line: n + 1, text: lines[n].clone(), at }) }
+                }
+            }
+            fine(std.json.encode(out))
+        }
+        "raw" => { let path = ""; let _ = try std.url.decode_segment(if whole.len() > 1 { whole[1].split("&")[0]["at=".len()..] } else { "" }, mut path); for (p, text) in all_files() { if p == path { return fine(text) } }; no("This file is not there.") }
+        "landed" if parts.len() == 1 => fine(std.json.encode(s.landings(now)))
+        "landed" => { for p in s.world.programs { if s.world.asks[p.asks[0]].end is .Paid { said } && said == parts[1] { return fine("${s.world.asks[p.asks[0]].text}\u{1E}\n${p.patch}") } }; no("There is no such commit.") }
+        "shown" => {
+            let (a, n) = (std.text.parse_u64(parts[1]) ?? ~0, std.text.parse_u64(parts[2].split("?")[0]) ?? ~0)
+            let all: Vec<(str, str)> = if a < s.world.asks.len() && s.world.asks[a].end is .Paid { said } { flow.pages_in(said) } else { [] }
+            if n < all.len() { fine(flow.page_of(all[n].0, all[n].1, parts[2].ends_with("dark"))) } else { no("This page is not there.") }
         }
         "act" => { if body != "" { s.act = body.clone() }; fine(if s.act == "" { "" } else { "${s.act}\n$$ ${s.act}\nIn this example nothing is run. In the app it runs here, on the code as it is with every green change." }) }
         "when" => {

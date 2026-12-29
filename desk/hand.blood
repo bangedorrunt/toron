@@ -6,7 +6,7 @@ namespace desk
 fn Desk.tell(mut d: Desk, i: u32, event: str, value: str = "") -> bool needs { std.sys.Clock } {
     let way = d.page.way(i)
     let msg = d.shown.meant(way.view_of(), event) ?? return false
-    d.does(if event == "input" || event == "change" { msg.saying(value) } else { msg })
+    d.does(if ["input", "change", "file"].any({ x => x == event }) { msg.saying(value) } else { msg })
     true
 }
 fn Desk.does(mut d: Desk, move msg: app.Msg) needs { std.sys.Clock } {
@@ -67,7 +67,7 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
                 return
             }
             let at: Option<u32> = if d.page.hit(x, y) is .Some(k) { d.page.roller(k, dy) } else { .None }
-            if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy) }
+            if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy); d.nears() }
         }
         .Key { key, mods } => d.key(key, mods)
         .Text { text } => d.letters(text)
@@ -85,6 +85,7 @@ fn Desk.roll(mut d: Desk, i: u32, to: f32) {
     d.page.bits[i.to_u64()].rolled = to
     d.rolled.insert(d.page.name(i), to)
     d.point()
+    d.stands()
 }
 
 /// Sees anew what the pointer is over.
@@ -171,71 +172,62 @@ pub fn Desk.press(mut d: Desk, i: u32) needs { std.sys.Clock, std.sys.Fs, std.sy
     d.choice = .None
     if b.link != "" { let _ = try ui.desktop.open_url(b.link); return }
     if b.tag == "select" { if !was { d.choose(e) }; return }
-    if said_of(e, "data-copy") is .Some(_) || b.has("copy") {
-        for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { let _ = ui.engine.host_clipboard_write(d.window, plain(x)); break } }
-        return
-    }
-    if said_of(e, "data-quote") is .Some(_) { for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { d.quote(plain(x)); break } }; return }
+    if b.does != "" { d.answers(i, b.does, some); return }
     if said_of(e, "data-attach") is .Some(to) { d.attach(to); return }
     if was { d.stale = true }
     d.pressed = d.tell(i, "click")
 }
 
-/// The answer in a message, as words alone.
-fn plain(e: app.El) -> str {
-    for k in e.kids { if k is .El(x) && x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" md ") }) { for (n, v) in x.attrs { if n == "html" { return words_of(nodes_of(v)) } }; return words_in(k) } }
-    for k in e.kids { if k is .El(x) { let s = plain(x); if s != "" { return s } } }
-    ""
-}
-priv fn words_of(all: Vec<app.Node>) -> str {
-    let out = ""
-    for n in all {
-        match n {
-            .Text(s) => out.push(s)
-            .El(e) => {
-                let block = ["p", "li", "pre", "h1", "h2", "h3", "h4", "tr", "blockquote", "br", "ul", "ol"].any({ t => t == e.tag })
-                if e.tag == "li" { out.push("- ") }
-                out.push(words_of(e.kids))
-                if block && !out.ends_with("\n") { out.push("\n") }
+/// What a part of an answer does. A picture and what cannot be drawn here go to the browser of this machine.
+priv fn Desk.answers(mut d: Desk, i: u32, what: str, way: Vec<app.El>) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let gap = std.text.find(what, " ") ?? return
+    let rest = what[gap + 1..].clone()
+    let words = if d.page.near(i, { b => b.has("code") || b.has("tbl") }) is .Some(k) { d.page.words_under(k, "pre") } else { "" }
+    match what[..gap] {
+        "file" => d.does(.Ref(rest))
+        "thread" => d.does(.Open("#thread=$rest"))
+        _ => match rest {
+            "copy" => { let _ = ui.engine.host_clipboard_write(d.window, words) }
+            "run" => d.does(.RunLine(words))
+            "wrap" => d.does(.Put { spot: .Here, key: "code_wrap", value: if d.model.yes("code_wrap") { "no" } else { "yes" } })
+            "table" => {
+                let said = ""
+                for e in way { if said_of(e, "html") is .Some(h) { said = h } }
+                let nth: u64 = 0
+                for k in 0..i { if d.page.bits[k.to_u64()].does == "do table" && d.page.way(k) == d.page.way(i) { nth += 1 } }
+                let _ = ui.engine.host_clipboard_write(d.window, app.table_of(said, "markdown", nth))
             }
+            "large" => { for k in d.page.bits[i.to_u64()].kids { let at = d.page.bits[k.to_u64()].hint.clone(); if at != "" { let _ = try ui.desktop.open_url(if at.contains("://") { at } else { "http://127.0.0.1:${d.line.port}/$at" }) } } }
+            _ => {}
         }
     }
-    out
+    d.stale = true
 }
 
-/// The composer, where there is one.
+/// The composer, where there is one./// The composer, where there is one.
 fn Desk.composer(d: Desk) -> Option<u32> { for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "textarea" && d.page.near(i.to_u32(), { b => b.has("comp") }) is .Some(_) { return .Some(i.to_u32()) } }; .None }
 
-fn Desk.quote(mut d: Desk, said: str) needs { std.sys.Clock } {
-    let i = d.composer() ?? return
-    d.enter(i)
-    let .Some(t) = d.typing.clone() else { return }
-    let lines = [if l == "" { ">" } else { "> $l" } for l in said.trim().clone().split("\n")]
-    t.go(0, false)
-    t.put("${std.text.join(lines, "\n")}\n\n")
-    d.typed(t)
-}
-
-/// Lets you pick files, which toron keeps; the field gets the words that speak of them.
+/// Lets you pick files, which toron keeps; they go along with what is in the field.
 fn Desk.attach(mut d: Desk, to: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.desktop.Host } {
     let i = d.composer() ?? return
     let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { allows_multiple: true }) catch { _ => return }
     let .Some(files) = picked else { return }
     d.enter(i)
-    for f in files {
-        let bytes = std.sys.Fs.read(f) catch { _ => { d.model.word = "$f cannot be read."; continue } }
-        let name = ""
-        for c in std.bytes.of_str(std.path.file_name(f) ?? "file") { name.push(if std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' || c == '_' { std.text.from_utf8_lossy([c]) } else { "_" }) }
-        match d.line.ask("POST", "$to/files/$name", bytes) {
-            .Some((code, said)) => if code / 100 == 2 {
-                let .Some(t) = d.typing.clone() else { return }
-                t.put("${if t.at > 0 && t.text.byte(t.at - 1) != '\n' { "\n" } else { "" }}$said\n")
-                d.typed(t)
-            } else { d.model.word = if code == 413 { "$name is too big: 20 MB is the most." } else { said.clone() } }
-            .None => { d.model.word = "toron does not answer. The file is not attached." }
-        }
+    for f in files { d.brings(to, i, f) }
+}
+/// Hands the file at `path` over, to go along with what is in the field `i`.
+fn Desk.brings(mut d: Desk, to: str, i: u32, path: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let called = std.path.file_name(path) ?? "file"
+    let bytes = std.sys.Fs.read(path) catch { _ => { d.model.word = "$path cannot be read."; return } }
+    let name = ""
+    for c in std.bytes.of_str(called) { name.push(if std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' || c == '_' { std.text.from_utf8_lossy([c]) } else { "_" }) }
+    let id = "${std.time.wall_ns()}"
+    if !d.tell(i, "file", "$id 0 $called") { return }
+    let how = match d.line.ask("POST", "$to/files/$name", bytes) {
+        .Some((code, said)) => if code / 100 == 2 { "there $said" } else { d.model.word = if code == 413 { "$called is too big: 20 MB is the most." } else { said.clone() }; "gone" }
+        .None => { d.model.word = "toron does not answer. The file is not attached."; "gone" }
     }
-    d.stale = true
+    d.does(.File { to: .New, said: "$id $how" })
 }
 
 /// Shows what there is to choose, as the app's own menus look.
@@ -267,6 +259,8 @@ fn Desk.letters(mut d: Desk, text: str) needs { std.sys.Clock, std.sys.Fs, std.s
     if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(text); return }
     let .Some(t) = d.typing.clone() else { let _ = d.key_means(text); return }
     t.mark = ""
+    // A mark that is typed while words are chosen goes round them.
+    if t.tall && t.from != t.at && ["`", "*", "_"].any({ x => x == text }) { d.marks_round(t, text); return }
     t.put(text)
     let (tall, at, whole) = (t.tall, t.at, t.text.clone())
     d.typed(t)
@@ -274,6 +268,14 @@ fn Desk.letters(mut d: Desk, text: str) needs { std.sys.Clock, std.sys.Fs, std.s
     // An `@` after a gap names something, and a `/` alone asks what can be done from here.
     if tall && text == "@" && (at == 1 || whole.byte(at - 2) == ' ' || whole.byte(at - 2) == '\n') { let _ = d.tell(i, "mention") }
     if tall && whole == "/" { let _ = d.tell(i, "slash") }
+}
+fn Desk.marks_round(mut d: Desk, move t: Typing, mark: str) needs { std.sys.Clock } {
+    let (a, z) = t.span()
+    let e = flow.marks(t.text, a, z, mark)
+    let long = e.words.len() - (if e.words.starts_with(mark) && e.at > e.start { 2 * mark.len() } else { 0 })
+    t.edit(e)
+    t.at += long
+    d.typed(t)
 }
 fn Desk.typing_way(d: Desk) -> Vec<u64> { if d.typing is .Some(t) { t.way.clone() } else { [] } }
 
@@ -300,6 +302,8 @@ fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, st
         if key is .Escape { d.marks = .None; d.stale = true; return }
     }
     if d.choice is .Some(_) && key is .Escape { d.choice = .None; d.stale = true; return }
+    // In a list a line goes in or out; anywhere else it is on to the next.
+    if key is .Tab && !mod && !mods.opt && d.typing.clone() is .Some(t) && t.tall { let (a, z) = t.span(); if flow.move_items(t.text, a, z, !mods.shift) is .Some(e) { t.edit(e); d.typed(t); return } }
     if key is .Tab { d.next(mods.shift); return }
     // Through a menu with the arrows.
     if (key is .Up | .Down) && d.page.first("menu") is .Some(m) {
@@ -316,13 +320,24 @@ fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, st
     }
     if (key is .Enter | .Space) && !mod && d.page.ring is .Some(i) { d.press(i); return }
     if d.typing.clone() is .Some(t) && d.page.at(t.way) is .Some(i) {
-        if key is .Enter && mod { let _ = d.tell(i, "mod+Enter"); return }
-        if !mod && !mods.shift && d.tell(i, name) { return }
+        if key is .Enter && mod { if !d.tell(i, name) { let _ = d.key_means(name) }; return }
+        if t.tall && t.from != t.at { for (one, mark) in [("mod+b", "**"), ("mod+i", "*"), ("mod+e", "`")] { if name == one && !(mods.ctrl && std.os.target() is .MacOs) { d.marks_round(t, mark); return } } }
+        // Up and down go through the words first.
+        let stays = t.tall && (key is .Up | .Down) && !d.at_edge(t, i, key is .Up)
+        if !mod && !mods.shift && !mods.opt && !stays && d.tell(i, name) { return }
+        if mods.opt && (key is .Up | .Down | .Enter) && d.key_means(name) { return }
         if key is .Escape { if !d.key_means("Escape") { d.leave() }; return }
         if d.edits(t, i, key, mods) { return }
         if !mod { return }
     }
     let _ = d.key_means(name)
+}
+
+/// Whether the place in the words is on the first row, or on the last.
+fn Desk.at_edge(mut d: Desk, t: Typing, i: u32, first: bool) -> bool needs { ui.WindowHost } {
+    let rows = d.page.bits[i.to_u64()].rows.clone()
+    let (row, _) = d.ruler.spot(t.text, rows, t.at, d.page.look(i))
+    if first { row == 0 } else { row + 1 >= rows.len() }
 }
 
 /// What a key does in a field. Whether it does anything there.
@@ -353,7 +368,10 @@ fn Desk.edits(mut d: Desk, move t: Typing, i: u32, key: ui.KeyIn, mods: ui.Mods)
         .End => t.go(end, mods.shift)
         .Backspace => t.drop(if edge { rows[row].0 } else if word { word_before(t.text, t.at) } else { before(t.text, t.at) })
         .Delete => t.drop(if word { word_after(t.text, t.at) } else { after(t.text, t.at) })
-        .Enter => { if !t.tall { return false }; t.put("\n") }
+        .Enter => {
+            if !t.tall { return false }
+            if t.from == t.at && flow.new_line(t.text, t.at) is .Some(e) { t.edit(e) } else { t.put("\n") }
+        }
         .Char { ch } => {
             if !(mods.cmd || mods.ctrl) { return false }
             match if ch < 128 { std.text.ascii_lower(ch.to_u8()) } else { 0u8 } {

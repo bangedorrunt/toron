@@ -1,0 +1,67 @@
+namespace toron
+
+/// One agent on `model` in `h` that has had a turn and rests.
+priv fn rested(mut h: House, model: str) needs { std.sys.Fs, std.sys.Random } fails { HouseError, std.sys.IoError } {
+    h.tell(1, .Join { name: "ada", role: .Captain, model: model.clone() })?
+    h.tell(1, .Called(1))?
+    let epoch = h.world.seats[1].epoch
+    h.hands.lives.push(Life { request: 1, seat: 1, epoch })
+    h.tell(2, .TurnStart { seat: 1, epoch })?
+    h.tell(3, .TurnEnd { seat: 1, epoch })?
+    h.tell(4, .Listen { seat: 1, epoch, on: true })?
+    std.sys.Fs.make_dir_all(std.path.parent(h.session_file(1)) ?? ".")?
+    std.sys.Fs.write(h.session_file(1), std.bytes.of_str("s1"))?
+}
+
+test "a memory is shortened once at rest: by its plugin, or for Claude Code as it starts again" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        let h = House.open("/open", "/repo", "x", 1)?
+        defer House.close(move h)
+        rested(mut h, "opencode:x/y")?
+        assert h.minds(5, 1, "less")? && h.shortens(1) && !h.shortens(1)
+        assert !h.minds(5, 1, "other")? && !h.minds(5, 9, "less")? && !h.minds(5, core.YOU, "less")?
+    }
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        let h = House.open("/claude", "/repo", "x", 1)?
+        defer House.close(move h)
+        rested(mut h, "claude:opus")?
+        assert h.minds(5, 1, "less")? && !h.shortens(1)
+        h.watch_minds(6)?
+        assert h.world.seats[1].at is .Off && h.hands.less.is_empty()
+        // It starts again with that, and only that once.
+        h.tell(7, .Called(1))?
+        let again = h.launch(1, 7717, "toron").argv
+        assert again[again.len() - 1] == "/compact" && again.contains("--resume")
+        assert !h.launch(1, 7717, "toron").argv.contains("/compact")
+    }
+}
+
+test "one that has had no turn has nothing to shorten, and one that begins afresh knows its last session no more" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        let h = House.open("/f", "/repo", "x", 1)?
+        defer House.close(move h)
+        rested(mut h, "claude:opus")?
+        assert h.minds(5, 1, "less")? && h.minds(6, 1, "fresh")?
+        assert h.world.seats[1].at is .Off && h.hands.less.is_empty() && !std.sys.Fs.exists(h.session_file(1))?
+        assert !h.minds(7, 1, "less")?
+        assert h.launch(1, 7717, "toron").argv.contains("--session-id")
+    }
+}
+
+test "what is much is shortened by itself after a rest, when you want that, and not twice for the same" {
+    for (wants, held, after, does) in [(true, 250_000u64, 200_000i64, true), (false, 250_000, 200_000, false), (true, 150_000, 200_000, false), (true, 250_000, 100_000, false)] {
+        provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+            let h = House.open("/t", "/repo", "x", 1)?
+            defer House.close(move h)
+            rested(mut h, "opencode:x/y")?
+            h.show(1, std.bytes.of_str(std.json.encode(core.Said { kind: "use", id: "u", read: held })).view_of())
+            h.hands.heard(1, 1_000)
+            h.hands.tidies = wants
+            h.watch_minds(1_000 + after)?
+            assert h.hands.less.contains(1) == does
+            assert h.shortens(1) == does
+            h.watch_minds(2_000 + after)?
+            assert h.hands.less.is_empty()
+        }
+    }
+}

@@ -60,6 +60,7 @@ pub fn World.says(w: World, x: In) -> str {
         .Go(ask) => "you let the plan for $ask start"
         .Behind { program, of } => "program $program waits for program $of"
         .Release(seat) => "${w.seat_name(seat)}'s waiting work goes to whoever is free"
+        .Ask { parent: .Some(p), to: .None, kind: .Note, text, .. } => "you say $p in other words: ${short_line(text)}"
         .Ask { by, to, text, .. } => "${w.seat_name(by)} to ${if to is .None { "any crew" } else { w.name(to) }}, ${w.kind_word(w.asks.len() - 1)} ${w.asks.len() - 1}: ${short_line(text)}"
         .Answer { by, ask, ok, text, .. } => "${w.seat_name(by)} on $ask, answered${if ok { "" } else { " with no" }}: ${short_line(text)}"
         .Drop { by, ask, why, .. } => "${w.seat_name(by)} on $ask, dropped: ${short_line(why)}"

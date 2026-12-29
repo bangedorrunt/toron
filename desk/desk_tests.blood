@@ -6,7 +6,7 @@ priv fn example_desk(wide: f32, tall: f32) -> Desk needs { std.sys.Clock, std.sy
     let d = Desk.new("web")?
     d.wide = wide; d.tall = tall
     d.play()
-    d.draw(0)
+    for _ in 0..3 { if d.stale { d.draw(0) } }
     d
 }
 priv fn Desk.box_of(d: Desk, class: str) -> (f32, f32, f32, f32) { d.page.rect(d.page.first(class) ?? 0) }
@@ -96,6 +96,31 @@ test "what is typed reaches the thread, Enter sends it, and Escape leaves" {
     } }
 }
 
+test "lists go on, marks go round, and a file goes along with what is typed" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1440.0, 900.0)?
+        d.on(.Text { text: "- one" }); d.draw(0)
+        d.on(.Key { key: .Enter, mods: ui.Mods { shift: true } }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- "
+        d.on(.Text { text: "two" }); d.draw(0)
+        d.on(.Key { key: .Tab, mods: ui.Mods {} }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n  - two" && t.at == t.text.len()
+        d.on(.Key { key: .Tab, mods: ui.Mods { shift: true } }); d.draw(0)
+        for _ in 0..3u64 { d.on(.Key { key: .Left, mods: ui.Mods { shift: true } }) }
+        d.draw(0)
+        d.on(.Text { text: "`" }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- `two`" && t.marked() == "two"
+        d.on(.Text { text: "2" }); d.draw(0)
+        assert d.typing is .Some(t) && t.text == "- one\n- `2`"
+        // Nobody answers here, so the file is not there, and that is said.
+        let at = "/tmp/toron-desk-${std.time.wall_ns()}.txt"
+        std.sys.Fs.write_atomic(at, std.bytes.of_str("x"))?
+        d.brings("p/1", d.composer() ?? 0, at)
+        d.draw(0)
+        assert d.model.word != "" && d.model.fetching.is_empty() && d.typing is .Some(t) && t.text.starts_with("- one")
+    } }
+}
+
 test "letters that come faster than the page is drawn go where the first one led" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
         let d = example_desk(1440.0, 900.0)?
@@ -126,7 +151,7 @@ test "words of a thread are marked by a hand and copied, a broken line as one" {
         let all: Vec<u32> = []
         d.page.read(d.page.first("page") ?? 0, mut all)
         let long = 0u32
-        for i in all { if d.page.near(i, { b => b.has("msg") }) is .Some(_) && d.page.bits[d.page.bits[i.to_u64()].up.to_u64()].runs.len() > 1 && d.page.rect(i).1 > 100.0 && d.page.hit(d.page.rect(i).0 + 20.0, d.page.rect(i).1 + 8.0) == .Some(i) { long = i; break } }
+        for i in all { if d.page.near(i, { b => b.has("md") }) is .Some(_) && d.page.bits[d.page.bits[i.to_u64()].up.to_u64()].runs.len() > 1 && d.page.rect(i).1 > 100.0 && d.page.hit(d.page.rect(i).0 + 20.0, d.page.rect(i).1 + 8.0) == .Some(i) { long = i; break } }
         assert long > 0
         let (x, y, _, h) = d.page.rect(long)
         d.on(.Down { x: x + 20.0, y: y + h / 2.0, clicks: 3, shift: false })
@@ -207,7 +232,7 @@ test "what is new comes in, the mark goes along, and all of it ends where the pa
 }
 
 test "an answer is copied as words" {
-    assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
+    assert app.written_as("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>") == "Two **things**:\n\n- one\n- a \\<b>\n\nx\ny"
 }
 
 test "the crew is chosen from the message box" {
@@ -217,3 +242,91 @@ test "the crew is chosen from the message box" {
         assert d.clicks("All about its crew") && d.model.at is .Captain { .. } && d.model.menu is .None
     } }
 }
+
+test "what the app goes to comes into sight, there is a way to the end, and your messages lead there" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1100.0, 560.0)?
+        assert d.clicks("Queue edits made")
+        let chat = d.page.first("chat") ?? 0
+        let full = d.page.bits[chat.to_u64()].full - d.page.bits[chat.to_u64()].h
+        assert full > 300.0 && !d.below && d.page.bits[chat.to_u64()].rolled > full - 2.0
+        // To your message, which is above all that came of it.
+        d.model.on(.See("ask 0"))
+        d.stale = true
+        for _ in 0..3 { if d.stale { d.draw(0) } }
+        let mine = 0u32
+        for i in 0..d.page.bits.len() { if d.page.bits[i].name == "ask 0" { mine = i.to_u32() } }
+        let (_, y, _, h) = d.page.rect(mine)
+        assert mine > 0 && y > 0.0 && y + h < 560.0 && d.below && d.near == "ask 0"
+        assert d.page.bits.any({ b => b.class.contains(" tail ") && b.class.contains(" up ") })
+        d.model.on(.End)
+        d.stale = true
+        for _ in 0..3 { if d.stale { d.draw(0) } }
+        assert !d.below && !d.page.bits.any({ b => b.class.contains(" tail ") && b.class.contains(" up ") })
+        // Words that were found are gone to as well.
+        d.model.on(.Hunt)
+        d.model.on(.Within("queue edits"))
+        d.stale = true
+        for _ in 0..3 { if d.stale { d.draw(0) } }
+        assert d.below && d.page.bits.any({ b => b.name == "mark" })
+    } }
+}
+
+test "an answer is read a sentence at a time, without its code, and stops when you say so" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let d = example_desk(1100.0, 700.0)?
+        d.page = page_of(mut d.sheet, app.html("div", "md", "<p>It works. Try it!</p><pre><code>rm -r x</code></pre><ul><li>One</li><li>Two: three</li></ul>"), [], app.Clocks {})
+        assert sentences(d.page.said_in(d.page.first("md") ?? 0)) == ["It works.", "Try it!", "One", "Two:", "three"]
+        // A voice of our own stands in for the one of the Mac: it writes down what it is given.
+        let dir = ran(["mktemp", "-d"]).trim()
+        std.sys.Fs.write("$dir/say", std.bytes.of_str("#!/bin/sh\nshift 3\necho \"$$1\" >> $dir/said\n"))?
+        let _ = ran(["chmod", "+x", "$dir/say"])
+        d.voice_with = "$dir/say"
+        d.voice.parts = ["one.", "two.", "three."]
+        d.model.on(.Aloud { of: "end 0", does: "read" })
+        d.voice.asked = "read"
+        for _ in 0..100 { if !d.listens() { break }; std.time.sleep(std.time.millis(30)) }
+        assert std.sys.Fs.read_text("$dir/said")? == "one.\ntwo.\nthree.\n" && !d.voice.goes
+        // One that takes long ends at once.
+        std.sys.Fs.write("$dir/say", std.bytes.of_str("#!/bin/sh\nexec sleep 60\n"))?
+        d.voice.at = 0
+        d.voice.asked = "read"
+        assert d.listens()
+        std.time.sleep(std.time.millis(150))
+        let pid = std.sys.Fs.read_text("${d.voice_dir}/pid")?.trim()
+        d.voice.asked = "stop"
+        assert !d.listens()
+        std.time.sleep(std.time.millis(100))
+        assert ran(["sh", "-c", "ps -o stat= -p $pid | grep -v Z | wc -l"]).trim() == "0"
+        let _ = ran(["rm", "-rf", dir, d.voice_dir.clone()])
+    }
+}
+
+priv fn ran(argv: Vec<str>) -> str needs { std.sys.Process } { says(argv) }
+
+test "the start of a long thread comes when you near it, and what you look at stays where it was" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = example_desk(1100.0, 560.0)?
+        assert d.clicks("Queue edits made")
+        let at = std.time.wall_ns() / 1_000_000
+        assert d.model.feed("1 {\"at\":$at,\"x\":{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"More 0\",\"after\":[0],\"plan\":false}},\"once\":\"\"}")
+        let first = d.model.rooms[0].world.asks.len() - 1
+        for k in 0..40 {
+            if k > 0 { assert d.model.feed("1 {\"at\":${at + k.to_i64()},\"x\":{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"More $k\",\"after\":[${first + k - 1}],\"plan\":false}},\"once\":\"\"}") }
+            assert d.model.feed("1 {\"at\":${at + k.to_i64()},\"x\":{\"Answer\":{\"by\":0,\"epoch\":0,\"ask\":${first + k},\"ok\":true,\"text\":\"Done $k\"}},\"once\":\"\"}")
+        }
+        d.model.on(.End)
+        d.stale = true
+        for _ in 0..3 { if d.stale { d.draw(0) } }
+        assert d.page.first("earlier") is .Some(_) && !d.page.bits.any({ b => b.name == "ask ${first + 10}" })
+        let chat = d.page.first("chat") ?? 0
+        d.roll(chat, 200.0)
+        d.nears()
+        // The first of those that were drawn is where it was, and there is more above it.
+        let name = "ask ${first + 20}"
+        let y = d.top_of(name)
+        for _ in 0..3 { if d.stale { d.draw(0) } }
+        assert y > -9000.0 && d.page.bits.any({ b => b.name == "ask ${first + 10}" }) && (d.top_of(name) - y).abs() < 1.5
+    } }
+}
+priv fn Desk.top_of(d: Desk, name: str) -> f32 { for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { return d.page.rect(i.to_u32()).1 } }; -9999.0 }

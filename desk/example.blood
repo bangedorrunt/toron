@@ -43,7 +43,8 @@ fn Desk.clicks(mut d: Desk, words: str) -> bool needs { std.sys.Clock, std.sys.F
     let (x, y) = d.middle(words) ?? return false
     d.on(.Down { x, y, clicks: 1, shift: false })
     d.on(.Up { x, y })
-    if d.stale { d.draw(d.window) }
+    // What the page says of where you are in it comes with the next look.
+    for _ in 0..3 { if d.stale { d.draw(d.window) } }
     true
 }
 /// Fills the app with the projects of the example, as after a morning's work.

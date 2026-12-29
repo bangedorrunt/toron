@@ -1,0 +1,516 @@
+/// The kinds of diagrams that are no boxes: who says what to whom, parts of a whole, plans over time, and charts.
+namespace app
+
+// Who says what to whom
+
+priv struct Actor { id: str, name: Vec<str>, person: bool = false, x: i64 = 0, w: i64 = 0, on: Vec<i64> = [] }
+/// `how` is `say`, `note`, `open`, `else`, `close`, `on` or `off`.
+priv struct Beat { how: str, a: u64 = 0, b: u64 = 0, text: Vec<str> = [], line: str = "e", tip: str = "", both: bool = false, side: str = "" }
+priv const ARROWS: [(str, str, str); 10] = [("<<-->>", "dots", "arrow"), ("<<->>", "e", "arrow"), ("-->>", "dots", "arrow"), ("->>", "e", "arrow"), ("--x", "dots", "cross"), ("-x", "e", "cross"), ("--)", "dots", "vee"), ("-)", "e", "vee"), ("-->", "dots", ""), ("->", "e", "")]
+priv const FRAMES: [str; 7] = ["loop", "alt", "opt", "par", "critical", "break", "rect"]
+
+priv fn actor(mut all: Vec<Actor>, id: str) -> u64 { for i in 0..all.len() { if all[i].id == id { return i } }; all.push(Actor { id: id.clone(), name: label(id, 160) }); all.len() - 1 }
+
+fn talk_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let who: Vec<Actor> = []
+    let beats: Vec<Beat> = []
+    let boxes: Vec<(str, str, u64, u64)> = []
+    let open: Vec<str> = []
+    let count = false
+    for l in lines {
+        let first = l.split(" ")[0].split(":")[0].clone()
+        let rest = l[std.num.min(first.len(), l.len())..].trim()
+        if first == "participant" || first == "actor" || first == "create" || first == "destroy" {
+            if first == "destroy" { continue }
+            let said = if first == "create" { rest.replace("participant ", "").replace("actor ", "") } else { rest }
+            let i = if { let i: Option<u64> = try std.text.find(said, " as "); i } is .Some(i) { i } else { said.len() }
+            let id = said[..i].clone().split("@{")[0].trim()
+            let n = actor(mut who, id)
+            who[n].person = first == "actor" || l.starts_with("create actor")
+            if i < said.len() { who[n].name = label(said[i + 4..].clone(), 160) }
+            continue
+        }
+        if first == "autonumber" { count = rest != "off"; continue }
+        if first == "title" { if rest != "" { k.say("t", 0, -34, "start", if rest.starts_with(":") { rest[1..].trim() } else { rest }) }; continue }
+        if first == "box" { open.push("box"); let color = rest.split(" ")[0].clone(); let named = color.starts_with("rgb") || ["transparent", "aqua", "purple", "green", "blue", "red", "yellow", "orange", "gray", "grey", "pink", "lightblue", "lightgreen"].any({ c => std.text.lower(color) == c }); boxes.push((if named { rest[color.len()..].trim() } else { rest.clone() }, if named && !color.starts_with("rgb") { color } else { "" }, who.len(), who.len())); continue }
+        if FRAMES.any({ f => f == first }) { open.push(first.clone()); beats.push(Beat { how: "open", text: label(rest, 400), side: first }); continue }
+        if ["else", "and", "option"].any({ f => f == first }) { if open.is_empty() { return false }; beats.push(Beat { how: "else", text: label(rest, 400) }); continue }
+        if l == "end" { let was = if let_pop(mut open) is .Some(w) { w } else { return false }; if was == "box" { let n = boxes.len() - 1; boxes[n].3 = who.len() } else { beats.push(Beat { how: "close" }) }; continue }
+        if first == "activate" || first == "deactivate" { beats.push(Beat { how: if first == "activate" { "on" } else { "off" }, a: actor(mut who, rest) }); continue }
+        if std.text.lower(first) == "note" {
+            let i = std.text.find(rest, ":") ?? return false
+            let (of, side) = if rest.starts_with("over ") { (rest[5..i].clone(), "over") } else if rest.starts_with("left of ") { (rest[8..i].clone(), "left") } else if rest.starts_with("right of ") { (rest[9..i].clone(), "right") } else { return false }
+            let some = [actor(mut who, x.trim()) for x in of.split(",")]
+            beats.push(Beat { how: "note", a: some[0], b: some[some.len() - 1], text: label(rest[i + 1..].trim(), 220), side })
+            continue
+        }
+        if ["link", "links", "properties", "details"].any({ f => f == first }) { continue }
+        // A says something to B.
+        let found: Option<(u64, u64)> = .None
+        for i in 0..l.len() { for n in 0..ARROWS.len() { if found is .None && l.is_char_boundary(i) && l[i..].starts_with(ARROWS[n].0) { found = .Some((i, n)) } }; if found is .Some(_) { break } }
+        let .Some((at, n)) = found else { return false }
+        let (sign, line, tip) = ARROWS[n].clone()
+        let after = l[at + sign.len()..].trim()
+        let turn = if after.starts_with("+") { "on" } else if after.starts_with("-") { "off" } else { "" }
+        if turn != "" { after = after[1..].trim() }
+        let c = if { let i: Option<u64> = try std.text.find(after, ":"); i } is .Some(i) { i } else { after.len() }
+        if l[..at].trim() == "" || after[..c].trim() == "" { return false }
+        let (a, b) = (actor(mut who, l[..at].trim()), actor(mut who, after[..c].trim()))
+        beats.push(Beat { how: "say", a, b, text: if c < after.len() { label(after[c + 1..].trim(), 260) } else { [] }, line, tip, both: sign.starts_with("<<") })
+        if turn != "" { let on = turn == "on"; beats.push(Beat { how: turn.clone(), a: if on { b } else { a } }) }
+    }
+    if who.is_empty() || !open.is_empty() || who.len() > 60 || beats.len() > 1500 { return false }
+    // As far apart as the words between them need.
+    let tall: i64 = 0
+    for i in 0..who.len() { who[i].w = std.num.max(96, widest(who[i].name) + 28); tall = std.num.max(tall, LINE * who[i].name.len().to_i64() + 18 + (if who[i].person { 34 } else { 0 })) }
+    for i in 0..who.len() {
+        let x = if i == 0 { who[0].w / 2 } else { who[i - 1].x + (who[i - 1].w + who[i].w) / 2 + 26 }
+        for b in beats {
+            let (from, to) = (std.num.min(b.a, b.b), std.num.max(b.a, b.b))
+            if b.how == "say" && to == i && from < i { x = std.num.max(x, who[from].x + widest(b.text) + 36) }
+            if b.how == "say" && b.a == b.b && b.a + 1 == i { x = std.num.max(x, who[b.a].x + widest(b.text) + 70) }
+            if b.how == "note" && b.side == "right" && b.a + 1 == i { x = std.num.max(x, who[b.a].x + widest(b.text) + 60) }
+            if b.how == "note" && b.side == "left" && b.a == i && i > 0 { x = std.num.max(x, who[i - 1].x + widest(b.text) + 60) }
+        }
+        who[i].x = x
+    }
+    let (body, frames) = (Ink {}, Ink {})
+    let y = tall + 14
+    let number: u64 = 0
+    // The frames that are open: where each began, its name, how far it goes to the sides, and its parts.
+    let stack: Vec<(i64, str, Vec<str>, i64, i64, Vec<(i64, Vec<str>)>)> = []
+    for b in beats {
+        let (from, to) = (std.num.min(who[b.a].x, who[b.b].x), std.num.max(who[b.a].x, who[b.b].x))
+        if b.how == "say" || b.how == "note" { for i in 0..stack.len() { let d = 14 * (stack.len() - i).to_i64(); let wide = if b.how == "note" || b.a == b.b { widest(b.text) + 30 } else { 0 }; stack[i].3 = std.num.min(stack[i].3, from - 26 - d - (if b.side == "left" { wide } else if b.side == "over" { std.num.max(0, wide - (to - from)) / 2 } else { 0 })); stack[i].4 = std.num.max(stack[i].4, to + 26 + d + (if b.side == "right" || b.how == "say" { wide } else if b.side == "over" { std.num.max(0, wide - (to - from)) / 2 } else { 0 })) } }
+        match b.how {
+            "say" => {
+                let h = LINE * b.text.len().to_i64()
+                if b.a == b.b {
+                    let x = from + 5 * who[b.a].on.len().to_i64()
+                    body.says("small", x + 12, y + h / 2, "start", b.text)
+                    y += h + 6
+                    body.see(x + 40, y)
+                    body.out.push("<path class=\"${b.line}\" d=\"M$x ${y}h30a8 8 0 0 1 8 8v8a8 8 0 0 1 -8 8h-22\"/>")
+                    body.tip(b.tip, (x, y + 24), (-1, 0))
+                    y += 40
+                } else {
+                    body.says("small", (from + to) / 2, y + h / 2, "middle", b.text)
+                    y += h + 8
+                    let s: i64 = if who[b.b].x > who[b.a].x { 1 } else { -1 }
+                    let (x0, x1) = (who[b.a].x + s * (if who[b.a].on.is_empty() { 0 } else { 5 }), who[b.b].x - s * (if who[b.b].on.is_empty() { 0 } else { 5 }))
+                    body.line(b.line, x0 + (if b.both { s * 8 } else { 0 }), y, x1 - (if b.tip == "arrow" { s * 8 } else { 0 }), y)
+                    body.tip(b.tip, (x1, y), (s, 0))
+                    if b.both { body.tip(b.tip, (x0, y), (-s, 0)) }
+                    if count { number += 1; body.ring("h", who[b.a].x, y, 9); body.say("num", who[b.a].x, y, "middle", "$number") }
+                    y += 16
+                }
+            }
+            "note" => {
+                let (w, h) = (widest(b.text) + 20, LINE * b.text.len().to_i64() + 10)
+                let wide = if b.side == "over" { std.num.max(w, to - from + 40) } else { w }
+                let x = match b.side { "left" => from - w - 14, "right" => from + 14, _ => (from + to) / 2 - wide / 2 }
+                body.box("note", x, y, wide, h, 4)
+                body.says("small", x + wide / 2, y + h / 2, "middle", b.text)
+                y += h + 14
+            }
+            "on" => who[b.a].on.push(y - 16)
+            "off" => if let_last(mut who[b.a].on) is .Some(at) { let x = who[b.a].x + 5 * who[b.a].on.len().to_i64(); frames.box("on", x - 5, at, 10, std.num.max(y - 12 - at, 12), 3) }
+            "open" => { stack.push((y, b.side.clone(), b.text.clone(), 1_000_000, -1_000_000, [])); y += if b.side == "rect" { 12 } else { 34 } }
+            "else" => { let n = stack.len(); if n > 0 { stack[n - 1].5.push((y, b.text.clone())) }; y += 32 }
+            _ => {
+                let n = stack.len()
+                if n == 0 { return false }
+                let f = stack[n - 1].clone()
+                let _ = try stack.pop()
+                if f.3 > f.4 { continue }
+                let title = std.text.join(f.2, " ")
+                let need = wide_of(f.1) + 34 + wide_of(title)
+                let right = std.num.max(f.4, f.3 + need)
+                if f.1 == "rect" { frames.box("g", f.3, f.0, right - f.3, y - f.0, 6, if title.starts_with("rgb") { "fill:$title" } else { "" }) } else {
+                    frames.box("frame", f.3, f.0, right - f.3, y - f.0, 8)
+                    body.box("lab2", f.3, f.0, wide_of(f.1) + 18, 22, 6)
+                    body.say("small b", f.3 + 9, f.0 + 11, "start", f.1)
+                    body.say("small", f.3 + wide_of(f.1) + 28, f.0 + 11, "start", title)
+                    for (at, words) in f.5 { frames.line("dots", f.3, at, right, at); body.say("small", f.3 + 12, at + 14, "start", std.text.join(words, " ")) }
+                }
+                y += 14
+            }
+        }
+    }
+    y += 10
+    for i in 0..who.len() { for at in who[i].on { frames.box("on", who[i].x - 5, at, 10, y - at, 3) } }
+    for (title, color, from, to) in boxes { if from < to { let (x0, x1) = (who[from].x - who[from].w / 2 - 10, who[to - 1].x + who[to - 1].w / 2 + 10); k.box("g", x0, -26, x1 - x0, y + tall + 34, 10, if color == "" { "" } else { "fill:$color;opacity:0.15" }); k.say("small", (x0 + x1) / 2, -14, "middle", title) } }
+    for a in who {
+        k.line("life", a.x, tall, a.x, y)
+        for top in [0i64, y] {
+            if a.person {
+                let mid = top + 10
+                k.ring("n", a.x, mid, 8)
+                k.out.push("<path class=\"e\" d=\"M${a.x} ${mid + 8}v14M${a.x - 11} ${mid + 13}h22M${a.x} ${mid + 22}l-9 10M${a.x} ${mid + 22}l9 10\"/>")
+                k.says("", a.x, top + 44 + LINE * a.name.len().to_i64() / 2, "middle", a.name)
+            } else { let h = LINE * a.name.len().to_i64() + 18; k.box("n", a.x - a.w / 2, if top == 0 { tall - h } else { y }, a.w, h, 8); k.says("", a.x, if top == 0 { tall - h / 2 } else { y + h / 2 }, "middle", a.name) }
+        }
+    }
+    k.over(frames)
+    k.over(body)
+    true
+}
+priv fn let_pop(mut v: Vec<str>) -> Option<str> { if v.is_empty() { return .None }; let x = v[v.len() - 1].clone(); let _ = try v.pop(); .Some(x) }
+priv fn let_last(mut v: Vec<i64>) -> Option<i64> { if v.is_empty() { return .None }; let x = v[v.len() - 1]; let _ = try v.pop(); .Some(x) }
+/// Lays what another drew over it.
+priv fn Ink.over(mut k: Ink, o: Ink) { if o.x1 >= o.x0 { k.see(o.x0, o.y0); k.see(o.x1, o.y1) }; k.out.push(o.out) }
+
+// Parts of a whole
+
+priv fn real(s: str) -> Option<f64> { let t = s.trim(); if { let x: Option<f64> = try std.num.parse_f64(t); x } is .Some(x) { .Some(x) } else { .None } }
+/// A number as short as it can be said.
+priv fn briefly(x: f64) -> str { let n = (x * 100.0).round().to_i64(); let (a, b) = (unsigned(n) / 100, unsigned(n) % 100); "${if n < 0 { "-" } else { "" }}$a${if b == 0 { "" } else if b % 10 == 0 { ".${b / 10}" } else { ".${if b < 10 { "0" } else { "" }}$b" }}" }
+priv fn split_at(s: str, sign: str) -> Option<(str, str)> { let i = std.text.rfind(s, sign) ?? return .None; .Some((s[..i].trim(), s[i + sign.len()..].trim())) }
+
+fn pie_chart(mut k: Ink, said: str, lines: Vec<str>) -> bool {
+    let all: Vec<(str, f64)> = []
+    let title = if said.contains("title ") { said[(std.text.find(said, "title ") ?? 0) + 6..].trim() } else { "" }
+    let numbers = said.contains("showData")
+    for l in lines {
+        if l.starts_with("title ") { title = l[6..].trim(); continue }
+        if l == "showData" { numbers = true; continue }
+        let (name, value) = split_at(l, ":") ?? return false
+        let x = real(value) ?? return false
+        if x < 0.0 { return false }
+        all.push((unquoted(name), x))
+    }
+    let sum = 0.0
+    for (_, x) in all { sum += x }
+    if all.is_empty() || sum <= 0.0 { return false }
+    let at = -1.5707963
+    for i in 0..all.len() {
+        let part = all[i].1 / sum
+        let end = at + part * 6.2831853
+        if part > 0.9999 { k.ring("s${i % 8}", 0, 0, 120) } else if part > 0.0 {
+            let p = { let q = (std.f64.cos(at) * 120.0, std.f64.sin(at) * 120.0, std.f64.cos(end) * 120.0, std.f64.sin(end) * 120.0); q }
+            k.see(-120, -120); k.see(120, 120)
+            k.out.push("<path class=\"s${i % 8}\" d=\"M0 0L${briefly(p.0)} ${briefly(p.1)}A120 120 0 ${if part > 0.5 { "1" } else { "0" }} 1 ${briefly(p.2)} ${briefly(p.3)}Z\"/>")
+        }
+        if part >= 0.04 { let mid = (at + end) / 2.0; k.say("on-s", (std.f64.cos(mid) * 82.0).round().to_i64(), (std.f64.sin(mid) * 82.0).round().to_i64(), "middle", "${briefly((part * 100.0).round())}%") }
+        at = end
+        let y = 26 * i.to_i64() - 13 * (all.len() - 1).to_i64()
+        k.box("s${i % 8}", 152, y - 7, 14, 14, 4)
+        k.say("", 174, y, "start", if numbers { "${all[i].0}: ${briefly(all[i].1)}" } else { all[i].0.clone() })
+    }
+    if title != "" { k.say("t", 0, -146, "middle", title) }
+    true
+}
+
+// Plans
+
+/// Days since 1970 of a date.
+priv fn days_to(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = (if y >= 0 { y } else { y - 399 }) / 400; let yoe = y - era * 400; let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
+priv fn date_of(days: i64) -> (i64, i64, i64) { let z = days + 719468; let era = (if z >= 0 { z } else { z - 146096 }) / 146097; let doe = z - era * 146097; let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let m = if mp < 10 { mp + 3 } else { mp - 9 }; (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, doy - (153 * mp + 2) / 5 + 1) }
+/// Minutes since 1970 of `s`, written like `form`.
+priv fn moment_in(s: str, form: str) -> Option<i64> {
+    let (y, m, d, hh, mm): (i64, i64, i64, i64, i64) = (1970, 1, 1, 0, 0)
+    let (i, k): (u64, u64) = (0, 0)
+    while i < form.len() {
+        let hit = false
+        for (key, n) in [("YYYY", 4u64), ("MM", 2), ("DD", 2), ("HH", 2), ("mm", 2), ("ss", 2)] {
+            if hit || !form[i..].starts_with(key) { continue }
+            let from = k
+            while k < s.len() && k < from + n && std.text.is_ascii_digit(s.byte(k)) { k += 1 }
+            let x = std.text.parse_i64(s[from..k]) ?? return .None
+            match key { "YYYY" => y = x, "MM" => m = x, "DD" => d = x, "HH" => hh = x, "mm" => mm = x, _ => {} }
+            i += key.len()
+            hit = true
+        }
+        if hit { continue }
+        if k >= s.len() || s.byte(k) != form.byte(i) { return .None }
+        i += 1; k += 1
+    }
+    if k < s.len() || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    .Some(days_to(y, m, d) * 1440 + hh * 60 + mm)
+}
+priv const DAY: i64 = 1440
+priv fn span_of(s: str) -> Option<i64> {
+    let n = s.len()
+    while n > 0 && std.text.is_ascii_alpha(s.byte(n - 1)) { n -= 1 }
+    let x = real(s[..n].clone()) ?? return .None
+    let unit = match s[n..] { "m" | "min" => 1.0, "h" => 60.0, "d" => 1440.0, "w" => 10080.0, "M" => 43200.0, "y" => 525600.0, "s" | "ms" => 0.0, _ => return .None }
+    .Some((x * unit).round().to_i64())
+}
+priv struct Job { name: str, id: str, from: i64, to: i64, tags: Vec<str>, part: u64 }
+fn plan_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let (form, title, off): (str, str, Vec<str>) = ("YYYY-MM-DD", "", [])
+    let parts: Vec<str> = []
+    let jobs: Vec<Job> = []
+    for l in lines {
+        let first = l.split(" ")[0].clone()
+        let rest = l[first.len()..].trim()
+        match first {
+            "title" => { title = rest; continue }
+            "dateFormat" => { form = rest; continue }
+            "excludes" => { for w in rest.replace(",", " ").split(" ") { if w != "" { off.push(std.text.lower(w)) } }; continue }
+            "section" => { parts.push(rest); continue }
+            "axisFormat" | "tickInterval" | "todayMarker" | "inclusiveEndDates" | "topAxis" | "weekday" | "weekend" | "includes" | "click" => continue
+            _ => {}
+        }
+        let (name, said) = { let i = std.text.find(l, ":") ?? return false; (l[..i].trim(), l[i + 1..].trim()) }
+        let (tags, some): (Vec<str>, Vec<str>) = ([], [])
+        for w in said.split(",") { let w = w.trim(); if some.is_empty() && ["done", "active", "crit", "milestone", "vert"].any({ t => t == w }) { tags.push(w) } else { some.push(w) } }
+        let last = if jobs.is_empty() { days_to(2026, 1, 1) * DAY } else { jobs[jobs.len() - 1].to }
+        let (id, from, len) = match some.len() { 1 => ("", "", some[0].clone()), 2 => ("", some[0].clone(), some[1].clone()), 3 => (some[0].clone(), some[1].clone(), some[2].clone()), _ => return false }
+        let start = if from == "" { last } else if from.starts_with("after ") { let at: Option<i64> = .None; for w in from[6..].clone().split(" ") { for j in jobs { if j.id == w { at = .Some(std.num.max(at ?? j.to, j.to)) } } }; at ?? return false } else { moment_in(from, form) ?? return false }
+        let end = if len.starts_with("until ") { let at: Option<i64> = .None; for j in jobs { if j.id == len[6..].trim() { at = .Some(j.from) } }; at ?? return false } else if moment_in(len, form) is .Some(e) { e } else { let n = span_of(len) ?? return false; let e = start; if off.is_empty() || n < DAY { e + n } else { while is_off(e, off) { e += DAY; start += DAY }; let left = n / DAY; while left > 0 { if !is_off(e, off) { left -= 1 }; e += DAY }; e } }
+        if end < start { return false }
+        jobs.push(Job { name, id, from: start, to: end, tags, part: parts.len() })
+    }
+    if jobs.is_empty() || jobs.len() > 300 { return false }
+    let (from, to) = (jobs[0].from, jobs[0].to)
+    for j in jobs { from = std.num.min(from, j.from); to = std.num.max(to, j.to) }
+    if to <= from { to = from + DAY }
+    let left: i64 = 0
+    for p in parts { left = std.num.max(left, wide_of(p) + 20) }
+    let wide: i64 = 640
+    let days = std.num.max((to - from) / DAY, 1)
+    let tall = 30 * jobs.len().to_i64()
+    // Marks at days, weeks or months, as many as there is room for.
+    if to - from >= 2 * DAY {
+        let step = if days <= 9 { 1i64 } else if days <= 20 { 2 } else if days <= 80 { 7 } else { 0 }
+        let d = (from + DAY - 1) / DAY
+        let months = std.num.max(days / 30 / 8, 1)
+        while d * DAY <= to {
+            let (_, m, day) = date_of(d)
+            if step > 0 || day == 1 && (m - 1) % months == 0 { let x = left + (d * DAY - from) * wide / (to - from); k.line("life", x, 0, x, tall); k.say("small mute", x, tall + 14, "middle", if step > 0 { "${MONTHS[(m - 1).to_u64()]} $day" } else { MONTHS[(m - 1).to_u64()].clone() }) }
+            d += if step > 0 { step } else { 1 }
+        }
+    }
+    for i in 0..jobs.len() {
+        let j = jobs[i]
+        let y = 30 * i.to_i64()
+        if i == 0 && j.part > 0 || i > 0 && jobs[i - 1].part != j.part { if i > 0 { k.line("life", 0, y, left + wide, y) }; k.say("small b", 0, y + 15, "start", parts[j.part - 1]) }
+        let (x0, x1) = (left + (j.from - from) * wide / (to - from), left + (j.to - from) * wide / (to - from))
+        let class = if j.tags.contains("crit") { "s3" } else if j.tags.contains("done") { "past" } else if j.tags.contains("active") { "s0" } else { "bar" }
+        if j.tags.contains("milestone") { let x = (x0 + x1) / 2; k.shape(class, [(x, y + 5), (x + 10, y + 15), (x, y + 25), (x - 10, y + 15)]); k.say("small", x + 16, y + 15, "start", j.name); continue }
+        let w = std.num.max(x1 - x0, 4)
+        k.box(class, x0, y + 4, w, 22, 6)
+        if wide_of(j.name) + 12 <= w { k.say(if class == "bar" || class == "past" { "small" } else { "small on-s" }, x0 + w / 2, y + 15, "middle", j.name) } else if x0 + w + wide_of(j.name) + 8 <= left + wide { k.say("small", x0 + w + 7, y + 15, "start", j.name) } else { k.say("small", x0 - 7, y + 15, "end", j.name) }
+    }
+    if title != "" { k.say("t", (left + wide) / 2, -18, "middle", title) }
+    true
+}
+priv fn is_off(at: i64, off: Vec<str>) -> bool {
+    let d = at / DAY
+    let w = ((d + 4) % 7 + 7) % 7
+    let (y, m, day) = date_of(d)
+    let name = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"][w.to_u64()].clone()
+    let date = "$y-${if m < 10 { "0" } else { "" }}$m-${if day < 10 { "0" } else { "" }}$day"
+    off.any({ o => o == "weekends" && (w == 0 || w == 6) || o == name || o == date })
+}
+
+fn time_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let (x, part, from): (i64, u64, i64) = (0, 0, 0)
+    let any = false
+    let title = ""
+    let section = ""
+    let all: Vec<(str, Vec<str>)> = []
+    let parts: Vec<(str, u64)> = []
+    for l in lines {
+        if l.starts_with("title ") { title = l[6..].trim(); continue }
+        if l.starts_with("section ") { parts.push((l[8..].trim(), all.len())); continue }
+        let some = [w.trim() for w in l.split(" : ")]
+        if l.starts_with(":") { let n = all.len(); if n == 0 { return false }; all[n - 1].1.push(l[1..].trim()); continue }
+        if some.len() == 1 && { let i: Option<u64> = try std.text.find(l, ":"); i } is .Some(i) { some = [l[..i].trim(), l[i + 1..].trim()] }
+        all.push((some[0].clone(), some[1..].to_vec()))
+    }
+    if all.is_empty() || all.len() > 100 { return false }
+    for i in 0..all.len() {
+        for (name, at) in parts { if at == i { section = name.clone(); part += 1; k.say("b", x, -14, "start", section) } }
+        let class = "s${(if parts.is_empty() { i } else { part }) % 8}"
+        let head = label(all[i].0, 130)
+        let h = LINE * head.len().to_i64() + 16
+        k.box(class, x, 0, 150, h, 8)
+        k.says("on-s", x + 75, h / 2, "middle", head)
+        let y = h + 14
+        k.line("life", x + 75, h, x + 75, y)
+        for one in all[i].1 { let words = label(one, 130); let h = LINE * words.len().to_i64() + 14; k.box("n", x, y, 150, h, 8); k.says("small", x + 75, y + h / 2, "middle", words); y += h + 8 }
+        x += 162
+    }
+    if title != "" { k.say("t", x / 2 - 6, if parts.is_empty() { -20 } else { -40 }, "middle", title) }
+    true
+}
+
+fn way_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let x: i64 = 0
+    let who: Vec<str> = []
+    let title = ""
+    let last: Option<(i64, i64)> = .None
+    let under = ""
+    for l in lines {
+        if l.starts_with("title ") { title = l[6..].trim(); continue }
+        if l.starts_with("section ") { k.say("b", x, -14, "start", l[8..].trim()); continue }
+        let some = [w.trim() for w in l.split(":")]
+        if some.len() < 2 { return false }
+        let n = std.text.parse_i64(some[1]) ?? return false
+        let words = label(some[0], 116)
+        let h = LINE * words.len().to_i64() + 12
+        k.box("n", x, 0, 130, h, 8)
+        k.says("small", x + 65, h / 2, "middle", words)
+        let y = 90 + (5 - std.num.max(1, std.num.min(5, n))) * 24
+        if last is .Some((u, v)) { k.line("e", u, v, x + 65, y) }
+        last = .Some((x + 65, y))
+        under = "$under<circle class=\"s${if n >= 4 { "1" } else if n == 3 { "2" } else { "3" }}\" cx=\"${x + 65}\" cy=\"$y\" r=\"11\"/>"
+        under = "$under<text class=\"num\" x=\"${x + 65}\" y=\"${y + 4}\" text-anchor=\"middle\">$n</text>"
+        k.see(x, y + 14)
+        if some.len() > 2 { let i: i64 = 0; for p in some[2].split(",") { let p = p.trim(); let at = who.len(); for q in 0..who.len() { if who[q] == p { at = q } }; if at == who.len() { who.push(p) }; k.ring("s${at % 8}", x + 20 + 16 * i, 212, 6); i += 1 } }
+        x += 142
+    }
+    if x == 0 { return false }
+    k.out.push(under)
+    let at: i64 = 0
+    for i in 0..who.len() { k.ring("s${i % 8}", at + 6, 240, 6); k.say("small", at + 18, 240, "start", who[i]); at += wide_of(who[i]) + 40 }
+    if title != "" { k.say("t", x / 2, -40, "middle", title) }
+    true
+}
+
+// Charts
+
+fn four_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let (names, title): (Vec<str>, str) = (["", "", "", ""], "")
+    let dots: Vec<(str, f64, f64)> = []
+    let (xs, ys): (Vec<str>, Vec<str>) = ([], [])
+    for l in lines {
+        if l.starts_with("title ") { title = l[6..].trim(); continue }
+        if l.starts_with("x-axis ") { xs = [unquoted(w) for w in l[7..].clone().split("-->")]; continue }
+        if l.starts_with("y-axis ") { ys = [unquoted(w) for w in l[7..].clone().split("-->")]; continue }
+        if l.starts_with("quadrant-") { let n = std.text.parse_u64(l[9..10]) ?? return false; if n < 1 || n > 4 { return false }; names[n - 1] = unquoted(l[10..].clone()); continue }
+        if l.starts_with("classDef ") { continue }
+        let a = std.text.rfind(l, "[") ?? return false
+        let z = std.text.rfind(l, "]") ?? return false
+        let some = l[a + 1..z].clone().split(",")
+        if some.len() != 2 { return false }
+        let name = l[..a].trim()
+        if name.ends_with(":") { name = name[..name.len() - 1].trim() }
+        dots.push((unquoted(name.split(":::")[0].clone()), real(some[0]) ?? return false, real(some[1]) ?? return false))
+    }
+    for (n, x, y) in [(1u64, 200i64, 0i64), (2, 0, 0), (3, 0, 200), (4, 200, 200)] { k.box(if n % 2 == 1 { "g" } else { "n" }, x, y, 200, 200, 0); k.says("small mute", x + 100, y + 20, "middle", label(names[n - 1], 180)) }
+    for (name, x, y) in dots { let (u, v) = ((x * 400.0).round().to_i64(), 400 - (y * 400.0).round().to_i64()); k.ring("s0", u, v, 6); k.say("small", u, v + 17, "middle", name) }
+    for i in 0..xs.len() { k.say("small mute", if xs.len() == 1 { 200 } else { 100 + 200 * i.to_i64() }, 416, "middle", xs[i]) }
+    for i in 0..ys.len() { k.say("small mute", -10, if ys.len() == 1 { 200 } else { 300 - 200 * i.to_i64() }, "end", ys[i]) }
+    if title != "" { k.say("t", 200, -18, "middle", title) }
+    true
+}
+
+priv fn numbers(s: str) -> Option<Vec<f64>> { let a = std.text.find(s, "[") ?? return .None; let z = std.text.rfind(s, "]") ?? return .None; let out: Vec<f64> = []; for w in s[a + 1..z].clone().split(",") { out.push(real(w.replace("+", "")) ?? return .None) }; .Some(out) }
+fn bar_chart(mut k: Ink, said: str, lines: Vec<str>) -> bool {
+    if said.contains("horizontal") { return false }
+    let (title, xs, over, up): (str, Vec<str>, str, str) = ("", [], "", "")
+    let (low, high, ranged): (f64, f64, bool) = (0.0, 0.0, false)
+    let all: Vec<(bool, Vec<f64>)> = []
+    for l in lines {
+        if l.starts_with("title ") { title = unquoted(l[6..].clone()); continue }
+        if l.starts_with("x-axis ") {
+            let rest = l[7..].trim()
+            if { let a: Option<u64> = try std.text.find(rest, "["); a } is .Some(a) && rest.ends_with("]") { over = unquoted(rest[..a].clone()); xs = [unquoted(w) for w in rest[a + 1..rest.len() - 1].clone().split(",")] } else { over = unquoted(rest.split(" -->")[0].clone()) }
+            continue
+        }
+        if l.starts_with("y-axis ") {
+            let rest = l[7..].trim()
+            if split_at(rest, "-->") is .Some((a, b)) { let i = if { let i: Option<u64> = try std.text.rfind(a, " "); i } is .Some(i) { i + 1 } else { 0 }; low = real(a[i..].clone()) ?? return false; high = real(b) ?? return false; ranged = true; up = unquoted(a[..i].clone()) } else { up = unquoted(rest) }
+            continue
+        }
+        if l.starts_with("bar") || l.starts_with("line") { all.push((l.starts_with("bar"), numbers(l) ?? return false)); continue }
+        return false
+    }
+    let n: u64 = xs.len()
+    for (_, v) in all { n = std.num.max(n, v.len()); if !ranged { for x in v { high = std.num.max(high, x); low = std.num.min(low, x) } } }
+    if n == 0 || n > 200 || high <= low { return false }
+    // Marks at round numbers.
+    let step = 1.0
+    while (high - low) / step > 8.0 { step = step * 10.0 }
+    while (high - low) / step < 0.8 { step = step / 10.0 }
+    if (high - low) / step < 2.0 { step = step / 5.0 } else if (high - low) / step < 4.0 { step = step / 2.0 }
+    if !ranged { high = (high / step).ceil() * step; low = (low / step).floor() * step }
+    let wide = std.num.max(420, 34 * n.to_i64())
+    let v = (low / step).ceil() * step
+    while v <= high + step / 1000.0 { let y = 240 - ((v - low) / (high - low) * 240.0).round().to_i64(); k.line("life", 0, y, wide, y); k.say("small mute num", -8, y, "end", briefly(v)); v += step }
+    let bars = all.filter({ a => a.0 }).len()
+    let nth: u64 = 0
+    for i in 0..all.len() {
+        let (is_bar, values) = all[i]
+        let d = ""
+        for j in 0..values.len() {
+            let mid = wide * (2 * j.to_i64() + 1) / (2 * n.to_i64())
+            let y = 240 - ((std.num.max(low, std.num.min(high, values[j])) - low) / (high - low) * 240.0).round().to_i64()
+            if is_bar { let w = std.num.min(48, wide / n.to_i64() * 7 / 10) / std.num.max(bars, 1).to_i64(); let x = mid - w * bars.to_i64() / 2 + w * nth.to_i64(); let zero = 240 - ((std.num.max(0.0, low) - low) / (high - low) * 240.0).round().to_i64(); k.box("s${i % 8}", x + 1, std.num.min(y, zero), std.num.max(w - 2, 1), std.num.max(unsigned(zero - y), 1), 4) } else { d.push("${if d == "" { "M" } else { "L" }}$mid $y"); k.see(mid, y) }
+        }
+        if is_bar { nth += 1 } else { k.out.push("<path class=\"trend l${i % 8}\" d=\"$d\"/>") }
+    }
+    for j in 0..xs.len() { let words = label(xs[j], std.num.max(wide / n.to_i64() - 6, 40)); k.says("small mute", wide * (2 * j.to_i64() + 1) / (2 * n.to_i64()), 254 + LINE * (words.len() - 1).to_i64() / 2, "middle", words) }
+    if over != "" { k.say("small", wide / 2, k.y1 + 14, "middle", over) }
+    if up != "" { k.say("small", 0, -18, "start", up) }
+    if title != "" { k.say("t", wide / 2, k.y0 - 14, "middle", title) }
+    true
+}
+
+/// What was committed where, from left to right.
+fn tree_chart(mut k: Ink, lines: Vec<str>) -> bool {
+    let lanes: Vec<(str, Option<u64>)> = [("main", .None)]
+    let on: u64 = 0
+    // Its lane, its name, its tag, where it came from, and whether it stands out.
+    let all: Vec<(u64, str, str, Vec<u64>, bool)> = []
+    for l in lines {
+        let first = l.split(" ")[0].clone()
+        let rest = l[first.len()..].trim()
+        match first {
+            "commit" | "merge" | "cherry-pick" => {
+                let from: Vec<u64> = []
+                if lanes[on].1 is .Some(x) { from.push(x) }
+                if first == "merge" { let name = unquoted(rest.split(" ")[0].clone()); let at: Option<u64> = .None; for q in lanes { if q.0 == name { at = q.1 } }; from.push(at ?? return false) }
+                let id = given_as(rest, "id:")
+                if first == "cherry-pick" { for i in 0..all.len() { if all[i].1 == id { from.push(i) } }; id = "" }
+                all.push((on, id, given_as(rest, "tag:"), from, rest.contains("HIGHLIGHT") || first == "merge"))
+                lanes[on].1 = .Some(all.len() - 1)
+            }
+            "branch" => { let name = unquoted(rest.split(" order:")[0].clone()); if lanes.any({ q => q.0 == name }) { return false }; lanes.push((name, lanes[on].1)); on = lanes.len() - 1 }
+            "checkout" | "switch" => { let to: Option<u64> = .None; for i in 0..lanes.len() { if lanes[i].0 == unquoted(rest) { to = .Some(i) } }; on = to ?? return false }
+            _ => return false
+        }
+    }
+    if all.is_empty() || all.len() > 300 { return false }
+    let left: i64 = 0
+    for q in lanes { left = std.num.max(left, wide_of(q.0)) }
+    let end = left + 40 + 56 * all.len().to_i64()
+    for i in 0..lanes.len() { let y = 56 * i.to_i64(); k.line("life", left + 20, y, end, y); k.say("small b", left, y, "end", lanes[i].0) }
+    for i in 0..all.len() {
+        let (x, y) = (left + 48 + 56 * i.to_i64(), 56 * all[i].0.to_i64())
+        for p in all[i].3 { let (u, v) = (left + 48 + 56 * p.to_i64(), 56 * all[p].0.to_i64()); let class = "trend l${(if v > y { all[p].0 } else { all[i].0 }) % 8}"; if v == y { k.line(class, u, v, x, y) } else { k.out.push("<path class=\"$class\" d=\"M$u ${v}C${(u + x) / 2} $v ${(u + x) / 2} $y $x $y\"/>") } }
+    }
+    for i in 0..all.len() {
+        let (x, y) = (left + 48 + 56 * i.to_i64(), 56 * all[i].0.to_i64())
+        k.ring("s${all[i].0 % 8}", x, y, if all[i].4 { 10 } else { 7 })
+        if all[i].1 != "" { k.say("small mute", x, y + 20, "middle", all[i].1) }
+        if all[i].2 != "" { let w = wide_of(all[i].2) + 12; k.box("note", x - w / 2, y - 32, w, 18, 5); k.say("small", x, y - 23, "middle", all[i].2) }
+    }
+    true
+}
+priv fn given_as(s: str, key: str) -> str { let i = std.text.find(s, key) ?? return ""; let rest = s[i + key.len()..].trim(); if rest.starts_with("\"") { let z = std.text.find_from(rest, "\"", 1) ?? return ""; rest[1..z].clone() } else { rest.split(" ")[0].clone() } }
+
+fn board_chart(mut k: Ink, text: str) -> bool {
+    let began = false
+    let edge: Option<u64> = .None
+    let (x, y): (i64, i64) = (-216, 0)
+    for raw in text.replace("\t", "    ").split("\n") {
+        let l = raw.trim()
+        if l == "" || l.starts_with("%%") { continue }
+        if !began { if l == "kanban" { began = true }; continue }
+        let deep: u64 = 0
+        while raw.byte(deep) == ' ' { deep += 1 }
+        if edge is .None { edge = .Some(deep) }
+        let a = if { let i: Option<u64> = try std.text.find(l, "["); i } is .Some(i) { i } else { 0 }
+        let words = label(if a > 0 || l.starts_with("[") { let z = if { let z: Option<u64> = try std.text.find_from(l, "]", a); z } is .Some(z) { z } else { return false }; l[a + 1..z].clone() } else { l.clone() }, 176)
+        if deep <= (edge ?? 0) { x += 216; y = 34; k.says("b", x + 100, 12, "middle", words); continue }
+        let h = LINE * words.len().to_i64() + 18
+        k.box("n", x + 4, y, 192, h, 8)
+        k.says("small", x + 100, y + h / 2, "middle", words)
+        y += h + 8
+    }
+    x >= 0
+}
