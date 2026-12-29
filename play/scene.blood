@@ -29,7 +29,7 @@ priv fn stories() -> Vec<Story> {
         Story {
             word: "search", opens: "Two parts: count the calls of each caller, and answer kindly when there are too many."
             asks: "Should calls that are signed in count too?", choices: ["Only public ones", "Everybody"], about: "who is counted"
-            ends: "Public search takes 60 calls a minute from one caller now; the next one is told how long to wait."
+            ends: "Public search takes 60 calls a minute from one caller now; the next one is told how long to wait.\n\nThe counting is in `src/limit.rs`, and what a caller is told is in `src/http.rs:3`:\n\n| Who calls | A minute | Then |\n|:--|--:|:--|\n| **Anybody** | 60 | waits for the next one |\n| Signed in | no limit | |\n\nTry it with:\n\n```sh\ncargo test limit\n```"
             pieces: [
                 Piece { text: "Count the calls of each caller, a minute at a time", check: "cargo test limit", file: "src/limit.rs"
                     lines: "+/// Calls by caller in this minute.\n+pub struct Limit { seen: HashMap<IpAddr, (u64, u32)> }\n+\n+impl Limit {\n+    pub fn take(&mut self, who: IpAddr, minute: u64) -> bool {\n+        let one = self.seen.entry(who).or_default();\n+        if one.0 != minute { *one = (minute, 0) }\n+        one.1 += 1;\n+        one.1 <= 60\n+    }\n+}\n"

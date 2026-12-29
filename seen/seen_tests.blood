@@ -256,7 +256,7 @@ test "words are found in a thread, what is marked is quoted with a remark, and y
     b.holds(CONTROL, "f", 1)?
     b.waits("document.activeElement?.closest('.within')")?
     b.types("search")?
-    b.waits("document.querySelectorAll('mark').length > 1 && document.querySelector('mark.on') && document.querySelector('.within').innerText.includes('1/')")?
+    b.waits("document.querySelectorAll('mark').length > 1 && document.querySelector('mark.on') && /\\d+\\/\\d+/.test(document.querySelector('.within').innerText)")?
     b.picture("within")?
     let first = b.js("return document.querySelector('.within').innerText")?
     b.press(named("The next one"))?
@@ -397,4 +397,73 @@ test "a link brings words for a new thread, and the numbers of the threads show 
     let name = b.js("return [...document.querySelectorAll('.card')].find(c => c.querySelector('.jump')?.innerText === '2').querySelector('.t').innerText")?
     b.holds(CONTROL, "2", 1)?
     b.waits("document.querySelector('.chat') && document.querySelector('.card.on .t')?.innerText === ${std.json.encode(name)} && !document.querySelector('.jump')")?
+} }
+
+/// What comes new into the page in the next while, by its tag and class: words that change stay in their place.
+priv const NEW: str = "const seen = {}, o = new MutationObserver(all => all.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) { const k = n.tagName + '.' + n.className; seen[k] = (seen[k] ?? 0) + 1 } }))); o.observe(document.querySelector('.app'), { childList: true, subtree: true }); await new Promise(g => setTimeout(g, 3000)); o.disconnect(); return JSON.stringify(seen)"
+
+test "what stands on the page is left alone while nothing about it changes: a press never lands on what is gone" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    std.time.sleep(std.time.millis(1500))
+    assert b.js(NEW)? == "{}"
+    b.opens("Queue edits made offline")?
+    std.time.sleep(std.time.millis(1500))
+    assert b.js(NEW)? == "{}"
+} }
+
+/// Keeps what goes to the clipboard, as words and as HTML.
+priv const KEEPS: str = "window.kept = []; window.ClipboardItem = class { constructor(x) { this.x = x } }; navigator.clipboard.writeText = async t => { kept.push(t) }; navigator.clipboard.write = async ([i]) => { kept.push(await i.x['text/plain'].text(), await i.x['text/html'].text()) }"
+/// Marks from the first words in `a` to the last in `b`, copies, and says what that gave.
+priv fn copied(a: str, b: str) -> str { "const r = document.createRange(), s = getSelection(); r.setStart($a, 0); const z = $b; r.setEnd(z, z.childNodes.length); s.removeAllRanges(); s.addRange(r); const d = new DataTransfer(), e = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: d }); document.querySelector('.chat').dispatchEvent(e); s.removeAllRanges(); return e.defaultPrevented ? d.getData('text/plain') : 'as it is'" }
+
+test "what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        let _ = b.js(KEEPS)?
+        b.opens("Limit public search")?
+        b.waits("document.querySelector('.md .tbl') && document.querySelector('.md .code') && document.querySelector('.md a[data-file]')")?
+        let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
+        let wrong: Vec<str> = []
+        b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
+        assert wrong == []
+        // Its marks go along.
+        assert b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?.contains("| **Anybody** | 60 | waits for the next one |")
+        assert b.js(copied("document.querySelector('.md .code code')", "document.querySelector('.md .code code')"))? == "as it is"
+        // Code.
+        if !phone { b.rests("document.querySelector('.md .code')")? }
+        b.press("document.querySelector('.md .code [data-do=copy]')")?
+        b.waits("kept.length === 1 && kept[0].trim() === 'cargo test limit'")?
+        b.press("document.querySelector('.md .code [data-do=wrap]')")?
+        b.waits("getComputedStyle(document.querySelector('.md .code pre')).whiteSpace.startsWith('pre-wrap') && document.querySelector('.md .code [data-do=wrap]').getAttribute('aria-pressed') === 'true'")?
+        // A table.
+        if !phone { b.rests("document.querySelector('.md .tbl td')")? }
+        b.press("document.querySelector('.md [data-do=table]')")?
+        b.waits(named("For a document or a sheet"))?
+        b.picture(if phone { "table-phone" } else { "table" })?
+        b.press(named("For a document or a sheet"))?
+        b.waits("kept.length === 3 && kept[1].startsWith('Who calls,A minute,Then') && kept[2].startsWith('<table') && !document.querySelector('.menu')")?
+        // A picture.
+        let _ = b.js("const p = document.querySelector('.md p'), pic = c => '<button class=pic data-do=large aria-label=Large><img width=120 height=90 alt=\"' + c + '\" src=\"data:image/svg+xml,' + encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"600\"><rect width=\"800\" height=\"600\" fill=\"' + c + '\"/></svg>') + '\"></button>'; p.innerHTML += pic('teal') + pic('orange')")?
+        b.press("document.querySelector('.md .pic')")?
+        b.waits("document.querySelector('.big .name')?.textContent === 'teal, 1 of 2' && document.querySelector('.big > img').getBoundingClientRect().width > 300")?
+        b.picture(if phone { "large-phone" } else { "large" })?
+        b.press("document.querySelector('.big .after')")?
+        b.waits("document.querySelector('.big .name').textContent === 'orange, 2 of 2'")?
+        b.types("\u{E00C}")?
+        b.waits("!document.querySelector('.big')")?
+        // A file, at its line.
+        b.press("document.querySelector('.md a[data-file=\"src/http.rs:3\"]')")?
+        b.waits("document.querySelector('.l.here')?.innerText.trim().startsWith('3')")?
+        b.picture(if phone { "file-phone" } else { "file" })?
+    }
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    b.waits("document.querySelector('.md .code [data-do=run]')")?
+    b.press("document.querySelector('.md .code [data-do=run]')")?
+    b.waits("document.querySelector('.pane') && document.body.innerText.includes('$$ cargo test limit')")?
+    b.picture("run")?
 } }

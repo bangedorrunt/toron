@@ -1,0 +1,366 @@
+/// How what is said looks. It is Markdown, and what agents write is not to be trusted: tags in it come out as text,
+/// links lead only to the web, and what can be pressed in it is put there by this file alone.
+namespace app
+
+/// `base` is where the project is that it was said in, and `files` are the names of what is in it.
+fn html_of(markdown: str, base: str = "", files: Vec<str> = []) -> str { dressed(md.to_html_with(noted(markdown), md.Options.gfm()), base, files) }
+
+// What Markdown would lose: the name of the file that code is from, and formulas
+
+/// A formula waits between these two until the Markdown is through; no keyboard has them.
+priv const HOLDS: str = "\u{E0F1}"
+priv const LETS_GO: str = "\u{E0F2}"
+
+/// The title of a piece of code goes along with its language, and formulas are not read as Markdown.
+priv fn noted(markdown: str) -> str {
+    let sums = markdown.contains("$") || markdown.contains("\\(") || markdown.contains("\\[")
+    if !sums && !markdown.contains("```") && !markdown.contains("~~~") { return markdown.clone() }
+    let out: Vec<str> = []
+    let words: Vec<str> = []
+    // What closes the piece of code we are in.
+    let wall = ""
+    for line in markdown.split("\n") {
+        let bare = line.trim()
+        if wall != "" {
+            out.push(line.clone())
+            if bare.starts_with(wall) && runs(bare, wall[..1]) == bare.len() { wall = "" }
+            continue
+        }
+        let n = runs(bare, "`")
+        if n < 3 || bare[n..].contains("`") { n = runs(bare, "~") }
+        if n < 3 { words.push(line.clone()); continue }
+        if !words.is_empty() { out.push(formulas_in(std.text.join(words, "\n"), sums)); words = [] }
+        wall = bare[..n].clone()
+        let info = bare[n..].trim()
+        let gap = if { let i: Option<u64> = try std.text.find(info, " "); i } is .Some(i) { i } else { info.len() }
+        let title = title_in(info[gap..].clone())
+        let at = std.text.find(line, wall) ?? 0
+        out.push(if title == "" { line.clone() } else { "${line[..at]}$wall${info[..gap]}|${title.replace(" ", "%20")}" })
+    }
+    if !words.is_empty() { out.push(formulas_in(std.text.join(words, "\n"), sums)) }
+    std.text.join(out, "\n")
+}
+priv fn runs(s: str, mark: str) -> u64 { let n: u64 = 0; while n < s.len() && s[n..].starts_with(mark) { n += 1 }; n }
+
+/// `text` with each formula in it held, as its letters in numbers. A dollar before a number is money.
+priv fn formulas_in(text: str, sums: bool) -> str {
+    if !sums { return text.clone() }
+    let out = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < text.len() {
+        let rest = text[i..]
+        if rest.starts_with("`") {
+            // Code stays as it is, up to as many of these as it began with.
+            let n = runs(rest, "`")
+            let wall = rest[..n].clone()
+            let k = i + n
+            while k < text.len() && !(text[k..].starts_with(wall) && runs(text[k..], "`") == n) { k += if text.byte(k) == '`' { runs(text[k..], "`") } else { 1 }; while k < text.len() && text.byte(k) >= 0x80 && text.byte(k) < 0xc0 { k += 1 } }
+            i = if k < text.len() { k + n } else { i + n }
+            continue
+        }
+        let found: Option<(u64, u64, bool)> = .None
+        for (open, close, wide) in [("$$$$", "$$$$", true), ("\\[", "\\]", true), ("\\(", "\\)", false), ("$$", "$$", false)] {
+            if !rest.starts_with(open) { continue }
+            let end = std.text.find_from(text, close, i + open.len()) ?? continue
+            let inside = text[i + open.len()..end]
+            if inside.trim() == "" || inside.contains("\n\n") { continue }
+            if open == "$$" && (inside.starts_with(" ") || inside.ends_with(" ") || inside.contains("\n") || end + 1 < text.len() && std.text.is_ascii_digit(text.byte(end + 1)) || i > 0 && (std.text.is_ascii_digit(text.byte(i - 1)) || std.text.is_ascii_alpha(text.byte(i - 1)))) { continue }
+            found = .Some((i + open.len(), end, wide))
+            break
+        }
+        if found is .Some((a, b, wide)) {
+            out.push(text[from..i])
+            out.push(HOLDS); out.push(if wide { "d" } else { "i" })
+            for c in text[a..b].chars() { let x: u32 = c; out.push("$x ") }
+            out.push(LETS_GO)
+            i = b + (if a - i == 2 { 2 } else { 1 })
+            from = i
+            continue
+        }
+        if rest.starts_with("\\") && i + 1 < text.len() { i += 1 }
+        i += 1
+        while i < text.len() && text.byte(i) >= 0x80 && text.byte(i) < 0xc0 { i += 1 }
+    }
+    out.push(text[from..])
+    out
+}
+
+/// What was held, as the formula that it is, beside the letters it was written in: which of them shows is your choice.
+priv fn let_go(html: str) -> str {
+    if !html.contains(HOLDS) { return html.clone() }
+    let out = ""
+    let first = true
+    for part in html.split(HOLDS) {
+        if first { out.push(part); first = false; continue }
+        let end = std.text.find(part, LETS_GO) ?? { out.push(part); continue }
+        let tex = ""
+        let held = part[1..end].clone()
+        for n in held.split(" ") { if n != "" { std.text.push_scalar(mut tex, (std.text.parse_u64(n) ?? 32).to_u32()) } }
+        let wide = part.starts_with("d")
+        let raw = escaped(if wide { "$$$$$tex$$$$" } else { "$$$tex$$" })
+        if formula(tex, wide) is .Some(m) { out.push("<span class=\"tex${if wide { " wide" } else { "" }}\"><span class=\"raw\">$raw</span>$m</span>") } else { out.push(raw) }
+        out.push(part[end + LETS_GO.len()..])
+    }
+    out
+}
+
+/// The name of the file that a piece of code is from, out of what stands behind its language.
+pub fn title_in(info: str) -> str {
+    let low = std.text.lower(info)
+    for i in 0..info.len() {
+        if i > 0 && !std.text.is_ascii_space(info.byte(i - 1)) { continue }
+        for key in ["title=", "filename=", "file="] {
+            if !low[i..].starts_with(key) { continue }
+            let rest = info[i + key.len()..].clone()
+            for q in ["\"", "'"] { if rest.starts_with(q) { let end = std.text.find_from(rest, q, 1) ?? continue; if rest[1..end].trim() != "" { return rest[1..end].clone() } } }
+            if rest != "" && !rest.starts_with("\"") && !rest.starts_with("'") && !std.text.is_ascii_space(rest.byte(0)) { return std.text.split_whitespace(rest)[0].clone() }
+        }
+    }
+    let words = std.text.split_whitespace(info)
+    for w in words { if names_file(w) { return w.clone() } }
+    for w in words { if names_hidden(w) { return w.clone() } }
+    ""
+}
+priv fn plain_letter(c: u32) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+priv fn is_letter(c: u32) -> bool { c < 0xD800 && std.text.is_alphabetic(std.text.Char(c)) || c > 0xDFFF && std.text.is_alphabetic(std.text.Char(c)) }
+priv fn in_name(c: u32) -> bool { c == '_' || c < 0x80 && std.text.is_ascii_digit(c.to_u8()) || is_letter(c) || mark(c) || c >= 0x80 && (c < 0xD800 || c > 0xDFFF) && std.text.is_alphanumeric(std.text.Char(c)) }
+/// What stands before the name proper: `/`, `~/`, or any `./` and `../`.
+priv fn before_name(c: Vec<u32>) -> u64 {
+    if !c.is_empty() && c[0] == '/' { return 1 }
+    if c.len() > 1 && c[0] == '~' && c[1] == '/' { return 2 }
+    let i: u64 = 0
+    while true {
+        if i + 1 < c.len() && c[i] == '.' && c[i + 1] == '/' { i += 2 } else if i + 2 < c.len() && c[i] == '.' && c[i + 1] == '.' && c[i + 2] == '/' { i += 3 } else { return i }
+    }
+    i
+}
+priv fn scalars(s: str) -> Vec<u32> { let out: Vec<u32> = []; for c in s.chars() { let x: u32 = c; out.push(x) }; out }
+/// Whether `w` reads as the name of a file with an ending: not a number with a sign or a price, and no word like `.NET`.
+priv fn names_file(w: str) -> bool {
+    let c = scalars(w)
+    let i = before_name(c)
+    if i >= c.len() || c[i] == '/' || c[i] == '-' { return false }
+    if c[i] == '.' {
+        let k = i + 1
+        if k >= c.len() || !is_letter(c[k]) { return false }
+        while k < c.len() && (in_name(c[k]) || c[k] == '.' || c[k] == '-') { k += 1 }
+        if k >= c.len() || c[k] != '/' { return false }
+    }
+    if c[i] == '+' || c[i] == '$' {
+        let k = i + 1
+        if k < c.len() && c[k] == '$' { k += 1 }
+        let digits = k
+        while k < c.len() && c[k] >= '0' && c[k] <= '9' { k += 1 }
+        if k > digits && k + 1 < c.len() && c[k] == '.' && c[k + 1] >= '0' && c[k + 1] <= '9' { return false }
+    }
+    let dot = c.len()
+    while dot > i && plain_letter(c[dot - 1]) { dot -= 1 }
+    if dot == c.len() || dot <= i + 1 || c[dot - 1] != '.' { return false }
+    let k = i
+    while k < dot - 1 {
+        if in_path(c[k]) { k += 1; continue }
+        let twice = c[k] == '[' && k + 1 < dot && c[k + 1] == '['
+        let close: u32 = if c[k] == '[' { ']' } else if c[k] == '(' { ')' } else { return false }
+        let from = k + (if twice { 2 } else { 1 })
+        let end = from
+        while end < dot - 1 && in_path(c[end]) { end += 1 }
+        if end == from || end >= dot - 1 || c[end] != close || twice && (end + 1 >= dot - 1 || c[end + 1] != close) { return false }
+        k = end + (if twice { 2 } else { 1 })
+    }
+    true
+}
+priv fn in_path(c: u32) -> bool { in_name(c) || c == '@' || c == '.' || c == '/' || c == '+' || c == '$' || c == '-' }
+priv fn names_hidden(w: str) -> bool {
+    let c = scalars(w)
+    let i = before_name(c)
+    if i + 1 >= c.len() || c[i] != '.' || !is_letter(c[i + 1]) { return false }
+    for k in i + 2..c.len() { if !(in_name(c[k]) || c[k] == '.' || c[k] == '-') { return false } }
+    true
+}
+
+// From right to left
+
+priv fn leftward(c: u32) -> bool { c >= 0x590 && c <= 0x8FF || c >= 0xFB1D && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFC || c >= 0x10800 && c <= 0x10FFF || c >= 0x1E800 && c <= 0x1EFFF }
+fn any_leftward(text: str) -> bool { for c in text.chars() { let x: u32 = c; if x >= 0x590 && leftward(x) { return true } }; false }
+
+/// Which way `text` runs, `rtl` or `ltr`, or nothing when no letter says so. Each sentence goes by most of its words,
+/// and the text by most of its sentences: Arabic that begins with an English name is Arabic.
+pub fn direction(text: str) -> str {
+    let c = scalars(text)
+    if !c.any({ x => leftward(x) }) { return if c.any({ x => is_letter(x) }) { "ltr" } else { "" } }
+    let sentences: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < c.len() {
+        let end = ends(c, i)
+        if end == i { i += 1; continue }
+        sentences.push(most(ways_of(c[from..i].to_vec())))
+        i = end
+        from = end
+    }
+    sentences.push(most(ways_of(c[from..].to_vec())))
+    let (a, b) = (sentences.filter({ s => s == "rtl" }).len(), sentences.filter({ s => s == "ltr" }).len())
+    if a == b { most(ways_of(c)) } else if a > b { "rtl" } else { "ltr" }
+}
+priv const STOPS: [u32; 8] = ['.', '!', '?', 0x61F, 0x6D4, 0xFF0E, 0xFF01, 0xFF1F]
+/// Where the next sentence begins, when one ends at `i`.
+priv fn ends(c: Vec<u32>, i: u64) -> u64 {
+    let k = i
+    if c[i] == 10 { while k < c.len() && c[k] == 10 { k += 1 }; return k }
+    if i == 0 || !(gap(c[i]) || c[i] == 0x200B) || !STOPS.any({ x => x == c[i - 1] }) { return i }
+    // Such as `e.g.` ends none.
+    if i >= 4 && (c[i - 1] == '.' || c[i - 1] == 0xFF0E) && (c[i - 3] == '.' || c[i - 3] == 0xFF0E) && !(i >= 5 && (plain_letter(c[i - 5]) || c[i - 5] == '_')) {
+        let (x, y) = (c[i - 4] | 32, c[i - 2] | 32)
+        if x == 'e' && y == 'g' || x == 'i' && y == 'e' { return i }
+    }
+    while k < c.len() && (gap(c[k]) || c[k] == 0x200B) { k += 1 }
+    k
+}
+/// Which way each word runs, by its first letter. A stroke between two letters from right to left joins words.
+priv fn ways_of(c: Vec<u32>) -> Vec<str> {
+    let out: Vec<str> = []
+    let said = false
+    for i in 0..c.len() {
+        if gap(c[i]) || c[i] == 0x200B || c[i] == 0x2013 || c[i] == 0x2014 || c[i] == '/' && i > 0 && i + 1 < c.len() && leftward(c[i - 1]) && leftward(c[i + 1]) { said = false; continue }
+        if !said && is_letter(c[i]) { said = true; out.push(if leftward(c[i]) { "rtl" } else { "ltr" }) }
+    }
+    out
+}
+priv fn most(all: Vec<str>) -> str {
+    let (a, b) = (all.filter({ s => s == "rtl" }).len(), all.filter({ s => s == "ltr" }).len())
+    if a > b { "rtl" } else if b > a { "ltr" } else if all.is_empty() { "" } else { all[0].clone() }
+}
+
+// The parts of it that can do something
+
+priv fn plays(name: str) -> str {
+    let low = std.text.lower(name.split("?")[0])
+    if [".mp4", ".webm", ".mov", ".m4v", ".ogv"].any({ e => low.ends_with(e) }) { "video" } else if [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".opus"].any({ e => low.ends_with(e) }) { "audio" } else { "" }
+}
+priv fn does(what: str, picture: str, name: str) -> str { "<button class=\"tool\" data-do=\"$what\" title=\"$name\" aria-label=\"$name\"><i class=\"i\" icon=\"$picture\"></i></button>" }
+fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+fn unescaped(s: str) -> str { if !s.contains("&") { return s.clone() }; s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", "\u{a0}").replace("&amp;", "&") }
+/// The value of `name` in a tag.
+priv fn given(tag: str, name: str) -> str {
+    let i = std.text.find(tag, " $name=\"") ?? return ""
+    let from = i + name.len() + 3
+    let end = std.text.find_from(tag, "\"", from) ?? return ""
+    unescaped(tag[from..end].clone())
+}
+/// Where what is inside of the element ends that began right before `from`.
+priv fn closes(html: str, name: str, from: u64) -> u64 {
+    let deep: u64 = 1
+    let i = from
+    while true {
+        let a = std.text.find_from(html, "<", i) ?? return html.len()
+        if html[a..].starts_with("</$name>") { deep -= 1; if deep == 0 { return a } } else if html[a..].starts_with("<$name>") || html[a..].starts_with("<$name ") { deep += 1 }
+        i = a + 1
+    }
+    html.len()
+}
+
+/// Goes through the HTML that the Markdown became, tag by tag.
+priv fn dressed(raw: str, base: str, files: Vec<str>) -> str {
+    let html = let_go(raw)
+    let two_ways = any_leftward(html)
+    let out = ""
+    let i: u64 = 0
+    // What is inside a link is pressed with it.
+    let link: u64 = 0
+    while i < html.len() {
+        let a = std.text.find_from(html, "<", i) ?? html.len()
+        out.push(html[i..a])
+        if a >= html.len() { break }
+        let end = (std.text.find_from(html, ">", a) ?? html.len() - 1) + 1
+        let tag = html[a + 1..end - 1].clone()
+        let name = tag.split(" ")[0].clone()
+        i = end
+        match name {
+            "pre" => { let z = closes(html, "pre", end); out.push(code_of(html[end..z].clone())); i = std.num.min(html.len(), z + 6) }
+            "code" => {
+                let z = closes(html, "code", end)
+                let words = html[end..z].clone()
+                let known = if a >= link { file_in(unescaped(words), files) } else { "" }
+                out.push(if known == "" { "<code>$words</code>" } else { "<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\"><code>$words</code></a>" })
+                i = std.num.min(html.len(), z + 7)
+            }
+            "a" => {
+                link = closes(html, "a", end)
+                let to = given(tag, "href")
+                let known = if to.contains("://") { "" } else { file_in(to, files) }
+                if { let k: Option<u64> = try std.text.find(to, "#thread="); k } is .Some(k) { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-thread=\"${escaped(to[k + 8..].clone())}\">") }
+                else if known != "" { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\">") }
+                else { out.push(if to.contains("/files/") { tag_to(with_file(to, base)) } else { "<$tag>" }) }
+            }
+            "img" => {
+                let (src, alt) = (with_file(given(tag, "src"), base), escaped(given(tag, "alt")))
+                let what = plays(src)
+                out.push(if what != "" { "<$what class=\"plays\" controls preload=\"metadata\" src=\"${escaped(src)}\" title=\"$alt\"></$what>" } else if a < link { "<img src=\"${escaped(src)}\" alt=\"$alt\">" } else { "<button class=\"pic\" data-do=\"large\" aria-label=\"Large: $alt\"><img src=\"${escaped(src)}\" alt=\"$alt\"></button>" })
+            }
+            "table" => out.push("<div class=\"tbl\"><div class=\"rolls\"><table>")
+            "/table" => { out.push("</table></div>"); out.push(does("table", "copy", "Copy this table")); out.push("</div>") }
+            "p" | "li" | "ul" | "ol" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "td" | "th" => {
+                let way = if two_ways { direction(Bare.of(html[end..closes(html, name, end)].clone()).text) } else { "" }
+                out.push(if way == "" { "<$tag>" } else { "<$tag dir=\"$way\">" })
+            }
+            _ => out.push("<$tag>")
+        }
+    }
+    out
+}
+
+priv fn tag_to(at: str) -> str { "<a href=\"${escaped(at)}\">" }
+
+/// Files that were handed over lie in the house; the page gets them from the daemon.
+priv fn with_file(at: str, base: str) -> str {
+    if !at.starts_with("/") { return at.clone() }
+    let i = std.text.rfind(at, "/files/") ?? return at.clone()
+    if base == "" { at[i + 1..].clone() } else { "$base/${at[i + 1..]}" }
+}
+
+/// The file of the project that `words` name, with the line behind it: `src/a.rs`, `src/a.rs:12`, `src/a.rs:12:3`,
+/// `src/a.rs#L12` or the same from the top of the machine. Empty when there is none.
+fn file_in(words: str, files: Vec<str>) -> str {
+    if files.is_empty() || words.len() > 300 || words.contains(" ") && !words.contains("/") { return "" }
+    let s = words.replace("%20", " ")
+    let line: u64 = 0
+    if { let k: Option<u64> = try std.text.find(s, "#L"); k } is .Some(k) { line = number(s[k + 2..]); s = s[..k].clone() } else {
+        // At most a line and the place in it.
+        for _ in 0..2u64 { if { let k: Option<u64> = try std.text.rfind(s, ":"); k } is .Some(k) { let n = number(s[k + 1..]); if n > 0 && k + 1 + "$n".len() == s.len() { line = n; s = s[..k].clone() } } }
+    }
+    if s.starts_with("./") { s = s[2..].clone() }
+    if s == "" { return "" }
+    let there = files.any({ f => f == s })
+    // From the top of the machine, or from inside a folder: one file alone may end like that.
+    if !there {
+        let some: Vec<str> = [f.clone() for f in files if if s.starts_with("/") { s.ends_with("/$f") } else { s.contains("/") && f.ends_with("/$s") }]
+        if s.starts_with("/") { let best = ""; for f in some { if f.len() > best.len() { best = f.clone() } }; s = best } else if some.len() == 1 { s = some[0].clone() } else { return "" }
+        if s == "" { return "" }
+    }
+    if line > 0 { "$s:$line" } else { s }
+}
+priv fn number(s: str) -> u64 { let n: u64 = 0; while n < s.len() && std.text.is_ascii_digit(s.byte(n)) { n += 1 }; std.text.parse_u64(s[..n]) ?? 0 }
+
+/// A piece of code with its language or the name of its file, its colors, and what can be done with it.
+priv fn code_of(inner: str) -> str {
+    let head = std.text.find(inner, ">") ?? return "<pre>$inner</pre>"
+    let kind = { let c = given(inner[..head], "class"); if c.starts_with("language-") { c[9..].clone() } else { c } }
+    let cut = std.text.find(kind, "|") ?? kind.len()
+    let lang = kind[..cut].clone()
+    let title = if cut < kind.len() { std.text.replace(kind[cut + 1..].clone(), "%20", " ") } else { "" }
+    let text = unescaped(inner[head + 1..std.text.rfind(inner, "</code>") ?? inner.len()].clone())
+    let low = std.text.lower(lang)
+    let copy = does("copy", "copy", "Copy this code")
+    if low == "mermaid" && diagram(text) is .Some(svg) { return "<div class=\"code drawn\"><div class=\"cap\"><span class=\"grow\"></span>${does("source", "code", "Show how it is written")}$copy</div><div class=\"rolls\">$svg</div><pre hidden><code>${escaped(text)}</code></pre></div>" }
+    if ["math", "latex", "tex"].any({ x => x == low }) && formula(text, true) is .Some(m) { return "<div class=\"code tex wide\"><pre class=\"raw\"><code>${escaped(text)}</code></pre>$m</div>" }
+    let lines = text.split("\n")
+    if lines.len() > 1 && lines[lines.len() - 1] == "" { let _ = try lines.pop() }
+    let kind = if low != "" { low.clone() } else { ending_of(title) }
+    let shown = if lines.len() > 3000 { escaped(std.text.join(lines, "\n")) } else { std.text.join(colored(kind, lines), "\n") }
+    // One line for a shell can be run; more of them may be anything.
+    let shell = ["sh", "bash", "zsh", "fish", "shell", "console"].any({ x => x == low })
+    let run = if shell && lines.len() == 1 && lines[0].trim() != "" && !lines[0].ends_with("\\") && seen_words(lines[0]).1 == 0 { does("run", "play", "Run it in a pane") } else { "" }
+    "<div class=\"code\" dir=\"ltr\"><div class=\"cap\"><span class=\"grow cut\">${escaped(if title != "" { title } else if lang != "" { lang } else { "text" })}</span>$run${does("wrap", "wrap-text", "Break long lines, or not")}$copy</div><pre><code>$shown</code></pre></div>"
+}
+fn ending_of(path: str) -> str { let p = path.split("."); p[p.len() - 1].clone() }

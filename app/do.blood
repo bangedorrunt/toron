@@ -171,6 +171,9 @@ pub enum Msg {
     Boot { hub: str, on: bool }
     /// Starts one of the things a project has to run.
     Act { room: str, name: str }
+    /// One line that an answer gave, run the same way; and a file that one named.
+    RunLine { line: str }
+    Ref { said: str }
     Remove { room: str }
     Forget { hub: str }
     /// About another machine, and by which addresses it is reached.
@@ -292,6 +295,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
     match move msg {
         .Draft { to, .. } => .Draft { to, text: value.clone() }
         .File { to, .. } => .File { to, said: value.clone() }
+        .RunLine(_) => .RunLine(value.clone())
+        .Ref(_) => .Ref(value.clone())
         // The project stands before the words.
         .Linked { .. } => { let i = std.text.find(value, "\n") ?? 0; .Linked { text: value[std.num.min(i + 1, value.len())..].clone(), project: value[..i].clone() } }
         .NameKey { .. } => .NameKey { name: value.clone() }
@@ -474,7 +479,7 @@ fn Model.go(mut m: Model, move place: Place) {
             if seat < r.world.seats.len() { m.form = .Some(Form.of(room, r, seat)) }
             m.settle()
         }
-        .File { room, path } => m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room, path })
+        .File { room, path, .. } => m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room, path })
         .Settings { tab, room } => {
             m.kept.at = .None
             if room != "" { m.keys_of(room) }
@@ -706,6 +711,13 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
+        .Ref(said) => {
+            let (room, _) = m.about()
+            let i = if { let i: Option<u64> = try std.text.rfind(said, ":"); i } is .Some(i) { i } else { said.len() }
+            let line = if i < said.len() { std.text.parse_u64(said[i + 1..]) ?? 0 } else { 0 }
+            m.go(.File { room, path: said[..i].clone(), line })
+        }
+        .RunLine(line) => { let (room, _) = m.about(); if m.room(room) is .Some(i) && line.trim() != "" { m.rooms[i].ran = true; m.on(.Act { room, name: "$$ ${line.trim()}" }) } }
         .Open(text) => if linked(text) is .Some(p) { m.go(p) }
         .Runs(slot) => {
             let (hub, _, _) = m.slot(slot)
@@ -1037,7 +1049,7 @@ fn changing(m: Model, r: Room, seats: Vec<u64>) -> Vec<Node> {
 }
 
 /// Asks for the names of the files of the project that is on screen.
-priv fn Model.files_of(mut m: Model) {
+fn Model.files_of(mut m: Model) {
     let (room, _) = m.about()
     if m.room(room) is .None { return }
     m.send("${m.room_of(room).base()}/code", .Some("."), .Files { room })

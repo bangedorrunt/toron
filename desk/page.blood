@@ -22,6 +22,8 @@ pub struct Bit {
     pub press: bool = false
     pub off: bool = false
     pub link: str = ""
+    /// What it does in an answer: `do copy`, `file src/a.rs:3`, `thread 1/5`.
+    pub does: str = ""
     /// Against the box it is in.
     pub x: f32 = 0.0
     pub y: f32 = 0.0
@@ -132,10 +134,13 @@ priv fn Page.grow(mut p: Page, mut s: Sheet, node: app.Node, up: u32, within: u3
             "type" => { b.secret = v == "password" }
             "class" => { let all = " $v "; b.class = all.clone(); b.on = all.contains(" on "); b.slide = all.contains(" slide ") }
             "href" => { b.link = v.clone() }
+            "data-do" | "data-file" | "data-thread" => { b.does = "${k[5..]} $v" }
+            "src" => { b.hint = v.clone() }
             "data-name" => { b.name = v.clone() }
             _ => {}
         }
     }
+    b.press = b.does != ""
     for (k, _) in e.on { b.press = b.press || k == "click" }
     if e.tag == "mark" && b.on { b.name = "mark" }
     if e.tag == "textarea" || e.tag == "input" { b.kind = .Field }
@@ -149,7 +154,7 @@ priv fn Page.grow(mut p: Page, mut s: Sheet, node: app.Node, up: u32, within: u3
     if e.tag == "select" || e.tag == "svg" || e.tag == "textarea" || e.tag == "input" { return .Some(spot) }
     p.extra(mut s, me, spot, .Before)
     let last: Option<u32> = .None
-    let inner = if html == "" { [] } else { nodes_of(html) }
+    let inner = if html == "" { [] } else { app.nodes_of(html) }
     for (kids, own) in [(e.kids.clone(), made), (inner, true)] {
         let (first, end): (u64, u64) = (kids.len(), 0)
         for n in 0..kids.len() { if kids[n] is .El(_) { first = std.num.min(first, n); end = n + 1 } }
@@ -174,6 +179,15 @@ fn words_in(n: app.Node) -> str {
     match n { .Text(s) => s.clone(), .El(e) => { let out = ""; for k in e.kids { out.push(words_in(k)) }; out } }
 }
 
+/// The words in the first `tag` in bit `i`, as they were written.
+pub fn Page.words_under(p: Page, i: u32, tag: str) -> str {
+    let b = p.bits[i.to_u64()]
+    if b.tag == tag { let out = ""; p.letters_of(i, mut out); return out }
+    for k in b.kids { let s = p.words_under(k, tag); if s != "" { return s } }
+    ""
+}
+priv fn Page.letters_of(p: Page, i: u32, mut out: str) { let b = p.bits[i.to_u64()]; if b.kind is .Words { out.push(b.text) }; for k in b.kids { p.letters_of(k, mut out) } }
+
 /// The way to bit `i`, as a list of child numbers, for the app.
 pub fn Page.way(p: Page, i: u32) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -186,44 +200,4 @@ pub fn Page.way(p: Page, i: u32) -> Vec<u64> {
     // The app's own element is the first there is.
     if !out.is_empty() { let _ = try out.remove(0) }
     out
-}
-
-// HTML, as toron makes it of words and code
-
-/// The elements of `html`. It is toron's own, so it is well formed.
-fn nodes_of(html: str) -> Vec<app.Node> {
-    let at: u64 = 0
-    kids_of(html, mut at)
-}
-priv fn kids_of(s: str, mut at: u64) -> Vec<app.Node> {
-    let out: Vec<app.Node> = []
-    while at < s.len() {
-        if s.byte(at) != '<' {
-            let end = std.text.find_from(s, "<", at) ?? s.len()
-            out.push(.Text { s: unescaped(s[at..end].clone()) })
-            at = end
-            continue
-        }
-        let close = std.text.find_from(s, ">", at) ?? return out
-        if s.byte(at + 1) == '/' { at = close + 1; return out }
-        let inside = s[at + 1..close].clone()
-        at = close + 1
-        let alone = inside.ends_with("/")
-        if alone { inside = inside[..inside.len() - 1].trim().clone() }
-        let words = parts_of(inside, ' ')
-        if words.is_empty() { continue }
-        let e = app.El { tag: words[0].trim().clone() }
-        for w in words[1..] {
-            let two = parts_of(w.trim(), '=')
-            if two.is_empty() { continue }
-            e.attrs.push((two[0].clone(), if two.len() > 1 { unescaped(two[1].replace("\"", "").replace("'", "")) } else { "" }))
-        }
-        if !alone && !["br", "img", "input", "hr"].any({ t => t == e.tag }) { e.kids = kids_of(s, mut at) }
-        out.push(.El(e))
-    }
-    out
-}
-priv fn unescaped(s: str) -> str {
-    if !s.contains("&") { return s.clone() }
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
 }

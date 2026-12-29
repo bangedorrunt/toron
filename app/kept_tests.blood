@@ -144,6 +144,6 @@ test "what an agent thinks shows where you want it, and how full its memory is" 
 }
 
 test "code in a change and in a file is colored by its language" {
-    let all = colored("a.rs", ["fn main() { let x = \"a\" } // done"])
-    assert all[0].contains("fn") && all[0].contains("class=") && colored("a.unknown", ["words"]) == ["words"]
+    let all = colored("rs", ["fn main() { let x = \"a\" } // done"])
+    assert all[0].contains("fn") && all[0].contains("class=") && colored("unknown", ["words"]) == ["words"]
 }

@@ -38,6 +38,10 @@ pub struct Room {
     /// What you wrote down for agents in your own folder on that machine, for all projects.
     own: Vec<str> = []
     keys: Vec<str> = []
+    /// After how many landings, and one more, the names of the files were asked for.
+    listed: u64 = 0
+    /// Whether you ran something here.
+    ran: bool = false
 }
 
 priv struct Laid { text: str, len: u64, end: str = "" }
@@ -67,7 +71,8 @@ pub enum Place {
     Fresh { room: str }
     /// Everybody at work in a project.
     Agents { room: str }
-    File { room: str, path: str }
+    /// With the line that somebody named, or 0.
+    File { room: str, path: str, line: u64 = 0 }
     /// What captains do again and again, of one project or of all; and one of them, or a new one.
     Routines { room: str }
     Routine { room: str, id: Option<u64> }
@@ -413,9 +418,9 @@ priv fn Room.see(mut r: Room, at: i64) {
     for a in 0..r.world.asks.len() {
         let ask = r.world.asks[a]
         let end = match ask.end { .Paid { said } if !(ask.kind is .Work { .. }) => said.clone(), _ => "" }
-        if a == r.asked.len() { r.asked.push(Laid { text: html_of(ask.text, base), len: ask.text.len(), end: if end == "" { "" } else { html_of(end, base) } }); continue }
-        if r.asked[a].len != ask.text.len() { r.asked[a].text = html_of(ask.text, base); r.asked[a].len = ask.text.len() }
-        if r.asked[a].end == "" && end != "" { r.asked[a].end = html_of(end, base) }
+        if a == r.asked.len() { r.asked.push(Laid { text: html_of(ask.text, base, r.files), len: ask.text.len(), end: if end == "" { "" } else { html_of(end, base, r.files) } }); continue }
+        if r.asked[a].len != ask.text.len() { r.asked[a].text = html_of(ask.text, base, r.files); r.asked[a].len = ask.text.len() }
+        if r.asked[a].end == "" && end != "" { r.asked[a].end = html_of(end, base, r.files) }
     }
     while r.changed.len() < r.world.programs.len() {
         let sums: Vec<Sum> = []
@@ -438,6 +443,9 @@ fn Model.look(mut m: Model) {
     let .Thread { room, ask } = m.at.clone() else { return }
     let .Some(i) = m.room(room) else { return }
     let .Some(t) = m.rooms[i].thread(ask) else { return }
+    // What an answer names may be a file: which there are is asked for once, and again when something landed.
+    let landed = m.rooms[i].world.programs.filter({ p => p.stage is .Landed }).len() + 1
+    if m.rooms[i].listed != landed && t.any({ a => a < m.rooms[i].asked.len() && (m.rooms[i].asked[a].end.contains("<code>") || m.rooms[i].asked[a].end.contains("<a href=\"")) }) { m.rooms[i].listed = landed; m.files_of() }
     if m.rooms[i].stands(t, m.rooms[i].waits()) != .Done || m.mark(m.rooms[i], t) != "" { return }
     let (hub, id) = (m.rooms[i].hub.clone(), m.rooms[i].id)
     m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: "$id/$ask", value: "seen ${t[t.len() - 1]}" })), .Any)
@@ -473,7 +481,7 @@ pub fn Model.hear(mut m: Model, path: str, move s: core.Said) {
             while k > 0 { k -= 1; if m.streams[i].acts[k].said.id == s.id { m.streams[i].acts[k].more(s); return } }
         }
         let root = m.streams[i].root
-        m.streams[i].acts.push(Act.of(s, root, path[..std.text.rfind(path, "/said/") ?? 0]))
+        m.streams[i].acts.push(Act.of(s, root, path[..std.text.rfind(path, "/said/") ?? 0], m.room_of(m.streams[i].room).files))
         return
     }
 }
@@ -516,7 +524,7 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
     let r = m.room_of(room)
     let .Some(t) = r.thread(ask) else { return out }
     if r.stands(t, r.waits()) != .Done && !out.contains("${r.base()}/now") { out.push("${r.base()}/now") }
-    if !r.acts(m).is_empty() && (m.panel && m.tab is .Panes || m.due("${r.base()}/act")) { out.push("${r.base()}/act") }
+    if (r.ran || !r.acts(m).is_empty()) && (m.panel && m.tab is .Panes || m.due("${r.base()}/act")) { out.push("${r.base()}/act") }
     if m.panel && m.tab is .Panes { for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
     out
 }
@@ -600,9 +608,12 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Words { to, text: words } => if !ok { let back = if to is .Waits { room, ask } { let r = m.room_of(room); let t = r.thread(ask) ?? return; To.Thread { room: room.clone(), ask: t[0] } } else { to }; if m.draft(back) == "" { m.set_draft(back, words) } }
         .Wish { hub, wish } => if ok { m.granted(hub, wish, std.json.decode<core.Done>(text) ?? core.Done.No { why: "the answer makes no sense here" }) } else if m.dialog.clone() is .Some(d) { d.busy = ""; m.dialog = .Some(d) }
         .Files(room) => if ok && m.room(room) is .Some(i) {
+            let was = m.rooms[i].files.clone()
             m.rooms[i].files = []
             m.rooms[i].own = []
             for l in text.split("\n") { if l.starts_with("~/") { m.rooms[i].own.push(l.clone()) } else if l != "" { m.rooms[i].files.push(l.clone()) } }
+            // Answers name files, and what they name can be pressed once it is there.
+            if m.rooms[i].files != was { m.rooms[i].asked = []; m.rooms[i].see(m.now); for k in 0..m.streams.len() { if m.streams[k].room == room { for a in 0..m.streams[k].acts.len() { m.streams[k].acts[a].lay(m.rooms[i].base(), m.rooms[i].files) } } } }
             if m.find is .Some(f) { let was = f.text.clone(); m.seek(was) }
         }
         .Coming(when) => if m.plot.clone() is .Some(p) && p.when() == when {
@@ -613,7 +624,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Minded { name, how, busy } => if ok { m.did(Undone { what: if how == "fresh" { "$name begins afresh" } else if busy { "$name shortens its memory once this turn ends" } else { "$name shortens its memory" }, until: 0 }) }
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
-        .Code { room, path } => if ok && m.at is .File { room: x, path: y } && x == room && y == path { m.body = .Some((path, text.clone())) }
+        .Code { room, path } => if ok && m.at is .File { room: x, path: y, line } && x == room && y == path { m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
         .Spent(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].costs = []
             for l in text.split("\n") {

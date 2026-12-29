@@ -1,0 +1,2 @@
+namespace app
+fn diagram(text: str) -> Option<str> { .None }

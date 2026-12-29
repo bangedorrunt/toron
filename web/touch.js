@@ -83,6 +83,8 @@ export function moves(root, app) {
     const r = over.getBoundingClientRect()
     n.style.left = r.right + 14 + 'px'; n.style.top = Math.max(10, Math.min(r.top, innerHeight - n.offsetHeight - 10)) + 'px'
   }
+  // Once you press, you know what it is.
+  root.addEventListener('pointerdown', () => { clearTimeout(soon); if ($('.rests')) app.event('unrest', null) }, true)
   // ---- its menu comes with the other button of the mouse, or when a finger stays on it
   const menu = (c, x, y) => { last = { left: x, top: y, bottom: y, width: 0 }; clearTimeout(soon); app.event('menu', c) }
   root.addEventListener('contextmenu', ev => {

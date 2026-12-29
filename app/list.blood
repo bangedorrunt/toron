@@ -328,6 +328,13 @@ fn linked(s: str) -> Option<Place> {
 }
 
 /// How the thread behind a link goes into words for an agent: by its number where that is known, and by its name.
+/// What a link to a thread leads to: its name, and how it stands.
+pub fn Model.leads(m: Model, link: str) -> Vec<str> {
+    let .Some(.Thread { room, ask }) = linked(link) else { return ["", ""] }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return ["", ""]
+    [m.title(r, t), words_on(status(m, r, t, r.stands(t, r.waits()), ""))]
+}
 pub fn Model.called(m: Model, link: str) -> str {
     let .Some(.Thread { room, ask }) = linked(link) else { return "" }
     let r = m.room_of(room)

@@ -1,0 +1,547 @@
+/// What you copy from an answer is what it was written as: its lists, tables and links go along. And a table by itself
+/// goes wherever you want it, in the form that is read there.
+namespace app
+
+/// HTML that this app made, as elements.
+pub fn nodes_of(html: str) -> Vec<Node> { let at: u64 = 0; kids_of(html, mut at) }
+priv fn kids_of(s: str, mut at: u64) -> Vec<Node> {
+    let out: Vec<Node> = []
+    while at < s.len() {
+        if s.byte(at) != '<' {
+            let end = std.text.find_from(s, "<", at) ?? s.len()
+            out.push(.Text { s: unescaped(s[at..end].clone()) })
+            at = end
+            continue
+        }
+        let close = tag_end(s, at)
+        if close == s.len() { return out }
+        if s.byte(at + 1) == '/' { at = close + 1; return out }
+        let inside = s[at + 1..close].clone()
+        at = close + 1
+        let alone = inside.ends_with("/")
+        if alone { inside = inside[..inside.len() - 1].trim().clone() }
+        let words = parts_of(inside)
+        if words.is_empty() { continue }
+        let e = El { tag: words[0].clone() }
+        for w in words[1..] {
+            let i = if { let i: Option<u64> = try std.text.find(w, "="); i } is .Some(i) { i } else { w.len() }
+            let value = if i < w.len() { unescaped(w[i + 1..].clone().replace("\"", "").replace("'", "")) } else { "" }
+            e.attrs.push((w[..i].clone(), value))
+        }
+        if !alone && !["br", "img", "input", "hr"].any({ t => t == e.tag }) { e.kids = kids_of(s, mut at) }
+        out.push(.El(e))
+    }
+    out
+}
+/// Where the tag that begins at `at` ends: not at a sign in quotes.
+priv fn tag_end(s: str, at: u64) -> u64 {
+    let quote = 0u8
+    for i in at..s.len() { let c = s.byte(i); if quote != 0 { if c == quote { quote = 0 } } else if c == '"' || c == '\'' { quote = c } else if c == '>' { return i } }
+    s.len()
+}
+/// What stands between spaces, where those in quotes are none.
+priv fn parts_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, quote) = (0u64, 0u8)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if quote != 0 { if c == quote { quote = 0 }; continue }
+        if c == '"' || c == '\'' { quote = c } else if c == ' ' { if i > from { out.push(s[from..i].clone()) }; from = i + 1 }
+    }
+    if from < s.len() { out.push(s[from..].clone()) }
+    out
+}
+
+/// HTML of an answer, or a piece of it, as Markdown. A piece of code alone comes without its marks.
+pub fn written_as(html: str) -> str {
+    let all = nodes_of(html)
+    let (pre, other) = (Option<El>.None, false)
+    alone(all, mut pre, mut other)
+    if pre is .Some(p) && !other { return last_line_off(all_of(p.kids)) }
+    tidy(serial(all, false, "", ""))
+}
+
+/// What stands between two of these is code or a mark of ours: nothing tidies that up.
+priv const CODE: str = "\u{0}"
+priv const MARKED: str = "\u{0}\u{0}"
+
+/// What belongs to the page and not to what was said.
+priv fn furniture(e: El) -> bool { e.tag == "button" && !has_class(e, "pic") || ["svg", "math", "video", "audio", "script", "style", "input"].any({ t => t == e.tag }) || has_class(e, "cap") }
+fn has_class(e: El, what: str) -> bool { " ${e.attr("class") ?? ""} ".contains(" $what ") }
+fn all_of(all: Vec<Node>) -> str { let s = ""; for n in all { match n { .Text(t) => s.push(t), .El(e) => if !furniture(e) { s.push(all_of(e.kids)) } } }; s }
+priv fn last_line_off(s: str) -> str { if s.ends_with("\n") { s[..s.len() - 1].clone() } else { s.clone() } }
+
+priv fn alone(all: Vec<Node>, mut pre: Option<El>, mut other: bool) {
+    for n in all {
+        let .El(e) = n else { if n is .Text(s) && cut(s, true, true) != "" { other = true }; continue }
+        if furniture(e) { continue }
+        if e.tag == "pre" { if pre is .Some(_) { other = true } else { pre = .Some(e.clone()) }; continue }
+        if e.tag == "img" || e.tag == "hr" { other = true; continue }
+        let was = pre is .Some(_)
+        alone(e.kids, mut pre, mut other)
+        if e.tag == "li" && (pre is .Some(_)) == was { other = true }
+    }
+}
+
+/// `s` without the gaps before and behind it.
+priv fn cut(s: str, before: bool, behind: bool) -> str {
+    let (from, to, at): (Option<u64>, u64, u64) = (.None, 0, 0)
+    for c in s.chars() { let x: u32 = c; let next = at + (if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }); if !gap(x) { if from is .None { from = .Some(at) }; to = next }; at = next }
+    let from = from ?? return if before || behind { "" } else { s.clone() }
+    s[if before { from } else { 0 }..if behind { to } else { s.len() }].clone()
+}
+
+/// Goes over what is not code.
+priv fn outside(s: str, how: fn(str) -> str) -> str { let parts = s.split(CODE); std.text.join([if i % 2 == 1 { parts[i].clone() } else { how(parts[i]) } for i in 0..parts.len()], CODE) }
+priv fn at_most_two(s: str) -> str { let s = s.clone(); while s.contains("\n\n\n") { s = s.replace("\n\n\n", "\n\n") }; s }
+priv fn at_most_one(s: str) -> str { let s = s.clone(); while s.contains("\n\n") { s = s.replace("\n\n", "\n") }; s }
+
+priv fn tidy(s: str) -> str {
+    let parts = starts_kept(s).split(CODE)
+    let out = ""
+    for i in 0..parts.len() {
+        if i % 2 == 1 { out.push(parts[i]); continue }
+        let lines = parts[i].split("\n")
+        let prose = at_most_two(std.text.join([if k + 1 < lines.len() { ends_off(lines[k]) } else { lines[k].clone() } for k in 0..lines.len()], "\n"))
+        out.push(cut(prose, i == 0, i + 1 == parts.len()))
+    }
+    out
+}
+priv fn ends_off(s: str) -> str { let n = s.len(); while n > 0 && (s.byte(n - 1) == ' ' || s.byte(n - 1) == 9) { n -= 1 }; s[..n].clone() }
+
+/// Words at the start of a line that would begin a list, a heading or the like are kept from that.
+priv fn starts_kept(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 0 { let end = (std.text.find_from(s, CODE, i + 1) ?? s.len() - 1) + 1; out.push(s[i..end]); i = end; continue }
+        let end = i
+        while end < s.len() && s.byte(end) != 0 && s.byte(end) != 10 { end += 1 }
+        let whole = std.text.find_from(s, "\n", i) ?? s.len()
+        if i == 0 || s.byte(i - 1) == 10 { out.push(start_kept(s[i..whole].clone(), end - i)) } else { out.push(s[i..end]) }
+        if end < s.len() && s.byte(end) == 10 { out.push("\n"); end += 1 }
+        i = end
+    }
+    out
+}
+/// The first `n` bytes of `line`, so that it does not begin anything.
+priv fn start_kept(line: str, n: u64) -> str {
+    let k: u64 = 0
+    while k < line.len() && line.byte(k) == ' ' && k < 4 { k += 1 }
+    if k > 3 || k >= line.len() || k >= n || line.byte(k) == 9 { return line[..n].clone() }
+    let rest = line[k..].clone()
+    let bare = ends_off(rest)
+    // A rule of stars or lines below, or a wall of tildes.
+    for mark in ["*", "_"] { if rest.starts_with(mark) && bare.split(mark).len() > 3 && only(bare, mark) { return "${line[..k]}${line[k..n].clone().replace(mark, "\\$mark")}" } }
+    if rest.starts_with("~~~") { let j = runs(rest, "~"); return "${line[..k]}${std.text.repeat("\\~", j)}${line[k + j..n]}" }
+    let digits: u64 = 0
+    while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
+    if digits > 0 && digits < 10 && digits < rest.len() && (rest.byte(digits) == '.' || rest.byte(digits) == ')') && ends_at(rest, digits + 1) { return "${line[..k + digits]}\\${line[k + digits..n]}" }
+    let hashes = runs(rest, "#")
+    let begins = hashes > 0 && hashes < 7 && ends_at(rest, hashes) || rest.starts_with(">") || ["-", "+", "*"].any({ m => rest.starts_with(m) }) && ends_at(rest, 1) || rest.starts_with("=") && only(bare, "=") && !bare.contains(" ") || rest.starts_with("-") && bare.split("-").len() > 2 && only(bare, "-") || splits(bare)
+    if begins { "${line[..k]}\\${line[k..n]}" } else { line[..n].clone() }
+}
+priv fn ends_at(s: str, i: u64) -> bool { i >= s.len() || s.byte(i) == ' ' || s.byte(i) == 9 }
+priv fn only(s: str, mark: str) -> bool { s.replace(mark, "").replace(" ", "").replace("\t", "") == "" }
+/// Whether it reads as the line under the head of a table.
+priv fn splits(s: str) -> bool {
+    let inner = s.clone()
+    if inner.starts_with("|") { inner = inner[1..].clone() }
+    if inner.ends_with("|") { inner = inner[..inner.len() - 1].clone() }
+    let cells = inner.split("|")
+    !cells.any({ c => { let t = c.trim(); let u = if t.starts_with(":") { t[1..].clone() } else { t.clone() }; let v = if u.ends_with(":") { u[..u.len() - 1].clone() } else { u }; v == "" || !only(v, "-") || v.contains(" ") || v.contains("\t") } })
+}
+
+priv struct Group { mark: str, nodes: Vec<Node> }
+
+/// The children of `e`; a line that was broken is not broken twice.
+priv fn kids(e: El) -> Vec<Node> { [if i > 0 && e.kids[i - 1] is .El(b) && b.tag == "br" && e.kids[i] is .Text(s) && s.starts_with("\n") { Node.Text { s: s[1..].clone() } } else { e.kids[i].clone() } for i in 0..e.kids.len()] }
+priv fn idle(n: Node) -> bool { match n { .Text(s) => s == "", .El(e) => furniture(e) || e.tag == "code" && all_of(e.kids) == "" } }
+priv fn run_mark(n: Node) -> str {
+    let .El(e) = n else { return "" }
+    match e.tag { "code" => if all_of(e.kids).contains("\n") { "" } else { "`" }, "strong" | "b" => "**", "em" | "i" => "*", "del" | "s" => "~~", _ => "" }
+}
+priv fn begins_line(n: Node) -> bool { n is .El(e) && (["blockquote", "div", "hr", "ol", "p", "pre", "table", "ul", "h1", "h2", "h3", "h4", "h5", "h6"].any({ t => t == e.tag })) }
+
+/// The last of what `nodes` leave behind, which a link after them must not run into.
+priv fn tail_of(nodes: Vec<Node>) -> str { let i = nodes.len(); while i > 0 { i -= 1; let t = tail(nodes[i]); if t != "" { return t } }; "" }
+priv fn tail(n: Node) -> str {
+    if idle(n) { return "" }
+    let .El(e) = n else { return if n is .Text(s) { s.clone() } else { "" } }
+    if ["br", "hr", "p", "pre", "h1", "h2", "h3", "h4", "h5", "h6"].any({ t => t == e.tag }) { return "\n" }
+    if e.tag == "img" { return if (e.attr("alt") ?? "") != "" && (e.attr("src") ?? "") != "" { ")" } else { "" } }
+    if e.tag == "ul" || e.tag == "ol" { return if e.kids.any({ k => k is .El(l) && l.tag == "li" }) { "\n" } else { "" } }
+    let mark = run_mark(n)
+    if mark == "`" { return mark }
+    if e.tag == "code" { return all_of(e.kids) }
+    let inner = tail_of(kids(e))
+    if inner == "" { "" } else if mark != "" { mark } else if begins_line(n) { "\n" } else { inner }
+}
+
+priv fn serial(nodes: Vec<Node>, cell: bool, following: str, preceding: str) -> str {
+    let groups: Vec<Group> = []
+    for n in nodes {
+        if idle(n) { continue }
+        let mark = run_mark(n)
+        if mark != "" && !groups.is_empty() && groups[groups.len() - 1].mark == mark { let k = groups.len() - 1; groups[k].nodes.push(n.clone()) } else { groups.push(Group { mark, nodes: [n.clone()] }) }
+    }
+    let before: Vec<str> = []
+    let was = preceding.clone()
+    for g in groups { before.push(was.clone()); let t = tail_of(g.nodes); if t != "" { was = t } }
+    // From the end, so that each link knows what it runs into.
+    let parts: Vec<str> = []
+    let next_up = following.clone()
+    let i = groups.len()
+    while i > 0 {
+        i -= 1
+        let g = groups[i]
+        let begins = g.mark == "" && begins_line(g.nodes[0])
+        let inner: Vec<Node> = []
+        if g.mark != "" && g.mark != "`" { for n in g.nodes { if n is .El(e) { for k in kids(e) { inner.push(k.clone()) } } } }
+        let part = if g.mark == "" { one(g.nodes[0], cell, next_up, if begins { "" } else { before[i].clone() }) } else if g.mark == "`" { in_line_code(std.text.join([all_of([n.clone()]) for n in g.nodes], ""), cell) } else { round(serial(inner, cell, "", ""), g.mark) }
+        parts.push(part.clone())
+        if part == "" { continue }
+        next_up = if begins { "" } else if [" ", "\t", "\r", "\n", "<", "/"].any({ x => part.contains(x) }) { part } else { "$part$next_up" }
+    }
+    let out = ""
+    for i in 0..groups.len() {
+        let part = parts[groups.len() - 1 - i].clone()
+        if part != "" && out != "" && !out.ends_with("\n") && groups[i].mark == "" && begins_line(groups[i].nodes[0]) { out.push("\n\n") }
+        // A mark of surprise before a link would make a picture of it.
+        if (part.starts_with("[") || part.starts_with("$CODE[")) && out.ends_with("!") { let n = out.len() - 1; let s: u64 = 0; while s < n && out.byte(n - 1 - s) == '\\' { s += 1 }; if s % 2 == 0 { out = "${out[..n]}\\!" } }
+        out.push(part)
+    }
+    out
+}
+
+priv fn pipes(s: str, cell: bool) -> str { if cell { s.replace("|", "\\|") } else { s.clone() } }
+/// Lines at its end stand outside.
+priv fn walled(s: str) -> str { if s == "" { return "" }; let n = s.len(); while n > 0 && s.byte(n - 1) == 10 { n -= 1 }; "$CODE${s[..n]}$CODE${s[n..]}" }
+
+priv fn one(n: Node, cell: bool, following: str, preceding: str) -> str {
+    let .El(e) = n else { return if n is .Text(s) { if s.contains("\n") && cut(s, true, true) == "" { "\n" } else { pipes(prose(s), cell) } } else { "" } }
+    match e.tag {
+        "br" => if cell { "<br>" } else { "\n" }
+        "hr" => "$MARKED---\n\n"
+        "p" => "${cut(serial(kids(e), cell, "", ""), true, true)}\n\n"
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let lines = cut(serial(kids(e), cell, "", ""), true, true).split("\n")
+            let s = std.text.join([if i == 0 { ends_off(lines[i]) } else { ends_off(starts_off(lines[i])) } for i in 0..lines.len()], " ")
+            // Signs of its own at its end would be taken for its closing ones.
+            let k = s.len()
+            while k > 0 && s.byte(k - 1) == '#' { k -= 1 }
+            if k < s.len() && (k == 0 || s.byte(k - 1) == ' ' || s.byte(k - 1) == 9) { s = "${s[..k]}\\${s[k..]}" }
+            "$MARKED${std.text.repeat("#", (e.tag.byte(1) - '0').to_u64())} $s\n\n"
+        }
+        "pre" => pipes("$CODE${last_line_off(all_of(e.kids))}$CODE\n\n", cell)
+        "code" => walled(pipes(all_of(e.kids), cell))
+        "a" => link(e, cell, following, preceding)
+        "img" => { let (alt, src) = (pipes(e.attr("alt") ?? "", cell), pipes(e.attr("src") ?? "", cell)); if alt != "" && src != "" { "![$alt]($src)" } else { "" } }
+        "ul" | "ol" => {
+            let number = std.text.parse_u64(e.attr("start") ?? "1") ?? 1
+            let items: Vec<str> = []
+            for k in e.kids {
+                let .El(li) = k else { continue }
+                if li.tag != "li" { continue }
+                number = std.text.parse_u64(li.attr("value") ?? "$number") ?? number
+                items.push(item(li, if e.tag == "ol" { "${std.num.min(number, 999_999_999)}. " } else { "- " }, cell))
+                number += 1
+            }
+            if items.is_empty() { "" } else { "${std.text.join(items, "\n")}\n\n" }
+        }
+        "blockquote" => {
+            let s = serial(kids(e), cell, "", "")
+            s = cut(outside(if cell { s } else { starts_kept(s) }, { t => at_most_two(t) }), true, true)
+            if s == "" { "" } else { "${std.text.join([if l == "" { "$MARKED>" } else { "$MARKED> $l" } for l in s.split("\n")], "\n")}\n\n" }
+        }
+        "table" => { let s = pipes(std.text.join([ "$MARKED$l" for l in table_as(rows_in(e), "markdown").split("\n")], "\n"), cell); "$s\n\n" }
+        "div" => { let s = serial(kids(e), cell, "", ""); if s != "" && !s.ends_with("\n") { "$s\n" } else { s } }
+        "span" => if has_class(e, "raw") { walled(all_of(e.kids)) } else { serial(kids(e), cell, following, preceding) }
+        _ => serial(kids(e), cell, "", preceding)
+    }
+}
+priv fn starts_off(s: str) -> str { let i: u64 = 0; while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == 9) { i += 1 }; s[i..].clone() }
+
+priv fn item(li: El, bullet: str, cell: bool) -> str {
+    let tick: Option<El> = .None
+    for k in li.kids { if k is .El(x) { if x.tag == "input" { tick = .Some(x.clone()) } else if x.tag == "p" { for q in x.kids { if q is .El(y) && y.tag == "input" { tick = .Some(y.clone()) } } } } }
+    let task = if tick is .Some(t) { if t.attr("checked") is .Some(_) { "[x] " } else { "[ ] " } } else { "" }
+    let s = cut(outside(serial(kids(li), cell, "", ""), { t => at_most_two(t) }), true, true)
+    if !cell { s = starts_kept(s) }
+    if !li.kids.any({ k => k is .El(p) && p.tag == "p" }) { s = outside(s, { t => at_most_one(t) }) }
+    let gap = std.text.repeat(" ", bullet.len())
+    let lines = s.split("\n")
+    std.text.join([if i == 0 { "$MARKED$bullet$task${lines[0]}" } else if lines[i] == "" { "" } else { "$gap${lines[i]}" } for i in 0..lines.len()], "\n")
+}
+
+/// Marks round words: gaps and broken lines at the ends stay outside, and each paragraph has its own.
+priv fn round(s: str, mark: str) -> str {
+    let out = ""
+    let (from, i): (u64, u64) = (0, 0)
+    while i < s.len() {
+        if s.byte(i) == 0 { i = (std.text.find_from(s, CODE, i + 1) ?? s.len() - 1) + 1; continue }
+        if s.byte(i) != 10 { i += 1; continue }
+        let end = i + 1
+        while true { let k = end; while k < s.len() && (s.byte(k) == ' ' || s.byte(k) == 9) { k += 1 }; if k < s.len() && s.byte(k) == 10 { end = k + 1 } else { break } }
+        if end > i + 1 { out.push(round_one(s[from..i].clone(), mark)); out.push(s[i..end]); from = end }
+        i = end
+    }
+    out.push(round_one(s[from..].clone(), mark))
+    out
+}
+priv fn round_one(s: str, mark: str) -> str {
+    let a: u64 = 0
+    while true { let rest = s[a..].clone(); let t = cut(rest, true, false); if t == "" { return s.clone() }; let b = a + rest.len() - t.len(); if t.starts_with("<br>") { b += 4 }; if b == a { break }; a = b }
+    let z = cut(s, false, true).len()
+    while z > a && s[..z].ends_with("<br>") {
+        let k = z - 4
+        let slashes: u64 = 0
+        while slashes < k && s.byte(k - 1 - slashes) == '\\' { slashes += 1 }
+        if slashes % 2 == 1 { break }
+        z = cut(s[..k].clone(), false, true).len()
+    }
+    if z <= a { s.clone() } else { "${s[..a]}$mark${s[a..z]}$mark${s[z..]}" }
+}
+
+priv fn in_line_code(s: str, cell: bool) -> str {
+    if s == "" { return "" }
+    if !cell || !s.contains("|") { return walled(ticked(s)) }
+    // Before a stroke in a table one slash goes: after an odd number of them it stands outside of the code.
+    let spans: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() { if s.byte(i) == '|' { let n: u64 = 0; while n < i - from && s.byte(i - 1 - n) == '\\' { n += 1 }; if n % 2 == 1 { spans.push(s[from..i].clone()); from = i + 1 } } }
+    spans.push(s[from..].clone())
+    walled(std.text.join([if x == "" { "" } else { ticked(pipes(x, true)) } for x in spans], "\\|"))
+}
+priv fn ticked(s: str) -> str {
+    let most: u64 = 0
+    let i: u64 = 0
+    while i < s.len() { let n = runs(s[i..], "`"); most = std.num.max(most, n); i += std.num.max(n, 1); while i < s.len() && s.byte(i) >= 0x80 && s.byte(i) < 0xc0 { i += 1 } }
+    let wall = std.text.repeat("`", most + 1)
+    let pad = if s.starts_with(" ") && s.ends_with(" ") && !only(s.replace("\t", "x"), " ") || s.starts_with("`") || s.ends_with("`") { " " } else { "" }
+    "$wall$pad$s$pad$wall"
+}
+
+priv fn sign(c: u8) -> bool { c >= '!' && c <= '/' || c >= ':' && c <= '@' || c >= '[' && c <= '`' || c >= '{' && c <= '~' }
+/// Letters that Markdown would read as marks are kept from that; those that can begin or end nothing stay as they are.
+priv fn prose(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let (c, wide) = scalar(s, i)
+        if gap(c) { out.push(s[i..i + wide]); i += wide; continue }
+        let end = i
+        while end < s.len() { let (x, w) = scalar(s, end); if gap(x) { break }; end += w }
+        // From `C:\` on, as Windows writes a place, slashes are letters.
+        let (from, drive) = (i, drive_in(s[i..end].clone()))
+        let (word, plain, touched, past) = ("", "", false, false)
+        while i < end {
+            let c = s.byte(i)
+            let n = match c {
+                '\\' => if i + 1 == end || sign(s.byte(i + 1)) { 1 } else { 0 }
+                '`' | '[' => 1
+                '<' => if i + 1 < end && (std.text.is_ascii_alpha(s.byte(i + 1)) || any_in(s.byte(i + 1), "/!?")) { 1 } else { 0 }
+                '&' => if letter_code(s[i..end].clone()) { 1 } else { 0 }
+                '*' | '_' => runs(s[i..end], s[i..i + 1])
+                '~' => { let n = runs(s[i..end], "~"); if n > 1 { n } else { 0 } }
+                _ => 0u64
+            }
+            let early = i - from < drive
+            if n == 0 { let (_, w) = scalar(s, i); word.push(s[i..i + w]); if early { plain.push(s[i..i + w]) }; i += w; continue }
+            let before: Option<u32> = if i == 0 { .None } else { .Some(scalar_before(s, i)) }
+            let after: Option<u32> = if i + n >= s.len() { .None } else { .Some(scalar(s, i + n).0) }
+            let gaps = before is .Some(b) && gap(b) && after is .Some(a) && gap(a)
+            let inside = before is .Some(b) && in_word(b) && after is .Some(a) && in_word(a)
+            let bare = c == '\\' && after is .Some(a) && gap(a) && a != 10 || (c == '*' || c == '_' || c == '~') && gaps || c == '_' && inside
+            let now = ""
+            if bare { now.push(s[i..i + n]) } else {
+                touched = true
+                for _ in 0..n { now.push("\\"); now.push(s[i..i + 1]) }
+                if !early { let slashes: u64 = 0; while slashes < i - from && s.byte(i - 1 - slashes) == '\\' { slashes += 1 }; past = past || (if c == '\\' { after is .None || after == .Some(10) } else { !(n == 1 && slashes % 2 == 1) }) }
+            }
+            word.push(now)
+            if early { plain.push(now) }
+            i += n
+        }
+        out.push(if !touched { word } else if past || drive >= end - from { drives(word) } else { "${drives(plain)}${s[from + drive..end]}" })
+    }
+    out
+}
+priv fn in_word(c: u32) -> bool { is_letter(c) || (c < 0xD800 || c > 0xDFFF) && std.text.is_alphanumeric(std.text.Char(c)) }
+priv fn scalar(s: str, i: u64) -> (u32, u64) {
+    let c = s.byte(i)
+    let n: u64 = if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 }
+    let x: u32 = 0
+    for k in s[i..std.num.min(s.len(), i + n)].chars() { let y: u32 = k; x = y; break }
+    (x, n)
+}
+priv fn scalar_before(s: str, i: u64) -> u32 { let k = i - 1; while k > 0 && s.byte(k) >= 0x80 && s.byte(k) < 0xc0 { k -= 1 }; scalar(s, k).0 }
+/// Such as `&amp;` or `&#39;`.
+priv fn letter_code(s: str) -> bool {
+    let i: u64 = 1
+    if i < s.len() && s.byte(i) == '#' { i += 1 }
+    let from = i
+    while i < s.len() && (std.text.is_ascii_digit(s.byte(i)) || std.text.is_ascii_alpha(s.byte(i))) { i += 1 }
+    i > from && i < s.len() && s.byte(i) == ';'
+}
+/// Where in a word the place on a drive goes on, or past its end when it names none.
+priv fn drive_in(w: str) -> u64 { for i in 0..w.len() { if i + 1 < w.len() && std.text.is_ascii_alpha(w.byte(i)) && w.byte(i + 1) == ':' && (i + 2 == w.len() || w.byte(i + 2) == '\\' || w.byte(i + 2) == '/') && (i == 0 || !(std.text.is_ascii_digit(w.byte(i - 1)) || std.text.is_ascii_alpha(w.byte(i - 1)) || w.byte(i - 1) == '_')) { return i + 2 } }; w.len() + 1 }
+/// A letter with a colon before a slash would keep what follows from being read.
+priv fn drives(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let free = i == 0 || !(std.text.is_ascii_digit(s.byte(i - 1)) || std.text.is_ascii_alpha(s.byte(i - 1)) || s.byte(i - 1) == '_')
+        if free && i + 2 < s.len() && std.text.is_ascii_alpha(s.byte(i)) && s.byte(i + 1) == ':' && (s.byte(i + 2) == '\\' || s.byte(i + 2) == '/') { out.push(s[i..i + 1]); out.push("\\:"); i += 2; continue }
+        let (_, w) = scalar(s, i)
+        out.push(s[i..i + w])
+        i += w
+    }
+    out
+}
+
+priv fn link(e: El, cell: bool, following: str, preceding: str) -> str {
+    let content = serial(kids(e), cell, "", "")
+    if e.attr("data-file") is .Some(file) { let words = all_of(e.kids); return if words == file || words.ends_with(file) { content } else { leads(content, file.replace(":", "#L"), cell) } }
+    if e.attr("data-thread") is .Some(t) { return leads(content, "#thread=$t", cell) }
+    let to = e.attr("href") ?? ""
+    let low = std.text.lower(to)
+    let (web, mail) = (low.starts_with("http://") || low.starts_with("https://"), low.starts_with("mailto:"))
+    if !to.starts_with("#") && !web && !mail { return content }
+    let label = cut(content, true, true)
+    if label == "" { return content }
+    if to.starts_with("#") || label != content { return leads(content, to, cell) }
+    let shown = ""
+    let i: u64 = 0
+    while i < label.len() { if label.byte(i) == '\\' && i + 1 < label.len() && sign(label.byte(i + 1)) { i += 1 }; let (_, w) = scalar(label, i); shown.push(label[i..i + w]); i += w }
+    let last = if preceding == "" { 0u8 } else { preceding.byte(preceding.len() - 1) }
+    let touches = std.text.is_ascii_alpha(last) || !web && std.text.is_ascii_digit(last)
+    let coded = { let k: u64 = 0; let yes = false; while k < to.len() { if to.byte(k) == '&' && letter_code(to[k..].clone()) { yes = true }; k += 1 }; yes }
+    if web && !coded && !touches && same_place(shown, to) && ends_there(shown, following) { return pipes(shown, cell) }
+    if low == "mailto:${std.text.lower(shown)}" && to[7..] == shown && post(shown) && !(last != 0 && (name_letter(last) || any_in(last, ".+"))) && !goes_on(following) { return shown }
+    leads(label, to, cell)
+}
+priv fn name_letter(c: u8) -> bool { std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c == '_' || c == '-' }
+priv fn any_in(c: u8, all: str) -> bool { std.bytes.of_str(all).any({ x => x == c }) }
+priv fn goes_on(s: str) -> bool { s != "" && (name_letter(s.byte(0)) || s.byte(0) == '.' && s.len() > 1 && name_letter(s.byte(1))) }
+priv fn post(s: str) -> bool {
+    let at = std.text.find(s, "@") ?? return false
+    let (who, where_) = (s[..at].clone(), s[at + 1..].clone().split("."))
+    who != "" && !std.bytes.of_str(who).any({ c => !(name_letter(c) || any_in(c, ".+")) }) && where_.len() > 1 && !where_.any({ p => p == "" || std.bytes.of_str(p).any({ c => !name_letter(c) }) }) && std.text.is_ascii_alpha(s.byte(s.len() - 1))
+}
+/// Whether the words of a link are its address, so that they become it again by themselves.
+priv fn same_place(shown: str, to: str) -> bool {
+    let low = std.text.lower(shown)
+    if shown.ends_with(")") || !low.starts_with("http://") && !low.starts_with("https://") || ["<", ">", "`", "\"", "\\", " ", "\n"].any({ x => shown.contains(x) }) || end_of_link(shown) != shown.len() { return false }
+    whole(shown) == whole(to)
+}
+priv fn whole(s: str) -> str { let from = (std.text.find(s, "://") ?? return s.clone()) + 3; let end = from; while end < s.len() && !any_in(s.byte(end), "/?#") { end += 1 }; "${std.text.lower(s[..end])}${if end == s.len() || s.byte(end) != '/' { "/" } else { "" }}${s[end..]}" }
+/// How far a bare address goes: signs at its end that belong to the sentence are not part of it.
+priv fn end_of_link(s: str) -> u64 {
+    let n = s.len()
+    while n > 0 {
+        let c = s.byte(n - 1)
+        if any_in(c, "?!.,:*_~';") { n -= 1; continue }
+        if c == ')' && s[..n].clone().split(")").len() > s[..n].clone().split("(").len() { n -= 1; continue }
+        break
+    }
+    n
+}
+priv fn ends_there(shown: str, following: str) -> bool {
+    let k: u64 = 0
+    while k < following.len() && !any_in(following.byte(k), " \t\r\n</") { k += 1 }
+    if k < following.len() && following.byte(k) == '/' { k += 1 }
+    k == 0 || end_of_link("$shown${following[..k].clone().replace(CODE, "")}") == shown.len()
+}
+priv fn leads(label: str, to: str, cell: bool) -> str {
+    let at = ""
+    for c in to.chars() { let x: u32 = c; if x == ' ' || x < 32 || x == 127 { at.push("%${std.text.upper(hex2(x))}") } else if x == '\\' || x == '(' || x == ')' { at.push("\\"); std.text.push_scalar(mut at, x) } else if x == '&' { at.push("&amp;") } else { std.text.push_scalar(mut at, x) } }
+    // A bracket would end the words.
+    let words = outside(label, { t => { let out = ""; for i in 0..t.len() { if t.byte(i) == ']' { let n: u64 = 0; while n < i && t.byte(i - 1 - n) == '\\' { n += 1 }; if n % 2 == 0 { out.push("\\") } }; if t.byte(i) < 0x80 || t.byte(i) >= 0xc0 { out.push(t[i..i + scalar(t, i).1]) } }; out } })
+    "[$words](${pipes(at, cell)})"
+}
+priv fn hex2(x: u32) -> str { let d = "0123456789abcdef"; let (a, b) = ((x / 16).to_u64(), (x % 16).to_u64()); "${d[a..a + 1]}${d[b..b + 1]}" }
+
+// Tables
+
+struct Cell { marks: str, text: str, side: str }
+
+priv fn rows_in(e: El) -> Vec<Vec<Cell>> {
+    let out: Vec<Vec<Cell>> = []
+    if e.tag == "tr" {
+        let row: Vec<Cell> = []
+        for k in e.kids {
+            let .El(c) = k else { continue }
+            if c.tag != "td" && c.tag != "th" { continue }
+            let style = c.attr("style") ?? ""
+            let side = c.attr("align") ?? (if style.contains("right") { "right" } else if style.contains("center") { "center" } else if style.contains("left") { "left" } else { "" })
+            row.push(Cell { marks: cut(at_most_one(serial(kids(c), true, "", "")).replace("\n", " "), true, true), text: cut_spaces(plain_of(kids(c))).replace("\u{a0}", " "), side })
+        }
+        if !row.is_empty() { out.push(row) }
+        return out
+    }
+    for k in e.kids { if k is .El(x) { for r in rows_in(x) { out.push(r.clone()) } } }
+    out
+}
+/// The words in a cell; gaps in code are held by one that nothing takes out, and two pictures side by side stay two.
+priv fn plain_in(all: Vec<Node>, code: bool, mut s: str, mut pic: u64) {
+    for n in all {
+        match n {
+            .Text(t) => s.push(if code { t.replace(" ", "\u{a0}") } else { t.replace("\u{a0}", " ") })
+            .El(e) => if e.tag == "br" { s.push(" ") } else if e.tag == "img" { let alt = e.attr("alt") ?? ""; if alt != "" { if pic == s.len() && pic > 0 { s.push(" ") }; s.push(alt); pic = s.len() } } else if !furniture(e) { plain_in(kids(e), code || e.tag == "code", mut s, mut pic) }
+        }
+    }
+}
+priv fn plain_of(all: Vec<Node>) -> str { let (s, pic) = ("", 0u64); plain_in(all, false, mut s, mut pic); s }
+priv fn cut_spaces(s: str) -> str { std.text.join([w.clone() for w in s.replace("\n", " ").replace("\t", " ").split(" ") if w != ""], " ") }
+
+priv const CELL: str = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top"
+priv fn table_as(rows: Vec<Vec<Cell>>, how: str) -> str {
+    let wide: u64 = 0
+    for r in rows { wide = std.num.max(wide, r.len()) }
+    if rows.is_empty() || wide == 0 { return "" }
+    let none = Cell { marks: "", text: "", side: "" }
+    let cells = [[if i < r.len() { r[i].clone() } else { none.clone() } for i in 0..wide] for r in rows]
+    match how {
+        "markdown" => {
+            let lines: Vec<str> = []
+            for n in 0..cells.len() {
+                lines.push("| ${std.text.join([c.marks.clone() for c in cells[n]], " | ")} |")
+                if n == 0 { lines.push("| ${std.text.join([match c.side { "left" => ":---", "center" => ":---:", "right" => "---:", _ => "---" } for c in cells[0]], " | ")} |") }
+            }
+            std.text.join(lines, "\n")
+        }
+        "csv" => std.text.join([std.text.join([if ["\"", ",", "\n", "\u{2028}", "\u{2029}"].any({ x => c.text.contains(x) }) || cut(c.text, true, true) != c.text { "\"${c.text.replace("\"", "\"\"")}\"" } else { c.text.clone() } for c in r], ",") for r in rows], "\n")
+        "html" => {
+            let out = "<table style=\"border-collapse:collapse\">"
+            for n in 0..cells.len() {
+                out.push("<tr>")
+                for c in cells[n] { let side = if c.side == "" { if n == 0 { ";text-align:left" } else { "" } } else { ";text-align:${c.side}" }; out.push(if n == 0 { "<th style=\"$CELL;background-color:#f6f8fa;color:#1f2328;font-weight:600$side\">${escaped(c.text)}</th>" } else { "<td style=\"$CELL$side\">${escaped(c.text)}</td>" }) }
+                out.push("</tr>")
+            }
+            "$out</table>"
+        }
+        _ => {
+            // Columns in line, as a piece of code: that is how a chat shows them.
+            let sizes: Vec<u64> = [1u64 for _ in 0..wide]
+            for r in cells { for i in 0..wide { sizes[i] = std.num.max(sizes[i], std.text.str_width(r[i].text)) } }
+            let lines: Vec<str> = []
+            for n in 0..cells.len() {
+                lines.push(std.text.join([in_line(cells[n][i].text, sizes[i], cells[0][i].side) for i in 0..wide], "  ").trim_end())
+                if n == 0 { lines.push(std.text.join([std.text.repeat("-", sizes[i]) for i in 0..wide], "  ")) }
+            }
+            let all = std.text.join(lines, "\n")
+            let wall = "```"
+            while all.contains(wall) { wall.push("`") }
+            "$wall\n$all\n$wall"
+        }
+    }
+}
+priv fn in_line(text: str, wide: u64, side: str) -> str {
+    let gap = wide - std.num.min(wide, std.text.str_width(text))
+    let before = match side { "right" => gap, "center" => gap / 2, _ => 0u64 }
+    "${std.text.repeat(" ", before)}$text${std.text.repeat(" ", gap - before)}"
+}
+/// The table number `nth` in `html`, as `markdown`, `csv`, `html`, or for a `chat`.
+pub fn table_of(html: str, how: str, nth: u64 = 0) -> str { let all: Vec<El> = []; tables(nodes_of(html), mut all); if nth < all.len() { table_as(rows_in(all[nth]), how).replace(CODE, "") } else { "" } }
+priv fn tables(some: Vec<Node>, mut all: Vec<El>) { for n in some { if n is .El(e) { if e.tag == "table" { all.push(e.clone()) } else { tables(e.kids, mut all) } } } }

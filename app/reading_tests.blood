@@ -307,3 +307,24 @@ test "a server that runs shows its address, and ends by a press" {
     m.polled("p/1/act", "Start\t\nready\n\nIt ended with 0.")
     assert !m.button("End it") && view(m).each("data-port").is_empty()
 }
+
+test "what an answer names opens where it is said, once the names of the files are there" {
+    let m = some_said([("Do", "It is in `src/a.rs:2`, with `cargo` and [the talk](#thread=1/0).")])?
+    m.look()
+    let asked = [o.clone() for o in m.out if o.path == "p/1/code"]
+    assert asked.len() == 1 && asked[0].body == .Some(".")
+    // They are asked for once.
+    m.look()
+    assert [o.clone() for o in m.out if o.path == "p/1/code"].len() == 1 && !m.says("data-file")
+    m.reply(asked[0].id, true, "src/a.rs\nREADME.md")
+    assert m.says("data-file=\"src/a.rs:2\"") && !m.says("data-file=\"cargo\"") && m.says("data-thread=\"1/0\"")
+    assert m.leads("#thread=1/0")[0] == "Do" && m.leads("#thread=1/0")[1] == "Done" && m.leads("#thread=1/77") == ["", ""]
+    // A line of a shell runs in a pane, and what it says is asked for.
+    m.out = []
+    m.on(.RunLine("cargo test"))
+    assert m.out[0].path == "p/1/act" && m.out[0].body == .Some("$$ cargo test") && m.panel && m.tab == .Panes && m.polls().contains("p/1/act")
+    m.on(.Ref("src/a.rs:2"))
+    assert m.at == .File { room: "1", path: "src/a.rs", line: 2 }
+    m.reply(m.out[m.out.len() - 1].id, true, "one\ntwo\nthree\n")
+    assert m.says("<div class=\"l here\" data-name=\"line\"><span>2</span>") && m.hand == "see line"
+}

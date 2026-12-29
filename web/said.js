@@ -1,0 +1,184 @@
+// What can be done with what somebody said. Its parts say it themselves in `data-do`, `data-file` and `data-thread`;
+// what they are made of, and how it is written as Markdown, the app knows.
+
+import { ICONS } from './icons.js'
+
+const drawn = name => `<svg viewBox="0 0 24 24">${ICONS[name] ?? ''}</svg>`
+
+/// Fills what was laid out as words: pictures on buttons, and what you turned before stays turned.
+export function laid(el, html) {
+  const was = [...el.querySelectorAll('.code')].map(c => ['turned', 'raw-too'].filter(k => c.classList.contains(k)))
+  el.innerHTML = html
+  for (const i of el.querySelectorAll('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
+  el.querySelectorAll('.code').forEach((c, i) => was[i]?.length && c.classList.add(...was[i]))
+}
+
+/// What of it is marked, as it was written, and as what other programs take with its looks; nothing when none of it is.
+export function marked(app, s = getSelection()) {
+  if (!s?.rangeCount || s.isCollapsed) return null
+  const all = s.getRangeAt(0), top = all.commonAncestorContainer, near = top.nodeType === 1 ? top : top.parentElement
+  if (near.closest('pre, input, textarea')) return null
+  const said = near.closest('.md') ? [near.closest('.md')] : [...near.querySelectorAll('.md')].filter(n => all.intersectsNode(n))
+  if (!said.length) return null
+  const parts = said.map(n => {
+    const r = document.createRange()
+    r.selectNodeContents(n)
+    if (all.compareBoundaryPoints(Range.START_TO_START, r) > 0) r.setStart(all.startContainer, all.startOffset)
+    if (all.compareBoundaryPoints(Range.END_TO_END, r) < 0) r.setEnd(all.endContainer, all.endOffset)
+    const box = document.createElement('div')
+    box.append(r.cloneContents())
+    // A part of a list, a table or a piece of code is still one.
+    for (let up = r.commonAncestorContainer; up && up !== n; up = up.parentNode) if (/^(UL|OL|LI|TABLE|TBODY|THEAD|TR|BLOCKQUOTE|H[1-6]|PRE|STRONG|EM|CODE|A)$/.test(up.nodeName)) { const c = up.cloneNode(false); c.append(...box.childNodes); box.append(c) }
+    for (const x of box.querySelectorAll('.cap, .tool, .raw, video, audio')) x.remove()
+    return box
+  })
+  const text = parts.map(p => app.written(p.innerHTML)).filter(Boolean).join('\n\n')
+  for (const p of parts) for (const x of p.querySelectorAll('*')) { if (x.matches('button, span')) x.replaceWith(...x.childNodes); else for (const a of [...x.attributes]) if (!/^(href|src|alt|start|checked|type|align|colspan)$/.test(a.name)) x.removeAttribute(a.name) }
+  return { text, html: parts.map(p => p.innerHTML).join('') }
+}
+
+const puts = ({ text, html }) => html ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]) : navigator.clipboard.writeText(text)
+
+export function says(root, app) {
+  const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
+  const does = {
+    copy(b) { puts({ text: b.closest('.code').querySelector('pre').textContent }).then(() => done(b), () => {}) },
+    wrap(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('turned')) },
+    source(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('raw-too')) },
+    run(b) { app.event('run', null, b.closest('.code').querySelector('pre').textContent.trim()) },
+    table(b) { forms(b) },
+    large(b) { large(b) },
+  }
+  // Before the app: what stands inside of an answer it knows nothing of.
+  root.addEventListener('click', ev => {
+    const b = ev.target.closest?.('[data-do], [data-file], [data-thread]')
+    if (!b?.closest('.md')) return
+    ev.preventDefault(); ev.stopImmediatePropagation()
+    if (b.dataset.do) does[b.dataset.do]?.(b)
+    else if (b.dataset.file) app.event('ref', null, b.dataset.file)
+    else app.event('open', null, '#thread=' + b.dataset.thread)
+  }, true)
+  root.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() } }, true)
+
+  document.addEventListener('copy', ev => {
+    const s = marked(app)
+    if (!s?.text || ev.target.matches?.('input, textarea')) return
+    ev.clipboardData.setData('text/plain', s.text)
+    ev.clipboardData.setData('text/html', s.html)
+    ev.preventDefault()
+  })
+
+  // A thread that is named shows what it is called and how it stands, as long as it is there.
+  const was = app.drawn
+  app.drawn = () => {
+    was?.()
+    for (const a of root.querySelectorAll('.md a[data-thread]')) {
+      const [name, stands] = app.known('#thread=' + a.dataset.thread)
+      if (!name || a.said === name + stands) continue
+      a.said = name + stands
+      a.innerHTML = drawn('messages-square')
+      a.append(Object.assign(document.createElement('span'), { textContent: name }))
+      if (stands) a.append(Object.assign(document.createElement('span'), { className: 'mute', textContent: stands }))
+    }
+  }
+
+  // ---- a table in the form you want it
+  let list = null
+  const shut = () => { list?.remove(); list = null }
+  function forms(b) {
+    if (list) return shut()
+    const html = b.closest('.tbl').querySelector('table').outerHTML, at = b.getBoundingClientRect()
+    list = document.createElement('div')
+    list.className = 'menu g thick'; list.setAttribute('role', 'menu'); list.setAttribute('aria-label', 'Copy this table')
+    for (const [how, name] of [['markdown', 'As Markdown'], ['csv', 'As CSV'], ['html', 'For a document or a sheet'], ['chat', 'For a chat']]) {
+      const one = Object.assign(document.createElement('button'), { className: 'pick', textContent: name })
+      one.setAttribute('role', 'menuitem')
+      one.onclick = () => {
+        shut()
+        const text = app.table(html, how)
+        puts(how === 'html' ? { text: app.table(html, 'csv'), html: text } : { text }).then(() => done(b), () => {})
+      }
+      list.append(one)
+    }
+    root.append(list)
+    const h = list.offsetHeight, w = list.offsetWidth
+    list.style.left = Math.max(10, Math.min(innerWidth - w - 10, at.right - w)) + 'px'
+    list.style.top = (at.bottom + h + 10 < innerHeight ? at.bottom + 4 : Math.max(10, at.top - h - 4)) + 'px'
+    list.firstChild.focus({ focusVisible: false })
+    list.onkeydown = ev => {
+      const n = [...list.children], i = n.indexOf(document.activeElement)
+      if (ev.key === 'Escape') { shut(); b.focus() } else if (ev.key === 'ArrowDown') n[(i + 1) % n.length].focus(); else if (ev.key === 'ArrowUp') n[(i + n.length - 1) % n.length].focus(); else return
+      ev.preventDefault(); ev.stopPropagation()
+    }
+  }
+  addEventListener('pointerdown', ev => { if (list && !list.contains(ev.target) && !ev.target.closest?.('[data-do=table]')) shut() }, true)
+
+  // ---- a picture as large as it goes
+  function large(from) {
+    const all = [...root.querySelectorAll('.chat .pic img, .chat .plays:is(video)')], veil = document.createElement('div')
+    let at = Math.max(0, all.indexOf(from.querySelector('img'))), zoom = 1, x = 0, y = 0, pic
+    veil.className = 'big'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true')
+    const tool = (icon, name, go) => { const b = Object.assign(document.createElement('button'), { className: 'tool g', title: name, ariaLabel: name, innerHTML: drawn(icon), onclick: go }); return b }
+    const place = () => { pic.style.transform = zoom === 1 ? '' : `translate(${x}px, ${y}px) scale(${zoom})`; veil.classList.toggle('near', zoom > 1) }
+    const near = (to, cx = innerWidth / 2, cy = innerHeight / 2) => {
+      to = Math.max(1, Math.min(8, to))
+      const mx = cx - innerWidth / 2, my = cy - innerHeight / 2
+      x = to === 1 ? 0 : mx - (mx - x) * to / zoom; y = to === 1 ? 0 : my - (my - y) * to / zoom; zoom = to
+      place()
+    }
+    const show = by => {
+      at = (at + by + all.length) % all.length; zoom = 1; x = y = 0
+      const now = all[at].cloneNode(true)
+      if (pic) pic.replaceWith(now); else veil.append(now)
+      pic = now; pic.draggable = false
+      pic.onerror = () => { name.textContent = 'This picture does not open.' }
+      name.textContent = [all[at].alt || all[at].title, all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
+      veil.setAttribute('aria-label', name.textContent || 'Picture')
+      place()
+    }
+    const close = () => { veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    const name = Object.assign(document.createElement('div'), { className: 'name' })
+    const x_ = tool('x', 'Close', close)
+    x_.classList.add('shut')
+    veil.append(name, x_)
+    if (all.length > 1) veil.append(Object.assign(tool('chevron-left', 'The one before', () => show(-1)), { className: 'tool g before' }), Object.assign(tool('chevron-right', 'The next one', () => show(1)), { className: 'tool g after' }))
+    show(0)
+    document.body.append(veil)
+    x_.focus({ focusVisible: false })
+    veil.onkeydown = ev => {
+      ev.stopPropagation()
+      if (ev.key === 'Escape') close()
+      else if (zoom > 1 && ev.key.startsWith('Arrow')) { x += { ArrowLeft: 80, ArrowRight: -80 }[ev.key] ?? 0; y += { ArrowUp: 80, ArrowDown: -80 }[ev.key] ?? 0; place() }
+      else if (ev.key === 'ArrowLeft') show(-1)
+      else if (ev.key === 'ArrowRight') show(1)
+      else if (ev.key === '+' || ev.key === '=') near(zoom * 1.5)
+      else if (ev.key === '-') near(zoom / 1.5)
+      else if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')], i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus() }
+      else return
+      ev.preventDefault()
+    }
+    veil.addEventListener('wheel', ev => { if (pic.tagName !== 'IMG') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
+    veil.ondblclick = ev => { if (ev.target === pic && pic.tagName === 'IMG') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
+    // Two fingers make it larger, one moves it, or goes to the next one while it is not.
+    const down = new Map()
+    let gap = 0, moved = 0, sum = 0
+    veil.onpointerdown = ev => { if (ev.target.closest('button, video')) return; down.set(ev.pointerId, ev); veil.setPointerCapture(ev.pointerId); if (down.size === 1) { moved = 0; sum = 0 } }
+    veil.onpointermove = ev => {
+      const was = down.get(ev.pointerId)
+      if (!was) return
+      down.set(ev.pointerId, ev)
+      const [a, b] = [...down.values()]
+      if (b) { const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (gap) near(zoom * d / gap, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2); gap = d; moved = 99; return }
+      const dx = ev.clientX - was.clientX, dy = ev.clientY - was.clientY
+      moved += Math.abs(dx) + Math.abs(dy); sum += dx
+      if (zoom > 1) { x += dx; y += dy; place() }
+    }
+    veil.onpointerup = veil.onpointercancel = ev => {
+      if (!down.delete(ev.pointerId)) return
+      gap = 0
+      if (down.size) return
+      if (zoom === 1 && moved < 99 && Math.abs(sum) > 60 && all.length > 1) return show(sum < 0 ? 1 : -1)
+      if (moved < 6 && document.elementFromPoint(ev.clientX, ev.clientY) === veil) close()
+    }
+  }
+}

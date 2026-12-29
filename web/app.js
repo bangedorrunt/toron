@@ -1,10 +1,12 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
-// not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`, and how you write in `write.js`.
+// not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`,
+// what can be done with what was said in `said.js`, and how you write in `write.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
 import { reads } from './read.js'
 import { edge, edits, writes } from './write.js'
+import { laid, says } from './said.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -25,10 +27,7 @@ const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near', 'drop
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
-  else if (name === 'html') {
-    el.innerHTML = value ?? ''; el.whole = true
-    if (/<pre/.test(value)) for (const pre of el.querySelectorAll('pre')) pre.append(Object.assign(document.createElement('button'), { className: 'copy', title: 'Copy', ariaLabel: 'Copy this code', innerHTML: `<svg viewBox="0 0 24 24">${ICONS.copy}</svg>` }))
-  }
+  else if (name === 'html') { laid(el, value ?? ''); el.whole = true }
   else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true; el.setAttribute(name, value) }
   // A moment by the clocks here, and the places whose clocks there are.
   else if (name === 'moment') { el.dataset.at = value ?? ''; el.textContent = moment(+value); el.whole = true }
@@ -141,6 +140,9 @@ export async function open(wasm, root, out) {
     beside: text => tell('beside', text),
     kept: text => tell('kept', text),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
+    written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
+    table: (html, how) => read(lend([html, how], (p, n, q, m) => e.page_table(app, p, n, q, m))),
     called: link => read(lend([link], (p, n) => e.page_called(app, p, n))),
     writes: (text, from, to, how) => { const said = read(lend([text, how], (p, n, q, m) => e.page_writes(app, p, n, from, to, q, m))); return said ? JSON.parse(said) : null },
     spot: () => read(e.page_spot(app)),
@@ -163,13 +165,6 @@ export async function open(wasm, root, out) {
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
 
-// A piece of code goes to the clipboard; the button says so for a moment.
-async function copied(b) {
-  const from = b.parentNode.querySelector('code') ?? b.parentNode
-  try { await navigator.clipboard.writeText(from.innerText ?? from.textContent) } catch { return }
-  b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
-}
-
 export function listen(root, app) {
   root.addEventListener('click', ev => {
     // A server of a project is on the machine that this page comes from.
@@ -178,8 +173,6 @@ export function listen(root, app) {
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
     if (ev.target.closest('[data-halt], [data-attach]')) return
-    const copy = ev.target.closest('.copy')
-    if (copy) return copied(copy)
     move.pressed(ev.target.closest('button'))
     const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''
     if (how && app.event(how, ev.target) || app.event('click', ev.target)) ev.preventDefault()

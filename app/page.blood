@@ -119,8 +119,8 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "linked" => .Linked { text: "", project: "" }, "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
-    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "file", "linked"].any({ x => x == name }) { msg.saying(value) } else { msg })
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "file", "linked", "ref", "run"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
 
@@ -196,6 +196,33 @@ pub fn called(handle: u64, link: [u8]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.reply = p.model.called(std.text.from_utf8_lossy(link))
+    p.reply.len().to_u32()
+}
+
+/// What the thread that `link` leads to is called and how it stands, in a list; both empty when there is none.
+@export("page_known")
+pub fn known(handle: u64, link: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = std.json.encode(p.model.leads(std.text.from_utf8_lossy(link)))
+    p.reply.len().to_u32()
+}
+
+/// HTML of an answer as the Markdown it stands for.
+@export("page_written")
+pub fn written(handle: u64, html: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = written_as(std.text.from_utf8_lossy(html))
+    p.reply.len().to_u32()
+}
+
+/// A table of an answer as `markdown`, `csv`, `html`, or for a `chat`.
+@export("page_table")
+pub fn table(handle: u64, html: [u8], how: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = table_of(std.text.from_utf8_lossy(html), std.text.from_utf8_lossy(how))
     p.reply.len().to_u32()
 }
 

@@ -9,9 +9,8 @@ pub struct Act {
     html: str = ""
 }
 
-pub fn Act.of(said: core.Said, root: u64, base: str) -> Act {
-    Act { said: said.clone(), root, html: if said.kind == "text" || said.kind == "think" || said.kind == "you" { html_of(said.text, base) } else { "" } }
-}
+pub fn Act.of(said: core.Said, root: u64, base: str, files: Vec<str> = []) -> Act { let a = Act { said: said.clone(), root }; a.lay(base, files); a }
+fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(a.said.text, base, files) } }
 
 /// The same act told again, further on.
 fn Act.more(mut a: Act, s: core.Said) {

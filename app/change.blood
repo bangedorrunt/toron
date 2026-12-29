@@ -77,7 +77,7 @@ fn changes(m: Model, r: Room, program: u64) -> Vec<Node> {
     for f in files_of(p.patch) {
         let lines: Vec<str> = []
         for l in f.rows { lines.push(l.1.clone()) }
-        let html_lines = colored(f.path, lines)
+        let html_lines = colored(ending_of(f.path), lines)
         let rows: Vec<Node> = []
         let two = m.pref("diff") == "two"
         let quiet = m.yes("white")
@@ -140,7 +140,7 @@ priv fn bare_words(s: str) -> str { s.replace(" ", "").replace("\t", "") }
 priv const LINES: u64 = 5000
 
 /// One file as it is now.
-fn file_page(m: Model, r: Room, path: str) -> Vec<Node> {
+fn file_page(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
     let kids: Vec<Node> = []
     if m.body is .Some((of, body)) && of == path {
         let all = body.trim_end().split("\n")
@@ -148,8 +148,8 @@ fn file_page(m: Model, r: Room, path: str) -> Vec<Node> {
         for l in all { if lines.len() < LINES { lines.push(l.clone()) } }
         kids.push(words("p", "mute", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"))
         let s = ""
-        let colors = colored(path, lines)
-        for n in 0..colors.len() { s.push("<div class=l><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
+        let colors = colored(ending_of(path), lines)
+        for n in 0..colors.len() { s.push("<div ${if n + 1 == line { "class=\"l here\" data-name=\"line\"" } else { "class=l" }}><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
         kids.push(html("div", "diff", s))
     }
     paper(top(m, [icon("file-text"), words("span", "cut", path)], if m.pref("editor") == "none" || r.hub != "" { [] } else { [opens_in(m, r, path)] }), kids, "file")

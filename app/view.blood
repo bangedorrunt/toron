@@ -18,7 +18,7 @@ pub fn view(m: Model) -> Node {
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
     let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
-    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
@@ -31,7 +31,7 @@ priv fn vars(m: Model) -> str {
 priv fn page_key(at: Place) -> str {
     match at {
         .Home { .. } => "home", .Thread { room, ask } => "t$room/$ask", .Captain { room, seat } => "c$room/$seat", .Fresh(room) => "f$room"
-        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path } => "$room $path", .Settings { .. } => "settings"
+        .Agents(room) => "a$room", .Routines(_) => "routines", .Settled(_) => "settled", .Routine { room, id } => "r$room/${id ?? 0}", .Recipe { room, id } => "w$room/${id ?? 0}", .File { room, path, .. } => "$room $path", .Settings { .. } => "settings"
     }
 }
 
@@ -45,7 +45,7 @@ priv fn page(m: Model) -> Vec<Node> {
         .Settled(room) => settled_page(m, room)
         .Routine { room, id } => routine_page(m, m.room_of(room), id)
         .Recipe { room, id } => recipe_page(m, m.room_of(room), id)
-        .File { room, path } => file_page(m, m.room_of(room), path)
+        .File { room, path, line } => file_page(m, m.room_of(room), path, line)
         .Settings { tab, room } => settings(m, tab, room)
     }
 }

@@ -1,0 +1,201 @@
+/// Formulas as people write them in TeX, drawn with what a browser has for them. What is not known here stays in the
+/// letters it was written in: a formula that shows half of what it says would say something else.
+namespace app
+
+struct Sums { s: Vec<u32>, i: u64, bad: bool, wide: bool, deep: u64 }
+
+/// `tex` as MathML; `wide` when it stands on lines of its own. Nothing when there is something in it that is not known.
+fn formula(tex: str, wide: bool) -> Option<str> {
+    let t = Sums { s: scalars(tex), i: 0, bad: false, wide, deep: 0 }
+    let inner = t.row("")
+    if t.bad || t.i < t.s.len() || inner == "" { return .None }
+    .Some("<math display=\"${if wide { "block" } else { "inline" }}\">$inner</math>")
+}
+
+priv const SIGNS: str = "alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω infty ∞ partial ∂ nabla ∇ emptyset ∅ varnothing ∅ ell ℓ hbar ℏ Re ℜ Im ℑ aleph ℵ forall ∀ exists ∃ nexists ∄ angle ∠ triangle △ prime ′ top ⊤ bot ⊥ ldots … dots … cdots ⋯ vdots ⋮ ddots ⋱"
+priv const MARKS_OF: str = "pm ± mp ∓ times × div ÷ cdot ⋅ ast ∗ star ⋆ circ ∘ bullet • oplus ⊕ ominus ⊖ otimes ⊗ odot ⊙ wedge ∧ land ∧ vee ∨ lor ∨ neg ¬ lnot ¬ cap ∩ cup ∪ setminus ∖ leq ≤ le ≤ geq ≥ ge ≥ neq ≠ ne ≠ ll ≪ gg ≫ approx ≈ equiv ≡ sim ∼ simeq ≃ cong ≅ propto ∝ in ∈ notin ∉ ni ∋ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ to → rightarrow → leftarrow ← gets ← leftrightarrow ↔ Rightarrow ⇒ implies ⟹ Leftarrow ⇐ Leftrightarrow ⇔ iff ⟺ mapsto ↦ longrightarrow ⟶ uparrow ↑ downarrow ↓ mid ∣ parallel ∥ perp ⟂ vdash ⊢ models ⊨ langle ⟨ rangle ⟩ lceil ⌈ rceil ⌉ lfloor ⌊ rfloor ⌋ lvert | rvert | lVert ‖ rVert ‖ vert | Vert ‖ colon :"
+priv const HEAPS: str = "sum ∑ prod ∏ coprod ∐ bigcup ⋃ bigcap ⋂ bigoplus ⨁ bigotimes ⨂ bigvee ⋁ bigwedge ⋀ int ∫ iint ∬ iiint ∭ oint ∮"
+priv const NAMED: str = "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp det dim ker deg gcd hom arg Pr"
+priv const LIMITS: str = "lim limsup liminf max min sup inf argmax argmin"
+priv const OVER: str = "hat ^ widehat ^ bar ¯ overline ¯ vec → overrightarrow → dot ˙ ddot ¨ tilde ~ widetilde ~ check ˇ breve ˘ acute ´ grave `"
+priv const GAPS: str = ", 0.17 ; 0.28 : 0.22 ! -0.17 quad 1 qquad 2 enspace 0.5 thinspace 0.17"
+
+priv fn after_word(all: str, name: str) -> str { let w = all.split(" "); let i: u64 = 0; while i + 1 < w.len() { if w[i] == name { return w[i + 1].clone() }; i += 2 }; "" }
+priv fn among(all: str, name: str) -> bool { all.split(" ").any({ x => x == name }) }
+
+priv fn Sums.at(t: Sums) -> u32 { if t.i < t.s.len() { t.s[t.i] } else { 0 } }
+priv fn Sums.skip(mut t: Sums) { while t.i < t.s.len() && (gap(t.at()) || t.at() == 10) { t.i += 1 } }
+
+/// Whether `word` stands there.
+priv fn Sums.reads(t: Sums, word: str) -> bool {
+    let w = scalars(word)
+    if t.i + w.len() > t.s.len() { return false }
+    for k in 0..w.len() { if t.s[t.i + k] != w[k] { return false } }
+    // A command ends where its letters do.
+    !(w.len() > 1 && w[0] == '\\' && plain_letter(w[w.len() - 1]) && t.i + w.len() < t.s.len() && plain_letter(t.s[t.i + w.len()]))
+}
+
+/// All there is up to `stop`, or up to the end.
+priv fn Sums.row(mut t: Sums, stop: str) -> str {
+    let out = ""
+    t.deep += 1
+    if t.deep > 40 { t.bad = true }
+    while !t.bad {
+        t.skip()
+        if t.i >= t.s.len() { if stop != "" { t.bad = true }; break }
+        if stop != "" && (t.reads(stop) || stop == "&" && (t.reads("\\\\") || t.reads("\\end"))) { break }
+        if t.at() == '}' || t.at() == '&' || t.reads("\\right") || t.reads("\\\\") || t.reads("\\end") { if stop == "" && t.deep > 1 { t.bad = true }; break }
+        out.push(t.one())
+    }
+    t.deep -= 1
+    out
+}
+
+/// A part with what stands at it above and below.
+priv fn Sums.one(mut t: Sums) -> str {
+    let (base, heap) = t.part()
+    let (low, high, primes) = ("", "", "")
+    while !t.bad {
+        t.skip()
+        if t.reads("\\limits") { t.i += 7; heap = true; continue }
+        if t.reads("\\nolimits") { t.i += 9; heap = false; continue }
+        if t.at() == '\'' { primes.push("′"); t.i += 1; continue }
+        if t.at() == '_' && low == "" { t.i += 1; low = t.arg(); continue }
+        if t.at() == '^' && high == "" { t.i += 1; high = t.arg(); continue }
+        break
+    }
+    if primes != "" { high = if high == "" { "<mo>$primes</mo>" } else { "<mrow><mo>$primes</mo>$high</mrow>" } }
+    let base = if base == "" { "<mrow></mrow>" } else { base }
+    let (a, b, c) = if heap && t.wide { ("munder", "mover", "munderover") } else { ("msub", "msup", "msubsup") }
+    if low != "" && high != "" { "<$c>$base$low$high</$c>" } else if low != "" { "<$a>$base$low</$a>" } else if high != "" { "<$b>$base$high</$b>" } else { base }
+}
+
+/// What a command takes: something in braces, or the next part alone.
+priv fn Sums.arg(mut t: Sums) -> str {
+    t.skip()
+    if t.at() == '{' { t.i += 1; let inner = t.row("}"); if !t.bad { t.i += 1 }; return "<mrow>$inner</mrow>" }
+    if t.i >= t.s.len() { t.bad = true; return "" }
+    // Of a number only its first digit.
+    if t.at() >= '0' && t.at() <= '9' { let n = std.text.from_scalar(t.at()); t.i += 1; return "<mn>$n</mn>" }
+    t.part().0
+}
+/// Letters in braces as they stand.
+priv fn Sums.letters(mut t: Sums) -> str {
+    t.skip()
+    if t.at() != '{' { t.bad = true; return "" }
+    let (out, deep) = ("", 1u64)
+    t.i += 1
+    while t.i < t.s.len() {
+        let c = t.at()
+        t.i += 1
+        if c == '{' { deep += 1 } else if c == '}' { deep -= 1; if deep == 0 { return out } } else if c != '\\' { std.text.push_scalar(mut out, c) }
+    }
+    t.bad = true
+    out
+}
+priv fn Sums.name(mut t: Sums) -> str {
+    let out = ""
+    t.i += 1
+    while t.i < t.s.len() && (t.at() >= 'a' && t.at() <= 'z' || t.at() >= 'A' && t.at() <= 'Z') { std.text.push_scalar(mut out, t.at()); t.i += 1 }
+    if out == "" && t.i < t.s.len() { std.text.push_scalar(mut out, t.at()); t.i += 1 }
+    out
+}
+/// What stands before or after a part of any height: `(`, `\{`, `.` for nothing.
+priv fn Sums.fence(mut t: Sums) -> str {
+    t.skip()
+    if t.i >= t.s.len() { t.bad = true; return "" }
+    if t.at() == '\\' { let n = t.name(); let x = after_word(MARKS_OF, n); if n == "{" || n == "}" { return n }; if n == "|" { return "‖" }; if x == "" { t.bad = true }; return x }
+    let c = std.text.from_scalar(t.at())
+    t.i += 1
+    if c == "." { "" } else { escaped(c) }
+}
+
+/// The next part, and whether what stands above and below it goes over and under it.
+priv fn Sums.part(mut t: Sums) -> (str, bool) {
+    let c = t.at()
+    if c == '{' { return (t.arg(), false) }
+    if c >= '0' && c <= '9' || c == '.' && t.i + 1 < t.s.len() && t.s[t.i + 1] >= '0' && t.s[t.i + 1] <= '9' {
+        let n = ""
+        while t.i < t.s.len() && (t.at() >= '0' && t.at() <= '9' || (t.at() == '.' || t.at() == ',') && t.i + 1 < t.s.len() && t.s[t.i + 1] >= '0' && t.s[t.i + 1] <= '9') { std.text.push_scalar(mut n, t.at()); t.i += 1 }
+        return ("<mn>$n</mn>", false)
+    }
+    if c != '\\' {
+        t.i += 1
+        if c == '~' { return ("<mspace width=\"0.33em\"/>", false) }
+        if c == '#' || c == '%' || c == '_' || c == '^' || c == '$' { t.bad = true; return ("", false) }
+        let s = std.text.from_scalar(c)
+        return (if is_letter(c) { "<mi>$s</mi>" } else if c == '-' { "<mo>−</mo>" } else if c == '*' { "<mo>∗</mo>" } else { "<mo${if c == '|' || c == '(' || c == ')' || c == '[' || c == ']' { " stretchy=\"false\"" } else { "" }}>${escaped(s)}</mo>" }, false)
+    }
+    let name = t.name()
+    let sign = after_word(SIGNS, name)
+    if sign != "" { return ("<mi>$sign</mi>", false) }
+    let mark = after_word(MARKS_OF, name)
+    if mark != "" { return ("<mo>${escaped(mark)}</mo>", false) }
+    let heap = after_word(HEAPS, name)
+    if heap != "" { return ("<mo>$heap</mo>", !name.ends_with("int")) }
+    if among(NAMED, name) { return ("<mi>$name</mi><mo>\u{2061}</mo>", false) }
+    if among(LIMITS, name) { return ("<mo movablelimits=\"false\">${match name { "limsup" => "lim sup", "liminf" => "lim inf", "argmax" => "arg max", "argmin" => "arg min", _ => name.clone() }}</mo>", true) }
+    let over = after_word(OVER, name)
+    if over != "" { let x = t.arg(); return ("<mover accent=\"true\">$x<mo${if name.starts_with("wide") || name.starts_with("over") { "" } else { " stretchy=\"false\"" }}>$over</mo></mover>", false) }
+    let space = after_word(GAPS, name)
+    if space != "" { return ("<mspace width=\"${space}em\"/>", false) }
+    match name {
+        "frac" | "dfrac" | "tfrac" | "cfrac" => { let a = t.arg(); let b = t.arg(); ("<mfrac>$a$b</mfrac>", false) }
+        "binom" => { let a = t.arg(); let b = t.arg(); ("<mrow><mo>(</mo><mfrac linethickness=\"0\">$a$b</mfrac><mo>)</mo></mrow>", false) }
+        "sqrt" => {
+            t.skip()
+            if t.at() == '[' { t.i += 1; let n = t.row("]"); t.i += 1; let x = t.arg(); ("<mroot>$x<mrow>$n</mrow></mroot>", false) } else { let x = t.arg(); ("<msqrt>$x</msqrt>", false) }
+        }
+        "text" | "textrm" | "mbox" | "textit" | "textbf" => ("<mtext>${escaped(t.letters().replace(" ", "\u{a0}"))}</mtext>", false)
+        "mathrm" | "operatorname" | "mathsf" | "mathtt" => ("<mi mathvariant=\"normal\">${escaped(t.letters())}</mi>", false)
+        "mathbf" | "boldsymbol" | "bm" => ("<mstyle style=\"font-weight:bold\">${t.arg()}</mstyle>", false)
+        "mathbb" => { let s = t.letters(); let out = ""; for x in s.chars() { let n: u32 = x; out.push(doubled(n)) }; ("<mi>$out</mi>", false) }
+        "mathcal" | "mathscr" | "mathfrak" | "mathit" => ("<mstyle style=\"font-style:italic\">${t.arg()}</mstyle>", false)
+        "underline" => ("<munder>${t.arg()}<mo>_</mo></munder>", false)
+        "underbrace" => ("<munder>${t.arg()}<mo>⏟</mo></munder>", true)
+        "overbrace" => ("<mover>${t.arg()}<mo>⏞</mo></mover>", true)
+        "overset" | "stackrel" => { let a = t.arg(); let b = t.arg(); ("<mover>$b$a</mover>", false) }
+        "underset" => { let a = t.arg(); let b = t.arg(); ("<munder>$b$a</munder>", false) }
+        "left" => {
+            let a = t.fence()
+            let inner = t.row("\\right")
+            if t.bad { return ("", false) }
+            t.i += 6
+            let b = t.fence()
+            ("<mrow><mo stretchy=\"true\">$a</mo>$inner<mo stretchy=\"true\">$b</mo></mrow>", false)
+        }
+        "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "middle" => ("<mo>${t.fence()}</mo>", false)
+        "displaystyle" | "textstyle" => ("", false)
+        "{" | "}" | "%" | "$$" | "#" | "&" | "_" => ("<mo stretchy=\"false\">${escaped(name)}</mo>", false)
+        " " => ("<mspace width=\"0.33em\"/>", false)
+        "|" => ("<mo>‖</mo>", false)
+        "begin" => (t.block(), false)
+        _ => { t.bad = true; ("", false) }
+    }
+}
+priv fn doubled(c: u32) -> str { match c { 'C' => "ℂ", 'H' => "ℍ", 'N' => "ℕ", 'P' => "ℙ", 'Q' => "ℚ", 'R' => "ℝ", 'Z' => "ℤ", _ => if c >= 'A' && c <= 'Z' { std.text.from_scalar(0x1D538 + c - 'A') } else if c >= 'a' && c <= 'z' { std.text.from_scalar(0x1D552 + c - 'a') } else if c >= '0' && c <= '9' { std.text.from_scalar(0x1D7D8 + c - '0') } else { escaped(std.text.from_scalar(c)) } } }
+
+/// Rows and columns, with what stands around them.
+priv fn Sums.block(mut t: Sums) -> str {
+    let kind = t.letters().replace("*", "")
+    let (open, close) = match kind { "pmatrix" => ("(", ")"), "bmatrix" => ("[", "]"), "Bmatrix" => ("{", "}"), "vmatrix" => ("|", "|"), "Vmatrix" => ("‖", "‖"), "cases" => ("{", ""), "matrix" | "smallmatrix" | "array" | "aligned" | "align" | "split" | "gathered" | "gather" | "equation" => ("", ""), _ => { t.bad = true; return "" } }
+    if kind == "array" { let _ = t.letters() }
+    let equal = kind == "aligned" || kind == "align" || kind == "split"
+    let (rows, cells) = ("", "")
+    let n: u64 = 0
+    while !t.bad {
+        let cell = t.row("&")
+        cells.push("<mtd${if equal { " style=\"text-align:${if n % 2 == 0 { "right" } else { "left" }};padding-inline:${if n % 2 == 0 { "1em 0" } else { "0" }}\"" } else if kind == "cases" { " style=\"text-align:left\"" } else { "" }}>$cell</mtd>")
+        n += 1
+        if t.at() == '&' { t.i += 1; continue }
+        rows.push("<mtr>$cells</mtr>"); cells = ""; n = 0
+        if t.reads("\\\\") { t.i += 2; t.skip(); if t.reads("\\end") { break }; continue }
+        if t.reads("\\end") { break }
+        t.bad = true
+    }
+    if t.bad { return "" }
+    t.i += 4
+    if t.letters().replace("*", "") != kind { t.bad = true }
+    let table = "<mtable>$rows</mtable>"
+    if open == "" && close == "" { table } else { "<mrow><mo stretchy=\"true\">$open</mo>$table<mo stretchy=\"true\">$close</mo></mrow>" }
+}

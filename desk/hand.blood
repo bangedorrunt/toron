@@ -172,38 +172,39 @@ pub fn Desk.press(mut d: Desk, i: u32) needs { std.sys.Clock, std.sys.Fs, std.sy
     d.choice = .None
     if b.link != "" { let _ = try ui.desktop.open_url(b.link); return }
     if b.tag == "select" { if !was { d.choose(e) }; return }
-    if b.has("copy") {
-        for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { let _ = ui.engine.host_clipboard_write(d.window, plain(x)); break } }
-        return
-    }
+    if b.does != "" { d.answers(i, b.does, some); return }
     if said_of(e, "data-attach") is .Some(to) { d.attach(to); return }
     if was { d.stale = true }
     d.pressed = d.tell(i, "click")
 }
 
-/// The answer in a message, as words alone.
-fn plain(e: app.El) -> str {
-    for k in e.kids { if k is .El(x) && x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" md ") }) { for (n, v) in x.attrs { if n == "html" { return words_of(nodes_of(v)) } }; return words_in(k) } }
-    for k in e.kids { if k is .El(x) { let s = plain(x); if s != "" { return s } } }
-    ""
-}
-priv fn words_of(all: Vec<app.Node>) -> str {
-    let out = ""
-    for n in all {
-        match n {
-            .Text(s) => out.push(s)
-            .El(e) => {
-                let block = ["p", "li", "pre", "h1", "h2", "h3", "h4", "tr", "blockquote", "br", "ul", "ol"].any({ t => t == e.tag })
-                if e.tag == "li" { out.push("- ") }
-                out.push(words_of(e.kids))
-                if block && !out.ends_with("\n") { out.push("\n") }
+/// What a part of an answer does. A picture and what cannot be drawn here go to the browser of this machine.
+priv fn Desk.answers(mut d: Desk, i: u32, what: str, way: Vec<app.El>) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    let gap = std.text.find(what, " ") ?? return
+    let rest = what[gap + 1..].clone()
+    let words = if d.page.near(i, { b => b.has("code") || b.has("tbl") }) is .Some(k) { d.page.words_under(k, "pre") } else { "" }
+    match what[..gap] {
+        "file" => d.does(.Ref(rest))
+        "thread" => d.does(.Open("#thread=$rest"))
+        _ => match rest {
+            "copy" => { let _ = ui.engine.host_clipboard_write(d.window, words) }
+            "run" => d.does(.RunLine(words))
+            "wrap" => d.does(.Put { spot: .Here, key: "code_wrap", value: if d.model.yes("code_wrap") { "no" } else { "yes" } })
+            "table" => {
+                let said = ""
+                for e in way { if said_of(e, "html") is .Some(h) { said = h } }
+                let nth: u64 = 0
+                for k in 0..i { if d.page.bits[k.to_u64()].does == "do table" && d.page.way(k) == d.page.way(i) { nth += 1 } }
+                let _ = ui.engine.host_clipboard_write(d.window, app.table_of(said, "markdown", nth))
             }
+            "large" => { for k in d.page.bits[i.to_u64()].kids { let at = d.page.bits[k.to_u64()].hint.clone(); if at != "" { let _ = try ui.desktop.open_url(if at.contains("://") { at } else { "http://127.0.0.1:${d.line.port}/$at" }) } } }
+            _ => {}
         }
     }
-    out
+    d.stale = true
 }
 
-/// The composer, where there is one.
+/// The composer, where there is one./// The composer, where there is one.
 fn Desk.composer(d: Desk) -> Option<u32> { for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "textarea" && d.page.near(i.to_u32(), { b => b.has("comp") }) is .Some(_) { return .Some(i.to_u32()) } }; .None }
 
 /// Lets you pick files, which toron keeps; they go along with what is in the field.

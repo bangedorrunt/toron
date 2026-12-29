@@ -19,6 +19,9 @@ pub struct El {
     pub kids: Vec<Node> = []
 }
 
+/// The words in it.
+fn words_on(n: Node) -> str { match n { .Text(s) => s.clone(), .El(e) => { let out = ""; for k in e.kids { out.push(words_on(k)) }; out } } }
+
 /// Changes, in the order the page applies them:
 /// `["t", place, text]` a text node reads differently;
 /// `["a", place, name, value]` an attribute is set, or goes when `value` is null;

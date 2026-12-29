@@ -166,7 +166,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let name = std.text.from_utf8_slice(req.body_bytes()) ?? ""
                 // Nothing to run ends what runs.
                 if name == "" { end_act(dir, (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""); return .Reply(http.Response.status(204)) }
-                let line = act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run."))
+                // A line of its own, or one that the project has a name for.
+                let line = if name.starts_with("$$ ") { name[2..].clone() } else { act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run.")) }
                 start_act(panes, repo, dir, name, line) catch { Refused { why } => return .Reply(http.Response.text(409, why)) }
                 .Reply(http.Response.status(204))
             }

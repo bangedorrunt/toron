@@ -232,7 +232,7 @@ test "what is new comes in, the mark goes along, and all of it ends where the pa
 }
 
 test "an answer is copied as words" {
-    assert words_of(nodes_of("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>")) == "Two things:\n- one\n- a <b>\nx\ny\n"
+    assert app.written_as("<p>Two <b>things</b>:</p><ul><li>one</li><li>a &lt;b&gt;</li></ul><pre><code>x\ny</code></pre>") == "Two **things**:\n\n- one\n- a \\<b>\n\nx\ny"
 }
 
 test "the crew is chosen from the message box" {

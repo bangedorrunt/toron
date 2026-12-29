@@ -24,7 +24,7 @@ priv fn attr(e: app.El, name: str) -> f32 { for (k, v) in e.attrs { if k == name
 
 fn drawn(svg: str) -> Vec<Curve> {
     let out: Vec<Curve> = []
-    for n in nodes_of(svg) {
+    for n in app.nodes_of(svg) {
         let e = match n { .El(e) => e, _ => continue }
         match e.tag {
             "path" => { for (k, v) in e.attrs { if k == "d" { path(v, mut out) } } }
