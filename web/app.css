@@ -335,7 +335,7 @@ body.still *,body.still *::before{transition:none!important}
 .took-row{flex-wrap:nowrap;padding:12px 0}.took-row>.grow{min-width:0;text-align:left}.took-line{display:block;height:3px;border-radius:2px;background:var(--fill);margin-top:7px;overflow:hidden}.took-line i{display:block;height:3px;background:var(--mute);border-radius:2px}
 .took-n{flex:none;text-align:right}.took-n b{display:block;font-weight:600}
 .took-price{display:flex;flex-wrap:wrap;gap:10px;padding:4px 0}.took-price label{flex:1 1 110px;min-width:0}.took-price small{display:block;padding:0 0 4px 2px}.took-price .inp{width:100%}
-@media (max-width:760px){.took-top .slide{flex:1 1 100%}.took-top .slide .tab{flex:1;padding:0 4px}.took-top .tool{margin-left:0;position:absolute;right:18px;top:72px}.took-sum{flex-wrap:wrap;gap:8px 16px}.took-sum>span{flex:1 1 220px}.cols,.tcol{height:140px}.took-facts>span{padding:10px 11px}.took-facts b{font-size:calc(17px*var(--ui,100)/100)}}
+@media (max-width:760px){.took-top .slide{flex:1 1 100%}.took-top .slide .tab{flex:1;padding:0 4px;justify-content:center;text-align:center}.took-top .tool{margin-left:0;position:absolute;right:18px;top:72px}.took-sum{flex-wrap:wrap;gap:8px 16px}.took-sum>span{flex:1 1 220px}.cols,.tcol{height:140px}.took-facts>span{padding:10px 11px}.took-facts b{font-size:calc(17px*var(--ui,100)/100)}}
 
 /* A newer toron, at the foot of the list. */
 .new-one { display:flex; align-items:center; gap:8px; margin:4px 8px 6px; padding:7px 10px; border-radius:10px; font-size:12.5px; text-align:left; color:var(--accent); background:color-mix(in oklab, var(--accent) 11%, transparent); transition:background .15s }

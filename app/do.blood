@@ -139,6 +139,11 @@ pub enum Msg {
     Unset { spot: Spot, key: str }
     /// One of your own colors, and a theme that you bring.
     Well { night: bool, key: str, color: str }
+    /// Takes back what waits to be sent, or has it go although it was said long ago.
+    Unsend(str)
+    Resend(str)
+    /// toron can be reached again, or may be: what waits goes.
+    Sends
     /// Looks for a newer toron, gets it, or puts the one before back.
     Newer(str)
     /// Looks at how the machines are, or at one after what nobody needs went from it.
@@ -527,6 +532,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Marked => m.hands("marked")
         .Window(to) => m.hands("window $to")
         .Edits => { let (room, _) = m.about(); let at = m.editor_at(m.room_of(room), ""); if at != "" { m.hands("go $at") } }
+        .Unsend(once) => m.unsend(once)
+        .Resend(once) => m.resend(once)
+        .Sends => m.sends()
         .Newer(does) => {
             if does == "looks" { m.seeking = true; m.on(.Go(.Settings { tab: "about" })) } else if m.hubs[0].state is .Some(s) { let now = s.clone(); now.newer.step = if does == "back" { "try" } else { "fetch" }; m.hubs[0].state = .Some(now) }
             m.wish("", .Newer { does })

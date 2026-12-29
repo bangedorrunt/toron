@@ -130,7 +130,16 @@ pub struct Kept {
     pub seat: u64 = 0
     /// The conversation you were in.
     pub at: Option<Place> = .None
+    /// What you said that has not been heard to arrive, in the order you said it.
+    pub out: Vec<Sent> = []
 }
+
+/// Words of yours on their way: they go again under the same name `once`, which counts once, until toron answers.
+/// `late` ones were tried and got no answer.
+@derive(std.Json)
+pub struct Sent { pub once: str, pub path: str, pub body: str, pub to: To, pub text: str, pub at: i64, pub late: bool = false }
+/// What you said longer ago than this goes only when you say so again.
+priv const STALE: i64 = 86_400_000
 
 /// How long a question has to be on top before a key answers it: what you were about to answer may
 /// have gone, and another come in its place.
@@ -284,8 +293,8 @@ pub struct Out { pub id: u64, pub path: str, pub body: Option<str> }
 
 /// What an answer is about.
 priv enum About {
-    /// Words that come back into their field when they did not arrive.
-    Words { to: To, text: str }
+    /// Words of yours, by the name under which they go.
+    Words(str)
     Wish { hub: str, wish: core.Wish }
     Files { room: str }
     Code { room: str, path: str }
@@ -655,7 +664,32 @@ fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
 fn Model.tell(mut m: Model, room: str, x: core.In) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Any) }
 
 /// The same with words that must not get lost.
-fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Words { to: to.clone(), text: text.clone() }) }
+fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) {
+    let body = std.json.encode(x)
+    // Two windows that say something at the same moment say different things, or it is the same word twice.
+    m.kept.out.push(Sent { once: "${m.now}-${m.next}-${core.short_hash(std.bytes.of_str(body))}", path: "${m.room_of(room).base()}/tell", body, to: to.clone(), text: text.clone(), at: m.now })
+    m.sends()
+}
+
+/// Has what is still to go out go, one after the other for each project, so that it gets there as you said it.
+pub fn Model.sends(mut m: Model) {
+    let busy: Vec<str> = []
+    for s in m.kept.out.clone() {
+        if busy.contains(s.path) { continue }
+        busy.push(s.path.clone())
+        if m.under_way(s.once) || m.stale(s) { continue }
+        m.send("${s.path}?once=${s.once}", .Some(s.body.clone()), .Words(s.once.clone()))
+    }
+}
+/// Whether it is being tried at this moment.
+fn Model.under_way(m: Model, once: str) -> bool { m.asked.any({ x => x.1 is .Words(o) && o == once }) }
+fn Model.stale(m: Model, s: Sent) -> bool { s.late && m.now - s.at > STALE }
+
+/// Words that did not get anywhere are yours again: in their field, or beside it when you write there already.
+fn Model.words_back(mut m: Model, s: Sent) {
+    let back = if s.to is .Waits { room, ask } { let r = m.room_of(room); let t = r.thread(ask) ?? return; To.Thread { room: room.clone(), ask: t[0] } } else { s.to.clone() }
+    if m.draft(back) == "" { m.set_draft(back, s.text) } else if m.draft(back) != s.text { let _ = try m.kept.aside.insert(0, Aside { text: s.text.clone(), at: m.now }) }
+}
 
 fn Model.wish(mut m: Model, hub: str, wish: core.Wish) { m.send(hub_path(hub, "wish"), .Some(std.json.encode(wish)), .Wish { hub: hub.clone(), wish: wish.clone() }) }
 
@@ -665,11 +699,23 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
     for x in m.asked { if x.0 == id { about = .Some(x.1.clone()) } }
     m.asked.retain({ x => x.0 != id })
     let .Some(about) = about else { return }
+    if about is .Words(once) {
+        let i: u64 = 0
+        while i < m.kept.out.len() && m.kept.out[i].once != once { i += 1 }
+        if i == m.kept.out.len() { return }
+        // It opens no thread any more when it gets there long after you said it.
+        if !ok && text == "" { m.kept.out[i].late = true; m.coming_thread = .None; return }
+        let s = m.kept.out[i].clone()
+        let _ = try m.kept.out.remove(i)
+        if !ok { m.word = text.clone(); m.words_back(s) } else if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
+        m.sends()
+        return
+    }
     if !ok { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
     // The machine it is for sleeps, or cannot be reached.
     if ok && text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
     match about {
-        .Words { to, text: words } => if !ok { let back = if to is .Waits { room, ask } { let r = m.room_of(room); let t = r.thread(ask) ?? return; To.Thread { room: room.clone(), ask: t[0] } } else { to }; if m.draft(back) == "" { m.set_draft(back, words) } }
+        .Words { .. } => {}
         .Wish { hub, wish } => if ok { m.granted(hub, wish, std.json.decode<core.Done>(text) ?? core.Done.No { why: "the answer makes no sense here" }) } else if m.dialog.clone() is .Some(d) { d.busy = ""; m.dialog = .Some(d) }
         .Files(room) => if ok && m.room(room) is .Some(i) {
             let was = m.rooms[i].files.clone()

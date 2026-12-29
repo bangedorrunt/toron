@@ -22,7 +22,7 @@ for (const e of document.querySelectorAll('.app *')) {
   // One or two letters and dots tell nobody anything.
   if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
   if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
-  if (wide < 720 && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
+  if (wide < 720 && e.matches('button:not(.tcol)') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
 }
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
@@ -543,10 +543,12 @@ test "what it took is read by day and by hour, what a machine keeps is cleared, 
     b.looks("took-days", mut wrong)?
     // Every column lies on the same line, and the highest fills its place.
     assert b.js("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
+    // And no column goes over the line that says how high they go.
+    assert b.js("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
     b.press("[...document.querySelectorAll('.cols .tcol')].findLast(e => e.querySelector('i')?.getBoundingClientRect().height > 4)")?
     b.looks("took-one-day", mut wrong)?
     b.types("t")?
-    b.waits("![...document.querySelectorAll('.page b')].some(e => e.innerText.includes('$'))")?
+    b.waits("!document.querySelector('.took-sum').innerText.includes('$$')")?
     b.looks("took-tokens", mut wrong)?
     for (tab, name) in [("How they are", "health"), ("About", "about")] {
         b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.trim().startsWith('$tab'))")?

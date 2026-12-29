@@ -48,6 +48,11 @@ test "a column that you press is all that counts, a harness can be left out, and
     m.on(yesterday ?? .Stay)
     assert m.says("p/quick") || m.says("quick")
     assert m.says("$$0.50") && !m.says("$$2.00") && m.says("All of it")
+    // From there one goes on a day at a time, and not past today.
+    let steps = [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")]
+    assert steps == ["The day before", "The day after"]
+    m.on(.Column(.Some((m.column ?? 0) + 1)))
+    assert m.says("$$1.50") && [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")] == ["The day before"]
     m.on(.Column(.None))
     m.sets("took/off", "opencode")
     assert m.says("$$1.50") && !m.says("$$2.00")
@@ -119,4 +124,15 @@ test "how your machines are: what is wrong on top, what each agent takes, what i
     m.out = []
     m.on(.Health { clear: .None })
     assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Health { clear: false, panes: true }
+}
+
+test "models on top of each other are as high together as the line says, with what lies between them" {
+    let m = eaten()?
+    m.sets("took/days", "90")
+    for e in view(m).all_of("tcol") {
+        let sum = 0.0
+        let n = 0.0
+        for k in e.kids { if k is .El(i) { let h = (i.attr("style") ?? "").replace("height:", "").replace("%", ""); sum += std.num.parse_f64(h) ?? 1000.0; n += 1.0 } }
+        assert sum + std.num.max(n - 1.0, 0.0) * 1.17 <= 100.01
+    }
 }

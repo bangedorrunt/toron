@@ -1,0 +1,49 @@
+/// What you said while toron could not be reached: it waits on this device, also when the page is closed, and goes by itself.
+namespace app
+
+/// What waits, the first first: what was tried in vain, and what stands behind that.
+fn Model.to_go(m: Model) -> Vec<Sent> {
+    let out: Vec<Sent> = []
+    for s in m.kept.out { if s.late || out.any({ x => x.path == s.path }) { out.push(s.clone()) } }
+    out
+}
+/// Whether it was said in the thread `t`.
+priv fn Sent.belongs(s: Sent, r: Room, t: Vec<u64>) -> bool {
+    match s.to {
+        .New => false
+        .Thread { room, ask } | .Answer { room, ask } | .Waits { room, ask } => room == r.who && t.contains(ask)
+        .Seat { .. } => false
+        .Line { room, program, .. } => room == r.who && r.world.programs[program].asks.any({ a => t.contains(a) })
+    }
+}
+/// Under what is said in a thread.
+fn unsent_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+    [el("div", "msg late", [el("div", "say", [html("div", "md bubble waits", html_of(s.text))]), el("div", "when", [icon("clock"), text(s.stands(m)), s.acts(m)])]).with("role", "status").keyed("out ${s.once}") for s in m.to_go() if s.belongs(r, t)]
+}
+/// On top of the list, wherever it was said.
+fn unsent_cards(m: Model) -> Vec<Node> {
+    [el("div", "card back-again", [el("div", "", [stood("faint", "clock", if m.stale(s) { "Did not go" } else { "Not sent yet" })]), words("div", "t", s.text), el("div", "", [words("span", "grow", s.stands(m)), s.acts(m)])]).keyed("out ${s.once}") for s in m.to_go()]
+}
+priv fn Sent.stands(s: Sent, m: Model) -> str { if m.stale(s) { "You said this ${since(m.now, s.at)}, and toron could not be reached" } else { "Goes by itself when toron answers" } }
+priv fn Sent.acts(s: Sent, m: Model) -> Node {
+    let kids: Vec<Node> = [btn("Take back", "sm ghost", .Unsend(s.once.clone()))]
+    if m.stale(s) { kids.push(btn("Send it now", "sm", .Resend(s.once.clone()))) }
+    el("span", "btns", kids)
+}
+
+/// Takes it back into its field. What is being tried at this moment may be there already, and stays.
+fn Model.unsend(mut m: Model, once: str) {
+    if m.under_way(once) { return }
+    for i in 0..m.kept.out.len() {
+        if m.kept.out[i].once != once { continue }
+        let s = m.kept.out[i].clone()
+        let _ = try m.kept.out.remove(i)
+        m.words_back(s)
+        m.sends()
+        return
+    }
+}
+fn Model.resend(mut m: Model, once: str) {
+    for i in 0..m.kept.out.len() { if m.kept.out[i].once == once { m.kept.out[i].at = m.now } }
+    m.sends()
+}

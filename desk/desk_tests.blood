@@ -330,3 +330,37 @@ test "the start of a long thread comes when you near it, and what you look at st
     } }
 }
 priv fn Desk.top_of(d: Desk, name: str) -> f32 { for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { return d.page.rect(i.to_u32()).1 } }; -9999.0 }
+
+test "a press counts, whatever comes in while the button is held" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = Desk.new("web")?
+        d.wide = 1100.0; d.tall = 700.0
+        let p = play.Play {}
+        let now = std.time.wall_ns() / 1_000_000 - 90_000
+        p.tick(now)
+        let _ = p.ask("wish", "{\"Folder\":{\"path\":\"~/lantern\",\"begin\":false}}")
+        let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"claude:opus\",\"words\":\"\",\"crew\":[{\"on\":\"opencode:x\",\"most\":2,\"stand\":\"\"}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
+        let _ = p.ask("p/1/tell", tell)
+        let _ = p.ask("p/1/tell", "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"Light the first lamp\",\"after\":[],\"plan\":false}}")
+        d.hear(mut p)
+        d.model.on(.Go { place: .Thread { room: "1", ask: 0 } })
+        for _ in 0..3 { d.draw(0) }
+        let lost = ""
+        for k in 0i64..120 {
+            let (bx, by, bw, bh) = d.box_of("name")
+            let (x, y) = (bx + bw / 2.0, by + bh / 2.0)
+            let was = d.model.menu is .Some(_)
+            d.on(.Move { x, y })
+            d.on(.Down { x, y, clicks: 1, shift: false })
+            p.tick(now + k * 500)
+            d.hear(mut p)
+            for path in d.model.wants() { for l in p.said(path).split("\n") { if (try std.json.decode<core.Said>(l)) is .Ok(s) { d.model.hear(path, s) } } }
+            d.draw(0)
+            d.on(.Up { x, y })
+            if (d.model.menu is .Some(_)) == was { lost.push("$k ${if d.page.hit(x, y) is .Some(h) { d.page.name(h) } else { "nothing" }} | ") }
+            d.model.on(.Shut)
+            d.draw(0)
+        }
+        assert lost == ""
+    } }
+}

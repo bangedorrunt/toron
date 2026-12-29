@@ -383,6 +383,7 @@ fn side(m: Model) -> Node {
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
     if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
+    for n in unsent_cards(m) { let _ = try open.insert(0, n.clone()) }
     for (hub, key, back) in m.returned() {
         let one = el("div", "card back-again", [
             el("div", "", [stood("warn", "undo-2", "${back.from} did not take it")])

@@ -122,7 +122,13 @@ fn Model.took_page(m: Model) -> Vec<Node> {
     kids.push(el("div", "took-sum", [
         words("b", "num", if dollars { money(sum.cost) } else { short(sum.tokens()) })
         el("span", "", [text(if dollars { "$when, at list prices. It is not what a subscription bills you." } else { "$when, tokens read and written." }), if dollars && !without.is_empty() { words("small", "warn", "${short(sum.blank)} tokens are not in it: no price is known for ${std.text.join(without, ", ")}. Set yours below.") } else { text("") }])
-        if only is .Some(_) { btn("All of it", "sm", .Column(.None)) } else { text("") }
+        if only is .Some(at) {
+            // A column is thinner than a finger, so one goes on from it here.
+            let side: Vec<Node> = []
+            for (by, picture, says) in [(-1i64, "chevron-left", "before"), (1, "chevron-right", "after")] { side.push(if at + by >= first && at + by <= last { tool(picture, "The ${if hours { "hour" } else { "day" }} $says", .Column(.Some(at + by))) } else { tool(picture, "Nothing $says it", .Stay).with("disabled", "") }) }
+            side.push(btn("All of it", "sm", .Column(.None)))
+            el("span", "ends", side)
+        } else { text("") }
     ]))
     kids.push(m.columns(all, first, last, only, inks))
     if sum.calls > 0 {
@@ -164,7 +170,12 @@ priv fn Model.columns(m: Model, all: Vec<(u64, core.Took)>, first: i64, last: i6
         let slot = first + k.to_i64()
         let bits: Vec<Node> = []
         // The one that stands first in the lists stands at the bottom.
-        for c in [6u64, 5, 4, 3, 2, 1, 0] { let x = parts[k][c]; if x > 0.0 && most > 0.0 { bits.push(el("i", "ink$c", []).with("style", "height:${share(x, most)}%")) } }
+        // What lies between two of them belongs to the height, too.
+        let whole = 0.0
+        let gaps = -1.0
+        for c in 0..INKED + 1 { if parts[k][c] > 0.0 { whole += parts[k][c]; gaps += 1.0 } }
+        let fits = if whole > 0.0 && most > 0.0 { std.num.max(1.0 - std.num.max(gaps, 0.0) * BETWEEN * most / whole, 0.2) } else { 1.0 }
+        for c in [6u64, 5, 4, 3, 2, 1, 0] { let x = parts[k][c]; if x > 0.0 && most > 0.0 { bits.push(el("i", "ink$c", []).with("style", "height:${share(x * fits, most)}%")) } }
         let t = sums[k]
         let says = "${m.stretch_name(slot, hours, true)}: ${if t.calls == 0 { "nothing" } else { "${money(t.cost)}, ${short(t.tokens())} tokens in ${count(t.calls, "step", "steps")}" }}"
         columns.push(el("button", if only == .Some(slot) { "tcol on" } else if only is .Some(_) { "tcol off" } else { "tcol" }, bits).with("title", says).with("aria-label", says).when("click", .Column(if only == .Some(slot) { Option<i64>.None } else { .Some(slot) })))
@@ -176,6 +187,8 @@ priv fn Model.columns(m: Model, all: Vec<(u64, core.Took)>, first: i64, last: i6
         el("div", "took-days", names)
     ])
 }
+/// Two of the 170 points that a column is high.
+priv const BETWEEN: f64 = 0.0118
 /// Hundredths of a hundredth are enough for a height.
 priv fn share(x: f64, all: f64) -> str { let p = (x / all * 10_000.0).to_i64(); "${p / 100}.${padded(p % 100, 2)}" }
 
