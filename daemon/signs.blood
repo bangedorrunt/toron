@@ -1,0 +1,148 @@
+/// Signing in from the app. To a harness and to GitHub their own program does it: toron runs that, shows the address and
+/// the code it names, and hands it what you got there. toron neither reads nor keeps what they sign in with. How it goes
+/// with an MCP server is in `granted.blood`. Each is a process of its own, and what is known of it lies in `sign-…` in the
+/// app's run folder.
+namespace toron
+
+priv fn sign_file(to: str) -> str needs { std.sys.Env } { "${app_home()}/run/sign-${core.short_hash(std.bytes.of_str(to))}" }
+
+struct SignIn { argv: Vec<str>, hosts: Vec<str>, pastes: bool }
+/// How somebody signs in there, for what has a program of its own for that.
+priv fn way_in(to: str) -> Option<SignIn> {
+    let claude: Vec<str> = ["claude.ai", "claude.com", "anthropic.com"]
+    match to {
+        "claude" => .Some(SignIn { argv: ["claude", "auth", "login", "--claudeai"], hosts: claude, pastes: true })
+        "claude console" => .Some(SignIn { argv: ["claude", "auth", "login", "--console"], hosts: claude, pastes: true })
+        "claude sso" => .Some(SignIn { argv: ["claude", "auth", "login", "--sso"], hosts: claude, pastes: true })
+        "github" => .Some(SignIn { argv: ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--skip-ssh-key", "--web"], hosts: ["github.com"], pastes: false })
+        _ => .None
+    }
+}
+
+/// Begins with an empty word, ends it with `stop`, and hands on any other.
+fn sign_word(to: str, say: str) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let file = sign_file(to)
+    if way_in(to) is .None && !web_address(to) { fail Refused { why: "toron can't sign in there" } }
+    if say != "" && say != "stop" {
+        std.sys.Fs.write_atomic("$file.said", std.bytes.of_str(say.trim())) catch { e => fail Refused { why: "$e" } }
+        return .Past
+    }
+    end_left(std.sys.Fs.read_text("$file.pid") ?? "")
+    sign_clears(file)
+    if say == "stop" { return .Past }
+    sign_says(file, core.Signing { to: to.clone(), step: "starts" })
+    let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
+    goes_on("/", ["env", "TORON_PATH=1", me, "sign", to.clone()], "/dev/null")?
+    .Past
+}
+priv fn sign_clears(file: str) needs { std.sys.Fs } { for end in ["", ".said", ".pid", ".state"] { let _ = try std.sys.Fs.remove("$file$end") } }
+fn sign_says(file: str, s: core.Signing) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(s))) }
+
+/// `toron sign TO`: does it, and says in a file how it stands. What came of it stays for a while, to be seen.
+pub fn signs(to: str) -> u8 needs { std.sys.Host } {
+    let file = sign_file(to)
+    let _ = try std.sys.Fs.write_atomic("$file.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
+    let why = ""
+    if way_in(to) is .Some(way) { through(to, way, file) catch { Refused { why: x } => why = x } } else { is_granted(to, file) catch { Refused { why: x } => why = x } }
+    sign_says(file, core.Signing { to: to.clone(), step: if why == "" { "in" } else { "no" }, why: why.clone() })
+    std.time.sleep(std.time.millis(if why == "" { 6_000 } else { 600_000 }))
+    sign_clears(file)
+    0
+}
+
+/// How long somebody may take.
+const SIGN_MS: i64 = 900_000
+
+priv fn through(to: str, way: SignIn, file: str) needs { std.sys.Host } fails { Refused } {
+    // It would open a browser on this machine, and you may sit at another.
+    let argv: Vec<str> = ["env", "BROWSER=true", "GH_BROWSER=true", "GH_PROMPT_DISABLED=1", "NO_COLOR=1"]
+    for a in way.argv { argv.push(a.clone()) }
+    let child = std.sys.spawn_io(std.sys.argv_command(argv), .{ stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch { _ => fail Refused { why: "${way.argv[0]} is not installed there" } }
+    let s = core.Signing { to: to.clone(), step: "starts", paste: way.pastes }
+    let got = std.bytes.Bytes.new()
+    let until = now_ms() + SIGN_MS
+    let ended: Option<bool> = .None
+    // What it says after it was handed something is about that.
+    let from: u64 = 0
+    while ended is .None {
+        let _ = try child.read_stdout_within(mut got, 100_000_000)
+        let _ = try child.read_stderr_within(mut got, 100_000_000)
+        let text = unpainted(std.text.from_utf8_lossy(got.view_of()))
+        let (url, code) = (link_in(text, way.hosts), code_in(text))
+        if url != "" && (url != s.url || code != s.code) { s.step = "open"; s.url = url; s.code = code; sign_says(file, s) }
+        let said = std.sys.Fs.read_text("$file.said") ?? ""
+        if said != "" && way.pastes {
+            let _ = try std.sys.Fs.remove("$file.said")
+            from = got.len()
+            let _ = try child.write_all(std.bytes.of_str("$said\n"))
+        }
+        if now_ms() > until { child.abort(); fail Refused { why: "nobody signed in there" } }
+        let end: Option<std.sys.Exit> = child.try_wait() ?? .None
+        if end is .Some(how) { ended = .Some(how is .Code { code: 0 }) }
+    }
+    let _ = try child.read_stderr_within(mut got, 100_000_000)
+    let _ = try child.close_exit()
+    if ended != .Some(true) { fail Refused { why: last_line(unpainted(std.text.from_utf8_lossy(got.view_of()[if from < got.len() { from } else { 0 }..]))) } }
+    // What lands is pushed with that, as somebody who signs in at a terminal is offered too.
+    if to == "github" { let _ = runs(["gh", "auth", "setup-git", "--hostname", "github.com"]) }
+}
+
+/// `text` without what only a terminal reads.
+fn unpainted(text: str) -> str {
+    let out = ""
+    let all: Vec<std.text.Char> = []
+    for c in text.chars() { all.push(c) }
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] != '\u{1b}' { std.text.push_char(mut out, all[i]); i += 1; continue }
+        i += 1
+        if i >= all.len() { break }
+        if all[i] == ']' {
+            // Up to a bell, or to ESC and a backslash.
+            while i < all.len() && all[i] != '\u{7}' && all[i] != '\u{1b}' { i += 1 }
+            i += if i < all.len() && all[i] == '\u{1b}' { 2 } else { 1 }
+        } else if all[i] == '[' {
+            i += 1
+            while i < all.len() && !(all[i] >= '@' && all[i] <= '~') { i += 1 }
+            i += 1
+        } else { i += 1 }
+    }
+    out
+}
+/// The first https address in `text` that is of one of `hosts`: nothing else that a program prints is given to you to open.
+fn link_in(text: str, hosts: Vec<str>) -> str {
+    for w in text.replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") {
+        let i: Option<u64> = try std.text.find(w, "https://")
+        let url = w[(i ?? continue)..].clone()
+        while url.len() > 0 && ".,;:!?)>]\"'".contains(url[url.len() - 1..]) { url = url[..url.len() - 1].clone() }
+        let host = host_of(url)
+        if hosts.any({ h => host == h || host.ends_with(".$h") }) { return url }
+    }
+    ""
+}
+/// Whose address it is; empty where somebody hides that behind a name in front of an `@`.
+fn host_of(url: str) -> str {
+    let rest = if url.starts_with("https://") { url["https://".len()..].clone() } else if url.starts_with("http://") { url["http://".len()..].clone() } else { return "" }
+    let end = rest.len()
+    for sign in ["/", "?", "#", "\\"] { let i: Option<u64> = try std.text.find(rest, sign); if i is .Some(k) { end = std.num.min(end, k) } }
+    let host = rest[..end].clone()
+    if host.contains("@") { return "" }
+    std.text.lower(host.split(":")[0])
+}
+/// The code that a program says to type there, as in `one-time code: 1234-ABCD`.
+fn code_in(text: str) -> str {
+    let i: Option<u64> = try std.text.find(text, "one-time code: ")
+    let word = text[(i ?? return "") + "one-time code: ".len()..].clone().replace("\n", " ").replace("\r", " ").split(" ")[0].clone()
+    if word.len() >= 4 && word.len() <= 20 && std.bytes.of_str(word).all({ b => b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' }) { word } else { "" }
+}
+
+/// Who signs in where at this moment.
+fn signs_in(run: str) -> Vec<core.Signing> needs { std.sys.Fs } {
+    let out: Vec<core.Signing> = []
+    for e in std.sys.Fs.list(run) ?? [] {
+        if !e.name.starts_with("sign-") || e.name.contains(".") { continue }
+        out.push(std.json.decode<core.Signing>(std.sys.Fs.read_text("$run/${e.name}") ?? "") catch { std.json.Bad { .. } => continue })
+    }
+    out.sort_by({ a, b => a.to.cmp(b.to) })
+    out
+}

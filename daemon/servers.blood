@@ -186,26 +186,40 @@ priv fn Held.post(mut h: Held, w: Works, id: u64, body: str, seconds: i64) -> st
     if !(at.starts_with("https://") || at.starts_with("http://localhost:") || at.starts_with("http://127.0.0.1:")) { fail Refused { why: "an address has to start with https" } }
     let heads: Vec<str> = ["Content-Type: application/json", "Accept: application/json, text/event-stream"]
     for one in how[cut..].clone().split(";") { if one.trim() != "" { heads.push(one.trim()) } }
+    // Where you signed in, that speaks for you, unless the line has a word of its own for that.
+    if !heads.any({ x => std.text.lower(x).starts_with("authorization:") }) { if bearer(w.home(), at) is .Some(token) { heads.push("Authorization: Bearer $token") } }
     if h.session != "" { heads.push("Mcp-Session-Id: ${h.session}"); heads.push("MCP-Protocol-Version: $SPOKEN") }
-    let way = "url = ${curl_word(at)}\n"
-    for x in heads { way.push("header = ${curl_word(x)}\n") }
-    let env: Vec<str> = ["env", "WAY=$way", "SAID=$body", "sh", "-c", "printf %s \"$$SAID\" | curl -sS -i -m $seconds -K /dev/fd/3 --data-binary @- 3<<END\n$$WAY\nEND\n"]
-    let said = ran(w.repo, env, (seconds + 5).to_u64())?
-    let code = ""
-    while said.starts_with("HTTP/") {
-        let head = said[..std.text.find(said, "\r\n\r\n") ?? said.len()].clone()
-        code = head.split(" ")[1].clone()
-        for l in head.split("\r\n") { if std.text.lower(l).starts_with("mcp-session-id:") { h.session = l["mcp-session-id:".len()..].trim() } }
-        said = said[std.num.min(head.len() + 4, said.len())..].clone()
-    }
-    if code.starts_with("401") || code.starts_with("403") { fail Refused { why: "it wants to know who asks, and does not take what it is given" } }
-    if !code.starts_with("2") { fail Refused { why: "it answers $code" } }
+    let (code, head, said) = web(w.repo, at, heads, .Some(body.clone()), seconds)?
+    for l in head.split("\n") { if std.text.lower(l).starts_with("mcp-session-id:") { h.session = l["mcp-session-id:".len()..].trim() } }
+    if code == 401 || code == 403 { fail Refused { why: WANTS_IN } }
+    if code / 100 != 2 { fail Refused { why: "it answers $code" } }
     if id == 0 { return "" }
     for l in said.split("\n") {
         let line = if l.starts_with("data:") { l["data:".len()..].trim() } else { l.trim() }
         match meant(line, id) { .Result(json) => return json.clone(), .Wrong(why) => fail Refused { why: why.clone() }, _ => {} }
     }
     fail Refused { why: "it gave no answer" }
+}
+
+/// What a server says that wants somebody to sign in.
+pub const WANTS_IN: str = "it wants to know who asks, and does not take what it is given"
+
+/// One request over the net: the number of its answer, that answer's heads and its body. What it carries stands where no
+/// other user of this machine sees it.
+fn web(dir: str, url: str, heads: Vec<str>, body: Option<str>, seconds: i64) -> (u64, str, str) needs { std.sys.Process } fails { Refused } {
+    let way = "url = ${curl_word(url)}\n"
+    for x in heads { way.push("header = ${curl_word(x)}\n") }
+    if body is .Some(_) { way.push("data-binary = \"@-\"\n") }
+    let env: Vec<str> = ["env", "WAY=$way", "SAID=${body ?? ""}", "sh", "-c", "printf %s \"$$SAID\" | curl -sS -i -m $seconds -K /dev/fd/3 3<<END\n$$WAY\nEND\n"]
+    let said = ran(dir, env, (seconds + 5).to_u64())?
+    let code: u64 = 0
+    let head = ""
+    while said.starts_with("HTTP/") {
+        head = said[..std.text.find(said, "\r\n\r\n") ?? said.len()].clone()
+        code = std.text.parse_u64(head.split(" ")[1]) ?? 0
+        said = said[std.num.min(head.len() + 4, said.len())..].clone()
+    }
+    (code, head.replace("\r\n", "\n"), said)
 }
 
 /// As a file of settings for curl has it.
@@ -300,6 +314,9 @@ priv fn refusal(text: str) -> str { mcp_said([mcp_text(text)], true) }
 
 pub fn Lending.shut(mut l: Lending) needs { Machine } { l.whole = []; loop { let one = l.ones.pop() catch { _ => break }; one.end() } }
 
+/// Where the server `name` is, without what else its line says.
+priv fn Lending.address_of(l: view Lending, name: str) -> str { for h in l.ones { if h.what.name == name { return h.what.how.split(" ")[0].clone() } }; "" }
+
 /// Lets all of them go for good.
 fn Lending.end(move l: Lending) needs { Machine } { let Lending { ones, .. } = move l; for one in move ones { one.end() } }
 
@@ -309,7 +326,7 @@ pub fn try_servers(w: Works) -> Vec<core.Tried> needs { Machine } {
     let (_, faults) = l.open(w, 25)
     let out: Vec<core.Tried> = []
     for h in l.ones { if !faults.any({ f => f.0 == h.what.name }) { out.push(core.Tried { name: h.what.name.clone(), tools: [t.1.clone() for t in h.tools] }) } }
-    for (name, why) in faults { out.push(core.Tried { name: name.clone(), why: why.clone() }) }
+    for (name, why) in faults { out.push(core.Tried { name: name.clone(), why: why.clone(), signs: if why == WANTS_IN { l.address_of(name) } else { "" } }) }
     l.end()
     out
 }

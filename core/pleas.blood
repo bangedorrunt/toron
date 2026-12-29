@@ -1,0 +1,25 @@
+/// What an agent asks of you that is more than words: a key of yours, or an automation. It is the one choice of a question,
+/// and to say that choice is your yes to it.
+namespace core
+
+@derive(std.Json, Eq)
+pub enum Plea {
+    /// A secret to be kept as `name`. The key itself never goes through a conversation.
+    Key { name: str }
+    /// `set`, in place of automation `id` when there is one.
+    Every { id: Option<u64>, set: Routine }
+}
+
+priv const SIGN: str = "plea "
+pub fn Plea.choice(p: Plea) -> str { "$SIGN${std.json.encode(p)}" }
+pub fn plea_of(choice: str) -> Option<Plea> { if choice.starts_with(SIGN) { (try std.json.decode<Plea>(choice[SIGN.len()..])).ok() } else { .None } }
+/// A choice as it is called where there are only words.
+pub fn choice_words(choice: str) -> str { match plea_of(choice) { .Some(.Key(name)) => "Keep it with: toron key $name", .Some(.Every { .. }) => "Set it", .None => choice.clone() } }
+
+/// What the open question `a` wants of you, if it does.
+pub fn World.plea(w: World, a: u64) -> Option<Plea> {
+    if a >= w.asks.len() || !w.open(a) || w.asks[a].to != .Some(YOU) { return .None }
+    match w.asks[a].kind { .Reply { choices } if choices.len() == 1 => plea_of(choices[0]), _ => .None }
+}
+/// The open questions to you for the key `name`.
+pub fn World.pleading(w: World, name: str) -> Vec<u64> { [a for a in 0..w.asks.len() if w.plea(a) == .Some(.Key { name: name.clone() })] }

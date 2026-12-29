@@ -5,12 +5,12 @@ namespace flow
 pub fn clone_far(said: str) -> (str, u64) {
     let out = ("", 0u64)
     for one in said.replace("\r", "\n").split("\n") {
-        let l = one.clone()
+        let l = one.replace("remote: ", "")
         let i: Option<u64> = try std.text.find(l, "%")
         let k: Option<u64> = try std.text.find(l, ":")
         let (Some(i), Some(k)) = (i, k) else { continue }
         if k > i { continue }
-        let part = l[..k].clone().replace("remote: ", "").trim()
+        let part = l[..k].trim().clone()
         out = (part, std.num.min(std.text.parse_u64(l[k + 1..i].trim()) ?? continue, 100))
     }
     out

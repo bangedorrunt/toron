@@ -67,7 +67,7 @@ pub struct Hub {
     old: bool = false
 }
 /// `versions` are what the harnesses say of themselves, by command.
-struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<core.Mark> = [], build: str = "", boot: bool = false }
+struct Ready { harnesses: Vec<str>, panes: Vec<str>, github: bool, outside: Vec<str> = [], versions: Vec<core.Mark> = [], build: str = "", boot: bool = false }
 /// The models a harness offers there, and why it could not say, if so.
 struct List { harness: str, models: Vec<core.Model> = [], why: str = "", asked: bool = true }
 
@@ -418,7 +418,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
 pub fn Model.saved(m: Model) -> str {
     let out: Vec<str> = []
     // This is no word on what time it is.
-    for h in m.hubs { if h.state.clone() is .Some(s) { s.now = 0; out.push("${if h.label == "" { "0" } else { "${h.label}/0" }} ${std.json.encode(s)}") } }
+    for h in m.hubs { if h.state.clone() is .Some(s) { s.now = 0; s.signs = []; out.push("${if h.label == "" { "0" } else { "${h.label}/0" }} ${std.json.encode(s)}") } }
     for r in m.rooms {
         if !r.here || r.odd { continue }
         out.push("${r.who} @${r.at - 1}")
@@ -449,7 +449,9 @@ fn Model.set_state(mut m: Model, label: str, state: core.State) {
     m.hubs[h].old = false
     // Whoever the code was for is in.
     if label == "" && m.dialog is .Some(d) && d.kind is .Phone && m.hubs[h].state is .Some(was) && state.guests.len() > was.guests.len() { m.dialog = .None; m.invite = .None }
+    let signs: Vec<core.Signing> = if m.hubs[h].state is .Some(was) { was.signs.clone() } else { [] }
     m.hubs[h].state = .Some(state.clone())
+    m.got_in(label, signs, state.signs)
     if first { m.wish(label, .Have) }
     m.rooms.retain({ r => r.hub != label || state.projects.any({ p => p.id == r.id }) })
     for p in state.projects {
@@ -795,7 +797,7 @@ priv fn Model.granted(mut m: Model, hub: str, wish: core.Wish, move done: core.D
         return
     }
     match move done {
-        .Here { harnesses, panes, github, versions, build, boot, .. } => { m.hubs[h].have = .Some(Ready { harnesses, panes, github, versions, build, boot }); m.settle() }
+        .Here { harnesses, panes, github, outside, versions, build, boot, .. } => { m.hubs[h].have = .Some(Ready { harnesses, panes, github, outside, versions, build, boot }); m.settle() }
         .Place { path, .. } => {
             m.coming = .Some((hub.clone(), path))
             // It may be there already.

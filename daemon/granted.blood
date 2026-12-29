@@ -1,0 +1,170 @@
+/// Signing in to an MCP server that wants it, as its open standard has it: <https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization>.
+/// The server names who speaks for it; toron makes itself known there, you say yes on that page, and what comes back lies
+/// in the app's folder, which nobody else on this machine reads. No agent and no page ever gets it.
+namespace toron
+
+/// What toron was given for the server at `at`: good `until` then, and after that a new one for `refresh` at `ends`.
+@derive(std.Json)
+priv struct Grant { at: str, token: str, refresh: str = "", until: i64 = 0, ends: str, client: str, secret: str = "" }
+priv fn grant_file(home: str, at: str) -> str { "$home/mcp/${core.short_hash(std.bytes.of_str(at))}" }
+
+fn web_address(at: str) -> bool { (at.starts_with("https://") || at.starts_with("http://localhost:") || at.starts_with("http://127.0.0.1:")) && !at.contains(" ") && host_of(at) != "" }
+
+@derive(std.Json)
+priv struct Resource { authorization_servers: Vec<str> = [], scopes_supported: Vec<str> = [] }
+@derive(std.Json)
+priv struct Authority { authorization_endpoint: str = "", token_endpoint: str = "", registration_endpoint: str = "", code_challenge_methods_supported: Vec<str> = [] }
+@derive(std.Json)
+priv struct Client { client_id: str, client_secret: str = "" }
+@derive(std.Json)
+priv struct Token { access_token: str = "", refresh_token: str = "", expires_in: f64 = 0.0, error: str = "", error_description: str = "" }
+
+/// `scheme://host` of an address, and the path behind it without a slash at its end.
+fn parted(url: str) -> (str, str) {
+    let from = if url.starts_with("https://") { "https://".len() } else { "http://".len() }
+    let i: Option<u64> = try std.text.find(url[from..], "/")
+    let cut = if i is .Some(k) { from + k } else { url.len() }
+    let path = url[cut..].clone()
+    let q: Option<u64> = try std.text.find(path, "?")
+    if q is .Some(k) { path = path[..k].clone() }
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    (url[..cut].clone(), path)
+}
+/// Where a server says who speaks for it, in the head of its no.
+fn named_by(head: str) -> str {
+    for l in head.split("\n") {
+        if !std.text.lower(l).starts_with("www-authenticate:") { continue }
+        let i: Option<u64> = try std.text.find(l, "resource_metadata=")
+        let rest = l[(i ?? continue) + "resource_metadata=".len()..].clone()
+        let url = if rest.starts_with("\"") { rest[1..].clone().split("\"")[0].clone() } else { rest.split(",")[0].trim() }
+        if web_address(url) { return url }
+    }
+    ""
+}
+/// The places where whoever is at `issuer` may describe itself, the likeliest first.
+fn described_at(issuer: str) -> Vec<str> {
+    let (host, path) = parted(issuer)
+    if path == "" { return ["$host/.well-known/oauth-authorization-server", "$host/.well-known/openid-configuration"] }
+    ["$host/.well-known/oauth-authorization-server$path", "$host/.well-known/openid-configuration$path", "$host$path/.well-known/openid-configuration"]
+}
+
+/// `text` as it stands in an address.
+fn percent(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text) {
+        if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.' || b == '~' { out.push(std.text.from_utf8_slice([b]) ?? "") } else { out.push("%${std.text.upper(core.hex([b]))}") }
+    }
+    out
+}
+fn unpercent(text: str) -> str {
+    let all = std.bytes.of_str(text.replace("+", " "))
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i] == '%' && i + 2 < all.len() && hex_digit(all[i + 1]) is .Some(a) && hex_digit(all[i + 2]) is .Some(b) { out.push(a * 16 + b); i += 3 } else { out.push(all[i]); i += 1 }
+    }
+    std.text.from_utf8_lossy(out[..])
+}
+priv fn hex_digit(b: u8) -> Option<u8> { if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None } }
+priv fn formed(pairs: Vec<(str, str)>) -> str { std.text.join([ "$k=${percent(v)}" for (k, v) in pairs if v != "" ], "&") }
+
+priv fn told_json(url: str) -> str needs { std.sys.Host } {
+    if !web_address(url) { return "" }
+    let (code, _, body) = web("/", url, ["Accept: application/json"], .None, 20) catch { Refused { .. } => return "" }
+    if code == 200 { body } else { "" }
+}
+
+/// Signs in to the server at `at`. How it stands goes into `file`, and what the page there led to is waited for in `file.said`.
+fn is_granted(at: str, file: str) needs { std.sys.Host } fails { Refused } {
+    let first = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"toron\",\"version\":\"1\"}}}"
+    let (code, head, _) = web("/", at, ["Content-Type: application/json", "Accept: application/json, text/event-stream"], .Some(first), 20)?
+    if code != 401 { fail Refused { why: if code / 100 == 2 { "it takes anybody, so there is nothing to sign in to" } else { "it answers $code" } } }
+    let (host, path) = parted(at)
+    let resource = Resource {}
+    for url in [named_by(head), "$host/.well-known/oauth-protected-resource$path", "$host/.well-known/oauth-protected-resource"] {
+        if (try std.json.decode<Resource>(told_json(url))) is .Ok(x) && !x.authorization_servers.is_empty() { resource = x; break }
+    }
+    let issuer = if resource.authorization_servers.is_empty() { host } else { resource.authorization_servers[0].clone() }
+    let who = Authority {}
+    for url in described_at(issuer) { if (try std.json.decode<Authority>(told_json(url))) is .Ok(x) && x.token_endpoint != "" { who = x; break } }
+    if !web_address(who.authorization_endpoint) || !web_address(who.token_endpoint) { fail Refused { why: "it does not say where to sign in" } }
+    // Without this somebody who sees the code on its way could use it.
+    if !who.code_challenge_methods_supported.contains("S256") { fail Refused { why: "its way of signing in is not a safe one" } }
+    if who.registration_endpoint == "" { fail Refused { why: "it lets in only programs that it knows. A key in its line does the same" } }
+    let port = std.sys.Fs.read_text("${app_home()}/door") catch { _ => fail Refused { why: "no app is at work here" } }
+    let back = "http://localhost:${port.split(" ")[0]}/signed"
+    let name = "{\"client_name\":\"toron\",\"application_type\":\"native\",\"redirect_uris\":[\"$back\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
+    let (code, _, said) = web("/", who.registration_endpoint, ["Content-Type: application/json"], .Some(name), 20)?
+    let client = std.json.decode<Client>(said) catch { std.json.Bad { .. } => fail Refused { why: "it did not take toron as a program that may sign you in: $code" } }
+    let word = core.hex(std.sys.Random.bytes(32) catch { _ => fail Refused { why: "no random numbers" } })
+    let state = core.hex(std.sys.Random.bytes(16) catch { _ => fail Refused { why: "no random numbers" } })
+    let sum = std.crypto.sha256(std.bytes.of_str(word))
+    let url = "${who.authorization_endpoint}${if who.authorization_endpoint.contains("?") { "&" } else { "?" }}${formed([("response_type", "code"), ("client_id", client.client_id.clone()), ("redirect_uri", back.clone()), ("state", state.clone()), ("code_challenge", std.enc.base64_str(sum[..], .UrlNoPad)), ("code_challenge_method", "S256"), ("resource", at.clone()), ("scope", std.text.join(resource.scopes_supported, " "))])}"
+    std.sys.Fs.write_atomic("$file.state", std.bytes.of_str(state)) catch { e => fail Refused { why: "$e" } }
+    sign_says(file, core.Signing { to: at.clone(), step: "open", url, paste: true })
+    let until = now_ms() + SIGN_MS
+    let came = ""
+    while came == "" {
+        if now_ms() > until { fail Refused { why: "nobody signed in there" } }
+        std.time.sleep(std.time.millis(200))
+        came = std.sys.Fs.read_text("$file.said") ?? ""
+        // What is no answer to this very question counts for nothing.
+        if came != "" && answer_to(came, state) is .None { came = ""; let _ = try std.sys.Fs.remove("$file.said") }
+    }
+    let code = answer_to(came, state) ?? ""
+    if code == "" { fail Refused { why: "you were not let in there" } }
+    let t = tokens(who.token_endpoint, formed([("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", back.clone()), ("client_id", client.client_id.clone()), ("client_secret", client.client_secret.clone()), ("code_verifier", word.clone()), ("resource", at.clone())]))?
+    let g = Grant { at: at.clone(), token: t.access_token.clone(), refresh: t.refresh_token.clone(), until: good_until(t), ends: who.token_endpoint.clone(), client: client.client_id.clone(), secret: client.client_secret.clone() }
+    let _ = try std.sys.Fs.make_dir_all("${app_home()}/mcp")
+    std.sys.Fs.write_atomic(grant_file(app_home(), at), std.bytes.of_str(std.json.encode(g))) catch { e => fail Refused { why: "$e" } }
+    let _ = runs(["chmod", "600", grant_file(app_home(), at)])
+}
+
+/// The code in what a page led to, a whole address or what stands behind its question mark: empty where it says no, and
+/// `None` where it is no answer to `state`.
+fn answer_to(came: str, state: str) -> Option<str> {
+    let i: Option<u64> = try std.text.find(came, "?")
+    let query = (if i is .Some(k) { came[k + 1..].clone() } else { came.clone() }).split("#")[0].trim()
+    if query_value(query, "state") != .Some(state.clone()) { return .None }
+    .Some(unpercent(query_value(query, "code") ?? ""))
+}
+
+priv fn good_until(t: Token) -> i64 needs { std.sys.Clock } { if t.expires_in > 0.0 { now_ms() + t.expires_in.to_i64() * 1000 } else { 0 } }
+priv fn tokens(ends: str, form: str) -> Token needs { std.sys.Process } fails { Refused } {
+    let (code, _, said) = web("/", ends, ["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"], .Some(form.clone()), 20)?
+    let t = std.json.decode<Token>(said) catch { std.json.Bad { .. } => fail Refused { why: "it answers $code where it should let you in" } }
+    if t.access_token == "" { fail Refused { why: if t.error_description != "" { t.error_description } else if t.error != "" { t.error } else { "it answers $code where it should let you in" } } }
+    t
+}
+
+/// What speaks for you at the server at `at`, if you signed in there; a new one where the last is over.
+fn bearer(home: str, at: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let file = grant_file(home, at)
+    let g = std.json.decode<Grant>(std.sys.Fs.read_text(file) catch { _ => return .None }) catch { std.json.Bad { .. } => return .None }
+    if g.at != at { return .None }
+    if g.until == 0 || g.until - now_ms() > 60_000 { return .Some(g.token) }
+    // Of several agents that find it over at once, one gets a new one: the old word for that counts once.
+    let turn = std.sys.Fs.open("$file.lock", .ReadWriteCreate) catch { _ => return .Some(g.token) }
+    defer std.sys.Fs.close_quiet(move turn)
+    let _ = try std.sys.Fs.lock(turn, .Exclusive)
+    let g = std.json.decode<Grant>(std.sys.Fs.read_text(file) catch { _ => return .None }) catch { std.json.Bad { .. } => return .None }
+    if g.until - now_ms() > 60_000 || g.refresh == "" { return .Some(g.token) }
+    let t = tokens(g.ends, formed([("grant_type", "refresh_token"), ("refresh_token", g.refresh.clone()), ("client_id", g.client.clone()), ("client_secret", g.secret.clone()), ("resource", at.clone())])) catch { Refused { .. } => return .Some(g.token) }
+    g.token = t.access_token.clone()
+    if t.refresh_token != "" { g.refresh = t.refresh_token.clone() }
+    g.until = good_until(t)
+    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(g)))
+    let _ = try ran("/", ["chmod", "600", file])
+    .Some(g.token)
+}
+
+/// Hands on what a page led to, when somebody here waits for it.
+fn sign_comes(run: str, query: str) -> bool needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(run) ?? [] {
+        if !e.name.starts_with("sign-") || !e.name.ends_with(".state") { continue }
+        let state = std.sys.Fs.read_text("$run/${e.name}") ?? continue
+        if answer_to(query, state) is .None { continue }
+        return (try std.sys.Fs.write_atomic("$run/${e.name[..e.name.len() - ".state".len()]}.said", std.bytes.of_str(query))) is .Ok(_)
+    }
+    false
+}

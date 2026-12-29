@@ -65,7 +65,7 @@ test "toron doctor says what a machine lacks" { provide { std.sys.Host } {
 } }
 
 /// Says `head` to the port of an app, and gives what comes at once.
-priv fn App.hears(a: App, head: str) -> str needs { std.sys.Net } fails { Broken } {
+fn App.hears(a: App, head: str) -> str needs { std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
     defer { let _ = try std.sys.Net.close(move fd) }
     std.sys.Net.send(fd, std.bytes.of_str("$head\r\nConnection: close\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "it hangs up" } }
@@ -135,4 +135,37 @@ test "a copy shows how far it is, is whole or not there at all, can be stopped a
     assert until(15_000, { => let f = again.fetches(); f.len() == 1 && f[0].why.contains("nowhere.git") }) && !there("${h.top}/code/nowhere")
     let _ = again.wants_done(.Fetch { id: again.fetches()[0].id, does: "away" })
     assert until(10_000, { => again.fetches().is_empty() })
+} }
+
+test "an agent asks for a key and gets it past the conversation, and an automation it proposes is set when you say so" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let a = h.ask(.Some(1), "Mail the report")?
+    let _ = bo.start()?
+    assert bo.tool("key", "{\"name\":\"rm -rf\",\"why\":\"x\"}").contains("called something like API_KEY")
+    assert bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it\"}").contains("Asked for") && bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it\"}").contains("already")
+    let w = h.world()?
+    let q = w.asks.len() - 1
+    assert w.plea(q) == .Some(core.Plea.Key { name: "MAIL_KEY" })
+    // Saying yes is not enough, since the key goes with it; then it is there, and the agent hears that and not what it is.
+    assert !h.cmd(["answer", "$q", "1"]).ok && !h.paid(q)?
+    let _ = h.run(["sh", "-c", "printf s3cret-one | toron key MAIL_KEY"])
+    assert h.paid(q)? && bo.tool("look", "{\"what\":[\"$$ printf %s \\\"$$MAIL_KEY\\\" | wc -c\"]}").contains("10") && bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"x\"}").contains("kept here already")
+    assert !read("${h.repo}/.toron/log").contains("s3cret-one")
+    // A time that is none is told at once; what waits for GitHub is only yours to set.
+    assert bo.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail it\",\"when\":\"0 99 * * 1\"}").starts_with("Not proposed") && bo.tool("every", "{\"name\":\"x\",\"words\":\"x\",\"when\":\"on issue\"}").starts_with("Not proposed")
+    assert bo.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail it\",\"when\":\"0 9 * * 1\"}").contains("Proposed") && h.world()?.routines.is_empty()
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "1"]).ok
+    let w = h.world()?
+    assert w.routines.len() == 1 && w.routines[0].name == "Monday mail" && w.routines[0].to == 1 && w.routines[0].next > now() && w.asks[q].end is .Paid { said } && said.starts_with("Yes: it is set")
+    // One in its place, and a no.
+    assert bo.tool("every", "{\"name\":\"Mail\",\"words\":\"Mail it\",\"when\":\"0 8 * * 1\",\"instead\":0}").contains("Proposed")
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "No"]).ok && h.world()?.routines[0].name == "Monday mail"
+    assert bo.tool("every", "{\"name\":\"Mail\",\"words\":\"Mail it\",\"when\":\"0 8 * * 1\",\"instead\":0}").contains("Proposed")
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "1"]).ok && h.world()?.routines.len() == 1 && h.world()?.routines[0].name == "Mail"
+    let _ = a
 } }

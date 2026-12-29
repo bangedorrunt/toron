@@ -7,8 +7,8 @@ test "every tool is on offer, with what it takes" {
         names = "$names ${t.name}"
         assert t.inputSchema.encode().contains("\"properties\"")
     }
-    assert names == " inbox ask answer look change send drop away"
-    assert !tool_list(false).any({ t => t.name == "away" }) && tool_list(false).len() == 7
+    assert names == " inbox ask answer look change send drop key every away"
+    assert !tool_list(false).any({ t => t.name == "away" || t.name == "every" }) && tool_list(false).len() == 8
 }
 
 test "arguments that do not fit are told which one, and what it should be" {

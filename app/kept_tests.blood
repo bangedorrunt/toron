@@ -173,3 +173,15 @@ test "a page does not follow a toron of another build" {
     let m = Model { made: "abc" }
     assert !m.feed("0 ${std.json.encode(core.State { build: "def", ..state([]) })}") && m.feed("0 ${std.json.encode(core.State { build: "abc", ..state([]) })}")
 }
+
+test "a page that shows what it had takes your words, and they wait there" {
+    let m = started("Build a log")?
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    let again = Model { now: 9000 }
+    again.again(std.json.decode<Kept>(m.keep())?)
+    assert again.recall(m.saved())
+    let to = To.Thread { room: "1", ask: 0 }
+    again.types(to, "While you were gone")
+    again.now += 1000
+    assert again.draft(to) == "" && view(again).all_of("unheard").len() == 1
+}

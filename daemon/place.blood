@@ -60,6 +60,17 @@ fn address(from: str) -> bool {
     !s.starts_with("-") && !s.contains("::") && !s.contains(" ") && s.contains("/")
 }
 
+/// Whether nobody is signed in to this Claude Code. It says so with an exit of its own.
+priv fn is_outside(claude: Vec<str>) -> bool needs { std.sys.Process } {
+    let argv = claude.clone()
+    for a in ["auth", "status", "--json"] { argv.push(a.clone()) }
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 10_000_000_000
+    let said = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { output } => output }
+    said.stdout.replace(" ", "").contains("\"loggedIn\":false")
+}
+
 priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refused } {
     let _ = ran(dir, ["git", "init", "-q", "-b", "main"])?
     let _ = ran(dir, ["git", "add", "-A"])?
@@ -133,6 +144,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
         }
         .Clone(from) => fetch(from, now_ms())?
         .Fetch { id, does } => fetch_word(id, does)?
+        .Sign { to, say } => sign_word(to, say)?
         .Look(at) => {
             let dir = whole_path(if at == "" { home_of_projects() } else { at })
             if at == "" && !there(dir) { dir = whole_path("~") }
@@ -204,7 +216,10 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             }
             let panes: Vec<str> = []
             for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv, 10) is .Some(_) { panes.push(p.clone()) } }
-            .Here { me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
+            // Claude Code says so itself, and the others need nobody to be signed in.
+            let outside: Vec<str> = []
+            if harnesses.contains("claude") && is_outside(harness_here("claude")) { outside.push("claude") }
+            .Here { outside, me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
         }
     }
 }

@@ -294,6 +294,7 @@ priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
     let who = if r.step_of(a) is .Some(step) { step_line(step) } else { who_line(r.name_of(w.asker(a)), if w.asker(a) is .Some(s) { core.role_word(w.seats[s].role) } else { "toron" }) }
     if w.asks[a].end is .Paid { said } { return el("div", "msg", [who, html("div", "md", r.asked[a].text), el("p", "md mute", [text("You said: "), words("b", "", first_line(said))])]) }
     if !w.open(a) { return el("div", "msg", [who, html("div", "md mute", r.asked[a].text), words("p", "mute", "That is settled without you.")]) }
+    if w.plea(a) is .Some(want) { return el("div", "msg", [who, wanted(m, r, a, want)]) }
     let rows: Vec<Node> = []
     let live = m.top == .Some((r.who.clone(), a))
     for i in 0..choices.len() {

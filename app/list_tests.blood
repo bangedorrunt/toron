@@ -509,3 +509,33 @@ test "a repository on its way shows how far it is, can be stopped and tried agai
     assert m.feed("0 ${std.json.encode(come)}") && m.at is .Fresh { room: "2" } && !m.says("Did not come")
     assert elsewhere.feed("0 ${std.json.encode(come)}") && elsewhere.at is .Settings { .. }
 }
+
+test "somebody signs in from the page: its address, its code, a field for what comes back, and then it goes on" {
+    let m = started()?
+    let s = state(["lantern"])
+    let have = core.Done.Here { name: "studio", harnesses: ["claude", "pi"], panes: ["rex"], github: false, outside: ["claude"] }
+    m.on(.Go(.Settings { tab: "agents" }))
+    for o in m.out.clone() { if (o.body ?? "").contains("Have") { m.reply(o.id, true, std.json.encode(have)) } }
+    assert m.says("Nobody is signed in there") && m.says("With your subscription") && m.says("Single sign-on") && m.says("Sign in")
+    m.out = []
+    m.on(.Sign { hub: "", to: "claude", say: "" })
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"claude\"")
+    s.signs = [core.Signing { to: "claude", step: "open", url: "https://claude.ai/x", paste: true }, core.Signing { to: "github", step: "open", url: "https://github.com/login/device", code: "AB12-CD34" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Open the page of Claude Code") && said_by(view(m), "href").contains("https://claude.ai/x") && said_by(view(m), "placeholder").contains("Paste what it gives you") && m.says("AB12-CD34")
+    // What you paste goes there and stands nowhere here.
+    m.out = []
+    m.on(Msg.Sign { hub: "", to: "claude", say: "" }.saying("the-code"))
+    assert (m.out[0].body ?? "").contains("the-code") && !m.keep().contains("the-code") && !m.saved().contains("claude.ai/x")
+    s.signs = [core.Signing { to: "claude", step: "no", why: "that code is not right" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("That code is not right") && m.says("Try again")
+    // In: what is there is asked for anew, once.
+    m.out = []
+    s.signs = [core.Signing { to: "claude", step: "in" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.feed("0 ${std.json.encode(s)}") && m.says("You are signed in") && m.out.filter({ o => (o.body ?? "").contains("Have") }).len() == 1
+    // Your repositories come by themselves once you are in at GitHub.
+    m.on(.Ask { kind: .Github, hub: "", back: true })
+    assert m.says("Nobody is signed in to GitHub")
+    m.out = []
+    s.signs = [core.Signing { to: "github", step: "in" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.out.any({ o => (o.body ?? "").contains("Repos") })
+}

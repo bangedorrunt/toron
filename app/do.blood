@@ -150,6 +150,8 @@ pub enum Msg {
     Health { clear: Option<str> }
     /// What to do about a repository on its way to `hub`.
     Fetch { hub: str, id: i64, does: str }
+    /// Signs in at `hub` to `to`: begins it, or says something in it.
+    Sign { hub: str, to: str, say: str }
     /// One of the columns in the picture of what was taken, or all of them again.
     Column { slot: Option<i64> }
     /// Your own price for a model: what is read, written, comes from a cache, goes into it, or the model it counts as.
@@ -224,6 +226,8 @@ pub enum Msg {
     /// A key by hand: what it is called, then what it is, which goes straight to its project.
     NameKey { name: str }
     AddKey { room: str, value: str }
+    /// The key `name`, for whoever asked for it.
+    GiveKey { room: str, name: str, value: str }
     TryServers { room: str }
     /// Opens this app to your tailnet, or closes it again.
     Way { open: bool }
@@ -340,6 +344,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Linked { .. } => { let i = std.text.find(value, "\n") ?? 0; .Linked { text: value[std.num.min(i + 1, value.len())..].clone(), project: value[..i].clone() } }
         .NameKey { .. } => .NameKey { name: value.clone() }
         .AddKey { room, .. } => .AddKey { room, value: value.clone() }
+        .GiveKey { room, name, .. } => .GiveKey { room, name, value: value.clone() }
         .Seek { .. } => .Seek { text: value.clone() }
         .Type { .. } => .Type { text: value.clone() }
         .Pause { field, .. } => .Pause { field, value: value.clone() }
@@ -361,6 +366,7 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Well { night, key, .. } => .Well { night, key, color: value.clone() }
         .Price { model, part, .. } => .Price { model, part, value: value.clone() }
         .Themed(_) => .Themed(value.clone())
+        .Sign { hub, to, .. } => .Sign { hub, to, say: value.clone() }
         other => other
     }
 }
@@ -539,6 +545,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Resend(once) => m.resend(once)
         .Sends => m.sends()
         .Fetch { hub, id, does } => m.wish(hub, .Fetch { id, does })
+        .Sign { hub, to, say } => m.wish(hub, .Sign { to, say })
         .Newer(does) => {
             if does == "looks" { m.seeking = true; m.on(.Go(.Settings { tab: "about" })) } else if m.hubs[0].state is .Some(s) { let now = s.clone(); now.newer.step = if does == "back" { "try" } else { "fetch" }; m.hubs[0].state = .Some(now) }
             m.wish("", .Newer { does })
@@ -841,6 +848,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.send("${m.room_of(room).base()}/key/$name", .Some(value), .Key { room })
         }
         .TryServers(room) => { m.trying = room.clone(); m.tried = []; m.send("${m.room_of(room).base()}/servers", .Some(""), .Servers { room }) }
+        .GiveKey { room, name, value } => if value.trim() != "" { m.send("${m.room_of(room).base()}/key/$name", .Some(value.trim()), .Key { room }) }
         .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
         .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }

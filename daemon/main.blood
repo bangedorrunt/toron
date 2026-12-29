@@ -89,6 +89,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args[0] == "reach" && args.len() == 2 { return reach(args[1]) }
     if args[0] == "ring" && args.len() >= 2 { return ring(args[1], if args.len() > 2 { args[2] } else { "" }, args.len() > 3 && args[3] == "done") }
     if args[0] == "do" && args.len() == 2 { return do_word(args[1]) }
+    if args[0] == "sign" && args.len() == 2 { return signs(args[1]) }
     if args[0] == "fetch" && args.len() == 2 { return fetches(std.text.parse_i64(args[1]) ?? 0) }
     if args[0] == "doctor" { return doctor(whole(args)) }
     if args[0] == "version" { say("toron ${core.VERSION}\n"); return 0 }

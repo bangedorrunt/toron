@@ -27,7 +27,9 @@ priv fn Scene.end(s: Scene) needs { std.sys.Host } { s.b.close(); let _ = s.h.cm
 priv fn Scene.signal(s: Scene, n: u64) needs { std.sys.Host } { for p in s.h.pids("toron app") { let _ = try std.sys.Process.kill(p, n.to_i32()) } }
 priv fn Scene.says(s: Scene, text: str) needs { std.sys.Host } fails { seen.Broken } {
     s.b.press("document.querySelector('.comp textarea')")?
-    s.b.types("$text\u{e007}")?
+    s.b.types(text)?
+    // On a phone Enter is a new line.
+    s.b.press("document.querySelector('.comp .go')")?
 }
 /// What the world holds, in its order: nobody but you says anything there.
 priv fn Scene.said(s: Scene) -> Vec<str> needs { std.sys.Host } { let w = s.h.now_at().world() catch { _ => return [] }; [a.text.clone() for a in w.asks] }

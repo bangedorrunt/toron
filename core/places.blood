@@ -27,6 +27,9 @@ pub enum Wish {
     Clone { from: str }
     /// Stops a copy that is on its way with "stop", tries one that did not come with "again", or lets it go with "away".
     Fetch { id: i64, does: str }
+    /// Signs in to a harness, to "github", or to an MCP server by its address. Without words it begins, with "stop" it
+    /// ends, and any others are what the page there gave you.
+    Sign { to: str, say: str = "" }
     /// What folders are in `at`, for whoever is choosing one.
     Look { at: str }
     /// Your repositories on GitHub.
@@ -86,7 +89,8 @@ pub enum Done {
     Spots { at: str, spots: Vec<Spot> }
     /// This machine: its name, which harnesses and panes are ready, what the harnesses say of themselves,
     /// which toron this is and whether it starts at a sign-in.
-    Here { name: str, me: str = "", harnesses: Vec<str>, panes: Vec<str>, github: bool, versions: Vec<Mark> = [], build: str = "", boot: bool = false }
+    /// `outside` are those harnesses where nobody is signed in.
+    Here { name: str, me: str = "", harnesses: Vec<str>, panes: Vec<str>, github: bool, outside: Vec<str> = [], versions: Vec<Mark> = [], build: str = "", boot: bool = false }
     Hosts { labels: Vec<str> }
     /// Addresses this machine can be reached by, and why there is none on a tailnet, if so.
     Mine { ways: Vec<str>, why: str }
@@ -198,7 +202,12 @@ pub enum Stand { Up, Coming, No { why: str } }
 /// All that one machine's app looks after. `build` tells the program it runs from any
 /// other, and `now` is what its clock shows.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {}, pub fetches: Vec<Fetch> = [] }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0, pub newer: Newer = Newer {}, pub fetches: Vec<Fetch> = [], pub signs: Vec<Signing> = [] }
+
+/// Somebody signs in to `to`. It `starts`, then waits for you to `open` the address, where `code` is to be typed and from
+/// where you may have something to `paste`; and in the end you are `in`, or `no` and why.
+@derive(std.Json, Eq)
+pub struct Signing { pub to: str, pub step: str, pub url: str = "", pub code: str = "", pub paste: bool = false, pub why: str = "" }
 
 /// A copy of the repository at `from` on its way to the folder `at`: which part git is at and how much of it is done, in
 /// hundredths, or `why` it did not come.
@@ -297,9 +306,10 @@ pub struct Steered { pub label: str, pub does: Steer }
 @derive(std.Json, Eq)
 pub enum Part { Project { id: u64 }, Machine { label: str }, Guest { id: u64 }, Guests }
 
-/// An MCP server of yours as it answered when it was tried: its tools, or why there are none.
+/// An MCP server of yours as it answered when it was tried: its tools, or why there are none. `signs` is its address where
+/// it wants somebody to sign in.
 @derive(std.Json, Eq)
-pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "" }
+pub struct Tried { pub name: str, pub tools: Vec<str> = [], pub why: str = "", pub signs: str = "" }
 
 /// Words looked for in the text of all files: with their case, as whole words, or as a pattern.
 @derive(std.Json, Eq)

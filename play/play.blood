@@ -22,7 +22,7 @@ struct Scene {
 /// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
 struct Hand { step: u64 = 0, at: i64 = 0, said: str = "", capped: bool = false }
 
-struct Machine { label: str, scenes: Vec<Scene> = [], fetches: Vec<core.Fetch> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
+struct Machine { label: str, scenes: Vec<Scene> = [], fetches: Vec<core.Fetch> = [], signs: Vec<core.Signing> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
 
 pub struct Play {
     now: i64 = 0
@@ -61,7 +61,7 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
     if i == 0 { for m in p.machines[1..] { machines.push(m.x.clone()) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, fetches: p.machines[i].fetches.clone(), marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, fetches: p.machines[i].fetches.clone(), signs: p.machines[i].signs.clone(), marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -193,6 +193,13 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
         .Fetch { id, does } => {
             for k in 0..p.machines[i].fetches.len() { if p.machines[i].fetches[k].id == id { p.machines[i].fetches[k] = core.Fetch { id: if does == "again" { p.now } else { id }, from: p.machines[i].fetches[k].from.clone(), at: p.machines[i].fetches[k].at.clone() } } }
             if does != "again" { p.machines[i].fetches = [x.clone() for x in p.machines[i].fetches if x.id != id] }
+            p.machines[i].told = false
+            .Past
+        }
+        // Whoever plays is signed in as soon as they looked at the page.
+        .Sign { to, say } => {
+            p.machines[i].signs = [x.clone() for x in p.machines[i].signs if x.to != to]
+            if say == "" { p.machines[i].signs.push(core.Signing { to: to.clone(), step: "open", url: if to == "github" { "https://github.com/login/device" } else { "https://claude.ai/login" }, code: if to == "github" { "PLAY-0000" } else { "" }, paste: to != "github" }) } else if say != "stop" { p.machines[i].signs.push(core.Signing { to: to.clone(), step: "in" }) }
             p.machines[i].told = false
             .Past
         }

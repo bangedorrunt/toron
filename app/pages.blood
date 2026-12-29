@@ -150,6 +150,8 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
             if m.hubs.len() > 1 { kids.push(words("h2", "", m.machine(h.label))) }
             let .Some(x) = h.have else { kids.push(el("div", "who", [icon("loader-circle", "spin"), text("Asking")])); continue }
             for one in HARNESSES { for n in harness_card(m, h, x, one) { kids.push(n.clone()) } }
+            kids.push(set_line("GitHub", if x.github { "Signed in" } else { "For repositories of yours, and automations that wait for something there" }, if x.github { stood("ok", "circle-check", "Ready") } else { text("") }))
+            if !x.github { for n in sign_rows(m, h.label, "GitHub", [("github", "Sign in")]) { kids.push(n.clone()) } }
             for one in ["rex", "herd-core", "tmux"] { let there = x.panes.any({ y => y == one }); kids.push(set_line(panes_name(one), "Agents work in its panes, where you can watch and type", if there { stood("ok", "circle-check", "Ready") } else { stood("faint", "circle-dot", "Not there") })) }
         }
         "projects" => {
@@ -193,8 +195,16 @@ priv fn harness_card(m: Model, h: Hub, x: Ready, one: str) -> Vec<Node> {
     let key = "card ${h.label} $one"
     let shown = m.open.any({ k => k == key })
     let out: Vec<Node> = [el("div", "set", [mark_of(one), el("button", "grow", [el("span", "named", [text(name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", about)]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), if there { flip("Offer $name", used, .Put { spot: at.clone(), key: "$one/off", value: if used { "yes" } else { "no" } }) } else { stood("faint", "circle-dot", "Not there") }]).keyed(key)]
+    if x.outside.any({ y => y == one }) {
+        out.push(words("p", "small", "Nobody is signed in there, so its agents can't work. Sign in on this page:"))
+        for n in sign_rows(m, h.label, name, CLAUDE[..]) { out.push(n.clone()) }
+    }
     if !shown { return out }
     let kids: Vec<Node> = []
+    if one == "claude" && there && !x.outside.any({ y => y == one }) {
+        kids.push(words("div", "lab", "Sign in as somebody else"))
+        for n in sign_rows(m, h.label, name, CLAUDE[..]) { kids.push(n.clone()) }
+    }
     kids.push(line_of(m, at, "$one/path", "Program", "Where $name is, when it is not the one your terminal finds", "/opt/bin/$one"))
     kids.push(line_of(m, at, "$one/args", "More words at its start", "They go before toron’s own, which win where the two differ", if one == "claude" { "--add-dir ../docs" } else { "" }))
     kids.push(pref_row(m, Pref { page: "agents", reach: .Each, key: "$one/env", name: "Environment", about: "NAME=value, a line each. Not for keys: those belong to a project, where they are kept out of sight", kind: .Long { hint: "HTTPS_PROXY=http://localhost:3128" } }, at))
@@ -239,7 +249,7 @@ priv fn project_page(m: Model, r: Room) -> Vec<Node> {
         kids.push(pref_row(m, p, spot))
         if p.key == "servers" && m.ours(r, "servers") != "" {
             kids.push(set_line("Try them", "Starts each one, asks what it can do, and lets it go again.", if m.trying == r.who { words("span", "small mute", "Trying…") } else { btn("Try", "sm", .TryServers(r.who.clone())) }).keyed("try"))
-            if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")) } }
+            if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")); if t.signs != "" { for n in sign_rows(m, r.hub, t.name, [(t.signs.clone(), "Sign in to it")]) { kids.push(n.clone()) } } } }
         }
     }
     kids.push(words("h2", "", "Keys"))

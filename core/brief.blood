@@ -61,7 +61,7 @@ pub fn World.brief_of(w: World, a: u64) -> str {
     let s = "Ask $a, ${w.kind_word(a)} for ${w.name(w.asker(a))}: ${ask.text}\n"
     match ask.kind {
         .Work { check, .. } => if check != "" { s.push("  Done when this passes on main: $check\n") }
-        .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join(choices, " | ")}\n") }
+        .Reply { choices } => if !choices.is_empty() { s.push("  Offered answers: ${std.text.join([choice_words(c) for c in choices], " | ")}\n") }
         .Review(p) => s.push("  Judge it against the goal below, not against its check: run it as whoever uses it would, and follow every place that reads what it changes. What you look at has it in. Answer with ok false and what has to change, or with ok true when nothing does. The change itself:\n${w.programs[p].patch}\n")
         .Trial => s.push("  That is what they say works now. The person who asked for it hears it only after you. Be that person: read below what they asked for, and do not read the code to judge it or trust its tests. Take what is on main, start where they would start, and really use it, with what goes wrong and what they come back to later. Then answer in a few lines what you did and what you saw: with ok true when they would be satisfied, and else with ok false and what should have come instead. You change nothing.\n")
         .Note => {}

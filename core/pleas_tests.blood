@@ -1,0 +1,13 @@
+namespace core
+
+test "what an agent wants beyond words is one choice, and that choice is the yes to it" {
+    let key = Plea.Key { name: "API_KEY" }
+    let every = Plea.Every { id: .None, set: Routine { name: "Look", words: "See \"what\" broke", when: "0 9 * * 1-5", to: 1 } }
+    assert plea_of(key.choice()) == .Some(key.clone()) && plea_of(every.choice()) == .Some(every.clone()) && plea_of("Yes") is .None && plea_of("plea x") is .None
+    // Where there are only words it reads like some.
+    assert choice_words(key.choice()) == "Keep it with: toron key API_KEY" && choice_words(every.choice()) == "Set it" && choice_words("Left") == "Left"
+    let w = World.new()
+    for x in [In.Join { name: "ada", role: .Captain, model: "" }, In.Ask { by: 1, epoch: 0, parent: .None, to: .Some(YOU), kind: .Reply { choices: [key.choice()] }, text: "for the mail", after: [] }, In.Ask { by: 1, epoch: 0, parent: .None, to: .Some(YOU), kind: .Reply { choices: ["Left", "Right"] }, text: "which", after: [] }] { assert w.step(x) is .None }
+    assert w.plea(0) == .Some(key.clone()) && w.plea(1) is .None && w.plea(9) is .None && w.pleading("API_KEY") == [0] && w.pleading("OTHER").is_empty()
+    assert w.step(.Answer { by: YOU, epoch: 0, ask: 0, ok: true, text: "It is kept" }) is .None && w.plea(0) is .None && w.pleading("API_KEY").is_empty()
+}

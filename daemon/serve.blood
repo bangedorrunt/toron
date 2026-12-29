@@ -232,7 +232,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let name = req.param(0) ?? ""
                 if !key_name(name) { return .Reply(http.Response.text(400, "a key is called something like API_KEY")) }
                 let dir = h.with_mutex({ mut h => h.dir.clone() })
-                .Reply(http.Response.status(if (try keep_key(dir, name, std.text.from_utf8_slice(req.body_bytes()) ?? "")) is .Ok(_) { 200 } else { 503 }))
+                let key = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                if (try keep_key(dir, name, key)) is .Err(_) { return .Reply(http.Response.status(503)) }
+                if key != "" { h.with_mutex({ mut h => h.key_came(now, name) }) }
+                .Reply(http.Response.status(200))
             }
             KEYS if seat == core.YOU && epoch == 0 => .Reply(http.Response.text(200, std.text.join(key_names(h.with_mutex({ mut h => h.dir.clone() })), "\n")))
             BAGS if seat == core.YOU && epoch == 0 => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.bags() })))
@@ -258,6 +261,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
                 // When a routine is due only the clocks here can say.
                 if x is .Routine(.Set { id, set, post }) { let timed = try { h.with_mutex({ mut h => h.timed(now, id, set)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)) }; x = .Routine(.Set { id, set: timed, post: post.clone() }) }
+                if x is .Answer { ask, ok, text, .. } {
+                    let said = try { h.with_mutex({ mut h => h.yes_to(now, ask, text)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)), HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why))), _ => return .Reply(http.Response.status(503)) }
+                    x = .Answer { by: core.YOU, epoch: 0, ask, ok, text: said }
+                }
                 if x is .Routine(.Now { id, .. }) { x = .Routine(.Now { id, at: now }) }
                 if x is .Recipe(does) && h.with_mutex({ mut h => h.world.objects(does) }) is .Some(why) { return .Reply(http.Response.text(409, why)) }
                 try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
