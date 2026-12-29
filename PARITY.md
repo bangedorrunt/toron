@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 150. Untested: 7. Partly: 29. Missing: 45. Left out: 45.
+Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 
 ## The list of threads, and the finder
 
@@ -60,10 +60,10 @@ Kept: 231. There: 150. Untested: 7. Partly: 29. Missing: 45. Left out: 45.
 | Words come in as they are written | there |  | responseStreaming | “the doings of one agent never show under another” |
 | Its steps, folded, open or left out | there | also only what failed, and only your words and the answers | toolCallVisibility | “you choose which steps show: all, those that failed, none, or nothing but your words and the answers” |
 | Steps in groups that say what they came to | there |  | TimelineWorkGroupRows | “many steps in a row are one line that says what they came to, and opens”<br>“what steps came to names the two kinds that matter most, and counts a file once” |
-| A step opens to its command, its output and how long it took | there |  | TimelineWorkEntryRow, CommandOutputPanel | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, and its end when it is over” |
+| A step opens to its command, its output and how long it took | there |  | TimelineWorkEntryRow, CommandOutputPanel | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over” |
 | From an edit straight to the change it made | there |  | Open diff | “from a step that changed a file it is one press to what changed in it” |
 | What it thinks | there |  |  | “what an agent thinks shows where you want it, and how full its memory is” |
-| Its own list of steps, beside the thread | missing |  | ThreadDetailsTasks |  |
+| Its own list of steps, beside the thread | there, its own way | what is to be done is work of the crew, each part with who is at it and how it stands, planned first when you want that | ThreadDetailsTasks | “a plan waits for you, and can lose a part before it starts” |
 | Questions with choices, by press, by digit or in your own words, also with files | there |  | ComposerPendingUserInputPanel | “a digit answers what needs you here, and only once you can have read it”<br>“your own words answer what was asked last, or go to the captain while it works, or go on after it” |
 | Several questions in one card | left out | each question is an ask of its own here, so each can wait or be answered alone | ComposerPendingUserInputPanel |  |
 | Your yes before something happens | there, its own way | the plan first, and a look before main, in place of a yes to each command | TimelinePendingApprovalRow | “a plan waits for you, and can lose a part before it starts”<br>“a plan waits for your word, and a change for your look”<br>“look first: what is green waits for you, goes back with your words, and lands when you say so” |
@@ -267,7 +267,7 @@ Kept: 231. There: 150. Untested: 7. Partly: 29. Missing: 45. Left out: 45.
 | Stop, and end it when it does not listen | untested |  | run.interrupt, forceStopThread |  |
 | Idle sessions are ended after a while | left out | agents last here, and you see them; you can send one away | idle session cleanup |  |
 | What an agent left running when its turn ended is known, and shows | there | nothing is left: all that a command started ends with it | background work, subscribeDiscoveredLocalServers | “a check is over when its command is, and what it left running goes with it” |
-| What each step was, what it gave, how long, and whether it failed | there |  | turn items, CommandOutputHub | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, and its end when it is over” |
+| What each step was, what it gave, how long, and whether it failed | there |  | turn items, CommandOutputHub | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over” |
 | What it took: steps, tokens, how full its memory is | there |  | turnUsageCheckpoints | “what a thread took shows” |
 | Going back to an earlier turn, forks, side chats | left out | the record only grows | CheckpointRollbackService, thread.fork |  |
 | Yes or no to each command of an agent | left out | toron's own way: what they may run is set for each project, a plan before and a look after | runtime requests |  |

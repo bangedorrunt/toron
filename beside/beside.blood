@@ -7,7 +7,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 7] = [
+priv const PIECES: [(str, str); 8] = [
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
     ("keys", "a pasted key is one, and what it is called")
@@ -15,6 +15,7 @@ priv const PIECES: [(str, str); 7] = [
     ("own", "a time of your own for that")
     ("wait", "how long it still is")
     ("due", "when an automation comes next")
+    ("lists", "what a new line and Tab make of a list")
 ]
 
 struct Dice { r: std.rand.Rng }
@@ -78,6 +79,14 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             let date = if d.one(12) { "$y-$m-$day" } else { "$y-${pad(m)}-${pad(day + (if d.one(4) { 1 } else { 0 }))}" }
             [place.clone(), "$now", "date", date, d.clock()]
         } else { [place.clone(), "$now", "span", d.some(["0", "1", "2", "5", "9", ".", ",", " "], 4), d.of(["minutes", "hours", "days"])] }
+        "lists" => {
+            let few: Vec<str> = if d.one(3) { [x.clone() for x in ITEMS] } else { [d.of(ITEMS) for _ in 0..4u64] }
+            let text = ""
+            for i in 0..d.to(7) + 1 { if i > 0 { text.push("\n") }; if !d.one(8) { text.push(d.of(["", "", "", " ", "  ", "  ", "   ", "    ", "     ", "\t"])); text.push(d.of(few)) }; text.push(d.some(["a", "b ", "é", "- ", " "], 3)) }
+            let all = wide(text, text.len())
+            let at = d.to(all + 1)
+            [d.of(["new", "in", "in", "out", "out"]), text, "$at", "${if d.one(2) { at } else { at + d.to(all + 1 - at) }}"]
+        }
         "wait" => ["${now + (match d.to(4) { 0 => d.to(200).to_i64() * 1000 - 60_000, 1 => d.to(3000).to_i64() * flow.MINUTE, 2 => d.to(90).to_i64() * flow.MINUTE, _ => d.to(40).to_i64() * 24 * flow.HOUR })}", "$now"]
         _ => {
             let days: Vec<str> = []
@@ -86,6 +95,7 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
         }
     }
 }
+const ITEMS: [str; 24] = ["- ", "- ", "* ", "+ ", "-", "-\t", "-   ", "-      ", "- [ ] ", "- [x] ", "* [X]\t", "- [ ]", "1. ", "2. ", "9. ", "10. ", "3) ", "1) ", "09. ", "1.", "1. [ ] ", "1.\t", "999999999. ", "```"]
 fn Dice.clock(mut d: Dice) -> str { let m = if d.one(2) { d.to(48).to_i64() * 30 } else { d.to(1440).to_i64() }; "${pad(m / 60)}:${pad(m % 60)}" }
 
 /// A few letters of `text`, written in another way.
@@ -101,6 +111,9 @@ fn Dice.piece_of(mut d: Dice, text: str) -> str {
 /// Letters as t3code counts them, up to byte `to`.
 fn wide(s: str, to: u64) -> u64 { let n: u64 = 0; let at: u64 = 0; for c in s.chars() { if at >= to { break }; let x: u32 = c; at += if x < 0x80 { 1 } else if x < 0x800 { 2 } else if x < 0x10000 { 3 } else { 4 }; n += if x > 0xffff { 2 } else { 1 } }; n }
 
+/// The byte at which the letter `n` of those begins.
+fn narrow(s: str, n: u64) -> u64 { let i: u64 = 0; while i < s.len() && wide(s, i) < n { i += 1; while i < s.len() && s.byte(i) >= 0x80 && s.byte(i) < 0xC0 { i += 1 } }; i }
+
 /// What toron makes of it.
 fn ours(what: str, c: Vec<str>, f: app.Finder, zones: Vec<(str, flow.Zone)>) -> str {
     let zone = flow.Zone.utc()
@@ -113,6 +126,12 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, zones: Vec<(str, flow.Zone)>) -> 
         "keys" => if app.key_in(c[0]) is .Some(k) && k.shared { "${k.name} ${k.value}" } else { "-" }
         "menu" => std.text.join([if r.until == flow.NEVER { "never" } else { "${r.until}" } for r in flow.menu([o for x in c[2..] if flow.Offer.read(x) is .Some(o)], zone, now)], " ")
         "own" => { let at = if c[2] == "date" { flow.at_date(zone, now, c[3], c[4]) } else { flow.in_span(now, c[3], match c[4] { "minutes" => flow.MINUTE, "hours" => flow.HOUR, _ => 24 * flow.HOUR }) }; if at is .Some(x) { "$x" } else { "-" } }
+        "lists" => {
+            let (from, to) = (narrow(c[1], std.text.parse_u64(c[2]) ?? 0), narrow(c[1], std.text.parse_u64(c[3]) ?? 0))
+            let e = (if c[0] == "new" { if from == to { flow.new_item(c[1], from) } else { Option<flow.Edit>.None } } else { flow.move_items(c[1], from, to, c[0] == "in") }) ?? return "-"
+            let now = "${c[1][..e.start]}${e.words}${c[1][e.end..]}"
+            "${wide(now, e.at)} $now"
+        }
         "wait" => flow.wait_label(std.text.parse_i64(c[0]) ?? 0, now)
         _ => {
             if c[3] != "" { let w = flow.When.of("every ${c[3]}") ?? return "no time"; let (_, _, next) = w.due(zone, std.text.parse_i64(c[2]) ?? 0, now); return "$next" }
@@ -141,14 +160,18 @@ struct Broken { why: str }
 /// `c` with one letter less, in every way there is. Only words get smaller this way.
 fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
-    if !["words", "messages", "keys"].any({ x => x == what }) { return out }
+    if !["words", "messages", "keys", "lists"].any({ x => x == what }) { return out }
     for i in 0..c.len() {
+        // Only the text of a list: where the cursor is stays.
+        if what == "lists" && i != 1 { continue }
         let at: u64 = 0
         for ch in c[i].chars() {
             let one = ""
             std.text.push_char(mut one, ch)
             let less = c.clone()
             less[i] = "${c[i][..at]}${c[i][at + one.len()..]}"
+            // It stays where it was between the letters.
+            if what == "lists" { for k in 2..4u64 { let n = std.text.parse_u64(c[k]) ?? 0; if n > wide(c[1], at) { less[k] = "${n - 1}" } } }
             at += one.len()
             out.push(less)
         }

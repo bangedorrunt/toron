@@ -273,8 +273,9 @@ pub enum In {
     /// up for itself when you said it at its pane; or an agent of another project asks it.
     /// Work without words under a question about work is that work with another check: the one it had was wrong.
     Ask { by: u64, epoch: u64, parent: Option<u64>, to: Option<u64>, kind: Kind, text: str, after: Vec<u64>, plan: bool = false }
-    /// You have seen the plan, and it may start.
-    Go { ask: u64 }
+    /// You have seen the plan, and it may start. Or, with `words`, what you said and what waits its turn says that
+    /// instead.
+    Go { ask: u64, words: str = "" }
     Answer { by: u64, epoch: u64, ask: u64, ok: bool, text: str }
     Drop { by: u64, epoch: u64, ask: u64, why: str }
     /// About something that is done again and again.
@@ -748,6 +749,10 @@ pub fn World.count(mut w: World) {
 
 /// Ends `ask` with all under it, unanswered.
 fn World.dropped(mut w: World, ask: u64, why: str) {
+    // What was to come after it comes no sooner for that.
+    if !w.may_start(ask) {
+        for b in 0..w.asks.len() { if w.open(b) && w.asks[b].after.contains(ask) { for x in w.asks[ask].after.clone() { if !w.asks[b].after.contains(x) { w.asks[b].after.push(x) } } } }
+    }
     w.finish(ask, .Dropped(why.clone()))
     // What was dropped does not land: its program goes back, for the rest to be sent again.
     for p in 0..w.programs.len() {
@@ -1144,9 +1149,15 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if to is .Some(s) && w.elsewhere(s) { w.asks[w.root(n)].letters += 2 }
             if to is .None && !(kind is .Work { .. }) { w.asks[n].to = .Some(w.up(n)) }
         }
-        .Go(ask) => {
+        .Go { ask, words } => {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }
+            if words != "" {
+                // Nobody was handed it yet.
+                if w.asker(ask) != .Some(YOU) || !(w.asks[ask].kind is .Reply { .. }) || w.may_start(ask) { return .Some(.NotNow) }
+                w.asks[ask].text = words.clone()
+                return .None
+            }
             if !w.asks[ask].held { return .Some(.NotNow) }
             w.asks[ask].held = false
             w.spoken(ask)

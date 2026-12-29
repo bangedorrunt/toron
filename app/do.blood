@@ -572,7 +572,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Say { room, ask, text } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
         .Fine { room, ask } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text: "You said yes." })
         .Plan => m.plan = !m.plan
-        .Start { room, ask } => m.tell(room, .Go(ask))
+        .Start { room, ask } => m.tell(room, .Go { ask })
         .Drop { room, ask } => m.tell(room, .Drop { by: core.YOU, epoch: 0, ask, why: "you took it back" })
         .Undo { room, ask } if m.yes("sure_undo") && !m.sure => m.ask(.Sure { title: "Undo this on main?", about: "A new piece of work takes it out again. What came after it stays.", yes: "Undo it", does: .Back { room, ask } }, "", false)
         .Undo { room, ask } => { m.menu = .None; if m.room_of(room).world.undo(ask) is .Some(x) { m.tell(room, x) } }

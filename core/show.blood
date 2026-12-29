@@ -57,7 +57,7 @@ pub fn World.says(w: World, x: In) -> str {
         .Dismiss { seat, how, by, .. } => "${if by is .Some(c) { w.seat_name(c.seat) } else { "you" }} ${if how is .Back { "call" } else { "send" }}${if by is .None { "" } else { "s" }} ${w.seat_name(seat)} ${if how is .Back { "back" } else { "away" }}"
         .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
-        .Go(ask) => "you let the plan for $ask start"
+        .Go { ask, words } => if words == "" { "you let the plan for $ask start" } else { "you say $ask in other words: ${short_line(words)}" }
         .Behind { program, of } => "program $program waits for program $of"
         .Release(seat) => "${w.seat_name(seat)}'s waiting work goes to whoever is free"
         .Ask { by, to, text, .. } => "${w.seat_name(by)} to ${if to is .None { "any crew" } else { w.name(to) }}, ${w.kind_word(w.asks.len() - 1)} ${w.asks.len() - 1}: ${short_line(text)}"
