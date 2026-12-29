@@ -125,9 +125,9 @@ pub fn Browser.types(b: Browser, text: str) needs { std.sys.Net, std.sys.Clock }
 pub fn Browser.picture(b: Browser, name: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let dir = env("PICTURES")?
     std.time.sleep(std.time.millis(700))
-    let v = told(b.port, "GET", "/session/${b.id}/screenshot", "")?
-    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(v.as_str() ?? ""), .Standard)).ok() ?? fail Broken { why: "that is no picture" }
-    std.sys.Fs.write_atomic("$dir/$name-${if b.phone { "phone" } else { "desk" }}.png", bytes) catch { e => fail Broken { why: "$dir: $e" } }
+    let v = b.does("goog/cdp/execute", "{\"cmd\":\"Page.captureScreenshot\",\"params\":{\"format\":\"webp\",\"quality\":70}}")?
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str((v.get_view("data") ?? fail Broken { why: "no picture" }).as_str() ?? ""), .Standard)).ok() ?? fail Broken { why: "that is no picture" }
+    std.sys.Fs.write_atomic("$dir/$name-${if b.phone { "phone" } else { "desk" }}.webp", bytes) catch { e => fail Broken { why: "$dir: $e" } }
 }
 
 /// What the page complained of.

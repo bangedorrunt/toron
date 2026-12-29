@@ -28,59 +28,81 @@ priv fn Browser.looks(b: Browser, name: str, mut wrong: Vec<str>) needs { std.sy
 
 priv fn thread(words: str) -> str { "[...document.querySelectorAll('.card')].find(e => e.innerText.includes(${std.json.encode(words)}))" }
 
-/// Goes through every page there is.
-priv fn Browser.tour(b: Browser, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
-    let back = "document.querySelector('.page .back .tool')"
-    b.looks("list", mut wrong)?
-    for (name, words) in [("question", "Move the nightly job"), ("work", "Queue edits made"), ("done", "Limit public search"), ("workflow-run", "Release")] {
-        if !b.is(thread(words))? { wrong.push("there is no thread $words"); continue }
-        b.press(thread(words))?
-        b.waits("document.querySelector('.chat')")?
-        b.looks("thread-$name", mut wrong)?
-        if b.phone { b.press(back)? }
-    }
-    // What lies beside a thread.
-    b.press(thread("Limit public search"))?
-    b.waits("document.querySelector('.chat')")?
-    for tab in ["Crew", "Changes"] {
-        if b.phone { b.press(named(tab))? } else if tab == "Crew" { b.press(named("Crew, changes, mail"))? } else { b.press("[...document.querySelectorAll('.beside button')].find(e => e.innerText.trim().startsWith('Changes'))")? }
-        b.looks("beside-${std.text.lower(tab)}", mut wrong)?
-        if b.phone { b.press("document.querySelector('.beside .phoneonly .tool')")? }
-    }
-    b.press("document.querySelector('.page .top .name')")?
-    b.looks("menu-thread", mut wrong)?
-    b.press("document.querySelector('.shade')")?
-    if b.phone { b.press(back)? }
-    // Where a thread begins, and what it can be given.
-    b.press(named("New thread"))?
-    b.waits("document.querySelector('.hero .comp')")?
-    b.looks("new", mut wrong)?
-    b.press("document.querySelector('.comp .model')")?
-    b.looks("models", mut wrong)?
-    b.press("document.querySelector('.shade')")?
-    if b.phone { b.press(back)? }
-    b.press(named("Search"))?
-    b.waits("document.querySelector('.veil input')")?
-    b.types("lim")?
-    b.looks("finder", mut wrong)?
-    b.types("\u{E00C}")?
-    // Captains, and what goes by itself.
-    if b.phone { b.press(named("Captains"))?; b.looks("captains", mut wrong)? }
-    b.press("[...document.querySelectorAll('.caps .row')].find(e => e.innerText.includes('ada'))")?
-    b.looks("captain", mut wrong)?
-    if b.phone { b.press(back)?; b.press(named("Threads"))? }
-    b.press("document.querySelector('.autos button')")?
-    b.looks("automations", mut wrong)?
-    if b.phone { b.press(back)? }
-    // The settings, page by page.
-    b.press(named("Settings"))?
-    b.looks("settings", mut wrong)?
-    for tab in ["General", "Look", "Conversations", "Changes", "Keys", "Agents and models", "New captains", "Work and landing", "Projects", "Machines", "Who gets in", "What it took", "About"] {
-        b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim().split('\\n')[0] === ${std.json.encode(tab)})")?
-        b.looks("settings-${std.text.lower(tab).replace(" ", "-")}", mut wrong)?
-        if b.phone { b.press(back)? }
+priv const BACK: str = "document.querySelector('.page .back .tool')"
+priv const BESIDE: str = "document.querySelector('.shade')"
+/// Every page, menu and dialog, in parts that each begin afresh.
+priv const PARTS: [str; 9] = ["threads", "beside", "menus", "new", "adding", "finder", "captains", "by-itself", "settings"]
+
+priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Broken } {
+    match part {
+        "threads" => {
+            b.looks("list", mut wrong)?
+            for (name, words) in [("question", "Move the nightly job"), ("work", "Queue edits made"), ("done", "Limit public search"), ("workflow-run", "Release")] {
+                b.opens(words)?
+                b.looks("thread-$name", mut wrong)?
+                if b.phone { b.press(BACK)? }
+            }
+        }
+        "beside" => {
+            b.opens("Limit public search")?
+            if b.phone {
+                for tab in ["Crew", "Changes"] { b.press(named(tab))?; b.looks("beside-${std.text.lower(tab)}", mut wrong)?; b.press("document.querySelector('.beside .phoneonly .tool')")? }
+            } else {
+                b.press(named("Crew, changes, mail"))?
+                for tab in ["Crew", "Changes", "Mail", "Panes"] { b.press("[...document.querySelectorAll('.beside .tabs button')].find(e => e.innerText.trim().startsWith('$tab'))")?; b.looks("beside-${std.text.lower(tab)}", mut wrong)? }
+            }
+        }
+        "menus" => {
+            b.opens("Limit public search")?
+            b.press("document.querySelector('.page .top .name')")?
+            b.looks("menu-thread", mut wrong)?
+            b.press(named("Later"))?
+            b.looks("menu-later", mut wrong)?
+        }
+        "new" => {
+            b.press(named("New thread"))?
+            b.waits("document.querySelector('.comp textarea')")?
+            b.looks("new", mut wrong)?
+            for (i, name) in [(0, "models"), (1, "effort")] {
+                b.press("document.querySelectorAll('.comp .pill')[$i]")?
+                b.looks("menu-$name", mut wrong)?
+                b.press(BESIDE)?
+            }
+        }
+        "adding" => {
+            b.press(named("Add project"))?
+            b.looks("add", mut wrong)?
+        }
+        "finder" => {
+            b.press(named("Search"))?
+            b.waits("document.querySelector('.veil input')")?
+            b.types("lim")?
+            b.looks("finder", mut wrong)?
+        }
+        "captains" => {
+            if b.phone { b.press(named("Captains"))?; b.looks("captains", mut wrong)? }
+            b.press("[...document.querySelectorAll('.caps .row')].find(e => e.innerText.includes('ada'))")?
+            b.looks("captain", mut wrong)?
+        }
+        "by-itself" => for (i, name) in [(0, "routines"), (1, "settled")] {
+            b.press("document.querySelectorAll('.autos button')[$i]")?
+            b.looks(name, mut wrong)?
+            if b.phone { b.press(BACK)? }
+        }
+        _ => {
+            b.press(named("Settings"))?
+            b.looks("settings", mut wrong)?
+            for tab in b.js("return [...document.querySelectorAll('.setnav .row')].map(e => e.querySelector('.grow').firstChild.data).join('|')")?.split("|") {
+                b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === ${std.json.encode(tab)})")?
+                b.looks("settings-${std.text.lower(tab).replace(" ", "-")}", mut wrong)?
+                if b.phone { b.press(BACK)? }
+            }
+        }
     }
 }
+
+/// Opens the thread with these words in it.
+priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Clock } fails { Broken } { b.press(thread(words))?; b.waits("document.querySelector('.chat')")? }
 
 test "every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger" { provide { std.sys.Host } {
     let wrong: Vec<str> = []
@@ -89,12 +111,26 @@ test "every page fits a phone and a desk: nothing sticks out, everything has a n
         empty.looks("start", mut wrong)?
         for l in empty.complaints()? { wrong.push(l.clone()) }
         empty.close()
-        let b = Browser.filled(size.0, size.1, phone)?
-        defer { b.close() }
-        b.tour(mut wrong)?
-        for l in b.complaints()? { wrong.push(l.clone()) }
+        for part in PARTS {
+            let b = Browser.filled(size.0, size.1, phone)?
+            defer { b.close() }
+            b.part(part, mut wrong) catch { Broken { why } => { wrong.push("$part${if phone { ", phone" } else { "" }}: $why"); b.picture("stopped-$part")? } }
+            for l in b.complaints()? { wrong.push(l.clone()) }
+        }
     }
     assert std.text.join(wrong, "\n") == ""
+} }
+
+test "by day the pages are as light as the machine they are on" { provide { std.sys.Host } {
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone, false)?
+        defer { b.close() }
+        let back = "(() => { for (let n = document.querySelector('.app'); n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor.match(/[\\d.]+/g).map(Number); if (c.length < 4 || c[3] > 0) return c[0] } return 0 })()"
+        b.picture("list-light")?
+        assert (std.num.parse_f64(b.js("return '' + $back")?) ?? 0.0) > 200.0
+        b.opens("Limit public search")?
+        b.picture("thread-light")?
+    }
 } }
 
 test "a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it" { provide { std.sys.Host } {
