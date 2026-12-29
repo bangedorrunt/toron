@@ -9,11 +9,16 @@ priv const DESK: (u64, u64) = (1440, 900)
 priv const LIES: str = "
 const bad = [], wide = innerWidth, seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && +s.opacity > 0.01 }
 const what = e => (e.getAttribute('aria-label') || e.innerText || e.className || e.tagName).toString().trim().slice(0, 40)
+// Words that end in dots, and what can be scrolled to, are meant to go on out of sight.
+const meant = (e, stop) => { for (let n = e; n && n !== stop; n = n.parentElement) { const s = getComputedStyle(n); if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return true } return false }
 if (document.scrollingElement.scrollWidth > wide + 1) bad.push('the page is ' + document.scrollingElement.scrollWidth + ' wide')
 for (const e of document.querySelectorAll('.app *')) {
-  if (!seen(e) || e.closest('svg, .acts, pre, .diff, .slide, table, [inert]')) continue
-  const r = e.getBoundingClientRect(), page = e.closest('.side, .page, .beside, .veil, .float')?.getBoundingClientRect()
-  if (page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && getComputedStyle(e).position !== 'absolute') bad.push('sticks out: ' + what(e))
+  if (!seen(e) || e.closest('svg, .acts, [inert]')) continue
+  const r = e.getBoundingClientRect(), over = e.closest('.side, .page, .beside, .dlg, .menu'), page = over?.getBoundingClientRect()
+  if (e.matches('.dlg, .menu') && (r.left < -1 || r.right > wide + 1)) bad.push('lies off the page: ' + what(e))
+  if (page && page.left >= -1 && page.right <= wide + 1 && (r.right > page.right + 2 || r.left < page.left - 2) && !meant(e, over)) bad.push('sticks out: ' + what(e))
+  // One or two letters and dots tell nobody anything.
+  if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
   if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
   if (matchMedia('(hover: none)').matches && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
 }
@@ -63,8 +68,8 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
             b.press(named("New thread"))?
             b.waits("document.querySelector('.comp textarea')")?
             b.looks("new", mut wrong)?
-            for (i, name) in [(0u64, "models"), (1, "effort")] {
-                b.press("document.querySelectorAll('.comp .pill')[$i]")?
+            for (class, name) in [(".model", "models"), (".crewed", "crew")] {
+                b.press("document.querySelector('.comp $class')")?
                 b.looks("menu-$name", mut wrong)?
                 b.press(BESIDE)?
             }
@@ -118,14 +123,15 @@ test "every page fits a phone and a desk: nothing sticks out, everything has a n
             for l in b.complaints()? { wrong.push(l.clone()) }
         }
     }
-    assert std.text.join(wrong, "\n") == ""
+    for l in wrong { std.sys.Stdio.eprintln(l) }
+    assert wrong.is_empty()
 } }
 
 test "by day the pages are as light as the machine they are on" { provide { std.sys.Host } {
     for (size, phone) in [(PHONE, true), (DESK, false)] {
         let b = Browser.filled(size.0, size.1, phone, false)?
         defer { b.close() }
-        let back = "(() => { for (let n = document.querySelector('.app'); n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor.match(/[\\d.]+/g).map(Number); if (c.length < 4 || c[3] > 0) return c[0] } return 0 })()"
+        let back = "(() => { for (let n = document.querySelector('.app'); n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor.match(/[\\d.]+/g).map(Number); if (c.length < 4 || c[3] > 0) return c[0] <= 1 ? c[0] * 255 : c[0] } return 0 })()"
         b.picture("list-light")?
         assert (std.num.parse_f64(b.js("return '' + $back")?) ?? 0.0) > 200.0
         b.opens("Limit public search")?

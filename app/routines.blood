@@ -87,7 +87,7 @@ priv fn by_twelve(time: str) -> str {
 }
 
 /// The clocks of wherever you look from, for a window that is no browser.
-pub struct Clocks { pub now: i64 = 0, pub twelve: bool = false, of: flow.Zone = flow.Zone { turns: [], first: 0, tail: .None } }
+pub struct Clocks { pub now: i64 = 0, pub twelve: bool = false, pub of: flow.Zone = flow.Zone { turns: [], first: 0, tail: .None } }
 
 /// Those that `file` tells of, as a machine keeps them.
 pub fn Clocks.read(file: [u8]) -> Clocks { Clocks { of: flow.Zone.of(file) ?? flow.Zone.utc() } }

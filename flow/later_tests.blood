@@ -1,0 +1,50 @@
+namespace flow
+
+/// So many moments over the years, the same ones each time.
+priv fn moments(n: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let x: u64 = 20_261_229
+    for _ in 0..n { x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); out.push(1_700_000_000_000 + ((x >> 20) % 200_000_000_000).to_i64()) }
+    out
+}
+
+test "whatever the menu offers is still to come, the soonest first, and no two rows are the same minute" {
+    let offers: Vec<Offer> = [Offer.read(s) ?? .After(1) for s in ["after 60", "after 180", "today 18:00", "tomorrow 09:00", "monday 09:00", "sunday 02:30", "after 1440"]]
+    for z in [zone(BERLIN), zone(NEW_YORK), Zone.utc()] {
+        for now in moments(4000) {
+            let rows = menu(offers, z, now)
+            for i in 0..rows.len() {
+                assert rows[i].until > now
+                if i > 0 { assert rows[i].until / MINUTE > rows[i - 1].until / MINUTE }
+            }
+            // Nothing is so far off that somebody would call it something else.
+            for r in rows { if r.label == "Tomorrow" { let (_, _, _, a, _) = z.wall(now); let (_, _, _, b, _) = z.wall(r.until); assert b == (a + 1) % 7 } }
+        }
+    }
+}
+
+test "an offer is kept as you set it, and nonsense is none" {
+    for o in [Offer.After(90), Offer.At(.Today, 0), Offer.At(.Tomorrow, 1439), Offer.At(.On(0), 150), Offer.At(.On(6), 540)] { assert Offer.read(o.key()) == .Some(o) }
+    for s in ["", "after", "after 0", "after -5", "today", "today 24:00", "today 9:00", "someday 09:00", "monday 09:60"] { assert Offer.read(s) is .None }
+}
+
+test "a day and a time that you type are what the clocks there show when it is back" {
+    for z in [zone(BERLIN), zone(NEW_YORK)] {
+        for now in moments(4000) {
+            let (y, m, d, _, minute) = z.wall(now + 26 * HOUR)
+            let date = "$y-${pad(m)}-${pad(d)}"
+            let time = clock_of(minute)
+            if at_date(z, now, date, time) is .Some(at) { let (a, b, c, _, e) = z.wall(at); assert at > now && (a, b, c, e) == (y, m, d, minute) } else { assert false }
+        }
+    }
+    // The hour that is left out in spring is no time, and one that is over is none either.
+    let z = zone(BERLIN)
+    let now = ms(2026, 3, 28, 12, 0)
+    assert at_date(z, now, "2026-03-29", "02:30") is .None && at_date(z, now, "2026-03-29", "03:30") == .Some(ms(2026, 3, 29, 1, 30))
+    assert at_date(z, now, "2026-03-28", "12:59") is .None && at_date(z, now, "2026-02-30", "10:00") is .None && at_date(z, now, "tomorrow", "10:00") is .None
+}
+
+test "how long it still is fits into one word" {
+    for (left, word) in [(1i64, "1m"), (59 * MINUTE, "59m"), (60 * MINUTE, "1h"), (61 * MINUTE, "2h"), (24 * HOUR, "1d"), (25 * HOUR, "2d")] { assert wait_label(MINUTE * 1000 + left, MINUTE * 1000) == word }
+    assert wait_label(NEVER, 5) == "∞" && wait_label(4, 5) == "now"
+}

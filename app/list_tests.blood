@@ -1,0 +1,107 @@
+/// The list of threads and the finder: what t3code has there, and that nothing of it hides what needs you.
+namespace app
+
+/// The marks that the app sent to its daemon, as they come back.
+fn Model.minds(mut m: Model, mut s: core.State) fails { std.json.Bad } {
+    let out = m.out.clone()
+    m.out = []
+    for o in out { if o.path == "mark" { let x = std.json.decode<core.Mark>(o.body ?? "")?; s.marks.retain({ y => y.key != x.key }); if x.value != "" { s.marks.push(x) } } }
+    assert m.feed("0 ${std.json.encode(s)}")
+}
+
+/// Thursday, 24 December 2026, 09:00 in Berlin.
+const MORNING: i64 = 1_798_099_200_000
+
+test "a thread that you put off comes back at its time, or as soon as something new in it needs you" {
+    for early in [false, true] {
+        let s = state(["lantern"])
+        let m = started("Pick a store")?
+        m.now = MORNING
+        m.clock = flow.Zone.told("0 3600")
+        let epoch = m.wakes(1)
+        m.log("1", m.now - 1000, well(epoch, "Which one?"))
+        assert m.waiting() == 1
+        m.on(.Go(ASKED))
+        m.on(.Menu(.Later))
+        for row in ["In 1 hour 10:00", "This evening 18:00", "Tomorrow 09:00", "Next week Mon 09:00", "Indefinitely", "Another time"] { assert m.says(row) }
+        m.out = []
+        m.on(.Note { room: "1", ask: 0, key: "later", value: m.until_then(m.now + 3 * flow.HOUR, "1", 0) })
+        m.minds(mut s)?
+        // What was there before it went stays off with it, and rings nobody.
+        assert m.waiting() == 0 && !m.says("Pick a store") && m.call()[1] == "Nothing needs you"
+        m.on(.Fold("later"))
+        assert m.says("3h") && m.says("Pick a store")
+        m.on(.Fold("later"))
+        if early {
+            m.now += flow.HOUR
+            m.log("1", m.now, well(epoch, "And where?"))
+            assert m.waiting() == 1 && m.says("Pick a store") && m.says("Needs you")
+        } else {
+            m.now += 3 * flow.HOUR - 1
+            assert m.waiting() == 0
+            m.now += 1
+            assert m.waiting() == 1 && m.says("Pick a store")
+        }
+        // Once you have looked, it is a thread like any other.
+        m.on(.Go(ASKED))
+        m.minds(mut s)?
+        assert !s.marks.any({ x => x.key.ends_with("/later") }) && m.waiting() == 1
+    }
+}
+
+test "one that you put off for ever stays off until you wake it" {
+    let s = state(["lantern"])
+    let m = started("Pick a store")?
+    m.now = MORNING
+    m.on(.Note { room: "1", ask: 0, key: "later", value: m.until_then(flow.NEVER, "1", 0) })
+    m.minds(mut s)?
+    m.now += 400 * 24 * flow.HOUR
+    assert !m.says("Pick a store")
+    m.on(.Note { room: "1", ask: 0, key: "later", value: "" })
+    m.minds(mut s)?
+    assert m.says("Pick a store")
+}
+
+test "a time of your own is one that is still to come" {
+    let m = started("Pick a store")?
+    m.now = MORNING
+    m.clock = flow.Zone.told("0 3600")
+    m.out = []
+    m.on(.Ask { kind: .Until { room: "1", ask: 0 }, hub: "", back: false })
+    assert m.says("Day and time") && m.dialog is .Some(d) && d.pause.date == "2026-12-24" && d.pause.time == "10:00"
+    m.on(.Pause { field: "date", value: "2026-12-23" })
+    m.on(.Ok)
+    assert m.says("still to come") && m.out.is_empty()
+    m.on(.Pause { field: "span", value: "yes" })
+    assert !m.says("still to come")
+    for bad in ["", "0", "soon", "-1"] { m.on(.Pause { field: "n", value: bad.clone() }); m.on(.Ok); assert m.says("Say how long") && m.out.is_empty() }
+    m.on(.Pause { field: "n", value: "1,5" })
+    m.on(.Ok)
+    assert m.dialog is .None && (m.out[0].body ?? "").contains("${m.now + 90 * flow.MINUTE}")
+}
+
+test "the rows of that menu are yours" {
+    let m = started()?
+    m.now = MORNING
+    m.clock = flow.Zone.told("0 3600")
+    m.on(.Go(.Settings { tab: "general" }))
+    assert m.says("When a thread you put off comes back") && m.says("In 1 hour 10:00") && m.says("Tomorrow 09:00")
+    m.on(.Offer { i: 0, field: "n", value: "2" })
+    assert m.pref("later") == "after 120,after 180,today 18:00,tomorrow 09:00,monday 09:00"
+    m.on(.Offer { i: 0, field: "unit", value: "days" })
+    assert m.pref("later") == "after 180,today 18:00,tomorrow 09:00,after 2880,monday 09:00"
+    m.on(.Offer { i: 1, field: "time", value: "08:00" })
+    assert m.pref("later") == "after 180,tomorrow 09:00,after 2880,monday 09:00,today 08:00" && m.says("Over for today")
+    m.on(.Offer { i: 4, field: "when", value: "saturday" })
+    m.on(.Offer { i: 0, field: "gone", value: "" })
+    assert m.pref("later") == "tomorrow 09:00,saturday 08:00,after 2880,monday 09:00"
+    for _ in 0..9 { m.on(.Offer { i: 0, field: "add", value: "" }) }
+    assert m.offers().len() == 8 && m.says("Up to 8 times")
+    // Nonsense changes nothing.
+    let was = m.pref("later")
+    m.on(.Offer { i: 0, field: "time", value: "late" })
+    m.on(.Offer { i: 9, field: "gone", value: "" })
+    assert m.pref("later") == was
+    m.on(.Offer { i: 0, field: "n", value: "99999999" })
+    assert m.pref("later").contains("after 43200")
+}

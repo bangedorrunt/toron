@@ -98,6 +98,9 @@ pub enum Msg {
     LetGo { hub: str, key: str }
     /// Notes on a thread: `name`, `pin`, `later`; nothing takes it away. And as if you had not seen it.
     Note { room: str, ask: u64, key: str, value: str }
+    /// One part of the time you pick there, and of a row of the menu for that.
+    Pause { field: str, value: str }
+    Offer { i: u64, field: str, value: str }
     Unread { room: str, ask: u64 }
     /// To the next thread in the list, or the one before.
     Step { by: i64 }
@@ -143,6 +146,8 @@ pub enum Asking {
     Join { room: str }
     /// What to call a thread.
     Name { room: str, ask: u64 }
+    /// Until when a thread is out of sight.
+    Until { room: str, ask: u64 }
     /// What to call a machine, and another address for it.
     Called { hub: str }
     Road { hub: str }
@@ -158,6 +163,7 @@ pub struct Dialog {
     /// It was opened from another one.
     back: bool = false
     q: str = ""
+    pause: Pause = Pause {}
     github: bool = false
     at: str = ""
     spots: Vec<core.Spot> = []
@@ -225,6 +231,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .AddKey { room, .. } => .AddKey { room, value: value.clone() }
         .Seek { .. } => .Seek { text: value.clone() }
         .Type { .. } => .Type { text: value.clone() }
+        .Pause { field, .. } => .Pause { field, value: value.clone() }
+        .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
         .Dish { field, .. } => .Dish { field, value: value.clone() }
         .Set { field, .. } => .Set { field, value: value.clone() }
@@ -314,6 +322,8 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
     m.at = place
+    // One that is back has been looked at now.
+    if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && m.is_back(r, t) { m.on(.Note { room, ask: t[0], key: "later", value: "" }) } }
     m.kept.at = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
     m.inside = true
     m.menu = .None
@@ -578,6 +588,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(0, key), value: if m.listing(hub, key).contains(one) { "-$one" } else { "+$one" } })), .Any)
         }
         .Hush => m.word = ""
+        .Pause { field, value } => m.pausing(field, value)
+        .Offer { i, field, value } => m.offering(i, field, value)
         .LetGo { hub, key } => m.remember(hub, key, "")
         .Note { room, ask, key, value } => {
             m.menu = .None
@@ -755,6 +767,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Github => { d.busy = "Asking GitHub"; m.wish(hub, .Repos) }
         .Machine => { d.busy = "Asking Rex"; m.wish("", .Hosts) }
         .Join { room } => { let h = m.room_of(room).hub; m.wish(h, .Have) }
+        .Until { .. } => { let at = m.clock.shows(m.now + flow.HOUR); d.pause = Pause { date: at[..10].clone(), time: at[11..].clone() } }
         .Name { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) { d.q = m.title(r, t) } }
         .Called(label) => d.q = m.machine(label)
         .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
@@ -810,6 +823,10 @@ priv fn Model.ok(mut m: Model) {
         .Called(label) => { m.dialog = .None; m.on(.Steer { hub: label, does: .Name(q) }) }
         .Road(label) => if q != "" { let ways = if m.far(label) is .Some(x) { x.ways } else { [] }; if !ways.contains(q) { ways.push(q) }; m.dialog = .None; m.on(.Ways { hub: label, ways }) }
         .Name { room, ask } => m.on(.Note { room, ask, key: "name", value: q })
+        .Until { room, ask } => match m.until(d.pause) {
+            .Some(at) => m.on(.Note { room, ask, key: "later", value: m.until_then(at, room, ask) })
+            .None => { d.why = if d.pause.span { "Say how long, like 2 or 1.5." } else { "Pick a day and a time that are still to come." }; m.dialog = .Some(d) }
+        }
         .Add | .Far | .On => {}
     }
 }

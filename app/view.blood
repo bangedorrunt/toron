@@ -168,7 +168,7 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     el("div", "swipe", [
         el("div", "acts", acts)
         el("button", "card${if on { " on" } else { "" }}${if how is .Done && mark != "" { " done" } else { "" }}", [
-            el("div", "top-of", [badge(m, r), words("span", "grow cut", r.name), if m.notes(r, first).pin { icon("pin") } else { text("") }, status(m, r, t, how, if mark == "kept" { "seen" } else { mark })])
+            el("div", "top-of", [badge(m, r), words("span", "grow cut", r.name), if m.notes(r, first).pin { icon("pin") } else { text("") }, if m.is_later(r, t) { words("span", "num", flow.wait_label(m.notes(r, first).later, m.now)) } else if m.is_back(r, t) && how is .Done { stood("run", "clock", "Back") } else { status(m, r, t, how, if mark == "kept" { "seen" } else { mark }) }])
             words("div", "t cut", m.title(r, t))
             el("div", "below", below)
         ]).when("click", .Go(.Thread { room: who.clone(), ask: first }))
@@ -312,11 +312,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             rows.push(pick("All about its crew", "Stand-ins, and who gets work first", false, .Go(.Captain { room: room.clone(), seat })))
         }
         .Later => if m.at is .Thread { ask, .. } {
-            rows.push(words("div", "lab", "Show this thread again"))
-            let r = m.room_of(room)
-            let off = if r.thread(ask) is .Some(t) { r.calls(t) } else { [] }
-            for (name, hours) in [("In an hour", 1i64), ("In 3 hours", 3), ("Tomorrow", 24), ("In 3 days", 72), ("In a week", 168)] { rows.push(pick(name, "", false, .Note { room: room.clone(), ask, key: "later", value: "${m.now + hours * 3_600_000}${std.text.join([" $c" for c in off], "")}" })) }
-            rows.push(words("div", "lab", "It waits under Later, and comes back before that if something new in it needs you. Work in it goes on."))
+            rows = later_menu(m, room, ask)
         }
         .Acts => {
             for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
@@ -329,7 +325,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             let note = m.notes(r, t[0])
             rows.push(pick("Rename", "", false, .Ask { kind: .Name { room: room.clone(), ask: t[0] }, hub: "", back: false }))
             rows.push(pick(if note.pin { "No longer on top" } else { "Keep on top" }, "", false, .Note { room: room.clone(), ask: t[0], key: "pin", value: if note.pin { "" } else { "yes" } }))
-            rows.push(if m.is_later(r, t) { pick("Show it now again", "", false, .Note { room: room.clone(), ask: t[0], key: "later", value: "" }) } else { pick("Later", "Out of sight until a time you pick", false, .Menu(.Later)) })
+            rows.push(if m.is_later(r, t) { pick("Show it now again", "", false, .Note { room: room.clone(), ask: t[0], key: "later", value: "" }) } else { pick("Later", "Out of sight until a time you pick, or until it needs you", false, .Menu(.Later)) })
             if how is .Done { rows.push(pick("Not seen yet", "", false, .Unread { room: room.clone(), ask: t[0] })) }
             if how is .Done { let away = m.is_away(r, t, how); rows.push(pick(if away { "Bring back" } else { "Put away" }, "Swipe a thread to the left for this too", false, .Away { room: room.clone(), ask, on: !away })) }
             if r.world.open(last) {

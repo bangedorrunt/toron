@@ -124,7 +124,10 @@ export async function open(wasm, root, out) {
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw) } }
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
   const clock = Intl.DateTimeFormat([], { hour: 'numeric' }).resolvedOptions()
-  tell('zone', clock.timeZone ?? '', clock.hour12 ? '12' : '24')
+  // How far the clocks are ahead, and each change of that in the next ten years.
+  const ahead = ms => -60 * new Date(ms).getTimezoneOffset(), turns = []
+  for (let d = -1, was; d < 3653; d++, was = turns.at(-1)[1]) { let b = Date.now() + d * 864e5, a = b - 864e5; const now = ahead(b); if (now === was) continue; while (d >= 0 && b - a > 1000) { const c = (a + b) / 2; if (ahead(c) === now) b = c; else a = c }; turns.push([Math.floor(b / 1000), now]) }
+  tell('zone', clock.timeZone ?? '', clock.hour12 ? '12' : '24', turns.map(t => t.join(' ')).join())
   const page = {
     draw,
     clock: soon,

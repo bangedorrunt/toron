@@ -60,7 +60,7 @@ export function moves(root, app) {
     // How you like it is said on the page itself, where also what lies outside the app takes it from.
     const page = document.documentElement
     for (const k in root.dataset) if (page.dataset[k] !== root.dataset[k]) { page.dataset[k] = root.dataset[k]; if (k === 'vars') page.style.cssText = root.dataset.vars }
-    for (const m of $$('.menu')) if (!m.put) grow(m)
+    for (const m of $$('.menu')) if (!m.put) grow(m); else if (m.offsetWidth !== m.wide) stay(m)
     for (const f of $$('.comp textarea')) tall(f)
     slides()
     trail()
@@ -74,10 +74,14 @@ export function moves(root, app) {
     if (move.keys()) (field ?? m.querySelector('.pick'))?.focus({ preventScroll: true })
     if (m.matches('.runs')) { m.querySelector('.pick .i[icon=check]')?.scrollIntoView?.({ block: 'center' }); if (phone()) return }
     const r = last ?? { left: 20, top: 60, bottom: 90, width: 40 }, up = r.top > innerHeight / 2
-    const x = Math.max(10, Math.min(r.left, innerWidth - m.offsetWidth - 10))
-    m.style.left = x + 'px'
     if (up) m.style.bottom = innerHeight - r.top + 6 + 'px'; else m.style.top = r.bottom + 6 + 'px'
-    m.style.setProperty('--ox', r.left + r.width / 2 - x + 'px'); m.style.setProperty('--oy', up ? '100%' : '0')
+    m.from = r; m.style.setProperty('--oy', up ? '100%' : '0'); stay(m)
+  }
+  // It lies under what was pressed, and all of it on the page.
+  function stay(m) {
+    if (!m.from) return
+    const x = Math.max(10, Math.min(m.from.left, innerWidth - m.offsetWidth - 10))
+    m.wide = m.offsetWidth; m.style.left = x + 'px'; m.style.setProperty('--ox', m.from.left + m.from.width / 2 - x + 'px')
   }
   function tall(f) {
     if (f.was === f.value + f.offsetWidth) return

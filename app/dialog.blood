@@ -100,6 +100,7 @@ fn dialog(m: Model, d: Dialog) -> Node {
             let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
             sheet("Rename", [el("div", "bd", [el("div", "fld", [words("span", "l", "Call this thread"), input, words("small", "", "Empty, and it goes by the first words you wrote in it.")])]), feet(d, "Rename", true)])
         }
+        .Until { .. } => until_sheet(m, d)
         .Called(_) => {
             let input = Node.El(El { tag: "input", attrs: [("class", "inp"), ("autofocus", ""), ("aria-label", "Name"), ("value", d.q.clone())], on: [("input", .Type("")), ("Enter", .Ok)] })
             sheet("Rename", [el("div", "bd", [el("div", "fld", [words("span", "l", "Call this machine"), input])]), feet(d, "Rename", true)])

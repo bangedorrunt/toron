@@ -153,6 +153,8 @@ pub struct Model {
     /// Where you are, as the clocks of the world name it.
     pub zone: str = ""
     pub twelve: bool = false
+    /// How far those are from the world's, and when that changes.
+    pub clock: flow.Zone = flow.Zone.utc()
     /// What is being chosen in the menu of models, of which harness, and what is searched for there or
     /// in the settings.
     slot: Option<Slot> = .None
