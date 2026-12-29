@@ -15,12 +15,13 @@ pub fn claude_settings(me: str, rests: bool) -> str {
         hook(me, "Stop", "rest", ",\"asyncRewake\":true,\"timeout\":86400"),
         hook(me, "StopFailure", "fail", ""),
     ]
-    if rests { all.push(hook(me, "SessionStart", "wait", ",\"asyncRewake\":true,\"timeout\":86400")) }
+    // Not again when its memory was shortened: then it holds the line already, or is at work.
+    if rests { all.push(hook(me, "SessionStart", "wait", ",\"asyncRewake\":true,\"timeout\":86400", "\"matcher\":\"startup|resume\",")) }
     "{\"hooks\":{${std.text.join(all, ",")}}}"
 }
 
-priv fn hook(me: str, event: str, word: str, extra: str) -> str {
-    "\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode("\"$me\" hook claude $word")}$extra}]}]"
+priv fn hook(me: str, event: str, word: str, extra: str, only: str = "") -> str {
+    "\"$event\":[{$only\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode("\"$me\" hook claude $word")}$extra}]}]"
 }
 
 /// What Claude Code says of the moment, as far as toron needs it.

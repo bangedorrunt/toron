@@ -59,6 +59,11 @@ pub struct Hands {
     kept: bool = true
     /// The words of what needs you now.
     pub needs: Vec<str> = []
+    /// Whose memory is to be shortened once they rest.
+    pub less: Vec<u64> = []
+    /// How much each had in mind at its last call, and whether what is much is shortened while it rests.
+    pub holds: Vec<(u64, u64)> = []
+    pub tidies: bool = false
     /// Who was turned away because it had not heard something, when, and with which words.
     pub unheard: Vec<(u64, i64, str)> = []
     /// How long the log was at the last look, and when that was.
@@ -140,6 +145,7 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     for d in h.tidings() { deeds.push(d.clone()) }
     if new { h.keep_told() }
     h.watch_questions(now)?
+    h.watch_minds(now)?
     h.strike(now)
     if h.hands.began == 0 { h.hands.began = now }
     h.hands.rests.retain({ x => x.1 > now })
@@ -255,7 +261,7 @@ pub fn Hands.heard(mut d: Hands, seat: u64, now: i64) {
     d.last.push((seat, now))
 }
 
-priv fn Hands.last_word(mut d: Hands, seat: u64, now: i64) -> i64 {
+fn Hands.last_word(mut d: Hands, seat: u64, now: i64) -> i64 {
     for x in d.last { if x.0 == seat { return x.1 } }
     d.last.push((seat, now))
     now

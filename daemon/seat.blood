@@ -196,10 +196,10 @@ priv fn end_all(pid: u64) needs { std.sys.Host } {
     }
 }
 
-priv struct Process { pid: u64, up: u64, group: u64 }
+struct Process { pid: u64, up: u64, group: u64 }
 
 /// Every process there is, those left out that have ended and wait to be asked how.
-priv fn processes() -> Vec<Process> needs { std.sys.Process } {
+fn processes() -> Vec<Process> needs { std.sys.Process } {
     let out: Vec<Process> = []
     for l in (says(["ps", "-Ao", "pid=,ppid=,pgid=,stat="]) ?? "").split("\n") {
         let w = [x.clone() for x in l.split(" ") if x != ""]

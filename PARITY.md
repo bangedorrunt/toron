@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
+Kept: 231. There: 150. Untested: 7. Partly: 29. Missing: 45. Left out: 45.
 
 ## The list of threads, and the finder
 
@@ -58,10 +58,10 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | --- | --- | --- | --- | --- |
 | You, the captain, the crew and what came out, in the order of time | there, its own way |  | MessagesTimeline | “what you start goes to the captain, opens, and shows at the side” |
 | Words come in as they are written | there |  | responseStreaming | “the doings of one agent never show under another” |
-| Its steps, folded, open or left out | partly | Missing: only what failed, and only your words and the answers | toolCallVisibility |  |
-| Steps in groups that say what they came to | partly | a plain list, the last 40. Missing: ten files read as one line | TimelineWorkGroupRows |  |
-| A step opens to its command, its output and how long it took | partly | Missing: whether it failed, and output while it runs | TimelineWorkEntryRow, CommandOutputPanel |  |
-| From an edit straight to the change it made | missing |  | Open diff |  |
+| Its steps, folded, open or left out | there | also only what failed, and only your words and the answers | toolCallVisibility | “you choose which steps show: all, those that failed, none, or nothing but your words and the answers” |
+| Steps in groups that say what they came to | there |  | TimelineWorkGroupRows | “many steps in a row are one line that says what they came to, and opens”<br>“what steps came to names the two kinds that matter most, and counts a file once” |
+| A step opens to its command, its output and how long it took | there |  | TimelineWorkEntryRow, CommandOutputPanel | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, and its end when it is over” |
+| From an edit straight to the change it made | there |  | Open diff | “from a step that changed a file it is one press to what changed in it” |
 | What it thinks | there |  |  | “what an agent thinks shows where you want it, and how full its memory is” |
 | Its own list of steps, beside the thread | missing |  | ThreadDetailsTasks |  |
 | Questions with choices, by press, by digit or in your own words, also with files | there |  | ComposerPendingUserInputPanel | “a digit answers what needs you here, and only once you can have read it”<br>“your own words answer what was asked last, or go to the captain while it works, or go on after it” |
@@ -71,26 +71,26 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Who works on it, live, and one of them beside the thread | there |  | ThreadSubagentsPanel | “the crew comes, asks you once, lands all of it, and the captain says so” |
 | Stop all, stop one, let go on | there |  | thread.stop | “SC-5 you take work away from its holder, and another gets it” |
 | Go back to an earlier message and change it | left out | toron's record only grows; landed work is taken out again as new work | useTimelineRewind |  |
-| Find inside this thread | missing |  | chat.find |  |
-| Jump from one of your messages to the next, with a small map | missing |  | thread.previousTurn, TimelineMinimap |  |
-| Where the page stands | partly | opens at the end or your last words, follows when you are near the end. Missing: a button to the end, and the place you left | useTimelineFollow, useTimelinePositionRestore |  |
-| When something was said | partly | "5 min ago" at your words. Missing: the exact time, and for the answers | formatChatTimestampTooltip |  |
+| Find inside this thread | there |  | chat.find | “words are found in a thread where they stand, and you go from one to the next and round”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Jump from one of your messages to the next, with a small map | there |  | thread.previousTurn, TimelineMinimap | “each of your messages has a stroke at the edge that leads there, and every message its time”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Where the page stands | there |  | useTimelineFollow, useTimelinePositionRestore | “a thread opens where you left it, and a button leads to its end”<br>“what the app goes to comes into sight, there is a way to the end, and your messages lead there” |
+| When something was said | there |  | formatChatTimestampTooltip | “each of your messages has a stroke at the edge that leads there, and every message its time” |
 | Copy an answer or a piece of code | there |  | MessageCopyButton | “an answer and a piece of code are copied as they stand” |
-| Copy your own message | missing |  | TimelineUserMessageRow |  |
-| Quote an answer or what you marked in it | partly | Missing: a remark with the quote, several quotes, and the way back to it | AssistantSelectionToolbar, citations |  |
-| Read an answer aloud | partly | with a voice of the device. Missing: pause, speed, from a word on, and the place shown | ReadAloudBar |  |
+| Copy your own message | there |  | TimelineUserMessageRow | “your own words are copied as you wrote them, and an answer as it was written” |
+| Quote an answer or what you marked in it | there |  | AssistantSelectionToolbar, citations | “what you quote goes with what you say to it, and leads back to where it stands”<br>“a quote can be taken out again, stays in this browser, and a key in it stays out”<br>“words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand” |
+| Read an answer aloud | there | with a voice of the device itself, so that nothing goes to anybody | ReadAloudBar | “an answer is read aloud, stops for a moment, goes faster, and ends by the same button or by itself”<br>“an answer is read a sentence at a time, without its code, and stops when you say so” |
 | Voices from a service, or from large models on your machine | left out | costs money, or needs a big download | ReadAloudSettingsSection |  |
 | What it changed, file by file with counts | there |  | ChangedFiles | “a patch reads as its files” |
-| What there is to know beside a thread | partly | machine, captain, crew, changes, mail, panes, memory. Missing: choosing which | ThreadDetailsCard |  |
+| What there is to know beside a thread | there |  | ThreadDetailsCard | “beside a thread stands what you chose, and nothing at all when you chose nothing” |
 | How full its memory is | there |  | Context window | “what an agent thinks shows where you want it, and how full its memory is” |
 | At a limit: who waits, until when, who takes over | there, its own way | goes on by itself, with a model you named | UsageLimitRecoveryBanner | “a stand-in goes on for a crew that is at its limit, and nobody is stuck”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
 | What stands in the way of a project | there |  | ThreadErrorBanner | “when no pane opens, the thread says what is in the way until one does” |
-| How long it has been at it, while it works | missing |  | AgentElapsed |  |
+| How long it has been at it, while it works | there |  | AgentElapsed | “each of your messages has a stroke at the edge that leads there, and every message its time” |
 | Answers with a drawing, a chart or a small page in them | missing | needs a wall round what agents write | HtmlRenderFrame, McpAppFrame |  |
-| Very long threads | partly | the oldest wait behind a button in steps only. Not measured | virtualized rows |  |
-| Servers that its agents started, with their address | missing |  | ThreadServersPanel |  |
+| Very long threads | there | the last 20 of your messages with all that came of them; those before come as you near the top | virtualized rows | “a long thread draws its last messages, those before when you want them, and all while you look for words”<br>“the start of a long thread comes when you near it, and what you look at stays where it was” |
+| Servers that its agents started, with their address | there | what you run by a press, in its own pane. What an agent starts ends with its command | ThreadServersPanel | “a server that runs shows its address, and ends by a press”<br>“what a program that you started listens on is found, and one that listens on nothing has no address” |
 | What waits its turn, said at once after all, or taken back | there |  | QueuedRunsControl | “words wait their turn when you want that, and may be said at once after all”<br>“a change that waits for the end of a turn says so, and can be had at once” |
-| Shorten its memory now, or begin a fresh session in the same thread | missing | only Claude Code's own limit can be set | /compact, /clear |  |
+| Shorten its memory now, or begin a fresh session in the same thread | there |  | /compact, /clear | “an agent's memory is shortened or begun afresh from its thread, and only where it has one”<br>“a memory is shortened once at rest: by its plugin, or for Claude Code as it starts again”<br>“one that has had no turn has nothing to shorten, and one that begins afresh knows its last session no more” |
 | A goal it works towards until it is met | left out | an ask only ends when it is on main and its check passes | /goal |  |
 | Go on with it on another machine | there, its own way | the whole project moves, with all that is under way | ThreadHandoffDialog | “a project goes to live on another machine with all that it is, and comes back”<br>“a project moves to another machine when you say so, and comes here without one only when you call that lost” |
 | A next message suggested by a model | left out | an extra call after each turn | usePromptSuggestion |  |
@@ -266,14 +266,14 @@ Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 | Words into the middle of a turn, or after it | there |  | queued runs, steer | “SC-27 a word of yours reaches an agent in the middle of its turn”<br>“a word on what is under way reaches the captain in its turn, and its answer comes back” |
 | Stop, and end it when it does not listen | untested |  | run.interrupt, forceStopThread |  |
 | Idle sessions are ended after a while | left out | agents last here, and you see them; you can send one away | idle session cleanup |  |
-| What an agent left running when its turn ended is known, and shows | missing |  | background work, subscribeDiscoveredLocalServers |  |
-| What each step was, what it gave, how long, and whether it failed | partly | missing: whether it failed, and output while it runs | turn items, CommandOutputHub |  |
+| What an agent left running when its turn ended is known, and shows | there | nothing is left: all that a command started ends with it | background work, subscribeDiscoveredLocalServers | “a check is over when its command is, and what it left running goes with it” |
+| What each step was, what it gave, how long, and whether it failed | there |  | turn items, CommandOutputHub | “a step that runs says what it said so far, and one that failed says so”<br>“what a command says is heard while it runs, and its end when it is over” |
 | What it took: steps, tokens, how full its memory is | there |  | turnUsageCheckpoints | “what a thread took shows” |
 | Going back to an earlier turn, forks, side chats | left out | the record only grows | CheckpointRollbackService, thread.fork |  |
 | Yes or no to each command of an agent | left out | toron's own way: what they may run is set for each project, a plan before and a look after | runtime requests |  |
 | Agents of an agent: who works for whom | there | the crew. What a harness starts inside itself shows as a step | subagents, DelegateLaunches | “a captain, its crew, their processes and all that can happen to them” |
 | Helpers of a harness that toron does not know, over a protocol | left out | left out by your word: no ACP | ACP registry |  |
-| Its memory shortened by itself when nobody waits | missing |  | IdleCompactionService |  |
+| Its memory shortened by itself when nobody waits | there | when you want that | IdleCompactionService | “what is much is shortened by itself after a rest, when you want that, and not twice for the same” |
 | An agent is told apart from you, in what it says and may do | there, its own way |  | auth scopes, MCP access levels | “SC-29 a stranger, and an agent that was replaced, are not heard”<br>“toron itself does not hand an agent the key that opens the app as you” |
 
 ## Code

@@ -42,8 +42,10 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
 /// All that is said in it, in the order of time.
 fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let bits: Vec<Bit> = []
-    for a in t { turn(m, r, t, a, mut bits) }
+    let from = m.drawn_from(r, t)
+    for i in from..t.len() { turn(m, r, t, t[i], mut bits) }
     let rows: Vec<Node> = []
+    if from > 0 { rows.push(el("button", "more earlier", [text("Show earlier")]).when("click", .Earlier).keyed("earlier")) }
     let left = bits.len()
     let used: Vec<bool> = []
     for _ in 0..left { used.push(false) }
@@ -56,6 +58,34 @@ fn Model.said_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
         rows.push(bits[b].node.clone())
     }
     rows
+}
+
+/// So many of your last messages are drawn, with all that came of them. Those before wait, so that a thread opens
+/// as fast after a year.
+const LAST: u64 = 20
+
+/// The first in `t` that is drawn. Whoever looks for words looks through all.
+fn Model.drawn_from(m: Model, r: Room, t: Vec<u64>) -> u64 {
+    if m.within is .Some(_) { return 0 }
+    let from = if t.len() > LAST { t.len() - LAST } else { 0 }
+    if m.earlier is .Some((of, back)) && of == "${r.who}/${t[0]}" { std.num.min(from, back) } else { from }
+}
+
+/// Draws from `name` on, "ask N" or "end N", when that is not drawn yet.
+fn Model.back_to(mut m: Model, name: str) {
+    let .Thread { room, ask } = m.at else { return }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return
+    let n = std.text.parse_u64((name.split(" "))[name.split(" ").len() - 1]) ?? return
+    let i = if n == 0 { 0 } else { let at = [i for i in 0..t.len() if t[i] == n]; if at.is_empty() { return }; at[0] }
+    if i < m.drawn_from(r, t) || n == 0 { m.earlier = .Some(("${r.who}/${t[0]}", i)) }
+}
+fn Model.more_back(mut m: Model) {
+    let .Thread { room, ask } = m.at else { return }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return
+    let from = m.drawn_from(r, t)
+    m.earlier = .Some(("${r.who}/${t[0]}", if from > LAST { from - LAST } else { 0 }))
 }
 
 /// Your messages in it, a stroke for each at the edge: what you said and what came of it, and a press goes there.
@@ -82,18 +112,37 @@ fn opens_in(m: Model, r: Room, path: str) -> Node {
 priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     let (plus, minus) = r.size(t)
     let work = r.work(t)
-    let kids: Vec<Node> = [el("button", "row", [icon("monitor"), words("span", "cut", m.machine(r.hub))]).when("click", .Go(.Settings { tab: "machines" }))]
-    if seat is .Some(s) { kids.push(el("button", "row", [icon("user-round"), words("span", "cut", "${r.world.seats[s].name}, captain")]).when("click", .Go(.Captain { room: r.who.clone(), seat: s }))) }
-    kids.push(el("hr", "", []))
-    kids.push(el("button", "row", [icon("users"), words("span", "grow", "Crew"), words("span", "mute", "${work.len()}")]).when("click", .Side(.Crew)))
-    kids.push(el("button", "row", [icon("file-diff"), words("span", "grow", "Changes"), if plus + minus == 0 { words("span", "mute", "none yet") } else { lines_of(plus, minus) }]).when("click", .Side(.Changes)))
-    kids.push(el("button", "row", [icon("mail"), words("span", "grow", "Mail")]).when("click", .Side(.Mail)))
-    kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes)))
-    if seat is .Some(s) && m.yes("used") && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
+    let kids: Vec<Node> = []
+    if m.shows("machine", "facts") { kids.push(el("button", "row", [icon("monitor"), words("span", "cut", m.machine(r.hub))]).when("click", .Go(.Settings { tab: "machines" }))) }
+    if m.shows("captain", "facts") && seat is .Some(s) { kids.push(el("button", "row", [icon("user-round"), words("span", "cut", "${r.world.seats[s].name}, captain")]).when("click", .Go(.Captain { room: r.who.clone(), seat: s }))) }
+    if !kids.is_empty() { kids.push(el("hr", "", [])) }
+    if m.shows("crew", "facts") { kids.push(el("button", "row", [icon("users"), words("span", "grow", "Crew"), words("span", "mute", "${work.len()}")]).when("click", .Side(.Crew))) }
+    if m.shows("changes", "facts") { kids.push(el("button", "row", [icon("file-diff"), words("span", "grow", "Changes"), if plus + minus == 0 { words("span", "mute", "none yet") } else { lines_of(plus, minus) }]).when("click", .Side(.Changes))) }
+    if m.shows("mail", "facts") { kids.push(el("button", "row", [icon("mail"), words("span", "grow", "Mail")]).when("click", .Side(.Mail))) }
+    if m.shows("panes", "facts") { kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes))) }
+    let now = r.running(m)
+    if m.shows("servers", "facts") { for p in now.ports { kids.push(el("div", "row still", [icon("globe"), server(r, p), tool("square", "End ${now.name}", .Act { room: r.who.clone(), name: "" })])) } }
+    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
-    if took != "" { kids.push(words("div", "faint small none", took)) }
-    el("div", "det", kids).keyed("facts")
+    if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
+    if kids.is_empty() { text("") } else { el("div", "det", kids).keyed("facts") }
 }
+
+/// What can stand there.
+const FACTS: [(str, str); 9] = [("machine", "Machine"), ("captain", "Captain"), ("crew", "Crew"), ("changes", "Changes"), ("mail", "Mail"), ("panes", "Panes"), ("servers", "Servers that run"), ("memory", "How full its memory is"), ("time", "How long it took")]
+
+/// What you started by a press, whether it goes on, and what it listens on.
+struct Running { name: str = "", runs: bool = false, ports: Vec<str> = [] }
+fn Room.running(r: Room, m: Model) -> Running {
+    for (path, said) in m.screens {
+        if path != "${r.base()}/act" || said == "" { continue }
+        let head = said.split("\n")[0].split("\t")
+        return Running { name: head[0].clone(), runs: !said.contains("\nIt ended with "), ports: if head.len() > 1 && head[1] != "" { head[1].split(" ") } else { [] } }
+    }
+    Running {}
+}
+/// The way to a server of this project. One on another machine has none from here.
+fn server(r: Room, port: str) -> Node { if r.hub == "" { words("a", "grow cut", "localhost:$port").with("data-port", port).with("target", "_blank").with("rel", "noopener") } else { words("span", "grow cut", "Port $port") } }
 
 /// How much an agent had in mind at its last call, and the most its model keeps, 0 when nobody said.
 fn Model.holds(m: Model, r: Room, seat: u64) -> Option<(u64, u64)> {

@@ -21,6 +21,8 @@ export function reads(root, app, move) {
       if (!chat) return
       const top = chat.getBoundingClientRect().top + OVER, all = [...chat.querySelectorAll('[data-name^="ask "]')]
       const next = by < 0 ? all.filter(n => n.getBoundingClientRect().top < top - 8).pop() : all.find(n => n.getBoundingClientRect().top > top + 8)
+      if (!next && by < 0 && $('.earlier') && !again) { again = true; earlier(); return }
+      again = false
       if (next) chat.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: smooth() })
       else if (by > 0) does.end()
     },
@@ -40,9 +42,27 @@ export function reads(root, app, move) {
     const tall = n.offsetHeight > innerHeight / 2
     n.scrollIntoView({ block: tall ? 'start' : 'center', behavior: smooth() })
   }
+  // Those before the first that is drawn come when you near the top, and what you look at stays where it is.
+  let hold = null, again = false
+  function earlier() {
+    const chat = $('.chat'), n = first()
+    if (hold || !n) return
+    hold = { name: n.dataset.name, top: chat.querySelector('[data-name]').dataset.name, off: n.getBoundingClientRect().top, until: Date.now() + 2000 }
+    chat.querySelector('.earlier')?.click()
+  }
+  function held() {
+    if (!hold) return
+    const n = named(hold.name), chat = $('.chat')
+    if (n && chat && chat.querySelector('[data-name]').dataset.name !== hold.top) {
+      chat.scrollTop += n.getBoundingClientRect().top - hold.off
+      hold = null
+      if (again) does.turn(-1)
+    } else if (Date.now() > hold.until) hold = null
+  }
   const was = app.drawn
   app.drawn = () => {
     was?.()
+    held()
     const now = root.dataset.hand ?? ''
     if (now !== did) { did = now; const [, what, ...rest] = now.split(' '); does[what]?.(rest.join(' ')) }
     look(); ends()
@@ -72,6 +92,7 @@ export function reads(root, app, move) {
     const chat = ev.target
     if (!chat.matches?.('.chat')) return
     hide()
+    if (chat.scrollTop < 300 && $('.earlier')) earlier()
     const n = first()
     if (below(chat) < 90 || !n) places.delete(chat.dataset.of)
     else places.set(chat.dataset.of, { name: n.dataset.name, off: n.getBoundingClientRect().top - chat.getBoundingClientRect().top })

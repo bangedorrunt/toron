@@ -57,7 +57,7 @@ fn undone(m: Model) -> Node {
 /// What a row says beside the name of its thread and how that stands.
 const PARTS: [(str, str); 6] = [("project", "Project"), ("captain", "Captain"), ("machine", "Machine"), ("model", "Model"), ("changes", "What it changed"), ("age", "When something last happened")]
 
-fn Model.shows(m: Model, part: str) -> bool { m.pref("parts").split(",").contains(part) }
+fn Model.shows(m: Model, part: str, of: str = "parts") -> bool { m.pref(of).split(",").contains(part) }
 
 /// The project or the machine you want to see alone: `room 1/2`, `hub studio`, or nothing for all of them. One
 /// that is not there any more leaves nothing out.
@@ -292,8 +292,19 @@ fn Model.deeds(m: Model, place: Place) -> Vec<Deed> {
     }
     if r.world.undo(last) is .Some(_) { out.push(Deed { name: "Undo it on main", about: "A new piece of work takes it out again", picture: "rotate-ccw", msg: .Undo { room: room.clone(), ask: last } }) }
     out.push(Deed { name: "Do this again and again", about: "At set times, as an automation", picture: "alarm-clock", msg: .Sketch { room: room.clone(), to: r.world.asks[last].to ?? 0, when: "0 9 * * 1-5", words: r.world.asks[last].text.clone() } })
+    if here && seat != 0 { for d in m.remembers(r, seat) { out.push(d.clone()) } }
     if seat != 0 { out.push(Deed { name: "Settings of ${r.world.seats[seat].name}", picture: "user-round", msg: .Go(.Captain { room: room.clone(), seat }) }) }
     out
+}
+
+/// What can be done with what an agent has in mind of its conversation.
+fn Model.remembers(m: Model, r: Room, seat: u64) -> Vec<Deed> {
+    let one = r.world.seats[seat]
+    if one.at is .Gone || !["claude", "opencode", "pi"].any({ x => x == harness_of(if one.runs == "" { one.model } else { one.runs }) }) { return [] }
+    [
+        Deed { name: "Shorten its memory", about: "${one.name} sums up what it has in mind of this conversation${if one.at is .Busy { ", once this turn ends" } else { "" }}", picture: "brain", msg: .Mind { room: r.who.clone(), seat, how: "less" } }
+        Deed { name: "Begin afresh", about: "${one.name} forgets the conversation so far. What it owes, and what it keeps in mind, stays", picture: "rotate-ccw", msg: .Ask { kind: .Sure { title: "Should ${one.name} begin afresh?", about: "It forgets the conversation so far, in all its threads. What it owes and what it keeps in mind stays.${if one.at is .Busy { " The turn it is in is cut short and begins again." } else { "" }}", yes: "Begin afresh", does: .Forget { room: r.who.clone(), seat } }, hub: "", back: false } }
+    ]
 }
 
 /// What the finder has for the thread on the page: all of its menu, each time to put it off until, and what is

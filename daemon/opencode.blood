@@ -49,6 +49,8 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
       if (rung.endsWith("go") || rung.endsWith("no")) now.resting = false;
       if (rung.endsWith("go")) return wake("There is news.");
       if (rung.endsWith("no")) return;
+      // Its memory is to be shorter: it is summed up before anything else, and it goes on waiting.
+      if (rung.endsWith("less")) await session.compact({ sessionID: root }).catch(() => {});
       await pause(1000);
     }
   };

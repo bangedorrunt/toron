@@ -139,6 +139,8 @@ pub struct Model {
     open: Vec<str> = []
     /// The words you look for in this thread.
     within: Option<Within> = .None
+    /// The thread whose earlier messages are drawn as well, and from which of them on.
+    earlier: Option<(str, u64)> = .None
     /// What is being read aloud.
     reads: Option<Reads> = .None
     /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
@@ -248,6 +250,8 @@ priv enum About {
     /// When something is due next, and whether a routine was taken.
     Coming { when: str }
     Plotted { room: str }
+    /// Whose memory was to be shorter or gone.
+    Minded { name: str, how: str, busy: bool }
     /// A recipe was kept.
     Kept { room: str }
     Any
@@ -503,7 +507,8 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
     let r = m.room_of(room)
     let .Some(t) = r.thread(ask) else { return out }
     if r.stands(t, r.waits()) != .Done && !out.contains("${r.base()}/now") { out.push("${r.base()}/now") }
-    if m.panel && m.tab is .Panes { if !r.acts(m).is_empty() { out.push("${r.base()}/act") }; for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
+    if !r.acts(m).is_empty() && (m.panel && m.tab is .Panes || m.due("${r.base()}/act")) { out.push("${r.base()}/act") }
+    if m.panel && m.tab is .Panes { for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
     out
 }
 
@@ -595,6 +600,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             if ok { let c = std.json.decode<core.Coming>(text) ?? return; p.times = c.times.clone(); p.why = "" } else { p.times = []; p.why = text.clone() }
             m.plot = .Some(p)
         }
+        .Minded { name, how, busy } => if ok { m.did(Undone { what: if how == "fresh" { "$name begins afresh" } else if busy { "$name shortens its memory once this turn ends" } else { "$name shortens its memory" }, until: 0 }) }
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
         .Code { room, path } => if ok && m.at is .File { room: x, path: y } && x == room && y == path { m.body = .Some((path, text.clone())) }
@@ -708,12 +714,14 @@ pub enum How { Ask, Work, Done }
 /// Everything you talked about here, each as the things you asked in it, one after the other.
 fn Room.threads(r: Room) -> Vec<Vec<u64>> {
     let out: Vec<Vec<u64>> = []
+    // Which of them each ask is in.
+    let of: Vec<Option<u64>> = []
     for a in 0..r.world.asks.len() {
         let ask = r.world.asks[a]
-        if !(ask.parent is .None) || ask.kind is .Note { continue }
-        let k: u64 = 0
-        while k < out.len() && !(!ask.after.is_empty() && out[k].contains(ask.after[0])) { k += 1 }
-        if k < out.len() { out[k].push(a) } else { out.push([a]) }
+        if !(ask.parent is .None) || ask.kind is .Note { of.push(.None); continue }
+        let k: Option<u64> = if ask.after.is_empty() || ask.after[0] >= a { .None } else { of[ask.after[0]] }
+        if k is .Some(k) { out[k].push(a) } else { out.push([a]) }
+        of.push(.Some(k ?? out.len() - 1))
     }
     out
 }

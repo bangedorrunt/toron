@@ -938,24 +938,3 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
 /// An agent's word on one reader of what it changed.
 @derive(std.Json)
 pub struct Word { pub reader: str, pub word: str }
-
-/// The pane of a thing to run by a press.
-fn act_pane(name: str) -> str {
-    let out = "run-"
-    for b in std.bytes.of_str(std.text.lower(name)) { out.push(if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' { std.text.from_utf8_slice([b]) ?? "-" } else { "-" }) }
-    out
-}
-
-/// Runs `line` in a pane of its own, on the code as it is with every green change. The same one from
-/// before ends first. What it said stays to be read for a while after it ended.
-fn start_act(panes: Panes, repo: str, house: str, name: str, line: str) needs { std.sys.Host } fails { Refused } {
-    let pane = act_pane(name)
-    let mark = "$house/panes/$pane.pid"
-    let pid = std.text.parse_u64(((try std.sys.Fs.read_text(mark)).ok() ?? "").trim()) ?? 0
-    if pid > 1 { let _ = runs(["sh", "-c", "kill -TERM -$pid 2>/dev/null || kill -TERM $pid"]) }
-    let dir = "$house/run"
-    lay_out(repo, dir, Works { repo: repo.clone(), house: house.clone(), name: "" }.tip()?)?
-    let _ = try std.sys.Fs.write("$house/act", std.bytes.of_str(name))
-    let why = panes.put("$house/panes/$pane", pane, dir, ["sh", "-c", "echo $$$$ > \"$$1\"; sh -c \"$$2\"; echo; echo \"It ended with $$?.\"; exec sleep 900", "sh", mark, line.clone()])
-    if why is .Some(why) { fail Refused { why } }
-}

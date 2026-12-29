@@ -18,7 +18,7 @@ export default function (pi) {
   let resting = false, begun = !process.env.TORON_RESTS, failed = "";
   const show = (line) => say("POST", "/said", JSON.stringify({ at: Date.now(), ...line })).catch(() => {});
   // The turn is over: go on when something is left, otherwise wait for a ring.
-  const rest = async () => {
+  const rest = async (ctx) => {
     if (resting) return;
     resting = true;
     try {
@@ -28,12 +28,14 @@ export default function (pi) {
         const rung = await say("GET", "/wait").catch((e) => { if (e === 401) throw e; return ""; });
         if (rung.endsWith("go")) return pi.sendUserMessage("There is news.");
         if (rung.endsWith("no")) return;
+        // Its memory is to be shorter: it is summed up, and it goes on waiting.
+        if (rung.endsWith("less")) await new Promise((done) => ctx.compact({ onComplete: done, onError: done }));
         await pause(1000);
       }
     } catch {} finally { resting = false; }
   };
   // Started with nothing to do, it waits for a ring from the beginning.
-  pi.on("session_start", () => { if (!begun) rest(); });
+  pi.on("session_start", (_, ctx) => { if (!begun) rest(ctx); });
   pi.registerMcpServer("toron", { command: process.env.TORON_ME, args: ["tools"], timeout: 1800, exposure: "direct" });
   // What somebody types at the pane.
   pi.on("input", (e) => { if (e.source === "interactive" && e.text.trim() && !e.text.startsWith("/") && !process.env.TORON_OURS.split("\n").includes(e.text)) show({ id: crypto.randomUUID(), kind: "you", text: e.text }); });
@@ -61,9 +63,9 @@ export default function (pi) {
     failed = m.stopReason === "error" ? m.errorMessage || "error" : "";
   });
   // pi has tried again by itself, as often as it does.
-  pi.on("agent_settled", async (e) => {
+  pi.on("agent_settled", async (e, ctx) => {
     if (failed) return void tell("/turn/fail", failed).catch(() => {});
-    if (!e.aborted) rest();
+    if (!e.aborted) rest(ctx);
   });
 }
 "#

@@ -1,0 +1,61 @@
+/// What an agent keeps in mind of its conversation can be made shorter, or let go: then its next session begins
+/// afresh, and all it owes is in the brief it gets.
+namespace toron
+
+/// `less` sums up what it has in mind once it rests; `fresh` lets it go now. Whether that can be.
+pub fn House.minds(mut h: House, now: i64, seat: u64, how: str) -> bool needs { std.sys.Fs } fails { HouseError } {
+    if seat == core.YOU || seat >= h.world.seats.len() || h.world.seats[seat].at is .Gone || h.harness_of(seat) == "outside" { return false }
+    match how {
+        "less" => {
+            // There is nothing to shorten before its first turn, and any program speaks only toron's few words.
+            if !(std.sys.Fs.exists(h.session_file(seat)) ?? false) || !["claude", "opencode", "pi"].any({ x => x == h.harness_of(seat) }) { return false }
+            if !h.hands.less.contains(seat) { h.hands.less.push(seat) }
+            true
+        }
+        "fresh" => {
+            for name in [h.session_file(seat), "${h.session_file(seat)}.seen"] { let _ = try std.sys.Fs.remove_tree(name) }
+            h.hands.less.retain({ s => s != seat })
+            h.lets_off(now, seat)?
+            true
+        }
+        _ => false
+    }
+}
+
+fn House.harness_of(h: House, seat: u64) -> str { core.runs_of(h.runs_on(seat)).harness.clone() }
+
+/// Ends its process, which comes back by itself.
+priv fn House.lets_off(mut h: House, now: i64, seat: u64) needs { std.sys.Fs } fails { HouseError } {
+    let one = h.world.seats[seat]
+    if one.at is .Called | .Busy | .Idle { h.tell(now, .Off { seat, epoch: one.epoch, why: "" })? }
+}
+
+/// Whether `seat`, which rests, is to shorten its memory now: once.
+pub fn House.shortens(mut h: House, seat: u64) -> bool {
+    if !h.hands.less.contains(seat) || !h.world.seats[seat].ear || h.harness_of(seat) == "claude" { return false }
+    h.hands.less.retain({ s => s != seat })
+    true
+}
+
+/// So much is worth shortening, and after so long at rest, before what a provider keeps of it is gone.
+priv const MUCH: u64 = 200_000
+priv const RESTED_MS: i64 = 180_000
+
+/// Shortens what is much by itself, when you want that. Claude Code does it only at its start: once it rests, it
+/// starts again.
+pub fn House.watch_minds(mut h: House, now: i64) needs { std.sys.Fs } fails { HouseError } {
+    if h.hands.tidies {
+        for (s, held) in h.hands.holds.clone() {
+            if held < MUCH || s >= h.world.seats.len() || !h.world.seats[s].ear || !h.world.duties(s).is_empty() || now - h.hands.last_word(s, now) < RESTED_MS { continue }
+            // Once, until it has said how much is left.
+            h.hands.holds.retain({ x => x.0 != s })
+            let _ = h.minds(now, s, "less")?
+        }
+    }
+    for s in h.hands.less.clone() {
+        if h.harness_of(s) != "claude" || !h.world.seats[s].ear || !h.world.duties(s).is_empty() { continue }
+        h.hands.less.retain({ x => x != s })
+        let _ = try std.sys.Fs.write("${h.dir}/seats/${h.world.handle(s)}/less", [])
+        h.lets_off(now, s)?
+    }
+}

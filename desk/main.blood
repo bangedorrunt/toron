@@ -56,6 +56,8 @@ pub struct Desk {
     /// Whether there is more below in a thread, and which of your messages you are at.
     below: bool = false
     near: str = ""
+    /// What was the first in sight, and where, when those before it were asked for.
+    kept: Option<(str, f32)> = .None
     voice: Voice = Voice {}
     voice_dir: str = ""
     voice_with: str = "say"
@@ -102,6 +104,7 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.page.lay(mut d.ruler, d.wide, d.tall)
     d.menus()
     d.scrolls()
+    d.keeps()
     d.by_hand(asked)
     d.stands()
     d.caret()

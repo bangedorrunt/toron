@@ -245,3 +245,62 @@ test "the browser's own way back goes through what you looked at, and a key held
     b.holds(CONTROL, "e", 1)?
     b.waits("$name.includes('Limit public search')")?
 } }
+
+/// What can be read of the answer in the thread, and marking its first words as a mouse does.
+priv const MARKS: str = "const p = [...document.querySelectorAll('.chat [data-quotes] p')].pop(), r = document.createRange(), t = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode(); r.setStart(t, 0); r.setEnd(t, Math.min(t.data.length, 24)); getSelection().removeAllRanges(); getSelection().addRange(r); dispatchEvent(new PointerEvent('pointerdown')); dispatchEvent(new PointerEvent('pointerup')); return String(getSelection())"
+
+test "words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, 640, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    b.holds(CONTROL, "f", 1)?
+    b.waits("document.activeElement?.closest('.within')")?
+    b.types("search")?
+    b.waits("document.querySelectorAll('mark').length > 1 && document.querySelector('mark.on') && document.querySelector('.within').innerText.includes('1/')")?
+    b.picture("within")?
+    let first = b.js("return document.querySelector('.within').innerText")?
+    b.press(named("The next one"))?
+    b.waits("document.querySelector('.within').innerText !== ${std.json.encode(first)} && (r => r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.on').getBoundingClientRect())")?
+    b.types("\u{E00C}")?
+    b.waits("!document.querySelector('.within') && !document.querySelector('mark')")?
+    // What is marked has a bar, and goes along with a remark.
+    let words = b.js(MARKS)?
+    b.waits("document.querySelector('.marks')")?
+    b.picture("marked")?
+    b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
+    b.waits("document.querySelector('.cite')?.innerText.includes(${std.json.encode(words.trim())})")?
+    b.waits("document.activeElement?.closest('.cite')")?
+    b.types("Is that so?")?
+    b.press("document.querySelector('.comp textarea')")?
+    b.types("And one thing more")?
+    b.picture("quoted")?
+    b.press(named("Send"))?
+    b.waits("document.querySelectorAll('.chat [data-name^=\"ask \"]').length > 1 && !document.querySelector('.comp .cite')")?
+    b.waits("document.querySelector('.chat').innerText.includes('Is that so?')")?
+    // A stroke for each of your messages.
+    b.waits("document.querySelectorAll('.stroke').length > 1")?
+    b.rests("document.querySelector('.stroke')")?
+    b.picture("strokes")?
+    let _ = b.js("document.querySelector('.stroke').click()")?
+    b.waits("(r => r.top >= 0 && r.top < innerHeight / 2)(document.querySelector('.chat [data-name^=\"ask \"]').getBoundingClientRect())")?
+} }
+
+test "a thread opens where you left it, and a button leads to its end" { provide { std.sys.Host } {
+    for (size, phone) in [((PHONE.0, 640u64), true), ((DESK.0, 560u64), false)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        let chat = "document.querySelector('.chat')"
+        b.opens("Queue edits made")?
+        b.waits("$chat.scrollHeight > $chat.clientHeight + 300 && $chat.scrollTop > 200")?
+        let _ = b.js("$chat.scrollTop = 40")?
+        b.waits("document.querySelector('.tail.up')")?
+        b.picture("tail")?
+        if phone { b.press(BACK)? }
+        b.opens("Limit public search")?
+        if phone { b.press(BACK)? }
+        b.opens("Queue edits made")?
+        b.waits("Math.abs($chat.scrollTop - 40) < 30")?
+        b.press("document.querySelector('.tail')")?
+        b.waits("$chat.scrollHeight - $chat.scrollTop - $chat.clientHeight < 30 && !document.querySelector('.tail.up')")?
+    }
+} }

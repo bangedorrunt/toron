@@ -213,6 +213,9 @@ export function listen(root, app, tell = () => {}) {
     if (field && ev.dataTransfer?.files.length) { ev.preventDefault(); attach(field, [...ev.dataTransfer.files], tell) }
   })
   root.addEventListener('click', ev => {
+    // A server of a project is on the machine that this page comes from.
+    const port = ev.target.closest('a[data-port]')
+    if (port) port.href = `http://${location.hostname}:${port.dataset.port}/`
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
     const field = ev.target.closest('[data-attach]') && near(ev.target)

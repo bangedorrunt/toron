@@ -42,12 +42,15 @@ pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { s
     if !far.is_empty() { rules.push("\n\nSome of your tools reach outside this repository; their names start with ${std.text.join(far, ", ")}. Nobody can take back what you change there, so read with them as you need, and change something there only when the work you owe asks for exactly that.") }
     let launch = match harness {
         "claude" => {
-            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--strict-mcp-config", "--append-system-prompt", rules, "--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__toron"]
+            let argv: Vec<str> = ["claude", if known is .Some(_) { "--resume" } else { "--session-id" }, known.clone() ?? h.uuid("$seat ${s.epoch}"), "--settings", "$dir/settings.json", "--mcp-config", "$dir/mcp.json", "--strict-mcp-config", "--append-system-prompt", rules, "--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__toron"]
             if model != "" { argv.push("--model"); argv.push(model) }
             if effort != "" { argv.push("--effort"); argv.push(effort.clone()) }
             let compact = setting(h.repo, "claude/compact")
             if compact != "" { argv.push("--autocompact"); argv.push(compact) }
-            if !rests { argv.push("--"); argv.push(START.clone()) }
+            // It knows no other way in from outside than words it begins with.
+            let less = (try std.sys.Fs.exists("$dir/less")) is .Ok(true)
+            if less { let _ = try std.sys.Fs.remove_tree("$dir/less") }
+            if !rests { argv.push("--"); argv.push(START.clone()) } else if less && known is .Some(_) { argv.push("--"); argv.push("/compact") }
             Launch { argv, env: ["TORON_SESSION_FILE=${h.session_file(seat)}", "MCP_TOOL_TIMEOUT=1800000"], cwd: h.repo.clone(), files: [File { path: "$dir/settings.json", text: claude_settings(me, rests) }, File { path: "$dir/mcp.json", text: mcp_config(me) }] }
         }
         "pi" => launch_pi(dir, h.repo, rules, model, effort, known.clone() ?? h.uuid("$seat ${s.epoch}"), known is .Some(_), rests)

@@ -129,7 +129,7 @@ pub fn House.pids(h: House, word: str) -> Vec<u64> needs { std.sys.Process, std.
     for l in runs("/", [], ["ps", "-Awwo", "pid=,command="]).said.split("\n") {
         let line = l.trim()
         let i = std.text.find(line, " ") ?? continue
-        if (line.contains("${h.top}/") || line.contains("--port ${h.port} ")) && line.contains(word) && !line.contains(" ps -Aww") { if { let p: Option<u64> = try std.text.parse_u64(line[..i]); p } is .Some(p) { out.push(p) } }
+        if (line.contains("${h.top}/") || line.contains("--port ${h.port} ")) && line.contains(word) && !line.contains(" ps -Aww") && !line.contains(" new-session ") { if { let p: Option<u64> = try std.text.parse_u64(line[..i]); p } is .Some(p) { out.push(p) } }
     }
     out
 }

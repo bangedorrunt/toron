@@ -96,7 +96,7 @@ fn letter(from: str, to: str, body: str, key: str) -> Node { el("div", "letter",
 priv fn panes(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
     let out: Vec<Node> = []
     // What was started by a press has a pane too.
-    for (path, said) in m.screens { if path == "${r.base()}/act" && said.trim() != "" { let gap = std.text.find(said, "\n") ?? said.len(); out.push(el("div", "head", [icon("play"), words("b", "grow", said[..gap])]).keyed("acth")); out.push(words("pre", "pane", said[gap..].trim()).keyed("act")) } }
+    for (path, said) in m.screens { if path == "${r.base()}/act" && said.trim() != "" { let gap = std.text.find(said, "\n") ?? said.len(); let one = r.running(m); let kids: Vec<Node> = [icon("play"), words("b", "grow", one.name)]; for p in one.ports { kids.push(server(r, p)) }; if one.runs { kids.push(tool("square", "End it", .Act { room: r.who.clone(), name: "" })) }; out.push(el("div", "head", kids).keyed("acth")); out.push(words("pre", "pane", said[gap..].trim()).keyed("act")) } }
     for s in r.seats_of(t) {
         let one = r.world.seats[s]
         let screen = ""

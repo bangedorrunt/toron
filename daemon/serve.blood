@@ -34,6 +34,7 @@ priv const SERVERS: u32 = 28
 priv const ACTED: u32 = 27
 priv const BACK: u32 = 30
 priv const SHUT: u32 = 31
+priv const MIND: u32 = 36
 priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 
@@ -90,6 +91,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/when", WHEN)?
         b.add(.Post, "/back/{name}", BACK)?
         b.add(.Post, "/shut/{seat}", SHUT)?
+        b.add(.Post, "/mind/{seat}/{how}", MIND)?
         b.add(.Post, "/as/{seat}/{nth}", AS)?
         b.add(.Post, "/as/{seat}/{nth}/heard", AS_HEARD)?
     }
@@ -160,6 +162,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             ACT if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let name = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                // Nothing to run ends what runs.
+                if name == "" { end_act(dir, (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""); return .Reply(http.Response.status(204)) }
                 let line = act_of(repo, name) ?? return .Reply(http.Response.text(404, "This project has nothing called $name to run."))
                 start_act(panes, repo, dir, name, line) catch { Refused { why } => return .Reply(http.Response.text(409, why)) }
                 .Reply(http.Response.status(204))
@@ -167,7 +171,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             ACTED if seat == core.YOU && epoch == 0 => {
                 let dir = h.with_mutex({ mut h => h.dir.clone() })
                 let name = (try std.sys.Fs.read_text("$dir/act")).ok() ?? ""
-                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\n${(pane_at("$dir/panes/${act_pane(name)}") ?? Pane { kind: .Hidden, id: "" }).screen() ?? "It has ended, and its pane is closed."}" }))
+                .Reply(http.Response.text(200, if name == "" { "" } else { "$name\t${std.text.join(act_ports(dir, name), " ")}\n${(pane_at("$dir/panes/${act_pane(name)}") ?? Pane { kind: .Hidden, id: "" }).screen() ?? "It has ended, and its pane is closed."}" }))
             }
             WHEN if seat == core.YOU => {
                 let set = std.json.decode_bytes<core.Coming>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
@@ -237,6 +241,11 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let name = req.param(0) ?? ""
                 let (key, why) = h.with_mutex({ mut h => h.let_back(now, name) })
                 .Reply(if key != "" { http.Response.text(200, key) } else { http.Response.text(409, why) })
+            }
+            MIND if seat == core.YOU && epoch == 0 => {
+                let whose = std.text.parse_u64(req.param(0) ?? "") ?? return .Reply(http.Response.status(404))
+                let how = req.param(1) ?? ""
+                .Reply(if h.with_mutex({ mut h => h.minds(now, whose, how) ?? false }) { http.Response.status(200) } else { http.Response.text(409, "It has nothing in mind yet that could be shorter.") })
             }
             SHUT if seat == core.YOU && epoch == 0 => {
                 let (who, was) = (std.text.parse_u64(req.param(0) ?? "") ?? 0, std.text.parse_u64(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? 0)
@@ -323,6 +332,7 @@ try {
                         }
                         .Wait { seat, epoch } => {
                             if h.world.seats[seat].epoch != epoch { return http.PullStep.Abort }
+                            if h.shortens(seat) { out.push_str("less"); return http.PullStep.Done }
                             if h.world.seats[seat].ear { return http.PullStep.Wait }
                             out.push_str(h.rung(seat))
                             http.PullStep.Done
@@ -414,7 +424,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
     fn on_tick(_now_ms: u64) -> http.TickAction {
         let now = std.time.wall_ns() / 1_000_000
         h.with_mutex({ mut h =>
-            if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no" }
+            if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no"; h.hands.tidies = setting(h.repo, "less") == "yes" }
             let deeds = h.look(now) catch {
                 // One step that the rules refuse is no reason to leave everybody alone.
                 HouseError.No(why) => { if h.hands.sorry != "$why" { h.hands.sorry = "$why"; notes("a step was refused: $why") }; return .Continue }

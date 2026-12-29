@@ -24,6 +24,12 @@ fn Node.all_of(n: Node, class: str) -> Vec<El> {
     }
     out
 }
+/// What stands under `key`, in the order of the page.
+fn Node.each(n: Node, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if n is .El(e) { if e.attr(key) is .Some(v) { out.push(v.clone()) }; for k in e.kids { for x in move k.each(key) { out.push(x) } } }
+    out
+}
 fn El.words(e: El) -> str { read_all(.El(e.clone())).trim() }
 
 test "many steps in a row are one line that says what they came to, and opens" {
@@ -223,4 +229,81 @@ test "an answer is read aloud, stops for a moment, goes faster, and ends by the 
     m.on(.Aloud { of: "end 0", does: "from" })
     m.on(.Aloud { of: "", does: "over" })
     assert m.reads is .None
+}
+
+test "an agent's memory is shortened or begun afresh from its thread, and only where it has one" {
+    let m = started("Do it")?
+    m.on(.Go(ASKED))
+    m.out = []
+    m.on(.Slash(.Thread { room: "1", ask: 0 }))
+    assert m.says("Shorten its memory") && m.says("Begin afresh")
+    m.out = []
+    m.on(.Mind { room: "1", seat: 1, how: "less" })
+    assert m.out[0].path == "p/1/mind/1/less" && m.find is .None
+    m.reply(m.out[0].id, true, "")
+    assert m.says("ada shortens its memory")
+    // To let it go is asked first.
+    m.out = []
+    let ask = [d.msg.clone() for d in m.remembers(m.room_of("1"), 1) if d.name == "Begin afresh"]
+    m.on(ask[0].clone())
+    assert m.out.is_empty() && m.says("Should ada begin afresh?")
+    m.on(.Ok)
+    assert m.out[0].path == "p/1/mind/1/fresh"
+    // What is said when there is nothing to shorten comes from the machine.
+    m.reply(m.out[0].id, false, "It has nothing in mind yet that could be shorter.")
+    assert m.says("nothing in mind yet")
+    // bo runs in a harness that has none of it.
+    m.rooms[0].world.seats[2].model = "sh:me"
+    assert m.remembers(m.room_of("1"), 2).is_empty()
+}
+
+test "beside a thread stands what you chose, and nothing at all when you chose nothing" {
+    let m = some_said([("Do", "Done")])?
+    assert view(m).all_of("det").len() == 1
+    let has = [e.words() for e in view(m).all_of("det")]
+    assert has[0].contains("Crew") && has[0].contains("Mail") && has[0].contains("captain")
+    m.on(.Put { spot: .Here, key: "facts", value: "mail" })
+    let has = [e.words() for e in view(m).all_of("det")]
+    assert !has[0].contains("Crew") && has[0].contains("Mail") && !has[0].contains("captain")
+    m.on(.Put { spot: .Here, key: "facts", value: "" })
+    assert view(m).all_of("det").is_empty()
+}
+
+test "a long thread draws its last messages, those before when you want them, and all while you look for words" {
+    let m = some_said([("Word number $n", "Said $n") for n in 0..50])?
+    assert m.shows_from() == 30
+    assert m.says("Show earlier")
+    m.on(.Earlier)
+    assert m.shows_from() == 10 && m.says("Show earlier")
+    // What comes after leaves it as it is.
+    m.on(.See("ask 5"))
+    assert m.shows_from() == 5 && m.hand == "see ask 5"
+    m.on(.Earlier)
+    assert m.shows_from() == 0 && !m.says("Show earlier")
+    // Another thread begins with its last again.
+    m.on(.Go(.Home { room: "1", seat: 0 }))
+    m.earlier = .None
+    m.on(.Go(ASKED))
+    assert m.shows_from() == 30
+    m.on(.Hunt)
+    m.on(.Within("number 3"))
+    assert m.shows_from() == 0
+}
+/// The first of your messages that is drawn.
+priv fn Model.shows_from(m: Model) -> u64 { std.text.parse_u64([n.clone() for n in view(m).each("data-name") if n.starts_with("ask ")][0]["ask ".len()..]) ?? 999 }
+
+test "a server that runs shows its address, and ends by a press" {
+    let m = some_said([("Do", "Done")])?
+    m.marked([("1/set/acts", "=Start: npm run dev")])
+    m.now += 20_000
+    assert m.polls().contains("p/1/act")
+    m.polled("p/1/act", "Start\t5173 5174\nready")
+    assert view(m).each("data-port") == ["5173", "5174"]
+    m.out = []
+    m.on(.Act { room: "1", name: "" })
+    assert m.out[0].path == "p/1/act" && m.out[0].body == .Some("") && !m.panel
+    m.on(.Side(.Panes))
+    assert m.button("End it")
+    m.polled("p/1/act", "Start\t\nready\n\nIt ended with 0.")
+    assert !m.button("End it") && view(m).each("data-port").is_empty()
 }

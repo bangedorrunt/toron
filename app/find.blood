@@ -145,6 +145,7 @@ pub fn Find.doing(m: Model, to: To, text: str) -> Find {
     }
     if seat != 0 {
         all.push(m.deed("As an automation", "At set times, again and again", "alarm-clock", .Sketch { room: room.clone(), to: seat, when: "0 9 * * 1-5", words: "" }))
+        for d in m.remembers(r, seat) { all.push(m.deed(d.name, d.about, d.picture, d.msg.clone())) }
         all.push(m.deed("Settings of ${r.world.seats[seat].name}", "Its model, its words, its crew", "user-round", .Go(.Captain { room: room.clone(), seat })))
     }
     if !m.kept.stash.is_empty() { all.push(m.deed("Bring back what you put by", first_line(m.kept.stash[m.kept.stash.len() - 1]), "bookmark", .Stash(to.clone()))) }

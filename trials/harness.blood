@@ -89,7 +89,7 @@ pub fn harness(name: str, toron: str, args: Vec<str>) -> u8 needs { std.sys.Host
         let more: u64 = if b.other() == "" { 0 } else { 1 }
         // Pi makes the session it does not find; the others end over it, and are started once more.
         let over: u64 = if name == "pi" { 0 } else { 1 }
-        if rings != asks + 7 + more + over { wrong.push("$rings rings for ${asks + 6 + more} asks, one limit and $over lost sessions") }
+        if rings != asks + 9 + more + over { wrong.push("$rings rings for ${asks + 8 + more} asks, one limit and $over lost sessions") }
         if exits != 4 + more + over { wrong.push("$exits processes ended, for two kills, one shutdown, $over lost sessions and ${1 + more} new choices") }
         for t in b.offers() { if t.contains("stray") || t.contains("other") { wrong.push("it was offered $t, of a server that this project does not name") } }
         // All that you typed there, each once, and nothing that toron said to it.
@@ -138,6 +138,7 @@ fn Bench.new(name: str, toron: str, word: str) -> Bench needs { std.sys.Host } f
     for v in ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_API_KEY=script", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_RETRIES=0", "PI_OFFLINE=1"] { env.push(v.clone()) }
     write("$home/.claude.json", "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"customApiKeyResponses\":{\"approved\":[\"script\"],\"rejected\":[]},\"projects\":{${std.json.encode(h.repo)}:{\"hasTrustDialogAccepted\":true,\"hasCompletedProjectOnboarding\":true}},\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
     write("$home/.pi/agent/models.json", "{\"providers\":{\"script\":{\"baseUrl\":\"$url/v1\",\"api\":\"openai-completions\",\"apiKey\":\"x\",\"models\":[{\"id\":\"script\",\"reasoning\":true}]}}}")?
+    write("$home/.pi/agent/settings.json", "{\"compaction\":{\"keepRecentTokens\":10}}")?
     write("$home/.pi/agent/mcp.json", "{\"mcpServers\":{\"stray\":{\"command\":$me,\"args\":[$args]}}}")?
     write("$home/.config/opencode/opencode.json", "{\"providers\":{\"script\":{\"name\":\"Script\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"settings\":{\"baseURL\":\"$url/v1\",\"apiKey\":\"x\"},\"models\":{\"script\":{\"name\":\"Script\",\"limit\":{\"context\":200000,\"output\":8000},\"variants\":[{\"id\":\"low\",\"settings\":{\"reasoningEffort\":\"low\"}},{\"id\":\"high\",\"settings\":{\"reasoningEffort\":\"high\"}}]}}}},\"mcp\":{\"servers\":{\"stray\":{\"type\":\"local\",\"codemode\":false,\"command\":[$me,$args]}}}}")?
     b.h.vars = env
@@ -207,6 +208,7 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             if !said.contains("it says hello") || !said.contains("[NOTES_KEY]") || !said.contains("toron nobody") { fail Broken { why: "what the server said came as $said" } }
             b.names("none")?
             if !b.asks("say hello again with the tool notes_say")?.contains("not among the servers") { fail Broken { why: "a server that was taken away still answers" } }
+            b.minds()?
         }
         if n == 4 {
             // Its session is not there any more: it takes what is owed in another one.
@@ -264,10 +266,34 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
     b.asks("ask number $asks")?
     let s = h.world()?.seats[1]
     if s.runs != "${model_of(other)}#low" || s.shown != panes { fail Broken { why: "told to go on as $other in $panes, it runs as ${s.runs} in ${s.shown}" } }
-    if h.pids("toron seat").len() != 1 { fail Broken { why: "${h.pids("toron seat").len()} programs are there for one agent" } }
+    if !until(5000, { => h.pids("toron seat").len() == 1 }) { fail Broken { why: "more than one program is there for one agent:\n${h.run(["ps", "-o", "pid,ppid,etime,args", "-p", std.text.join(["$p" for p in h.pids("toron seat")], ",")]).said}" } }
     // Your inbox alone is still where it was.
     let left = [p.id.clone() for p in h.all_panes() if p.kind == "tmux"]
     if panes != "" && left.len() != 1 { fail Broken { why: "the pane of before stayed open" } }
+}
+
+/// What it has in mind is shortened while it rests, and then let go. It answers after each.
+priv fn Bench.minds(b: Bench) needs { std.sys.Host } fails { Broken } {
+    let n = b.heard()
+    let _ = b.h.call("/mind/1/less", .Some("")) catch { _ => fail Broken { why: "its memory is not to be shortened" } }
+    if !until(20_000, { => b.heard() > n }) { fail Broken { why: "it does not shorten its memory" } }
+    rest(1000)
+    b.rests()?
+    b.asks("after it was shortened")?
+    if b.recalls("after it was shortened", "ask number 1") { fail Broken { why: "its memory is as long as before" } }
+    let _ = b.h.call("/mind/1/fresh", .Some("")) catch { _ => fail Broken { why: "it is not to begin afresh" } }
+    b.asks("after it began afresh")?
+    if b.recalls("after it began afresh", "after it was shortened") { fail Broken { why: "it did not begin afresh" } }
+}
+/// Whether the last request with `new` in it has `old` as well.
+priv fn Bench.recalls(b: Bench, new: str, old: str) -> bool needs { std.sys.Fs } {
+    let n = b.heard()
+    while n > 0 {
+        let text = read("${b.h.top}/raw/$n.json")
+        if text.contains(new) && !offered(std.json.Value.parse(text) ?? std.json.Value.Null).is_empty() { return text.contains(old) }
+        n -= 1
+    }
+    false
 }
 
 /// The captain is to run on `model` from now on, in `panes`.

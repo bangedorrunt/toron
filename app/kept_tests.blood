@@ -3,7 +3,7 @@
 namespace app
 
 /// The page knows these marks of its own machine.
-priv fn Model.marked(mut m: Model, all: Vec<(str, str)>) { assert m.feed("0 ${std.json.encode(core.State { marks: [core.Mark { key: k.clone(), value: v.clone() } for (k, v) in all], ..state(["lantern"]) })}") }
+fn Model.marked(mut m: Model, all: Vec<(str, str)>) { assert m.feed("0 ${std.json.encode(core.State { marks: [core.Mark { key: k.clone(), value: v.clone() } for (k, v) in all], ..state(["lantern"]) })}") }
 
 /// The titles of the threads in the list, as they stand there.
 priv fn Model.listed(m: Model) -> Vec<str> { [m.title(m.rooms[i], t) for (i, t, _) in m.threads()] }
@@ -139,7 +139,7 @@ test "what an agent thinks shows where you want it, and how full its memory is" 
     for one in [core.Said { kind: "for", id: "0" }, core.Said { at: 3100, id: "a", kind: "think", text: "Where is it slow?" }, core.Said { at: 3150, id: "t", kind: "tool", name: "bash", given: "make" }, core.Said { at: 3200, id: "b", kind: "use", read: 50_000, wrote: 10 }] { m.hear("p/1/said/1", one.clone()) }
     m.on(.Fold("did 1/0"))
     assert m.says("Where is it slow?") && m.says("Keeps 50")
-    for key in ["thoughts", "used"] { m.on(.Put { spot: .Here, key: key.clone(), value: "no" }) }
+    for (key, value) in [("thoughts", "no"), ("facts", "crew,mail")] { m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() }) }
     assert !m.says("Where is it slow?") && !m.says("Keeps 50")
 }
 

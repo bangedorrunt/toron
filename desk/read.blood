@@ -32,6 +32,24 @@ fn Desk.stands(mut d: Desk) {
     if below != d.below || near != d.near { d.below = below; d.near = near; d.stale = true }
 }
 
+/// Those before the first that is drawn come as you near the top.
+fn Desk.nears(mut d: Desk) {
+    let c = d.page.first("chat") ?? return
+    if !(d.kept is .None) || !(d.page.first("earlier") is .Some(_)) || d.page.bits[c.to_u64()].rolled >= 300.0 { return }
+    let name = d.first_seen() ?? return
+    for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { d.kept = .Some((name.clone(), d.page.rect(i.to_u32()).1)) } }
+    d.model.on(.Earlier)
+    d.stale = true
+}
+
+/// Where you were stays where it was, with more above it now.
+fn Desk.keeps(mut d: Desk) {
+    let .Some((name, y)) = d.kept.clone() else { return }
+    d.kept = .None
+    let c = d.page.first("chat") ?? return
+    for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { d.roll(c, d.page.bits[c.to_u64()].rolled + d.page.rect(i.to_u32()).1 - y); return } }
+}
+
 /// Does what the app asked for last, once.
 fn Desk.by_hand(mut d: Desk, asked: str) needs { std.sys.Clock } {
     if asked != d.did {
@@ -94,7 +112,7 @@ priv fn Desk.turns(mut d: Desk, back: bool) {
         if back && y < top - 8.0 || !back && y > top + 8.0 && to is .None { to = .Some(y) }
     }
     let rolled = d.page.bits[c.to_u64()].rolled
-    if to is .Some(y) { d.roll(c, rolled + y - top) } else if !back { d.roll(c, d.page.bits[c.to_u64()].full) }
+    if to is .Some(y) { d.roll(c, rolled + y - top) } else if back { d.nears() } else { d.roll(c, d.page.bits[c.to_u64()].full) }
 }
 
 // Aloud

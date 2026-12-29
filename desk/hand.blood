@@ -67,7 +67,7 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
                 return
             }
             let at: Option<u32> = if d.page.hit(x, y) is .Some(k) { d.page.roller(k, dy) } else { .None }
-            if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy) }
+            if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy); d.nears() }
         }
         .Key { key, mods } => d.key(key, mods)
         .Text { text } => d.letters(text)
