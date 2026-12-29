@@ -2,8 +2,9 @@
 /// links lead only to the web, and what can be pressed in it is put there by this file alone.
 namespace app
 
-/// `base` is where the project is that it was said in, and `files` are the names of what is in it.
-fn html_of(markdown: str, base: str = "", files: Vec<str> = []) -> str { dressed(md.to_html_with(noted(markdown), md.Options.gfm()), base, files) }
+/// `base` is where the project is that it was said in, `files` are the names of what is in it, and `shown` is where
+/// the small pages in it are to be had, once it is said to its end.
+fn html_of(markdown: str, base: str = "", files: Vec<str> = [], shown: str = "") -> str { dressed(md.to_html_with(noted(markdown), md.Options.gfm()), base, files, shown) }
 
 // What Markdown would lose: the name of the file that code is from, and formulas
 
@@ -33,7 +34,7 @@ priv fn noted(markdown: str) -> str {
         wall = bare[..n].clone()
         let info = bare[n..].trim()
         let gap = if { let i: Option<u64> = try std.text.find(info, " "); i } is .Some(i) { i } else { info.len() }
-        let title = title_in(info[gap..].clone())
+        let title = if std.text.lower(info[..gap]) == "page" { info[gap..].trim() } else { title_in(info[gap..].clone()) }
         let at = std.text.find(line, wall) ?? 0
         out.push(if title == "" { line.clone() } else { "${line[..at]}$wall${info[..gap]}|${title.replace(" ", "%20")}" })
     }
@@ -261,11 +262,12 @@ priv fn closes(html: str, name: str, from: u64) -> u64 {
 }
 
 /// Goes through the HTML that the Markdown became, tag by tag.
-priv fn dressed(raw: str, base: str, files: Vec<str>) -> str {
+priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str) -> str {
     let html = let_go(raw)
     let two_ways = any_leftward(html)
     let out = ""
     let i: u64 = 0
+    let pages: u64 = 0
     // What is inside a link is pressed with it.
     let link: u64 = 0
     while i < html.len() {
@@ -277,7 +279,7 @@ priv fn dressed(raw: str, base: str, files: Vec<str>) -> str {
         let name = tag.split(" ")[0].clone()
         i = end
         match name {
-            "pre" => { let z = closes(html, "pre", end); out.push(code_of(html[end..z].clone())); i = std.num.min(html.len(), z + 6) }
+            "pre" => { let z = closes(html, "pre", end); out.push(code_of(html[end..z].clone(), shown, mut pages)); i = std.num.min(html.len(), z + 6) }
             "code" => {
                 let z = closes(html, "code", end)
                 let words = html[end..z].clone()
@@ -343,7 +345,7 @@ fn file_in(words: str, files: Vec<str>) -> str {
 priv fn number(s: str) -> u64 { let n: u64 = 0; while n < s.len() && std.text.is_ascii_digit(s.byte(n)) { n += 1 }; std.text.parse_u64(s[..n]) ?? 0 }
 
 /// A piece of code with its language or the name of its file, its colors, and what can be done with it.
-priv fn code_of(inner: str) -> str {
+priv fn code_of(inner: str, shown: str, mut pages: u64) -> str {
     let head = std.text.find(inner, ">") ?? return "<pre>$inner</pre>"
     let kind = { let c = given(inner[..head], "class"); if c.starts_with("language-") { c[9..].clone() } else { c } }
     let cut = std.text.find(kind, "|") ?? kind.len()
@@ -352,7 +354,11 @@ priv fn code_of(inner: str) -> str {
     let text = unescaped(inner[head + 1..std.text.rfind(inner, "</code>") ?? inner.len()].clone())
     let low = std.text.lower(lang)
     let copy = does("copy", "copy", "Copy this code")
-    if low == "mermaid" && diagram(text) is .Some(svg) { return "<div class=\"code drawn\"><div class=\"cap\"><span class=\"grow\"></span>${does("source", "code", "Show how it is written")}$copy</div><div class=\"rolls\">$svg</div><pre hidden><code>${escaped(text)}</code></pre></div>" }
+    if low == "page" {
+        pages += 1
+        if shown != "" { return "<div class=\"code drawn shown\"><div class=\"cap\"><span class=\"grow cut\">${escaped(title)}</span>${does("whole", "maximize-2", "As large as it goes")}${does("source", "code", "Show how it is written")}$copy</div><div class=\"rolls\"><iframe data-page=\"$shown/${pages - 1}\" sandbox=\"allow-scripts\" title=\"${escaped(if title == "" { "A small page" } else { title })}\"></iframe></div><pre hidden><code>${escaped(text)}</code></pre></div>" }
+    }
+    if low == "mermaid" && diagram(text) is .Some(svg) { return "<div class=\"code drawn\"><div class=\"cap\"><span class=\"grow\"></span>${does("large", "maximize-2", "As large as it goes")}${does("source", "code", "Show how it is written")}$copy</div><div class=\"rolls\">$svg</div><pre hidden><code>${escaped(text)}</code></pre></div>" }
     if ["math", "latex", "tex"].any({ x => x == low }) && formula(text, true) is .Some(m) { return "<div class=\"code tex wide\"><pre class=\"raw\"><code>${escaped(text)}</code></pre>$m</div>" }
     let lines = text.split("\n")
     if lines.len() > 1 && lines[lines.len() - 1] == "" { let _ = try lines.pop() }
@@ -361,6 +367,6 @@ priv fn code_of(inner: str) -> str {
     // One line for a shell can be run; more of them may be anything.
     let shell = ["sh", "bash", "zsh", "fish", "shell", "console"].any({ x => x == low })
     let run = if shell && lines.len() == 1 && lines[0].trim() != "" && !lines[0].ends_with("\\") && seen_words(lines[0]).1 == 0 { does("run", "play", "Run it in a pane") } else { "" }
-    "<div class=\"code\" dir=\"ltr\"><div class=\"cap\"><span class=\"grow cut\">${escaped(if title != "" { title } else if lang != "" { lang } else { "text" })}</span>$run${does("wrap", "wrap-text", "Break long lines, or not")}$copy</div><pre><code>$shown</code></pre></div>"
+    "<div class=\"code\" dir=\"ltr\"><div class=\"cap\"><span class=\"grow cut\">${escaped(if title != "" { title } else if lang != "" { lang } else { "text" })}</span>$run${does("wrap", "text-wrap", "Break long lines, or not")}$copy</div><pre><code>$shown</code></pre></div>"
 }
 fn ending_of(path: str) -> str { let p = path.split("."); p[p.len() - 1].clone() }

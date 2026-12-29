@@ -5,11 +5,19 @@ import { ICONS } from './icons.js'
 
 const drawn = name => `<svg viewBox="0 0 24 24">${ICONS[name] ?? ''}</svg>`
 
+// The small pages in answers are as tall as they say, and as dark as this one.
+const tall = new Map(), dark = () => { const l = document.querySelector('.app')?.dataset.look; return l === 'dark' || l !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches }
+function shows(f) {
+  const at = `${f.dataset.page}?look=${dark() ? 'dark' : 'light'}`
+  f.style.height = (tall.get(f.dataset.page) ?? 220) + 'px'
+  if (typeof framed === 'function') f.srcdoc = framed(at); else f.src = at
+}
 /// Fills what was laid out as words: pictures on buttons, and what you turned before stays turned.
 export function laid(el, html) {
   const was = [...el.querySelectorAll('.code')].map(c => ['turned', 'raw-too'].filter(k => c.classList.contains(k)))
   el.innerHTML = html
   for (const i of el.querySelectorAll('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
+  el.querySelectorAll('iframe[data-page]').forEach(shows)
   el.querySelectorAll('.code').forEach((c, i) => was[i]?.length && c.classList.add(...was[i]))
 }
 
@@ -39,6 +47,22 @@ export function chosen(app, s = getSelection()) {
 
 const puts = ({ text, html }) => html ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]) : navigator.clipboard.writeText(text)
 
+// A table as it stands here, drawn word by word where the browser has put them.
+function pictured(table) {
+  const all = table.getBoundingClientRect(), near = 16, big = 2, sheet = document.createElement('canvas'), to = sheet.getContext('2d')
+  sheet.width = (all.width + 2 * near) * big; sheet.height = (all.height + 2 * near) * big
+  to.scale(big, big); to.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg') || '#fff'; to.fillRect(0, 0, sheet.width, sheet.height)
+  to.translate(near - all.left, near - all.top); to.textBaseline = 'middle'
+  for (const row of table.rows) { const b = row.getBoundingClientRect(); to.fillStyle = getComputedStyle(row).color; to.globalAlpha = .15; to.fillRect(b.left, b.bottom - .5, b.width, 1); to.globalAlpha = 1 }
+  const walk = document.createTreeWalker(table, NodeFilter.SHOW_TEXT), r = document.createRange()
+  for (let n; (n = walk.nextNode());) {
+    const like = getComputedStyle(n.parentElement)
+    to.font = like.font; to.fillStyle = like.color
+    for (const word of n.data.matchAll(/\S+/g)) { r.setStart(n, word.index); r.setEnd(n, word.index + word[0].length); const b = r.getBoundingClientRect(); to.fillText(word[0], b.left, b.top + b.height / 2) }
+  }
+  return new Promise(go => sheet.toBlob(go, 'image/png'))
+}
+
 export function says(root, app) {
   const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
   const does = {
@@ -48,6 +72,7 @@ export function says(root, app) {
     run(b) { app.event('run', null, b.closest('.code').querySelector('pre').textContent.trim()) },
     table(b) { forms(b) },
     large(b) { large(b) },
+    whole(b) { whole(b) },
   }
   // Before the app: what stands inside of an answer it knows nothing of.
   root.addEventListener('click', ev => {
@@ -70,8 +95,10 @@ export function says(root, app) {
 
   // A thread that is named shows what it is called and how it stands, as long as it is there.
   const was = app.drawn
+  let look = dark()
   app.drawn = () => {
     was?.()
+    if (look !== dark()) { look = dark(); for (const f of document.querySelectorAll('iframe[data-page]')) f.contentWindow?.postMessage({ look: look ? 'dark' : 'light' }, '*') }
     for (const a of root.querySelectorAll('.md a[data-thread]')) {
       const [name, stands] = app.known('#thread=' + a.dataset.thread)
       if (!name || a.said === name + stands) continue
@@ -82,19 +109,35 @@ export function says(root, app) {
     }
   }
 
+  addEventListener('message', ev => {
+    const n = ev.data?.tall
+    if (!(n > 0)) return
+    for (const f of document.querySelectorAll('iframe[data-page]')) if (f.contentWindow === ev.source && !f.closest('.big')) { const h = Math.max(60, Math.min(n, 760)); tall.set(f.dataset.page, h); f.style.height = h + 'px' }
+  })
+  function whole(b) {
+    const f = b.closest('.code').querySelector('iframe'), now = f.cloneNode(), veil = document.createElement('div')
+    veil.className = 'big whole'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true'); veil.setAttribute('aria-label', f.title)
+    const x = Object.assign(document.createElement('button'), { className: 'tool g shut', title: 'Close', ariaLabel: 'Close', innerHTML: drawn('x'), onclick: () => { veil.remove(); b.focus({ focusVisible: false }) } })
+    veil.onclick = ev => { if (ev.target === veil) x.onclick() }
+    veil.onkeydown = ev => { if (ev.key === 'Escape') { x.onclick(); ev.stopPropagation() } }
+    veil.append(x, now); shows(now); now.style.height = ''
+    document.body.append(veil); x.focus({ focusVisible: false })
+  }
+
   // ---- a table in the form you want it
   let list = null
   const shut = () => { list?.remove(); list = null }
   function forms(b) {
     if (list) return shut()
-    const html = b.closest('.tbl').querySelector('table').outerHTML, at = b.getBoundingClientRect()
+    const it = b.closest('.tbl').querySelector('table'), html = it.outerHTML, at = b.getBoundingClientRect()
     list = document.createElement('div')
     list.className = 'menu g thick'; list.setAttribute('role', 'menu'); list.setAttribute('aria-label', 'Copy this table')
-    for (const [how, name] of [['markdown', 'As Markdown'], ['csv', 'As CSV'], ['html', 'For a document or a sheet'], ['chat', 'For a chat']]) {
+    for (const [how, name] of [['markdown', 'As Markdown'], ['csv', 'As CSV'], ['html', 'For a document or a sheet'], ['chat', 'For a chat'], ['picture', 'As a picture']]) {
       const one = Object.assign(document.createElement('button'), { className: 'pick', textContent: name })
       one.setAttribute('role', 'menuitem')
       one.onclick = () => {
         shut()
+        if (how === 'picture') return void navigator.clipboard.write([new ClipboardItem({ 'image/png': pictured(it) })]).then(() => done(b), () => {})
         const text = app.table(html, how)
         puts(how === 'html' ? { text: app.table(html, 'csv'), html: text } : { text }).then(() => done(b), () => {})
       }
@@ -115,8 +158,8 @@ export function says(root, app) {
 
   // ---- a picture as large as it goes
   function large(from) {
-    const all = [...root.querySelectorAll('.chat .pic img, .chat .plays:is(video)')], veil = document.createElement('div')
-    let at = Math.max(0, all.indexOf(from.querySelector('img'))), zoom = 1, x = 0, y = 0, pic
+    const all = [...root.querySelectorAll('.chat .pic img, .chat .plays:is(video), .chat svg.dia')], veil = document.createElement('div')
+    let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia'))), zoom = 1, x = 0, y = 0, pic
     veil.className = 'big'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true')
     const tool = (icon, name, go) => { const b = Object.assign(document.createElement('button'), { className: 'tool g', title: name, ariaLabel: name, innerHTML: drawn(icon), onclick: go }); return b }
     const place = () => { pic.style.transform = zoom === 1 ? '' : `translate(${x}px, ${y}px) scale(${zoom})`; veil.classList.toggle('near', zoom > 1) }
@@ -132,7 +175,7 @@ export function says(root, app) {
       if (pic) pic.replaceWith(now); else veil.append(now)
       pic = now; pic.draggable = false
       pic.onerror = () => { name.textContent = 'This picture does not open.' }
-      name.textContent = [all[at].alt || all[at].title, all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
+      name.textContent = [all[at].alt || all[at].title || all[at].getAttribute('aria-label'), all.length > 1 && `${at + 1} of ${all.length}`].filter(Boolean).join(', ')
       veil.setAttribute('aria-label', name.textContent || 'Picture')
       place()
     }
@@ -157,8 +200,8 @@ export function says(root, app) {
       else return
       ev.preventDefault()
     }
-    veil.addEventListener('wheel', ev => { if (pic.tagName !== 'IMG') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
-    veil.ondblclick = ev => { if (ev.target === pic && pic.tagName === 'IMG') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
+    veil.addEventListener('wheel', ev => { if (pic.tagName === 'VIDEO') return; ev.preventDefault(); near(zoom * Math.exp(-ev.deltaY / 300), ev.clientX, ev.clientY) }, { passive: false })
+    veil.ondblclick = ev => { if (pic.contains(ev.target) && pic.tagName !== 'VIDEO') near(zoom > 1 ? 1 : 2.5, ev.clientX, ev.clientY) }
     // Two fingers make it larger, one moves it, or goes to the next one while it is not.
     const down = new Map()
     let gap = 0, moved = 0, sum = 0

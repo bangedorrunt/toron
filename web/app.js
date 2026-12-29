@@ -366,6 +366,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   }
   app.streams = follows(app)
   moves(root, app)
+  says(root, app)
   reads(root, app, move)
   writes(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
   listen(root, app)

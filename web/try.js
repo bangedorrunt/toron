@@ -26,6 +26,7 @@ export async function played(wasm) {
   }))
   return {
     ask, tick,
+    framed: path => ask(path)[1],
     // A test may have it keep them.
     Sends: class {
       upload = {}; status = 400; responseText = 'This example keeps no files.'

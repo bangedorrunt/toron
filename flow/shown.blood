@@ -1,0 +1,40 @@
+/// A small page that an agent writes into an answer. It is drawn behind a wall: it runs its own script and nothing
+/// else, reaches no net, and knows nothing of the page it stands in but whether that is dark.
+namespace flow
+
+/// The pages in `text`, each with its title: what stands between "```page Title" and the end of that.
+pub fn pages_in(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let (wall, title, on) = ("", "", false)
+    let body: Vec<str> = []
+    for l in text.split("\n") {
+        let bare = l.trim()
+        if wall != "" {
+            if bare.starts_with(wall) && bare.replace(wall[..1], "") == "" { if on { out.push((title.clone(), std.text.join(body, "\n"))) }; wall = ""; continue }
+            if on { body.push(l.clone()) }
+            continue
+        }
+        let n: u64 = 0
+        for sign in ["`", "~"] { let k: u64 = 0; while k < bare.len() && bare[k..].starts_with(sign) { k += 1 }; if k > 2 { n = k } }
+        if n == 0 || bare.starts_with("`") && bare[n..].contains("`") { continue }
+        wall = bare[..n].clone()
+        let info = bare[n..].trim()
+        let kind = info.split(" ")[0].clone()
+        on = std.text.lower(kind) == "page"
+        title = info[kind.len()..].trim()
+        body = []
+    }
+    out
+}
+
+pub const PAGE_MOST: u64 = 400_000
+
+/// What the browser gets for one: it looks like the page around it unless it says otherwise, and tells how tall it is.
+pub fn page_of(title: str, html: str, dark: bool) -> str {
+    let name = title.replace("&", "&amp;").replace("<", "&lt;")
+    "<!doctype html>\n<html data-look=\"${if dark { "dark" } else { "light" }}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$name</title><style>$LOOK</style><script>$TALL</script></head><body>\n$html\n</body></html>"
+}
+priv const LOOK: str = ":root{color-scheme:light;--bg:#fff;--fg:#16191d;--mute:#616975;--line:#d9dde3;--main:#2f6fed;--card:#f4f5f7}:root[data-look=dark]{color-scheme:dark;--bg:#14171b;--fg:#e8eaed;--mute:#9aa0a6;--line:#30353c;--main:#5b95ff;--card:#1f2329}html{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,sans-serif}body{margin:0;padding:14px}"
+priv const TALL: str = "const say=()=>parent.postMessage({tall:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*');addEventListener('load',say);new ResizeObserver(say).observe(document.documentElement);addEventListener('message',ev=>{if(ev.source===parent&&ev.data&&ev.data.look)document.documentElement.dataset.look=ev.data.look==='dark'?'dark':'light'})"
+/// What it may do: run what stands in it, and nothing else.
+pub const PAGE_WALL: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"

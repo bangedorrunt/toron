@@ -308,6 +308,14 @@ test "a server that runs shows its address, and ends by a press" {
     assert !m.button("End it") && view(m).each("data-port").is_empty()
 }
 
+test "Escape leaves the finder of a thread from anywhere in it" {
+    let m = some_said([("One", "Two")])?
+    m.on(.Hunt)
+    assert m.key("Escape") == .Some(.Hunt)
+    m.on(.Hunt)
+    assert m.within is .None
+}
+
 test "what an answer names opens where it is said, once the names of the files are there" {
     let m = some_said([("Do", "It is in `src/a.rs:2`, with `cargo` and [the talk](#thread=1/0).")])?
     m.look()

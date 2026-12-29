@@ -3,6 +3,7 @@
 // of the page that no picture of it can say stands in `data-hand`, with a number so that each is done once.
 
 import { ICONS } from './icons.js'
+import { chosen } from './said.js'
 
 const lasted = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : `${Math.floor(s / 86400)} days` }
 
@@ -112,7 +113,7 @@ export function reads(root, app, move) {
   const button = (name, what, go) => { const b = bar.appendChild(document.createElement('button')); b.className = 'pk'; b.append(Object.assign(document.createElement('span'), { className: 'i', innerHTML: `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>` }), what); b.addEventListener('click', go); return b }
   let said = null
   button('text-quote', 'Quote', () => { const s = said; hide(); if (s) app.event('quote', s.at, s.text) })
-  button('copy', 'Copy', () => { navigator.clipboard?.writeText(said?.text ?? '').catch(() => {}); hide() })
+  button('copy', 'Copy', () => { navigator.clipboard?.writeText(chosen(app)?.text ?? said?.text ?? '').catch(() => {}); hide() })
   const from = button('volume-2', 'Read from here', () => { const s = said; hide(); if (s) { start = s.range; app.event('aloud', s.at) } })
   bar.addEventListener('pointerdown', ev => ev.preventDefault())
   function hide() { if (bar.isConnected) bar.remove() }
@@ -144,7 +145,7 @@ export function reads(root, app, move) {
       if (block.closest('pre') || block.querySelector('p, li')) continue
       const nodes = [], walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
       let text = ''
-      for (let n; (n = walk.nextNode());) { nodes.push([text.length, n]); text += n.data }
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg')) { nodes.push([text.length, n]); text += n.data }
       const spot = (i, end) => { let k = nodes.length - 1; while (k > 0 && (end ? nodes[k][0] >= i : nodes[k][0] > i)) k--; return [nodes[k][1], i - nodes[k][0]] }
       const cut = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)].map(s => [s.index, s.segment]) : [[0, text]]
       for (const [i, words] of cut) {

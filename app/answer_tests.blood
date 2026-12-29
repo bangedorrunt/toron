@@ -67,3 +67,17 @@ test "a table goes as it is read there: as Markdown, for a sheet, for a document
     assert table_of(h, "html").contains("<td style=\"border:1px solid #d0d7de;padding:6px 12px;vertical-align:top;text-align:right\">200</td>")
     assert table_of("$h$h<table><tr><td>z</td></tr></table>", "csv", 2) == "z" && table_of("<p>no</p>", "csv") == ""
 }
+
+test "a small page in an answer stands behind a wall, once it is said to its end" {
+    let text = "Here:\n\n```page How it grew\n<b>1</b>\n```\n\n```page\n<i>2</i>\n```"
+    let h = html_of(text, "p/1", [], "p/1/shown/7")
+    assert h.contains("<iframe data-page=\"p/1/shown/7/0\" sandbox=\"allow-scripts\" title=\"How it grew\"></iframe>") && h.contains("data-page=\"p/1/shown/7/1\"") && h.contains("data-do=\"whole\"") && h.contains("&lt;")
+    assert !h.contains("allow-same-origin") && !h.contains("<b>")
+    // While it is being said, it is a piece of code; and it is copied as one.
+    assert !html_of(text, "p/1").contains("<iframe") && written_as(h).contains("<i>2</i>")
+}
+
+test "words are looked for in what was said, not in what stands around it" {
+    let text = Bare.of(html_of("```rust a.rs\nfn main() {}\n```\n\nSo $$x^2$$.\n\n```mermaid\ngraph TD\n  a[Hidden]-->b\n```\n\nEnd")).text
+    assert text.contains("fn main() {}") && text.contains("$$x^2$$") && text.contains("End") && !text.contains("a.rs") && !text.contains("Hidden") && text.replace("\n", "").contains("So $$x^2$$.")
+}

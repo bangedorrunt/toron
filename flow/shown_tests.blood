@@ -1,0 +1,9 @@
+namespace flow
+
+test "the pages in an answer are those that say so, each with its title" {
+    assert pages_in("Look:\n\n```page How it grew\n<b>1</b>\n\n<i>2</i>\n```\n\n```html\n<p>\n```\n\n~~~PAGE\nx\n```\ny\n~~~") == [("How it grew", "<b>1</b>\n\n<i>2</i>"), ("", "x\n```\ny")]
+    // One inside of another piece of code is a piece of code, and one that does not end is none.
+    assert pages_in("````md\n```page a\nb\n```\n````").is_empty() && pages_in("```page a\nb").is_empty() && pages_in("no ```page a\nb\n```").is_empty()
+    assert page_of("a<b", "<p>x</p>", true).contains("<title>a&lt;b</title>") && page_of("", "", true).contains("data-look=\"dark\"")
+    assert !PAGE_WALL.contains("allow-same-origin") && !PAGE_WALL.contains("connect-src") && PAGE_WALL.contains("default-src 'none'")
+}

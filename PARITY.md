@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
+Kept: 231. There: 173. Untested: 7. Partly: 20. Missing: 31. Left out: 47.
 
 ## The list of threads, and the finder
 
@@ -86,7 +86,8 @@ Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
 | At a limit: who waits, until when, who takes over | there, its own way | goes on by itself, with a model you named | UsageLimitRecoveryBanner | “a stand-in goes on for a crew that is at its limit, and nobody is stuck”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
 | What stands in the way of a project | there |  | ThreadErrorBanner | “when no pane opens, the thread says what is in the way until one does” |
 | How long it has been at it, while it works | there |  | AgentElapsed | “each of your messages has a stroke at the edge that leads there, and every message its time” |
-| Answers with a drawing, a chart or a small page in them | missing | needs a wall round what agents write | HtmlRenderFrame, McpAppFrame |  |
+| Answers with a drawing, a chart or a small page in them | there, its own way | an agent writes them right into its answer, so every harness can: a diagram, or a small page, which stands behind a wall and reaches no net and nothing of toron | HtmlRenderFrame, McpAppFrame | “a small page in an answer stands behind a wall, once it is said to its end”<br>“the pages in an answer are those that say so, each with its title”<br>“a small page in an answer comes behind a wall, and only to you”<br>“an answer draws: a diagram that can be large, and a small page that works behind its wall” |
+| Small apps that a tool of a harness brings along (MCP apps) | left out | the harnesses work in panes of a terminal, and hand on no such thing there | McpAppFrame |  |
 | Very long threads | there | the last 20 of your messages with all that came of them; those before come as you near the top | virtualized rows | “a long thread draws its last messages, those before when you want them, and all while you look for words”<br>“the start of a long thread comes when you near it, and what you look at stays where it was” |
 | Servers that its agents started, with their address | there | what you run by a press, in its own pane. What an agent starts ends with its command | ThreadServersPanel | “a server that runs shows its address, and ends by a press”<br>“what a program that you started listens on is found, and one that listens on nothing has no address” |
 | What waits its turn, said at once after all, or taken back | there |  | QueuedRunsControl | “words wait their turn when you want that, and may be said at once after all”<br>“a change that waits for the end of a turn says so, and can be had at once” |
@@ -130,15 +131,16 @@ Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
 | Headings, lists, tables, tasks, links, safe from what agents write | there |  | ChatMarkdown | “marks show how they will read while you type, plain words do not” |
-| Code | partly | with a copy button. Missing: colors, the language, long lines broken, long pieces folded | MarkdownCodeBlock |  |
-| A file named in an answer opens at its line | missing |  | MarkdownFileLink |  |
-| Pictures | partly | they show. Missing: large by a press, next and before, films and sound | ExpandedImageDialog |  |
-| Tables | partly | they scroll. Missing: copied as a table | MarkdownTable |  |
-| Copied text keeps its marks | missing | it copies what you see | MarkdownCopy |  |
-| Formulas | missing | off by default in t3code | renderMath |  |
-| Diagrams written as Mermaid | missing |  | MermaidDiagram |  |
-| Arabic and Hebrew from right to left | missing |  | textDirection |  |
-| A link to a thread shows its name and how it stands | missing |  | MarkdownThreadLink |  |
+| Code | there | its colors, its language or the name of its file; copied, long lines broken, how it is written, and one line for a shell run beside. `titled` in `beside` holds the names against t3code | MarkdownCodeBlock | “code has its colors, its language or the name of its file, and one line for a shell can be run”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| A file named in an answer opens at its line | there | only files that the project has. `linked` in `beside` holds it against t3code | MarkdownFileLink | “a file of the project that an answer names opens at its line, and other words stay words”<br>“what an answer names opens where it is said, once the names of the files are there” |
+| Pictures | there | large by a press, nearer with the wheel or two fingers, next and before; films and sound play | ExpandedImageDialog | “a picture can be made large, films and sound play, and a table can be copied”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| Tables | there | copied as Markdown, for a sheet, for a document, for a chat, or as a picture. `tables` in `beside` holds the words against t3code | MarkdownTable | “a table goes as it is read there: as Markdown, for a sheet, for a document, for a chat”<br>“what is in an answer can be used: code copied, broken or run, a table in another form, a file at its line, a picture large” |
+| Copied text keeps its marks | there | `copied` in `beside` holds it against t3code | MarkdownCopy | “what is copied from an answer is what it was written as” |
+| Formulas | there, its own way | off to begin with, as in t3code. toron sets them itself with the browser's own MathML; what it does not know stays as it was written | renderMath | “a formula is drawn, money is not one, and what is not known stays as it was written” |
+| Diagrams written as Mermaid | there, its own way | toron draws 14 kinds itself, without a library of some megabytes; the others are a row of their own below | MermaidDiagram | “each kind of diagram is drawn, with all that it says”<br>“a line to a whole group ends at its wall, a line back goes round, and nobody stands on anybody”<br>“whatever leads where, everything is there, and no two boxes meet”<br>“what cannot be read is not drawn, and what an agent writes in it stays words” |
+| The rarer Mermaid diagrams: Sankey, radar, treemap, packet, block, C4, requirement, architecture, ZenUML | left out | each is a drawing program of its own, and agents hardly write them; they stay as they are written | MermaidDiagram |  |
+| Arabic and Hebrew from right to left | there | `way` in `beside` holds it against t3code | textDirection | “Arabic and Hebrew run from right to left, each part by most of its words” |
+| A link to a thread shows its name and how it stands | there |  | MarkdownThreadLink | “what an answer names opens where it is said, once the names of the files are there” |
 
 ## Files and changes
 
@@ -154,7 +156,7 @@ Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
 | Show the lines between two changes | missing |  | collapsed context |  |
 | The files of a change as a tree, tests left out | missing |  | DiffFileTree, useHideTestFiles |  |
 | Find inside the changes | missing |  | find in diff |  |
-| One whole file | partly | colored, 5,000 lines. Missing: opening at a line, copying its path | FilePreviewPanel |  |
+| One whole file | partly | colored, 5,000 lines, opens at a line. Missing: copying its path | FilePreviewPanel | “what an answer names opens where it is said, once the names of the files are there” |
 | Look through the project's folders | missing | the finder has the names only | FileBrowserPanel |  |
 | Search in the text of all files | missing |  | projectSearch.toggle |  |
 | Pictures, PDF, tables and Markdown as they look | missing |  | components/files |  |
@@ -356,7 +358,7 @@ Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
 | Signing in to an MCP server that wants it | missing |  | mcpGateway.signIn |  |
 | Tools of toron for its agents: ask, answer, read, change, send | there |  | OrchestratorMcpService | “every tool is on offer, with what it takes” |
 | Tools to drive a browser, a phone or widgets on a home screen | left out | Rex and your own servers do that | preview, device, homeWidgets |  |
-| An agent shows a page or a chart that it made | missing |  | HTML toolkit |  |
+| An agent shows a page or a chart that it made | there, its own way | in its answer, where every harness can write it, and not by a tool of toron | HTML toolkit | “a small page in an answer comes behind a wall, and only to you” |
 | From a terminal: all that the app can | there |  | t3 cli | “the terminal inbox shows what needs you, and a key answers it” |
 
 ## Only in toron

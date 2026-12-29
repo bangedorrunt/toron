@@ -54,6 +54,11 @@ priv fn stories() -> Vec<Story> {
         }
         // What an automation has done over and over.
         Story { word: "broke", opens: "", asks: "", choices: [], about: "", ends: "Nothing broke since the last time: every check on main is green, and no issue came in.", pieces: [] }
+        // An answer that is drawn.
+        Story {
+            word: "hangs", opens: "", asks: "", choices: [], about: "", pieces: []
+            ends: "A search passes the limit first, and only what is over it is turned away:\n\n```mermaid\nflowchart LR\n  c([Caller]) --> l{Over 60?}\n  l -- no --> s[Search]\n  l -- yes --> w[Told to wait]\n  s --> d[(Notes)]\n```\n\nWhoever calls $$n$$ times waits $$60 - s$$ seconds. Try other limits:\n\n```page What a limit lets through\n<label>A minute: <input id=at type=range min=10 max=120 value=60> <b id=is>60</b></label>\n<p>Of 100 calls <b id=through>60</b> go through.</p>\n<script>at.oninput = () => { is.textContent = at.value; through.textContent = Math.min(100, at.value) }</script>\n```"
+        }
     ]
 }
 
@@ -105,6 +110,11 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
             let names: Vec<str> = ["README.md"]
             for t in stories() { for one in t.pieces { names.push(one.file.clone()); if one.file == body { let out = ""; for l in one.lines.split("\n") { if !l.starts_with("-") && l != "" { out.push("${l[1..]}\n") } }; return fine(out) } } }
             fine(if body == "." { std.text.join(names, "\n") } else { "# Not part of the example\n" })
+        }
+        "shown" => {
+            let (a, n) = (std.text.parse_u64(parts[1]) ?? ~0, std.text.parse_u64(parts[2].split("?")[0]) ?? ~0)
+            let all: Vec<(str, str)> = if a < s.world.asks.len() && s.world.asks[a].end is .Paid { said } { flow.pages_in(said) } else { [] }
+            if n < all.len() { fine(flow.page_of(all[n].0, all[n].1, parts[2].ends_with("dark"))) } else { no("This page is not there.") }
         }
         "act" => { if body != "" { s.act = body.clone() }; fine(if s.act == "" { "" } else { "${s.act}\n$$ ${s.act}\nIn this example nothing is run. In the app it runs here, on the code as it is with every green change." }) }
         "when" => {

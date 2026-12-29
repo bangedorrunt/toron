@@ -82,7 +82,7 @@ pub fn Desk.draw(mut d: Desk, window: u64) needs { ui.WindowHost, std.sys.Clock 
     d.clocks.now = d.model.now
     d.clocks.twelve = d.model.twelve
     d.shown = d.told(app.view(d.model))
-    let html: Vec<(str, str)> = if d.mac { [("data-mac", "")] } else { [] }
+    let html: Vec<(str, str)> = if d.mac { [("data-window", ""), ("data-mac", "")] } else { [("data-window", "")] }
     let more: Vec<app.Node> = []
     if d.choice is .Some(c) { more.push(c.clone()) }
     let why = if d.line.odd { "This app and the toron at work here are of different versions. Quit both and open this one again." } else if d.line.lost > 2 { "toron does not answer. Work goes on without this window; it looks again by itself." } else { "" }

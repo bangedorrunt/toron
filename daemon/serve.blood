@@ -35,6 +35,7 @@ priv const ACTED: u32 = 27
 priv const BACK: u32 = 30
 priv const SHUT: u32 = 31
 priv const MIND: u32 = 36
+priv const SHOWN: u32 = 41
 priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 
@@ -79,6 +80,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/replies", REPLIES)?
         b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
         b.add(.Get, "/files/{name}", KEPT)?
+        b.add(.Get, "/shown/{ask}/{nth}", SHOWN)?
         b.add(.Post, "/code", CODE)?
         b.add(.Get, "/now", NOW)?
         b.add(.Get, "/past", PAST)?
@@ -144,6 +146,13 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let bytes = std.sys.Fs.read("$dir/files/$name") catch { std.sys.IoError { .. } => return .Reply(http.Response.status(404)) }
                 // Whatever is in it, the browser takes it for a picture or for text, and runs nothing.
                 .Reply(http.Response.bytes(200, bytes).with_content_type(picture(name) ?? "text/plain; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "default-src 'none'; sandbox"))
+            }
+            SHOWN if seat == core.YOU && epoch == 0 => {
+                let (a, n) = (std.text.parse_u64(req.param(0) ?? "") ?? ~0, std.text.parse_u64(req.param(1) ?? "") ?? ~0)
+                let said = h.with_mutex({ mut h => if a < h.world.asks.len() && h.world.asks[a].end is .Paid { said } { said.clone() } else { "" } })
+                let all = flow.pages_in(said)
+                if n >= all.len() || all[n].1.len() > flow.PAGE_MOST { return .Reply(http.Response.status(404)) }
+                .Reply(http.Response.text(200, flow.page_of(all[n].0, all[n].1, query_value(query, "look") == .Some("dark"))).with_content_type("text/html; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", flow.PAGE_WALL))
             }
             CODE if seat == core.YOU && epoch == 0 => {
                 let repo = h.with_mutex({ mut h => h.repo.clone() })

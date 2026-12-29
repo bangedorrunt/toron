@@ -52,7 +52,8 @@ test "the files of the page share no name, since one page holds them all" { prov
             let s = l.replace("export ", "").replace("async ", "")
             if l.starts_with(" ") || !["const ", "let ", "function "].any({ w => s.starts_with(w) }) { continue }
             let rest = s[(std.text.find(s, " ") ?? 0) + 1..].clone()
-            for one in (if s.starts_with("function") { [rest.split("(")[0].clone()] } else { rest.split(" = ")[0].split(",") }) { let name = one.split("(")[0].trim(); if name.contains("{") || name == "" { continue }; assert "$file $name ${all.contains(name)}" == "$file $name false"; all.push(name) }
+            let names: Vec<str> = if s.starts_with("function") { [rest.split("(")[0].clone()] } else { rest.split(" = ")[0].split(",") }
+            for one in names { let name = one.split("(")[0].trim(); if name.contains("{") || name == "" { continue }; assert "$file $name ${all.contains(name)}" == "$file $name false"; all.push(name) }
         }
     }
     assert all.len() > 40

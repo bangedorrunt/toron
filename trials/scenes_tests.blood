@@ -750,3 +750,18 @@ test "what a command says is heard while it runs, by its own tool and nobody els
 
 /// Whether somebody hears that of a tool that still runs, before it is over.
 priv fn House.hears_of(h: House, what: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock } { until(4_500, { => (h.call("/now") ?? "").contains(what) }) }
+
+test "a small page in an answer comes behind a wall, and only to you" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "How did it grow?")?
+    let _ = bo.start()?
+    assert bo.answer(a, "Like this:\n\n```page How it grew\n<b id=x>1</b><script>x.textContent = 2</script>\n```").contains("Answered")
+    let all = h.whole("/shown/$a/0?look=dark")?
+    assert all.starts_with("HTTP/1.1 200") && all.contains("data-look=\"dark\"") && all.contains("<b id=x>1</b><script>x.textContent = 2</script>")
+    let head = std.text.lower(all.split("\r\n\r\n")[0])
+    assert head.contains("content-security-policy: sandbox allow-scripts; default-src 'none'") && head.contains("content-type: text/html") && head.contains("nosniff")
+    for at in ["/shown/$a/1", "/shown/99/0", "/shown/x/0"] { assert "$at ${(try h.call(at)) is .Err(.Refused { code: 404, .. })}" == "$at true" }
+    assert (try h.call("/shown/$a/0", .None, bo.key())) is .Err(_)
+} }

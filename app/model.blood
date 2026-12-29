@@ -418,9 +418,9 @@ priv fn Room.see(mut r: Room, at: i64) {
     for a in 0..r.world.asks.len() {
         let ask = r.world.asks[a]
         let end = match ask.end { .Paid { said } if !(ask.kind is .Work { .. }) => said.clone(), _ => "" }
-        if a == r.asked.len() { r.asked.push(Laid { text: html_of(ask.text, base, r.files), len: ask.text.len(), end: if end == "" { "" } else { html_of(end, base, r.files) } }); continue }
+        if a == r.asked.len() { r.asked.push(Laid { text: html_of(ask.text, base, r.files), len: ask.text.len(), end: if end == "" { "" } else { html_of(end, base, r.files, "$base/shown/$a") } }); continue }
         if r.asked[a].len != ask.text.len() { r.asked[a].text = html_of(ask.text, base, r.files); r.asked[a].len = ask.text.len() }
-        if r.asked[a].end == "" && end != "" { r.asked[a].end = html_of(end, base, r.files) }
+        if r.asked[a].end == "" && end != "" { r.asked[a].end = html_of(end, base, r.files, "$base/shown/$a") }
     }
     while r.changed.len() < r.world.programs.len() {
         let sums: Vec<Sum> = []

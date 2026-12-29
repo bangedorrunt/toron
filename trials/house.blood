@@ -145,6 +145,14 @@ pub fn until(ms: i64, f: || -> bool) -> bool needs { std.sys.Clock } {
 
 /// Asks it something, as you or as whoever has `key`.
 pub fn House.call(h: House, path: str, body: Option<str> = .None, key: str = "") -> str needs { std.sys.Net, std.sys.Fs } fails { Lost } {
+    let said = h.whole(path, body, key)?
+    let at = std.text.find(said, "\r\n\r\n") ?? fail .Away
+    let code = std.text.parse_u64(said[9..12]) ?? fail .Away
+    if code / 100 != 2 { fail .Refused { code, text: said[at + 4..].clone() } }
+    said[at + 4..].clone()
+}
+/// All that comes back, with what stands over it.
+pub fn House.whole(h: House, path: str, body: Option<str> = .None, key: str = "") -> str needs { std.sys.Net, std.sys.Fs } fails { Lost } {
     let door = read("${h.repo}/.toron/door").trim().split(" ")
     let mine = if key != "" { key.clone() } else if door.len() > 1 { door[1].clone() } else { "" }
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail .Away }
@@ -153,11 +161,7 @@ pub fn House.call(h: House, path: str, body: Option<str> = .None, key: str = "")
     std.sys.Net.send(fd, std.bytes.of_str("${if body is .Some(_) { "POST" } else { "GET" }} $path HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $mine\r\nContent-Length: ${text.len()}\r\n\r\n$text")) catch { std.sys.IoError { .. } => fail .Away }
     let all = std.bytes.Bytes.new()
     loop { if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail .Away }) == 0 { break } }
-    let said = std.text.from_utf8_lossy(all.view_of())
-    let at = std.text.find(said, "\r\n\r\n") ?? fail .Away
-    let code = std.text.parse_u64(said[9..12]) ?? fail .Away
-    if code / 100 != 2 { fail .Refused { code, text: said[at + 4..].clone() } }
-    said[at + 4..].clone()
+    std.text.from_utf8_lossy(all.view_of())
 }
 
 pub fn House.world(h: House) -> core.World needs { std.sys.Net, std.sys.Fs } fails { Broken } {
