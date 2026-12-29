@@ -149,9 +149,10 @@ pub fn bare(on: str) -> str { let r = runs_of(on); r.effort = ""; r.word() }
 @derive(std.Json, Eq)
 pub enum Stand { Up, Coming, No { why: str } }
 
-/// All that one machine's app looks after.
+/// All that one machine's app looks after. `build` tells the program it runs from any
+/// other, and `now` is what its clock shows.
 @derive(std.Json, Eq)
-pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "" }
+pub struct State { pub name: str, pub projects: Vec<Project>, pub machines: Vec<Reached>, pub marks: Vec<Mark> = [], pub guests: Vec<Guest> = [], pub version: str = "", pub build: str = "", pub now: i64 = 0 }
 
 /// Where a setting is kept: for project `id`, or with 0 for every one.
 pub fn set_key(id: u64, key: str) -> str { if id == 0 { "set/$key" } else { "$id/set/$key" } }

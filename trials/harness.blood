@@ -31,7 +31,7 @@ pub fn mixed(toron: str) -> u8 needs { std.sys.Host } fails { Broken } {
             let goal = h.ask(.Some(1), "three things")?
             if ada.number == 0 { let _ = ada.start()? }
             let before = h.world()?.asks.len()
-            let _ = ada.tool("ask", "{\"under\":$goal,\"asks\":[${std.text.join(["{\"kind\":\"work\",\"text\":\"make a file\",\"check\":\"true\"}" for _ in 0..3], ",")}]}")
+            let raised = ada.tool("ask", "{\"under\":$goal,\"asks\":[${std.text.join(["{\"kind\":\"work\",\"text\":\"make a file\",\"check\":\"true\",\"stays\":true}" for _ in 0..3], ",")}]}")
             let done = until(90_000, { => let w = h.world() catch { _ => return false }; w.asks.len() == before + 3 && [a for a in before..before + 3 if w.asks[a].end is .Paid { .. }].len() == 3 })
             let w = h.world()?
             let who = [w.seats[w.asks[a].to ?? 0].runs.clone() for a in before..w.asks.len()]
@@ -39,7 +39,7 @@ pub fn mixed(toron: str) -> u8 needs { std.sys.Host } fails { Broken } {
             let want: Vec<str> = [two.clone(), two.clone(), one.clone()]
             want.sort()
             said.push(std.text.join(who, " and "))
-            if !done { wrong.push("not all of it landed: ${h.status()}") }
+            if !done { wrong.push("not all of it landed: ${h.status()}, after it was told: $raised") }
             if who != want { wrong.push("it went to ${std.text.join(who, ", ")}") }
             for a in before..w.asks.len() { if h.git(["show", "main:made-$a"]) != "$a" { wrong.push("what $a made is not on main") } }
             let _ = ada.answer(goal, "all three are there")

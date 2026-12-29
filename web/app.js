@@ -131,6 +131,7 @@ export async function open(wasm, root, out) {
     feed: line => tell('feed', line),
     hear: (path, line) => tell('hear', path, line),
     polled: (path, text) => tell('polled', path, text),
+    beside: text => tell('beside', text),
     kept: text => tell('kept', text),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
     spot: () => read(e.page_spot(app)),
@@ -359,13 +360,19 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const was = store(s => s.getItem('toron'))
   if (was) app.kept(was)
   app.keep = text => store(s => s.setItem('toron', text))
+  // Another window of this browser wrote there: this one goes on from that, so that neither undoes the other's.
+  addEventListener('storage', ev => { if (ev.key === 'toron' && ev.newValue) app.beside(ev.newValue) })
   // A question for you shows on the tab, and as a notice when you look elsewhere.
   app.needs = (n, more) => {
     document.title = n ? `(${n}) toron` : 'toron'
     navigator.setAppBadge?.(n).catch(() => {})
     const said = more && !rung && document.hidden && globalThis.Notification?.permission === 'granted' && app.call()
-    if (said) new Notification(said[0], { body: said[1], tag: 'needs' }).onclick = () => focus()
+    if (said) { shown = [new Notification(said[0], { body: said[1], tag: 'needs' }), said.join()]; shown[0].onclick = () => focus() }
+    // One that you answered elsewhere asks for nothing any more, here and on a phone.
+    else if (shown && app.call()?.join() !== shown[1]) { shown[0].close(); shown = null }
+    if (!n) navigator.serviceWorker?.getRegistration().then(r => r?.getNotifications({ tag: 'needs' })).then(all => all?.forEach(x => x.close())).catch(() => {})
   }
+  let shown = null
   // The browser is asked for that once you have sent something, when it is clear what for, or on the switch.
   addEventListener('click', ev => {
     const wants = ev.target.closest?.('.go') && app.call() || ev.target.closest?.('[aria-label="Tell me"] .tab')
@@ -395,8 +402,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   ;(async () => {
     const under = new Set()
     for (; ; await pause(2000)) {
-      if (document.hidden) continue
-      for (const path of app.polls()) if (!under.has(path)) { under.add(path); fetch(path, { signal: AbortSignal.timeout(15000) }).then(async res => { if (res.ok) app.polled(path, await res.text()) }).catch(() => {}).finally(() => under.delete(path)) }
+      // Out of sight only what tells whether something needs you is asked for.
+      for (const path of app.polls()) if (!under.has(path) && (!document.hidden || path.endsWith('/world?at'))) { under.add(path); fetch(path, { signal: AbortSignal.timeout(15000) }).then(async res => { if (res.ok) app.polled(path, await res.text()) }).catch(() => {}).finally(() => under.delete(path)) }
     }
   })()
 }

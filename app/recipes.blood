@@ -2,7 +2,7 @@
 namespace app
 
 /// A recipe while you write it, and what a run of it is given.
-struct Dish { room: str, id: Option<u64>, text: str, given: Vec<flow.Given> = [] }
+struct Dish { room: str, id: Option<u64>, text: str, given: Vec<flow.Given> = [], was: str = "", torn: bool = false }
 
 /// Recipes to begin with.
 const DISHES: [(str, str, str); 3] = [
@@ -14,7 +14,7 @@ const DISHES: [(str, str, str); 3] = [
 fn Model.dish_of(mut m: Model, room: str, id: Option<u64>) {
     let r = m.room_of(room)
     let text = if id is .Some(i) && i < r.world.recipes.len() { r.world.recipes[i].text.clone() } else { "" }
-    m.dish = .Some(Dish { room: room.clone(), id, text })
+    m.dish = .Some(Dish { room: room.clone(), id, text: text.clone(), was: text })
 }
 
 /// What you type, into the recipe or into what a run needs.
@@ -31,6 +31,7 @@ fn Model.dishes(mut m: Model, field: str, value: str) {
 fn Model.dished(mut m: Model) {
     let .Some(d) = m.dish.clone() else { return }
     while secret_in(d.text) is .Some(key) { d.text = m.kept_out(d.room, d.text, key) }
+    d.torn = false
     m.dish = .Some(d.clone())
     m.send("${m.room_of(d.room).base()}/tell", .Some(std.json.encode(core.In.Recipe(.Keep { id: d.id, text: d.text }))), .Kept(d.room.clone()))
 }
@@ -139,6 +140,7 @@ fn recipe_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
     kids.push(words("h2", "", "Recipe"))
     kids.push(.El(El { tag: "textarea", attrs: [("class", "inp code"), ("rows", "${std.num.max(12u64, std.num.min(34u64, d.text.split("\n").len() + 1))}"), ("spellcheck", "false"), ("autocapitalize", "off"), ("aria-label", "Recipe"), ("placeholder", "# Its name\n\n## First step\nWords for your captain, or a script between ```sh and ```."), ("value", d.text.clone())], on: [("input", .Dish { field: "text", value: "" })] }))
     if wrong != "" && d.text.trim() != "" { kids.push(words("p", "bad", wrong)) }
+    if d.torn { kids.push(words("p", "bad", TORN)) }
     let save = btn(if there is .None { "Create" } else if kept { "Saved" } else { "Save" }, if wrong == "" && !kept { "main" } else { "" }, .Dished)
     kids.push(el("div", "btns more", [if wrong == "" { save } else { save.with("disabled", "") }]))
     if !one.steps.is_empty() {

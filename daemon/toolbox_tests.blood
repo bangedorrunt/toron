@@ -19,6 +19,21 @@ test "arguments that do not fit are told which one, and what it should be" {
     assert said == ["The arguments do not fit ask: \"kind\" is missing, and is text.", "The arguments do not fit ask: \"asks\" should be a list.", "The arguments of ask are not whole JSON."]
 }
 
+test "pieces for different asks go out in one call, and one that names none is told what to name" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/under", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        for text in ["one", "two"] { h.tell(1, wanted(text))? }
+        let _ = h.look(500)?
+        h.tell(1, .TurnStart { seat: 1, epoch: 1 })?
+        let no = h.use_tool(600, 1, 1, "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"a part\",\"check\":\"true\"}]}")
+        assert no.text.contains("you owe asks 0, 1") && no.text.contains("under") && h.world.asks.len() == 2
+        let yes = h.use_tool(700, 1, 1, "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"a part\",\"check\":\"true\",\"under\":0},{\"kind\":\"work\",\"text\":\"a part\",\"check\":\"true\",\"under\":1}]}")
+        assert yes.text.contains("Raised 2 3") && h.world.asks[2].parent == .Some(0) && h.world.asks[3].parent == .Some(1)
+    }
+}
+
 test "a client is answered as the protocol has it" {
     assert mcp_want("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}") is .Say(a) && a.contains("\"id\":1,") && a.contains("\"protocolVersion\":\"2025-06-18\"") && a.contains("\"tools\":{}")
     // One it has never heard of gets the newest that toron speaks.

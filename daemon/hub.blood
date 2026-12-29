@@ -51,6 +51,8 @@ priv struct Hub {
     turn: u64 = 1
     streams: Vec<Stream> = []
     invite: Option<Invite> = .None
+    /// Which program this is.
+    build: str = ""
     /// What last needed somebody, and the name this app rings phones under; empty when it can't.
     need: str = ""
     rung_at: i64 = 0
@@ -98,8 +100,8 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000
 
 fn Hub.save(h: Hub) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${h.home}/projects", std.bytes.of_str(std.json.encode(h.shelf)))? }
 
-fn Hub.state(h: Hub) -> core.State {
-    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION }
+fn Hub.state(h: Hub, now: i64) -> core.State {
+    let s = core.State { name: h.name.clone(), projects: [], machines: [], marks: h.shelf.marks.clone(), version: core.VERSION, build: h.build.clone(), now }
     for g in h.shelf.guests { s.guests.push(core.Guest { id: g.id, name: g.name.clone(), since: g.since, used: g.used }) }
     for i in 0..h.shelf.projects.len() { let p = h.shelf.projects[i]; s.projects.push(core.Project { id: p.id, path: p.path.clone(), name: p.name.clone(), stand: h.projects[i].stand.clone() }) }
     for i in 0..h.shelf.machines.len() { let f = h.shelf.machines[i]; let up = h.machines[i].stand is .Up; s.machines.push(core.Reached { name: f.name.clone(), off: f.off, seen: f.seen, stand: if f.off { .No("") } else if up { .Up } else if h.machines[i].trip.stand is .Up { .Coming } else { h.machines[i].trip.stand.clone() }, ..h.machines[i].trip.clone() }) }
@@ -117,10 +119,20 @@ fn Hub.add(mut h: Hub, path: str, name: str, marks: Vec<core.Mark> = []) needs {
     h.save()?
 }
 
-/// Remembers something in place of what was there, or with nothing in it forgets it.
+/// Remembers something in place of what was there, or with nothing in it forgets it. `+one` and `-one` put a line
+/// into a list or take it out, so that two who do so at once both get what they want.
 fn Hub.mark(mut h: Hub, m: core.Mark) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let value = m.value.clone()
+    if value.starts_with("+") || value.starts_with("-") {
+        let one = value[1..].clone()
+        let was = ""
+        for x in h.shelf.marks { if x.key == m.key && x.value.starts_with("=") { was = x.value[1..].clone() } }
+        let all: Vec<str> = [l.clone() for l in was.split("\n") if l != "" && l != one]
+        if value.starts_with("+") { all.push(one) }
+        value = if all.is_empty() { "" } else { "=${std.text.join(all, "\n")}" }
+    }
     h.shelf.marks.retain({ x => x.key != m.key })
-    if m.value != "" { h.shelf.marks.push(m.clone()) }
+    if value != "" { h.shelf.marks.push(core.Mark { key: m.key.clone(), value }) }
     h.turn += 1
     h.save()?
 }
@@ -305,9 +317,10 @@ fn Hub.words(h: Hub, done: bool, now: i64) -> str {
     let out: Vec<str> = []
     if h.need != "" && (now - h.rung_at < 3_000 || all.contains(h.need)) { out.push(h.need.clone()) }
     for x in all { if !out.contains(x) { out.push(x.clone()) } }
+    // Nothing, when it is all answered by now.
     let text = std.text.join(out, "\n")
     if done && h.done_on > h.rung_at { text = if text == "" { h.done.clone() } else { "${h.done}\nWaits for you: $text" } }
-    if text == "" { h.need.clone() } else { text }
+    text
 }
 
 /// Writes down who is where, and has the post go when any project has something new for others.
@@ -439,7 +452,7 @@ priv fn Hub.pump(h: Hub, mut told: u64, mut beat: i64, mut lines: Vec<Line>, now
     if told != h.turn {
         told = h.turn
         some = true
-        out.push_str("0 ${std.json.encode(h.state())}\n")
+        out.push_str("0 ${std.json.encode(h.state(now))}\n")
         for p in h.shelf.projects { let who = "${p.id}"; if !lines.any({ l => l.who == who }) { lines.push(Line { who, got: std.bytes.Bytes.new() }) } }
         for m in h.shelf.machines { if !lines.any({ l => l.who == m.label }) { lines.push(Line { who: m.label.clone(), got: std.bytes.Bytes.new() }) } }
         for i in 0..lines.len() { if !h.shelf.projects.any({ p => "${p.id}" == lines[i].who }) && !h.shelf.machines.any({ m => m.label == lines[i].who }) { lines[i].close() } }
@@ -525,7 +538,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         if req.header("origin") is .Some(from) { if from != "http://$host" && from != "https://$host" { return .Reply(http.Response.text(403, "not from here")) } }
         if req.route_id() == H_ENTER {
             let come = std.json.decode_bytes<Come>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "with which code?"))
-            let own = hex(std.sys.Random.bytes(32) catch { _ => return .Reply(http.Response.status(503)) })
+            let own = core.hex(std.sys.Random.bytes(32) catch { _ => return .Reply(http.Response.status(503)) })
             return hub.with_mutex({ mut h =>
                 if !opens(mut h.invite, come.code, now_ms()) { return http.Outcome.Reply(http.Response.text(403, "That code does not open toron. A code works once, for five minutes: ask for a new one in Settings, under Who gets in.")) }
                 h.shelf.guests.push(Kin { id: h.shelf.next, name: device(come.name), since: now_ms(), used: now_ms(), seal: seal_of(own) })
@@ -779,17 +792,25 @@ fn app_door() -> Option<Caller> needs { std.sys.Host } {
 pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     let home = app_home()
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
-    if app_door() is .Some(c) { say("toron: open ${app_link(c)}\n"); return 0 }
     std.sys.Fs.make_dir_all("$home/run") catch { e => return failed("toron: $home: $e") }
+    // Of two that start at once one is the app of this machine, and the other says where that is.
+    let one = std.sys.Fs.open("$home/app.lock", .ReadWriteCreate) catch { e => return failed("toron: $home/app.lock: $e") }
+    defer std.sys.Fs.close_quiet(move one)
+    let until = now_ms() + 20_000
+    while (try std.sys.Fs.lock(one, .ExclusiveNonBlocking)) is .Err(_) {
+        if app_door() is .Some(c) { say("toron: open ${app_link(c)}\n"); return 0 }
+        if now_ms() > until { return failed("toron: another app of toron is starting here and does not come up") }
+        std.time.sleep(std.time.millis(50))
+    }
     // Whoever has the key has everything you open here.
     let _ = ran(home, ["chmod", "700", "."]) catch { Refused { why } => return failed("toron: $home: $why") }
-    let key = hex(house_key("$home/key") catch { _ => return failed("toron: $home/key cannot be kept") })
+    let key = core.hex(house_key("$home/key") catch { _ => return failed("toron: $home/key cannot be kept") })
     let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") catch { std.json.Bad { .. } => return failed("toron: $home/projects is damaged") }
     let signals = std.sys.Signals.open([.Term, .Int]) catch { e => return failed("toron: $e") }
     defer { let _ = try std.sys.Signals.close(move signals) }
     let (server, handle, port) = bind(home, want) catch { e => return failed("toron: no free port: $e") }
     handle.release()
-    let hub = Hub { home: home.clone(), me, key: key.clone(), name: says(["hostname", "-s"]) ?? "this machine", port, shelf, ring: (try ring_name(home)).ok() ?? "", projects: [], machines: [] }
+    let hub = Hub { home: home.clone(), build: (try std.sys.Fs.read(me)).ok().map({ move all => core.short_hash(all) }) ?? "", me, key: key.clone(), name: says(["hostname", "-s"]) ?? "this machine", port, shelf, ring: (try ring_name(home)).ok() ?? "", projects: [], machines: [] }
     for _ in hub.shelf.projects { hub.projects.push(Watched {}) }
     for m in hub.shelf.machines { hub.machines.push(Watched { trip: core.Reached { label: m.label.clone() } }); if !m.off { hub.want(m.label) } }
     if (try std.sys.Fs.write_atomic("$home/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $home/door cannot be written, so toron will not find this app again") }

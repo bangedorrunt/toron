@@ -21,6 +21,27 @@ priv fn App.says(a: App, path: str, body: Option<str> = .None) -> (u64, str) nee
     let text = a.house.call(path, body, a.key) catch { Lost.Away => return (0u64, ""), Lost.Refused { code, text } => return (code, text.clone()) }
     (200u64, text)
 }
+/// What its feed begins with: its state and the world of its first project.
+priv fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "no feed" } }
+    let all = std.bytes.Bytes.new()
+    let state = core.State { name: "", projects: [], machines: [] }
+    // It says something every now and then, also when there is nothing.
+    for _ in 0..40 {
+        if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => break }) == 0 { break }
+        let text = std.text.from_utf8_lossy(all.view_of())
+        let lines: Vec<str> = [l.clone() for l in text.split("\n")]
+        // The last one is on its way.
+        for i in 0..lines.len() - 1 {
+            let l = lines[i].trim().clone()
+            if l.starts_with("0 {") { state = std.json.decode<core.State>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no state: $l" } } }
+            if l.starts_with("1 {\"by\"") { return (state, std.json.decode<core.Snapshot>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no world: $l" } }) }
+        }
+    }
+    fail Broken { why: "its feed says: ${std.text.from_utf8_lossy(all.view_of())}" }
+}
 /// Its project as it is at the door it has now.
 priv fn House.now_at(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
 priv fn wants(to: u64, text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
@@ -300,4 +321,56 @@ test "two machines that know each other do not ring each other for ever" { provi
     let was = (here.says("/ready").1, there.says("/ready").1)
     rest(3_000)
     assert was == (here.says("/ready").1, there.says("/ready").1)
+} }
+
+test "two that bring toron up at once leave one app, and both find it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = h.cmd(["down"])
+    let _ = h.run(["sh", "-c", "toron up > '${h.top}/one' 2>&1 & toron up > '${h.top}/two' 2>&1; wait"])
+    rest(1_500)
+    let port = read("${h.top}/home/.toron/door").split(" ")[0]
+    assert h.pids("toron app").len() == 1 && read("${h.top}/one").contains("localhost:$port/") && read("${h.top}/two").contains("localhost:$port/")
+} }
+
+test "a page knows when the app is another program by now, and the daemon says what its own world is" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let (state, world) = h.app()?.feed()?
+    assert state.build != "" && state.build == world.by
+    let said = h.now_at().call("/world?at")?
+    let all = said.split("\n")
+    assert std.json.decode<core.World>(all[1])? == h.now_at().world()? && h.now_at().call("/world?seal")? == "${all[0]} ${h.now_at().world()?.seal()}"
+    // The app is brought up to a newer program, and the project at work stays with its own.
+    let app = h.pids("toron app")[0]
+    slay(app)
+    assert until(5000, { => !h.pids("toron app").contains(app) })
+    assert h.run(["sh", "-c", "mkdir '${h.top}/newer' && cp '${h.top}/bin/toron' '${h.top}/newer/toron' && echo >> '${h.top}/newer/toron' && cd '${h.top}' && ('${h.top}/newer/toron' app > '${h.top}/newer/log' 2>&1 &)"]).ok
+    assert until(10_000, { => (h.hall() catch { _ => return false }).says("/p/1/world").0 == 200 })
+    let newer = h.hall()?
+    let (state, theirs) = newer.feed()?
+    assert state.build != "" && state.build != theirs.by && theirs.by == world.by
+    assert std.json.decode<core.World>(newer.says("/p/1/world").1)? == h.now_at().world()?
+} }
+
+test "two windows that add to the same list at once both get what they want" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let hall = h.app()?
+    let key = core.set_key(0, "claude/star")
+    for one in ["+opus", "+sonnet", "+opus", "+haiku", "-sonnet"] { assert hall.says("/mark", .Some(std.json.encode(core.Mark { key: key.clone(), value: one.clone() }))).0 == 200 }
+    let (state, _) = hall.feed()?
+    assert state.marks.any({ x => x.key == key && x.value == "=opus\nhaiku" }) && now() - state.now < 5_000 && state.now - now() < 5_000
+    for one in ["-opus", "-haiku"] { let _ = hall.says("/mark", .Some(std.json.encode(core.Mark { key: key.clone(), value: one.clone() }))) }
+    assert !hall.feed()?.0.marks.any({ x => x.key == key })
+} }
+
+test "a phone that asks what it was rung for after you answered elsewhere hears that nothing waits" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let hall = h.app()?
+    let a = h.now_at().ask(.Some(core.YOU), "Which store do you want")?
+    assert until(10_000, { => hall.says("/need").1.contains("Which store do you want") })
+    h.now_at().tell(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "the small one" })?
+    assert until(10_000, { => hall.says("/need").1 == "" })
 } }

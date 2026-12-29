@@ -195,7 +195,13 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             }
             READY if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.as_place() })))
             READY => .Reply(http.Response.status(if h.with_mutex({ mut h => h.hands.ready(seat, epoch, now) }) { 200 } else { 409 }))
-            WORLD if seat == core.YOU => .Reply(http.Response.json(200, h.with_mutex({ mut h => h.world.clone() })))
+            WORLD if seat == core.YOU => {
+                let (lines, world) = h.with_mutex({ mut h => (h.log.lines(), h.world.clone()) })
+                // With how many lines it is of, and in short, for a page that has worked it out itself.
+                if query == "at" { return .Reply(http.Response.text(200, "$lines\n${std.json.encode(world)}")) }
+                if query == "seal" { return .Reply(http.Response.text(200, "$lines ${world.seal()}")) }
+                .Reply(http.Response.json(200, world))
+            }
             TELL => {
                 let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
                 if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
@@ -504,7 +510,7 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
     let tries: u64 = 0
     let house = loop {
-        break House.open(dir, repo, short_hash(build), std.time.wall_ns() / 1_000_000) catch {
+        break House.open(dir, repo, core.short_hash(build), std.time.wall_ns() / 1_000_000) catch {
             e => {
                 // The one before may be on its way out.
                 tries += 1

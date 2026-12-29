@@ -22,10 +22,10 @@ priv fn state(names: Vec<str>) -> core.State {
 }
 
 /// One more line in the log of `room`.
-priv fn Model.log(mut m: Model, room: str, at: i64, x: core.In) { assert m.feed("$room ${std.json.encode(core.Entry { at, x: x.clone() })}") }
+fn Model.log(mut m: Model, room: str, at: i64, x: core.In) { assert m.feed("$room ${std.json.encode(core.Entry { at, x: x.clone() })}") }
 
 /// What the app told a daemon comes back in its log.
-priv fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
+fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
     let out = m.out.clone()
     m.out = []
     for o in out {
@@ -39,10 +39,10 @@ priv fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
     }
 }
 
-priv fn Model.types(mut m: Model, to: To, text: str) { m.on(.Draft { to: to.clone(), text: text.clone() }); m.on(.Send(to.clone())) }
+fn Model.types(mut m: Model, to: To, text: str) { m.on(.Draft { to: to.clone(), text: text.clone() }); m.on(.Send(to.clone())) }
 
 /// Whoever has `seat` is in a turn; answers its epoch.
-priv fn Model.wakes(mut m: Model, seat: u64) -> u64 {
+fn Model.wakes(mut m: Model, seat: u64) -> u64 {
     m.log("1", 3000, .Called(seat))
     let epoch = m.rooms[0].world.seats[seat].epoch
     m.log("1", 3000, .TurnStart { seat, epoch })
@@ -50,10 +50,10 @@ priv fn Model.wakes(mut m: Model, seat: u64) -> u64 {
 }
 
 /// The page has been on screen for a while.
-priv fn Model.read(mut m: Model) { m.shown(); m.now += 1000 }
+fn Model.read(mut m: Model) { m.shown(); m.now += 1000 }
 
 /// Every word on the page, a space after each piece.
-priv fn read_all(n: Node) -> str {
+fn read_all(n: Node) -> str {
     match n {
         .Text(s) => "$s "
         .El(e) => {
@@ -63,10 +63,10 @@ priv fn read_all(n: Node) -> str {
         }
     }
 }
-priv fn Model.says(m: Model, what: str) -> bool { read_all(view(m)).contains(what) }
+fn Model.says(m: Model, what: str) -> bool { read_all(view(m)).contains(what) }
 
 /// The world of the project.
-priv fn Model.w(m: Model) -> core.World { m.rooms[0].world.clone() }
+fn Model.w(m: Model) -> core.World { m.rooms[0].world.clone() }
 
 const ASKED: Place = .Thread { room: "1", ask: 0 }
 
@@ -90,6 +90,133 @@ test "nothing goes out before the project is there, and what did not arrive come
     assert m.draft(.New) == "" && m.out.len() == 1
     m.reply(m.out[0].id, false, "The disk is full")
     assert m.draft(.New) == "Hello" && m.says("The disk is full")
+}
+
+test "a project whose toron goes by other rules is shown as that one says, and never worked out here" {
+    let m = started("Pick a store")?
+    // Its toron let through what the one here refuses.
+    assert m.feed("1 ${std.json.encode(core.Entry { at: 3000, x: .TurnEnd { seat: 1, epoch: 77 } })}") && m.polls().contains("p/1/world?at")
+    let w = m.w()
+    assert w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "And a door", after: [] }) is .None
+    assert m.feed("1 what no toron says yet") && !m.says("And a door")
+    m.polled("p/1/world?at", "6\n${std.json.encode(w)}")
+    m.on(.New)
+    assert m.w() == w && m.says("And a door") && !m.polls().contains("p/1/world?at")
+    // Each line has it asked again, and one that it cannot read is said to you.
+    m.log("1", 4000, .Called(1))
+    // What was on its way before that line came is too old.
+    m.polled("p/1/world?at", "6\n${std.json.encode(w)}")
+    assert m.w() == w && m.polls().contains("p/1/world?at")
+    m.polled("p/1/world?at", "7\n{\"seats\":7}")
+    assert m.polls().contains("p/1/world?at") && m.says("bring this machine up to it")
+}
+
+test "a page goes only when the app it is from is another one" {
+    let m = Model {}
+    let s = core.State { build: "b1", ..state(["lantern"]) }
+    assert m.feed("0 ${std.json.encode(s)}") && m.feed("1 @0")
+    assert m.feed("attic/0 {\"of\":\"another kind\"}") && m.feed("0 ${std.json.encode(s)}") && !m.feed("0 ${std.json.encode(core.State { build: "b2", ..s })}")
+}
+
+test "a page that came to another world than the daemon goes by the daemon's" {
+    let m = started("Pick a store")?
+    assert m.polls().contains("p/1/world?seal")
+    // The same: nothing more is asked until something new is said.
+    m.polled("p/1/world?seal", "${m.rooms[0].at} ${m.w().seal()}")
+    m.now += 20_000
+    assert !m.polls().contains("p/1/world?seal") && !m.rooms[0].odd
+    m.log("1", 3000, .Called(1))
+    m.now += 20_000
+    assert m.polls().contains("p/1/world?seal")
+    // One that is of a line more or less says nothing.
+    m.polled("p/1/world?seal", "${m.rooms[0].at + 1} other")
+    assert !m.rooms[0].odd
+    m.polled("p/1/world?seal", "${m.rooms[0].at} other")
+    assert m.polls().contains("p/1/world?at")
+}
+
+test "you are told what is over by the same rule as your phone: not what you ended, and a workflow once" {
+    let m = started("Say hello")?
+    let was = m.over()
+    m.log("1", 4000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "never mind" })
+    assert m.over() == was
+    m.log("1", 2000, .Recipe(.Keep { id: .None, text: "# Release\n\n## Tests\n```sh\nmake test\n```\n" }))
+    m.log("1", 2000, .Recipe(.Start { id: 0, given: [], to: .None }))
+    assert m.over() == was
+    m.log("1", 9000, .Recipe(.Tick { job: 0, at: 9000 }))
+    m.log("1", 9000, .Recipe(.Came { job: 0, step: 0, nth: 1, ok: true, said: "green" }))
+    assert m.over() == was + 1 && m.ended()[1] == "Done: Release"
+}
+
+test "a workflow that is stuck and a project in which nothing goes on call you, and count" {
+    let m = started()?
+    m.log("1", 2000, .Recipe(.Keep { id: .None, text: "# Release\n\n## Tests\n```sh\nmake test\n```\n" }))
+    m.log("1", 2000, .Recipe(.Start { id: 0, given: [], to: .None }))
+    m.log("1", 9000, .Recipe(.Tick { job: 0, at: 9000 }))
+    m.log("1", 9000, .Recipe(.Came { job: 0, step: 0, nth: 1, ok: false, said: "red" }))
+    m.log("1", 9000, .Recipe(.Tick { job: 0, at: 9001 }))
+    assert m.waiting() == 1 && m.call()[1].contains("did not work")
+    m = started()?
+    m.log("1", 2000, .Halt("main cannot move"))
+    assert m.waiting() == 1 && m.call() == ["Nothing goes on in lantern", "main cannot move"]
+}
+
+test "two windows of one browser keep each other's drafts" {
+    let (a, b) = (started("One")?, started("One")?)
+    a.on(.Draft { to: .New, text: "typed here" })
+    b.beside(std.json.decode<Kept>(a.keep())?)
+    b.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "typed there" })
+    a.beside(std.json.decode<Kept>(b.keep())?)
+    assert a.draft(.New) == "typed here" && a.draft(.Thread { room: "1", ask: 0 }) == "typed there"
+    assert b.draft(.New) == "typed here" && b.draft(.Thread { room: "1", ask: 0 }) == "typed there"
+}
+
+test "saving a captain undoes nothing that was changed elsewhere, and says so where both changed the words" {
+    let m = started("Say hello")?
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    m.on(.Set { field: "words", value: "Be brief" })
+    let theirs = post_of(m.w().seats[1])
+    theirs.name = "Lin"
+    m.log("1", 3000, .Lead { seat: .Some(1), post: theirs.clone() })
+    assert m.form is .Some(f) && f.post.name == "Lin" && f.post.words == "Be brief" && !m.says("changed elsewhere")
+    theirs.words = "No new dependencies"
+    m.log("1", 3000, .Lead { seat: .Some(1), post: theirs })
+    assert m.form is .Some(f) && f.post.words == "Be brief" && m.says("changed elsewhere")
+    m.on(.Save)
+    assert m.out[m.out.len() - 1].body is .Some(b) && b.contains("Lin") && b.contains("Be brief") && !m.says("changed elsewhere")
+    // One that nobody touched here shows what it is by now.
+    let m = started("Say hello")?
+    m.on(.Go(.Captain { room: "1", seat: 1 }))
+    m.log("1", 3000, .Lead { seat: .Some(1), post: core.Post { words: "Theirs", ..post_of(m.w().seats[1]) } })
+    assert m.form is .Some(f) && f.post.words == "Theirs"
+}
+
+test "saving a workflow or an automation undoes nothing that was changed elsewhere" {
+    let m = started()?
+    m.log("1", 2000, .Recipe(.Keep { id: .None, text: "# One\n\n## A\nDo it\n" }))
+    m.on(.Go(.Recipe { room: "1", id: .Some(0) }))
+    m.log("1", 2000, .Recipe(.Keep { id: .Some(0), text: "# One\n\n## A\nDo it well\n" }))
+    assert m.dish is .Some(d) && d.text.contains("Do it well") && !m.says("changed elsewhere")
+    m.on(.Dish { field: "text", value: "# One\n\n## A\nMine\n" })
+    m.log("1", 2000, .Recipe(.Keep { id: .Some(0), text: "# One\n\n## A\nTheirs\n" }))
+    assert m.dish is .Some(d) && d.text.contains("Mine") && m.says("changed elsewhere")
+    let one = core.Routine { name: "Look", words: "look", to: 1, when: "0 9 * * 1-5", next: 9000 }
+    m.log("1", 2000, .Routine(.Set { id: .None, set: one.clone() }))
+    m.on(.Go(.Routine { room: "1", id: .Some(0) }))
+    assert m.says("Saved")
+    m.on(.Plot { field: "words", value: "look twice" })
+    m.log("1", 2000, .Routine(.Set { id: .Some(0), set: core.Routine { name: "Morning", when: "0 7 * * 1-5", ..one } }))
+    m.on(.Plotted)
+    let b = m.out[m.out.len() - 1].body ?? ""
+    assert m.out[m.out.len() - 1].body is .Some(b) && b.contains("Morning") && b.contains("0 7 * * 1,2,3,4,5") && b.contains("look twice")
+}
+
+test "the clock of toron's machine counts, not the one of your phone" {
+    let m = Model { now: 1_000 }
+    assert m.feed("0 ${std.json.encode(core.State { now: 600_000, ..state(["lantern"]) })}") && m.now == 600_000 && m.ahead == 599_000
+    // The same again, a while later by both.
+    m.now = 5_000 + m.ahead
+    assert m.feed("0 ${std.json.encode(core.State { now: 604_000, ..state(["lantern"]) })}") && m.ahead == 599_000 && m.now == 604_000
 }
 
 test "a digit answers what needs you here, and only once you can have read it" {
@@ -408,11 +535,11 @@ test "a new project goes on to its captain, wherever it is" {
     assert m.feed("0 ${std.json.encode(s)}") && m.rooms.len() == 1 && m.at is .Home { .. }
 }
 
-test "the feed goes on where it broke off, and a line of another build is said to be one" {
+test "the feed goes on where it broke off" {
     let m = started("x")?
     assert m.spot() == "1:4"
     assert m.feed("1 !") && m.spot() == "1:4"
-    assert !m.feed("1 {\"at\":1,\"x\":{\"Nonsense\":{}}}") && m.feed("7 whatever")
+    assert m.feed("7 whatever")
 }
 
 test "the thread you were in is there again after the page was closed" {
@@ -586,7 +713,7 @@ test "what is set for every project holds in each that has nothing of its own" {
     m.on(.Unset { spot: .Project("1"), key: "check" })
     assert m.marks()? == core.Mark { key: "1/set/check", value: "" }
     m.on(.Toggle { hub: "", key: "claude/star", one: "opus" })
-    assert m.marks()? == core.Mark { key: "set/claude/star", value: "=opus" }
+    assert m.marks()? == core.Mark { key: "set/claude/star", value: "+opus" }
 }
 
 test "a key does what you bound it to, once, and none that is taken away" {
@@ -663,7 +790,7 @@ test "an agent that has gone silent is shown in the list and in its thread, and 
     let _ = m.wakes(1)
     m.on(.New)
     m.now += 60_000
-    assert m.polls() == ["p/1/now"]
+    assert m.polls().contains("p/1/now")
     m.polled("p/1/now", "1 {\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\",\"quiet\":7}\n")
     assert m.says("Silent") && m.polls().is_empty()
     m.on(.Go(ASKED))
@@ -1180,7 +1307,7 @@ test "an agent that rests or met its limit is not shown as silent, also when nob
         assert !(m.w().seats[1].at is .Busy) && m.w().open(0)
         // Nobody is at work any more, so the page never asks again.
         m.now += 600_000
-        assert m.polls().is_empty()
+        assert !m.polls().contains("p/1/now")
         assert !m.says("Silent")
     }
 }

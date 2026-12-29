@@ -90,7 +90,7 @@ fn leave(place: str, to: str, at: core.Term, marks: Vec<core.Mark>) -> core.Done
         let _ = try std.sys.Fs.remove("$at/refs")
     }
     let bytes = std.sys.Fs.read("$at/pack") catch { e => fail Refused { why: "$at/pack: $e" } }
-    .Packed(core.Pack { word: h, place: place.clone(), name: name.clone(), size: bytes.len(), seal: hex(std.crypto.sha256(bytes)), marks: marks.clone() })
+    .Packed(core.Pack { word: h, place: place.clone(), name: name.clone(), size: bytes.len(), seal: core.hex(std.crypto.sha256(bytes)), marks: marks.clone() })
 }
 
 /// An address without what lets you in there.
@@ -125,7 +125,7 @@ fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
     if barred(p) { return .Past }
     if !core.may_enter(me, here, p.word) { fail Refused { why: "that is not meant for this machine" } }
     let come = "${app_home()}/run/coming/${p.seal}"
-    if hex(std.crypto.sha256(std.sys.Fs.read(come) catch { e => fail Refused { why: "$come: $e" } })) != p.seal { let _ = try std.sys.Fs.remove(come); fail Refused { why: "it came damaged, and is asked for again" } }
+    if core.hex(std.crypto.sha256(std.sys.Fs.read(come) catch { e => fail Refused { why: "$come: $e" } })) != p.seal { let _ = try std.sys.Fs.remove(come); fail Refused { why: "it came damaged, and is asked for again" } }
     let open = "$come.open"
     let _ = try std.sys.Fs.remove_tree(open)
     std.sys.Fs.make_dir_all(open) catch { e => fail Refused { why: "$open: $e" } }

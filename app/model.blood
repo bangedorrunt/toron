@@ -17,6 +17,14 @@ pub struct Room {
     /// The line of its log that comes next, and whether its world has come.
     pub at: u64 = 0
     pub here: bool = false
+    /// Its daemon goes by other rules than this page: it said what these refuse, or came to another world from the
+    /// same lines. Then its world is not worked out here: the daemon says what it is, and `torn` is whether it
+    /// has to be asked. `sealed` is how many lines the two were last found to agree on.
+    odd: bool = false
+    torn: bool = false
+    sealed: u64 = 0
+    /// What is over there of what you asked for.
+    told: core.Tidings = core.Tidings {}
     /// The words of each ask and of its end as HTML, so that nothing is laid out twice.
     asked: Vec<Laid> = []
     /// The files each program changes.
@@ -131,6 +139,10 @@ pub struct Model {
     streams: Vec<Stream> = []
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
+    /// How far the clock of toron's machine is ahead of the one here.
+    ahead: i64 = 0
+    /// What you asked for that is over since the page came, each with where.
+    dones: Vec<Vec<str>> = []
     /// When each was last asked for.
     asked_at: Vec<(str, i64)> = []
     form: Option<Form> = .None
@@ -246,13 +258,17 @@ fn Model.far(m: Model, label: str) -> Option<core.Reached> {
 
 // What comes in
 
-/// Takes one line of the feed. False when it does not fit: the page is of another version.
+/// Takes one line of the feed. False when the app that this page is from is another one by now.
 pub fn Model.feed(mut m: Model, line: str) -> bool {
     let gap = std.text.find(line, " ") ?? return true
     let who = line[..gap].clone()
     let rest = line[gap + 1..].clone()
     if who == "0" || who.ends_with("/0") {
-        let state = std.json.decode<core.State>(rest) catch { std.json.Bad { .. } => return false }
+        // Only the app here has a newer page. What another machine says in words of its own is passed over.
+        let state = std.json.decode<core.State>(rest) catch { std.json.Bad { .. } => return who != "0" }
+        if who == "0" && m.hubs[0].state is .Some(was) && was.build != state.build { return false }
+        // The clock of the machine counts, since what is put off and how long somebody is silent goes by that.
+        if who == "0" && state.now != 0 { m.ahead = state.now - (m.now - m.ahead); m.now = state.now }
         m.set_state(if who == "0" { "" } else { who[..who.len() - 2].clone() }, state)
         return true
     }
@@ -263,20 +279,21 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     // Nothing came of that one.
     if rest == "" { return true }
     if rest.starts_with(core.SNAPSHOT_MARK) {
-        let s = std.json.decode<core.Snapshot>(rest) catch { std.json.Bad { .. } => return false }
-        m.rooms[i].world = s.world.clone()
-        m.rooms[i].times = core.Times.new(s.raised, s.ended)
-        m.rooms[i].asked = []
-        m.rooms[i].changed = []
-        m.rooms[i].see(s.at)
+        let .Ok(s) = (try std.json.decode<core.Snapshot>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+        m.rooms[i].odd = false
+        m.rooms[i].torn = false
+        m.rooms[i].takes(s.world, core.Times.new(s.raised, s.ended), s.at)
         m.tidy(s.at)
         return true
     }
-    let e = std.json.decode<core.Entry>(rest) catch { std.json.Bad { .. } => return false }
+    if m.rooms[i].odd { m.rooms[i].torn = true; return true }
     // Before its world has come nothing can be made of it.
     if !m.rooms[i].here { return true }
-    if m.rooms[i].world.step(e.x) is .Some(_) { return false }
+    let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    if m.rooms[i].world.step(e.x) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    m.rooms[i].told.hear(e.x)
     m.rooms[i].see(e.at)
+    m.overs(i)
     // What you began is there now, and so is the captain you made.
     if e.x is .Ask { by, parent, text, .. } && by == core.YOU && parent is .None && m.coming_thread == .Some((who.clone(), text.clone())) {
         m.coming_thread = .None
@@ -287,10 +304,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         let all = m.rooms[i].world.jobs
         m.go(.Thread { room, ask: all[all.len() - 1].head })
     }
-    if e.x is .Lead { seat, .. } && m.form is .Some(f) && f.room == who && f.seat == seat {
-        let its = seat ?? m.rooms[i].world.seats.len() - 1
-        if seat is .None { m.go(.Home { room: who.clone(), seat: its }) } else { m.form = .Some(Form { room: who.clone(), seat, post: post_of(m.rooms[i].world.seats[its]) }) }
-    }
+    if e.x is .Lead { seat: .None, .. } && m.form is .Some(f) && f.room == who && f.seat is .None { m.go(.Home { room: who.clone(), seat: m.rooms[i].world.seats.len() - 1 }) }
     m.tidy(e.at)
     true
 }
@@ -337,6 +351,17 @@ priv fn Model.knows(m: Model, room: str) -> bool {
 }
 
 /// Takes note of what is new in the world.
+/// Its world as its daemon has it.
+priv fn Room.takes(mut r: Room, w: core.World, move times: core.Times, at: i64) {
+    r.world = w.clone()
+    r.times = times
+    r.asked = []
+    r.changed = []
+    // What is over by now is no news.
+    let _ = r.told.over(r.world)
+    r.see(at)
+}
+
 priv fn Room.see(mut r: Room, at: i64) {
     r.here = true
     r.times.see(r.world, at)
@@ -358,6 +383,7 @@ priv fn Room.see(mut r: Room, at: i64) {
 /// What follows from news: a finished thread you are looking at is seen.
 priv fn Model.tidy(mut m: Model, at: i64) {
     if at > m.now { m.now = at }
+    m.rebase()
     m.look()
 }
 
@@ -427,7 +453,9 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
 
 /// What this page wants to look at every now and then.
 pub fn Model.polls(mut m: Model) -> Vec<str> {
-    let out: Vec<str> = []
+    let out: Vec<str> = [ "${r.base()}/world?at" for r in m.rooms if r.torn ]
+    // What was worked out here is held against what the daemon has, so that no page goes on with a world of its own.
+    for r in m.rooms { if r.here && !r.odd && r.at != r.sealed && m.due("${r.base()}/world?seal") { out.push("${r.base()}/world?seal") } }
     // Everything else at work is asked for now and then: the list says who has gone silent.
     for r in m.rooms { if m.due("${r.base()}/now") && r.world.seats.any({ s => s.at is .Busy }) { out.push("${r.base()}/now") } }
     if m.at.clone() is .Settled { room } { for r in m.rooms { if (room == "" || room == r.who) && m.due("${r.base()}/past") { out.push("${r.base()}/past") } } }
@@ -439,6 +467,9 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
     out
 }
 
+/// What is over in room `i` since the last line.
+priv fn Model.overs(mut m: Model, i: u64) { for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) } }
+
 /// Whether `path` was not asked for in a while; it is now.
 priv fn Model.due(mut m: Model, path: str) -> bool {
     if m.asked_at.any({ x => x.0 == path && m.now >= x.1 && m.now - x.1 < 10_000 }) { return false }
@@ -448,6 +479,30 @@ priv fn Model.due(mut m: Model, path: str) -> bool {
 }
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
+    if path.ends_with("/world?seal") {
+        let said = text.split(" ")
+        for i in 0..m.rooms.len() {
+            // One of the two may have a line more by now: then it is asked again.
+            if "${m.rooms[i].base()}/world?seal" != path || said.len() != 2 || said[0] != "${m.rooms[i].at}" || m.rooms[i].odd { continue }
+            if m.rooms[i].world.seal() == said[1] { m.rooms[i].sealed = m.rooms[i].at } else { m.rooms[i].odd = true; m.rooms[i].torn = true }
+        }
+        return
+    }
+    if path.ends_with("/world?at") {
+        let cut = std.text.find(text, "\n") ?? return
+        let lines = std.text.parse_u64(text[..cut]) ?? return
+        for i in 0..m.rooms.len() {
+            // What came after this was asked for has it asked for again.
+            if "${m.rooms[i].base()}/world?at" != path || lines < m.rooms[i].at { continue }
+            let .Ok(w) = (try std.json.decode<core.World>(text[cut + 1..])) else { m.rooms[i].stand = .No("The toron there speaks in words that this one does not know yet: bring this machine up to it"); continue }
+            m.rooms[i].torn = false
+            let times = if w.asks.len() < m.rooms[i].world.asks.len() { core.Times {} } else { m.rooms[i].times.clone() }
+            let over = m.rooms[i].told.over(w)
+            m.rooms[i].takes(w, times, m.now)
+            for text in over { m.dones.push(["${m.rooms[i].name}", text.clone()]) }
+        }
+        return
+    }
     if path.ends_with("/now") {
         for i in 0..m.rooms.len() {
             if "${m.rooms[i].base()}/now" != path { continue }
@@ -581,6 +636,14 @@ fn Model.set_draft(mut m: Model, to: To, text: str) {
 pub fn Model.again(mut m: Model, move k: Kept) {
     if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
     m.kept = k
+    m.plan = m.yes("plan")
+}
+
+/// Goes on from what another window here keeps; where you are, and whom a new thread is for, is each window's own.
+pub fn Model.beside(mut m: Model, move k: Kept) {
+    // What looks like a key is in no window's store: it stays where it is typed.
+    for d in m.kept.drafts { if secret_in(d.text) is .Some(_) { k.drafts.retain({ x => x.to != d.to }); k.drafts.push(d.clone()) } }
+    m.kept = Kept { at: m.kept.at.clone(), room: m.kept.room.clone(), seat: m.kept.seat, ..k }
     m.plan = m.yes("plan")
 }
 
@@ -763,36 +826,36 @@ fn Model.woke(m: Model, r: Room, t: Vec<u64>) -> Option<i64> {
 /// Whether you do not want to see it now.
 fn Model.is_later(m: Model, r: Room, t: Vec<u64>) -> bool { m.notes(r, t[0]).later != 0 && m.woke(r, t) is .None }
 
-/// How many threads wait for you.
+/// How many threads wait for you, and projects in which nothing goes on.
 pub fn Model.waiting(m: Model) -> u64 {
     let n: u64 = 0
     for (i, t, how) in m.threads() { if how is .Ask && !m.is_later(m.rooms[i], t) { n += 1 } }
+    for r in m.rooms { if r.blocked() != "" { n += 1 } }
     n
 }
 
-/// How many threads are over, for telling you when one more is.
-pub fn Model.over(m: Model) -> u64 {
-    let n: u64 = 0
-    for (_, _, how) in m.threads() { if how is .Done { n += 1 } }
-    n
+/// Why nothing goes on there, empty when it does.
+fn Room.blocked(r: Room) -> str {
+    for s in 1..r.world.seats.len() { if r.world.unseen(s) { return r.world.seats[s].why.clone() } }
+    r.world.halt.clone()
 }
 
-/// The last thing that was finished: where, and what.
-pub fn Model.ended(m: Model) -> Vec<str> {
-    let best: Option<(i64, Vec<str>)> = .None
-    for (i, t, how) in m.threads() { let r = m.rooms[i]; if how is .Done && (best is .None || best is .Some(b) && b.0 < r.moved(t)) { best = .Some((r.moved(t), ["Done in ${r.name}", m.title(r, t)])) } }
-    if best is .Some(b) { b.1.clone() } else { ["toron", ""] }
-}
+/// How much of what you asked for is over by now, for telling you when there is more; and the last of it: where, and what.
+pub fn Model.over(m: Model) -> u64 { m.dones.len() }
+pub fn Model.ended(m: Model) -> Vec<str> { if m.dones.is_empty() { ["toron", ""] } else { m.dones[m.dones.len() - 1].clone() } }
 
 /// What to call you with: whose word it is, and the newest question.
 pub fn Model.call(m: Model) -> Vec<str> {
     for (i, t, how) in m.threads() {
         if !(how is .Ask) || m.is_later(m.rooms[i], t) { continue }
         let r = m.rooms[i]
-        let a = r.needs(t)[0]
+        let all = r.needs(t)
+        if all.is_empty() { return ["A workflow in ${r.name}", "A step did not work: ${m.title(r, t)}"] }
+        let a = all[0]
         let who = r.name_of(if r.world.planned(a) { r.world.asks[a].to } else { r.world.asker(a) })
         return ["$who in ${r.name}", if r.world.planned(a) { "The plan is there: ${title_of(r.world.asks[a].text)}" } else if r.world.asks[a].kind is .Review { .. } { "A change waits for your look: ${title_of(r.world.asks[t[0]].text)}" } else { first_line(r.world.asks[a].text) }]
     }
+    for r in m.rooms { if r.blocked() != "" { return ["Nothing goes on in ${r.name}", r.blocked()] } }
     ["toron", "Nothing needs you"]
 }
 

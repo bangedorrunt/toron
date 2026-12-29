@@ -21,7 +21,13 @@ pub struct Plot {
     /// The next times, or what is wrong with it.
     times: Vec<i64> = []
     why: str = ""
+    /// What it was when it was last looked at, and whether its words were changed there and here.
+    was: core.Routine = core.Routine { name: "", words: "" }
+    torn: bool = false
 }
+
+/// `when` as the page would write it down: one may say the same in other signs.
+fn as_plotted(when: str) -> str { let p = Plot { room: "", id: .None, set: core.Routine { name: "", words: "" } }; p.read(when); p.when() }
 
 /// The same as toron writes it down.
 fn Plot.when(p: Plot) -> str {
@@ -131,8 +137,9 @@ fn Model.plot_of(mut m: Model, room: str, id: Option<u64>) {
         if i >= r.world.routines.len() { return }
         p.set = r.world.routines[i].clone()
         p.set.runs = []
+        p.was = p.set.clone()
         p.read(p.set.when)
-        if p.set.own && !(r.world.seats[p.set.to].at is .Gone) { m.form = .Some(Form { room: room.clone(), seat: .Some(p.set.to), post: post_of(r.world.seats[p.set.to]) }); m.settle() }
+        if p.set.own && !(r.world.seats[p.set.to].at is .Gone) { m.form = .Some(Form.of(room, r, p.set.to)); m.settle() }
     }
     if m.form is .None && !(r.captains().contains(p.set.to)) {
         let (who, seat) = m.chosen(room, 0)
@@ -212,7 +219,7 @@ fn Model.plotted(mut m: Model) {
 
 /// Whether what stands on the page is not what is kept.
 priv fn Model.differs(m: Model, r: Room, x: core.Routine, p: Plot) -> bool {
-    if x.when != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most || x.strangers != p.set.strangers { return true }
+    if as_plotted(x.when) != p.when() || x.name != p.set.name || x.words != p.set.words || x.zone != p.set.zone || x.plan != p.set.plan || x.same != p.set.same || x.late != p.set.late || x.most != p.set.most || x.strangers != p.set.strangers { return true }
     match m.form {
         .Some(f) => if f.seat is .Some(s) { post_of(r.world.seats[s]) != f.post } else { true }
         .None => x.own || x.to != p.set.to
@@ -322,7 +329,7 @@ fn routine_page(m: Model, r: Room, id: Option<u64>) -> Vec<Node> {
         if m.rooms.len() > 1 { let all: Vec<(str, str)> = []; for x in m.rooms { all.push((x.who.clone(), x.name.clone())) }; kids.push(fld("Project", [listed("Project", r.who, all, .Plot { field: "room", value: "" })])) }
     }
     kids.push(fld("Name", [say_in("input", "name", set.name, if set.words.trim() == "" { "Morning look" } else { title_of(set.words) }, "Name")]))
-    kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5")]))
+    kids.push(fld("What to do", [say_in("textarea", "words", set.words, "For example: see what broke overnight and say what is worth doing first.", "What to do").with("rows", "5"), if p.torn { words("p", "bad", TORN) } else { text("") }]))
     kids.push(words("h2", "", "When"))
     kids.push(el("div", "slide pills", [tab(name, p.how == how, .Plot { field: "how", value: how.clone() }) for (how, name) in [("days", "On days"), ("each", "Every so often"), ("once", "Once"), ("line", "Cron line"), ("github", "On GitHub"), ("hand", "By hand")]]))
     match p.how {

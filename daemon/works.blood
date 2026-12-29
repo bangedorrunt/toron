@@ -408,7 +408,7 @@ priv fn text_of(xs: Vec<Pair>, key: str) -> Option<str> {
     .None
 }
 
-priv fn mark(text: str) -> str { short_hash(std.bytes.of_str(text)) }
+priv fn mark(text: str) -> str { core.short_hash(std.bytes.of_str(text)) }
 
 /// Begins on `asks`: what the last work left open goes, and what was made for `dead` ones. Answers
 /// the code the new work most likely needs.
@@ -684,7 +684,7 @@ priv fn broken(said: str) -> bool { said.contains("could not compile") || said.c
 
 /// Puts `tree` on the tip as this agent's, unless the tip moved.
 priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool needs { Machine } fails { Refused } {
-    let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: ${if why == "" { "a change" } else { why.split("\n")[0].clone() }}\n\nToron-For: ${numbers(m.asks)}\nToron-Change: ${short_hash(std.bytes.of_str("$tip $tree"))}"])?
+    let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: ${if why == "" { "a change" } else { why.split("\n")[0].clone() }}\n\nToron-For: ${numbers(m.asks)}\nToron-Change: ${core.short_hash(std.bytes.of_str("$tip $tree"))}"])?
     // Git moves it only from where it was.
     if (try git(w.repo, ["update-ref", TIP, c.clone(), tip.clone()])) is .Err(_) { return false }
     view(w.repo, w.house, c)

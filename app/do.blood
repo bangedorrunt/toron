@@ -170,7 +170,52 @@ pub struct Dialog {
 }
 
 /// A captain while you change it.
-pub struct Form { room: str, seat: Option<u64>, post: core.Post }
+/// A captain as you are setting it. `was` is what it was when it was last looked at, and `torn` says that its words
+/// were changed there and here.
+pub struct Form { room: str, seat: Option<u64>, post: core.Post, was: core.Post, torn: bool = false }
+
+fn Form.of(room: str, r: Room, seat: u64) -> Form { let post = post_of(r.world.seats[seat]); Form { room: room.clone(), seat: .Some(seat), post: post.clone(), was: post } }
+
+/// What stands in a form when it was changed elsewhere too: yours where you touched it.
+fn ours<T: Eq + Clone>(mine: T, was: T, now: T) -> T { if mine == was { now.clone() } else { mine.clone() } }
+/// Whether both sides changed it, and not to the same.
+fn both(mine: str, was: str, now: str) -> bool { mine != was && now != was && mine != now }
+
+/// Takes over what others changed meanwhile of what you are setting, so that saving undoes nothing of theirs.
+fn Model.rebase(mut m: Model) {
+    if m.form.clone() is .Some(f) && f.seat is .Some(s) && m.room(f.room) is .Some(i) && s < m.rooms[i].world.seats.len() {
+        let now = post_of(m.rooms[i].world.seats[s])
+        if now != f.was {
+            let (p, w) = (f.post.clone(), f.was.clone())
+            f.torn = f.torn && p.words != now.words || both(p.words, w.words, now.words)
+            f.post = core.Post { name: ours(p.name, w.name, now.name), model: ours(p.model, w.model, now.model), words: ours(p.words, w.words, now.words), crew: ours(p.crew, w.crew, now.crew), panes: ours(p.panes, w.panes, now.panes), stand: ours(p.stand, w.stand, now.stand), first: ours(p.first, w.first, now.first) }
+            f.was = now
+            m.form = .Some(f)
+        }
+    }
+    if m.dish.clone() is .Some(d) && d.id is .Some(k) && m.room(d.room) is .Some(i) && k < m.rooms[i].world.recipes.len() {
+        let now = m.rooms[i].world.recipes[k].text.clone()
+        if now != d.was {
+            d.torn = d.torn && d.text != now || both(d.text, d.was, now)
+            d.text = ours(d.text, d.was, now)
+            d.was = now
+            m.dish = .Some(d)
+        }
+    }
+    if m.plot.clone() is .Some(p) && p.id is .Some(k) && m.room(p.room) is .Some(i) && k < m.rooms[i].world.routines.len() {
+        let now = core.Routine { runs: [], ..m.rooms[i].world.routines[k].clone() }
+        if now != p.was {
+            let (x, w) = (p.set.clone(), p.was.clone())
+            p.torn = p.torn && x.words != now.words || both(x.words, w.words, now.words)
+            if p.when() == as_plotted(w.when) && now.when != w.when { p.read(now.when) }
+            p.set = core.Routine { name: ours(x.name, w.name, now.name), words: ours(x.words, w.words, now.words), zone: ours(x.zone, w.zone, now.zone), to: ours(x.to, w.to, now.to), plan: ours(x.plan, w.plan, now.plan), same: ours(x.same, w.same, now.same), late: ours(x.late, w.late, now.late), most: ours(x.most, w.most, now.most), strangers: ours(x.strangers, w.strangers, now.strangers), ..now.clone() }
+            p.was = now
+            m.plot = .Some(p)
+        }
+    }
+}
+
+const TORN: str = "These words were changed elsewhere while you had them open. Saving puts yours in their place."
 
 /// `msg` with what was typed in it, when it wants that.
 pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
@@ -298,7 +343,7 @@ fn Model.go(mut m: Model, move place: Place) {
         }
         .Captain { room, seat } => {
             let r = m.room_of(room)
-            if seat < r.world.seats.len() { m.form = .Some(Form { room: room.clone(), seat: .Some(seat), post: post_of(r.world.seats[seat]) }) }
+            if seat < r.world.seats.len() { m.form = .Some(Form.of(room, r, seat)) }
             m.settle()
         }
         .File { room, path } => m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room, path })
@@ -328,7 +373,8 @@ fn Model.anew(mut m: Model, room: str) {
     let r = m.room_of(room)
     let name = "ada"
     for n in ["ada", "otto", "june", "ines", "milo", "vera", "hugo", "nora"] { if !m.rooms.any({ x => x.captains().any({ s => x.world.seats[s].name == n }) }) { name = n.clone(); break } }
-    m.form = .Some(Form { room: room.clone(), seat: .None, post: core.Post { name, model: m.ours(r, "captain"), words: m.ours(r, "words"), crew: m.crew_ours(r), panes: m.ours(r, "panes"), stand: m.ours(r, "stand"), first: m.ours(r, "first") == "yes" } })
+    let post = core.Post { name, model: m.ours(r, "captain"), words: m.ours(r, "words"), crew: m.crew_ours(r), panes: m.ours(r, "panes"), stand: m.ours(r, "stand"), first: m.ours(r, "first") == "yes" }
+    m.form = .Some(Form { room: room.clone(), seat: .None, post: post.clone(), was: post })
     if m.hubs[m.hub(r.hub)].have is .None { m.wish(r.hub, .Have) }
     m.settle()
 }
@@ -529,9 +575,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Toggle { hub, key, one } => {
             let one = one.trim()
             if one == "" || one.contains("\n") { return }
-            let all = m.listing(hub, key)
-            if all.contains(one) { all.retain({ x => x != one }) } else { all.push(one) }
-            m.put(hub, 0, key, if all.is_empty() { .None } else { .Some(std.text.join(all, "\n")) })
+            m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(0, key), value: if m.listing(hub, key).contains(one) { "-$one" } else { "+$one" } })), .Any)
         }
         .Hush => m.word = ""
         .LetGo { hub, key } => m.remember(hub, key, "")
@@ -590,7 +634,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             f.post.name = f.post.name.trim()
             f.post.words = f.post.words.trim()
             if f.post.name == "" || f.post.model == "" { return }
-            m.tell(f.room, .Lead { seat: f.seat, post: f.post.clone() })
+            f.torn = false
+            m.form = .Some(f.clone())
+            m.tell(f.room, .Lead { seat: f.seat, post: f.post })
             m.word = ""
         }
         .Remove(room) => { let r = m.room_of(room); m.send(hub_path(r.hub, "gone"), .Some(std.json.encode(core.Part.Project { id: r.id })), .Any) }

@@ -95,7 +95,7 @@ pub fn hear(handle: u64, path: [u8], line: [u8]) -> bool {
 pub fn clock(handle: u64, now: f64) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.now = now.to_i64()
+    p.model.now = now.to_i64() + p.model.ahead
     true
 }
 
@@ -160,6 +160,15 @@ pub fn keep(handle: u64) -> u32 {
     defer { std.hot.box_put<Page>(handle, move p) }
     p.reply = p.model.keep()
     p.reply.len().to_u32()
+}
+
+/// What another window of the same browser keeps by now.
+@export("page_beside")
+pub fn beside(handle: u64, text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.beside(std.json.decode_bytes<Kept>(text) ?? return false)
+    true
 }
 
 @export("page_kept")

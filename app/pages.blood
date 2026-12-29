@@ -25,7 +25,7 @@ fn captain_page(m: Model, r: Room) -> Vec<Node> {
     kids.push(field("Name", [entry("input", "name", p.name, "One word", "Name").with("maxlength", "24")]))
     kids.push(field("Runs on", runs_field(m, .Form("model"), "Choose what it runs on")))
     kids.push(field("When its limit is reached", runs_field(m, .Form("stand"), "Wait until it opens")))
-    kids.push(field("What $name always keeps in mind", [entry("textarea", "words", p.words, "For example: no new dependencies. Ask me before anything that changes the database.", "What it keeps in mind").with("rows", "3"), words("small", "", "Its crew is told this too.")]))
+    kids.push(field("What $name always keeps in mind", [entry("textarea", "words", p.words, "For example: no new dependencies. Ask me before anything that changes the database.", "What it keeps in mind").with("rows", "3"), words("small", "", "Its crew is told this too."), if f.torn { words("p", "bad", TORN) } else { text("") }]))
     kids.push(words("h2", "", "Its crew"))
     let crew = crew_rows(m, .Form("crew"), "Choose what it runs on")
     if !p.crew.is_empty() { crew.push(words("small", "", "Only what you choose here ever stands in. One that costs money does so only because you chose it.")) }

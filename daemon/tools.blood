@@ -5,7 +5,7 @@ namespace toron
 @derive(std.Json)
 priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
 @derive(std.Json)
-priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, stays: Option<bool>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
+priv struct OneAsk { kind: str, text: str, under: Option<u64>, to: Option<str>, check: Option<str>, stays: Option<bool>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
 @derive(std.Json)
 priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool>, check: Option<str> }
 @derive(std.Json)
@@ -90,10 +90,15 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
         }
         "ask" => {
             let a = std.json.decode<AskArgs>(args)?
-            let parent: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
-            if parent is .None && h.world.seats[seat].yours { parent = .Some(h.typed(now, seat, epoch)?) }
+            let all: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
+            if all is .None && h.world.seats[seat].yours { all = .Some(h.typed(now, seat, epoch)?) }
             let ids: Vec<u64> = []
             for one in move a.asks {
+                let parent = if one.under is .None { all } else { one.under }
+                if parent is .None && !h.world.elsewhere(seat) {
+                    let owed = h.owed(seat)
+                    if owed.len() > 1 { return "${said(ids)}Not raised: you owe asks ${std.text.join(["$x" for x in owed], ", ")}. Say with under which of them this is for, here: ${first_line_of(one.text)}" }
+                }
                 let to: Option<u64> = .None
                 if one.to is .Some(who) {
                     to = if who.contains("@") { .Some(h.somebody(now, who) catch { Refused { why } => return "${said(ids)}$why", HouseError.No(no) => fail .No(no), HouseError.Log(why) => fail .Log(why), HouseError.Replay { line, why } => fail .Replay { line, why }, HouseError.Io(why) => fail .Io(why) }) } else { h.seat_named(who) }
@@ -167,6 +172,8 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
     }
 }
 
+priv fn first_line_of(s: str) -> str { short_word(s.split("\n")[0]) }
+
 priv fn said(ids: Vec<u64>) -> str {
     if ids.is_empty() { return "" }
     let s = "Raised"
@@ -175,16 +182,9 @@ priv fn said(ids: Vec<u64>) -> str {
     s
 }
 
-/// The one open ask `seat` could mean when it names none.
-priv fn House.only_ask(h: House, seat: u64) -> Option<u64> {
-    let one: Option<u64> = .None
-    for a in 0..h.world.asks.len() {
-        if !h.world.open(a) || h.world.asks[a].to != .Some(seat) || h.world.asks[a].kind is .Note { continue }
-        if one is .Some(_) { return .None }
-        one = .Some(a)
-    }
-    one
-}
+/// The open asks that `seat` could mean when it names none.
+priv fn House.owed(h: House, seat: u64) -> Vec<u64> { [a for a in 0..h.world.asks.len() if h.world.open(a) && h.world.asks[a].to == .Some(seat) && !(h.world.asks[a].kind is .Note)] }
+priv fn House.only_ask(h: House, seat: u64) -> Option<u64> { let all = h.owed(seat); if all.len() == 1 { .Some(all[0]) } else { .None } }
 
 pub fn House.seat_named(h: House, name: str) -> Option<u64> {
     for s in 0..h.world.seats.len() {
