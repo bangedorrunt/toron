@@ -33,6 +33,7 @@ export function moves(root, app) {
 
   // ---- around a change of the page
   let field // Where you were typing before something was laid over it.
+  let came = 0 // When this thread came up: what still loads then moves nothing, it just is there.
   app.before = () => {
     const rows = new Map([...$$('.swipe')].map(n => [n, n.getBoundingClientRect().top]))
     const comp = $('.page .comp')?.getBoundingClientRect()
@@ -43,9 +44,10 @@ export function moves(root, app) {
       const box = $('.page .comp')
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
+      if (now !== chat) came = performance.now()
       if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
       else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
-      else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
+      else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: performance.now() - came > 1500 && !move.calm() ? 'smooth' : 'auto' })
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
       for (const kid of root.children) kid.inert = !!over && kid !== over

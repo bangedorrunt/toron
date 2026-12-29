@@ -102,14 +102,15 @@ priv fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
     (std.text.parse_i64(at[0]) ?? 0, std.text.parse_i64(at[1]) ?? 0)
 }
 priv const SPOT: str = "async function spot(find) {
-  let was = '', why = 'never there'
+  let was = '', still = 0, why = 'never there'
   for (const end = Date.now() + 15000; Date.now() < end; await new Promise(g => setTimeout(g, 70))) {
     const n = find()
     if (!n) { was = ''; why = 'never there'; continue }
     const r = n.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2), now = [r.x, r.y, r.width].join()
     if (!r.width) { why = 'never shown'; continue }
     if (x < 1 || y < 1 || x > innerWidth - 2 || y > innerHeight - 2) { why = 'never in sight'; n.scrollIntoView({ block: 'center', behavior: 'instant' }); was = ''; continue }
-    if (now !== was) { was = now; why = 'never still'; continue }
+    if (now !== was) { was = now; still = 0 }
+    if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
     if (over && (n.contains(over) || over.contains(n))) return x + ' ' + y
     why = 'never free, but under ' + (over?.className || over?.tagName)

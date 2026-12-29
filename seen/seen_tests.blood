@@ -457,7 +457,7 @@ test "files and changes: folders, words in all files, files as they look, remark
             b.waits("document.querySelector('.beside').getBoundingClientRect().width > 900 && getComputedStyle(document.querySelector('.page')).visibility === 'hidden'")?
             b.looks("changes-full", mut wrong)?
             b.press(named("Beside the thread again"))?
-            b.waits("getComputedStyle(document.querySelector('.page')).visibility === 'visible'")?
+            b.waits("getComputedStyle(document.querySelector('.page')).visibility === 'visible' && document.querySelector('.beside').getBoundingClientRect().width < 700")?
             let was = b.js("return document.querySelector('.beside').getBoundingClientRect().width")?
             b.drags("document.querySelector('.edge.left')", -120, 0)?
             b.waits("document.querySelector('.beside').getBoundingClientRect().width > $was + 90")?

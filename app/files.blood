@@ -76,7 +76,7 @@ priv const LATE: [(bool, str); 2] = [
 /// Tells tests from other files. Making it takes longer than asking it.
 struct Tests { made: Vec<(str, flow.Pattern)>, props: Vec<(str, flow.Pattern)>, tried: Vec<(str, flow.Pattern)>, apart: Vec<(str, flow.Pattern)>, docs: Vec<flow.Pattern>, cpp: Vec<flow.Pattern>, late: Vec<flow.Pattern> }
 
-fn Tests.new() -> Tests {
+pub fn Tests.new() -> Tests {
     Tests {
         made: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in MADE], props: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in PROPS]
         tried: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in TRIED], apart: [(w.clone(), flow.Pattern.of(p, i)) for (w, i, p) in APART]
@@ -85,7 +85,7 @@ fn Tests.new() -> Tests {
 }
 
 /// Whether `path` is a test, or something that tests lean on.
-fn Tests.has(t: Tests, path: str) -> bool {
+pub fn Tests.has(t: Tests, path: str) -> bool {
     let dirs = path.split("/")
     let name = dirs[dirs.len() - 1].clone()
     let _ = try dirs.pop()
