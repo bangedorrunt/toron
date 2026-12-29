@@ -213,6 +213,18 @@ test "several threads are chosen one by one or all between two, and what you do 
     assert m.key("Escape") == .Some(.Unchoose)
 }
 
+test "from a row's menu on, a press takes a row too, until you choose none" {
+    let m = some_threads(["One", "Two", "Three"])?
+    m.on(.Row(at(2)))
+    m.on(.Choose { place: at(2), range: false })
+    assert m.choosing && m.several == [at(2)]
+    m.on(.Choose { place: at(1), range: false })
+    m.on(.Choose { place: at(2), range: false })
+    assert m.choosing && m.several == [at(1)]
+    m.on(.Unchoose)
+    assert !m.choosing && m.several.is_empty()
+}
+
 test "rows go where you drag them, what is new stands above, and what needs you says so wherever it is" {
     let m = some_threads(["One", "Two", "Three", "Four"])?
     assert m.titles() == ["Four", "Three", "Two", "One"]

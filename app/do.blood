@@ -590,7 +590,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
-        .Choose { place, range } => { m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
+        // Begun from a row's menu, a press on another takes that one too: a finger has no other key to hold.
+        .Choose { place, range } => { if m.row is .Some(_) { m.choosing = true }; m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
         .Choosing => { m.menu = .None; m.choosing = true }
         .Unchoose => { m.switcher = .None; m.unchooses() }
         .Many(does) if does is .Away(true) && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put ${count(m.several.len(), "thread", "threads")} away?", about: "They go under Put away in the list, where you can bring them back.", yes: "Put away", does: .Many(does) }, "", false)
