@@ -19,7 +19,7 @@ pub fn In.word(x: In) -> str {
         .Dismiss { .. } => "dismiss"
         .Release(_) => "release"
         .Ask { .. } => "ask"
-        .Go { .. } => "go"
+        .Go(_) => "go"
         .Behind { .. } => "behind"
         .Answer { .. } => "answer"
         .Drop { .. } => "drop"
@@ -63,7 +63,7 @@ pub fn In.detail(x: In) -> str {
         .Answer { by, ask, ok, .. } => "by $by ask $ask ok=$ok"
         .Drop { by, ask, .. } => "by $by ask $ask"
         .Late(a) => "ask $a"
-        .Go { ask, words } => "ask $ask $words"
+        .Go(ask) => "ask $ask"
         .Send { by, asks, .. } => "by $by asks ${ids(asks)}"
         .Back { program, .. } => "program $program"
         .Gate(m) => ids(m)
@@ -239,8 +239,8 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
     if m.halts { out.push(.Halt("stuck")) }
     if m.talk {
         for a in 0..w.asks.len() {
-            out.push(.Go { ask: a })
-            out.push(.Go { ask: a, words: "else" })
+            out.push(.Go(a))
+            out.push(again(a, "else"))
             if room { out.push(.Ask { by: YOU, epoch: 0, parent: .Some(a), to: .Some(CAPTAIN), kind: .Reply { choices: [] }, text: "", after: [] }) }
             if w.asks[a].kind is .Review { .. } { out.push(.Answer { by: YOU, epoch: 0, ask: a, ok: false, text: "no" }) }
         }
@@ -439,6 +439,9 @@ test "worlds where whoever tries it fails" { provide { std.sys.Host } { walk("tr
 test "another model stands in" { provide { std.sys.Host } { walk("stand", Small { asks: 2, epochs: 3, programs: 1, stand: true, ears: true }, 700_000) } }
 
 /// Steps `w`, which must accept it.
+/// You say `a` in other words, which waits its turn.
+fn again(a: u64, text: str) -> In { .Ask { by: YOU, epoch: 0, parent: .Some(a), to: .None, kind: .Note, text: text.clone(), after: [] } }
+
 fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
 /// `by` is shown all there is for it, as in a turn.
 priv fn hears(mut w: World, by: u64) {
@@ -854,8 +857,8 @@ test "a captain shows its plan, and nothing starts before your yes" {
     does(mut w, .Answer { by: 1, epoch: w.seats[1].epoch, ask: 3, ok: true, text: "It stays as it is." })
     does(mut w, .TurnEnd { seat: 1, epoch: w.seats[1].epoch })
     assert w.planned(0)
-    does(mut w, .Go { ask: 0 })
-    assert w.pool() == [1] && w.staff() is .Some(_) && w.step(.Go { ask: 0 }) == .Some(.NotNow)
+    does(mut w, .Go(0))
+    assert w.pool() == [1] && w.staff() is .Some(_) && w.step(.Go(0)) == .Some(.NotNow)
 }
 
 test "a stand-in goes on where a limit stopped the work, and gives way when that opens" {
@@ -1140,8 +1143,8 @@ test "what waits its turn is said in other words, and what is taken back lets no
     does(mut w, .Called(1))
     does(mut w, .TurnStart { seat: 1, epoch: 1 })
     // The one it has stays as it was said.
-    assert w.step(.Go { ask: 0, words: "else" }) == .Some(.NotNow)
-    does(mut w, .Go { ask: 2, words: "in other words" })
+    assert w.step(again(0, "else")) == .Some(.NotNow)
+    does(mut w, again(2, "in other words"))
     assert w.asks[2].text == "in other words" && w.duties(1) == [0] && !w.may_start(2)
     does(mut w, .Drop { by: YOU, epoch: 0, ask: 1, why: "" })
     assert !w.may_start(2) && !w.may_start(3) && w.duties(1) == [0]

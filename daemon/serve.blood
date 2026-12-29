@@ -147,7 +147,9 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             }
             CODE if seat == core.YOU && epoch == 0 => {
                 let repo = h.with_mutex({ mut h => h.repo.clone() })
-                .Reply(http.Response.text(200, code_of(repo, std.text.from_utf8_slice(req.body_bytes()) ?? "") catch { Refused { why } => return .Reply(http.Response.text(404, why)) }))
+                let path = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let said = code_of(repo, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                .Reply(http.Response.text(200, if path == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
             }
             PAST if seat == core.YOU => {
                 let (repo, dir, landed) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone(), h.world.landings()) })
@@ -405,7 +407,7 @@ priv fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
         .Dismiss { by, .. } => by is .None
-        .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go { .. } | .Shown => true
+        .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         .Cap { until, .. } => until == core.HELD
         // Whatever it is at: what you chose since counts at once.

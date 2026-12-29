@@ -75,7 +75,7 @@ test "what you start goes to the captain, opens, and shows at the side" {
     assert m.w().asks[0].to == .Some(1) && m.at == ASKED
     assert m.says("Make it fast ") && m.says("And cheap too.")
     m.on(.New)
-    m.on(.Recall(.New))
+    m.on(.Leaf { to: .New, by: -1 })
     assert m.draft(.New) == "Make it fast. And cheap too."
 }
 

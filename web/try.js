@@ -26,11 +26,20 @@ export async function played(wasm) {
   }))
   return {
     ask, tick,
+    // A test may have it keep them.
+    Sends: class {
+      upload = {}; status = 400; responseText = 'This example keeps no files.'
+      open() {}
+      abort() { clearTimeout(this.over); this.onabort() }
+      send(file) {
+        if (globalThis.keeps) { this.status = 200; this.responseText = `[${file.name}](</example/files/1-${file.name}>)`; this.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 }) }
+        this.over = setTimeout(() => this.onload(), globalThis.keeps ?? 0)
+      }
+    },
     async fetch(path, { body, signal } = {}) {
       if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
       const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
       if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }
-      if (path.includes('/files/')) return new Response('This example keeps no files.', { status: 400 })
       const [ok, text] = ask(path.replace(/\?once=.*$/, ''), body ?? '')
       return new Response(text, { status: ok ? 200 : 409 })
     },

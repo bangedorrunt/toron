@@ -829,7 +829,7 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
 fn file(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "index.html" => "text/html; charset=utf-8"
-        "app.js" | "touch.js" | "read.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
+        "app.js" | "touch.js" | "read.js" | "write.js" | "icons.js" | "sw.js" => "text/javascript; charset=utf-8"
         "app.webmanifest" => "application/manifest+json"
         "icon.svg" => "image/svg+xml"
         "icon.png" => "image/png"

@@ -22,11 +22,12 @@ pub fn page(out: str) -> u8 needs { std.sys.Host } fails { Broken } {
         "<script type=\"application/wasm-base64\" id=\"play\">${coded(play)?}</script>"
         "<script type=\"module\">\nconst bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent), c => c.charCodeAt(0))"
         bare("try.js")?
-        "const toron = await played(bytes('play')).catch(why => { document.querySelector('.play span').textContent = 'This browser does not run it: ' + why.message; throw why }), fetch = toron.fetch"
+        "const toron = await played(bytes('play')).catch(why => { document.querySelector('.play span').textContent = 'This browser does not run it: ' + why.message; throw why }), fetch = toron.fetch, XMLHttpRequest = toron.Sends"
         "document.getElementById('fill').addEventListener('click', ev => { toron.fill(); ev.target.remove() })"
         bare("icons.js")?
         bare("touch.js")?
         bare("read.js")?
+        bare("write.js")?
         app
         "</script>\n</body>\n</html>\n"
     ]

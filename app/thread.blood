@@ -35,7 +35,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         within_bar(m)
         aloud_bar(m)
         el("button", "tail g lit", [icon("arrow-down")]).with("aria-label", "To the end").with("title", "To the end").when("click", .End).keyed("tail")
-        if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, .Thread { room: r.who.clone(), ask: t[0] }, hint, false)]).keyed("compose") }
+        if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
     ]
 }
 
@@ -210,7 +210,7 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
         let shown = m.open.any({ k => k == key }) != (how == "open" || how == "failed")
         if (steps > 0 || !open) && how != "off" && !only {
             let went = if bad > 0 { ", $bad of them failed" } else { "" }
-            let label: Vec<Node> = if open { [text("$name has worked for "), ticks(m, from), text("${if steps > 0 { ", ${count(steps, "step", "steps")}$went" } else { "" }}")] } else { [text("Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}$went" } else { "" }}")] }
+            let label: Vec<Node> = if open { [text("$name has worked for "), ticks(m, from), text("${if steps > 0 { "· ${count(steps, "step", "steps")}$went" } else { "" }}")] } else { [text("Worked for ${span(to - from)}${if steps > 0 { ", ${count(steps, "step", "steps")}$went" } else { "" }}")] }
             label.push(icon("chevron-right"))
             out.push(Bit { at: if open { from + 1 } else { to - 1 }, node: el("div", "msg", [
                 el("button", if shown { "fold open" } else { "fold" }, label).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key))
@@ -265,7 +265,7 @@ priv fn flowing(m: Model, at: i64, move n: Node) -> Node { if m.now - at < 4000 
 priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
     let w = r.world
     if w.open(a) && w.asks[a].parent is .None && !w.asks[a].after.is_empty() && w.open(w.asks[a].after[0]) {
-        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.asked[a].text)]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.asked[a].text)]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
     }
     let said = w.asks[a].text
     let when: Vec<Node> = [when_said(m, r.times.raised[a]), tool("copy", "Copy what you said", .Copy(said.clone()))]

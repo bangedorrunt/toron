@@ -35,6 +35,8 @@ pub struct Room {
     costs: Vec<(u64, u64, u64)> = []
     /// The files there are, as far as anybody asked, and what keys are kept.
     files: Vec<str> = []
+    /// What you wrote down for agents in your own folder on that machine, for all projects.
+    own: Vec<str> = []
     keys: Vec<str> = []
 }
 
@@ -88,14 +90,13 @@ pub enum To {
     Thread { room: str, ask: u64 }
     /// Back to whoever asked.
     Answer { room: str, ask: u64 }
+    /// In place of what you said and what waits its turn.
+    Waits { room: str, ask: u64 }
     /// To one agent, as news.
     Seat { room: str, seat: u64 }
     /// To the agent that wrote it: about row `row` of the changes in `program`.
     Line { room: str, program: u64, row: u64 }
 }
-
-@derive(std.Json)
-pub struct Draft { pub to: To, pub text: str }
 
 /// What is yours alone, and stays in your browser when the page is closed.
 @derive(std.Json)
@@ -106,8 +107,8 @@ pub struct Kept {
     pub set: Vec<core.Mark> = []
     /// What you quote, by where it goes.
     pub quotes: Vec<Quote> = []
-    /// What you wrote and put by, the last on top.
-    pub stash: Vec<str> = []
+    /// What you wrote and put by, the last first.
+    pub aside: Vec<Aside> = []
     /// Whose captain got a new thread last.
     pub room: str = ""
     pub seat: u64 = 0
@@ -193,7 +194,13 @@ pub struct Model {
     top: Option<(str, u64)> = .None
     top_at: i64 = 0
     /// What you last sent.
-    last: str = ""
+    /// Which of the words you sent before is in a field, and how it reads.
+    leaf: Option<(To, u64, str)> = .None
+    /// Files on their way, and what goes once they are there: where to, and whether it waits its turn.
+    fetching: Vec<Coming> = []
+    later: Option<(To, bool)> = .None
+    /// What you said and what waits its turn that you say in other words now.
+    edits: Option<(str, u64)> = .None
     /// What did not work, in words.
     pub word: str = ""
     /// What you just did to a thread, while it can be taken back.
@@ -211,6 +218,8 @@ pub struct Model {
     /// The threads you looked at, the last one first, and which of them is about to be opened.
     recent: Vec<Place> = []
     switcher: Option<u64> = .None
+    /// The threads that a number opens, while its key is held.
+    numbers: Vec<Place> = []
     /// The row under the mouse, and the row that the menu was opened from.
     rest: Option<Place> = .None
     row: Option<Place> = .None
@@ -588,11 +597,12 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
     // The machine it is for sleeps, or cannot be reached.
     if ok && text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
     match about {
-        .Words { to, text: words } => if !ok && m.draft(to) == "" { m.set_draft(to, words) }
+        .Words { to, text: words } => if !ok { let back = if to is .Waits { room, ask } { let r = m.room_of(room); let t = r.thread(ask) ?? return; To.Thread { room: room.clone(), ask: t[0] } } else { to }; if m.draft(back) == "" { m.set_draft(back, words) } }
         .Wish { hub, wish } => if ok { m.granted(hub, wish, std.json.decode<core.Done>(text) ?? core.Done.No { why: "the answer makes no sense here" }) } else if m.dialog.clone() is .Some(d) { d.busy = ""; m.dialog = .Some(d) }
         .Files(room) => if ok && m.room(room) is .Some(i) {
             m.rooms[i].files = []
-            for l in text.split("\n") { if l != "" { m.rooms[i].files.push(l.clone()) } }
+            m.rooms[i].own = []
+            for l in text.split("\n") { if l.starts_with("~/") { m.rooms[i].own.push(l.clone()) } else if l != "" { m.rooms[i].files.push(l.clone()) } }
             if m.find is .Some(f) { let was = f.text.clone(); m.seek(was) }
         }
         .Coming(when) => if m.plot.clone() is .Some(p) && p.when() == when {
@@ -668,18 +678,8 @@ fn Model.list(mut m: Model, hub: str, harness: str) {
 
 // What is yours
 
-fn Model.draft(m: Model, to: To) -> str {
-    for d in m.kept.drafts { if d.to == to { return d.text.clone() } }
-    ""
-}
-
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
 fn Model.hands(mut m: Model, what: str) { m.hand = what.clone(); m.hand_at += 1 }
-
-fn Model.set_draft(mut m: Model, to: To, text: str) {
-    m.kept.drafts.retain({ d => d.to != to })
-    if text != "" { m.kept.drafts.push(Draft { to: to.clone(), text: text.clone() }) }
-}
 
 /// Goes on where you were in this browser.
 pub fn Model.again(mut m: Model, move k: Kept) {
@@ -700,7 +700,7 @@ pub fn Model.beside(mut m: Model, move k: Kept) {
 pub fn Model.keep(m: Model) -> str {
     let k = m.kept.clone()
     k.drafts.retain({ d => secret_in(d.text) is .None })
-    k.stash.retain({ s => secret_in(s) is .None })
+    k.aside.retain({ a => secret_in(a.text) is .None })
     k.quotes.retain({ q => secret_in(q.text) is .None && secret_in(q.remark) is .None })
     std.json.encode(k)
 }

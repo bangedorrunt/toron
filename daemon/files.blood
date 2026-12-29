@@ -39,6 +39,18 @@ pub fn code_of(repo: str, path: str) -> str needs { std.sys.Process } fails { Re
     text
 }
 
+/// The skills and commands that you wrote down for agents in your own folder.
+pub fn own_notes(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in [".claude/skills", ".agents/skills", ".config/opencode/skills", ".pi/agent/skills"] {
+        for e in std.sys.Fs.list("$home/$dir") ?? [] { if std.sys.Fs.exists("$home/$dir/${e.name}/SKILL.md") ?? false { out.push("~/$dir/${e.name}/SKILL.md") } }
+    }
+    for dir in [".claude/commands", ".config/opencode/commands", ".pi/agent/prompts"] {
+        for e in std.sys.Fs.list("$home/$dir") ?? [] { if e.name.ends_with(".md") { out.push("~/$dir/${e.name}") } }
+    }
+    out
+}
+
 /// The kept file that `path` means, if it is one.
 pub fn kept(house: str, path: str) -> Option<str> {
     if !path.starts_with("$house/files/") { return .None }

@@ -304,3 +304,97 @@ test "a thread opens where you left it, and a button leads to its end" { provide
         b.waits("$chat.scrollHeight - $chat.scrollTop - $chat.clientHeight < 30 && !document.querySelector('.tail.up')")?
     }
 } }
+
+// How you write
+
+priv const SHIFT: str = "\u{E008}"
+priv const ENTER: str = "\u{E007}"
+priv const FIELD: str = "document.querySelector('.compose textarea, .hero textarea')"
+
+/// That the field says just these words.
+priv fn has(words: str) -> str { "${FIELD}?.value === ${std.json.encode(words)}" }
+
+test "a list goes on by itself, its lines go in and out, and marks go round what is chosen" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("New thread"))?
+    b.press(FIELD)?
+    b.types("1. one")?
+    b.holds(SHIFT, ENTER, 1)?
+    b.types("two")?
+    b.waits(has("1. one\n2. two"))?
+    b.types("\u{E004}")?
+    b.waits(has("1. one\n   1. two"))?
+    b.holds(SHIFT, "\u{E004}", 1)?
+    b.waits(has("1. one\n2. two"))?
+    // An empty one ends the list.
+    b.holds(SHIFT, ENTER, 2)?
+    b.waits(has("1. one\n2. two\n"))?
+    b.types("word")?
+    b.holds(SHIFT, "\u{E012}", 4)?
+    b.holds(CONTROL, "b", 1)?
+    b.waits("${has("1. one\n2. two\n**word**")} && ${FIELD}.value.slice(${FIELD}.selectionStart, ${FIELD}.selectionEnd) === 'word'")?
+    b.types("`")?
+    b.waits(has("1. one\n2. two\n**`word`**"))?
+    b.picture("writing")?
+    // The browser takes it back a step at a time, as anything you type.
+    b.holds(CONTROL, "z", 1)?
+    b.waits(has("1. one\n2. two\n**word**"))?
+} }
+
+test "what you sent comes back from an empty field, and the arrows go through long words first" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let long = std.text.join(["word $n" for n in 0..60u64], " ")
+    b.press(named("New thread"))?
+    b.press(FIELD)?
+    b.types("$long$ENTER")?
+    b.waits("document.querySelector('.compose textarea')?.value === ''")?
+    b.press(FIELD)?
+    b.types("\u{E013}")?
+    b.waits("${FIELD}.value.startsWith('word 0 word 1') && ${FIELD}.scrollHeight > 60")?
+    // Two lines up it is still the same, with the cursor higher.
+    let at = b.js("return String(${FIELD}.selectionStart)")?
+    b.types("\u{E013}")?
+    assert b.is("${FIELD}.value.endsWith('word 59') && ${FIELD}.selectionStart < $at")?
+    // On the last line again, the way forth leads back to nothing.
+    b.types("\u{E015}\u{E015}")?
+    b.waits("${FIELD}.value === ''")?
+} }
+
+/// A file that a hand lets fall on `on`.
+priv fn falls(name: str, on: str) -> str { "const d = new DataTransfer(); d.items.add(new File(['x'], '$name')); for (const k of ['dragover', 'drop']) $on.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d }))" }
+
+test "a file shows how far it is, goes along with what you say, and falls on a thread of the list too" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let _ = b.js("window.keeps = 1500")?
+    let _ = b.js(falls("notes.txt", "document.querySelector('.chat')"))?
+    b.waits("document.querySelector('.clip')?.innerText.includes('50%')")?
+    b.types("Read this$ENTER")?
+    b.picture("file-coming")?
+    // It waits for the file, and then both are there.
+    b.waits("[...document.querySelectorAll('.say')].pop()?.innerText.includes('Read this') && [...document.querySelectorAll('.say')].pop().innerText.includes('notes.txt') && !document.querySelector('.clip')")?
+    let _ = b.js("window.keeps = 60000")?
+    let _ = b.js(falls("slow.bin", "document.querySelector('.chat')"))?
+    b.press(named("Stop slow.bin"))?
+    b.waits("!document.querySelector('.clip')")?
+    let _ = b.js("window.keeps = 0")?
+    let _ = b.js(falls("other.txt", thread("Move the nightly job")))?
+    b.waits("document.querySelector('.clip')?.innerText.includes('other.txt') && document.querySelector('.page').innerText.includes('Move the nightly job')")?
+    b.picture("file-there")?
+} }
+
+test "a link brings words for a new thread, and the numbers of the threads show while the key is held" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("location.hash = '#ask=Look%20at%20the%20tests&in=quay'")?
+    b.waits("${FIELD}?.value === 'Look at the tests' && document.querySelector('.hero').innerText.includes('quay')")?
+    let _ = b.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true }))")?
+    b.waits("document.querySelectorAll('.card .jump').length > 2")?
+    b.picture("numbers")?
+    let name = b.js("return [...document.querySelectorAll('.card')].find(c => c.querySelector('.jump')?.innerText === '2').querySelector('.t').innerText")?
+    b.holds(CONTROL, "2", 1)?
+    b.waits("document.querySelector('.chat') && document.querySelector('.card.on .t')?.innerText === ${std.json.encode(name)} && !document.querySelector('.jump')")?
+} }

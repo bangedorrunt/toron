@@ -136,6 +136,17 @@ priv fn ready(name: str, there: bool) -> Node { if there { el("span", "", [icon(
 
 // The box to type in
 
+/// What Enter does with the other key: it sends where Enter alone does not. A new thread begins while you stay, with
+/// nobody at work you go on to the next one, and else it is the other way to say it.
+priv fn Model.with_mod(m: Model, to: To) -> Msg {
+    if m.pref("enter") == "mod" { return .Send(to.clone()) }
+    match to {
+        .New => .SendOn { to: to.clone(), then: "stay" }
+        .Thread { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) && r.stands(t, r.waits()) is .Work { .Other(to.clone()) } else { .SendOn { to: to.clone(), then: "next" } } }
+        _ => .Other(to.clone())
+    }
+}
+
 /// Where you type. `big` is the one a thread begins with.
 fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let draft = m.draft(to)
@@ -149,27 +160,36 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
             btn("Leave it in", "sm", .LeaveKey(to.clone()))
         ]).keyed("key"))
     }
+    if to is .Waits { room, ask } {
+        let begun = m.room_of(room).world.may_start(ask)
+        kids.push(el("div", "keyed", [icon(if begun { "clock" } else { "pencil" }), words("span", "grow", if begun { "It has begun by now. What you write here comes after it." } else { "You say what waits its turn in other words." }), btn("Leave it as it is", "sm", .Asis)]).keyed("waits"))
+    }
     let cites = m.cites(to)
-    let bare = cites.is_empty()
-    if !bare { kids.push(el("div", "cites", cites).keyed("cites")) }
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", if m.pref("enter") == "mod" { .Send(to.clone()) } else { .Other(to.clone()) })]
+    if !cites.is_empty() { kids.push(el("div", "cites", cites).keyed("cites")) }
+    let base = m.room_of(m.goes(to)).base()
+    let clips = m.clips(to, base)
+    if !clips.is_empty() { kids.push(el("div", "clips", clips).keyed("clips")) }
+    let bare = m.blank(to)
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
     if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
-    if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to.clone()))) }
+    on.push(("file", .File { to: to.clone(), said: "" }))
+    for (key, by) in [("ArrowUp", -1i64), ("ArrowDown", 1)] { if m.may_leaf(to, by) { on.push((key.clone(), .Leaf { to: to.clone(), by })) } }
+    if to is .New { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "stay" })) } else if to is .Thread { .. } { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "new" })) }
     let field: Vec<(str, str)> = [("rows", if big { "3" } else { "1" }), ("placeholder", hint.clone()), ("aria-label", hint.clone()), ("value", draft.clone())]
     if big { field.push(("autofocus", "")) }
     kids.push(Node.El(El { tag: "textarea", attrs: field, on }).keyed("field"))
-    let bar: Vec<Node> = [el("button", "tool", [icon("paperclip")]).with("aria-label", "Attach a file").with("title", "Attach a file").with("data-attach", m.room_of(m.goes(to)).base())]
+    let bar: Vec<Node> = [el("button", "tool", [icon("paperclip")]).with("aria-label", "Attach a file").with("title", "Attach a file").with("data-attach", base)]
     let (room, seat) = m.about()
     let r = m.room_of(room)
     let stop = false
-    if to is .New | .Thread { .. } && seat != 0 {
+    if to is .New | .Thread { .. } | .Waits { .. } && seat != 0 {
         let one = r.world.seats[seat]
         let name: Vec<Node> = [face(one.name, "s"), words("b", "", one.name)]
         if big { name.push(words("span", "cut", "in ${r.name}")) }
         if big { name.push(icon("chevron-down")); bar.push(el("button", "pk", name).with("title", "Who gets this").when("click", .Menu(.Who))) } else { bar.push(el("span", "pk", name)) }
         if big { bar.push(el("button", if m.plan { "pk lit-on" } else { "pk" }, [icon("list-checks"), words("span", "wide", "Plan first")]).with("aria-label", "Plan first").with("aria-pressed", if m.plan { "true" } else { "false" }).with("title", "Nobody starts before you have seen the plan").when("click", .Plan)) }
         bar.push(el("span", "grow", []))
-        if !m.kept.stash.is_empty() { bar.push(el("button", "pk", [icon("bookmark"), text("${m.kept.stash.len()}")]).with("title", if draft == "" { "Take back what you put by last" } else { "Put this by too" }).with("aria-label", "Put by: ${m.kept.stash.len()}").when("click", .Stash(to.clone()))) }
+        if !m.kept.aside.is_empty() { bar.push(el("button", "pk", [icon("bookmark"), text("${m.kept.aside.len()}")]).with("title", if bare { "What you put by" } else { "Put this by too" }).with("aria-label", "Put by: ${m.kept.aside.len()}").when("click", .Stash(to.clone()))) }
         // On a phone the name of the model is enough to get to all of it.
         let slot = Slot.Seat { room: r.who.clone(), seat, field: "model" }
         let all = m.efforts(r.hub, one.model)
@@ -177,9 +197,9 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
         bar.push(el("button", "pk model", [words("span", "cut", m.model_words(r.hub, core.bare(one.model))), if all.is_empty() { icon("chevron-down") } else { el("span", "phoneonly", [bars(effort, all)]) }]).with("title", "What ${one.name} runs on").with("aria-haspopup", "dialog").when("click", .Runs(slot)))
         if !all.is_empty() { bar.push(el("button", "pk wide think", [bars(effort, all), words("span", "lvl", if effort == "" { "Thinks" } else { effort_word(effort) }), icon("chevron-down")]).with("title", "How hard ${one.name} thinks: ${std.text.lower(effort_word(effort))}").when("click", .Menu(.Effort))) }
         bar.push(el("button", "pk crewed", [icon("users"), words("span", "wide", if one.crew.is_empty() { "no crew" } else { "${core.size(one.crew)} crew" }), words("span", "phoneonly", "${core.size(one.crew)}")]).with("title", "How many work at once, and on what").when("click", .Menu(.Crew)))
-        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && bare && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
+        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && bare && !(to is .Waits { .. }) && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
     } else { bar.push(el("span", "grow", [])) }
-    if !stop { bar.push(el("button", if draft.trim() == "" && bare { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
+    if !stop { bar.push(el("button", if bare { "go off" } else { "go" }, [if m.later is .Some(l) && l.0 == to { icon("loader-circle", "spin") } else { icon("arrow-up") }]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
     // How it will read, once there is more to it than words.
     let shown = if m.pref("preview") == "yes" && (draft.contains("`") || draft.contains("**") || draft.contains("](") || draft.contains("\n- ") || draft.starts_with("- ")) { html_of(draft) } else { "" }
     if shown != "" { kids.push(html("div", "preview md", shown).keyed("preview")) }
@@ -208,6 +228,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
     match what {
         .Runs => { let at = m.slot.clone() ?? return text(""); return el("div", "float", [el("div", "shade", []).when("click", .Shut), runs_menu(m, at)]).keyed("menu") }
         .Effort => rows = effort_menu(m, slot)
+        .Aside => rows = m.asides()
         .Who => {
             for x in m.rooms { for s in x.captains() { rows.push(pick(x.world.seats[s].name, "captain of ${x.name}", x.who == room && s == seat, .Who { room: x.who.clone(), seat: s })) } }
             rows.push(pick("New captain", "", false, .Go(.Fresh { room: room.clone() })))

@@ -119,8 +119,8 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
-    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place"].any({ x => x == name }) { msg.saying(value) } else { msg })
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "linked" => .Linked { text: "", project: "" }, "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "file", "linked"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
 
@@ -196,6 +196,21 @@ pub fn called(handle: u64, link: [u8]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.reply = p.model.called(std.text.from_utf8_lossy(link))
+    p.reply.len().to_u32()
+}
+
+/// What a key does to words you write, with `start` to `end` of them chosen: `on` begins the next line, `in` and `out`
+/// move lines of a list, and any other is a mark round them. Empty when it does nothing of its own.
+@export("page_writes")
+pub fn writes(handle: u64, text: [u8], start: u32, end: u32, how: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    let text = std.text.from_utf8_slice(text) ?? return 0u32
+    let how = std.text.from_utf8_slice(how) ?? return 0u32
+    let (a, b) = (start.to_u64(), end.to_u64())
+    if a > b || b > text.len() { return 0u32 }
+    let edit: Option<flow.Edit> = match how { "on" => if a == b { flow.new_item(text, a) ?? flow.new_quote(text, a) } else { .None }, "in" => flow.move_items(text, a, b, true), "out" => flow.move_items(text, a, b, false), _ => .Some(flow.marks(text, a, b, how)) }
+    p.reply = if edit is .Some(e) { std.json.encode(e) } else { "" }
     p.reply.len().to_u32()
 }
 

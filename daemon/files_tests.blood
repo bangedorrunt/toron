@@ -1,0 +1,14 @@
+namespace toron
+
+test "the skills and commands in your own folder are named, and nothing else in it" {
+    provide { std.sys.MemFs } {
+        for (at, text) in [(".claude/skills/tidy/SKILL.md", "x"), (".claude/skills/half/notes.md", "x"), (".claude/commands/ship.md", "x"), (".claude/commands/ship.sh", "x"), (".agents/skills/draw/SKILL.md", "x"), (".config/opencode/commands/review.md", "x"), (".ssh/id.md", "x")] {
+            std.sys.Fs.make_dir_all("/h/${at[..std.text.rfind(at, "/") ?? 0]}")?
+            std.sys.Fs.write_atomic("/h/$at", std.bytes.of_str(text))?
+        }
+        let all = own_notes("/h")
+        all.sort()
+        assert all == ["~/.agents/skills/draw/SKILL.md", "~/.claude/commands/ship.md", "~/.claude/skills/tidy/SKILL.md", "~/.config/opencode/commands/review.md"]
+        assert own_notes("/nobody").is_empty()
+    }
+}

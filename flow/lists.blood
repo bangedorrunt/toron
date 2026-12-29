@@ -3,7 +3,7 @@
 namespace flow
 
 /// The text from `start` to `end` becomes `words`, and the cursor stands at `at` then.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Edit { pub start: u64, pub end: u64, pub words: str, pub at: u64 }
 
 @derive(Copy, Eq)
@@ -344,4 +344,30 @@ priv fn Moving.along(mut m: Moving, line: u64, deep: i64, up: u64) {
     let from = m.start(line)
     m.now = "${m.now[..from]}${spaces(deep + by)}${m.now[from + indent_of(m.now[from..]).len()..]}"
     m.shifted(line)
+}
+
+/// A new line of a quote, or the end of one with nothing on its last line.
+pub fn new_quote(text: str, at: u64) -> Option<Edit> {
+    let from = if { let i: Option<u64> = try std.text.rfind(text[..at], "\n"); i } is .Some(i) { i + 1 } else { 0 }
+    let line = text[from..at].clone()
+    if !line.starts_with(">") { return .None }
+    if line.trim() == ">" { return .Some(Edit { start: from, end: at, words: "", at: from }) }
+    .Some(Edit { start: at, end: at, words: "\n> ", at: at + 3 })
+}
+
+/// Puts `mark` round what is chosen, or takes it away where it is; with nothing chosen it stands ready round the place.
+/// What was chosen stays chosen: it begins at `at` then.
+pub fn marks(text: str, start: u64, end: u64, mark: str) -> Edit {
+    let n = mark.len()
+    // Spaces at the edges stay outside, or the mark is none.
+    let (a, b) = (start, end)
+    while a < b && text[a..].starts_with(" ") { a += 1 }
+    while b > a && text[..b].ends_with(" ") { b -= 1 }
+    if a == b { a = start; b = start }
+    let within = text[a..b].clone()
+    // One star is not half of two.
+    let twice = mark == "*" && (text[..a].ends_with("**") && !text[..a].ends_with("***") || within.starts_with("**") && !within.starts_with("***"))
+    if !twice && text[..a].ends_with(mark) && text[b..].starts_with(mark) { return Edit { start: a - n, end: b + n, words: within, at: a - n } }
+    if !twice && within.len() > 2 * n && within.starts_with(mark) && within.ends_with(mark) { return Edit { start: a, end: b, words: within[n..within.len() - n].clone(), at: a } }
+    Edit { start: a, end: b, words: "$mark$within$mark", at: a + n }
 }

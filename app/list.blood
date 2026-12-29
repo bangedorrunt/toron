@@ -6,7 +6,7 @@ namespace app
 
 const TAKE_BACK: i64 = 5_000
 
-struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", until: i64 }
+struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", files: Vec<str> = [], until: i64 }
 /// What was noted under `key` before, and what is now.
 struct Was { hub: str, key: str, was: str, now: str }
 
@@ -25,7 +25,7 @@ fn Model.notes_it(mut m: Model, hub: str, key: str, value: str, what: str) {
 
 /// The same thing done to one more thread is taken back together with the first.
 fn Model.did(mut m: Model, move u: Undone) {
-    if m.undo.clone() is .Some(old) && old.until > m.now && old.what == u.what && u.draft == "" && !u.was.is_empty() {
+    if m.undo.clone() is .Some(old) && old.until > m.now && old.what == u.what && u.draft == "" && u.files.is_empty() && !u.was.is_empty() {
         let all = old.was.clone()
         for w in u.was { all.push(w.clone()) }
         u.was = all
@@ -42,13 +42,13 @@ fn Model.takes_back(mut m: Model) {
     let u = m.undoes() ?? return
     m.undo = .None
     for w in u.was { if m.noted(w.hub, w.key) == w.now { m.remember(w.hub, w.key, w.was) } }
-    if u.draft != "" && m.draft(.New) == "" { m.set_draft(.New, u.draft) }
+    if (u.draft != "" || !u.files.is_empty()) && m.draft(.New) == "" && m.files_to(.New).is_empty() { m.writes(.New, u.draft, u.files) }
 }
 
 fn undone(m: Model) -> Node {
     let u = m.undoes() ?? return text("")
     let kids: Vec<Node> = [words("span", "grow cut", if u.n > 1 { "${u.what}: ${u.n}" } else { u.what })]
-    if !u.was.is_empty() || u.draft != "" { kids.push(btn("Take it back", "sm ghost", .TakeBack)) }
+    if !u.was.is_empty() || u.draft != "" || !u.files.is_empty() { kids.push(btn("Take it back", "sm ghost", .TakeBack)) }
     el("div", "undone g thick", kids).with("role", "status").with("data-until", "${u.until}").keyed("undone")
 }
 
@@ -368,7 +368,7 @@ fn side(m: Model) -> Node {
         open.push(card(m, r, t, how, mark))
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
-    if m.draft(.New).trim() != "" && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
+    if (m.draft(.New).trim() != "" || !m.files_to(.New).is_empty()) && !(m.at is .Home { .. }) { let _ = try open.insert(0, begun(m)) }
     for (hub, key, back) in m.returned() {
         let one = el("div", "card back-again", [
             el("div", "", [stood("warn", "undo-2", "${back.from} did not take it")])
@@ -461,6 +461,7 @@ fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
     for d in m.kept.drafts {
         let there = match d.to { .Thread { room, ask } | .Answer { room, ask } => room == r.who && t.contains(r.world.root(ask)), _ => false }
         if there && d.text.trim() != "" { return first_line(d.text.trim()) }
+        if there && !d.files.is_empty() { return count(d.files.len(), "file", "files") }
     }
     ""
 }
@@ -469,7 +470,7 @@ fn Model.unsent(m: Model, r: Room, t: Vec<u64>) -> str {
 priv fn begun(m: Model) -> Node {
     el("div", "swipe", [el("div", "acts", []), el("div", "card", [
         el("div", "top-of", [stood("faint", "pencil", "Not sent yet"), el("span", "grow", []), tool("x", "Let these words go", .Discard, "little")])
-        words("button", "t cut", first_line(m.draft(.New).trim())).when("click", .New)
+        words("button", "t cut", if m.draft(.New).trim() == "" { count(m.files_to(.New).len(), "file", "files") } else { first_line(m.draft(.New).trim()) }).when("click", .New)
     ])]).keyed("begun")
 }
 
@@ -490,7 +491,9 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     let top_of: Vec<Node> = if m.shows("project") { [badge(m, r), words("span", "grow cut", r.name)] } else { [words("span", "grow", "")] }
     if note.pin { top_of.push(icon("pin")) }
     if m.shows("age") && !(how is .Done && mark != "") { top_of.push(words("span", "num", ago(m.now, r.moved(t)))) }
-    top_of.push(stands)
+    let number: Option<u64> = .None
+    for i in 0..m.numbers.len() { if m.numbers[i] == place { number = .Some(i + 1) } }
+    top_of.push(if number is .Some(n) { words("kbd", "jump", "$n") } else { stands })
     let below: Vec<Node> = []
     let seat = r.captain_of(t)
     if m.shows("captain") { if seat is .Some(s) { let name = r.world.seats[s].name; below.push(face(name, "s")); below.push(words("span", "cut", name)) } else { below.push(words("span", "cut", "no captain any more")) } }

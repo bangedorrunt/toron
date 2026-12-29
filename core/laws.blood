@@ -171,9 +171,9 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
     }
     if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.tried_by(ask, by) is .Some(_) && !now.open(ask) { return .Some("nobody hears that it is done before it was tried") }
     if x is .Answer { ask, ok, .. } && was.asks[ask].kind is .Trial && was.asks[ask].parent is .Some(p) && (now.open(p) == ok && !(ok && was.asks[p].below > 1) || !ok && now.asks[p].told) { return .Some("a verdict ends it or brings it back") }
-    for a in 0..was.asks.len() { if was.asks[a].text != now.asks[a].text && !(x is .Go { ask, words } && ask == a && words == now.asks[a].text && was.asker(a) == .Some(YOU) && !was.may_start(a)) { return .Some("what was said stays as it was said once somebody has it") } }
+    for a in 0..was.asks.len() { if !now.asks[a].text.starts_with(was.asks[a].text) && !(x is .Ask { by: YOU, parent: .Some(p), to: .None, kind: .Note, text, .. } && p == a && text == now.asks[a].text && was.asker(a) == .Some(YOU) && !was.may_start(a)) { return .Some("what was said stays as it was said, and is at most added to, once somebody has it") } }
     if x is .Drop { ask, .. } && !was.may_start(ask) && was.asks[ask].after.any({ b => now.open(b) }) { for b in 0..was.asks.len() { if was.asks[b].after.contains(ask) && now.open(b) && now.may_start(b) { return .Some("what is taken back lets nothing in before its turn") } } }
-    if !(x is .Go { .. }) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
+    if !(x is .Go(_)) { for a in 0..was.asks.len() { if was.asks[a].held && !now.asks[a].held { return .Some("only you let a plan start") } } }
     if x is .Answer { by, ask, .. } && by != YOU { for a in 0..was.asks.len() { if a != ask && was.asks[a].yours && was.open(a) && !now.open(a) { return .Some("what you say is answered, and not passed over") } } }
     if x is .Routine(.Decided(does)) {
         let more = now.asks.len() - was.asks.len()

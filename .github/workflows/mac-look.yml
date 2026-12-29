@@ -1,0 +1,27 @@
+# Looks at why one play does not end on a Mac. It is here for as long as that is not known.
+name: Mac look
+on: { push: { branches: ["claude/**"] } }
+permissions: { contents: read }
+jobs:
+  look:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch && blood build daemon -o /tmp/toron
+      - run: |
+          date; (blood test trials --release --timeout 280 -k "SC-24" > /tmp/play.log 2>&1; echo over >> /tmp/play.log) &
+          for n in $(seq 60); do sleep 5; if ls -d /tmp/toron-trial-* >/dev/null 2>&1; then break; fi; done
+          for n in 1 2 3 4 5 6; do
+            sleep 25; echo "== $n"; date; grep -c . /tmp/play.log; tail -3 /tmp/play.log
+            ps -Awwo pid,ppid,etime,time,stat,command | grep -i "toron\|cohort\|bin/mine\|me /" | grep -v grep | cut -c1-260
+          done
+          for p in $(ps -Awwo pid=,command= | grep "toron serve\|cohort.bin" | grep -v "grep\|sh -c" | awk '{print $1}'); do echo "== $p"; sample "$p" 2 2>/dev/null | head -90 | cut -c1-220; lsof -nP -p "$p" 2>/dev/null | grep -i "tcp\|pipe" | head -20; done
+          for d in /tmp/toron-trial-*; do ls -la "$d" "$d"/repo/.toron 2>/dev/null | head -40; tail -c 3000 "$d/up"; tail -c 3000 "$d"/repo/.toron/log 2>/dev/null | cut -c1-600; done
+          tail -20 /tmp/play.log
+        env: { TORON: /tmp/toron }

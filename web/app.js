@@ -1,9 +1,10 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
-// not decided here; how it moves is in `touch.js`, and how a thread is read in `read.js`.
+// not decided here; how it moves is in `touch.js`, how a thread is read in `read.js`, and how you write in `write.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
 import { reads } from './read.js'
+import { edge, edits, writes } from './write.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -20,7 +21,7 @@ export function make(node) {
 }
 
 // Classes that say how something moves right now; the app knows nothing of them.
-const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near']
+const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near', 'drop']
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
@@ -141,6 +142,7 @@ export async function open(wasm, root, out) {
     kept: text => tell('kept', text),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
     called: link => read(lend([link], (p, n) => e.page_called(app, p, n))),
+    writes: (text, from, to, how) => { const said = read(lend([text, how], (p, n, q, m) => e.page_writes(app, p, n, from, to, q, m))); return said ? JSON.parse(said) : null },
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
@@ -158,32 +160,6 @@ export async function open(wasm, root, out) {
 
 // ---- hands on it --------------------------------------------------------------------------------
 
-// Files that are pasted, dropped or picked, and very long text, are kept by the daemon; the field gets
-// the words that speak of them.
-const LONG = 6000
-async function attach(field, files, tell) {
-  const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
-  for (const file of files) {
-    const name = (file.name || 'file').replace(/[^\w.-]/g, '_')
-    const res = await fetch(`${to}/files/${name}`, { method: 'POST', body: file }).catch(() => null)
-    if (!res?.ok) { tell(!res ? 'toron does not answer. The file is not attached.' : res.status === 413 ? `${file.name} is too big: 20 MB is the most.` : await res.text()); continue }
-    const word = await res.text(), at = field.selectionEnd ?? field.value.length, text = field.value
-    const put = (at && text[at - 1] !== '\n' ? '\n' : '') + word + '\n'
-    field.value = text.slice(0, at) + put + text.slice(at)
-    field.selectionStart = field.selectionEnd = at + put.length
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  }
-  field.focus()
-}
-
-// Writes words where the cursor is.
-function put_in(field, words) {
-  const at = field.selectionStart ?? field.value.length, to = field.selectionEnd ?? at
-  field.value = field.value.slice(0, at) + words + field.value.slice(to)
-  field.selectionStart = field.selectionEnd = at + words.length
-  field.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
 
@@ -194,36 +170,14 @@ async function copied(b) {
   b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
 }
 
-export function listen(root, app, tell = () => {}) {
-  const near = el => el.closest?.('.comp')?.querySelector('textarea')
-  root.addEventListener('paste', ev => {
-    const field = near(ev.target), data = ev.clipboardData
-    if (!field || !data) return
-    const text = data.getData('text/plain'), files = [...data.files]
-    // A link to a thread of this app says which one it is, in words that an agent understands.
-    const known = !files.length && /^\S+#thread=\S+$/.test(text.trim()) && app.called(text.trim())
-    if (known) { ev.preventDefault(); return put_in(field, known) }
-    if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
-    if (!files.length) return
-    ev.preventDefault(); attach(field, files, tell)
-  })
-  root.addEventListener('dragover', ev => { if (near(ev.target)) ev.preventDefault() })
-  root.addEventListener('drop', ev => {
-    const field = near(ev.target)
-    if (field && ev.dataTransfer?.files.length) { ev.preventDefault(); attach(field, [...ev.dataTransfer.files], tell) }
-  })
+export function listen(root, app) {
   root.addEventListener('click', ev => {
     // A server of a project is on the machine that this page comes from.
     const port = ev.target.closest('a[data-port]')
     if (port) port.href = `http://${location.hostname}:${port.dataset.port}/`
     const link = ev.target.closest('a[href]')
     if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
-    const field = ev.target.closest('[data-attach]') && near(ev.target)
-    if (field) {
-      const pick = Object.assign(document.createElement('input'), { type: 'file', multiple: true })
-      pick.addEventListener('change', () => attach(field, [...pick.files], tell))
-      return pick.click()
-    }
+    if (ev.target.closest('[data-halt], [data-attach]')) return
     const copy = ev.target.closest('.copy')
     if (copy) return copied(copy)
     move.pressed(ev.target.closest('button'))
@@ -248,16 +202,27 @@ export function listen(root, app, tell = () => {}) {
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
     const mod = ev.metaKey || ev.ctrlKey
+    const box = ev.target.matches?.('.comp textarea'), key = named(ev)
+    // The numbers of the threads show while that key is held.
+    clearTimeout(holds)
+    if (/^(Control|Meta)$/.test(ev.key)) holds = setTimeout(() => app.event('key', null, 'hold'), 200)
     if (typing && ev.key === 'Enter' && ev.shiftKey && !mod && app.event('shift+Enter', ev.target)) return ev.preventDefault()
-    if (typing && ev.key === 'Enter' && mod) { if (app.event('mod+Enter', ev.target)) ev.preventDefault(); return }
-    if (typing && ev.key.length > 1 && !ev.shiftKey && !line && app.event(ev.key, ev.target)) return ev.preventDefault()
+    if (typing && ev.key === 'Enter' && mod) { if (app.event(key, ev.target) || app.event('key', null, key)) ev.preventDefault(); return }
+    // Up and down go through the words first.
+    const stays = box && /^Arrow(Up|Down)$/.test(ev.key) && !edge(ev.target, ev.key === 'ArrowUp')
+    if (typing && ev.key.length > 1 && !ev.shiftKey && !ev.altKey && !line && !stays && app.event(ev.key, ev.target)) return ev.preventDefault()
+    if (box && !mod && !ev.altKey && (ev.key === 'Enter' && edits(ev.target, app, 'on') || ev.key === 'Tab' && edits(ev.target, app, ev.shiftKey ? 'out' : 'in'))) return ev.preventDefault()
+    const mark = box && ev.target.selectionStart !== ev.target.selectionEnd && { 'mod+b': '**', 'mod+i': '*', 'mod+e': '`' }[key]
+    if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
-    const key = named(ev)
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
-    if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
+    if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) app.event('key', null, 'lift') })
+  let holds = 0
+  const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
+  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
+  addEventListener('blur', lift)
 }
 
 // ---- the daemons --------------------------------------------------------------------------------
@@ -363,8 +328,15 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   if (was) app.kept(was)
   app.keep = text => store(s => s.setItem('toron', text))
   app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
-  // An address of this app can lead to one of its threads.
-  const lead = () => { if (/^#thread=/.test(location.hash)) { const to = location.hash; history.replaceState(history.state, '', location.pathname); app.event('open', null, to) } }
+  // An address of this app can lead to one of its threads, or bring words along for a new one.
+  const lead = () => {
+    const to = location.hash
+    if (!/^#(thread|ask)=/.test(to)) return
+    history.replaceState(history.state, '', location.pathname)
+    if (to.startsWith('#thread=')) return app.event('open', null, to)
+    const said = new URLSearchParams(to.slice(1))
+    app.event('linked', null, `${(said.get('in') ?? '').replace(/\s+/g, ' ')}\n${said.get('ask')}`)
+  }
   addEventListener('hashchange', lead); lead()
   // Another window of this browser wrote there: this one goes on from that, so that neither undoes the other's.
   addEventListener('storage', ev => { if (ev.key === 'toron' && ev.newValue) app.beside(ev.newValue) })
@@ -402,7 +374,8 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   app.streams = follows(app)
   moves(root, app)
   reads(root, app, move)
-  listen(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
+  writes(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
+  listen(root, app)
   app.draw()
   follow(app, tell, () => rings().catch(() => {}))
   setInterval(app.clock, 10000)

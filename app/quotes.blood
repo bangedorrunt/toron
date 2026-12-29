@@ -38,6 +38,8 @@ fn Model.whole(m: Model, to: To) -> str {
     }
     let draft = m.draft(to).trim()
     if draft != "" { parts.push(draft.clone()) }
+    let files = m.files_to(to)
+    if !files.is_empty() { parts.push(std.text.join(files, "\n")) }
     std.text.join(parts, "\n\n")
 }
 

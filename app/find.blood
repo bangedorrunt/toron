@@ -119,6 +119,16 @@ fn around(text: str, i: u64) -> str {
     "${if from > 0 { "…" } else { "" }}${std.text.join(std.text.split_whitespace(text[from..to]), " ")}${if to < text.len() { "…" } else { "" }}"
 }
 
+/// Whether `path` is a skill or a command that agents know, and its name.
+fn told_of(path: str) -> Option<(str, str)> {
+    let p = path.split("/")
+    if p.len() < 3 { return .None }
+    let (last, dir) = (p[p.len() - 1].clone(), p[p.len() - 2].clone())
+    if last == "SKILL.md" && p[p.len() - 3] == "skills" { return .Some(("skill", dir)) }
+    if last.ends_with(".md") && (dir == "commands" || dir == "command" || dir == "prompts") && p[p.len() - 3].starts_with(".") || last.ends_with(".md") && path.starts_with("~/") && (dir == "commands" || dir == "prompts") { return .Some(("command", last[..last.len() - 3].clone())) }
+    .None
+}
+
 /// What a `/` offers in the field for `to`, as far as `text` fits.
 pub fn Find.doing(m: Model, to: To, text: str) -> Find {
     let room = m.goes(to)
@@ -133,22 +143,22 @@ pub fn Find.doing(m: Model, to: To, text: str) -> Find {
         all.push(m.deed("Run ${one.name}", if one.about == "" { "Workflow" } else { first_line(one.about) }, "list-checks", if asks { .Go(.Recipe { room: room.clone(), id: .Some(i) }) } else { .Cook { room: room.clone(), does: .Start { id: i, given: [], to: .None } } }))
     }
     for (name, command) in r.acts(m) { all.push(m.deed(name, command, "play", .Act { room: room.clone(), name: name.clone() })) }
-    // What the project has written down for its agents: the words that call for it go into the field.
-    let skills: Vec<str> = []
-    for f in r.files {
-        let p = f.split("/")
-        if p.len() < 3 || p[p.len() - 1] != "SKILL.md" || p[p.len() - 3] != "skills" { continue }
-        let name = p[p.len() - 2].clone()
-        if skills.contains(name) { continue }
-        skills.push(name.clone())
-        all.push(m.deed("Use $name", "Skill of this project", "sparkles", .Draft { to: to.clone(), text: "Use the skill $name. " }))
+    // What is written down for agents, in the project or by you for all of them: the words that call for it go into the field.
+    let told: Vec<str> = []
+    for (some, whose) in [(r.files.clone(), "this project"), (r.own.clone(), "yours")] {
+        for f in some {
+            let (what, name) = told_of(f) ?? continue
+            if told.contains("$what $name") { continue }
+            told.push("$what $name")
+            all.push(m.deed("Use $name", if whose == "yours" { "${if what == "skill" { "Skill" } else { "Command" }} of yours" } else { "${if what == "skill" { "Skill" } else { "Command" }} of $whose" }, if what == "skill" { "sparkles" } else { "terminal" }, .Draft { to: to.clone(), text: if what == "skill" { "Use the skill $name. " } else { "Do what $f says. " } }))
+        }
     }
     if seat != 0 {
         all.push(m.deed("As an automation", "At set times, again and again", "alarm-clock", .Sketch { room: room.clone(), to: seat, when: "0 9 * * 1-5", words: "" }))
         for d in m.remembers(r, seat) { all.push(m.deed(d.name, d.about, d.picture, d.msg.clone())) }
         all.push(m.deed("Settings of ${r.world.seats[seat].name}", "Its model, its words, its crew", "user-round", .Go(.Captain { room: room.clone(), seat })))
     }
-    if !m.kept.stash.is_empty() { all.push(m.deed("Bring back what you put by", first_line(m.kept.stash[m.kept.stash.len() - 1]), "bookmark", .Stash(to.clone()))) }
+    for i in 0..m.kept.aside.len() { all.push(m.deed("Bring back what you put by", first_line(m.kept.aside[i].text), "bookmark", .Unstash { to: to.clone(), i })) }
     if !(to is .New) { all.push(m.deed("New thread", "", "square-pen", .New)) }
     let hits: Vec<Hit> = []
     if text.trim() == "" { for h in all { hits.push(h.clone()) } } else {
