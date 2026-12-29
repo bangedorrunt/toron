@@ -217,7 +217,7 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.beside()?
     b.waits("!document.querySelector('.menu')")?
     let was = b.js("return $ROWS")?.split("|")
-    b.drags(thread(was[0]), 0, 130)?
+    b.drags(thread(was[0]), 0, 200)?
     b.waits("$ROWS.split('|')[2] === ${std.json.encode(was[0])}")?
     b.drags("document.querySelector('.edge')", 90, 0)?
     b.waits("document.querySelector('.side').offsetWidth > 360")?
