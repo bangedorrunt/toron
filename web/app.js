@@ -1,8 +1,9 @@
 // The page's half of toron: it keeps the browser's nodes in step with the tree the app draws, says
 // what happened where, and carries lines between the app and the daemons. What anything means is
-// not decided here; how it moves is in `touch.js`.
+// not decided here; how it moves is in `touch.js`, and how a thread is read in `read.js`.
 import { ICONS } from './icons.js'
 import { move, moves } from './touch.js'
+import { reads } from './read.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder()
 
@@ -19,7 +20,7 @@ export function make(node) {
 }
 
 // Classes that say how something moves right now; the app knows nothing of them.
-const OURS = ['down', 'held', 'snap', 'out', 'slid']
+const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near']
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
@@ -186,32 +187,11 @@ function put_in(field, words) {
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 const named = ev => (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
 
-// The words an answer or a piece of code is made of go to the clipboard; the button says so for a moment.
+// A piece of code goes to the clipboard; the button says so for a moment.
 async function copied(b) {
-  const from = b.matches('.copy') ? b.parentNode.querySelector('code') ?? b.parentNode : b.closest('.msg').querySelector('.md')
+  const from = b.parentNode.querySelector('code') ?? b.parentNode
   try { await navigator.clipboard.writeText(from.innerText ?? from.textContent) } catch { return }
   b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200)
-}
-
-// What is marked in an answer, or all of it, goes into the field as a quote, above what stands there.
-let marked = ''
-document.addEventListener('selectionchange', () => { const s = document.getSelection(), at = s?.anchorNode?.parentElement?.closest('.msg'); if (at && String(s).trim()) marked = { at, text: String(s) } })
-function quoted(b, root, app) {
-  const at = b.closest('.msg'), said = marked.at === at ? marked.text : at.querySelector('.md').innerText ?? at.querySelector('.md').textContent, field = root.querySelector('.compose textarea')
-  marked = ''
-  if (!field) return
-  field.value = said.trim().slice(0, 4000).split('\n').map(l => `> ${l}`.trimEnd()).join('\n') + '\n\n' + field.value
-  app.event('input', field, field.value); field.focus(); field.selectionStart = field.selectionEnd = field.value.length
-}
-
-// Reads an answer with a voice of the device itself; a second press ends it.
-function read_out(b) {
-  const says = globalThis.speechSynthesis
-  if (!says) return
-  if (says.speaking) return says.cancel()
-  const words = new SpeechSynthesisUtterance(b.closest('.msg').querySelector('.md').innerText), here = says.getVoices().filter(v => v.localService)
-  words.voice = here.find(v => v.default) ?? here.find(v => v.lang.startsWith(navigator.language.slice(0, 2))) ?? here[0] ?? null
-  if (words.voice) says.speak(words)
 }
 
 export function listen(root, app, tell = () => {}) {
@@ -241,10 +221,8 @@ export function listen(root, app, tell = () => {}) {
       pick.addEventListener('change', () => attach(field, [...pick.files], tell))
       return pick.click()
     }
-    const copy = ev.target.closest('[data-copy], .copy'), aloud = ev.target.closest('[data-aloud]'), quote = ev.target.closest('[data-quote]')
+    const copy = ev.target.closest('.copy')
     if (copy) return copied(copy)
-    if (aloud) return read_out(aloud)
-    if (quote) return quoted(quote, root, app)
     move.pressed(ev.target.closest('button'))
     const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''
     if (how && app.event(how, ev.target) || app.event('click', ev.target)) ev.preventDefault()
@@ -267,6 +245,7 @@ export function listen(root, app, tell = () => {}) {
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
     const mod = ev.metaKey || ev.ctrlKey
+    if (typing && ev.key === 'Enter' && ev.shiftKey && !mod && app.event('shift+Enter', ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Enter' && mod) { if (app.event('mod+Enter', ev.target)) ev.preventDefault(); return }
     if (typing && ev.key.length > 1 && !ev.shiftKey && !line && app.event(ev.key, ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
@@ -419,6 +398,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   }
   app.streams = follows(app)
   moves(root, app)
+  reads(root, app, move)
   listen(root, app, why => { tell(why); setTimeout(() => tell(''), 6000) })
   app.draw()
   follow(app, tell, () => rings().catch(() => {}))

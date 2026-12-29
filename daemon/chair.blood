@@ -111,8 +111,9 @@ pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
     if args.len() != 2 || !tool_list(true).any({ t => t.name == args[0] }) { return failed("toron: toron as ${w.name} help") }
     let from = now_ms()
+    let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: args[0].clone(), given: args[1].clone() }))
     let said = w.hears(c, w.use_tool(c, args[0], args[1]))
-    let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: args[0].clone(), given: args[1].clone(), text: said.text.clone(), ms: now_ms() - from }))
+    let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: args[0].clone(), given: args[1].clone(), text: said.text.clone(), ms: std.num.max(now_ms() - from, 1), bad: said.bad }))
     w.shows("\u{2192} ${args[0]} ${args[1]}\n${said.text}")
     say("${said.text}\n")
     if said.bad { 1 } else { 0 }

@@ -26,6 +26,7 @@ pub fn page(out: str) -> u8 needs { std.sys.Host } fails { Broken } {
         "document.getElementById('fill').addEventListener('click', ev => { toron.fill(); ev.target.remove() })"
         bare("icons.js")?
         bare("touch.js")?
+        bare("read.js")?
         app
         "</script>\n</body>\n</html>\n"
     ]

@@ -17,8 +17,8 @@ pub fn view(m: Model) -> Node {
     if m.dialog is .Some(d) { kids.push(dialog(m, d).keyed("dialog")) }
     if m.find is .Some(f) { kids.push(finder(f).keyed("find")) }
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
-    let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}")
-    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "land", "enter", "tell", "order"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
+    for key in ["look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
@@ -140,14 +140,18 @@ priv fn ready(name: str, there: bool) -> Node { if there { el("span", "", [icon(
 fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let draft = m.draft(to)
     let kids: Vec<Node> = []
-    if m.secret(draft) is .Some(key) {
+    let whole = m.whole(to)
+    if m.secret(whole) is .Some(key) {
         kids.push(el("div", "keyed", [
             icon("key-round")
-            el("span", "grow", [words("b", "", "That looks like a key. "), text("Keep it out of the conversation? Commands can still use it as "), words("code", "", key_called(draft, key)), text(", and one that means to could still print it or send it on.")])
+            el("span", "grow", [words("b", "", "That looks like a key. "), text("Keep it out of the conversation? Commands can still use it as "), words("code", "", key_called(whole, key)), text(", and one that means to could still print it or send it on.")])
             btn("Keep it out", "sm main", .KeepKey(to.clone()))
             btn("Leave it in", "sm", .LeaveKey(to.clone()))
         ]).keyed("key"))
     }
+    let cites = m.cites(to)
+    let bare = cites.is_empty()
+    if !bare { kids.push(el("div", "cites", cites).keyed("cites")) }
     let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", if m.pref("enter") == "mod" { .Send(to.clone()) } else { .Other(to.clone()) })]
     if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
     if draft == "" && m.last != "" { on.push(("ArrowUp", .Recall(to.clone()))) }
@@ -173,9 +177,9 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
         bar.push(el("button", "pk model", [words("span", "cut", m.model_words(r.hub, core.bare(one.model))), if all.is_empty() { icon("chevron-down") } else { el("span", "phoneonly", [bars(effort, all)]) }]).with("title", "What ${one.name} runs on").with("aria-haspopup", "dialog").when("click", .Runs(slot)))
         if !all.is_empty() { bar.push(el("button", "pk wide think", [bars(effort, all), words("span", "lvl", if effort == "" { "Thinks" } else { effort_word(effort) }), icon("chevron-down")]).with("title", "How hard ${one.name} thinks: ${std.text.lower(effort_word(effort))}").when("click", .Menu(.Effort))) }
         bar.push(el("button", "pk crewed", [icon("users"), words("span", "wide", if one.crew.is_empty() { "no crew" } else { "${core.size(one.crew)} crew" }), words("span", "phoneonly", "${core.size(one.crew)}")]).with("title", "How many work at once, and on what").when("click", .Menu(.Crew)))
-        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
+        if m.at is .Thread { ask, .. } && r.thread(ask) is .Some(t) { stop = r.stands(t, r.waits()) is .Work && draft == "" && bare && !r.held(seat) ; if stop { bar.push(el("button", "go stop", [icon("square")]).with("aria-label", "Stop").with("title", "Stop").when("click", .Stop { room: r.who.clone(), seats: r.seats_of(t) })) } }
     } else { bar.push(el("span", "grow", [])) }
-    if !stop { bar.push(el("button", if draft.trim() == "" { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
+    if !stop { bar.push(el("button", if draft.trim() == "" && bare { "go off" } else { "go" }, [icon("arrow-up")]).with("aria-label", "Send").with("title", "Send").when("click", .Send(to.clone()))) }
     // How it will read, once there is more to it than words.
     let shown = if m.pref("preview") == "yes" && (draft.contains("`") || draft.contains("**") || draft.contains("](") || draft.contains("\n- ") || draft.starts_with("- ")) { html_of(draft) } else { "" }
     if shown != "" { kids.push(html("div", "preview md", shown).keyed("preview")) }

@@ -112,7 +112,7 @@ fn changes(m: Model, r: Room, program: u64) -> Vec<Node> {
         if f.plus > 0 { top.push(words("span", "ok num", "+${f.plus}")) }
         if f.minus > 0 { top.push(words("span", "bad num", "-${f.minus}")) }
         if f.word != "gone" && f.word != "not text" { top.push(tool("external-link", "Open the whole file", .Go(.File { room: r.who.clone(), path: f.path.clone() }))) }
-        let whole = el("details", if two { "diff both" } else { "diff" }, [el("summary", "hd", top), el("div", "", rows)]).keyed("f$program ${f.path}")
+        let whole = el("details", if two { "diff both" } else { "diff" }, [el("summary", "hd", top), el("div", "", rows)]).keyed("f$program ${f.path}").with("data-name", "file ${f.path}")
         out.push(if m.yes("files_open") { whole.with("open", "") } else { whole })
     }
     let said: Vec<Node> = []

@@ -47,7 +47,7 @@ priv fn Desk.settle(mut d: Desk) needs { std.sys.Host } {
     d.model.clock = d.clocks.of.clone()
     d.model.twelve = !(says(["defaults", "read", "-g", "AppleICUForce24HourTime"]).trim() == "1")
 }
-priv fn says(argv: Vec<str>) -> str needs { std.sys.Process } {
+fn says(argv: Vec<str>) -> str needs { std.sys.Process } {
     let cmd = std.sys.argv_command(argv)
     cmd.stdout = .Capture
     let out = std.sys.Process.run(cmd) catch { _ => return "" }
@@ -70,12 +70,16 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     let over: Option<u64> = .None
     let begun = std.time.wall_ns() / 1_000_000
     let tried: i64 = 0
+    let tick: i64 = 0
     while !d.quit && r.next(mut d, { d, mut sh => shell(d, mut sh) }, { _, d, mut v => d.page.show(d.icons, mut v) }, { mut d, move say, mut _c => d.on(say) }) {
         let now = std.time.wall_ns() / 1_000_000
         if d.line.turn(mut d.model, now) { d.stale = true }
         d.again = if d.line.soonest() is .Some(at) { r.now_ns() + (std.num.max(at - now, 1) * 1_000_000).to_u64() } else { 0u64 }
         // The door may have moved: toron was started anew.
         if d.line.lost > 2 && now - tried > 5000 { tried = now; let _ = d.reach() }
+        // An answer is read on, and what counts the time counts on.
+        if d.listens() { d.again = r.now_ns() + 150_000_000 }
+        if d.page.first("num") is .Some(_) && d.page.bits.any({ b => b.tag == "time" && b.class.contains(" num ") }) { if now / 1000 != tick { tick = now / 1000; d.stale = true }; if d.again == 0 || d.again > r.now_ns() + 1_000_000_000 { d.again = r.now_ns() + 1_000_000_000 } }
         let window = r.window_handle(.Main)
         if d.stale && window != 0 { d.draw(window); r.invalidate_all() }
         let app = d.model.keep()

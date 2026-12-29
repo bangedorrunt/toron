@@ -454,7 +454,7 @@ test "the doings of one agent never show under another" {
     m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
     m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", kind: "tool", name: "bash", given: "{\"command\":\"ls -la\"}" })
     m.on(.Fold("did 1/0"))
-    assert m.says("Ran  ls -la") && m.says("has taken 1 step")
+    assert m.says("Ran  ls -la") && m.says("has worked for") && m.says("1 step")
     m.hear("p/1/said/1", core.Said { at: 7500, id: "t1", kind: "tool", text: "3 files" })
     m.hear("p/1/said/1", core.Said { at: 7600, kind: "text", text: "Look: <script>alert(1)</script>" })
     assert m.says("3 files") && m.says("2 s") && !m.says("<script")

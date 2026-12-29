@@ -85,6 +85,7 @@ fn Desk.roll(mut d: Desk, i: u32, to: f32) {
     d.page.bits[i.to_u64()].rolled = to
     d.rolled.insert(d.page.name(i), to)
     d.point()
+    d.stands()
 }
 
 /// Sees anew what the pointer is over.
@@ -171,11 +172,10 @@ pub fn Desk.press(mut d: Desk, i: u32) needs { std.sys.Clock, std.sys.Fs, std.sy
     d.choice = .None
     if b.link != "" { let _ = try ui.desktop.open_url(b.link); return }
     if b.tag == "select" { if !was { d.choose(e) }; return }
-    if said_of(e, "data-copy") is .Some(_) || b.has("copy") {
+    if b.has("copy") {
         for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { let _ = ui.engine.host_clipboard_write(d.window, plain(x)); break } }
         return
     }
-    if said_of(e, "data-quote") is .Some(_) { for x in some { if x.attrs.any({ a => a.0 == "class" && " ${a.1} ".contains(" msg ") }) { d.quote(plain(x)); break } }; return }
     if said_of(e, "data-attach") is .Some(to) { d.attach(to); return }
     if was { d.stale = true }
     d.pressed = d.tell(i, "click")
@@ -205,16 +205,6 @@ priv fn words_of(all: Vec<app.Node>) -> str {
 
 /// The composer, where there is one.
 fn Desk.composer(d: Desk) -> Option<u32> { for i in 0..d.page.bits.len() { if d.page.bits[i].tag == "textarea" && d.page.near(i.to_u32(), { b => b.has("comp") }) is .Some(_) { return .Some(i.to_u32()) } }; .None }
-
-fn Desk.quote(mut d: Desk, said: str) needs { std.sys.Clock } {
-    let i = d.composer() ?? return
-    d.enter(i)
-    let .Some(t) = d.typing.clone() else { return }
-    let lines = [if l == "" { ">" } else { "> $l" } for l in said.trim().clone().split("\n")]
-    t.go(0, false)
-    t.put("${std.text.join(lines, "\n")}\n\n")
-    d.typed(t)
-}
 
 /// Lets you pick files, which toron keeps; the field gets the words that speak of them.
 fn Desk.attach(mut d: Desk, to: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.desktop.Host } {

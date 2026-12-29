@@ -1,0 +1,150 @@
+/// Finding words in the thread on the page: they are marked where they stand, one of them is the one you are at,
+/// and the page goes to it.
+namespace app
+
+struct Within {
+    text: str = ""
+    /// The one you are at, among all there are.
+    at: u64 = 0
+    /// What stood at the top of the page when you began, by its name: the first one looked at is there or below.
+    from: str = ""
+}
+
+/// The texts in HTML with the place of each byte in it, blocks apart from each other.
+struct Bare { text: str, from: Vec<u64>, to: Vec<u64> }
+
+/// What stands between words that do not belong together.
+priv const NOWHERE: u64 = 0xffff_ffff
+
+fn Bare.of(html: str) -> Bare {
+    let l = Bare { text: "", from: [], to: [] }
+    let i: u64 = 0
+    while i < html.len() {
+        let b = html.byte(i)
+        if b == '<' {
+            let end = std.text.find(html[i..], ">") ?? break
+            let tag = html[i + 1..i + end].clone()
+            let name = std.text.lower((if tag.starts_with("/") { tag[1..].clone() } else { tag }).split(" ")[0].clone())
+            if !["a", "b", "i", "em", "strong", "del", "code", "span", "sup", "sub", "mark", "time"].any({ x => x == name }) && !l.text.ends_with("\n") { l.text.push("\n"); l.from.push(NOWHERE); l.to.push(NOWHERE) }
+            i += end + 1
+            continue
+        }
+        if b == '&' && (try std.text.find(html[i..], ";")) is .Ok(end) && end < 8 {
+            let c = match html[i + 1..i + end] { "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "#39" => "'", "nbsp" => "\u{a0}", _ => "" }
+            if c != "" {
+                l.text.push(c)
+                for _ in 0..c.len() { l.from.push(i); l.to.push(i + end + 1) }
+                i += end + 1
+                continue
+            }
+        }
+        // A whole letter at a time.
+        let n: u64 = 1
+        while i + n < html.len() && html.byte(i + n) >= 0x80 && html.byte(i + n) < 0xc0 { n += 1 }
+        l.text.push(html[i..i + n])
+        for k in 0..n { l.from.push(i + k); l.to.push(i + k + 1) }
+        i += n
+    }
+    l
+}
+
+/// `html` with each place where `what` stands marked, the one numbered `at` differently. `seen` counts them on.
+fn marked(f: Finder, html: str, what: str, mut seen: u64, at: u64) -> str {
+    let l = Bare.of(html)
+    let found = f.find(l.text, what)
+    if found.is_empty() { return html.clone() }
+    let out = ""
+    let done: u64 = 0
+    for (from, to) in found {
+        let mark = if seen == at { "<mark class=on>" } else { "<mark>" }
+        seen += 1
+        // A mark ends where a tag stands between two letters, and begins again behind it.
+        let i = from
+        while i < to {
+            if l.from[i] == NOWHERE { i += 1; continue }
+            let end = i
+            while end + 1 < to && l.from[end + 1] != NOWHERE && (l.from[end + 1] == l.to[end] || l.from[end + 1] == l.from[end]) { end += 1 }
+            out.push(html[done..l.from[i]])
+            out.push(mark)
+            out.push(html[l.from[i]..l.to[end]])
+            out.push("</mark>")
+            done = l.to[end]
+            i = end + 1
+        }
+    }
+    out.push(html[done..])
+    out
+}
+
+/// The same in all that is said in `n`.
+priv fn mark_in(f: Finder, n: Node, what: str, mut seen: u64, at: u64) -> Node {
+    let .El(e) = n else { return n.clone() }
+    let out = e.clone()
+    if e.attr("html") is .Some(inner) {
+        if !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
+        for i in 0..out.attrs.len() { if out.attrs[i].0 == "html" { out.attrs[i].1 = marked(f, inner, what, mut seen, at) } }
+        return .El(out)
+    }
+    for i in 0..out.kids.len() { out.kids[i] = mark_in(f, e.kids[i], what, mut seen, at) }
+    .El(out)
+}
+
+/// Marks them in all of `rows`; how many there are, and up to which each row has them.
+fn mark_all(mut rows: Vec<Node>, what: str, at: u64) -> Vec<u64> {
+    let f = Finder.new()
+    let seen: u64 = 0
+    let ends: Vec<u64> = []
+    for i in 0..rows.len() { rows[i] = mark_in(f, rows[i], what, mut seen, at); ends.push(seen) }
+    ends
+}
+
+/// How many there are in the thread on the page, and the first one from where you were on.
+fn Model.counted(m: Model) -> (u64, u64) {
+    let .Some(s) = m.within else { return (0, 0) }
+    let .Thread { room, ask } = m.at else { return (0, 0) }
+    if s.text.trim() == "" { return (0, 0) }
+    let r = m.room_of(room)
+    let rows = m.said_rows(r, r.thread(ask) ?? return (0, 0))
+    let ends = mark_all(mut rows, s.text, 0)
+    let all = if ends.is_empty() { 0 } else { ends[ends.len() - 1] }
+    let first: u64 = 0
+    for i in 0..rows.len() { if s.from != "" && rows[i].named(s.from) { first = if i == 0 { 0 } else { ends[i - 1] } } }
+    (all, if first < all { first } else { 0 })
+}
+
+/// Whether it or something in it goes by this name.
+fn Node.named(n: Node, name: str) -> bool { match n { .Text(_) => false, .El(e) => e.attr("data-name") == .Some(name.clone()) || e.kids.any({ k => k.named(name) }) } }
+
+fn Model.sought(mut m: Model, text: str) {
+    let from = if m.within is .Some(s) { s.from.clone() } else { "" }
+    m.within = .Some(Within { text: text.clone(), from: from.clone() })
+    let (_, at) = m.counted()
+    m.within = .Some(Within { text: text.clone(), at, from })
+    m.hands("see mark")
+}
+
+/// To the next one or the one before; after the last comes the first.
+fn Model.along(mut m: Model, by: i64) {
+    let (all, _) = m.counted()
+    if all == 0 { return }
+    let .Some(s) = m.within else { return }
+    let n = all.to_i64()
+    m.within = .Some(Within { at: (((s.at.to_i64() + by) % n + n) % n).to_u64(), ..s.clone() })
+    m.hands("see mark")
+}
+
+/// The bar you type in.
+fn within_bar(m: Model) -> Node {
+    let .Some(s) = m.within else { return text("") }
+    let (all, _) = m.counted()
+    let field = El {
+        tag: "input"
+        attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "Find in this thread"), ("aria-label", "Find in this thread"), ("value", s.text.clone())]
+        on: [("input", .Within("")), ("Enter", .Along(1)), ("shift+Enter", .Along(-1)), ("ArrowDown", .Along(1)), ("ArrowUp", .Along(-1)), ("Escape", .Hunt), ("place", .Stood(""))]
+    }
+    el("div", "within g thick", [
+        icon("search", "mute"), .El(field)
+        words("span", if s.text.trim() != "" && all == 0 { "num bad" } else { "num mute" }, if s.text.trim() == "" { "" } else if all == 0 { "0/0" } else { "${s.at + 1}/$all" }).with("role", "status")
+        tool("chevron-up", "The one before", .Along(-1)), tool("chevron-down", "The next one", .Along(1)), tool("x", "Close", .Hunt)
+    ]).with("role", "search").keyed("within")
+}

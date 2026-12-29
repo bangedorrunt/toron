@@ -116,7 +116,7 @@ fn Row.said(r: Row) -> Vec<core.Said> {
             "text" if r.type == "assistant" => out.push(core.Said { at, kind: "text", text: text_at(part, "text") })
             "thinking" => if text_at(part, "thinking") != "" { out.push(core.Said { at, kind: "think", text: text_at(part, "thinking") }) }
             "tool_use" => out.push(core.Said { at, id: text_at(part, "id"), kind: "tool", name: text_at(part, "name"), given: cut(text_at(part, "input"), 20_000) })
-            "tool_result" => out.push(core.Said { at, id: text_at(part, "tool_use_id"), kind: "tool", text: cut(result_text(part), 8_000) })
+            "tool_result" => out.push(core.Said { at, id: text_at(part, "tool_use_id"), kind: "tool", text: cut(result_text(part), 8_000), bad: part.get_view("is_error") is .Some(x) && x.encode() == "true" })
             _ => {}
         }
     }

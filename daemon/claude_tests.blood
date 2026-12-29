@@ -18,3 +18,10 @@ test "what you type at Claude Code's pane is yours, and what toron puts there is
     }
     assert said_in("{\"type\":\"attachment\",$at,\"attachment\":{\"type\":\"queued_command\",\"commandMode\":\"task-notification\",\"prompt\":\"There is news.\"}}")?.is_empty()
 }
+
+test "a tool of Claude Code that failed says so" {
+    for (flag, bad) in [(",\"is_error\":true", true), (",\"is_error\":false", false), ("", false)] {
+        let one = said_in("{\"type\":\"user\",\"timestamp\":\"2026-12-23T20:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"no such file\"$flag}]}}")?
+        assert one.len() == 1 && one[0].id == "t1" && one[0].text == "no such file" && one[0].bad == bad
+    }
+}

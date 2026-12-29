@@ -10,7 +10,8 @@ pub struct Said {
     /// `you` is what you typed at its pane (`name` then says at whose, and `given` in which ask, where
     /// that is kept apart), `text` it wrote, `think` it thought, `tool` it ran, `use` it cost. `for` says that what
     /// follows is in pursuit of ask `id`, one of those that began with you. `spent`
-    /// is what ask `id` took in all, `given` the number of calls.
+    /// is what ask `id` took in all, `given` the number of calls. `far` is what the tool that runs now has said so
+    /// far: it counts until the next word, and is kept nowhere.
     pub kind: str
     pub text: str = ""
     /// The tool, what it was given, and how long it took.
@@ -19,6 +20,8 @@ pub struct Said {
     /// For how many minutes nothing came after it, once that is long for a turn.
     pub quiet: i64 = 0
     pub ms: i64 = 0
+    /// A tool that did not do what it was for.
+    pub bad: bool = false
     /// Tokens read and written, for `use`.
     pub read: u64 = 0
     pub wrote: u64 = 0

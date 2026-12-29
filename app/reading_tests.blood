@@ -1,0 +1,226 @@
+namespace app
+
+/// A thread in which ada is in a turn, with these steps in it; the last may still run.
+priv fn at_work(steps: Vec<core.Said>) -> Model fails { std.json.Bad } {
+    let m = started("Make it fast")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    for s in steps { m.hear("p/1/said/1", s.clone()) }
+    m.now = 60_000
+    m
+}
+
+priv fn step(id: str, name: str, given: str, text: str = "ok", bad: bool = false) -> core.Said { core.Said { at: 5000, id: id.clone(), kind: "tool", name: name.clone(), given: given.clone(), text: text.clone(), ms: if text == "" { 0 } else { 1 }, bad } }
+priv fn reads(id: str, what: str) -> core.Said { step(id, "toron_look", "{\"what\":$what}") }
+
+/// The nodes in it with this class.
+fn Node.all_of(n: Node, class: str) -> Vec<El> {
+    let out: Vec<El> = []
+    if n is .El(e) {
+        if " ${e.attr("class") ?? ""} ".contains(" $class ") { out.push(e.clone()) }
+        for k in e.kids { for x in move k.all_of(class) { out.push(x) } }
+    }
+    out
+}
+fn El.words(e: El) -> str { read_all(.El(e.clone())).trim() }
+
+test "many steps in a row are one line that says what they came to, and opens" {
+    let m = at_work([reads("a", "[\"src/a.rs\",\"src/a.rs:1-20\",\"Store::results\"]"), reads("b", "[\"/fn main/\",\"$$ cargo test\"]"), step("c", "bash", "{\"command\":\"make\"}", "no rule", true)])?
+    m.on(.Fold("did 1/0"))
+    let many = view(m).all_of("many")
+    assert many.len() == 1 && many[0].words().starts_with("Read 2 files, ran 2 commands and did 1 other thing") && many[0].words().contains("1 failed")
+    assert view(m).all_of("gave").is_empty()
+    m.on(many[0].on[0].1.clone())
+    assert m.says("no rule") && view(m).all_of("failed").len() == 1
+    // A word between them parts them, and two are not many.
+    m.hear("p/1/said/1", core.Said { at: 6000, kind: "text", text: "Now the rest." })
+    m.hear("p/1/said/1", reads("d", "[\"x\"]"))
+    m.hear("p/1/said/1", reads("e", "[\"y\"]"))
+    assert view(m).all_of("many").len() == 1
+}
+
+test "what steps came to names the two kinds that matter most, and counts a file once" {
+    let edits = "{\"edits\":[{\"file\":\"a\"},{\"file\":\"b\"},{\"file\":\"a\"}]}"
+    assert summed([step("a", "toron_change", edits), step("b", "Edit", "{\"file_path\":\"a\"}")]) == "Changed 2 files"
+    assert summed([step("a", "Read", "{\"file_path\":\"a\"}"), step("b", "Grep", "{\"pattern\":\"x\"}"), step("c", "WebSearch", "{\"query\":\"q\"}"), step("d", "Bash", "{\"command\":\"ls\"}")]) == "Read 1 file, ran 1 command and did 2 other things"
+    assert summed([step("a", "Grep", "{\"pattern\":\"x\"}"), step("b", "Grep", "{\"pattern\":\"y\"}")]) == "Searched 2 times"
+}
+
+test "a step that runs says what it said so far, and one that failed says so" {
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", "")])?
+    m.on(.Fold("did 1/0"))
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 5000, id: "a", kind: "tool", name: "bash", given: "{}", text: "compiling 3 of 9" })}\n")
+    assert view(m).all_of("far").len() == 1 && m.says("compiling 3 of 9")
+    // Once it is over it says how it went, not how far it was.
+    m.hear("p/1/said/1", core.Said { at: 9000, id: "a", kind: "tool", text: "error: no such file", bad: true })
+    assert view(m).all_of("far").is_empty() && m.says("error: no such file") && m.says("failed") && !m.says("compiling")
+}
+
+test "you choose which steps show: all, those that failed, none, or nothing but your words and the answers" {
+    let m = at_work([step("a", "bash", "{\"command\":\"make one\"}"), step("b", "bash", "{\"command\":\"make two\"}", "broke", true), core.Said { at: 5500, kind: "text", text: "Half way there." }])?
+    m.on(.Fold("did 1/0"))
+    assert m.says("make one") && m.says("make two") && m.says("1 of them failed")
+    m.on(.Fold("did 1/0"))
+    m.on(.Put { spot: .Here, key: "steps", value: "failed" })
+    assert !m.says("make one") && m.says("make two") && m.says("Half way there")
+    m.on(.Put { spot: .Here, key: "steps", value: "off" })
+    assert !m.says("make two") && !m.says("has worked for") && m.says("Half way there")
+    m.on(.Put { spot: .Here, key: "steps", value: "words" })
+    assert !m.says("make two") && !m.says("Half way there") && m.says("Make it fast")
+}
+
+test "from a step that changed a file it is one press to what changed in it" {
+    let m = at_work([])?
+    m.rooms[0].changed = [[Sum { path: "a.txt", plus: 1, minus: 0 }]]
+    m.hear("p/1/said/1", step("a", "toron_change", "{\"edits\":[{\"file\":\"a.txt\"},{\"file\":\"other\"}]}"))
+    m.on(.Fold("did 1/0"))
+    assert m.says("What changed in a.txt") && !m.says("What changed in other")
+    m.on(.Change("a.txt"))
+    assert m.panel && m.tab == .Changes && m.hand == "see file a.txt"
+}
+
+test "words are found in a thread where they stand, and you go from one to the next and round" {
+    let m = some_said([("Where is the **lamp**?", "The lamp is in the `lam`p shop & more"), ("And the other", "Two lamps")])?
+    m.on(.Hunt)
+    assert m.within is .Some(_) && m.hand == "place"
+    m.on(.Within("LAMP"))
+    let marks = marks_of(m)
+    // One goes over the edge of a piece of code, so it is marked in two parts.
+    assert m.says("1/4") && marks == ["on lamp", "lamp", "lam", "p", "lamp"]
+    m.on(.Along(1))
+    m.on(.Along(1))
+    assert m.says("3/4") && marks_of(m) == ["lamp", "lamp", "on lam", "on p", "lamp"]
+    m.on(.Along(1))
+    m.on(.Along(1))
+    assert m.says("1/4")
+    m.on(.Along(-1))
+    assert m.says("4/4")
+    // You begin where you were on the page.
+    m.on(.Stood("ask 1"))
+    m.on(.Within("lamp"))
+    assert m.says("4/4")
+    m.on(.Within("& more"))
+    assert m.says("1/1") && marks_of(m) == ["on &amp; more"]
+    m.on(.Within("nowhere"))
+    assert m.says("0/0") && marks_of(m).is_empty()
+    m.on(.Hunt)
+    assert m.within is .None
+}
+
+/// A thread of these questions with their answers.
+priv fn some_said(all: Vec<(str, str)>) -> Model fails { std.json.Bad } {
+    let m = started(all[0].0)?
+    for i in 0..all.len() {
+        let at = 3000 + i.to_i64() * 1000
+        if i > 0 { m.log("1", at, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: all[i].0.clone(), after: [i - 1] }) }
+        m.log("1", at + 500, .Answer { by: core.YOU, epoch: 0, ask: i, ok: true, text: all[i].1.clone() })
+    }
+    m.now = 100_000
+    m.on(.Go(ASKED))
+    m
+}
+
+/// What is marked in the thread, in order, `on` before the one you are at.
+priv fn marks_of(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = read_all(view(m)).split("<mark")
+    for i in 1..all.len() {
+        let end = std.text.find(all[i], "</mark>") ?? continue
+        out.push(if all[i].starts_with(" class=on>") { "on ${all[i][10..end]}" } else { all[i][1..end].clone() })
+    }
+    out
+}
+
+test "words over a tag or two paragraphs are found as one, and what is marked reads as before" {
+    let f = Finder.new()
+    let seen: u64 = 0
+    assert marked(f, "<p>one</p><p>two</p>", "one two", mut seen, 0) == "<p><mark class=on>one</mark></p><p><mark class=on>two</mark></p>" && seen == 1
+    seen = 0
+    assert marked(f, "<p>o<b>ne</b> two</p>", "one two", mut seen, 0) == "<p><mark class=on>o</mark><b><mark class=on>ne</mark></b><mark class=on> two</mark></p>" && seen == 1
+    assert Bare.of(marked(f, "<p>a &lt;b&gt; é &quot;</p>", "<b> é", mut seen, 0)).text == Bare.of("<p>a &lt;b&gt; é &quot;</p>").text
+}
+
+test "what you quote goes with what you say to it, and leads back to where it stands" {
+    let m = some_said([("What now?", "Use the red one.\n\nIt is **cheaper** by far."), ("Go on", "Done")])?
+    let here = To.Thread { room: "1", ask: 0 }
+    m.on(.Quote { to: here.clone(), of: "end 0", text: "It is cheaper by far." })
+    m.on(.Quote { to: here.clone(), of: "end 1", text: "" })
+    // The same twice is one.
+    m.on(.Quote { to: here.clone(), of: "end 1", text: "" })
+    assert m.kept.quotes.len() == 2 && m.hand == "quoted"
+    m.on(.Remark { i: 0, text: "By how much?" })
+    m.on(.Draft { to: here.clone(), text: "And hurry." })
+    assert view(m).all_of("cite").len() == 2
+    m.out = []
+    m.on(.Send(here.clone()))
+    let x = std.json.decode<core.In>(m.out[0].body ?? "")?
+    let .Ask { text, .. } = x else { assert false; return }
+    assert text == "> It is cheaper by far.\n\nBy how much?\n\n> Done\n\nAnd hurry." && m.kept.quotes.is_empty() && m.draft(here) == ""
+    m.sent(6000)?
+    // Each quote in it is a way back.
+    let back = view(m).all_of("cited")
+    assert back.len() == 2 && back[0].on[0].1 == .See("end 0") && back[1].on[0].1 == .See("end 1") && m.says("By how much?")
+    // One that stands nowhere is only a quote.
+    m.types(here, "> never said\n\nwell")
+    m.sent(7000)?
+    assert view(m).all_of("cited").len() == 2 && m.says("never said")
+}
+
+test "a quote can be taken out again, stays in this browser, and a key in it stays out" {
+    let m = some_said([("What now?", "The key is AKIAIOSFODNN7EXAMPLE")])?
+    let here = To.Thread { room: "1", ask: 0 }
+    m.on(.Quote { to: here.clone(), of: "end 0", text: "What now" })
+    let again = Model {}
+    again.again(std.json.decode<Kept>(m.keep())?)
+    assert again.kept.quotes.len() == 1
+    m.on(.Unquote(0))
+    assert m.kept.quotes.is_empty()
+    m.on(.Quote { to: here.clone(), of: "end 0", text: "" })
+    assert !m.keep().contains("AKIAIOSFODNN7EXAMPLE") && m.says("looks like a key")
+    m.out = []
+    m.on(.Send(here.clone()))
+    assert m.out.is_empty()
+    m.on(.KeepKey(here.clone()))
+    assert !m.kept.quotes[0].text.contains("AKIA") && m.kept.quotes[0].text.contains("$$")
+}
+
+test "each of your messages has a stroke at the edge that leads there, and every message its time" {
+    let m = some_said([("First thing", "Yes"), ("Second thing", "No")])?
+    let all = view(m).all_of("stroke")
+    assert all.len() == 2 && all[1].on[0].1 == .See("ask 1") && all[1].words().contains("Second thing") && all[1].words().contains("No")
+    // Yours and the answers.
+    assert view(m).all_of("at").len() == 4
+    m.on(m.key("mod+alt+ArrowUp") ?? .Hush)
+    assert m.hand == "turn -1"
+    m.on(m.key("mod+ArrowDown") ?? .Hush)
+    assert m.hand == "end"
+    assert view(some_said([("Only one", "Yes")])?).all_of("stroke").is_empty()
+}
+
+test "your own words are copied as you wrote them, and an answer as it was written" {
+    let m = some_said([("Do **this**", "Use `that`")])?
+    let copies: Vec<str> = []
+    for e in view(m).all_of("tool") { for (_, msg) in e.on { if msg is .Copy(text) { copies.push(text.clone()) } } }
+    assert copies == ["Do **this**", "Use `that`"]
+}
+
+test "an answer is read aloud, stops for a moment, goes faster, and ends by the same button or by itself" {
+    let m = some_said([("Do", "One. Two.")])?
+    assert !m.says("×") && view(m).all_of("aloud").is_empty()
+    m.on(.Put { spot: .Here, key: "aloud", value: "yes" })
+    m.on(.Aloud { of: "end 0", does: "read" })
+    assert m.hand == "aloud read end 0" && view(m).all_of("aloud").len() == 1 && m.says("1×")
+    m.on(.Aloud { of: "", does: "speed" })
+    assert m.pref("speed") == "1.25" && m.hand == "aloud speed"
+    m.on(.Aloud { of: "", does: "pause" })
+    assert m.reads is .Some(x) && x.paused
+    m.on(.Aloud { of: "", does: "go" })
+    assert m.reads is .Some(y) && !y.paused
+    m.on(.Aloud { of: "end 0", does: "read" })
+    assert m.reads is .None && m.hand == "aloud stop"
+    m.on(.Aloud { of: "end 0", does: "from" })
+    m.on(.Aloud { of: "", does: "over" })
+    assert m.reads is .None
+}

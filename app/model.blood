@@ -104,6 +104,8 @@ pub struct Kept {
     pub drafts: Vec<Draft> = []
     /// What you set here, by the names in `prefs`; and your own keys, as `key/COMMAND`.
     pub set: Vec<core.Mark> = []
+    /// What you quote, by where it goes.
+    pub quotes: Vec<Quote> = []
     /// What you wrote and put by, the last on top.
     pub stash: Vec<str> = []
     /// Whose captain got a new thread last.
@@ -135,6 +137,13 @@ pub struct Model {
     find: Option<Find> = .None
     /// What is unfolded.
     open: Vec<str> = []
+    /// The words you look for in this thread.
+    within: Option<Within> = .None
+    /// What is being read aloud.
+    reads: Option<Reads> = .None
+    /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
+    hand: str = ""
+    hand_at: u64 = 0
     pub kept: Kept = Kept {}
     streams: Vec<Stream> = []
     /// What the panes on screen show.
@@ -502,8 +511,8 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
 priv fn Model.overs(mut m: Model, i: u64) { for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) } }
 
 /// Whether `path` was not asked for in a while; it is now.
-priv fn Model.due(mut m: Model, path: str) -> bool {
-    if m.asked_at.any({ x => x.0 == path && m.now >= x.1 && m.now - x.1 < 10_000 }) { return false }
+priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
+    if m.asked_at.any({ x => x.0 == path && m.now >= x.1 && m.now - x.1 < every }) { return false }
     m.asked_at.retain({ x => x.0 != path })
     m.asked_at.push((path.clone(), m.now))
     true
@@ -658,6 +667,9 @@ fn Model.draft(m: Model, to: To) -> str {
     ""
 }
 
+/// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
+fn Model.hands(mut m: Model, what: str) { m.hand = what.clone(); m.hand_at += 1 }
+
 fn Model.set_draft(mut m: Model, to: To, text: str) {
     m.kept.drafts.retain({ d => d.to != to })
     if text != "" { m.kept.drafts.push(Draft { to: to.clone(), text: text.clone() }) }
@@ -683,6 +695,7 @@ pub fn Model.keep(m: Model) -> str {
     let k = m.kept.clone()
     k.drafts.retain({ d => secret_in(d.text) is .None })
     k.stash.retain({ s => secret_in(s) is .None })
+    k.quotes.retain({ q => secret_in(q.text) is .None && secret_in(q.remark) is .None })
     std.json.encode(k)
 }
 

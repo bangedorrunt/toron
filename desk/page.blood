@@ -38,6 +38,8 @@ pub struct Bit {
     /// It wants to be typed in as soon as it is there.
     pub first: bool = false
     pub secret: bool = false
+    /// What it goes by in the thread, and the place you are at among words that were found.
+    pub name: str = ""
     /// How far it is scrolled.
     pub rolled: f32 = 0.0
     /// How wide what is in it is, and how far it is moved sideways.
@@ -130,10 +132,12 @@ priv fn Page.grow(mut p: Page, mut s: Sheet, node: app.Node, up: u32, within: u3
             "type" => { b.secret = v == "password" }
             "class" => { let all = " $v "; b.class = all.clone(); b.on = all.contains(" on "); b.slide = all.contains(" slide ") }
             "href" => { b.link = v.clone() }
+            "data-name" => { b.name = v.clone() }
             _ => {}
         }
     }
     for (k, _) in e.on { b.press = b.press || k == "click" }
+    if e.tag == "mark" && b.on { b.name = "mark" }
     if e.tag == "textarea" || e.tag == "input" { b.kind = .Field }
     if e.tag == "select" {
         b.kind = .Field

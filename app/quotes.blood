@@ -1,0 +1,111 @@
+/// Quotes: what you marked in a message stands over the field you write in, with a remark of its own if you
+/// like. It goes as a quote with the rest of your words, and in what you sent it leads back to where it stands.
+namespace app
+
+@derive(Eq, std.Json)
+pub struct Quote { pub to: To, pub of: str, pub text: str, pub remark: str = "" }
+
+/// More than that is no quote.
+priv const QUOTE_MOST: u64 = 4000
+
+fn Model.quotes(mut m: Model, to: To, of: str, text: str) {
+    let words = if text.trim() == "" { m.words_at(to, of) } else { text.trim().clone() }
+    let end = std.num.min(words.len(), QUOTE_MOST)
+    while !std.text.is_char_boundary(words, end) { end -= 1 }
+    if end == 0 || m.kept.quotes.any({ q => q.to == to && q.of == of && q.text == words[..end] }) { return }
+    m.kept.quotes.push(Quote { to: to.clone(), of: of.clone(), text: words[..end].clone() })
+    m.hands("quoted")
+}
+
+/// What was said there: `ask 3` is what was asked, `end 3` the answer.
+priv fn Model.words_at(m: Model, to: To, of: str) -> str {
+    let .Thread { room, .. } = to else { return "" }
+    let r = m.room_of(room)
+    let a = std.text.parse_u64(of.split(" ")[of.split(" ").len() - 1]) ?? return ""
+    if a >= r.world.asks.len() { return "" }
+    if of.starts_with("ask ") { r.world.asks[a].text.clone() } else if r.world.asks[a].end is .Paid { said } { said.clone() } else { "" }
+}
+
+/// All that goes when you send: each quote with its remark, and then what stands in the field.
+fn Model.whole(m: Model, to: To) -> str {
+    let parts: Vec<str> = []
+    for q in m.kept.quotes {
+        if q.to != to { continue }
+        let lines: Vec<str> = []
+        for l in q.text.split("\n") { lines.push(if l.trim() == "" { ">" } else { "> $l" }) }
+        parts.push(std.text.join(lines, "\n"))
+        if q.remark.trim() != "" { parts.push(q.remark.trim().clone()) }
+    }
+    let draft = m.draft(to).trim()
+    if draft != "" { parts.push(draft.clone()) }
+    std.text.join(parts, "\n\n")
+}
+
+/// The quotes over a field.
+fn Model.cites(m: Model, to: To) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for i in 0..m.kept.quotes.len() {
+        let q = m.kept.quotes[i]
+        if q.to != to { continue }
+        let field = El { tag: "input", attrs: [("autocomplete", "off"), ("placeholder", "What about it?"), ("aria-label", "What about it?"), ("value", q.remark.clone())], on: [("input", .Remark { i, text: "" }), ("Enter", .Send(to.clone()))] }
+        out.push(el("div", "cite", [
+            el("button", "said cut", [icon("text-quote"), words("span", "cut", first_line(q.text))]).with("title", "Where it stands").when("click", .See(q.of.clone()))
+            .El(field)
+            tool("x", "Without this quote", .Unquote(i))
+        ]).keyed("cite${q.of} ${q.text.len()}"))
+    }
+    out
+}
+
+/// The parts of what you sent: a quote, and what follows it.
+priv fn split(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let quote: Vec<str> = []
+    let rest: Vec<str> = []
+    for l in text.split("\n") {
+        if l.starts_with(">") && !(rest.any({ x => x.trim() != "" }) && rest[rest.len() - 1].trim() != "") {
+            if rest.any({ x => x.trim() != "" }) { out.push((std.text.join(quote, "\n"), std.text.join(rest, "\n").trim().clone())); quote = []; rest = [] }
+            quote.push(if l.starts_with("> ") { l[2..].clone() } else { l[1..].clone() })
+        } else { rest.push(l.clone()) }
+    }
+    out.push((std.text.join(quote, "\n"), std.text.join(rest, "\n").trim().clone()))
+    out
+}
+
+/// What you said, its quotes as a way back to where they stand.
+fn your_words(r: Room, a: u64) -> Node {
+    let text = r.world.asks[a].text
+    let plain = html("div", "md bubble", r.asked[a].text)
+    if !text.starts_with(">") { return plain }
+    let kids: Vec<Node> = []
+    let found = false
+    for (quote, rest) in split(text) {
+        if quote != "" {
+            if r.where_said(a, quote) is .Some(name) {
+                found = true
+                kids.push(el("button", "cited", [html("div", "md", html_of(quote))]).with("title", "Where it stands").when("click", .See(name)))
+            } else { kids.push(html("div", "md", html_of("> ${quote.replace("\n", "\n> ")}"))) }
+        }
+        if rest != "" { kids.push(html("div", "md", html_of(rest))) }
+    }
+    if found { el("div", "bubble", kids) } else { plain }
+}
+
+/// The message before ask `a` that has these words, by its name.
+priv fn Room.where_said(r: Room, a: u64, quote: str) -> Option<str> {
+    let sought = letters_of(html_of(quote))
+    if sought == "" { return .None }
+    let root = r.world.root(a)
+    let t = r.thread(root) ?? return .None
+    let b = r.world.asks.len()
+    while b > 0 {
+        b -= 1
+        if b == a || !t.contains(r.world.root(b)) || r.times.raised[b] > r.times.raised[a] { continue }
+        if r.asked[b].end != "" && letters_of(r.asked[b].end).contains(sought) { return .Some("end $b") }
+        if letters_of(r.asked[b].text).contains(sought) { return .Some("ask $b") }
+    }
+    .None
+}
+
+/// The letters of a text in HTML, without what stands between them.
+priv fn letters_of(html: str) -> str { std.text.replace(std.text.replace(Bare.of(html).text, " ", ""), "\n", "") }

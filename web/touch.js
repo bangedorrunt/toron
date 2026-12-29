@@ -43,7 +43,8 @@ export function moves(root, app) {
       const box = $('.page .comp')
       if (comp?.width && box) { const r = box.getBoundingClientRect(), dy = comp.top - r.top; if (Math.abs(dy) > 60) glide(box, `translate(${comp.left - r.left}px,${dy}px)`, 560) }
       const now = $('.chat')
-      if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
+      if (now && now !== chat && app.back?.(now)) { /* where you were in it */ }
+      else if (now && now !== chat && root.dataset.land === 'mine') { const say = [...now.querySelectorAll('.say')].pop(); if (say) now.scrollTop = say.offsetTop - 80 }
       else if (now && (now !== chat || low)) now.scrollTo({ top: now.scrollHeight, behavior: now === chat && !move.calm() ? 'smooth' : 'auto' })
       const over = $('.veil')
       if (over && !veil) { field = at; if (!move.keys()) at?.blur?.() }
@@ -97,7 +98,7 @@ export function moves(root, app) {
     const e = ev.target.closest?.('.edge')
     if (!e || ev.button) return
     ev.preventDefault(); e.setPointerCapture(ev.pointerId); root.classList.add('sizing')
-    const from = $('.side').offsetWidth - ev.clientX
+    const from = $('.side').getBoundingClientRect().right - ev.clientX
     let wide = 0
     const go = m => { wide = Math.round(Math.max(LEAST, Math.min(MOST, from + m.clientX))); root.style.setProperty('--side', wide + 'px') }
     const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty('--side')) }

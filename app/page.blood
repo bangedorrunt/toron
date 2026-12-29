@@ -119,8 +119,8 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
-    p.model.on(if ["input", "change", "drop", "wide", "open"].any({ x => x == name }) { msg.saying(value) } else { msg })
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
 

@@ -1,0 +1,181 @@
+/// The steps of an agent, in as few lines as say what it did.
+namespace app
+
+/// What a step was for.
+@derive(Eq)
+enum Doing { Ran, Edit, Read, Search, Web, Other }
+
+/// So many steps of one kind in a row become one line that opens.
+priv const MANY: u64 = 3
+
+/// Each thing that a step did, with what it did it to.
+fn sorts(s: core.Said) -> Vec<(Doing, str)> {
+    let all: Vec<(Doing, str)> = []
+    match verb(s.name) {
+        "Looked at" => for x in listed_in(s.given, "what") {
+            let x = x.trim()
+            let kind = if x.starts_with("$ ") { Doing.Ran } else if x.len() > 2 && x.starts_with("/") && x.ends_with("/") { Doing.Search } else { Doing.Read }
+            // `file:10-80` is a part of the file.
+            let what = if kind == .Read && x.contains(":") && !x.contains("::") { x.split(":")[0].clone() } else { x.clone() }
+            all.push((kind, what))
+        }
+        "Edited" | "Changed" => for f in edited(s.given) { all.push((.Edit, f.clone())) }
+        "Read" => all.push((.Read, about(s.given)))
+        "Searched" => all.push((.Search, about(s.given)))
+        "Looked up" => all.push((.Web, about(s.given)))
+        "Ran" => all.push((.Ran, about(s.given)))
+        _ => {}
+    }
+    if all.is_empty() { all.push((.Other, s.name.clone())) }
+    all
+}
+
+/// The texts of a list in what a tool was given.
+fn listed_in(given: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let v = std.json.Value.parse(given) ?? return out
+    if v.get_view(key) is .Some(.List { items }) { for i in 0..items.len() { if items[i].as_str() is .Some(s) { out.push(s) } } }
+    out
+}
+
+/// The files that a step changed.
+fn edited(given: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let v = std.json.Value.parse(given) ?? return out
+    if v.get_view("edits") is .Some(.List { items }) { for i in 0..items.len() { if items[i].get_view("file") is .Some(f) && f.as_str() is .Some(s) && !out.contains(in_folder(s)) { out.push(in_folder(s)) } } }
+    for key in ["file", "filePath", "file_path", "path"] { if out.is_empty() && v.get_view(key) is .Some(x) && x.as_str() is .Some(s) { out.push(in_folder(s)) } }
+    out
+}
+
+/// What many steps came to: the two kinds that matter most by their number, the rest in one word. What was run or
+/// changed matters more than what was read, and all comes in the order it began.
+fn summed(steps: Vec<core.Said>) -> str {
+    let found: Vec<(Doing, Vec<str>)> = []
+    for s in steps {
+        for (kind, what) in sorts(s) {
+            let at: Option<u64> = .None
+            for i in 0..found.len() { if found[i].0 == kind { at = .Some(i) } }
+            let i = at ?? { found.push((kind.clone(), [])); found.len() - 1 }
+            // A file read twice is one file; a command run twice ran twice.
+            if kind == .Read || kind == .Edit { if found[i].1.contains(what) { continue } }
+            found[i].1.push(what.clone())
+        }
+    }
+    let kept: Vec<u64> = []
+    for rank in 0..3u64 { for i in 0..found.len() { if weight(found[i].0) == rank && kept.len() < 2 { kept.push(i) } } }
+    let parts: Vec<str> = []
+    let rest: u64 = 0
+    for i in 0..found.len() { if kept.contains(i) { parts.push(so_many(found[i].0, found[i].1.len())) } else { rest += found[i].1.len() } }
+    if rest > 0 { parts.push("did ${count(rest, "other thing", "other things")}") }
+    let out = ""
+    for i in 0..parts.len() {
+        let one = if i == 0 { parts[i].clone() } else { "${std.text.lower(parts[i][..1])}${parts[i][1..]}" }
+        out.push(if i == 0 { "" } else if i == parts.len() - 1 { " and " } else { ", " })
+        out.push(one)
+    }
+    out
+}
+
+priv fn weight(kind: Doing) -> u64 { match kind { .Ran | .Edit => 0, .Read | .Search | .Web => 1, .Other => 2 } }
+
+priv fn so_many(kind: Doing, n: u64) -> str {
+    match kind {
+        .Ran => "Ran ${count(n, "command", "commands")}"
+        .Edit => "Changed ${count(n, "file", "files")}"
+        .Read => "Read ${count(n, "file", "files")}"
+        .Search => if n == 1 { "Searched once" } else { "Searched $n times" }
+        .Web => "Looked up ${count(n, "page", "pages")}"
+        .Other => if n == 1 { "Did 1 other thing" } else { "Did $n other things" }
+    }
+}
+
+/// Whether a step shows, as you like it: all of them, or those that went wrong.
+priv fn Model.tells(m: Model, s: core.Said) -> bool { m.pref("steps") != "failed" || s.bad || s.kind == "text" || s.kind == "you" }
+
+/// What an agent did for `root`, or in all, as a list; the oldest only when you ask for them.
+fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to: i64) -> Vec<Node> {
+    let s = m.stream(room, seat) ?? return []
+    let shown: Vec<u64> = []
+    let thinks = m.yes("thoughts")
+    for i in 0..s.acts.len() {
+        let a = s.acts[i]
+        if a.said.kind == "use" || a.said.kind == "think" && !thinks || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to || !m.tells(a.said) { continue }
+        shown.push(i)
+    }
+    let r = m.room_of(room)
+    // What the tool that runs now has said so far.
+    let far = ""
+    let runs = ""
+    for (x, said) in r.now { if x == seat && said.ms == 0 && said.kind == "tool" { runs = said.id.clone(); far = said.text.clone() } }
+    let live = seat < r.world.seats.len() && r.world.seats[seat].at is .Busy
+    let rows: Vec<Node> = []
+    let i: u64 = 0
+    while i < shown.len() {
+        // Steps with no word between them; the one that runs stands on its own.
+        let end = i
+        let tools: u64 = 0
+        while end < shown.len() && (s.acts[shown[end]].said.kind == "tool" || s.acts[shown[end]].said.kind == "think") {
+            let x = s.acts[shown[end]].said
+            if x.kind == "tool" && live && to == 0 && end + 1 == shown.len() && x.text == "" && x.ms == 0 { break }
+            if x.kind == "tool" { tools += 1 }
+            end += 1
+        }
+        if tools >= MANY {
+            let key = "some ${s.path} ${shown[i]}"
+            let steps: Vec<core.Said> = []
+            for k in shown[i..end] { if s.acts[k].said.kind == "tool" { steps.push(s.acts[k].said.clone()) } }
+            let open = m.open.any({ k => k == key })
+            rows.push(many(steps, key, open).keyed("some${shown[i]}"))
+            if open { let inside: Vec<Node> = []; for k in shown[i..end] { inside.push(m.step(r, s.acts[k], if s.acts[k].said.id == runs { far.clone() } else { "" }).keyed("act$k")) }; rows.push(el("div", "inside", inside).keyed("in${shown[i]}")) }
+            i = end
+            continue
+        }
+        let k = shown[i]
+        rows.push(m.step(r, s.acts[k], if s.acts[k].said.id == runs { far.clone() } else { "" }).keyed("act$k"))
+        i += 1
+    }
+    let key = "all ${s.path}"
+    if m.open.any({ k => k == key }) || rows.len() <= RECENT { return rows }
+    let start = rows.len() - RECENT
+    let out: Vec<Node> = [btn("Show $start earlier", "sm ghost", .Fold(key)).keyed("earlier")]
+    for n in rows[start..] { out.push(n.clone()) }
+    out
+}
+
+/// How many of them show before you ask for all.
+priv const RECENT: u64 = 40
+
+/// Many steps in one line.
+priv fn many(steps: Vec<core.Said>, key: str, open: bool) -> Node {
+    let kinds: Vec<Doing> = []
+    let bad: u64 = 0
+    let ms: i64 = 0
+    for s in steps { ms += s.ms; if s.bad { bad += 1 }; for (k, _) in sorts(s) { if !kinds.contains(k) { kinds.push(k.clone()) } } }
+    let picture = if kinds.len() == 1 { picture_of_sort(kinds[0]) } else { "list-checks" }
+    let kids: Vec<Node> = [icon(picture), words("span", "grow cut", summed(steps))]
+    if bad > 0 { kids.push(words("span", "bad small", "$bad failed")) }
+    if ms >= 1000 { kids.push(words("span", "num faint", span(ms))) }
+    kids.push(icon("chevron-right", "turns"))
+    el("button", if open { "act many open" } else { "act many" }, kids).with("aria-expanded", if open { "true" } else { "false" }).when("click", .Fold(key.clone()))
+}
+
+priv fn picture_of_sort(kind: Doing) -> str { match kind { .Ran => "square-terminal", .Read => "file-text", .Edit => "square-pen", .Search | .Web => "search", .Other => "circle-dot" } }
+
+/// One thing it did or said. `far` is what it has said so far, while it runs.
+priv fn Model.step(m: Model, r: Room, a: Act, far: str) -> Node {
+    let s = a.said
+    if s.kind == "text" { return html("div", "md", a.html) }
+    if s.kind == "you" { return el("div", "say", [html("div", "md bubble", a.html)]) }
+    if s.kind == "think" { return el("details", "act", [el("summary", "", [icon("brain"), words("span", "grow cut", first_line(s.text))]), html("div", "md mute", a.html)]) }
+    let runs = s.text == "" && s.ms == 0
+    let took = if runs { icon("loader-circle", "spin") } else if s.bad { words("span", "bad small", "failed") } else if s.ms >= 1000 { words("span", "num faint", span(s.ms)) } else { text("") }
+    let kids: Vec<Node> = [el("summary", "", [icon(if s.bad { "x" } else { picture_of(s.name) }, if s.bad { "bad" } else { "" }), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]
+    if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
+    // What it changed is one press away, once it is there to be seen.
+    if !runs && !s.bad { for f in edited(s.given) { if r.has_change(f) { kids.push(el("button", "row to", [icon("file-diff"), words("span", "grow cut", "What changed in $f")]).when("click", .Change(f.clone()))) } } }
+    if s.text != "" { kids.push(words("pre", if s.bad { "gave wrong" } else { "gave" }, s.text)) } else if runs && far != "" { kids.push(words("pre", "gave far", far)) }
+    el("details", if s.bad { "act failed" } else { "act" }, kids)
+}
+
+/// Whether a change of this file is known.
+priv fn Room.has_change(r: Room, file: str) -> bool { r.changed.any({ all => all.any({ f => f.path == file }) }) }

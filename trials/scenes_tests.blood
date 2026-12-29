@@ -732,3 +732,21 @@ test "a verifier tries what is done before you hear of it, and what it finds wro
     let _ = vic.answer(h.world()?.asks.len() - 1, "I read it there")
     assert until(20_000, { => h.paid(0) ?? false })
 } }
+
+test "what a command says is heard while it runs, by its own tool and nobody else's, and is gone when it is over" { provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "Look around")?
+    let _ = bo.start()?
+    // Its harness tells that the tool begins, and toron's own tool what comes of it meanwhile.
+    let _ = h.call("/said", .Some(std.json.encode(core.Said { at: now(), id: "t1", kind: "tool", name: "look", given: "compile" })), bo.key()) ?? ""
+    let (said, heard) = all { bo.tool("look", "{\"what\":[\"$$ echo compiling one; sleep 5; echo and two; exit 3\"]}"), h.hears_of("compiling one") }
+    assert heard && said.contains("compiling one") && said.contains("and two")
+    // What it had said so far is kept nowhere.
+    let file = read("${h.repo}/.toron/seats/bo/said")
+    assert file.contains("compile") && !file.contains("compiling one")
+} }
+
+/// Whether somebody hears that of a tool that still runs, before it is over.
+priv fn House.hears_of(h: House, what: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock } { until(4_500, { => (h.call("/now") ?? "").contains(what) }) }

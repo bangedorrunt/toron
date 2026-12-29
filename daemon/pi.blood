@@ -46,7 +46,7 @@ export default function (pi) {
   });
   pi.on("tool_execution_start", (e) => show({ id: e.toolCallId, kind: "tool", name: e.toolName, given: clip(e.args, 20000) }));
   pi.on("tool_result", async (e) => {
-    show({ id: e.toolCallId, kind: "tool", name: e.toolName, text: clip(words(e.content), 8000), ms: 1 });
+    show({ id: e.toolCallId, kind: "tool", name: e.toolName, text: clip(words(e.content), 8000), ms: 1, ...(e.isError && { bad: true }) });
     const news = await say("POST", "/turn/tool").catch(() => "");
     if (news) return { content: [...e.content, { type: "text", text: "\n\n" + news }] };
   });

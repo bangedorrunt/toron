@@ -154,8 +154,8 @@ test "an answer and a piece of code are copied as they stand" { provide { std.sy
     defer { b.close() }
     let _ = b.js("window.kept = []; navigator.clipboard.writeText = async t => { kept.push(t) }")?
     b.press(thread("Limit public search"))?
-    b.waits("document.querySelector('.chat [data-copy]')")?
-    b.press("document.querySelector('.chat [data-copy]')")?
+    b.waits(named("Copy the answer"))?
+    b.press(named("Copy the answer"))?
     b.waits("kept.length === 1 && kept[0].length > 10 && document.querySelector('.chat').innerText.includes(kept[0].split('\\n')[0])")?
 } }
 
@@ -220,7 +220,7 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.drags(thread(was[0]), 0, 200)?
     b.waits("$ROWS.split('|')[2] === ${std.json.encode(was[0])}")?
     b.drags("document.querySelector('.edge')", 90, 0)?
-    b.waits("document.querySelector('.side').offsetWidth > 360")?
+    b.waits("Math.abs(document.querySelector('.side').getBoundingClientRect().right - 378) < 2")?
     b.picture("list-wide")?
     b.press(named("Hide the list"))?
     b.waits("document.querySelector('.side').getBoundingClientRect().width < 20 || getComputedStyle(document.querySelector('.side')).visibility === 'hidden'")?
