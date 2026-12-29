@@ -12,7 +12,7 @@ export const move = {
   pressed(el) { if (el && !el.closest('.menu')) last = el.getBoundingClientRect() },
   // What lay over the page goes back the way it came, out of the tree but still in sight.
   left(n) {
-    if (move.calm() || !n.matches?.('.veil, .float, .word')) return
+    if (move.calm() || !n.matches?.('.veil, .float, .word, .undone')) return
     n.inert = true; n.classList.add('out')
     for (const m of n.querySelectorAll('.menu')) m.classList.add('out')
     document.body.append(n)
@@ -61,11 +61,49 @@ export function moves(root, app) {
     const page = document.documentElement
     for (const k in root.dataset) if (page.dataset[k] !== root.dataset[k]) { page.dataset[k] = root.dataset[k]; if (k === 'vars') page.style.cssText = root.dataset.vars }
     for (const m of $$('.menu')) if (!m.put) grow(m); else if (m.offsetWidth !== m.wide) stay(m)
+    for (const n of $$('.rests')) lay(n)
     for (const f of $$('.comp textarea')) tall(f)
     slides()
     trail()
   }
   addEventListener('resize', () => slides())
+
+  // ---- the row under the mouse says more about itself after a moment
+  let over = null, soon = 0
+  root.addEventListener('pointerover', ev => {
+    const c = ev.pointerType === 'mouse' && ev.target.closest?.('.swipe[data-row] .card') || null
+    if (c === over) return
+    clearTimeout(soon); over = c
+    if ($('.rests')) app.event('unrest', null)
+    if (c && !drag) soon = setTimeout(() => { if (over === c && !drag && !$('.menu, .veil')) app.event('rest', c) }, 550)
+  })
+  function lay(n) {
+    if (!over?.isConnected) return
+    const r = over.getBoundingClientRect()
+    n.style.left = r.right + 14 + 'px'; n.style.top = Math.max(10, Math.min(r.top, innerHeight - n.offsetHeight - 10)) + 'px'
+  }
+  // ---- its menu comes with the other button of the mouse, or when a finger stays on it
+  const menu = (c, x, y) => { last = { left: x, top: y, bottom: y, width: 0 }; clearTimeout(soon); app.event('menu', c) }
+  root.addEventListener('contextmenu', ev => {
+    const c = ev.target.closest?.('.swipe[data-row] .card')
+    if (!c) return
+    ev.preventDefault()
+    if (ev.pointerType !== 'touch') menu(c, ev.clientX, ev.clientY)
+  })
+
+  // ---- the edge of the list
+  const LEAST = 220, MOST = 520
+  root.addEventListener('pointerdown', ev => {
+    const e = ev.target.closest?.('.edge')
+    if (!e || ev.button) return
+    ev.preventDefault(); e.setPointerCapture(ev.pointerId); root.classList.add('sizing')
+    const from = $('.side').offsetWidth - ev.clientX
+    let wide = 0
+    const go = m => { wide = Math.round(Math.max(LEAST, Math.min(MOST, from + m.clientX))); root.style.setProperty('--side', wide + 'px') }
+    const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty('--side')) }
+    e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
+  })
+  root.addEventListener('dblclick', ev => { if (ev.target.closest?.('.edge')) app.event('wide', ev.target, '288') })
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {
@@ -107,8 +145,17 @@ export function moves(root, app) {
 
   // The way back of the phone itself, by its button or from the edge of the screen, leads back here too.
   const back = () => root.classList.contains('panel') ? $('.beside .phoneonly .tool') : $('.page .back .tool')
-  let deep = 0
+  let deep = 0, far = 0
   function trail() {
+    // On a computer the browser's own way back goes through what you looked at.
+    if (!phone()) {
+      const n = +(root.dataset.deep ?? 0)
+      try {
+        if (n > far && root.dataset.forth === '0') while (far < n) history.pushState({ far: ++far }, '')
+        else if (n !== far) { const by = n - far; far = n; quiet = true; history.go(by) }
+      } catch {}
+      return
+    }
     const now = !phone() || root.classList.contains('bare') ? 0 : (root.classList.contains('in') ? 1 : 0) + (root.classList.contains('panel') ? 1 : 0)
     // A page inside another page may not be let near the history; then there are the buttons.
     try {
@@ -118,7 +165,7 @@ export function moves(root, app) {
     deep = now
   }
   let quiet = false
-  addEventListener('popstate', () => { if (quiet) { quiet = false; return } deep = Math.max(0, deep - 1); const b = $('.veil') ? null : back(); if (b) press(b); else if ($('.veil')) press($('.veil')) })
+  addEventListener('popstate', ev => { if (quiet) { quiet = false; return } if (!phone()) { const to = ev.state?.far ?? 0, way = to < far ? 'back' : 'forth'; far = to; return void app.event('walk', null, way) } deep = Math.max(0, deep - 1); const b = $('.veil') ? null : back(); if (b) press(b); else if ($('.veil')) press($('.veil')) })
 
   const press = el => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 
@@ -133,12 +180,34 @@ export function moves(root, app) {
 
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
-  let drag = null, moved = false
+  let drag = null, moved = false, stays = 0, held = false
+  root.addEventListener('touchmove', ev => { if (held && ev.cancelable) ev.preventDefault() }, { passive: false })
   const shift = el => (getComputedStyle(el).translate || '0').split(' ').map(parseFloat).map(n => n || 0)
   const soft = (over, room) => over / (1 + Math.abs(over) / room)
   const open = (row, wide) => { row.classList.toggle('slid', wide > 0); row.classList.add('snap'); row.querySelector('.card').style.translate = -wide + 'px 0'; row.style.setProperty('--shown', wide ? 1 : 0) }
   const shut = but => $$('.swipe.slid').forEach(r => r !== but && open(r, 0))
   const KINDS = {
+    // A row that goes to another place among the others, in an order of your own.
+    order: {
+      y: true,
+      start(d) {
+        d.all = [...$$('.thrs > *')]
+        const end = d.all.findIndex((n, i) => i && n.matches('.sec:not(.head-of)'))
+        d.all = d.all.slice(0, end < 0 ? undefined : end).filter(n => n.dataset.row !== undefined)
+        d.at = d.to = d.all.indexOf(d.row); d.tops = d.all.map(n => n.offsetTop); d.high = d.row.offsetHeight + 2; d.from = 0
+        d.row.classList.add('lifted')
+      },
+      move(d, n) {
+        const mid = d.tops[d.at] + n + d.high / 2
+        d.row.style.translate = `0 ${n}px`; d.to = d.at
+        d.all.forEach((e, i) => {
+          if (i === d.at) return
+          const half = d.tops[i] + e.offsetHeight / 2, by = i < d.at && mid < half ? 1 : i > d.at && mid > half ? -1 : 0
+          d.to -= by; e.style.translate = by ? `0 ${by * d.high}px` : ''
+        })
+      },
+      end(d) { for (const e of d.all) e.style.translate = ''; d.row.classList.remove('lifted'); if (d.to !== d.at) app.event('drop', d.row.querySelector('.card'), String(d.to - d.at)) },
+    },
     sheet: {
       y: true,
       start: d => { d.el.classList.add('held'); d.from = shift(d.el)[1] || 0 },
@@ -162,15 +231,24 @@ export function moves(root, app) {
     const at = ev.target, row = at.closest('.swipe'), sheet = phone() && at.closest('.grab, .dlg .q') && at.closest('.dlg')
     const page = phone() && !root.classList.contains('bare') && !at.closest('.diff, .slide, input, textarea, select, pre, .veil, .float, .md table') && at.closest('.beside, .page')
     if (!row) shut()
-    drag = sheet ? { kind: 'sheet', el: sheet } : row && ev.pointerType !== 'mouse' ? { kind: 'row', row, el: row.querySelector('.card') } : page ? { kind: 'page', el: page } : null
+    const own = root.dataset.order === 'mine' && row?.dataset.row !== undefined
+    clearTimeout(stays); held = false
+    // A finger that stays on a row opens its menu; in an order of your own it lifts the row first.
+    if (row?.dataset.row !== undefined && ev.pointerType !== 'mouse') stays = setTimeout(() => {
+      if (!drag || drag.on || !row.isConnected) return
+      held = moved = true; navigator.vibrate?.(10); lift()
+      if (own) { drag = { ...drag, kind: 'order' }; row.classList.add('lifted') } else { drag = null; menu(row.querySelector('.card'), ev.clientX, ev.clientY) }
+    }, 480)
+    drag = own && ev.pointerType === 'mouse' ? { kind: 'order', row, el: row } : sheet ? { kind: 'sheet', el: sheet } : row && ev.pointerType !== 'mouse' ? { kind: 'row', row, el: row.querySelector('.card') } : page ? { kind: 'page', el: page } : null
     if (drag) Object.assign(drag, { id: ev.pointerId, x: ev.clientX, y: ev.clientY, on: false, last: [] })
   }, { passive: true })
   addEventListener('pointermove', ev => {
     const d = drag
     if (!d || ev.pointerId !== d.id) return
     const k = KINDS[d.kind], dx = ev.clientX - d.x, dy = ev.clientY - d.y, along = k.y ? dy : dx, across = k.y ? dx : dy
+    if (Math.abs(dx) + Math.abs(dy) > 12) clearTimeout(stays)
     if (!d.on) {
-      if (Math.abs(across) > 12 && Math.abs(across) > Math.abs(along)) return drag = null
+      if (d.kind !== 'order' && Math.abs(across) > 12 && Math.abs(across) > Math.abs(along)) return drag = null
       if (Math.abs(along) < 9) return
       if (d.kind === 'page' && along < 0) return drag = null
       d.on = moved = true; d.zero = k.y ? ev.clientY : ev.clientX; k.start(d); lift()
@@ -181,6 +259,9 @@ export function moves(root, app) {
   }, { passive: true })
   const drop = ev => {
     const d = drag; drag = null
+    clearTimeout(stays)
+    if (d?.kind === 'order' && !d.on) { d.row.classList.remove('lifted'); if (held) { held = false; menu(d.row.querySelector('.card'), d.x, d.y); setTimeout(() => moved = false, 50) } }
+    held = false
     if (!d?.on) return
     const [a, t] = d.last[0], [b, u] = d.last[d.last.length - 1], still = ev.timeStamp - u > 80
     KINDS[d.kind].end(d, d.now, still || u === t ? 0 : (b - a) / (u - t))

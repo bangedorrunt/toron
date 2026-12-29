@@ -44,6 +44,7 @@ test "a thread that you put off comes back at its time, or as soon as something 
         }
         // Once you have looked, it is a thread like any other.
         m.on(.Go(ASKED))
+        m.shown()
         m.minds(mut s)?
         assert !s.marks.any({ x => x.key.ends_with("/later") }) && m.waiting() == 1
     }
@@ -104,4 +105,276 @@ test "the rows of that menu are yours" {
     assert m.pref("later") == was
     m.on(.Offer { i: 0, field: "n", value: "99999999" })
     assert m.pref("later").contains("after 43200")
+}
+
+/// Threads with these words, the first one the oldest, all of them over but the last, which is at work.
+priv fn some_threads(words: Vec<str>) -> Model fails { std.json.Bad } {
+    let m = started(words[0])?
+    m.log("1", 3000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "well" })
+    for i in 1..words.len() {
+        m.log("1", 3000 + i.to_i64() * 1000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: words[i].clone(), after: [] })
+        if i + 1 < words.len() { m.log("1", 3500 + i.to_i64() * 1000, .Answer { by: core.YOU, epoch: 0, ask: i, ok: true, text: "well" }) }
+    }
+    m.now = 100_000
+    m
+}
+priv fn at(ask: u64) -> Place { .Thread { room: "1", ask } }
+priv fn Model.titles(m: Model) -> Vec<str> { [m.title(m.room_of("1"), [a]) for a in [match p { .Thread { ask, .. } => ask, _ => 0 } for p in m.row_places()]] }
+
+test "what you just did to a thread can be taken back for a moment, and nobody else's note goes with it" {
+    let m = some_threads(["One", "Two", "Three"])?
+    m.on(.Away { room: "1", ask: 0, on: true })
+    assert m.titles() == ["Three", "Two"] && m.says("Put away") && m.says("Take it back")
+    m.on(.TakeBack)
+    assert m.titles() == ["Three", "Two", "One"] && !m.says("Take it back")
+    // Two in a row go back together; after a while there is nothing to take back.
+    m.on(.Away { room: "1", ask: 0, on: true })
+    m.on(.Away { room: "1", ask: 1, on: true })
+    assert m.says("Put away: 2") && m.key("mod+z") == .Some(.TakeBack)
+    m.on(.TakeBack)
+    assert m.titles().len() == 3
+    m.on(.Away { room: "1", ask: 0, on: true })
+    m.now += TAKE_BACK
+    assert !m.says("Take it back") && m.key("mod+z") is .None
+    // Somebody changed it from another page: that stays.
+    m.on(.Away { room: "1", ask: 1, on: true })
+    m.remember("", "1/1", "kept 1")
+    m.on(.TakeBack)
+    assert m.noted("", "1/1") == "kept 1"
+    // Once you write on, that key is the field's own.
+    m.on(.Away { room: "1", ask: 1, on: true })
+    m.on(.Draft { to: .New, text: "a" })
+    assert m.key("mod+z") is .None
+}
+
+test "putting off and taking from the top can be taken back too" {
+    let m = some_threads(["One", "Two", "Three"])?
+    m.on(.Note { room: "1", ask: 0, key: "pin", value: "yes" })
+    assert m.titles()[0] == "One"
+    m.on(.Note { room: "1", ask: 0, key: "pin", value: "" })
+    assert m.titles()[0] == "Three" && m.says("No longer on top")
+    m.on(.TakeBack)
+    assert m.titles()[0] == "One"
+    m.on(.Note { room: "1", ask: 0, key: "later", value: m.until_then(m.now + flow.HOUR, "1", 0) })
+    assert !m.titles().contains("One") && m.says("Off for later")
+    m.on(.TakeBack)
+    assert m.titles().contains("One")
+}
+
+test "words that you began and did not send show in the list, and can be let go and had back" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "and what about\nthis" })
+    m.on(.Draft { to: .New, text: "A new idea" })
+    // Where you write them they are not said twice.
+    m.on(.New)
+    assert m.says("and what about") && !m.says("Not sent yet")
+    m.on(.Go(at(1)))
+    assert m.says("Not sent yet") && m.says("A new idea")
+    m.on(.Discard)
+    assert !m.says("A new idea") && m.says("Let go")
+    m.on(.TakeBack)
+    assert m.draft(.New) == "A new idea"
+}
+
+test "several threads are chosen one by one or all between two, and what you do is done to all of them" {
+    let m = some_threads(["One", "Two", "Three", "Four"])?
+    m.on(.Go(at(3)))
+    // The open one looks chosen, so it is the first of them.
+    m.on(.Choose { place: at(2), range: false })
+    assert m.several == [at(3), at(2)]
+    m.on(.Choose { place: at(3), range: false })
+    assert m.several == [at(2)] && m.says("1 chosen")
+    m.on(.Choose { place: at(0), range: true })
+    assert m.several.len() == 3
+    // Another end of the same range takes the place of the first.
+    m.on(.Choose { place: at(1), range: true })
+    assert m.several == [at(2), at(1)]
+    m.on(.Many(.Away(true)))
+    assert m.titles() == ["Four", "One"] && m.several.is_empty() && m.says("Put away: 2")
+    m.on(.TakeBack)
+    assert m.titles().len() == 4
+    // One that is at work is not put away, and says so.
+    m.on(.Choosing)
+    assert m.says("Press the ones you mean")
+    for a in [0u64, 3] { m.on(.Choose { place: at(a), range: false }) }
+    m.on(.Many(.Away(true)))
+    assert m.titles() == ["Four", "Three", "Two"] && m.word.contains("1 thread is not over yet")
+    m.on(.Choose { place: at(1), range: false })
+    m.on(.Choose { place: at(2), range: false })
+    m.on(.Many(.Pin(true)))
+    assert m.notes(m.room_of("1"), 1).pin && m.notes(m.room_of("1"), 2).pin
+    m.on(.Choose { place: at(1), range: false })
+    m.on(.Menu(.Later))
+    assert m.says("Show these threads again")
+    m.on(.Many(.Off(flow.NEVER)))
+    assert !m.titles().contains("Two")
+    // Escape chooses none.
+    m.on(.Choose { place: at(2), range: false })
+    assert m.key("Escape") == .Some(.Unchoose)
+}
+
+test "rows go where you drag them, what is new stands above, and what needs you says so wherever it is" {
+    let m = some_threads(["One", "Two", "Three", "Four"])?
+    assert m.titles() == ["Four", "Three", "Two", "One"]
+    m.on(.Drag { place: at(0), by: -2 })
+    assert m.titles() == ["Four", "One", "Three", "Two"] && m.pref("order") == "mine"
+    m.on(.Go(at(3)))
+    m.on(.Shift(3))
+    assert m.titles() == ["One", "Three", "Two", "Four"]
+    m.on(.Drag { place: at(3), by: 9 })
+    assert m.titles() == ["One", "Three", "Two", "Four"]
+    m.log("1", 90_000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Five", after: [] })
+    assert m.titles()[0] == "Five"
+    // The last of them needs you: the head of the list leads there.
+    assert !m.says("1 thread needs you") && m.next_need() is .None
+    let epoch = m.wakes(1)
+    m.log("1", 91_000, .Ask { by: 1, epoch, parent: .Some(3), to: .None, kind: .Reply { choices: [] }, text: "Which?", after: [] })
+    assert m.button("1 thread needs you")
+    m.on(.Go(at(0)))
+    m.on(.Urgent)
+    assert m.at == at(3)
+}
+
+test "a project folds away, and a thread in it that needs you shows all the same" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Put { spot: .Here, key: "order", value: "project" })
+    m.on(.New)
+    m.on(.FoldProject("1"))
+    assert m.titles().is_empty() && m.says("lantern") && !m.says("One")
+    let epoch = m.wakes(1)
+    m.log("1", 9000, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "Which?", after: [] })
+    assert m.titles() == ["Two"]
+    m.on(.FoldProject("1"))
+    assert m.titles().len() == 2
+}
+
+test "one project or one machine alone shows, and what needs you elsewhere is said" {
+    let m = started("Here")?
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    m.on(.Put { spot: .Here, key: "only", value: "room 2" })
+    assert m.row_places().is_empty() && m.says("quay") && m.button("Show all projects")
+    let epoch = m.wakes(1)
+    m.log("1", 9000, well(epoch, "Which?"))
+    assert m.row_places().is_empty() && m.button("1 thread needs you") && m.waiting() == 1
+    // A project that is gone leaves nothing out.
+    m.on(.Put { spot: .Here, key: "only", value: "room 7" })
+    assert m.titles() == ["Here"]
+    // The menu over the list has all of that.
+    m.on(.Menu(.List))
+    assert m.says("All projects") && m.says("My own") && m.says("Choose several")
+}
+
+test "a row shows the parts that you want, and that its captain is at a limit" {
+    let m = some_threads(["One", "Two"])?
+    assert m.says("lantern") && m.says("ada")
+    m.on(.Put { spot: .Here, key: "parts", value: "model,age" })
+    let row = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    assert !row.contains("lantern") && !row.contains("ada") && row.contains(m.model_words("", core.bare(m.w().seats[1].model))) && row.contains("1 min") && row.contains("One")
+    m.on(.Go(.Settings { tab: "general" }))
+    assert m.says("What a row in the list shows")
+    let epoch = m.wakes(1)
+    m.log("1", 9000, .Cap { seat: 1, epoch, until: 10_000_000, why: "limit reached" })
+    assert m.says("At its limit")
+}
+
+test "the row under the mouse says more about its thread, and its menu opens where it is" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Go(at(1)))
+    m.on(.Over(.Some(at(0))))
+    assert m.says("Began ")
+    m.on(.Row(at(0)))
+    assert !m.says("Began ") && m.subject() == .Some(at(0)) && m.says("Rename") && m.says("Put away")
+    // What it does is done to that row, not to the page.
+    for d in m.deeds(at(0)) { if d.name == "Put away" { m.on(d.msg.clone()) } }
+    assert m.titles() == ["Two"] && m.at == at(1) && m.menu is .None
+    m.on(.Row(at(1)))
+    m.on(.Menu(.Later))
+    assert m.subject() == .Some(at(1))
+}
+
+test "the list gets narrower, wider or out of the way, and what needs you is still said" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Put { spot: .Here, key: "side", value: "340" })
+    assert m.root("data-vars").contains("--side:340px")
+    m.on(m.key("mod+b") ?? .Stay)
+    assert m.root("class").contains("alone") && m.button("Show the list")
+    let epoch = m.wakes(1)
+    m.log("1", 9000, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "Which?", after: [] })
+    assert m.button("To the next one that needs you")
+    m.on(m.key("mod+b") ?? .Stay)
+    assert !m.root("class").contains("alone")
+}
+
+test "back and forth go through what you looked at, past what is gone" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for p in [at(0), at(1), Place.Settings { tab: "look" }, at(2)] { m.on(.Go(p.clone())) }
+    m.on(m.key("mod+[") ?? .Stay)
+    assert m.at is .Settings { .. }
+    m.on(.Walk(-1))
+    assert m.at == at(1)
+    m.on(.Walk(1))
+    m.on(.Walk(1))
+    assert m.at == at(2)
+    m.on(.Walk(1))
+    assert m.at == at(2)
+    m.on(.Walk(-1))
+    m.on(.Go(at(0)))
+    assert m.forth.is_empty()
+    m.past.push(.Thread { room: "9", ask: 4 })
+    m.on(.Walk(-1))
+    assert m.at is .Settings { .. }
+}
+
+test "a key held down leads through the last threads, and letting go opens the one" {
+    let m = some_threads(["One", "Two", "Three"])?
+    for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    m.on(m.key("mod+e") ?? .Stay)
+    m.on(m.key("lift") ?? .Stay)
+    assert m.at == at(1)
+    m.on(.Recent(1))
+    m.on(.Recent(1))
+    m.on(.Lifted)
+    assert m.at == at(0)
+    // Escape stays where you are, and one thread alone has nowhere to go.
+    m.on(.Recent(1))
+    assert m.key("Escape") == .Some(.Unchoose)
+    m.on(.Unchoose)
+    m.on(m.key("lift") ?? .Stay)
+    assert m.at == at(0)
+}
+
+test "the finder has everything that the menus and the settings do" {
+    let m = some_threads(["One", "Two"])?
+    m.log("1", 9000, .Answer { by: core.YOU, epoch: 0, ask: 1, ok: true, text: "well" })
+    m.on(.Go(at(1)))
+    let deeds = m.deeds_here()
+    // All that the menu of the thread has, and each time to put it off until.
+    for d in m.deeds(m.at) { if d.msg != .Menu(.Later) { assert deeds.any({ x => x.name == d.name }) } }
+    for x in flow.menu(m.offers(), m.clock, m.now) { assert deeds.any({ d => d.name == "Later: ${x.label}" }) }
+    for d in deeds { m.on(.Find); m.on(.Seek(d.name.clone())); assert m.find is .Some(f) && f.hits.any({ h => h.name == d.name }); m.on(.Find) }
+    for p in prefs() {
+        if !(p.reach is .Here) { continue }
+        m.on(.Find)
+        m.on(.Seek(p.name.clone()))
+        assert m.find is .Some(f) && f.hits.any({ h => h.name.starts_with(p.name) })
+        m.on(.Find)
+    }
+    find(mut m, "Light or dark: Dark")
+    assert m.pref("look") == "dark"
+    find(mut m, "Accent: Green")
+    assert m.pref("accent") == "green"
+}
+
+test "a link leads to a thread, and pasted into words it says which thread that is" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Go(at(0)))
+    for d in m.deeds(m.at) { if d.name == "Copy a link to it" { m.on(d.msg.clone()) } }
+    assert m.copies == "#thread=1/0" && m.says("Copied")
+    m.on(.Go(at(1)))
+    assert m.called("http://127.0.0.1:4500/#thread=1/0") == "ask 0 (“One”)"
+    m.on(.Open("#thread=1/0"))
+    assert m.at == at(0)
+    for bad in ["#thread=1/9", "#thread=x", "http://a.b/", "#thread=1/0 and more"] { assert m.called(bad) == "" }
+    // A project of another machine has a slash of its own.
+    assert linked("#thread=studio/2/7") == .Some(.Thread { room: "studio/2", ask: 7 })
 }

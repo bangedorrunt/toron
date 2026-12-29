@@ -26,11 +26,15 @@ fn Model.until_then(m: Model, at: i64, room: str, ask: u64) -> str {
     "$at${if r.thread(ask) is .Some(t) { std.text.join([" $c" for c in r.calls(t)], "") } else { "" }}"
 }
 
-fn later_menu(m: Model, room: str, ask: u64) -> Vec<Node> {
-    let rows: Vec<Node> = [words("div", "lab", "Show this thread again")]
-    for x in flow.menu(m.offers(), m.clock, m.now) { rows.push(pick(x.label, m.hour(x.hint), false, .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) })) }
-    rows.push(pick("Another time", "", false, .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false }))
-    rows.push(words("div", "lab", "It waits under Later and comes back before that if something new in it needs you. Work in it goes on."))
+/// For the thread that the menu is about, or for all that you chose.
+fn later_menu(m: Model) -> Vec<Node> {
+    let many = !m.several.is_empty()
+    let (room, ask) = if m.subject() is .Some(.Thread { room, ask }) { (room.clone(), ask) } else { ("", 0u64) }
+    if !many && room == "" { return [] }
+    let rows: Vec<Node> = [words("div", "lab", if many { "Show these threads again" } else { "Show this thread again" })]
+    for x in flow.menu(m.offers(), m.clock, m.now) { rows.push(pick(x.label, m.hour(x.hint), false, if many { .Many(.Off(x.until)) } else { .Note { room: room.clone(), ask, key: "later", value: m.until_then(x.until, room, ask) } })) }
+    if !many { rows.push(pick("Another time", "", false, .Ask { kind: .Until { room: room.clone(), ask }, hub: "", back: false })) }
+    rows.push(words("div", "lab", if many { "They wait under Later, and one comes back before that if something new in it needs you. Work goes on." } else { "It waits under Later and comes back before that if something new in it needs you. Work in it goes on." }))
     rows
 }
 

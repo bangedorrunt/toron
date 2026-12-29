@@ -185,6 +185,26 @@ pub struct Model {
     last: str = ""
     /// What did not work, in words.
     pub word: str = ""
+    /// What you just did to a thread, while it can be taken back.
+    undo: Option<Undone> = .None
+    /// The threads you chose, the one a range starts from, and what the last range added. While you are
+    /// `choosing`, a press on a row takes it instead of opening it.
+    several: Vec<Place> = []
+    anchor: Option<Place> = .None
+    ranged: Vec<Place> = []
+    choosing: bool = false
+    /// What you looked at before this and after it, and how far in that you are.
+    past: Vec<Place> = []
+    forth: Vec<Place> = []
+    deep: u64 = 0
+    /// The threads you looked at, the last one first, and which of them is about to be opened.
+    recent: Vec<Place> = []
+    switcher: Option<u64> = .None
+    /// The row under the mouse, and the row that the menu was opened from.
+    rest: Option<Place> = .None
+    row: Option<Place> = .None
+    /// Words on their way to the clipboard.
+    pub copies: str = ""
     /// What to type on another machine to reach this one, and why not over a tailnet.
     mine: Vec<str> = []
     mine_why: str = ""
@@ -763,20 +783,25 @@ fn Room.captains(r: Room) -> Vec<u64> {
 
 fn Room.name_of(r: Room, s: Option<u64>) -> str { match s { .None => "nobody yet", .Some(s) => if s == core.YOU { "you" } else { r.world.seats[s].name.clone() } } }
 
+/// How far up `key` stands in an order of your own.
+priv fn own_rank(mine: Vec<str>, key: str) -> i64 { for i in 0..mine.len() { if mine[i] == key { return (mine.len() - i).to_i64() } }; mine.len().to_i64() + 1 }
+
 /// Every thread of every project, in the order you want them: by itself what needs you first, then what
 /// is at work, then the newest. What you pinned comes before all that.
 fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
     let out: Vec<(u64, Vec<u64>, How)> = []
     let rank: Vec<i64> = []
     let order = m.pref("order")
+    // In your own order, what you have not placed yet stands above the rest.
+    let mine: Vec<str> = if order == "mine" { [x.clone() for x in m.pref("mine").split(" ")] } else { [] }
     for i in 0..m.rooms.len() {
         let waits = m.rooms[i].waits()
         let top = if m.ours(m.rooms[i], "pin") == "yes" { 1 } else { 0 }
         for t in m.rooms[i].threads() {
             let how = m.rooms[i].stands(t, waits)
             let more = m.notes(m.rooms[i], t[0])
-            let tier: i64 = match order { "new" => 0, "project" => (m.rooms.len() - i).to_i64() * 4, _ => match how { .Ask => 2, .Work => 1, .Done => 0 } }
-            if order != "project" { tier += top * 4 }
+            let tier: i64 = match order { "new" => 0, "mine" => own_rank(mine, "${m.rooms[i].who}/${t[0]}"), "project" => (m.rooms.len() - i).to_i64() * 4, _ => match how { .Ask => 2, .Work => 1, .Done => 0 } }
+            if order != "project" && order != "mine" { tier += top * 4 }
             if more.pin { tier += 4000 }
             let key = std.num.max(m.rooms[i].moved(t), m.woke(m.rooms[i], t) ?? 0) + tier * 1_000_000_000_000_000
             let at = out.len()

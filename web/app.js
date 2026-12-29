@@ -27,7 +27,7 @@ function set(el, name, value) {
     el.innerHTML = value ?? ''; el.whole = true
     if (/<pre/.test(value)) for (const pre of el.querySelectorAll('pre')) pre.append(Object.assign(document.createElement('button'), { className: 'copy', title: 'Copy', ariaLabel: 'Copy this code', innerHTML: `<svg viewBox="0 0 24 24">${ICONS.copy}</svg>` }))
   }
-  else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true }
+  else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true; el.setAttribute(name, value) }
   // A moment by the clocks here, and the places whose clocks there are.
   else if (name === 'moment') { el.dataset.at = value ?? ''; el.textContent = moment(+value); el.whole = true }
   else if (name === 'zones') { for (const zone of Intl.supportedValuesOf?.('timeZone') ?? []) el.append(Object.assign(document.createElement('option'), { value: zone })); el.whole = true }
@@ -110,6 +110,8 @@ export async function open(wasm, root, out) {
     e.page_clock(app, Date.now())
     const changes = JSON.parse(read(e.page_change(app)))
     for (const t of root.querySelectorAll('time[data-at]')) { const now = moment(+t.dataset.at); if (t.textContent !== now) t.textContent = now }
+    // What stands there for a moment only is looked at again when that is over.
+    for (const n of root.querySelectorAll('[data-until]')) if (n.until !== n.dataset.until) { n.until = n.dataset.until; setTimeout(soon, 5100) }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
     flush()
     page.drawn?.()
@@ -137,6 +139,7 @@ export async function open(wasm, root, out) {
     beside: text => tell('beside', text),
     kept: text => tell('kept', text),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    called: link => read(lend([link], (p, n) => e.page_called(app, p, n))),
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
@@ -145,7 +148,7 @@ export async function open(wasm, root, out) {
       const at = target && place(root, target)
       if (target && !at) return false
       const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
-      if (took) { flush(); soon() }
+      if (took) { const words = read(e.page_copies(app)); if (words) page.copy?.(words); flush(); soon() }
       return took
     },
   }
@@ -170,6 +173,14 @@ async function attach(field, files, tell) {
     field.dispatchEvent(new Event('input', { bubbles: true }))
   }
   field.focus()
+}
+
+// Writes words where the cursor is.
+function put_in(field, words) {
+  const at = field.selectionStart ?? field.value.length, to = field.selectionEnd ?? at
+  field.value = field.value.slice(0, at) + words + field.value.slice(to)
+  field.selectionStart = field.selectionEnd = at + words.length
+  field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
@@ -209,6 +220,9 @@ export function listen(root, app, tell = () => {}) {
     const field = near(ev.target), data = ev.clipboardData
     if (!field || !data) return
     const text = data.getData('text/plain'), files = [...data.files]
+    // A link to a thread of this app says which one it is, in words that an agent understands.
+    const known = !files.length && /^\S+#thread=\S+$/.test(text.trim()) && app.called(text.trim())
+    if (known) { ev.preventDefault(); return put_in(field, known) }
     if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
     if (!files.length) return
     ev.preventDefault(); attach(field, files, tell)
@@ -232,7 +246,8 @@ export function listen(root, app, tell = () => {}) {
     if (aloud) return read_out(aloud)
     if (quote) return quoted(quote, root, app)
     move.pressed(ev.target.closest('button'))
-    if (app.event('click', ev.target)) ev.preventDefault()
+    const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''
+    if (how && app.event(how, ev.target) || app.event('click', ev.target)) ev.preventDefault()
   })
   // An `@` after a space names something: once that is picked, you go on typing where you were.
   root.addEventListener('input', ev => {
@@ -259,6 +274,8 @@ export function listen(root, app, tell = () => {}) {
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
     if ((!typing || key.startsWith('mod+')) && app.event('key', null, key)) ev.preventDefault()
   })
+  // The list of the last threads stays for as long as its key is held.
+  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) app.event('key', null, 'lift') })
 }
 
 // ---- the daemons --------------------------------------------------------------------------------
@@ -363,6 +380,10 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   const was = store(s => s.getItem('toron'))
   if (was) app.kept(was)
   app.keep = text => store(s => s.setItem('toron', text))
+  app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
+  // An address of this app can lead to one of its threads.
+  const lead = () => { if (/^#thread=/.test(location.hash)) { const to = location.hash; history.replaceState(history.state, '', location.pathname); app.event('open', null, to) } }
+  addEventListener('hashchange', lead); lead()
   // Another window of this browser wrote there: this one goes on from that, so that neither undoes the other's.
   addEventListener('storage', ev => { if (ev.key === 'toron' && ev.newValue) app.beside(ev.newValue) })
   // A question for you shows on the tab, and as a notice when you look elsewhere.

@@ -52,6 +52,17 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     if !naming {
         for (name, picture, act) in [("New thread", "square-pen", Msg.New), ("Add a project", "folder-plus", Msg.Ask { kind: .Add, hub: "", back: false }), ("Settings", "settings", Msg.Go(.Settings { tab: "general" }))] { all.push(Hit { place: .Settings { tab: name.clone() }, what: "", name: name.clone(), act: .Some(act.clone()), picture: picture.clone() }) }
     }
+    // Everything that the menus and the settings can do, once you look for it.
+    if !naming && text.trim() != "" {
+        for d in m.deeds_here() { all.push(Hit { place: .Settings { tab: "deed ${d.name}" }, what: d.about.clone(), name: d.name.clone(), act: .Some(d.msg.clone()), picture: d.picture.clone() }) }
+        for (tab, picture, name, about, _) in pages() { all.push(Hit { place: .Settings { tab: tab.clone() }, what: about.clone(), name: "Settings: $name", picture: picture.clone() }) }
+        for p in prefs() {
+            if !(p.reach is .Here) { continue }
+            let choices: Vec<(str, str)> = match p.kind { .Pick { all: some } => some.clone(), .Switch => [("yes", "On"), ("no", "Off")], .Color => [(k.clone(), v.clone()) for (k, v) in DYES], _ => [] }
+            if choices.is_empty() { all.push(Hit { place: .Settings { tab: "set ${p.key}" }, what: "In the settings", name: p.name.clone(), act: .Some(.Go(.Settings { tab: p.page.clone() })), picture: "settings" }) }
+            for (value, name) in choices { all.push(Hit { place: .Settings { tab: "set ${p.key} $value" }, what: if m.pref(p.key) == value { "As it is now" } else { "In the settings" }, name: "${p.name}: $name", act: .Some(.Put { spot: .Here, key: p.key.clone(), value: value.clone() }), picture: "settings" }) }
+        }
+    }
     let hits: Vec<Hit> = []
     if text.trim() == "" {
         for h in all { if hits.len() < 12u64 { hits.push(h.clone()) } }

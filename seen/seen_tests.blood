@@ -20,7 +20,7 @@ for (const e of document.querySelectorAll('.app *')) {
   // One or two letters and dots tell nobody anything.
   if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
   if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
-  if (matchMedia('(hover: none)').matches && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
+  if (wide < 720 && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
 }
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
@@ -34,7 +34,6 @@ priv fn Browser.looks(b: Browser, name: str, mut wrong: Vec<str>) needs { std.sy
 priv fn thread(words: str) -> str { "[...document.querySelectorAll('.card')].find(e => e.innerText.includes(${std.json.encode(words)}))" }
 
 priv const BACK: str = "document.querySelector('.page .back .tool')"
-priv const BESIDE: str = "document.querySelector('.shade')"
 /// Every page, menu and dialog, in parts that each begin afresh.
 priv const PARTS: [str; 9] = ["threads", "beside", "menus", "new", "adding", "finder", "captains", "by-itself", "settings"]
 
@@ -71,7 +70,7 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
             for (class, name) in [(".model", "models"), (".crewed", "crew")] {
                 b.press("document.querySelector('.comp $class')")?
                 b.looks("menu-$name", mut wrong)?
-                b.press(BESIDE)?
+                b.beside()?
             }
         }
         "adding" => {
@@ -170,3 +169,76 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
 
 /// Pastes so many words into the message box, and says what became of them.
 priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'word '.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
+
+priv const CONTROL: str = "\u{E009}"
+priv const ROWS: str = "[...document.querySelectorAll('.thrs .t')].map(e => e.innerText).join('|')"
+
+test "a row of the list has its menu under the other button of the mouse, or under a finger that stays" { provide { std.sys.Host } {
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.asks(thread("Limit public search"))?
+        b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
+        b.picture("menu-row")?
+        // It opened nothing else, and what it does is done to that row.
+        assert b.is("!document.querySelector('.chat')")?
+        b.press(named("Put away"))?
+        b.waits("!${thread("Limit public search")} && document.querySelector('.undone')")?
+        b.picture("undone")?
+        b.press(named("Take it back"))?
+        b.waits("!!${thread("Limit public search")}")?
+    }
+} }
+
+test "several rows are chosen with a finger, and put away together" { provide { std.sys.Host } {
+    let b = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { b.close() }
+    b.asks(thread("Limit public search"))?
+    b.press(named("Choose several"))?
+    b.press(thread("See what broke"))?
+    b.waits("document.querySelector('.chosen')?.innerText.includes('2 chosen')")?
+    b.picture("chosen")?
+    b.press(named("Put away"))?
+    b.waits("!${thread("Limit public search")} && !${thread("See what broke")}")?
+    // What was said of it goes by itself.
+    b.waits("!document.querySelector('.app > .undone')")?
+} }
+
+test "with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.rests(thread("Limit public search"))?
+    b.waits("document.querySelector('.rests')?.innerText.includes('Began')")?
+    b.picture("rests")?
+    b.press(named("Which threads show, and in what order"))?
+    b.picture("menu-list")?
+    b.press(named("My own"))?
+    let was = b.js("return $ROWS")?.split("|")
+    b.drags(thread(was[0]), 0, 130)?
+    b.waits("$ROWS.split('|')[2] === ${std.json.encode(was[0])}")?
+    b.drags("document.querySelector('.edge')", 90, 0)?
+    b.waits("document.querySelector('.side').offsetWidth > 360")?
+    b.picture("list-wide")?
+    b.press(named("Hide the list"))?
+    b.waits("document.querySelector('.side').getBoundingClientRect().width < 20 || getComputedStyle(document.querySelector('.side')).visibility === 'hidden'")?
+    b.picture("list-hidden")?
+    b.press(named("Show the list"))?
+} }
+
+test "the browser's own way back goes through what you looked at, and a key held leads through the last threads" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let name = "document.querySelector('.page .top .name').innerText"
+    b.opens("Limit public search")?
+    b.opens("Move the nightly job")?
+    let _ = b.js("history.back()")?
+    b.waits("$name.includes('Limit public search')")?
+    let _ = b.js("history.forward()")?
+    b.waits("$name.includes('Move the nightly job')")?
+    b.press(named("Back to what you looked at before"))?
+    b.waits("$name.includes('Limit public search')")?
+    let _ = b.js("history.forward()")?
+    b.waits("$name.includes('Move the nightly job')")?
+    b.holds(CONTROL, "e", 1)?
+    b.waits("$name.includes('Limit public search')")?
+} }

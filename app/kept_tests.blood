@@ -8,7 +8,7 @@ priv fn Model.marked(mut m: Model, all: Vec<(str, str)>) { assert m.feed("0 ${st
 /// The titles of the threads in the list, as they stand there.
 priv fn Model.listed(m: Model) -> Vec<str> { [m.title(m.rooms[i], t) for (i, t, _) in m.threads()] }
 
-priv fn stands_there(n: Node, f: |El| -> bool) -> Option<El> {
+fn stands_there(n: Node, f: |El| -> bool) -> Option<El> {
     let .El(e) = n else { return .None }
     if f(e) { return .Some(e.clone()) }
     for k in e.kids { if stands_there(k, f) is .Some(x) { return .Some(x) } }
@@ -16,8 +16,8 @@ priv fn stands_there(n: Node, f: |El| -> bool) -> Option<El> {
 }
 /// The keys that the message box takes.
 priv fn Model.keys_there(m: Model) -> Vec<str> { if stands_there(view(m), { e => e.tag == "textarea" }) is .Some(e) { [k.0.clone() for k in e.on] } else { [] } }
-priv fn Model.root(m: Model, key: str) -> str { let .El(e) = view(m) else { return "" }; e.attr(key) ?? "" }
-priv fn Model.button(m: Model, label: str) -> bool { stands_there(view(m), { e => e.attr("aria-label") == .Some(label.clone()) }) is .Some(_) }
+fn Model.root(m: Model, key: str) -> str { let .El(e) = view(m) else { return "" }; e.attr(key) ?? "" }
+fn Model.button(m: Model, label: str) -> bool { stands_there(view(m), { e => e.attr("aria-label") == .Some(label.clone()) }) is .Some(_) }
 
 test "the list has what needs you first, then what is at work, then the newest, or goes by time or by project" {
     let m = started("Old and done")?

@@ -98,6 +98,31 @@ pub enum Msg {
     LetGo { hub: str, key: str }
     /// Notes on a thread: `name`, `pin`, `later`; nothing takes it away. And as if you had not seen it.
     Note { room: str, ask: u64, key: str, value: str }
+    /// What you just did to threads was not meant.
+    TakeBack
+    /// Takes a thread in or out of those you chose, or all up to it; and what you do to all of them.
+    Choose { place: Place, range: bool }
+    Choosing
+    Unchoose
+    Many { does: Does }
+    /// Opens the menu of a thread from its row; the mouse rests on a row, or on none.
+    Row { place: Place }
+    Over { place: Option<Place> }
+    /// Moves a row so many places down, or the thread on the page.
+    Drag { place: Place, by: i64 }
+    Shift { by: i64 }
+    FoldProject { room: str }
+    /// To the next thread that needs you.
+    Urgent
+    /// Back or forth through what you looked at, and through the threads among it, which open once you let go.
+    Walk { by: i64 }
+    Recent { by: i64 }
+    Lifted
+    /// Lets the words of a new thread go.
+    Discard
+    /// To the clipboard; and what a link of this app leads to.
+    Copy { text: str }
+    Open { text: str }
     /// One part of the time you pick there, and of a row of the menu for that.
     Pause { field: str, value: str }
     Offer { i: u64, field: str, value: str }
@@ -134,7 +159,7 @@ pub enum Msg {
 }
 
 @derive(Eq, Copy)
-pub enum Menu { Thread, Who, Runs, Effort, Crew, Later, Acts }
+pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts }
 
 /// What a dialog is about.
 @derive(Eq)
@@ -155,7 +180,7 @@ pub enum Asking {
     Sure { title: str, about: str, yes: str, does: Doom }
 }
 @derive(Eq)
-pub enum Doom { Move { room: str, to: str, lost: bool }, Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Recipe { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Guest { id: u64 }, Guests }
+pub enum Doom { Move { room: str, to: str, lost: bool }, Away { room: str, ask: u64 }, Halt { room: str, seats: Vec<u64> }, Back { room: str, ask: u64 }, Project { room: str }, Captain { room: str, seat: u64 }, Routine { room: str, id: u64 }, Recipe { room: str, id: u64 }, Machine { hub: str }, Thread { room: str, ask: u64 }, Many { does: Does }, Guest { id: u64 }, Guests }
 
 pub struct Dialog {
     kind: Asking
@@ -232,6 +257,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Seek { .. } => .Seek { text: value.clone() }
         .Type { .. } => .Type { text: value.clone() }
         .Pause { field, .. } => .Pause { field, value: value.clone() }
+        .Drag { place, .. } => .Drag { place, by: std.text.parse_i64(value) ?? 0 }
+        .Open { .. } => .Open { text: value.clone() }
         .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
         .Dish { field, .. } => .Dish { field, value: value.clone() }
@@ -255,6 +282,11 @@ fn commands() -> Vec<Command> {
         ("new", "New thread", "n")
         ("next", "Next thread", "j")
         ("prev", "Thread before", "k")
+        ("need", "Next thread that needs you", "u")
+        ("recent", "The threads you looked at last", "mod+e")
+        ("back", "Back to what you looked at before", "mod+[")
+        ("forth", "Forth again", "mod+]")
+        ("list", "Hide the list, or show it", "mod+b")
         ("panel", "Crew, changes, mail and panes", "b")
         ("changes", "Changes of this thread", "d")
         ("model", "Choose the model", "m")
@@ -264,6 +296,11 @@ fn commands() -> Vec<Command> {
         ("stash", "Put what you write by, or take it back", "mod+s")
         ("away", "Put this thread away", "e")
         ("later", "Show this thread later", "l")
+        ("pin", "Keep this thread on top, or not", "alt+p")
+        ("undo", "Take back what you just did to a thread", "mod+z")
+        ("up", "This thread further up, in an order of your own", "alt+shift+ArrowUp")
+        ("down", "This thread further down", "alt+shift+ArrowDown")
+        ("link", "Copy a link to this thread", "mod+shift+c")
         ("stop", "Stop everybody in this thread", "mod+.")
         ("settings", "Settings", "mod+,")
     ] { all.push(Command { id: id.clone(), name: name.clone(), key: key.clone() }) }
@@ -284,6 +321,13 @@ fn Model.does(m: Model, id: str) -> Option<Msg> {
         "next" => .Some(.Step(1))
         "prev" => .Some(.Step(-1))
         "settings" => .Some(.Go(.Settings { tab: "general" }))
+        "need" => .Some(.Urgent)
+        "recent" => .Some(.Recent(1))
+        "back" => .Some(.Walk(-1))
+        "forth" => .Some(.Walk(1))
+        "list" => .Some(.Put { spot: .Here, key: "bare", value: if m.yes("bare") { "no" } else { "yes" } })
+        // Once you go on writing, that key is the field's own again.
+        "undo" => if m.undoes() is .Some(u) && !(u.was.is_empty() && u.draft == "") { .Some(.TakeBack) } else { .None }
         "model" => if talks { .Some(.Runs(slot)) } else { .None }
         "effort" => if talks && !m.efforts(m.room_of(room).hub, m.room_of(room).world.seats[seat].model).is_empty() { .Some(.Menu(.Effort)) } else { .None }
         "crew" => if talks { .Some(.Menu(.Crew)) } else { .None }
@@ -299,6 +343,10 @@ fn Model.does(m: Model, id: str) -> Option<Msg> {
                 "changes" => .Some(.Side(.Changes))
                 "away" => if how is .Done { .Some(.Away { room: room.clone(), ask, on: !m.is_away(r, t, how) }) } else { .None }
                 "later" => .Some(.Menu(.Later))
+                "pin" => .Some(.Note { room: room.clone(), ask: t[0], key: "pin", value: if m.notes(r, t[0]).pin { "" } else { "yes" } })
+                "link" => .Some(.Copy("#thread=$room/${t[0]}"))
+                "up" => .Some(.Shift(-1))
+                "down" => .Some(.Shift(1))
                 "stop" => if how is .Work { .Some(.Stop { room: room.clone(), seats: r.seats_of(t) }) } else { .None }
                 _ => .None
             }
@@ -309,7 +357,8 @@ fn Model.does(m: Model, id: str) -> Option<Msg> {
 /// What a key means when nothing under the cursor wants it.
 pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if m.hears is .Some(_) { return .Some(.Heard(key.clone())) }
-    if key == "Escape" { return if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.panel { .Some(.Panel) } else { .None } }
+    if key == "lift" { return if m.switcher is .Some(_) { .Some(.Lifted) } else { .None } }
+    if key == "Escape" { return if m.switcher is .Some(_) || m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.panel { .Some(.Panel) } else { .None } }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
         let r = m.room_of(room)
@@ -321,9 +370,13 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
 
 fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
+    if !same { m.leaves(m.at.clone()) }
     m.at = place
-    // One that is back has been looked at now.
-    if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && m.is_back(r, t) { m.on(.Note { room, ask: t[0], key: "later", value: "" }) } }
+    if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
+    m.rest = .None
+    m.row = .None
+    m.switcher = .None
+    m.unchooses()
     m.kept.at = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
     m.inside = true
     m.menu = .None
@@ -465,8 +518,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let (room, seat) = m.chosen("", 0)
             if seat == 0 && !m.rooms.is_empty() { m.go(.Fresh { room: m.rooms[m.rooms.len() - 1].who.clone() }) } else { m.go(.Home { room, seat }) }
         }
-        .Shut => { m.dialog = .None; m.menu = .None; m.find = .None; m.slot = .None }
-        .Draft { to, text } => m.set_draft(to, text)
+        .Shut => { m.dialog = .None; m.menu = .None; m.row = .None; m.find = .None; m.slot = .None }
+        .Draft { to, text } => { m.undo = .None; m.set_draft(to, text) }
         .Recall(to) => { let text = m.last.clone(); m.set_draft(to, text) }
         .Send(to) => m.send_words(to, m.pref("busy") == "next")
         .Other(to) => m.send_words(to, m.pref("busy") != "next")
@@ -523,16 +576,39 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Away { room, ask, on } if on && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put this thread away?", about: "It goes under Put away in the list, where you can bring it back.", yes: "Put away", does: .Away { room, ask } }, "", false)
         .Away { room, ask, on } => {
             m.menu = .None
+            m.row = .None
             let r = m.room_of(room)
             let t = r.thread(ask) ?? return
-            m.send(hub_path(r.hub, "mark"), .Some(std.json.encode(core.Mark { key: "${r.id}/${t[0]}", value: "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}" })), .Any)
+            m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
         }
         .Panel => m.panel = !m.panel
         .Side(tab) => { m.tab = tab; m.one = .None; m.panel = true }
         .One(ask) => { m.one = ask; m.tab = .Crew; m.panel = true }
         .Fold(key) => if m.open.any({ k => k == key }) { m.open.retain({ k => k != key }) } else { m.open.push(key) }
         .Line { program, row } => m.line = if m.line == .Some((program, row)) { .None } else { .Some((program, row)) }
-        .Menu(what) => m.menu = if m.menu == .Some(what) { .None } else { .Some(what) }
+        .Menu(what) => { if what != .Later { m.row = .None }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
+        .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
+        .Over(place) => if m.menu is .None { m.rest = place }
+        .TakeBack => m.takes_back()
+        .Choose { place, range } => { m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
+        .Choosing => { m.menu = .None; m.choosing = true }
+        .Unchoose => { m.switcher = .None; m.unchooses() }
+        .Many(does) if does is .Away(true) && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put ${count(m.several.len(), "thread", "threads")} away?", about: "They go under Put away in the list, where you can bring them back.", yes: "Put away", does: .Many(does) }, "", false)
+        .Many(does) => m.does_all(does)
+        .Drag { place, by } => m.drags(place, by)
+        .Shift(by) => m.drags(m.at.clone(), by)
+        .FoldProject(room) => {
+            let all: Vec<str> = [x.clone() for x in m.pref("folded").split(" ") if x != "" && x != room]
+            if !m.pref("folded").split(" ").contains(room) { all.push(room) }
+            m.on(.Put { spot: .Here, key: "folded", value: std.text.join(all, " ") })
+        }
+        .Urgent => if m.next_need() is .Some(p) { m.go(p) }
+        .Walk(by) => m.walks(by)
+        .Recent(by) => m.switches(by)
+        .Lifted => m.switched()
+        .Discard => { let text = m.draft(.New); m.set_draft(.New, ""); m.did(Undone { what: "Let go", draft: text, until: 0 }) }
+        .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
+        .Open(text) => if linked(text) is .Some(p) { m.go(p) }
         .Runs(slot) => {
             let (hub, _, _) = m.slot(slot)
             m.menu = .Some(.Runs)
@@ -593,23 +669,19 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .LetGo { hub, key } => m.remember(hub, key, "")
         .Note { room, ask, key, value } => {
             m.menu = .None
+            m.row = .None
             m.dialog = .None
             let r = m.room_of(room)
-            m.send(hub_path(r.hub, "mark"), .Some(std.json.encode(core.Mark { key: "${r.id}/$ask/$key", value: value.clone() })), .Any)
-            if key == "later" && value != "" && m.at is .Thread { .. } { m.go(.Home { room: "", seat: 0 }) }
+            m.notes_it(r.hub, "${r.id}/$ask/$key", value, if key == "later" && value != "" { "Off for later" } else if key == "pin" && value == "" { "No longer on top" } else { "" })
+            // What you put off leaves the page too.
+            if key == "later" && value != "" && m.at.clone() is .Thread { room: x, ask: a } && x == room && r.thread(ask) is .Some(t) && t.contains(a) { m.go(.Home { room: "", seat: 0 }) }
         }
-        .Unread { room, ask } => { m.menu = .None; let r = m.room_of(room); m.send(hub_path(r.hub, "mark"), .Some(std.json.encode(core.Mark { key: "${r.id}/$ask", value: "" })), .Any); m.go(.Home { room: "", seat: 0 }) }
+        .Unread { room, ask } => { m.menu = .None; m.row = .None; let r = m.room_of(room); let here = m.at == .Thread { room: room.clone(), ask }; if here { m.go(.Home { room: "", seat: 0 }) }; m.remember(r.hub, "${r.id}/$ask", "") }
         .Step(by) => {
             // As the list has them.
-            let all: Vec<Place> = []
+            let all = m.row_places()
             let at: Option<u64> = .None
-            for (i, t, how) in m.threads() {
-                let r = m.rooms[i]
-                if m.is_away(r, t, how) || m.is_later(r, t) { continue }
-                let one = Place.Thread { room: r.who.clone(), ask: t[0] }
-                if one == m.at { at = .Some(all.len()) }
-                all.push(one)
-            }
+            for i in 0..all.len() { if all[i] == m.at { at = .Some(i) } }
             if all.is_empty() { return }
             let to = if at is .Some(i) { i.to_i64() + by } else { 0 }
             if to >= 0 && to < all.len().to_i64() { m.go(all[to.to_u64()].clone()) }
@@ -814,6 +886,7 @@ priv fn Model.ok(mut m: Model) {
                 .Recipe { room, id } => { m.tell(room, .Recipe(.Gone(id))); m.go(.Routines { room: "" }) }
                 .Machine(hub) => m.on(.Forget(hub))
                 .Thread { room, ask } => m.on(.Drop { room, ask })
+                .Many(does) => m.on(.Many(does))
                 .Guests => m.send("gone", .Some(std.json.encode(core.Part.Guests)), .Any)
                 .Guest(id) => m.send("gone", .Some(std.json.encode(core.Part.Guest { id })), .Any)
             }
