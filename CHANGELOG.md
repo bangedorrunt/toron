@@ -40,7 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One call can hand out pieces for different asks, each with the ask that it is `under`.
 - A page holds the world that it worked out against the one of its project's toron, and goes by that one where the two
   differ. A project whose toron is of another version shows as that one has it, where the page came up again and again.
-- Two windows of one browser keep each other's drafts, and two who add to the same list at once both get what they want.
+- Two windows of one browser write nothing over each other's, however fast you type, and two who add to the same list at
+  once both get what they want.
+- What you said while toron was away: a thing that is too old keeps nothing newer waiting, words for a project that is gone
+  say so and come back to you, and what you took back though it had got there stands in one place.
+- What waits and is said at once after all is one step, and so is your yes to an automation or a key that an agent asks for:
+  neither can be cut in half. An automation in place of another changes only what the agent wants of it.
+- Several agents that ask for the same key all hear of it, and a key that did not get to toron stands in your words again.
+- A second press on signing in begins no second one, and one that was cut off, like a copy that was, says so.
+- A project that is made while its page closes is in the app, and what came of one wish is never the answer to another.
+- A page that nobody sees calls you, and what is done on it then is not seen by that. A note that toron did not take does not
+  show as if it were there.
+- A phone that is let in again rings again, and once. A project that comes back from another machine does not ring for what
+  was told there.
+- In the Mac app a press is meant for what lay under it, and what is marked stays marked, though others come before them.
 - Saving a captain, a workflow or an automation undoes nothing that was changed elsewhere meanwhile, and says so where both
   changed the same words.
 - Of two that bring toron up at once one is the app of the machine, and the other says where that is.

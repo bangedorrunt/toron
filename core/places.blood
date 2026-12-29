@@ -259,7 +259,8 @@ pub struct Mark { pub key: str, pub value: str }
 @derive(std.Json, Eq)
 pub struct Returned { pub from: str, pub why: str, pub words: str }
 /// What you had written in it.
-pub fn words_in(x: In) -> str { match x { .Ask { text, .. } | .Answer { text, .. } => text.clone(), .Drop { why, .. } => why.clone(), _ => "" } }
+pub fn words_in(xs: Vec<In>) -> str { std.text.join([word_in(x) for x in xs if !(x is .Drop { .. }) || xs.len() == 1], "\n\n") }
+priv fn word_in(x: In) -> str { match x { .Ask { text, .. } | .Answer { text, .. } => text.clone(), .Drop { why, .. } => why.clone(), _ => "" } }
 
 @derive(std.Json, Eq)
 pub struct Project { pub id: u64, pub path: str, pub name: str, pub stand: Stand = .Coming }

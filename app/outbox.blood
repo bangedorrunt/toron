@@ -24,13 +24,25 @@ fn unsent_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
 }
 /// On top of the list, wherever it was said.
 fn unsent_cards(m: Model) -> Vec<Node> {
-    [el("div", "card back-again", [el("div", "", [stood("faint", "clock", if m.stale(s) { "Did not go" } else if s.waits(m) { "Not sent yet" } else { "On its way" })]), words("div", "t", s.text), el("div", "", [words("span", "grow", s.stands(m)), s.acts(m)])]).keyed("out ${s.once}") for s in m.to_go()]
+    [el("div", "card back-again", [el("div", "", [stood("faint", "clock", if m.stale(s) || m.gone(s) { "Did not go" } else if s.waits(m) { "Not sent yet" } else { "On its way" })]), words("div", "t", s.text), el("div", "", [words("span", "grow", s.stands(m)), s.acts(m)])]).keyed("out ${s.once}") for s in m.to_go()]
 }
-priv fn Sent.stands(s: Sent, m: Model) -> str { if m.stale(s) { "You said this ${since(m.now, s.at)}, and toron could not be reached" } else if s.waits(m) { "Goes by itself when toron answers" } else { "On its way" } }
+priv fn Sent.stands(s: Sent, m: Model) -> str {
+    if m.gone(s) { return "The project you said this in is not in toron any more" }
+    if m.stale(s) { return "You said this ${since(m.now, s.at)}, and toron could not be reached" }
+    if !s.waits(m) { return "On its way" }
+    // A key goes into no store, so this window alone has it.
+    let when = m.closed(s) ?? "toron answers"
+    if secret_in(s.text) is .Some(_) { "Goes when $when, if this page is still open: it holds a key, and that is kept nowhere" } else { "Goes by itself when $when" }
+}
+/// What has to come first where toron is there and the project it is for is not.
+priv fn Model.closed(m: Model, s: Sent) -> Option<str> {
+    for r in m.rooms { if "${r.base()}/tell" == s.path && r.stand is .No { .. } { return .Some("${r.name} is open again") } }
+    .None
+}
 priv fn Sent.acts(s: Sent, m: Model) -> Node {
     // What is being tried at this moment may be there already.
-    let kids: Vec<Node> = if m.under_way(s.once) { [] } else { [btn("Take back", "sm ghost", .Unsend(s.once.clone()))] }
-    if m.stale(s) { kids.push(btn("Send it now", "sm", .Resend(s.once.clone()))) }
+    let kids: Vec<Node> = if m.under_way(s.once) || m.at_it(s) { [] } else { [btn("Take back", "sm ghost", .Unsend(s.once.clone()))] }
+    if m.stale(s) && !m.gone(s) { kids.push(btn("Send it now", "sm", .Resend(s.once.clone()))) }
     el("span", "btns", kids)
 }
 
@@ -40,13 +52,15 @@ fn Model.unsend(mut m: Model, once: str) {
     for i in 0..m.kept.out.len() {
         if m.kept.out[i].once != once { continue }
         let s = m.kept.out[i].clone()
+        if m.at_it(s) { return }
         let _ = try m.kept.out.remove(i)
+        if s.late { m.back.push(s.clone()) }
         m.words_back(s)
         m.sends()
         return
     }
 }
 fn Model.resend(mut m: Model, once: str) {
-    for i in 0..m.kept.out.len() { if m.kept.out[i].once == once { m.kept.out[i].at = m.now } }
+    for i in 0..m.kept.out.len() { if m.kept.out[i].once == once { m.kept.out[i].at = m.now; m.kept.out[i].late = false } }
     m.sends()
 }

@@ -74,7 +74,7 @@ fn Model.health_page(m: Model) -> Vec<Node> {
             if p.log != "" { inner.push(words("div", "lab", "The last that toron wrote down there")); inner.push(words("pre", "pane", p.log)) }
             kids.push(el("div", "inner", inner).keyed("$key more"))
         }
-        kids.push(set_line("Clear away what nobody needs", if x.gone > 0 { "${size(x.gone)} went just now. What is left was named by somebody or is in use" } else { "Files that no message names, a week after they came, what was built in copies of the code, and torons of other versions. What was built is built again when it is needed" }, if loose == 0 || h.asked { words("span", "mute", if h.asked { "" } else { "Nothing to clear" }) } else { btn("Clear away ${size(loose)}", "sm", .Health { clear: .Some(h.label.clone()) }) }))
+        kids.push(set_line("Clear away what nobody needs", if x.gone > 0 { "${size(x.gone)} went just now. What is left was named by somebody or is in use" } else { "Files that no message names, three months after they came, what was built in copies of the code, and torons of other versions. What was built is built again when it is needed" }, if loose == 0 || h.asked { words("span", "mute", if h.asked { "" } else { "Nothing to clear" }) } else { btn("Clear away ${size(loose)}", "sm", .Health { clear: .Some(h.label.clone()) }) }))
     }
     kids
 }

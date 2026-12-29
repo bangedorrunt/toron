@@ -240,7 +240,7 @@ priv fn starts(me: Toron, unit: bool) -> Option<u64> needs { std.sys.Host } fail
 
 /// Starts `argv` apart from this one, with what it says in `log`, and answers its number.
 priv fn started(argv: Vec<str>, log: str) -> u64 needs { std.sys.Host } fails { Refused } {
-    let cmd = std.sys.argv_command(["sh", "-c", "\"$$@\" >\"$$0\" 2>&1 </dev/null & echo $$! >\"$$0.pid\"", log.clone()])
+    let cmd = std.sys.argv_command(["sh", "-c", "\"$$@\" >>\"$$0\" 2>&1 </dev/null & echo $$! >\"$$0.pid\"", log.clone()])
     for a in argv { cmd.args.push(a.clone()) }
     cmd.cwd = app_home()
     let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }) catch { e => fail Refused { why: "${argv[0]}: $e" } }

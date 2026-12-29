@@ -98,6 +98,31 @@ test "the changes between two pages turn one into the other" {
     }
 }
 
+/// The tree with every element told by where it stands, and all such places in `out`.
+priv fn told(n: Node, at: Vec<u64>, mut out: Vec<Vec<u64>>) -> Node {
+    let .El(e) = n.clone() else { return n.clone() }
+    out.push(at.clone())
+    e.attrs.push(("was", "$at"))
+    for i in 0..e.kids.len() { let way = at.clone(); way.push(i); e.kids[i] = told(e.kids[i], way, mut out) }
+    .El(e)
+}
+priv fn spot_of(n: Node, name: str, at: Vec<u64>) -> Option<Vec<u64>> {
+    let .El(e) = n.clone() else { return .None }
+    if e.attr("was") == .Some(name.clone()) { return .Some(at.clone()) }
+    for i in 0..e.kids.len() { let way = at.clone(); way.push(i); if spot_of(e.kids[i], name, way) is .Some(got) { return .Some(got) } }
+    .None
+}
+
+test "a thing on the page is followed to where the page has it afterwards" {
+    verify.property(name: "follow", trials: 2000) { mut t =>
+        let was = some_tree(mut t, 4)
+        let now = some_tree(mut t, 4)
+        let places: Vec<Vec<u64>> = []
+        let kept = patched(told(was, [], mut places), diff(was, now)) ?? return false
+        places.all({ p => follow(was, now, p) == spot_of(kept, "$p", []) })
+    }
+}
+
 test "nothing changed is nothing to say" {
     let n = el("div", "a", [text("x"), words("b", "c", "y").keyed("k")])
     assert diff(n, n) == "[]"

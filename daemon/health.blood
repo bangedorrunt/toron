@@ -3,7 +3,7 @@ namespace toron
 
 const DAY_MS: i64 = 86_400_000
 /// A file that no message names may still be in one that you are writing.
-priv const UNNAMED_MS: i64 = 7 * DAY_MS
+priv const UNNAMED_MS: i64 = 90 * DAY_MS
 
 /// The answer to a wish for it. With `clear` what nobody needs goes first, and with `panes` one is opened to see what is
 /// found in it.
@@ -137,7 +137,8 @@ priv fn parts_of(house: str) -> Vec<core.Heap> needs { std.sys.Host } {
     [core.Heap { what: "Copies of the code, with what was built in them", size: kilobytes(code) }, core.Heap { what: "What agents said and did", size: kilobytes(said) }, core.Heap { what: "Files that you sent", size: kilobytes(files) }, core.Heap { what: "Its record and the rest", size: kilobytes(rest) }]
 }
 
-/// Files that no message names, a week after they came.
+/// Files that no message names, long after they came: what you are still writing may name one, and only your browser
+/// knows of that.
 fn unnamed(house: str, now: i64) -> Vec<str> needs { std.sys.Fs } {
     let all = std.sys.Fs.list("$house/files") ?? return []
     if all.is_empty() { return [] }

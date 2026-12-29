@@ -72,6 +72,29 @@ fn Desk.marks_to(mut d: Desk, x: f32, y: f32) needs { ui.WindowHost } {
     d.stale = true
 }
 
+/// What is marked stays the same words when others come before them.
+fn Desk.marks_go(mut d: Desk, was: Page, shown: app.Node) {
+    let .Some(m) = d.marks.clone() else { return }
+    let before = was.said(m.way)
+    let way = app.follow(shown, d.shown, m.way)
+    d.marks = .None
+    let way = way ?? return
+    let all = d.page.said(way)
+    let from = d.same_words(was, shown, before, all, m.from) ?? return
+    let at = d.same_words(was, shown, before, all, m.at) ?? return
+    d.marks = .Some(Marks { way, from, at })
+}
+priv fn Desk.same_words(d: Desk, was: Page, shown: app.Node, before: Vec<u32>, all: Vec<u32>, end: (u64, u64)) -> Option<(u64, u64)> {
+    if end.0 >= before.len() { return .None }
+    let way = was.way(before[end.0])
+    // A text that is broken into lines is several words with one way.
+    let piece: u64 = 0
+    while piece < end.0 && was.way(before[end.0 - piece - 1]) == way { piece += 1 }
+    let to = app.follow(shown, d.shown, way)?
+    for n in 0..all.len() { if d.page.way(all[n]) == to { return if n + piece < all.len() { .Some((n + piece, end.1)) } else { .None } } }
+    .None
+}
+
 /// Says to the page what of its words is marked.
 fn Desk.marks_shown(mut d: Desk) needs { ui.WindowHost } {
     let .Some(m) = d.marks.clone() else { return }

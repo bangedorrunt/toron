@@ -125,6 +125,17 @@ fn Hub.state(h: Hub, now: i64) -> core.State {
     s
 }
 
+/// What came of a wish is for the page that made it. Where that is closed by then, or the app was started anew, a project
+/// that was made is in the app all the same.
+fn Hub.takes_left(mut h: Hub) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("${h.home}/run") ?? [] {
+        let file = h.run(e.name)
+        if !e.name.starts_with("wish-") || e.name.contains(".") || h.streams.any({ s => s.what is .Wish(x) && x == file }) { continue }
+        if (try std.json.decode<core.Done>(std.sys.Fs.read_text(file) ?? "")) is .Ok(.Place { path, name, marks }) { if (try h.add(path, name, marks)) is .Err(_) { continue } }
+        let _ = try std.sys.Fs.remove(file)
+    }
+}
+
 /// Takes the project at `path` in; one that is in already is started at once where it is down.
 fn Hub.add(mut h: Hub, path: str, name: str, marks: Vec<core.Mark> = []) needs { std.sys.Fs } fails { std.sys.IoError } {
     for i in 0..h.shelf.projects.len() { if h.shelf.projects[i].path == path { if !(h.projects[i].stand is .Up) { h.projects[i] = Watched {} }; return } }
@@ -281,7 +292,8 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         }
     }
     let (going, come) = fetches_in("${h.home}/run")
-    for (path, name) in come { let _ = try h.add(path, name) }
+    for (path, name, file) in come { if (try h.add(path, name)) is .Ok(_) { fetch_over(file) } }
+    h.takes_left()
     if going != h.fetches { h.fetches = going; h.turn += 1 }
     let signs = signs_in("${h.home}/run")
     if signs != h.signs { h.signs = signs; h.turn += 1 }
@@ -630,7 +642,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             H_WISH => {
                 let text = std.text.from_utf8_slice(req.body_bytes()) ?? ""
                 let _ = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return .Reply(http.Response.text(400, "not something to do")) }
-                let (me, file) = hub.with_mutex({ mut h => (h.me.clone(), h.run("wish-${meta.request_id}")) })
+                let (me, file) = hub.with_mutex({ mut h => (h.me.clone(), h.run("wish-${h.up_at}-${meta.request_id}")) })
                 // It is done when the file has its name.
                 goes_on("/", ["sh", "-c", "TORON_PATH=1 \"$$1\" do \"$$2\" >\"$$3.part\"; mv \"$$3.part\" \"$$3\"", "sh", me, text, file.clone()], "/dev/null") catch { Refused { why } => return .Reply(http.Response.text(500, why)) }
                 hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Wish(file) }) })
@@ -701,7 +713,11 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 if a.at != "" && carrier(a.at) is .None { return .Reply(http.Response.text(400, "toron does not know who rings there.")) }
                 let who = if by == HOST { a.id } else { by }
                 hub.with_mutex({ mut h =>
-                    for i in 0..h.shelf.guests.len() { if h.shelf.guests[i].id == who { h.shelf.guests[i].ring = a.at.clone(); h.shelf.guests[i].all = a.all } }
+                    for i in 0..h.shelf.guests.len() {
+                        if h.shelf.guests[i].id == who { h.shelf.guests[i].ring = a.at.clone(); h.shelf.guests[i].all = a.all }
+                        // A phone that was let in again is the same phone, and rings once.
+                        else if h.shelf.guests[i].ring == a.at { h.shelf.guests[i].ring = "" }
+                    }
                     h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
                     http.Outcome.Reply(http.Response.status(200))
                 })
@@ -735,7 +751,10 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     let _ = try goes_on(home, [me, "out"], "/dev/null")
                     return .Reply(http.Response.text(200, "kept"))
                 }
-                let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? return .Reply(http.Response.text(503, "It is still coming up, or not to be reached. Try again in a moment."))
+                let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? {
+                    let known = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.shelf.machines.any({ m => m.label == whose }) } else { h.shelf.projects.any({ p => "${p.id}" == whose }) } })
+                    return .Reply(if known { http.Response.text(503, "It is still coming up, or not to be reached. Try again in a moment.") } else { http.Response.text(410, "That is not in toron there any more.") })
+                }
                 let to = http.ClientRequest.new(req.method(), "http://127.0.0.1:${c.port}/${req.param(1) ?? ""}${if query == "" { "" } else { "?$query" }}")
                 to.headers.set("Authorization", "Bearer ${c.key}") catch { _ => return .Reply(http.Response.status(500)) }
                 if !req.body_bytes().is_empty() { to.body = .Bytes(req.body_bytes().to_vec()) }
@@ -759,9 +778,9 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 match what {
                     .Wish(file) => {
                         let said = std.sys.Fs.read_text(file) ?? return http.PullStep.Wait
-                        let _ = try std.sys.Fs.remove(file)
                         let done = std.json.decode<core.Done>(said) catch { std.json.Bad { .. } => core.Done.No { why: "that did not come to an end" } }
                         if done is .Place { path, name, marks } { h.add(path, name, marks) catch { _ => return http.PullStep.Abort } }
+                        let _ = try std.sys.Fs.remove(file)
                         out.push_str(std.json.encode(done))
                         return http.PullStep.Done
                     }

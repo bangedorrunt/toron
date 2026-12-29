@@ -298,7 +298,7 @@ pub fn House.told(h: House) -> core.World needs { std.sys.Net, std.sys.Fs, std.s
     while now() - quiet < 250 { if (try std.sys.Net.recv_upto(fd, mut all, 65536)) is .Ok(n) && n > 0 { quiet = now() } else { rest(10) } }
     for l in std.text.from_utf8_lossy(all.view_of()).split("\n") {
         if l.starts_with(core.SNAPSHOT_MARK) { w = (std.json.decode<core.Snapshot>(l) ?? continue).world; w.count() }
-        else if (try std.json.decode<core.Entry>(l)) is .Ok(e) { let _ = w.step(e.x) }
+        else if (try std.json.decode<core.Entry>(l)) is .Ok(e) { let _ = w.steps(e.all()) }
     }
     w
 }

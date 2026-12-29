@@ -178,10 +178,26 @@ test "a page that shows what it had takes your words, and they wait there" {
     let m = started("Build a log")?
     m.on(.Go(.Thread { room: "1", ask: 0 }))
     let again = Model { now: 9000 }
-    again.again(std.json.decode<Kept>(m.keep())?)
+    again.again(m.keep())
     assert again.recall(m.saved())
     let to = To.Thread { room: "1", ask: 0 }
     again.types(to, "While you were gone")
     again.now += 1000
     assert again.draft(to) == "" && view(again).all_of("unheard").len() == 1
+}
+
+test "a page that opened with what it had asks anew for what nobody answered it" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is in `src/log.rs`" })
+    m.on(.Go(ASKED))
+    let again = Model { now: 9000 }
+    again.again(m.keep())
+    assert again.recall(m.saved())
+    assert again.feed("0 ${std.json.encode(state(["lantern"]))}")
+    assert again.feed("1 @${again.rooms[0].at}")
+    again.log("1", 9500, .TurnEnd { seat: 1, epoch: e })
+    assert std.text.join([o.path.clone() for o in again.out], " ") == "wish p/1/code"
+    again.on(.New)
+    assert again.out.any({ o => (o.body ?? "").contains("Models") })
 }

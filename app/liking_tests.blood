@@ -240,3 +240,18 @@ test "a newer toron is looked for, got and taken back from the page, which shows
     m.on(.Newer("back"))
     assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Newer { does: "back" }
 }
+
+test "what went on before this page came is no news to it" {
+    let m = Model { now: 100_000 }
+    m.readies()
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.readies()
+    let there = started("Build a log")?
+    assert m.feed("1 @5")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: there.w() })}")
+    m.readies()
+    assert m.call == ""
+    m.log("1", 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] })
+    m.readies()
+    assert m.call == "Work began: Count the lamps"
+}

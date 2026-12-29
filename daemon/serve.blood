@@ -257,22 +257,23 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.json(200, world))
             }
             TELL => {
-                let x = std.json.decode_bytes<core.In>(req.body_bytes()) ?? return .Reply(http.Response.text(400, "not an input"))
-                if seat != core.YOU || !(if epoch == TREE { trees(x) } else { yours(x) }) { return .Reply(http.Response.text(403, "not yours to say")) }
-                // When a routine is due only the clocks here can say.
-                if x is .Routine(.Set { id, set, post }) { let timed = try { h.with_mutex({ mut h => h.timed(now, id, set)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)) }; x = .Routine(.Set { id, set: timed, post: post.clone() }) }
-                if x is .Answer { ask, ok, text, .. } {
-                    let said = try { h.with_mutex({ mut h => h.yes_to(now, ask, text)? }) } catch { Refused { why } => return .Reply(http.Response.text(409, why)), HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why))), _ => return .Reply(http.Response.status(503)) }
-                    x = .Answer { by: core.YOU, epoch: 0, ask, ok, text: said }
-                }
-                if x is .Routine(.Now { id, .. }) { x = .Routine(.Now { id, at: now }) }
-                if x is .Recipe(does) && h.with_mutex({ mut h => h.world.objects(does) }) is .Some(why) { return .Reply(http.Response.text(409, why)) }
-                try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
+                // What belongs together comes together.
+                let xs = core.inputs(std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? return .Reply(http.Response.text(400, "not an input"))
+                let once = query_value(query, "once") ?? ""
+                if xs.is_empty() || seat != core.YOU || !xs.all({ x => if epoch == TREE { trees(x) } else { yours(x) } }) { return .Reply(http.Response.text(403, "not yours to say")) }
+                // What was taken already is not looked at again: by now it might be too late for it.
+                if h.with_mutex({ mut h => h.heard_once(once) }) { return .Reply(http.Response.text(200, "ok")) }
+                try { h.with_mutex({ mut h => {
+                    let all: Vec<core.In> = []
+                    for x in xs { for y in h.comes_to(now, x)? { all.push(y.clone()) } }
+                    h.tell_once(now, all, once)?
+                } }) } catch {
+                    Refused { why } => return .Reply(http.Response.text(409, why))
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
                     e => { h.with_mutex({ mut h => notes(h.dir, now, "what you said was not kept: $e") }); return .Reply(http.Response.status(503)) }
                 }
                 // A captain's pane goes by its name, whatever that is now.
-                if x is .Lead { seat: .Some(s), .. } { h.with_mutex({ mut h => { let _ = try goes_on(h.repo, [me.clone(), "pane", "name", "${h.dir}/panes/${h.world.handle(s)}", h.world.seats[s].name.clone()], "/dev/null") } }) }
+                for x in xs { if x is .Lead { seat: .Some(s), .. } { h.with_mutex({ mut h => { let _ = try goes_on(h.repo, [me.clone(), "pane", "name", "${h.dir}/panes/${h.world.handle(s)}", h.world.seats[s].name.clone()], "/dev/null") } }) } }
                 .Reply(http.Response.text(200, "ok"))
             }
             TOOL => {

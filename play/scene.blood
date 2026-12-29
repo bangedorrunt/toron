@@ -110,9 +110,10 @@ priv fn Scene.landings(s: Scene, now: i64) -> Vec<core.Landing> {
 }
 
 /// Something that happens, told to the feed when the rules take it.
-fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool {
-    if s.world.step(x) is .Some(_) { return false }
-    s.news.push(std.json.encode(core.Entry { at: now, x: x.clone() }))
+fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool { s.logs(now, [x.clone()]) }
+fn Scene.logs(mut s: Scene, now: i64, xs: Vec<core.In>) -> bool {
+    if s.world.steps(xs) is .Some(_) { return false }
+    s.news.push(std.json.encode(core.Entry { at: now, x: xs[0].clone(), also: xs[1..].to_vec() }))
     s.lines += 1
     while s.hands.len() < s.world.seats.len() { s.hands.push(Hand {}) }
     true
@@ -124,7 +125,9 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
     let whole = parts[0].split("?")
     match whole[0] {
         "tell" => {
-            let x = std.json.decode<core.In>(body) ?? return no("not something to say")
+            let xs = core.inputs(body) ?? return no("not something to say")
+            if xs.len() > 1 { return if s.logs(now, xs) { fine() } else { no("That is not possible any more.") } }
+            let x = xs[0].clone()
             if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: s.world.timed(now, id, set, s.zone) catch { flow.NoTime { why } => return no(why) }, post: post.clone() }) }
             if x is .Recipe(does) && s.world.objects(does) is .Some(why) { return no(why) }
             if s.log(now, x) { fine() } else { no("That is not possible any more.") }

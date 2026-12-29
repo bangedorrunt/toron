@@ -207,7 +207,7 @@ fn Storm.answered(s: Storm, w: core.World) -> Vec<str> needs { std.sys.Fs } {
     for l in read("${s.h.repo}/.toron/log").split("\n") {
         let i = std.text.find(l, "{") ?? continue
         let e = std.json.decode<core.Entry>(l[i..]) ?? continue
-        if e.x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 }
+        for x in e.all() { if x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 } }
     }
     ["ask $a was answered ${times[a]} times" for a in 0..times.len() if times[a] > 1 + [t.text.clone() for t in w.asks if t.kind is .Trial && t.parent == .Some(a)].len()]
 }
@@ -220,7 +220,7 @@ fn Storm.longest(s: Storm) -> str needs { std.sys.Fs } {
         if l[i..].starts_with(core.SNAPSHOT_MARK) { if (try std.json.decode<core.Snapshot>(l[i..])) is .Ok(x) { w = x.world; w.count(); last = x.at }; continue }
         let e = std.json.decode<core.Entry>(l[i..]) ?? continue
         let busy = [a for a in 0..w.asks.len() if w.open(a)].len() > 0
-        let _ = w.step(e.x)
+        let _ = w.steps(e.all())
         if busy && last > 0 && e.at - last > most { most = e.at - last; what = w.says(e.x) }
         last = e.at
     }

@@ -209,7 +209,7 @@ pub fn out() -> u8 needs { std.sys.Host } {
         }
         let there = if who is .Some(m) && m.name != "" { m.name.clone() } else { w.label.clone() }
         let c = door_at("$home/door") ?? return 1
-        let back = core.Returned { from: there, why, words: core.words_in(std.json.decode<core.In>(w.body) ?? .Halt("")) }
+        let back = core.Returned { from: there, why, words: core.words_in(core.inputs(w.body) ?? []) }
         if (try c.call("POST", "/mark", std.json.encode(core.Mark { key: "back/$name", value: std.json.encode(back) }))) is .Ok(_) { let _ = try std.sys.Fs.remove("$home/run/out/$name") }
     }
     0

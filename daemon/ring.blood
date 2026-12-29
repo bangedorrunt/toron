@@ -80,7 +80,7 @@ pub fn ring(what: str, from: str, done: bool) -> u8 needs { std.sys.Host } {
     let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") ?? return 1
     let bad: u8 = 0
     for g in shelf.guests {
-        if !g.hears(done) { continue }
+        if !g.hears(done) || g.lapsed(now_ms()) { continue }
         let host = carrier(g.ring) ?? continue
         try {
             let ticket = ticket_for(home, host, std.time.wall_ns() / 1_000_000_000)?

@@ -179,7 +179,7 @@ test "a quote can be taken out again, stays in this browser, and a key in it sta
     let here = To.Thread { room: "1", ask: 0 }
     m.on(.Quote { to: here.clone(), of: "end 0", text: "What now" })
     let again = Model {}
-    again.again(std.json.decode<Kept>(m.keep())?)
+    again.again(m.keep())
     assert again.kept.quotes.len() == 1
     m.on(.Unquote(0))
     assert m.kept.quotes.is_empty()
@@ -335,4 +335,18 @@ test "what an answer names opens where it is said, once the names of the files a
     assert m.panel && m.tab == .Files && m.seen_file() == .Some(("1", "src/a.rs", 2)) && m.at is .Thread { .. }
     m.reply(m.out[m.out.len() - 1].id, true, "one\ntwo\nthree\n")
     assert m.says("<div class=\"l here\" data-name=\"line\"><span>2</span>") && m.hand == "see line"
+}
+
+test "words that wait and are said anew in as many letters show as they are now" {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "Make it red" })
+    m.on(.Other(.Thread { room: "1", ask: 0 }))
+    m.sent(3000)?
+    m.readies()
+    assert m.says("Make it red")
+    m.log("1", 3500, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "Make it tan", after: [] })
+    m.readies()
+    assert m.w().asks[1].text == "Make it tan" && m.says("Make it tan") && !m.says("Make it red")
 }

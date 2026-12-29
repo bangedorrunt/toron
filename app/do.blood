@@ -578,8 +578,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             let text = r.world.asks[ask].text.clone()
             let last = r.world.asks[ask].after[0]
-            m.tell(room, .Drop { by: core.YOU, epoch: 0, ask, why: "said at once instead" })
-            m.tell(room, .Ask { by: core.YOU, epoch: 0, parent: .Some(last), to: r.world.asks[last].to, kind: .Reply { choices: [] }, text, after: [] })
+            m.tell_all(room, [
+                .Drop { by: core.YOU, epoch: 0, ask, why: "said at once instead" }
+                .Ask { by: core.YOU, epoch: 0, parent: .Some(last), to: r.world.asks[last].to, kind: .Reply { choices: [] }, text, after: [] }
+            ])
         }
         .Stash(to) => m.puts_by(to)
         .Say { room, ask, text } => m.tell(room, .Answer { by: core.YOU, epoch: 0, ask, ok: true, text })
@@ -896,6 +898,8 @@ fn Model.send_words(mut m: Model, to: To, turn: bool) {
     let room = m.goes(to)
     let r = m.room_of(room).to_owned()
     if !r.here { return }
+    // Nobody is told that a key is there before it is.
+    if m.asked.any({ x => x.1 is .Key { room: k, key, .. } && k == room && key != "" }) { m.later = .Some((to.clone(), turn)); return }
     let was = text.clone()
     // Whoever reads this finds the key by its name.
     let named: Vec<str> = []
@@ -1087,8 +1091,17 @@ fn Model.keeps_out(mut m: Model, room: str, text: str, key: str) -> str {
     let n: u64 = 2
     while keys.contains(name) { name = "${called}_$n"; n += 1 }
     for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].keys.push(name.clone()) } }
-    m.send("$base/key/$name", .Some(key.clone()), .Key { room: room.clone() })
+    m.send("$base/key/$name", .Some(key.clone()), .Key { room: room.clone(), name: name.clone(), key: key.clone() })
     "$$$name"
+}
+/// A key that did not get to its project is not kept there, and stands in what you wrote again.
+fn Model.gives_back(mut m: Model, room: str, name: str, key: str) {
+    if key == "" { return }
+    if m.room(room) is .Some(i) { m.rooms[i].keys = [k.clone() for k in m.rooms[i].keys if k != name] }
+    let called = "$$$name"
+    for d in m.kept.drafts.clone() { if m.goes(d.to) == room { m.set_draft(d.to, d.text.replace(called, key)) } }
+    for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i].clone(); if m.goes(q.to) == room { m.kept.quotes[i] = Quote { text: q.text.replace(called, key), remark: q.remark.replace(called, key), ..q } } }
+    m.word = "The key did not get to toron, and is not kept. ${if m.word == "" { "Try again in a moment." } else { m.word.clone() }}"
 }
 
 /// What a key in `text` is called.

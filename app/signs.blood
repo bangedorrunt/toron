@@ -29,6 +29,8 @@ priv fn their_page(url: str, name: str, class: str) -> Node { .El(El { tag: "a",
 
 /// Somebody got in somewhere since the last time: what hangs on that is asked for anew.
 fn Model.got_in(mut m: Model, label: str, was: Vec<core.Signing>, now: Vec<core.Signing>) {
+    // toron says for a moment only that you are in, and this page may have slept through that.
+    if was.any({ x => x.step != "in" && !now.any({ y => y.to == x.to }) }) { m.wish(label, .Have) }
     for x in now {
         if x.step != "in" || was.any({ y => y.to == x.to && y.step == "in" }) { continue }
         m.wish(label, .Have)

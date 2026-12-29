@@ -30,7 +30,9 @@ fn Model.sent(mut m: Model, at: i64) fails { std.json.Bad } {
     m.out = []
     for o in out {
         if o.path.ends_with("/tell") {
-            let x = std.json.decode<core.In>(o.body ?? "")?
+            let xs = core.inputs(o.body ?? "") ?? []
+            if xs.len() > 1 { assert m.feed("1 ${std.json.encode(core.Entry { at, x: xs[0].clone(), also: xs[1..].to_vec() })}"); m.reply(o.id, true, ""); continue }
+            let x = xs[0].clone()
             // The daemon knows when that is.
             if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: core.Routine { next: if set.when == "" { 0 } else { 9000 }, ..set.clone() }, post: post.clone() }) }
             m.log("1", at, x)
@@ -159,16 +161,6 @@ test "a workflow that is stuck and a project in which nothing goes on call you, 
     m = started()?
     m.log("1", 2000, .Halt("main cannot move"))
     assert m.waiting() == 1 && m.call() == ["Nothing goes on in lantern", "main cannot move"]
-}
-
-test "two windows of one browser keep each other's drafts" {
-    let (a, b) = (started("One")?, started("One")?)
-    a.on(.Draft { to: .New, text: "typed here" })
-    b.beside(std.json.decode<Kept>(a.keep())?)
-    b.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "typed there" })
-    a.beside(std.json.decode<Kept>(b.keep())?)
-    assert a.draft(.New) == "typed here" && a.draft(.Thread { room: "1", ask: 0 }) == "typed there"
-    assert b.draft(.New) == "typed here" && b.draft(.Thread { room: "1", ask: 0 }) == "typed there"
 }
 
 test "saving a captain undoes nothing that was changed elsewhere, and says so where both changed the words" {
@@ -315,8 +307,18 @@ test "something like a key stays out: of what is sent, of this browser, and by n
     assert m.out.is_empty() && m.says("That looks like a key") && m.says("could still print it") && !m.keep().contains("sk-demo")
     m.on(.KeepKey(.New))
     assert m.draft(.New) == "Use $$API_KEY for it" && m.out[0].path == "p/1/key/API_KEY" && m.out[0].body == .Some("sk-demo-0123456789abcdefgh")
+    // Nobody is told that a key is there before it is, and one that did not get there stands in your words again.
     m.on(.Send(.New))
-    assert m.out[1].body is .Some(b) && b.contains("$$API_KEY") && !b.contains("sk-demo")
+    assert m.out.len() == 1
+    let id = m.out[0].id
+    m.out = []
+    m.reply(id, false, "")
+    assert m.draft(.New) == "Use sk-demo-0123456789abcdefgh for it" && m.out.is_empty() && m.word.contains("not kept") && !m.rooms[0].keys.contains("API_KEY") && !m.keep().contains("sk-demo")
+    m.on(.KeepKey(.New))
+    m.on(.Send(.New))
+    let id = m.out[0].id
+    m.reply(id, true, "")
+    assert m.out.find({ o => o.path == "p/1/tell" }) is .Some(o) && (o.body ?? "").contains("$$API_KEY") && !(o.body ?? "").contains("sk-demo") && m.draft(.New) == ""
     m = started()?
     m.on(.Draft { to: .New, text: "The word sk-demo-0123456789abcdefgh is made up" })
     m.on(.LeaveKey(.New))
@@ -566,7 +568,7 @@ test "the feed goes on where it broke off" {
 test "the thread you were in is there again after the page was closed" {
     let m = started("Make it fast")?
     let again = Model {}
-    again.again(std.json.decode<Kept>(m.keep())?)
+    again.again(m.keep())
     assert again.at == ASKED && again.says("Coming")
     assert again.feed("0 ${std.json.encode(state(["lantern"]))}") && again.at == ASKED
     assert again.feed("0 ${std.json.encode(state([]))}") && again.at is .Home { .. }
@@ -711,7 +713,7 @@ priv fn Node.takes(n: Node, on: str) -> bool {
 test "a setting holds at once, stays in this browser, and one press takes it back" {
     let m = started()?
     m.on(.Put { spot: .Here, key: "theme", value: "paper" })
-    assert m.pref("theme") == "paper" && std.json.decode<Kept>(m.keep())?.set.len() == 1
+    assert m.pref("theme") == "paper" && m.keep().contains("set theme")
     m.on(.Unset { spot: .Here, key: "theme" })
     assert m.pref("theme") == "toron"
     for p in prefs() { assert p.kind is .Paint { .. } | .Theme | .Picture { .. } | .Runs { .. } | .Words { .. } | .Long { .. } || p.reach is .Only || p.kind is .Crew { .. } || p.key == "panes" || p.key == "night" || preset(p.key) != "" }

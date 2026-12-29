@@ -6,8 +6,8 @@ namespace core
 pub enum Plea {
     /// A secret to be kept as `name`. The key itself never goes through a conversation.
     Key { name: str }
-    /// `set`, in place of automation `id` when there is one.
-    Every { id: Option<u64>, set: Routine }
+    /// `set`, in place of automation `id` when there is one, as that `was` when it was asked.
+    Every { id: Option<u64>, set: Routine, was: Option<Routine> = .None }
 }
 
 priv const SIGN: str = "plea "
@@ -20,6 +20,16 @@ pub fn choice_words(choice: str) -> str { match plea_of(choice) { .Some(.Key(nam
 pub fn World.plea(w: World, a: u64) -> Option<Plea> {
     if a >= w.asks.len() || !w.open(a) || w.asks[a].to != .Some(YOU) { return .None }
     match w.asks[a].kind { .Reply { choices } if choices.len() == 1 => plea_of(choices[0]), _ => .None }
+}
+/// What such an automation comes to by now: what the agent would change of it, and else all that you have set there.
+pub fn World.changed(w: World, id: Option<u64>, set: Routine, was: Option<Routine>) -> Routine {
+    let (.Some(i), .Some(was)) = (id, was.clone()) else { return set.clone() }
+    let now = w.routines[i].clone()
+    if set.name != was.name { now.name = set.name.clone() }
+    if set.words != was.words { now.words = set.words.clone() }
+    if set.when != was.when || set.zone != was.zone { now.when = set.when.clone(); now.zone = set.zone.clone() }
+    now.runs = []
+    now
 }
 /// The open questions to you for the key `name`.
 pub fn World.pleading(w: World, name: str) -> Vec<u64> { [a for a in 0..w.asks.len() if w.plea(a) == .Some(.Key { name: name.clone() })] }

@@ -1,0 +1,169 @@
+/// What is known in two places, and has to be the same in both: whatever dies, closes or happens twice in between.
+namespace trials
+
+/// Wishes something and hangs up before the answer is there, as a page does that is closed or loaded anew.
+priv fn App.leaves_after(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+    let text = std.json.encode(w)
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str("POST /wish HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\nContent-Length: ${text.len()}\r\n\r\n$text"))
+    rest(300)
+    let _ = try std.sys.Net.close(move fd)
+}
+priv fn App.state(a: App) -> core.State needs { std.sys.Net } fails { Broken } { let (s, _) = a.feed()?; s }
+priv fn App.lists(a: App, path: str) -> bool needs { std.sys.Net } { for p in (a.state() catch { _ => return false }).projects { if p.path == path { return true } }; false }
+/// The app dies with all that it started, as when the machine loses its power, and comes up again.
+priv fn House.dies(h: House) -> App needs { std.sys.Host } fails { Broken } {
+    h.dark()
+    h.app()?
+}
+
+test "what somebody wished for before toron began anew does not come as the answer to another wish" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/pi", "#!/bin/sh\nsleep 1\necho 9.9\n")?
+    let a = h.app()?
+    // A page asks what is installed and is closed before that is known.
+    a.leaves_after(.Have)?
+    rest(5_000)
+    let again = h.dies()?
+    // Whoever looks into a folder is shown that folder, each time.
+    let wrong: Vec<str> = []
+    for i in 0..30 { let (_, said) = again.says("/wish", .Some(std.json.encode(core.Wish.Look { at: "/etc" }))); if !said.contains("\"at\":\"/etc\"") { wrong.push("$i: ${said[..std.num.min(said.len(), 60)]}") } }
+    assert std.text.join(wrong, " | ") == ""
+} }
+
+test "a project that was made while its page was closed is in the app" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = h.run(["git", "config", "--global", "toron.projects", "${h.top}/code"])
+    let a = h.app()?
+    // It takes a moment, as the first commit of a real one does.
+    program("${h.top}/bin/git", "#!/bin/sh\ncase \"$$*\" in *'Start attic'*) sleep 1;; esac\nPATH=/usr/local/bin:/usr/bin:/bin exec git \"$$@\"\n")?
+    a.leaves_after(.New { name: "attic", github: false })?
+    assert until(10_000, { => there("${h.top}/code/attic/.git") })
+    let at = "${h.top}/code/attic"
+    assert until(10_000, { => a.lists(at) })
+} }
+
+test "a sign-in that nobody is at any more is not shown as one that waits for you" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in\n--version) echo '2.1.357 (Claude Code)';;\n'auth login --claudeai') echo 'go to https://claude.ai/oauth/authorize?code=true&state=s'; read word; [ \"$$word\" = right ];;\n*) exit 1;;\nesac\n")?
+    let a = h.app()?
+    a.asks(.Sign { to: "claude" })
+    assert until(10_000, { => a.signs("claude").step == "open" })
+    let again = h.dies()?
+    assert h.pids("toron sign").is_empty()
+    assert until(20_000, { => again.signs("claude").step != "open" })
+} }
+
+test "what a page of a server gives back is taken only while somebody waits for it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    h.tools_elsewhere()?
+    let a = h.app()?
+    let at = "https://tools.example/mcp"
+    a.asks(.Sign { to: at.clone() })
+    assert until(15_000, { => a.signs(at).step == "open" })
+    let state = part_of_address(a.signs(at).url, "state")
+    let again = h.dies()?
+    assert h.pids("toron sign").is_empty()
+    let said = again.hears("GET /signed?code=the%20code%2F1&state=$state HTTP/1.1\r\nHost: localhost:${again.house.port}")?
+    assert !said.contains("toron has it")
+} }
+
+test "two presses at the same moment begin one sign-in" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in\n--version) echo '2.1.357 (Claude Code)';;\n'auth login --claudeai') echo 'go to https://claude.ai/oauth/authorize?code=true&state=s'; exec sleep 9998;;\n*) exit 1;;\nesac\n")?
+    let a = h.app()?
+    let me = std.json.encode(core.Wish.Sign { to: "claude" })
+    let _ = h.run(["sh", "-c", "toron do \"$$1\" & toron do \"$$1\" & wait", "sh", me])
+    assert until(10_000, { => a.signs("claude").step == "open" })
+    rest(1_500)
+    assert h.pids("toron sign claude").len() <= 1
+} }
+
+test "a copy that was cut off is said to be, also when another program has its number by now" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/git", "#!/bin/sh\ncase \"$$*\" in clone*) echo 'Receiving objects:  40% (4/10)' >&2; exec sleep 9997;; esac\nPATH=/usr/local/bin:/usr/bin:/bin exec git \"$$@\"\n")?
+    let a = h.app()?
+    let _ = a.says("/wish", .Some(std.json.encode(core.Wish.Clone { from: "https://far.example/you/tide.git" })))
+    assert until(15_000, { => (a.state() catch { _ => return false }).fetches.any({ f => f.share > 0 }) })
+    let file = "${h.top}/home/.toron/run/fetch-${a.state()?.fetches[0].id}.pid"
+    let was = read(file)
+    let again = h.dies()?
+    // Its number is somebody else's now, as it comes to be when a machine begins anew: here this very program's.
+    let i = std.text.find(was, " ") ?? 0
+    write(file, "${std.sys.Process.pid()}${was[i..]}")?
+    assert until(25_000, { => (again.state() catch { _ => return false }).fetches.any({ f => f.why != "" }) })
+} }
+
+test "what several programs of toron write down at the same moment is all there" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = h.app()?
+    // The file is nearly full, so that it becomes the one before by one of them.
+    write("${h.top}/home/.toron/diary", std.text.repeat("${std.text.repeat("x", 99)}\n", 4_999))?
+    // Forty wishes that come to nothing, each a program of its own as the app has them done, which all write that down.
+    let _ = h.run(["sh", "-c", "i=0; while [ $$i -lt 40 ]; do toron do \"{\\\"Look\\\":{\\\"at\\\":\\\"/none/$$i.\\\"}}\" >/dev/null 2>&1 & i=$$((i+1)); done; wait"])
+    let said = "${read("${h.top}/home/.toron/diary.old")}${read("${h.top}/home/.toron/diary")}"
+    let lost: Vec<str> = [ "$i" for i in 0..40 if !said.contains("/none/$i.") ]
+    assert std.text.join(lost, " ") == "" && said.len() > 499_000
+} }
+
+test "words for a project that was let go on another machine come back to you" { provide { std.sys.Host } {
+    let a = House.new()?
+    defer a.end()
+    let b = House.new()?
+    defer b.end()
+    let near = a.app()?
+    let far = b.app()?
+    assert linked(a, b)?
+    assert far.says("/gone", .Some(std.json.encode(core.Part.Project { id: 1 }))).0 == 200
+    let (code, _) = near.says("/m/there/p/1/tell?once=7-7-7", .Some(wants(1, "nobody will ever read this")))
+    // Either it is refused at once, or it comes back as a note.
+    assert code >= 400 && code != 503 || until(20_000, { => (near.state() catch { _ => return false }).marks.any({ m => m.key.starts_with("back/") }) })
+} }
+
+test "words that are too long for toron are refused, with a word on why" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let a = h.app()?
+    let _ = h.cmd(["captain", "duet", "outside"])
+    let bad: Vec<str> = []
+    for mb in [1u64, 4, 12] {
+        let (code, said) = a.says("/p/1/tell?once=8-8-$mb", .Some(wants(1, std.text.repeat("word ", mb * 200_000))))
+        // Without a word the page takes it for a toron that is away, and has it go again for ever.
+        if !(code == 200 || code >= 400 && said.trim() != "") { bad.push("$mb MB: $code") }
+    }
+    assert std.text.join(bad, ", ") == ""
+} }
+
+/// Lets a device in with a code, and answers what it shows from then on.
+priv fn App.lets_in(a: App, name: str) -> str needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    let code = (std.json.decode<core.Invited>(a.says("/pair", .Some("")).1) catch { std.json.Bad { .. } => fail Broken { why: "no code" } }).code
+    let body = "{\"code\":${std.json.encode(code)},\"name\":${std.json.encode(name)}}"
+    let said = a.house.whole("/enter", .Some(body), "nobody") catch { _ => fail Broken { why: "no way in" } }
+    let i = std.text.find(said, "toron${a.house.port}=") ?? fail Broken { why: "not let in: $said" }
+    let rest = said[i + "toron${a.house.port}=".len()..].clone()
+    let parts = rest.split(";")
+    parts[0].clone()
+}
+
+test "a phone that was let in a second time rings once for each thing" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/curl", "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$$*\" >> '${h.top}/rang'\nprintf 201\n")?
+    let a = h.app()?
+    // The same browser twice: the first time its cookie was lost, or was over after 30 days. Its maker calls it the same.
+    for _ in 0..2 {
+        let mine = a.lets_in("iPhone")?
+        let _ = a.house.call("/alerts", .Some("{\"at\":\"https://web.push.apple.com/QOneAndTheSamePhone\"}"), mine) catch { _ => "" }
+    }
+    let _ = h.cmd(["ring", "Which store do you want"])
+    assert until(10_000, { => there("${h.top}/rang") })
+    rest(1_000)
+    assert [l.clone() for l in read("${h.top}/rang").split("\n") if l != ""].len() == 1
+} }

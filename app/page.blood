@@ -187,29 +187,40 @@ pub fn reply(handle: u64, id: u32, ok: bool, text: [u8]) -> bool {
     true
 }
 
-/// What should still be here when the page is opened again, as text for `kept`.
+/// The page comes into sight, or goes out of it.
+@export("page_sight")
+pub fn sight(handle: u64, on: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.sight(on)
+    true
+}
+
+/// What should still be here when the page is opened again: the pieces that changed. Empty when there are none.
 @export("page_keep")
 pub fn keep(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.reply = p.model.keep()
+    let all = p.model.keeps()
+    p.reply = if all.is_empty() { "" } else { std.json.encode(all) }
     p.reply.len().to_u32()
 }
 
-/// What another window of the same browser keeps by now.
+/// A piece that another window of the same browser changed.
 @export("page_beside")
 pub fn beside(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.beside(std.json.decode_bytes<Kept>(text) ?? return false)
+    p.model.beside(std.json.decode_bytes<Piece>(text) ?? return false)
     true
 }
 
+/// All that was kept, piece by piece.
 @export("page_kept")
 pub fn kept(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.again(std.json.decode_bytes<Kept>(text) ?? return false)
+    p.model.again(std.text.from_utf8_lossy(text))
     true
 }
 

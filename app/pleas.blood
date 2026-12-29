@@ -11,12 +11,12 @@ fn wanted(m: Model, r: Room, a: u64, want: core.Plea) -> Node {
             words("small", "faint", "It goes straight to ${r.name} and into no conversation: what agents run finds it in its environment.")
             el("div", "btns", [no])
         ])
-        .Every { id, set } => el("div", "ask", [
+        .Every { id, set, was } => { let set = r.world.changed(id, set, was); el("div", "ask", [
             words("div", "md q", if id is .Some(i) && i < r.world.routines.len() { "In place of “${r.world.routines[i].name}”: ${set.name}" } else { "By itself from now on: ${set.name}" })
             el("p", "", [icon("alarm-clock"), text(" ${when_words(set.when, m.twelve)}")])
             words("p", "mute", set.words)
             el("div", "btns", [btn("Set it", "main", .Say { room: r.who.clone(), ask: a, text: want.choice() }), no])
             words("small", "faint", "You can change it or stop it on the page Automations.")
-        ])
+        ]) }
     }
 }

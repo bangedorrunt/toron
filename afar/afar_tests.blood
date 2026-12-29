@@ -119,7 +119,7 @@ test "a page that breaks says so and opens again, and what broke is written down
     let s = scene()?
     defer s.end()
     // Something small goes wrong: the page goes on, and toron knows of it.
-    let _ = s.b.js("setTimeout(() => { throw Error('a small one') })")?
+    let _ = s.b.js("dispatchEvent(new ErrorEvent('error', { error: Error('a small one') }))")?
     assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/diary").contains("it goes on. Error: a small one") })
     assert !s.b.is("document.querySelector('.broke')")?
     // The app itself breaks: a page whose program reaches past its memory at a word from here.
@@ -141,7 +141,7 @@ test "a page that breaks says so and opens again, and what broke is written down
     s.b.types("?")?
     s.b.waits("document.querySelector('.broke [data-afresh]')")?
     s.b.press("document.querySelector('.broke [data-afresh]')")?
-    s.b.waits("!document.querySelector('.broke') && document.querySelector('.app') && !localStorage.getItem('toron')?.includes('Half a thought')")?
+    s.b.waits("!document.querySelector('.broke') && document.querySelector('.app') && !JSON.stringify(localStorage).includes('Half a thought')")?
 } }
 
 test "a device that wakes or gets its net back looks for toron at once, and does not wait for its turn" { provide { std.sys.Host } {
@@ -165,7 +165,6 @@ test "a key is given on its card and goes past the conversation, and an automati
     defer s.end()
     let h = s.h.now_at()
     let ada = h.seat("ada")
-    ada.number = 1
     let _ = ada.start()?
     assert ada.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send the report. You get one at the mail place, under Settings.\"}").contains("Asked for")
     let card = "document.querySelector('.chat .ask input[type=password]')"
@@ -182,4 +181,51 @@ test "a key is given on its card and goes past the conversation, and an automati
     s.b.press("[...document.querySelectorAll('.chat .ask button')].find(b => b.innerText.trim() === 'Set it')")?
     s.b.waits("document.querySelector('.chat').innerText.includes('it is set')")?
     assert h.world()?.routines.len() == 1
+} }
+
+test "of two windows of one browser each keeps what you type there, and both know of it" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let field = "document.querySelector('.comp textarea')"
+    let first = s.b.another(address(s.app, false))?
+    s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press(field)?
+    s.b.types("typed there")?
+    let second = s.b.turns(first)?
+    s.b.press(field)?
+    s.b.types("typed here")?
+    // By turns and as fast as it goes: what one window hears of the other is late by then.
+    for _ in 0..4 { let _ = s.b.turns(second)?; s.b.types(" and there")?; let _ = s.b.turns(first)?; s.b.types(" and here")? }
+    trials.rest(500)
+    assert s.b.js("return $field.value")? == "typed here${std.text.repeat(" and here", 4)}"
+    let _ = s.b.turns(second)?
+    assert s.b.js("return $field.value")? == "typed there${std.text.repeat(" and there", 4)}"
+    // What is sent in one is gone from both, and a page that opens anew has the rest.
+    let _ = s.b.turns(first)?
+    s.b.press("document.querySelector('.comp .go')")?
+    s.b.waits("$field.value === '' && document.querySelector('.chat').innerText.includes('typed here')")?
+    s.b.goes(address(s.app, false))?
+    s.b.waits("$field?.value === ''")?
+    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.waits("$field?.value.startsWith('typed there')")?
+} }
+
+test "a page that nobody sees calls you all the same, and what is done there is not seen yet" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    // As a browser has it for a window that lies under others: it is hidden, and nothing is drawn.
+    let _ = s.b.js("window.called = []; window.Notification = class { static permission = 'granted'; constructor(t, o) { called.push(t + ': ' + o.body) } close() {} }; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); window.draws = requestAnimationFrame; window.requestAnimationFrame = () => 0; document.dispatchEvent(new Event('visibilitychange'))")?
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Which store do you want\"}]}")
+    s.b.waits("called.some(x => x.includes('Which store do you want'))")?
+    let q = s.h.now_at().mine()?[0]
+    let _ = s.h.cmd(["answer", "$q", "The near one"])
+    let _ = ada.answer(0, "It is there")
+    assert trials.until(10_000, { => s.h.now_at().paid(0) ?? false })
+    trials.rest(1_000)
+    assert !trials.read("${s.h.top}/home/.toron/projects").contains("seen")
+    let _ = s.b.js("delete document.hidden; window.requestAnimationFrame = draws; document.dispatchEvent(new Event('visibilitychange'))")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/projects").contains("seen") })
 } }

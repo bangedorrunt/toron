@@ -14,6 +14,8 @@ priv fn noted(dir: str, now: i64, what: str) needs { std.sys.Fs } fails { std.sy
     let text = "${z.shows(now)}:${if now / 1000 % 60 < 10 { "0" } else { "" }}${now / 1000 % 60} ${line[..std.text.floor_char_boundary(line, std.num.min(line.len(), NOTE_MOST))]}\n"
     let fd = std.sys.Fs.open("$dir/diary", std.sys.OpenHow.ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move fd)
+    // Several programs write here.
+    std.sys.Fs.lock(fd, .Exclusive)?
     let at = std.sys.Fs.size(fd)?
     if at + text.len() > DIARY {
         let all = std.bytes.Bytes.new()

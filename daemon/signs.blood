@@ -30,30 +30,41 @@ fn sign_word(to: str, say: str) -> core.Done needs { std.sys.Host } fails { Refu
     end_left(std.sys.Fs.read_text("$file.pid") ?? "")
     sign_clears(file)
     if say == "stop" { return .Past }
+    // Of two who begin at once the later one counts, and the other sees that it does not.
+    let nth = core.hex(std.sys.Random.bytes(8) catch { _ => fail Refused { why: "no random numbers" } })
+    std.sys.Fs.write_atomic("$file.nth", std.bytes.of_str(nth)) catch { e => fail Refused { why: "$e" } }
     sign_says(file, core.Signing { to: to.clone(), step: "starts" })
     let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
-    goes_on("/", ["env", "TORON_PATH=1", me, "sign", to.clone()], "/dev/null")?
+    goes_on("/", ["env", "TORON_PATH=1", me, "sign", to.clone(), nth], "/dev/null")?
     .Past
 }
-priv fn sign_clears(file: str) needs { std.sys.Fs } { for end in ["", ".said", ".pid", ".state"] { let _ = try std.sys.Fs.remove("$file$end") } }
+priv fn sign_clears(file: str) needs { std.sys.Fs } { for end in ["", ".said", ".pid", ".state", ".nth"] { let _ = try std.sys.Fs.remove("$file$end") } }
+/// Whether signing in at `file` is still this one's to do, and not stopped or begun anew.
+fn sign_goes(file: str, nth: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text("$file.nth") ?? "") == nth }
 fn sign_says(file: str, s: core.Signing) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(s))) }
 
-/// `toron sign TO`: does it, and says in a file how it stands. What came of it stays for a while, to be seen.
-pub fn signs(to: str) -> u8 needs { std.sys.Host } {
+/// `toron sign TO NTH`: does it, and says in a file how it stands. What came of it stays for a while, to be seen.
+pub fn signs(to: str, nth: str) -> u8 needs { std.sys.Host } {
     let file = sign_file(to)
+    let mine = is_at(file, { => sign_goes(file, nth) }) ?? return 0
+    defer std.sys.Fs.close_quiet(move mine)
     let _ = try std.sys.Fs.write_atomic("$file.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
     let why = ""
-    if way_in(to) is .Some(way) { through(to, way, file) catch { Refused { why: x } => why = x } } else { is_granted(to, file) catch { Refused { why: x } => why = x } }
+    if way_in(to) is .Some(way) { through(to, way, file, nth) catch { Refused { why: x } => why = x } } else { is_granted(to, file, nth) catch { Refused { why: x } => why = x } }
+    if !sign_goes(file, nth) { return 0 }
     sign_says(file, core.Signing { to: to.clone(), step: if why == "" { "in" } else { "no" }, why: why.clone() })
-    std.time.sleep(std.time.millis(if why == "" { 6_000 } else { 600_000 }))
+    let until = now_ms() + if why == "" { 6_000i64 } else { SIGN_NO_MS }
+    while now_ms() < until { if !sign_goes(file, nth) { return 0 }; std.time.sleep(std.time.millis(200)) }
     sign_clears(file)
     0
 }
 
 /// How long somebody may take.
 const SIGN_MS: i64 = 900_000
+/// How long it stands there that it came to nothing.
+priv const SIGN_NO_MS: i64 = 600_000
 
-priv fn through(to: str, way: SignIn, file: str) needs { std.sys.Host } fails { Refused } {
+priv fn through(to: str, way: SignIn, file: str, nth: str) needs { std.sys.Host } fails { Refused } {
     // It would open a browser on this machine, and you may sit at another.
     let argv: Vec<str> = ["env", "BROWSER=true", "GH_BROWSER=true", "GH_PROMPT_DISABLED=1", "NO_COLOR=1"]
     for a in way.argv { argv.push(a.clone()) }
@@ -69,13 +80,14 @@ priv fn through(to: str, way: SignIn, file: str) needs { std.sys.Host } fails { 
         let _ = try child.read_stderr_within(mut got, 100_000_000)
         let text = unpainted(std.text.from_utf8_lossy(got.view_of()))
         let (url, code) = (link_in(text, way.hosts), code_in(text))
-        if url != "" && (url != s.url || code != s.code) { s.step = "open"; s.url = url; s.code = code; sign_says(file, s) }
+        if url != "" && (url != s.url || code != s.code) && sign_goes(file, nth) { s.step = "open"; s.url = url; s.code = code; sign_says(file, s) }
         let said = std.sys.Fs.read_text("$file.said") ?? ""
         if said != "" && way.pastes {
             let _ = try std.sys.Fs.remove("$file.said")
             from = got.len()
             let _ = try child.write_all(std.bytes.of_str("$said\n"))
         }
+        if !sign_goes(file, nth) { child.abort(); fail Refused { why: "stopped" } }
         if now_ms() > until { child.abort(); fail Refused { why: "nobody signed in there" } }
         let end: Option<std.sys.Exit> = child.try_wait() ?? .None
         if end is .Some(how) { ended = .Some(how is .Code { code: 0 }) }
@@ -137,11 +149,16 @@ fn code_in(text: str) -> str {
 }
 
 /// Who signs in where at this moment.
-fn signs_in(run: str) -> Vec<core.Signing> needs { std.sys.Fs } {
+fn signs_in(run: str) -> Vec<core.Signing> needs { std.sys.Fs, std.sys.Clock } {
     let out: Vec<core.Signing> = []
     for e in std.sys.Fs.list(run) ?? [] {
         if !e.name.starts_with("sign-") || e.name.contains(".") { continue }
-        out.push(std.json.decode<core.Signing>(std.sys.Fs.read_text("$run/${e.name}") ?? "") catch { std.json.Bad { .. } => continue })
+        let file = "$run/${e.name}"
+        let s = std.json.decode<core.Signing>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => continue }
+        // The machine was switched off meanwhile, or somebody ended it: nobody waits for what you would paste.
+        if s.step != "no" && abandoned(file) { if s.step == "in" { sign_clears(file); continue }; s = core.Signing { to: s.to.clone(), step: "no", why: "It was cut off" }; sign_says(file, s); let _ = try std.sys.Fs.remove("$file.state") }
+        else if s.step == "no" && abandoned(file) && file_age(file) > SIGN_NO_MS { sign_clears(file); continue }
+        out.push(s)
     }
     out.sort_by({ a, b => a.to.cmp(b.to) })
     out

@@ -539,3 +539,49 @@ test "somebody signs in from the page: its address, its code, a field for what c
     s.signs = [core.Signing { to: "github", step: "in" }]
     assert m.feed("0 ${std.json.encode(s)}") && m.out.any({ o => (o.body ?? "").contains("Repos") })
 }
+
+test "a note that toron did not take does not show as if it were there" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is there" })
+    m.out = []
+    m.on(.Away { room: "1", ask: 0, on: true })
+    let r = m.rooms[0].clone()
+    assert m.is_away(r, r.thread(0) ?? [], .Done)
+    for o in m.out.clone() { m.reply(o.id, false, "") }
+    assert !m.is_away(r, r.thread(0) ?? [], .Done) && m.word != ""
+}
+
+test "a thread is seen when somebody can see it, and once each time you come to it" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.sight(false)
+    m.out = []
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is there" })
+    m.log("1", 4000, .TurnEnd { seat: 1, epoch: e })
+    assert !m.out.any({ o => (o.body ?? "").contains("seen") })
+    m.sight(true)
+    assert m.out.filter({ o => (o.body ?? "").contains("seen") }).len() == 1
+    // Somebody takes that back on another device while this page still shows the thread.
+    m.out = []
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.log("1", 5000, .Called(1))
+    assert !m.out.any({ o => (o.body ?? "").contains("seen") })
+    m.on(.New)
+    m.on(.Go(ASKED))
+    m.rooms[0].world.seats[1].at = .Off
+    m.look()
+    assert m.out.any({ o => (o.body ?? "").contains("seen") })
+}
+
+test "a page that slept while you got in finds out who is signed in" {
+    let m = started()?
+    let s = state(["lantern"])
+    s.signs = [core.Signing { to: "github", step: "open", url: "https://github.com/login/device", code: "AB12-CD34" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.out = []
+    s.signs = []
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.out.any({ o => o.path == "wish" && (o.body ?? "").contains("Have") })
+}

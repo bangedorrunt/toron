@@ -25,7 +25,6 @@ pub struct Room {
     sealed: u64 = 0
     /// What is over there of what you asked for.
     told: core.Tidings = core.Tidings {}
-    /// The words of each ask and of its end as HTML, so that nothing is laid out twice.
     /// What was asked and answered as it was laid out, for so much of it as somebody looked at.
     laid: Vec<Laid> = []
     /// The files each program changes.
@@ -47,7 +46,9 @@ pub struct Room {
 }
 
 /// `len` is one more than the length of the words it is made of, so that a zero is nothing yet.
-priv struct Laid { text: str = "", len: u64 = 0, end: str = "", ends: u64 = 0 }
+/// The words of an ask and of its end as HTML, each with what tells the words that it was made from.
+priv struct Laid { text: str = "", of: u64 = 0, end: str = "", ends: u64 = 0 }
+priv fn told_by(text: str) -> u64 { let b: [u8] = text; std.num.max(std.hash.xxh64(b, 0), 1) }
 struct Sum { path: str, plus: u64, minus: u64, tries: bool = false }
 
 /// Lines of a program's change, counted over all its files, that you say something about.
@@ -141,9 +142,9 @@ pub struct Kept {
 }
 
 /// Words of yours on their way: they go again under the same name `once`, which counts once, until toron answers.
-/// `late` ones were tried and got no answer.
+/// `late` ones were tried and got no answer; at `tried` a window began to try it, which has not heard yet.
 @derive(std.Json)
-pub struct Sent { pub once: str, pub path: str, pub body: str, pub to: To, pub text: str, pub at: i64, pub late: bool = false }
+pub struct Sent { pub once: str, pub path: str, pub body: str, pub to: To, pub text: str, pub at: i64, pub late: bool = false, pub tried: i64 = 0 }
 /// What you said longer ago than this goes only when you say so again.
 priv const STALE: i64 = 86_400_000
 
@@ -185,6 +186,10 @@ pub struct Model {
     hand: str = ""
     hand_at: u64 = 0
     pub kept: Kept = Kept {}
+    /// What you took back, for when it had got there after all.
+    back: Vec<Sent> = []
+    /// The same as this browser has it, piece by piece.
+    stored: Vec<Piece> = []
     streams: Vec<Stream> = []
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
@@ -209,6 +214,12 @@ pub struct Model {
     column: Option<i64> = .None
     /// It is being asked whether there is a newer toron.
     seeking: bool = false
+    /// Nobody can see this page now: what is open on it is not seen by that.
+    pub hidden: bool = false
+    /// The thread you are looking at and its last ask: noted as seen once, so that you can take that back.
+    looked: str = ""
+    /// The projects that had come when this was last told.
+    known: Vec<str> = []
     /// How each thread stood when that was last told, what is told now, and what is to be heard.
     stood: Option<Vec<(str, How)>> = .None
     call: str = ""
@@ -322,7 +333,10 @@ priv enum About {
     Keys { room: str }
     Invite
     /// A key is in its place, and stands in the words by its name.
-    Key { room: str }
+    /// A note that shows already: `was` is what stood there, for when toron does not take it.
+    Mark { hub: str, key: str, value: str, was: str }
+    /// A key on its way to a project, to be called `name` there. `key` stood in what you wrote.
+    Key { room: str, name: str = "", key: str = "" }
     Servers { room: str }
     /// When something is due next, and whether a routine was taken.
     Coming { when: str }
@@ -401,8 +415,9 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     // Before its world has come nothing can be made of it.
     if !m.rooms[i].here { return true }
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
-    if m.rooms[i].world.step(e.x) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
-    m.rooms[i].told.hear(e.x)
+    if e.once != "" { m.arrived(e.once) }
+    if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    for x in e.all() { m.rooms[i].told.hear(x) }
     m.rooms[i].see(e.at)
     m.overs(i)
     // What you began is there now, and so is the captain you made.
@@ -437,7 +452,8 @@ pub fn Model.recall(mut m: Model, text: str) -> bool {
     for line in text.split("\n") { if !m.feed(line) { return false } }
     m.out = []
     m.asked = []
-    for i in 0..m.hubs.len() { m.hubs[i].old = true }
+    for i in 0..m.hubs.len() { m.hubs[i].old = true; m.hubs[i].lists = [] }
+    for i in 0..m.rooms.len() { m.rooms[i].listed = 0 }
     true
 }
 
@@ -506,11 +522,11 @@ priv fn Room.takes(mut r: Room, w: core.World, move times: core.Times, at: i64) 
 /// What was asked with `a`, and what was answered, as HTML. The answer of work is its program, and not in here.
 fn Room.text_of(r: Room, a: u64) -> str {
     let text = r.world.asks[a].text
-    if a < r.laid.len() && r.laid[a].len == text.len() + 1 { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files) }
+    if a < r.laid.len() && r.laid[a].of == told_by(text) { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files) }
 }
 fn Room.end_of(r: Room, a: u64) -> str {
     match r.world.asks[a].end {
-        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == said.len() + 1 { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a") }
+        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == told_by(said) { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a") }
         _ => ""
     }
 }
@@ -520,9 +536,9 @@ fn Room.lays(mut r: Room, ask: u64) {
     while r.laid.len() < r.world.asks.len() { r.laid.push(Laid {}) }
     for a in t[0]..r.world.asks.len() {
         if !t.contains(r.world.root(a)) { continue }
-        let n = r.world.asks[a].text.len() + 1
-        if r.laid[a].len != n { r.laid[a].text = r.text_of(a); r.laid[a].len = n }
-        if r.world.asks[a].end is .Paid { said } { let n = said.len() + 1; if r.laid[a].ends != n { r.laid[a].end = r.end_of(a); r.laid[a].ends = n } }
+        let n = told_by(r.world.asks[a].text)
+        if r.laid[a].of != n { r.laid[a].text = r.text_of(a); r.laid[a].of = n }
+        if r.world.asks[a].end is .Paid { said } { let n = told_by(said); if r.laid[a].ends != n { r.laid[a].end = r.end_of(a); r.laid[a].ends = n } }
     }
 }
 
@@ -571,16 +587,22 @@ fn Model.comes_up(mut m: Model) {
 fn Model.look(mut m: Model) {
     // Whoever you are about to talk to runs on something that has a name.
     if m.at is .Home { .. } { let (room, seat) = m.about(); if seat != 0 && m.room(room) is .Some(i) { let r = m.rooms[i]; m.list(r.hub, harness_of(r.world.seats[seat].model)) } }
-    let .Thread { room, ask } = m.at.clone() else { return }
+    let .Thread { room, ask } = m.at.clone() else { m.looked = ""; return }
     let .Some(i) = m.room(room) else { return }
     let .Some(t) = m.rooms[i].thread(ask) else { return }
     // What an answer names may be a file: which there are is asked for once, and again when something landed.
     let landed = m.rooms[i].world.programs.filter({ p => p.stage is .Landed }).len() + 1
     if m.rooms[i].listed != landed && t.any({ a => m.rooms[i].world.asks[a].end is .Paid { said } && (said.contains("`") || said.contains("](") || said.contains("http")) }) { m.rooms[i].listed = landed; m.files_of() }
-    if m.rooms[i].stands(t, m.rooms[i].waits()) != .Done || m.mark(m.rooms[i], t) != "" { return }
+    let this = "$room/$ask ${t[t.len() - 1]}"
+    if m.hidden || m.looked == this || m.rooms[i].stands(t, m.rooms[i].waits()) != .Done { return }
+    m.looked = this
+    if m.mark(m.rooms[i], t) != "" { return }
     let (hub, id) = (m.rooms[i].hub.clone(), m.rooms[i].id)
     m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: "$id/$ask", value: "seen ${t[t.len() - 1]}" })), .Any)
 }
+
+/// The page comes into sight, or goes out of it.
+pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; m.look() }
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
 fn Model.mark(m: Model, r: Room, t: Vec<u64>) -> str {
@@ -722,6 +744,8 @@ fn Model.send(mut m: Model, path: str, body: Option<str>, move about: About) {
 }
 
 fn Model.tell(mut m: Model, room: str, x: core.In) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(x)), .Any) }
+/// All of it happens or nothing.
+fn Model.tell_all(mut m: Model, room: str, xs: Vec<core.In>) { m.send("${m.room_of(room).base()}/tell", .Some(std.json.encode(xs)), .Any) }
 
 /// The same with words that must not get lost.
 fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) {
@@ -734,21 +758,61 @@ fn Model.say(mut m: Model, room: str, x: core.In, to: To, text: str) {
 /// Has what is still to go out go, one after the other for each project, so that it gets there as you said it.
 pub fn Model.sends(mut m: Model) {
     let busy: Vec<str> = []
-    for s in m.kept.out.clone() {
-        if busy.contains(s.path) { continue }
+    for i in 0..m.kept.out.len() {
+        let s = m.kept.out[i].clone()
+        // What waits for you keeps nothing else waiting.
+        if busy.contains(s.path) || m.stale(s) || m.gone(s) { continue }
         busy.push(s.path.clone())
-        if m.under_way(s.once) || m.stale(s) { continue }
+        if m.under_way(s.once) { continue }
+        m.kept.out[i].tried = m.now
         m.send(s.path, .Some(s.body.clone()), .Words(s.once.clone()))
     }
 }
 /// Whether it is being tried at this moment.
 fn Model.under_way(m: Model, once: str) -> bool { m.asked.any({ x => x.1 is .Words(o) && o == once }) }
+/// Whether another window here is at it, or was closed over it a moment ago.
+fn Model.at_it(m: Model, s: Sent) -> bool { s.tried != 0 && m.now - s.tried < 30_000 }
+/// Whether the project it is for is in toron no more.
+fn Model.gone(m: Model, s: Sent) -> bool {
+    if m.hubs[0].state is .None || m.hubs[0].old || m.rooms.any({ r => "${r.base()}/tell" == s.path }) { return false }
+    let parts = s.path.split("/")
+    let label = if parts[0] == "m" { parts[1].clone() } else { "" }
+    // A machine that nothing is known of may have it still.
+    let h = m.hub(label)
+    m.hubs[h].label == label && m.hubs[h].state is .Some(_) && !m.hubs[h].old || label != "" && m.hubs[0].state is .Some(s) && !s.machines.any({ x => x.label == label })
+}
 fn Model.stale(m: Model, s: Sent) -> bool { s.late && m.now - s.at > STALE }
 
-/// Words that did not get anywhere are yours again: in their field, or beside it when you write there already.
+/// Words that did not get anywhere are yours again: in their field, or with what you put by when you write there already
+/// or that field is not there.
 fn Model.words_back(mut m: Model, s: Sent) {
-    let back = if s.to is .Waits { room, ask } { let r = m.room_of(room); let t = r.thread(ask) ?? return; To.Thread { room: room.clone(), ask: t[0] } } else { s.to.clone() }
-    if m.draft(back) == "" { m.set_draft(back, s.text) } else if m.draft(back) != s.text { let _ = try m.kept.aside.insert(0, Aside { text: s.text.clone(), at: m.now }) }
+    let to: Option<To> = match s.to {
+        .New => .Some(.New)
+        .Waits { room, ask } => if m.room(room) is .Some(i) && m.rooms[i].thread(ask) is .Some(t) { .Some(.Thread { room: room.clone(), ask: t[0] }) } else { .None }
+        .Thread { room, .. } | .Answer { room, .. } | .Seat { room, .. } => if m.room(room) is .Some(_) { .Some(s.to.clone()) } else { .None }
+        .Line { .. } => .None
+    }
+    if to is .Some(to) {
+        if m.draft(to) == s.text { return }
+        if m.draft(to) == "" { m.set_draft(to, s.text); return }
+    }
+    let _ = try m.kept.aside.insert(0, Aside { text: s.text.clone(), at: m.now })
+    if m.word == "" { m.word = "What you wrote is with what you put by." }
+}
+
+/// The log says that what you said as `once` got there: no answer to it is waited for, and it stands nowhere else.
+fn Model.arrived(mut m: Model, once: str) {
+    if m.back.find({ s => s.once == once }) is .Some(s) {
+        let s = s.clone()
+        m.back.retain({ x => x.once != once })
+        let there = m.kept.aside.any({ a => a.text == s.text }) || m.kept.drafts.any({ d => d.text == s.text })
+        m.kept.aside.retain({ a => a.text != s.text })
+        for d in m.kept.drafts.clone() { if d.text == s.text { m.set_draft(d.to, "") } }
+        m.word = if there { "What you took back had got there already." } else { "What you took back had got there already, as you first wrote it." }
+    }
+    if !m.kept.out.any({ s => s.once == once }) { return }
+    m.kept.out.retain({ s => s.once != once })
+    m.sends()
 }
 
 fn Model.wish(mut m: Model, hub: str, wish: core.Wish) { m.send(hub_path(hub, "wish"), .Some(std.json.encode(wish)), .Wish { hub: hub.clone(), wish: wish.clone() }) }
@@ -764,7 +828,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         while i < m.kept.out.len() && m.kept.out[i].once != once { i += 1 }
         if i == m.kept.out.len() { return }
         // It opens no thread any more when it gets there long after you said it.
-        if !ok && text == "" { m.kept.out[i].late = true; m.coming_thread = .None; return }
+        if !ok && text == "" { m.kept.out[i].late = true; m.kept.out[i].tried = 0; m.coming_thread = .None; return }
         let s = m.kept.out[i].clone()
         let _ = try m.kept.out.remove(i)
         if !ok { m.word = text.clone(); m.words_back(s) } else if text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
@@ -807,7 +871,12 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
             m.rooms[i].keys = []
             for l in text.split("\n") { if l != "" { m.rooms[i].keys.push(l.clone()) } }
         }
-        .Key(room) => if ok { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room }) }
+        .Mark { hub, key, value, was } => if !ok && m.noted(hub, key) == value { m.put_note(hub, key, was) }
+        .Key { room, name, key } => {
+            if ok { m.send("${m.room_of(room).base()}/keys", .None, .Keys { room }) } else { m.gives_back(room, name, key) }
+            // What you wrote with that key in it waited for this.
+            if m.later.clone() is .Some((to, turn)) && !m.fetching.any({ c => c.to == to }) { m.later = .None; if ok { m.send_words(to, turn) } }
+        }
         .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
         .Any => {}
@@ -895,45 +964,21 @@ fn Model.calls(mut m: Model) {
             let id = "${r.who}/${t[0]}"
             let was: Option<How> = .None
             if next < old.len() && old[next].0 == id { was = .Some(old[next].1); next += 1 } else { for k in 0..old.len() { if old[k].0 == id { was = .Some(old[k].1); next = k + 1 } } }
-            if was == .Some(how) || was is .None && !(how is .Work) || m.stood is .None { now.push((id, how)); continue }
+            // All that a project brings when it comes is no news.
+            if was == .Some(how) || was is .None && !(how is .Work) || !m.known.contains(r.who) { now.push((id, how)); continue }
             now.push((id, how))
             let name = m.title(r, t)
             said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
             if how is .Ask && m.pref("tell") != "off" || how is .Done && m.pref("tell") == "all" { kind = if how is .Ask { "needs" } else { "done" }; here = m.at == .Thread { room: r.who.clone(), ask: t[0] } }
         }
     }
-    // A project that comes up brings all that it had, and none of it is news.
-    if m.stood is .Some(_) && now.len() > old.len() + 3 { said = []; kind = "" }
     m.stood = .Some(now)
+    m.known = [r.who.clone() for r in m.rooms if r.here]
     if !said.is_empty() { m.call = std.text.join(said, ". ") }
     if kind != "" { m.rings += 1; m.ring = "${m.rings} $kind${if here { " here" } else { "" }}" }
 }
 
 fn Model.hands(mut m: Model, what: str) { m.hand = what.clone(); m.hand_at += 1 }
-
-/// Goes on where you were in this browser.
-pub fn Model.again(mut m: Model, move k: Kept) {
-    if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
-    m.kept = k
-    m.plan = m.yes("plan")
-}
-
-/// Goes on from what another window here keeps; where you are, and whom a new thread is for, is each window's own.
-pub fn Model.beside(mut m: Model, move k: Kept) {
-    // What looks like a key is in no window's store: it stays where it is typed.
-    for d in m.kept.drafts { if secret_in(d.text) is .Some(_) { k.drafts.retain({ x => x.to != d.to }); k.drafts.push(d.clone()) } }
-    m.kept = Kept { at: m.kept.at.clone(), room: m.kept.room.clone(), seat: m.kept.seat, ..k }
-    m.plan = m.yes("plan")
-}
-
-/// What to remember in this browser, as text: never something that looks like a key.
-pub fn Model.keep(m: Model) -> str {
-    let k = m.kept.clone()
-    k.drafts.retain({ d => secret_in(d.text) is .None })
-    k.aside.retain({ a => secret_in(a.text) is .None })
-    k.quotes.retain({ q => secret_in(q.text) is .None && secret_in(q.remark) is .None })
-    std.json.encode(k)
-}
 
 // Reading a room
 
@@ -1167,13 +1212,16 @@ pub fn Model.shown(mut m: Model) {
 
 /// Has the app of `hub` keep a note, which counts here from now on.
 fn Model.remember(mut m: Model, hub: str, key: str, value: str) {
+    let was = m.noted(hub, key)
+    m.put_note(hub, key, value)
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: key.clone(), value: value.clone() })), .Mark { hub: hub.clone(), key: key.clone(), value: value.clone(), was })
+}
+priv fn Model.put_note(mut m: Model, hub: str, key: str, value: str) {
     let h = m.hub(hub)
-    if m.hubs[h].state.clone() is .Some(s) {
-        s.marks.retain({ x => x.key != key })
-        if value != "" { s.marks.push(core.Mark { key: key.clone(), value: value.clone() }) }
-        m.hubs[h].holds(s)
-    }
-    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: key.clone(), value: value.clone() })), .Any)
+    let .Some(s) = m.hubs[h].state.clone() else { return }
+    s.marks.retain({ x => x.key != key })
+    if value != "" { s.marks.push(core.Mark { key: key.clone(), value: value.clone() }) }
+    m.hubs[h].holds(s)
 }
 
 /// Words that another machine would not have when they got there: where each is noted, and what it says.

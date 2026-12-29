@@ -1,0 +1,28 @@
+/// Work that goes on without the app and without a page: each a process of its own, and what is known of it lies in files
+/// in the app's run folder. Whether somebody is still at it is told by a lock, which goes with the process however that
+/// ends, and not by its number, which another may have by now.
+namespace toron
+
+/// Held for as long as this process is at `file`. Whoever comes second waits for the first to be gone, for as long as it
+/// is `wanted` itself.
+fn is_at(file: str, wanted: || -> bool) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Clock } {
+    let fd = std.sys.Fs.open("$file.work", .ReadWriteCreate) catch { _ => return .None }
+    while wanted() {
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) { return .Some(fd) }
+        std.time.sleep(std.time.millis(50))
+    }
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
+
+/// How long ago `file` was written, in milliseconds.
+fn file_age(file: str) -> i64 needs { std.sys.Fs, std.sys.Clock } { now_ms() - (std.sys.Fs.stat(file) catch { _ => return now_ms() }).modified.ns / 1_000_000 }
+
+/// Whether somebody is at `file`.
+fn held(file: str) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open("$file.work", .ReadWriteCreate) catch { _ => return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Err(_)
+}
+/// Whether nobody is at it any more. Who was asked for a moment ago is on the way.
+fn abandoned(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } { file_age(file) > 10_000 && !held(file) }

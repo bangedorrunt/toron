@@ -75,7 +75,7 @@ priv fn told_json(url: str) -> str needs { std.sys.Host } {
 }
 
 /// Signs in to the server at `at`. How it stands goes into `file`, and what the page there led to is waited for in `file.said`.
-fn is_granted(at: str, file: str) needs { std.sys.Host } fails { Refused } {
+fn is_granted(at: str, file: str, nth: str) needs { std.sys.Host } fails { Refused } {
     let first = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"toron\",\"version\":\"1\"}}}"
     let (code, head, _) = web("/", at, ["Content-Type: application/json", "Accept: application/json, text/event-stream"], .Some(first), 20)?
     if code != 401 { fail Refused { why: if code / 100 == 2 { "it takes anybody, so there is nothing to sign in to" } else { "it answers $code" } } }
@@ -100,11 +100,13 @@ fn is_granted(at: str, file: str) needs { std.sys.Host } fails { Refused } {
     let state = core.hex(std.sys.Random.bytes(16) catch { _ => fail Refused { why: "no random numbers" } })
     let sum = std.crypto.sha256(std.bytes.of_str(word))
     let url = "${who.authorization_endpoint}${if who.authorization_endpoint.contains("?") { "&" } else { "?" }}${formed([("response_type", "code"), ("client_id", client.client_id.clone()), ("redirect_uri", back.clone()), ("state", state.clone()), ("code_challenge", std.enc.base64_str(sum[..], .UrlNoPad)), ("code_challenge_method", "S256"), ("resource", at.clone()), ("scope", std.text.join(resource.scopes_supported, " "))])}"
+    if !sign_goes(file, nth) { fail Refused { why: "stopped" } }
     std.sys.Fs.write_atomic("$file.state", std.bytes.of_str(state)) catch { e => fail Refused { why: "$e" } }
     sign_says(file, core.Signing { to: at.clone(), step: "open", url, paste: true })
     let until = now_ms() + SIGN_MS
     let came = ""
     while came == "" {
+        if !sign_goes(file, nth) { fail Refused { why: "stopped" } }
         if now_ms() > until { fail Refused { why: "nobody signed in there" } }
         std.time.sleep(std.time.millis(200))
         came = std.sys.Fs.read_text("$file.said") ?? ""
@@ -116,6 +118,9 @@ fn is_granted(at: str, file: str) needs { std.sys.Host } fails { Refused } {
     let t = tokens(who.token_endpoint, formed([("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", back.clone()), ("client_id", client.client_id.clone()), ("client_secret", client.client_secret.clone()), ("code_verifier", word.clone()), ("resource", at.clone())]))?
     let g = Grant { at: at.clone(), token: t.access_token.clone(), refresh: t.refresh_token.clone(), until: good_until(t), ends: who.token_endpoint.clone(), client: client.client_id.clone(), secret: client.client_secret.clone() }
     let _ = try std.sys.Fs.make_dir_all("${app_home()}/mcp")
+    // An agent may be getting a new word for the old one at this moment, and would write that over this.
+    let turn = lock_on("${grant_file(app_home(), at)}.lock")?
+    defer std.sys.Fs.close_quiet(move turn)
     std.sys.Fs.write_atomic(grant_file(app_home(), at), std.bytes.of_str(std.json.encode(g))) catch { e => fail Refused { why: "$e" } }
     let _ = runs(["chmod", "600", grant_file(app_home(), at)])
 }
@@ -163,8 +168,9 @@ fn sign_comes(run: str, query: str) -> bool needs { std.sys.Fs } {
     for e in std.sys.Fs.list(run) ?? [] {
         if !e.name.starts_with("sign-") || !e.name.ends_with(".state") { continue }
         let state = std.sys.Fs.read_text("$run/${e.name}") ?? continue
-        if answer_to(query, state) is .None { continue }
-        return (try std.sys.Fs.write_atomic("$run/${e.name[..e.name.len() - ".state".len()]}.said", std.bytes.of_str(query))) is .Ok(_)
+        let file = "$run/${e.name[..e.name.len() - ".state".len()]}"
+        if answer_to(query, state) is .None || !held(file) { continue }
+        return (try std.sys.Fs.write_atomic("$file.said", std.bytes.of_str(query))) is .Ok(_)
     }
     false
 }

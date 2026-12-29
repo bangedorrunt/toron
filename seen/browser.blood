@@ -55,6 +55,20 @@ pub fn Browser.at(address: str, wide: u64, high: u64, phone: bool, dark: bool = 
     b
 }
 pub fn Browser.goes(b: Browser, address: str) needs { std.sys.Net } fails { Broken } { let _ = b.does("url", "{\"url\":${std.json.encode(address)}}")? }
+/// Opens another window of the same browser there and goes on in it; answers what the one before is called.
+pub fn Browser.another(b: Browser, address: str) -> str needs { std.sys.Net } fails { Broken } {
+    let was = told(b.port, "GET", "/session/${b.id}/window", "")?.as_str() ?? ""
+    let v = b.does("window/new", "{\"type\":\"window\"}")?
+    b.turns((v.get_view("handle") ?? fail Broken { why: "no other window" }).as_str() ?? "")?
+    b.goes(address)?
+    was
+}
+/// Goes on in that window, and answers what the one before is called.
+pub fn Browser.turns(b: Browser, window: str) -> str needs { std.sys.Net } fails { Broken } {
+    let was = told(b.port, "GET", "/session/${b.id}/window", "")?.as_str() ?? ""
+    let _ = b.does("window", "{\"handle\":${std.json.encode(window)}}")?
+    was
+}
 /// Loses every cookie.
 pub fn Browser.forgets(b: Browser) needs { std.sys.Net } fails { Broken } { let _ = told(b.port, "DELETE", "/session/${b.id}/cookie", "")? }
 

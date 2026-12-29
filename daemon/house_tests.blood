@@ -32,10 +32,10 @@ test "a new build of toron takes over the world as the old one left it" {
 priv fn twice(dir: str, once: (str, str), leave: bool) -> u64 needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
     let ask = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] }
     let h = House.open(dir, "/repo", "x", 1)?
-    h.tell_once(2, ask, once.0) catch { e => { h.close(); fail e } }
+    h.tell_once(2, [ask.clone()], once.0) catch { e => { h.close(); fail e } }
     if leave { h.close(); h = House.open(dir, "/repo", "x", 3)? }
     defer House.close(move h)
-    h.tell_once(4, ask, once.1)?
+    h.tell_once(4, [ask], once.1)?
     h.world.asks.len()
 }
 

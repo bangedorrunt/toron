@@ -178,8 +178,9 @@ priv fn speaks_of(open: str, old: str, new: str) needs { std.sys.Host } fails { 
 }
 
 /// Puts what came in `open` into the folder `house`. That it lives here is written last.
+/// What was told here of it is old by now: all that is done when it comes was told there.
 priv fn house_in(open: str, house: str, word: core.Home) needs { std.sys.Host } fails { Refused } {
-    for old in ["off", "arrived", "going", "door", "panes", "seats", "view", "reads", "files"] { let _ = try std.sys.Fs.remove_tree("$house/$old"); let _ = try std.sys.Fs.remove("$house/$old") }
+    for old in ["off", "arrived", "going", "door", "panes", "seats", "view", "reads", "files", "told"] { let _ = try std.sys.Fs.remove_tree("$house/$old"); let _ = try std.sys.Fs.remove("$house/$old") }
     std.sys.Fs.write("$house/.gitignore", std.bytes.of_str("*\n")) catch { e => fail Refused { why: "$house: $e" } }
     for one in GOES { if one != "home" && there("$open/$one") { let _ = try std.sys.Fs.remove("$house/$one"); let _ = ran(open, ["mv", one.clone(), "$house/$one"])? } }
     if !runs(["chmod", "700", house.clone()]) { fail Refused { why: "$house cannot be closed to others" } }

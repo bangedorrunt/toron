@@ -2,7 +2,7 @@
 /// and that toron keeps to itself what it is given.
 namespace trials
 
-priv fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Net } {
+fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Net } {
     let none = core.Signing { to: to.clone(), step: "" }
     let (s, _) = a.feed() catch { _ => return none }
     for x in s.signs { if x.to == to { return x.clone() } }
@@ -11,7 +11,7 @@ priv fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Net } {
 priv fn App.has_now(a: App) -> core.Done needs { std.sys.Net, std.sys.Fs } { std.json.decode<core.Done>(a.says("/wish", .Some(std.json.encode(core.Wish.Have))).1) ?? core.Done.Past }
 priv fn App.tries(a: App) -> Vec<core.Tried> needs { std.sys.Net, std.sys.Fs } { std.json.decode<Vec<core.Tried>>(a.says("/p/1/servers", .Some("")).1) ?? [] }
 priv fn part_of_address(url: str, name: str) -> str { let all = url.split("$name="); if all.len() < 2 { "" } else { all[1].split("&")[0].clone() } }
-priv fn App.asks(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Fs } { let _ = a.says("/wish", .Some(std.json.encode(w))) }
+fn App.asks(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Fs } { let _ = a.says("/wish", .Some(std.json.encode(w))) }
 
 test "you sign in to Claude Code from the app: its own page is shown, and what that gives you goes back to it" { provide { std.sys.Host } {
     let h = House.new()?
@@ -55,7 +55,7 @@ test "you sign in to GitHub from the app with the code it shows, and one that yo
 
 /// A curl that plays a server with tools at `tools.example`, and `who.example`, who speaks for it. What it was asked goes
 /// into a file, a line each.
-priv fn House.tools_elsewhere(h: House) needs { std.sys.Host } fails { Broken } {
+fn House.tools_elsewhere(h: House) needs { std.sys.Host } fails { Broken } {
     program("${h.top}/bin/curl", "#!/bin/sh
 way=$$(cat /dev/fd/3)
 url=$$(printf '%s\\n' \"$$way\" | sed -n 's/^url = \"\\(.*\\)\"$$/\\1/p')

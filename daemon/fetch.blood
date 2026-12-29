@@ -4,6 +4,7 @@
 namespace toron
 
 priv fn fetch_file(id: i64) -> str needs { std.sys.Env } { "${app_home()}/run/fetch-$id" }
+priv const ENDS: Vec<str> = ["", ".far", ".pid", ".done", ".work"]
 /// Where it comes to lie until it is whole.
 priv fn half(c: core.Fetch) -> str { "${std.path.parent(c.at) ?? "/"}/.${std.path.file_name(c.at) ?? "x"}-${c.id}" }
 
@@ -24,6 +25,8 @@ fn fetch(from: str, id: i64) -> core.Done needs { std.sys.Host } fails { Refused
 pub fn fetches(id: i64) -> u8 needs { std.sys.Host } {
     let file = fetch_file(id)
     let c = std.json.decode<core.Fetch>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => return 1 }
+    let mine = is_at(file, { => std.sys.Fs.exists(file) ?? false }) ?? return 1
+    defer std.sys.Fs.close_quiet(move mine)
     let _ = try std.sys.Fs.write_atomic("$file.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
     let done: core.Done = copied(c, "$file.far") catch { Refused { why } => .No(why) }
     if done is .No(_) { clears(half(c)) }
@@ -49,20 +52,24 @@ priv fn copied(c: core.Fetch, far: str) -> core.Done needs { std.sys.Host } fail
 /// Takes away what came of it so far. Only a folder that is named by `half` is one of these.
 priv fn clears(to: str) needs { std.sys.Host } { if (std.path.file_name(to) ?? "").starts_with(".") && there(to) { let _ = runs(["rm", "-r", "-f", "--", to.clone()]) } }
 
+/// It is in the app, and nothing more is to be known of it.
+fn fetch_over(file: str) needs { std.sys.Fs } { for end in ENDS { let _ = try std.sys.Fs.remove("$file$end") } }
+
 /// Stops it, tries it again, or lets it go.
 fn fetch_word(id: i64, does: str) -> core.Done needs { std.sys.Host } fails { Refused } {
     let file = fetch_file(id)
     let c = std.json.decode<core.Fetch>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => fail Refused { why: "that is over" } }
     end_left(std.sys.Fs.read_text("$file.pid") ?? "")
     clears(half(c))
-    for end in ["", ".far", ".pid", ".done"] { let _ = try std.sys.Fs.remove("$file$end") }
+    fetch_over(file)
     if does == "again" { fetch(c.from, id)? } else { .Past }
 }
 
-/// What is on its way, and what has come since the last look.
-fn fetches_in(run: str) -> (Vec<core.Fetch>, Vec<(str, str)>) needs { std.sys.Fs, std.sys.Process } {
+/// What is on its way, and what has come: where it lies, what it is called, and the file that says so, which goes once
+/// it is in the app.
+fn fetches_in(run: str) -> (Vec<core.Fetch>, Vec<(str, str, str)>) needs { std.sys.Fs, std.sys.Clock } {
     let going: Vec<core.Fetch> = []
-    let come: Vec<(str, str)> = []
+    let come: Vec<(str, str, str)> = []
     for e in std.sys.Fs.list(run) ?? [] {
         if !e.name.starts_with("fetch-") || e.name.contains(".") { continue }
         let file = "$run/${e.name}"
@@ -70,8 +77,7 @@ fn fetches_in(run: str) -> (Vec<core.Fetch>, Vec<(str, str)>) needs { std.sys.Fs
         let done = std.sys.Fs.read_text("$file.done") ?? ""
         match (try std.json.decode<core.Done>(done)) {
             .Ok(.Place { path, name, .. }) => {
-                for end in ["", ".far", ".pid", ".done"] { let _ = try std.sys.Fs.remove("$file$end") }
-                come.push((path.clone(), name.clone()))
+                come.push((path.clone(), name.clone(), file))
                 continue
             }
             .Ok(.No(why)) => c.why = why.clone()
@@ -80,8 +86,7 @@ fn fetches_in(run: str) -> (Vec<core.Fetch>, Vec<(str, str)>) needs { std.sys.Fs
                 c.part = part
                 c.share = share
                 // The machine was switched off meanwhile, or somebody ended it.
-                let pid = std.text.parse_u64((std.sys.Fs.read_text("$file.pid") ?? "").split(" ")[0]) ?? 0
-                if pid > 1 && (try std.sys.Process.kill(pid, 0)) is .Err(_) && !(std.sys.Fs.exists("$file.done") ?? false) { c.why = "It was cut off" }
+                if abandoned(file) && !(std.sys.Fs.exists("$file.done") ?? false) { c.why = "It was cut off" }
             }
         }
         going.push(c)

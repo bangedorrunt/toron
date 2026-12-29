@@ -1,0 +1,69 @@
+namespace toron
+
+/// Two captains that both have something to do, in their turns: answers the epoch of each.
+priv fn House.two_at_work(mut h: House) -> (u64, u64) needs { std.sys.Fs } fails { HouseError } {
+    for name in ["ada", "kim"] { h.tell(1, .Join { name: name.clone(), role: .Captain, model: "x:" })? }
+    for s in [1u64, 2] {
+        h.tell(2, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(s), kind: .Reply { choices: [] }, text: "Mail the report", after: [] })?
+        h.tell(3, .Called(s))?
+        h.tell(3, .TurnStart { seat: s, epoch: h.world.seats[s].epoch })?
+    }
+    (h.world.seats[1].epoch, h.world.seats[2].epoch)
+}
+/// You press the one thing that question `q` wants.
+priv fn House.presses(mut h: House, now: i64, q: u64) needs { std.sys.Fs } fails { HouseError } {
+    let choice = if h.world.asks[q].kind is .Reply { choices } { choices[0].clone() } else { "" }
+    let all = h.comes_to(now, .Answer { by: core.YOU, epoch: 0, ask: q, ok: true, text: choice }) catch { Refused { .. } => [] }
+    h.tell_once(now, all, "")?
+}
+
+test "every agent that asked for a key hears of it, and one that is kept just before toron ends is told of when it is back" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let _ = try std.sys.Fs.make_dir_all("/keys/keys")
+        {
+            let h = House.open("/keys", "/repo", "x", 1)?
+            defer House.close(move h)
+            let (ada, kim) = h.two_at_work()?
+            assert h.use_tool(4, 1, ada, "key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it\"}").text.contains("you are told when it is there")
+            assert h.use_tool(4, 2, kim, "key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it too\"}").text.contains("you are told when it is there")
+            assert h.use_tool(4, 2, kim, "key", "{\"name\":\"MAIL_KEY\",\"why\":\"Well?\"}").text.contains("already") && h.world.pleading("MAIL_KEY").len() == 2
+            h.tell(5, .TurnEnd { seat: 1, epoch: ada })?
+            h.tell(5, .TurnEnd { seat: 2, epoch: kim })?
+            let _ = try keep_key("/keys", "MAIL_KEY", "s3cret-one")
+        }
+        let h = House.open("/keys", "/repo", "x", 6)?
+        defer House.close(move h)
+        assert h.world.pleading("MAIL_KEY").is_empty()
+        for s in [1u64, 2] { assert h.world.news_for(s).contains("It is kept as MAIL_KEY") }
+        assert !std.sys.Fs.read_text("/keys/log")?.contains("s3cret-one")
+    }
+}
+
+test "a yes to an automation and what is done for it are one line of the log" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/every", "/repo", "x", 1)?
+        defer House.close(move h)
+        let (ada, _) = h.two_at_work()?
+        assert h.use_tool(4, 1, ada, "every", "{\"name\":\"Monday mail\",\"words\":\"Mail it\",\"when\":\"0 9 * * 1\",\"zone\":\"UTC\"}").text.starts_with("Proposed")
+        let (q, lines) = (h.world.asks.len() - 1, h.log.lines())
+        h.presses(5, q)?
+        assert h.log.lines() == lines + 1 && h.world.routines.len() == 1 && h.world.routines[0].next > 5 && !h.world.open(q)
+        // Said again it is no second one.
+        let again = try h.presses(6, q)
+        assert again is .Err(_) && h.world.routines.len() == 1 && h.log.lines() == lines + 1
+    }
+}
+
+test "an automation in place of another changes what the agent wants of it, and nothing that you set there, before or since" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/instead", "/repo", "x", 1)?
+        defer House.close(move h)
+        let (ada, _) = h.two_at_work()?
+        h.tell(4, .Routine(.Set { id: .None, set: core.Routine { name: "Tidy", words: "Tidy up", when: "", to: 1, plan: true, most: 2, same: true, gate: "test -f mess" } }))?
+        assert h.use_tool(4, 1, ada, "every", "{\"name\":\"Tidy\",\"words\":\"Tidy up\",\"when\":\"0 8 * * 1\",\"zone\":\"UTC\",\"instead\":0}").text.starts_with("Proposed")
+        h.tell(5, .Routine(.Set { id: .Some(0), set: core.Routine { words: "Tidy up, but never touch the attic", ..h.world.routines[0].clone() } }))?
+        h.presses(6, h.world.asks.len() - 1)?
+        let r = h.world.routines[0]
+        assert r.when == "0 8 * * 1" && r.words.contains("never touch the attic") && r.plan && r.most == 2 && r.same && r.gate == "test -f mess" && h.world.routines.len() == 1
+    }
+}

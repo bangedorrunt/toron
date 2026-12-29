@@ -127,3 +127,113 @@ test "what waits is still there after the page was closed" {
     again.on(.Sends)
     assert again.out_now().len() == 1 && again.out_now()[0].once == m.kept.out[0].once && again.out_now()[0].path == "p/1/tell"
 }
+
+test "words that wait for you keep no newer ones waiting" {
+    let (m, thread) = away()?
+    m.types(thread, "Old words")
+    m.in_vain()
+    m.now += STALE + 1
+    m.types(thread, "New words")
+    m.now += 1000
+    m.on(.Sends)
+    assert m.out_now().len() == 1 && (m.out_now()[0].body ?? "").contains("New words") && m.says("Send it now")
+    m.sent(m.now)?
+    assert m.kept.out.len() == 1 && m.kept.out[0].text == "Old words"
+}
+
+test "words for a project that is gone say so, and what you take back is where you find it" {
+    let (m, thread) = away()?
+    m.types(thread, "And a door")
+    m.in_vain()
+    assert m.says("Goes by itself when toron answers")
+    // Another machine that is away may have it still, but here toron answers and it is not there.
+    let s = state(["lantern", "harbor"])
+    s.projects = [s.projects[1].clone()]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Sends)
+    assert m.out_now().is_empty() && m.says("is not in toron any more") && !m.says("Goes by itself") && !m.says("Send it now")
+    m.on(.Unsend(m.kept.out[0].once.clone()))
+    assert m.kept.aside[0].text == "And a door" && m.word.contains("what you put by")
+}
+
+test "words in place of what waited come back also when their thread is not there" {
+    let (m, _) = away()?
+    m.types(.Waits { room: "1", ask: 0 }, "Then something quite else")
+    m.kept.out = [Sent { once: "a", path: "p/1/tell", body: "{}", to: .Waits { room: "9", ask: 4 }, text: "Then something quite else", at: 1, late: true }]
+    m.on(.Unsend("a"))
+    assert m.kept.aside[0].text == "Then something quite else"
+}
+
+test "what you took back and what had got there after all stands in one place, and you hear of it" {
+    let (m, thread) = away()?
+    m.types(thread, "Remove the old log")
+    let o = m.out_now()[0].clone()
+    // toron took it, and its answer was lost with the line.
+    m.in_vain()
+    m.on(.Unsend(o.once.clone()))
+    assert m.draft(thread) == "Remove the old log"
+    m.log_as("1", 11_000, std.json.decode<core.In>(o.body ?? "")?, o.once)
+    assert m.w().asks.any({ a => a.text == "Remove the old log" }) && m.draft(thread) == "" && m.word == "What you took back had got there already."
+    // What was not taken back waits for no answer either once the log has it.
+    m.types(thread, "And the new one")
+    let o = m.out_now()[0].clone()
+    m.in_vain()
+    m.log_as("1", 12_000, std.json.decode<core.In>(o.body ?? "")?, o.once)
+    assert m.kept.out.is_empty() && !m.says("Goes by itself")
+}
+priv fn Model.log_as(mut m: Model, room: str, at: i64, x: core.In, once: str) { assert m.feed("$room ${std.json.encode(core.Entry { at, x: x.clone(), once: once.clone() })}") }
+
+test "what another window is sending at this moment cannot be taken back here" {
+    let ((a, thread), (b, _)) = (away()?, away()?)
+    for text in ["First", "Rather not this"] { a.types(thread, text) }
+    a.in_vain()
+    for p in a.keeps() { b.beside(p) }
+    assert b.kept.out.len() == 2 && b.says("Take back")
+    a.now += 1000; b.now += 1000
+    a.on(.Sends)
+    for p in a.keeps() { b.beside(p) }
+    b.on(.Unsend(b.kept.out[0].once.clone()))
+    assert b.kept.out.len() == 2 && b.draft(thread) == ""
+    // It got there, and the other one is on its way by then.
+    let first = a.out_now()[0].clone()
+    a.out = []
+    a.reply(first.id, true, "")
+    for p in a.keeps() { b.beside(p) }
+    assert b.kept.out.len() == 1 && b.kept.out[0].text == "Rather not this"
+    b.on(.Unsend(b.kept.out[0].once.clone()))
+    assert b.kept.out.len() == 1
+    // A window that was closed over it holds it up for a moment only.
+    b.now += 31_000
+    b.on(.Unsend(b.kept.out[0].once.clone()))
+    assert b.kept.out.is_empty() && b.draft(thread) == "Rather not this"
+}
+
+test "a key that you left in your words lies in no store while they wait, and that is said" {
+    let (m, thread) = away()?
+    m.on(.Draft { to: thread.clone(), text: "The word sk-demo-0123456789abcdefgh is made up" })
+    m.on(.LeaveKey(thread.clone()))
+    m.on(.Send(thread))
+    m.in_vain()
+    assert m.kept.out.len() == 1 && !m.keep().contains("sk-demo") && m.says("if this page is still open")
+}
+
+test "what waited and is said at once is one step: it is there once, whatever happens to the line" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    m.on(.Draft { to: .Thread { room: "1", ask: 0 }, text: "And then goodbye" })
+    m.on(.Other(.Thread { room: "1", ask: 0 }))
+    m.sent(5000)?
+    m.out = []
+    m.on(.Now { room: "1", ask: 1 })
+    assert m.out_now().len() == 1
+    // Where the turn ended meanwhile and it was done, nothing of this happens.
+    let w = m.w()
+    let xs = core.inputs(m.out_now()[0].body ?? "") ?? []
+    let done = w.clone()
+    assert done.step(.Drop { by: core.YOU, epoch: 0, ask: 1, why: "" }) is .None
+    let was = done.clone()
+    assert xs.len() == 2 && done.steps(xs) is .Some(_) && done == was
+    m.sent(6000)?
+    assert m.w().asks.filter({ a => a.text == "And then goodbye" && !(a.end is .Dropped { .. }) }).len() == 1
+}

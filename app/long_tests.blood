@@ -43,7 +43,7 @@ test "a thread is laid out when somebody looks at it, whatever else there is" {
     let m = years(50, 3)?
     m.readies()
     let r = m.rooms[0]
-    assert r.laid[0].end.contains("<strong>holds</strong>") && r.laid[1].len == 0 && r.laid[1].ends == 0
+    assert r.laid[0].end.contains("<strong>holds</strong>") && r.laid[1].of == 0 && r.laid[1].ends == 0
     // Where it was not laid out before, it is when it is asked for.
     assert r.end_of(1) == r.end_of(0) && r.text_of(1).contains("Question 1")
 }

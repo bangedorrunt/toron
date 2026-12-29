@@ -307,6 +307,23 @@ pub struct Entry {
     pub x: In
     /// What whoever said it calls it, so that saying it again after a lost reply says nothing new.
     pub once: str = ""
+    /// What happened with it: all of it or nothing.
+    pub also: Vec<In> = []
+}
+pub fn Entry.all(e: Entry) -> Vec<In> { let out = [e.x.clone()]; for x in e.also { out.push(x.clone()) }; out }
+
+/// What somebody says, as text: one thing, or several that belong together.
+pub fn inputs(text: str) -> Option<Vec<In>> {
+    if text.trim_start().starts_with("[") { (try std.json.decode<Vec<In>>(text)).ok() } else { .Some([std.json.decode<In>(text) ?? return .None]) }
+}
+
+/// All of these happen, one after the other, or none does.
+pub fn World.steps(mut w: World, xs: Vec<In>) -> Option<No> {
+    if xs.len() == 1 { return w.step(xs[0]) }
+    let then = w.clone()
+    for x in xs { if then.step(x) is .Some(no) { return .Some(no) } }
+    w = then
+    .None
 }
 
 /// The world as it stood, and which build of toron says so. The first line of a log, and written
