@@ -19,6 +19,8 @@ pub struct Hit {
     /// What picking it does, when that is more than to go there.
     pub act: Option<Msg> = .None
     pub picture: str = "circle-dot"
+    /// What is looked for in the thread that it leads to.
+    pub seeks: str = ""
 }
 
 /// How to speak of the picked thing in what you write.
@@ -75,40 +77,45 @@ pub fn Find.over(m: Model, text: str, naming: bool = false) -> Find {
     let whole = std.text.lower(text.trim())
     for h in all { if std.text.lower(h.name) == whole { hits.push(h.clone()) } }
     for r in matcher.rank_lines(text, names.view_of(), 12, .Fuzzy) { if std.text.lower(all[r.index].name) != whole { hits.push(all[r.index].clone()) } }
-    if !naming { said_in(m, whole, mut hits) }
+    if !naming { said_in(m, text, mut hits) }
     Find { text: text.clone(), hits }
 }
 
-/// Threads in which somebody said `what`, the newest first, with the place where they did.
+/// Threads in which somebody said `what`: those that have it best first, then the newest, with the place where they
+/// did and in how many messages.
 priv fn said_in(m: Model, what: str, mut hits: Vec<Hit>) {
-    if what.len() < 3 { return }
-    let most = hits.len() + 8
     let finder = Finder.new()
+    let s = finder.sought(what) ?? return
+    let found: Vec<(u64, Hit)> = []
     for (i, t, _) in m.threads() {
         let r = m.rooms[i]
         let place = Place.Thread { room: r.who.clone(), ask: t[0] }
         if hits.any({ h => h.place == place }) { continue }
+        let best: Option<(Fit, str)> = .None
+        let count = 0u64
         for k in 0..r.world.asks.len() {
             let a = r.world.asks.len() - 1 - k
             let ask = r.world.asks[a]
             if !t.contains(r.world.root(a)) { continue }
-            let there = finder.around(ask.text, what)
-            if there == "" && ask.end is .Paid { said } && !(ask.kind is .Work { .. }) { there = finder.around(said, what) }
-            if there == "" { continue }
-            hits.push(Hit { place: place.clone(), what: "${r.name} · $there", name: r.thread_title(t[0]), picture: "message-square" })
-            break
+            let end = if ask.end is .Paid { said } && !(ask.kind is .Work { .. }) { said.clone() } else { "" }
+            for text in [end, ask.text.clone()] {
+                let fit = finder.fits(text, s) ?? continue
+                count += 1
+                if best is .Some((b, _)) && b.quality >= fit.quality { continue }
+                best = .Some((fit, around(text, fit.at)))
+            }
         }
-        if hits.len() >= most { return }
+        if best is .Some((fit, there)) { found.push((fit.quality, Hit { place, what: "${r.name}${if count > 1 { ", in $count messages" } else { "" }} · $there", name: m.title(r, t), picture: "message-square", seeks: what.clone() })) }
     }
+    // The order among those as good as each other stays: the newest first.
+    found.sort_by_key() { x => 1000 - x.0 }
+    for (_, h) in found[..std.num.min(found.len(), 10)] { hits.push(h.clone()) }
 }
 
-/// The words around `what` in `text`, or nothing.
-fn Finder.around(f: Finder, text: str, what: str) -> str {
-    let all = f.find(text, what)
-    if all.is_empty() { return "" }
-    let (i, end) = all[0]
+/// The words around byte `i` of `text`.
+fn around(text: str, i: u64) -> str {
     let from = std.text.floor_char_boundary(text, if i > 40 { i - 40 } else { 0 })
-    let to = std.text.floor_char_boundary(text, std.num.min(text.len(), end + 60))
+    let to = std.text.floor_char_boundary(text, std.num.min(text.len(), i + 80))
     "${if from > 0 { "…" } else { "" }}${std.text.join(std.text.split_whitespace(text[from..to]), " ")}${if to < text.len() { "…" } else { "" }}"
 }
 

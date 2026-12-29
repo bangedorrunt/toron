@@ -442,3 +442,27 @@ test "an automation has a script that looks first, without a key in it, and its 
     // Three in a row, and it asks you.
     assert m.waiting() == 1 && m.says("has failed 3 times in a row")
 }
+
+test "messages are found by all of the words in them, whole ones first, and in quotes by the words together" {
+    let f = Finder.new()
+    let said = "The nightly job moves every queue.\n\n# Queue\njobs that wait"
+    for (text, what, quality) in [
+        (said.clone(), "nightly job", WHOLE + TOGETHER), (said.clone(), "job nightly", WHOLE + NEAR), (said.clone(), "\"job nightly\"", 0u64), (said.clone(), "“nightly job”", WHOLE + TOGETHER), (said.clone(), "\"queue jobs\"", 0u64)
+        (said.clone(), "night", BEGINS_WORD), (said.clone(), "ghtly", IN_WORD), (said.clone(), "tly", 0u64), (said.clone(), "\"night\"", 0u64), (said.clone(), "nightly horse", 0u64), (said.clone(), "of", 0u64)
+        ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
+    ] {
+        let got = 0u64
+        if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }
+        assert got == quality
+    }
+    // The best thread stands first, whichever is newer, and says in how many messages it was said.
+    let m = some_threads(["One\n\nThe nightly job runs elsewhere now", "Two\n\nA job for a nightly walk"])?
+    m.log("1", 9100, .Answer { by: core.YOU, epoch: 0, ask: 1, ok: true, text: "No nightly work, one job" })
+    assert m.said("runs elsewhere") == ["lantern · One The nightly job runs elsewhere now"] && m.said("job nightly now").len() == 1 && m.said("\"one job\"") == ["lantern · No nightly work, one job"]
+    // Side by side is better than apart, though that is newer.
+    let all = m.said("nightly job")
+    assert all.len() == 2 && all[0].starts_with("lantern · One") && all[1].starts_with("lantern, in 2 messages · ")
+}
+
+/// What the finder shows of what was said.
+priv fn Model.said(mut m: Model, what: str) -> Vec<str> { m.on(.Find); m.on(.Seek(what.clone())); let out = if m.find is .Some(f) { [h.what.clone() for h in f.hits if h.seeks != ""] } else { [] }; m.on(.Find); out }

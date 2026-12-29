@@ -140,10 +140,10 @@ priv fn ready(name: str, there: bool) -> Node { if there { el("span", "", [icon(
 fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let draft = m.draft(to)
     let kids: Vec<Node> = []
-    if m.key_in(draft) is .Some(key) {
+    if m.secret(draft) is .Some(key) {
         kids.push(el("div", "keyed", [
             icon("key-round")
-            el("span", "grow", [words("b", "", "That looks like a key. "), text("Keep it out of the conversation? Commands can still use it as "), words("code", "", key_called(key)), text(", and one that means to could still print it or send it on.")])
+            el("span", "grow", [words("b", "", "That looks like a key. "), text("Keep it out of the conversation? Commands can still use it as "), words("code", "", key_called(draft, key)), text(", and one that means to could still print it or send it on.")])
             btn("Keep it out", "sm main", .KeepKey(to.clone()))
             btn("Leave it in", "sm", .LeaveKey(to.clone()))
         ]).keyed("key"))

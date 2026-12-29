@@ -1,0 +1,6 @@
+/// The parts that toron has from t3code, tried beside t3code itself.
+Package {
+    name: "beside"
+    entry: "beside.main"
+    deps: [Dep { name: "app", source: .Path { path: "../app" } }, Dep { name: "flow", source: .Path { path: "../flow" } }]
+}

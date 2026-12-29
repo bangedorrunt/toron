@@ -203,6 +203,10 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if b.runs.len() != a.runs.len() + 1 && a.runs.len() < RUNS { return .Some("every time is written down") }
             let more = now.asks.len() - was.asks.len()
             if more > 1 || more == 1 && was.at_it(i) { return .Some("one at a time") }
+            if more == 1 && b.halt == .Some(was.asks.len()) {
+                if b.on || b.fails < FAILS || a.fails + 1 != b.fails { return .Some("it stops when it has failed too often, and not before") }
+                continue
+            }
             if more == 1 && (now.asks[was.asks.len()].held != a.plan || now.asks[was.asks.len()].text != a.words) { return .Some("what starts is what you set") }
         }
     }

@@ -322,7 +322,26 @@ test "something like a key stays out: of what is sent, of this browser, and by n
     m.on(.LeaveKey(.New))
     m.on(.Send(.New))
     assert m.out.len() == 1
-    assert secret_in("task-force and sk-short and https://x.y/eyJ") is .None && secret_in("(ghp_0123456789abcdefghijABCDEF)") == .Some("ghp_0123456789abcdefghijABCDEF")
+    assert secret_in("task-force and sk-short and https://x.y/eyJ") is .None && secret_in("(ghp_0123456789abcdefghijABCDEFghijklmnop)") == .Some("ghp_0123456789abcdefghijABCDEFghijklmnop")
+}
+
+test "a pasted key is known by its shape and called what it is, and a long name that begins like one is none" {
+    let dash = "aB3".repeat(40)
+    let caps = "ABc4".repeat(40)
+    for (key, name) in [
+        ("sk-ant-api03-${caps[..93]}AA", "ANTHROPIC_API_KEY"), ("sk-or-v1-${"0a1b".repeat(16)}", "OPENROUTER_API_KEY"), ("sk-proj-${caps[..74]}T3BlbkFJ${caps[..74]}", "OPENAI_API_KEY")
+        ("github_pat_${caps[..22]}_${caps[..59]}", "GITHUB_TOKEN"), ("AIza${caps[..35]}", "GOOGLE_API_KEY"), ("gsk_${caps[..52]}", "GROQ_API_KEY"), ("xai-${caps[..80]}", "XAI_API_KEY"), ("hf_${"ABc".repeat(12)[..34]}", "HF_TOKEN")
+        ("pplx-${caps[..48]}", "PERPLEXITY_API_KEY"), ("r8_${caps[..37]}", "REPLICATE_API_TOKEN"), ("rk_live_${caps[..40]}", "STRIPE_SECRET_KEY"), ("lin_api_${caps[..40]}", "LINEAR_API_KEY"), ("SG.${caps[..22]}.${caps[..43]}", "SENDGRID_API_KEY")
+        ("xoxb-12345678901-123456789012-${caps[..24]}", "SLACK_TOKEN"), ("AKIA${"ABCD".repeat(4)}", "AWS_ACCESS_KEY_ID"), ("glpat-${dash[..20]}", "GITLAB_TOKEN"), ("sk-${"0f1e2d3c".repeat(4)}", "API_KEY")
+    ] {
+        let k = key_in("Here it is: $key.\nAnd more.") ?? Key { value: "", name: "", shared: false }
+        assert k.value == key && k.name == name
+        // The name that it has in your words is its name.
+        assert key_in("export My_Key=\"$key\"") is .Some(n) && n.name == "MY_KEY" && n.value == key
+        // What a build shows to everybody is no secret.
+        assert key_in("NEXT_PUBLIC_KEY=$key") is .None
+    }
+    for word in ["sk-proj-My-Project-2099-backend-service-deployment-config", "sk_test_RunIntegrationSuiteV2Final", "hf_DownloadPretrainedWeightsV2Local1", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "sk-ant-api03-short", "eyJhbGciOi.x.y"] { assert key_in(word) is .None }
 }
 
 test "a captain is made from what is there, and nothing that costs by the call is chosen for you" {
@@ -1009,9 +1028,8 @@ test "words are found inside threads, and a slash offers what can be done from t
     m.on(.Take)
     assert m.at == .Thread { room: "1", ask: 0 }
     let f = Finder.new()
-    assert f.around("One\ntwo three", "two") == "One two three" && f.around("none", "two") == ""
     // As it is typed, and not as it was written.
-    assert f.around("I don’t know yet", "don't") != "" && f.around("Fix the first\n  second line", "first second") != "" && f.around("Cafe\u{301} opens", "café") != "" && f.around("Cafe\u{301}", "cafe") == ""
+    assert !f.find("I don’t know yet", "don't").is_empty() && !f.find("Fix the first\n  second line", "first second").is_empty() && !f.find("Cafe\u{301} opens", "café").is_empty() && f.find("Cafe\u{301}", "cafe").is_empty()
     // The slash goes away with what is picked.
     m.log("1", 6000, .Recipe(.Keep { id: .None, text: "# Release\n## Go\n```sh\ntrue\n```" }))
     m.rooms[0].files = ["src/a.rs", ".agents/skills/diagrams/SKILL.md", ".claude/skills/diagrams/SKILL.md"]

@@ -1,0 +1,112 @@
+/// Keys that somebody pasted into words by mistake: those that t3code knows by their documented shape, and some more.
+/// What only looks like one, a long name with a key's beginning, is left alone.
+namespace app
+
+/// A key in a text, and what it is called: as the text says itself, or by whoever gave it out.
+@derive(Eq)
+pub struct Key { pub value: str, pub name: str, pub shared: bool }
+
+@derive(Copy, Eq)
+enum Of { Hex, Letters, Alnum, Dash, Digits, Caps }
+
+/// Whether all of `s` is made of these.
+fn made_of(s: str, of: Of) -> bool {
+    std.bytes.of_str(s).all({ b =>
+        let small = b >= 'a' && b <= 'z'
+        let big = b >= 'A' && b <= 'Z'
+        let digit = b >= '0' && b <= '9'
+        match of { .Hex => digit || b >= 'a' && b <= 'f', .Letters => small || big, .Alnum => small || big || digit, .Dash => small || big || digit || b == '_' || b == '-', .Digits => digit, .Caps => big || digit }
+    })
+}
+fn is_run(s: str, of: Of, least: u64, most: u64) -> bool { s.len() >= least && s.len() <= most && made_of(s, of) }
+
+/// Chance puts two capitals side by side somewhere; a name that somebody thought of hardly ever has them.
+fn by_chance(s: str, digits: bool) -> bool {
+    let b = std.bytes.of_str(s)
+    let two = false
+    for i in 1..b.len() { if b[i] >= 'A' && b[i] <= 'Z' && b[i - 1] >= 'A' && b[i - 1] <= 'Z' { two = true } }
+    two && b.any({ x => x >= 'a' && x <= 'z' }) && (!digits || b.any({ x => x >= '0' && x <= '9' }))
+}
+
+/// Beginnings that say who gave a key out, what it is called, and how long the rest is.
+priv const PLAIN: [(str, str, Of, u64, u64); 17] = [
+    ("sk-or-v1-", "OPENROUTER_API_KEY", .Hex, 64, 64)
+    ("sk-ant-oat01-", "CLAUDE_CODE_OAUTH_TOKEN", .Dash, 80, 120)
+    ("ghp_", "GITHUB_TOKEN", .Alnum, 36, 36)
+    ("gho_", "GITHUB_TOKEN", .Alnum, 36, 36)
+    ("ghu_", "GITHUB_TOKEN", .Alnum, 36, 36)
+    ("ghs_", "GITHUB_TOKEN", .Alnum, 36, 36)
+    ("ghr_", "GITHUB_TOKEN", .Alnum, 36, 36)
+    ("AIza", "GOOGLE_API_KEY", .Dash, 35, 35)
+    ("gsk_", "GROQ_API_KEY", .Alnum, 52, 52)
+    ("xai-", "XAI_API_KEY", .Alnum, 80, 80)
+    ("hf_", "HF_TOKEN", .Letters, 34, 34)
+    ("pplx-", "PERPLEXITY_API_KEY", .Alnum, 48, 48)
+    ("r8_", "REPLICATE_API_TOKEN", .Alnum, 37, 37)
+    ("npm_", "NPM_TOKEN", .Alnum, 36, 36)
+    ("lin_api_", "LINEAR_API_KEY", .Alnum, 40, 40)
+    ("sk_live_", "STRIPE_SECRET_KEY", .Alnum, 24, 247)
+    ("sk_test_", "STRIPE_SECRET_KEY", .Alnum, 24, 247)
+]
+
+/// What a key of this shape is called, and whether t3code knows that shape too.
+fn shape_of(s: str) -> Option<(str, bool)> {
+    for (start, name, of, least, most) in PLAIN {
+        if !s.starts_with(start) { continue }
+        let rest = s[start.len()..]
+        if is_run(rest, of, least, most) { return if of == .Hex || by_chance(rest, of != .Letters) { .Some((name.clone(), true)) } else { .None } }
+    }
+    for start in ["rk_live_", "rk_test_"] { if s.starts_with(start) && is_run(s[start.len()..], .Alnum, 24, 247) { return if by_chance(s[start.len()..], true) { .Some(("STRIPE_SECRET_KEY", true)) } else { .None } } }
+    for start in ["sk-ant-api03-", "sk-ant-admin01-"] {
+        if s.starts_with(start) && s.ends_with("AA") && is_run(s[start.len()..], .Dash, 95, 95) { return if by_chance(s[start.len()..s.len() - 2], true) { .Some(("ANTHROPIC_API_KEY", true)) } else { .None } }
+    }
+    // The middle of an OpenAI key says so itself.
+    let halves = s.split("T3BlbkFJ")
+    if s.starts_with("sk-") && halves.len() == 2 {
+        let (head, tail) = (halves[0].clone(), halves[1].clone())
+        let fits = is_run(head[3..], .Alnum, 20, 20) && is_run(tail, .Alnum, 20, 20)
+        for kind in ["sk-proj-", "sk-svcacct-", "sk-admin-"] { if head.starts_with(kind) && (is_run(head[kind.len()..], .Dash, 74, 74) || is_run(head[kind.len()..], .Dash, 58, 58)) && (is_run(tail, .Dash, 74, 74) || is_run(tail, .Dash, 58, 58)) { fits = true } }
+        if fits && by_chance(s[3..], true) { return .Some(("OPENAI_API_KEY", true)) }
+    }
+    let p = s.split("_")
+    if p.len() == 4 && p[0] == "github" && p[1] == "pat" && is_run(p[2], .Alnum, 22, 22) && is_run(p[3], .Alnum, 59, 59) && by_chance(s[11..], true) { return .Some(("GITHUB_TOKEN", true)) }
+    let d = s.split(".")
+    if d.len() == 3 && d[0] == "SG" && is_run(d[1], .Dash, 22, 22) && is_run(d[2], .Dash, 43, 43) && by_chance(s[3..], true) { return .Some(("SENDGRID_API_KEY", true)) }
+    let x = s.split("-")
+    if (x[0] == "xoxb" || x[0] == "xoxp") && (x.len() == 4 || x.len() == 5) && x[1..x.len() - 1].all({ n => is_run(n, .Digits, 6, 99) }) && is_run(x[x.len() - 1], .Alnum, 24, 64) { return .Some(("SLACK_TOKEN", true)) }
+    // What t3code lets through.
+    if s.starts_with("AKIA") && is_run(s[4..], .Caps, 16, 16) { return .Some(("AWS_ACCESS_KEY_ID", false)) }
+    if s.starts_with("glpat-") && is_run(s[6..], .Dash, 20, 64) { return .Some(("GITLAB_TOKEN", false)) }
+    if s.starts_with("xapp-") && x.len() >= 4 && x[x.len() - 1].len() >= 32 { return .Some(("SLACK_TOKEN", false)) }
+    if s.starts_with("eyJ") && d.len() == 3 && d.all({ part => is_run(part, .Dash, 16, 9999) }) { return .Some(("API_KEY", false)) }
+    // Many others give out keys that begin the same, with nothing but letters and digits at the end.
+    if s.starts_with("sk-") && is_run(x[x.len() - 1], .Alnum, 16, 200) {
+        let last = std.bytes.of_str(x[x.len() - 1])
+        if last.filter({ b => b >= '0' && b <= '9' }).len() >= 4 && last.filter({ b => b > '9' }).len() >= 4 { return .Some(("API_KEY", false)) }
+    }
+    .None
+}
+
+/// Names that a build puts into a page for everybody to read: what they stand for is no secret.
+priv const PUBLIC: [str; 9] = ["NEXT_PUBLIC_", "NUXT_PUBLIC_", "EXPO_PUBLIC_", "PUBLIC_", "VITE_", "REACT_APP_", "VUE_APP_", "GATSBY_", "STORYBOOK_"]
+
+/// The first key in `text`, anywhere in it.
+pub fn key_in(text: str) -> Option<Key> {
+    let word = ""
+    let was = ""
+    let between = ""
+    for c in "$text ".chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' { std.text.push_char(mut word, c); continue }
+        // A full stop after a key is no part of it.
+        let bare = word.clone()
+        while bare.ends_with(".") { bare = bare[..bare.len() - 1].clone() }
+        let named = std.text.upper(was)
+        let given = ["=", "=\"", "='"].any({ x => between.replace(" ", "").replace("\t", "") == x }) && !was.is_empty() && !was.contains(".") && !was.contains("-") && !(was[..1] >= "0" && was[..1] <= "9")
+        if shape_of(bare) is .Some((name, shared)) && !(given && PUBLIC.any({ p => named.starts_with(p) })) { return .Some(Key { value: bare, name: if given { named } else { name }, shared }) }
+        if word != "" { was = word; word = ""; between = "" }
+        std.text.push_char(mut between, c)
+    }
+    .None
+}
+
+fn secret_in(text: str) -> Option<str> { if key_in(text) is .Some(k) { .Some(k.value.clone()) } else { .None } }

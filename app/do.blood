@@ -782,7 +782,7 @@ fn Model.goes(m: Model, to: To) -> str {
 /// Sends what you typed to where it belongs; what is for a captain at work waits its `turn` if you like.
 priv fn Model.send_words(mut m: Model, to: To, turn: bool) {
     let text = m.draft(to).trim()
-    if text == "" || m.key_in(text) is .Some(_) { return }
+    if text == "" || m.secret(text) is .Some(_) { return }
     let room = m.goes(to)
     let r = m.room_of(room)
     if !r.here { return }
@@ -954,21 +954,8 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
 
 // Keys
 
-/// A word of `text` that looks like a key somebody would not want in a conversation.
-fn secret_in(text: str) -> Option<str> {
-    let word = ""
-    for c in "$text ".chars() {
-        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' { std.text.push_char(mut word, c); continue }
-        for start in ["sk-", "sk_", "rk_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xapp-", "AKIA", "AIza", "npm_", "hf_", "eyJ"] {
-            if word.starts_with(start) && word.len() >= 20 && std.bytes.of_str(word).any({ b => b >= '0' && b <= '9' }) { return .Some(word) }
-        }
-        word = ""
-    }
-    .None
-}
-
-/// The same, unless you said to leave that one in.
-fn Model.key_in(m: Model, text: str) -> Option<str> {
+/// A key in `text`, unless you said to leave that one in.
+fn Model.secret(m: Model, text: str) -> Option<str> {
     let key = secret_in(text) ?? return .None
     if m.open.any({ k => k == "key $key" }) { .None } else { .Some(key) }
 }
@@ -976,14 +963,14 @@ fn Model.key_in(m: Model, text: str) -> Option<str> {
 /// `text` with the name of `key` in its place, and the key with its project.
 fn Model.kept_out(mut m: Model, room: str, text: str, key: str) -> str {
     let r = m.room_of(room)
-    let name = key_called(key)
+    let called = key_called(text, key)
+    let name = called.clone()
     let n: u64 = 2
-    while r.keys.contains(name) { name = "${key_called(key)}_$n"; n += 1 }
+    while r.keys.contains(name) { name = "${called}_$n"; n += 1 }
     for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].keys.push(name.clone()) } }
     m.send("${r.base()}/key/$name", .Some(key.clone()), .Key { room: room.clone() })
     text.replace(key, "$$$name")
 }
 
-fn key_called(key: str) -> str {
-    if key.starts_with("sk-ant") { "ANTHROPIC_API_KEY" } else if key.starts_with("gh") { "GITHUB_TOKEN" } else if key.starts_with("glpat") { "GITLAB_TOKEN" } else if key.starts_with("xox") || key.starts_with("xapp") { "SLACK_TOKEN" } else if key.starts_with("AKIA") { "AWS_ACCESS_KEY_ID" } else if key.starts_with("AIza") { "GOOGLE_API_KEY" } else if key.starts_with("npm_") { "NPM_TOKEN" } else if key.starts_with("hf_") { "HF_TOKEN" } else { "API_KEY" }
-}
+/// What a key in `text` is called.
+fn key_called(text: str, key: str) -> str { if key_in(text) is .Some(k) && k.value == key { k.name.clone() } else { "API_KEY" } }

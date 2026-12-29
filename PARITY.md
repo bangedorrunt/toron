@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
+Kept: 231. There: 131. Untested: 7. Partly: 39. Missing: 54. Left out: 45.
 
 ## The list of threads, and the finder
 
@@ -15,41 +15,41 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | One list over all projects and machines | there |  | Sidebar.tsx | “another machine is there once it is reached, and its projects are its own” |
 | What needs you first, then what is at work, then the newest | there, its own way | also by newest or by project | sidebar sections Pinned, Active, Working | “the list has what needs you first, then what is at work, then the newest, or goes by time or by project” |
 | Kept on top | there | a thread or a whole project | thread.pin | “the list has what needs you first, then what is at work, then the newest, or goes by time or by project” |
-| Put off until later | partly | five fixed waits. Missing: named times like tomorrow at 9, a time of your own, your own menu, until you wake it, and it comes back when something new needs you | CustomSnoozeDialog, SnoozePresetsSettings, threadSettled |  |
+| Put off until later | there, its own way | five times to begin with, and yours; what was there when you put it off stays off, and only something new brings it back early. The times are held against t3code by `beside` | CustomSnoozeDialog, SnoozePresetsSettings, threadSettled | “a thread that you put off comes back at its time, or as soon as something new in it needs you”<br>“one that you put off for ever stays off until you wake it”<br>“a time of your own is one that is still to come”<br>“the rows of that menu are yours” |
 | Put away by hand and brought back; a new word brings it back | there |  | settle | “a finished thread is seen once you look, put away by hand, and back with something new” |
 | Put away by itself after some days | there | pinned ones stay. Not held against t3code yet | ThreadSettlementService | “a finished thread goes out of the way after as long as you said, unless you brought it back” |
 | Put away when its pull request is merged | left out | work lands on main itself | autoSettleOnMerge |  |
 | Archive and delete, apart from putting away | left out | toron's record only grows, and one way out of the list is enough | ArchivedThreadsPanel |  |
-| Undo in the moments after: put away, later, unpin | missing |  | thread.undo, SidebarThreadUndoNotice |  |
+| Undo in the moments after: put away, later, unpin | there |  | thread.undo, SidebarThreadUndoNotice | “what you just did to a thread can be taken back for a moment, and nobody else's note goes with it”<br>“putting off and taking from the top can be taken back too” |
 | Rename a thread | there |  | F2, Rename | “a thread gets the name that you give it, and its first words again when you take that back” |
 | Titles written by a model | left out | an extra call for each thread; it goes by your first words | thread.regenerateTitle |  |
 | Seen, not seen yet, and mark as not seen | there |  | toggleRead | “a finished thread is seen once you look, put away by hand, and back with something new” |
-| Words you began and did not send show in the list | missing | the words are kept, the list does not say so | SidebarDraftBlock |  |
-| Choose several threads and act on all | missing |  | threadSelectionStore |  |
-| Drag into your own order | missing |  | Sidebar.drag |  |
+| Words you began and did not send show in the list | there |  | SidebarDraftBlock | “words that you began and did not send show in the list, and can be let go and had back” |
+| Choose several threads and act on all | there |  | threadSelectionStore | “several threads are chosen one by one or all between two, and what you do is done to all of them”<br>“several rows are chosen with a finger, and put away together” |
+| Drag into your own order | there, its own way | what needs you says so wherever you put it | Sidebar.drag | “rows go where you drag them, what is new stands above, and what needs you says so wherever it is”<br>“with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more” |
 | Drop files on a thread in the list | missing |  | SidebarFolderDrop |  |
 | Groups of threads | left out | in t3code they hold together what agents start; here that is one thread with its crew | SidebarThreadGroup |  |
-| By project | partly | sorted under each project. Missing: folding a project | Boring sidebar |  |
-| Show only one project or some machines | missing |  | SidebarProjectScopeMenu, SidebarEnvironmentFilter |  |
-| What a row shows | partly | two layouts. Missing: which parts show, and "at its limit" in the list | SidebarRowLayoutRow, resolveThreadStatusPill |  |
-| Details when the mouse rests on a row | missing |  | ThreadHoverCard |  |
-| The thread's menu from its row, by right click or a long press | missing | only on the open thread; on a phone a swipe offers one act | threadActionMenu |  |
-| Swipe on a phone | untested |  | mobile app |  |
+| By project | there, its own way | a thread that needs you shows also when its project is folded | Boring sidebar | “a project folds away, and a thread in it that needs you shows all the same” |
+| Show only one project or some machines | there, its own way | what needs you elsewhere is said | SidebarProjectScopeMenu, SidebarEnvironmentFilter | “one project or one machine alone shows, and what needs you elsewhere is said” |
+| What a row shows | there |  | SidebarRowLayoutRow, resolveThreadStatusPill | “a row shows the parts that you want, and that its captain is at a limit” |
+| Details when the mouse rests on a row | there |  | ThreadHoverCard | “the row under the mouse says more about its thread, and its menu opens where it is” |
+| The thread's menu from its row, by right click or a long press | there |  | threadActionMenu | “the row under the mouse says more about its thread, and its menu opens where it is”<br>“a row of the list has its menu under the other button of the mouse, or under a finger that stays” |
+| Swipe on a phone | there |  | mobile app | “a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it” |
 | Earlier ones behind a button | there |  | Settled paging | “the oldest threads wait behind a button, but never one that needs you” |
-| Make the list narrower, or hide it | missing |  | sidebar.toggle, threadSidebarWidth |  |
+| Make the list narrower, or hide it | there |  | sidebar.toggle, threadSidebarWidth | “the list gets narrower, wider or out of the way, and what needs you is still said” |
 | Keys 1 to 9 open a thread, with their numbers shown while you hold the key | missing | digits answer a question in toron | useThreadJumpHintsVisible |  |
 | Next thread and the one before | there |  | thread.next, thread.previous | “a key goes to the next thread of the list and to the one before” |
-| Switch between the last ones you looked at | missing |  | recentThreadSwitcher |  |
-| Back and forward through what you looked at | partly | on a phone. Missing on a computer | navigationHistory |  |
+| Switch between the last ones you looked at | there |  | recentThreadSwitcher | “a key held down leads through the last threads, and letting go opens the one” |
+| Back and forward through what you looked at | there |  | navigationHistory | “back and forth go through what you looked at, past what is gone”<br>“the browser's own way back goes through what you looked at, and a key held leads through the last threads” |
 | Finder over threads, captains, projects, files and things to do | there |  | CommandPalette | “the finder goes where it says, does what it says, and only then” |
-| Finding words inside threads | partly | one place in each thread. Missing: straight and curly signs, words over a line break, every place, exact phrases | threadSearch |  |
-| The finder does what the menus do | partly | new thread, add a project, stop, go on, send away. Missing: everything on the open thread, single settings, colors, themes | CommandPaletteThreadActions, CommandPaletteSettingsItems |  |
+| Finding words inside threads | there | both ways to find are held against t3code by `beside` | threadSearch | “messages are found by all of the words in them, whole ones first, and in quotes by the words together”<br>“words are found inside threads, and a slash offers what can be done from there” |
+| The finder does what the menus do | there |  | CommandPaletteThreadActions, CommandPaletteSettingsItems | “the finder has everything that the menus and the settings do” |
 | New thread, to any captain of any project | there |  | chat.new | “what you start goes to the captain, opens, and shows at the side” |
 | Send and begin another at once, or go to the next thread | missing |  | composer.sendBackground, sendAndNextThread |  |
 | A thread without a project | left out | agents work on a project's one shared code | No project |  |
 | The same words to several models at once | left out | both would land on the same main; a captain asks two models for a hard choice | useMultipleModelSend |  |
 | Side chats and forks | left out | a captain is free to talk while its crew works, and keeps one line of work | useSideChat, /fork |  |
-| Copy a link to a thread, and paste it as one | missing |  | thread.copyReference |  |
+| Copy a link to a thread, and paste it as one | there |  | thread.copyReference | “a link leads to a thread, and pasted into words it says which thread that is” |
 | How many need you, on the tab and the icon | there |  | badge | “a workflow that is stuck and a project in which nothing goes on call you, and count” |
 
 ## The thread
@@ -75,7 +75,7 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | Jump from one of your messages to the next, with a small map | missing |  | thread.previousTurn, TimelineMinimap |  |
 | Where the page stands | partly | opens at the end or your last words, follows when you are near the end. Missing: a button to the end, and the place you left | useTimelineFollow, useTimelinePositionRestore |  |
 | When something was said | partly | "5 min ago" at your words. Missing: the exact time, and for the answers | formatChatTimestampTooltip |  |
-| Copy an answer or a piece of code | untested |  | MessageCopyButton |  |
+| Copy an answer or a piece of code | there |  | MessageCopyButton | “an answer and a piece of code are copied as they stand” |
 | Copy your own message | missing |  | TimelineUserMessageRow |  |
 | Quote an answer or what you marked in it | partly | Missing: a remark with the quote, several quotes, and the way back to it | AssistantSelectionToolbar, citations |  |
 | Read an answer aloud | partly | with a voice of the device. Missing: pause, speed, from a word on, and the place shown | ReadAloudBar |  |
@@ -107,7 +107,7 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | Put words by and take them back | partly | the last one only. Missing: a list to choose from, with files | ComposerStashMenu |  |
 | Bring back what you sent | partly | the last one only. Missing: all of them, up and down | composerPromptHistory |  |
 | Files: picked, pasted, dropped | partly | 20 MB each, as words in the field. Missing: chips with a picture, progress, taking one out | ComposerAttachmentStrip |  |
-| A very long paste becomes a file | untested |  | long paste |  |
+| A very long paste becomes a file | there |  | long paste | “a very long paste becomes a file, and a short one stays words” |
 | Lists, quotes and code while you write | partly | a preview above the field. Missing: the next list line by itself, Tab to move it in, marks round what is chosen | composer rich text |  |
 | Name a thread, an agent or a file with @ | there |  | composerThreadItems | “an @ names what is picked and leaves you where you were” |
 | Name a pull request with # | left out | toron has none of its own | pullRequestComposerTrigger |  |
@@ -120,7 +120,7 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | Folder and branch to work in | left out | no folders: one shared code | BranchToolbar |  |
 | Which machine takes it | left out | a project lives on one machine, and can move | LoadBalancingSettings |  |
 | Which captain gets it | there, its own way |  |  | “the crew is chosen from the message box” |
-| A pasted key is kept out of the conversation | partly | 11 of 19 kinds of key. It misses keys of Hugging Face, Groq, xAI, Perplexity, Replicate, Linear, SendGrid and one of GitHub's, and stops at names that are no key | pastedSecrets |  |
+| A pasted key is kept out of the conversation | there, its own way | all kinds that t3code knows, held against it by `beside`, and also in the middle of other words; four more kinds | pastedSecrets | “a pasted key is known by its shape and called what it is, and a long name that begins like one is none”<br>“something like a key stays out: of what is sent, of this browser, and by name in the words” |
 | Collect remarks on several lines and files, and send them as one message | missing | each remark goes to its author at once | reviewCommentContext |  |
 | Dictation | left out | a phone's keyboard has its own | ComposerSpeechButton |  |
 | Links that open toron with words filled in | missing |  | promptLinks |  |
@@ -218,13 +218,13 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | Bringing in old conversations of other tools | left out | they stay where they are | conversation import |  |
 | Machines: how each stands, several ways to it, its name, newer toron put there | there |  | ConnectionsSettings | “a machine shows how far it is, what stops it, and which way is in use”<br>“a machine that is off is away, and one that turns you down says why” |
 | A phone let in by a code, put out again, gone after 30 days | there |  | pairing | “a phone is let in by a code that runs out”<br>“a code opens the door once, for five minutes, and closes it to a guesser”<br>“a code for the camera is the one another reader could read” |
-| Laid out for a phone, moved by finger, on the home screen | untested | not seen on a real phone | mobile app |  |
+| Laid out for a phone, moved by finger, on the home screen | there | seen in a real browser of a phone's size, not on a real phone | mobile app | “every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger” |
 | Rings when the app is closed | there |  | push | “a phone is rung only through its maker” |
 | What you say while the way is gone | partly | tried again for some seconds, then back in the field. Missing: waits and goes by itself | offline queue |  |
 | Guests by a link | left out | for one person | guest links |  |
 | Automations: days, intervals, once, cron, places, one thread or new, plan first, made up for, history | there | the same times as t3code on 240,000 random days, but for the hour that clocks leave out in spring | ScheduledTasksSettings | “an automation is made, started by hand, paused, changed and deleted”<br>“through a whole year every day has its run, and no time has two”<br>“no more in a day than you want, and what was missed only if you want it” |
 | Started from outside by an address | left out | needs a public address; toron asks GitHub itself | webhooks |  |
-| A run that found nothing puts itself away | missing |  | Quiet runs |  |
+| A run that found nothing puts itself away | there, its own way | it leaves its thread as it was instead of putting it away; and one that keeps failing stops and asks you | Quiet runs | “an automation that found nothing is out of the way at once, and leaves what it told you before as it was”<br>“an automation that found nothing is no news, and one that failed, landed something or asked you is”<br>“an automation that keeps failing stops and asks you once, and goes on when you say so” |
 | Workflows | there, its own way | in Markdown, with your yes and waits | workflows | “a workflow is written, run and followed in its thread”<br>“a workflow: a word of its captain, a script, your say, and what each came to goes on to the next” |
 | A terminal of your own, a browser, phones to try on | left out | Rex is your terminal; browser and phones were left out on December 23 | ThreadTerminalDrawer, preview, device |  |
 | Sends its makers how it is used | left out | toron sends nothing anywhere | TelemetrySettings |  |
@@ -337,7 +337,7 @@ Kept: 231. There: 108. Untested: 11. Partly: 47. Missing: 65. Left out: 45.
 | --- | --- | --- | --- | --- |
 | Times by the clocks of a place, also when those change | there |  | Schedule, HostTimeZone | “the hour on the wall stays, whatever the clocks do”<br>“a time that comes twice counts the first time, unless it is for every hour”<br>“a routine is due by the clocks it was given, and one that is changed keeps its turn” |
 | One made up for after sleep, never two at once | there |  | ScheduledTaskService | “a routine asks when its time has come, one at a time, and no time twice”<br>“SC-24 what comes back by the clock and was missed comes once” |
-| A script decides whether there is anything to do before an agent is woken | partly | a workflow can. Missing: for a plain automation | gate script |  |
+| A script decides whether there is anything to do before an agent is woken | there, its own way | a script that can't even be started is a failure that you hear of, and not a silent no | gate script | “an automation whose script says that there is nothing to do wakes nobody, and without its word nobody is woken either”<br>“the script of an automation is asked in the project's folder at its time, with its keys, and what it says goes”<br>“a script that was cut off with toron is asked again” |
 | Workflows that go on where they were | there |  | workflows.* | “whatever happens to a run in whatever order, no step is done twice and none gets lost”<br>“scripts hand on what they say and leave, and a toron that dies beside one finds it done once” |
 | Something on GitHub starts one | there |  | webhooks | “GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts” |
 | Threads put themselves away | there |  | ThreadSettlementService | “a finished thread goes out of the way after as long as you said, unless you brought it back” |
