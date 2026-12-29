@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 // Its translations need a running app; here every sentence stays as it is written.
-const said = "const val = v => v !== null && typeof v === 'object' ? String(Object.values(v)[0]) : String(v), tag = (s, ...v) => s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''); export const msg = (s, ...v) => Array.isArray(s) ? tag(s, ...v) : typeof s === 'string' ? s : tag, part = tag, plural = (n, f) => Number(val(n)) === 1 ? f.one : f.other, isMsg = () => false, mSource = s => s, mFallback = s => s"
-registerHooks({ resolve: (name, from, next) => name === 'gt-i18n' ? { url: 'data:text/javascript,' + encodeURIComponent(said), shortCircuit: true } : next(name, from) })
+const said = "const val = v => v !== null && typeof v === 'object' ? String(Object.values(v)[0]) : String(v), tag = (s, ...v) => s.reduce((a, x, i) => a + x + (i < v.length ? val(v[i]) : ''), ''); export const msg = (s, ...v) => Array.isArray(s) ? tag(s, ...v) : typeof s === 'string' ? s : tag, part = tag, plural = (n, f) => Number(val(n)) === 1 ? f.one : f.other, isMsg = () => false, mSource = s => s, mFallback = s => s, useGT = () => tag, useMessages = () => tag, T = 0, Var = 0, Plural = 0, Num = 0, Branch = 0"
+const blank = text => ({ url: 'data:text/javascript,' + encodeURIComponent(text), shortCircuit: true })
+// A formula in what you wrote is drawn, which asks for the whole page; nothing here is about that. Its own files are named without what they end with.
+registerHooks({ resolve: (name, from, next) => /^gt-(i18n|react)/.test(name) ? blank(said) : name.endsWith('/composer-markdown-math') ? blank('') : /^\.\.?\/[\w/.-]*\/?[\w-]+$/.test(name) && !/\.\w+$/.test(name) ? next(name + '.ts', from) : next(name, from) })
 const [root, piece] = process.argv.slice(2)
 const of = path => import(pathToFileURL(`${root}/${path}`).href)
 const pieces = {
@@ -16,6 +18,20 @@ const pieces = {
   async own() { const { resolveCustomSnooze: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (place, now, mode, a, b) => { process.env.TZ = place; const at = f(mode === 'date' ? { mode, date: a, time: b } : { mode: 'duration', amount: a, unit: b }, new Date(+now)); return at ? `${Date.parse(at)}` : '-' } },
   async wait() { const { snoozeWakeLabel: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (until, now) => f(new Date(+until).toISOString(), { now: new Date(+now).toISOString() }) },
   async lists() { const { listContinuationForEnter: n, listIndentForTab: i, listOutdentForTab: o } = await of('packages/client-runtime/src/composerEditor/listContinuation.ts'); return (how, text, a, b) => { const e = how === 'new' ? a === b ? n(text, +a) : null : (how === 'in' ? i : o)(text, +a, +b); return e ? `${e.cursorAfter} ${text.slice(0, e.start)}${e.replacement}${text.slice(e.end)}` : '-' } },
+  async linked() { const { sanitizeLinkedPrompt: f } = await of('packages/shared/src/promptLinks.ts'); return raw => { const p = f(raw); return `${p.hiddenCharacters} ${p.text}` } },
+  // What a field says after each key: back, forth, a letter, all of it gone, or one more message was sent.
+  async history() {
+    const { stepComposerPromptHistory: f } = await of('apps/web/src/components/chat/composerPromptHistory.ts')
+    return (keys, ...sent) => {
+      const entries = [], add = prompt => { if (entries.at(-1)?.prompt === prompt) entries.pop(); entries.push({ id: String(add.n = (add.n ?? 0) + 1), prompt, mentions: {} }) }
+      sent.forEach(add)
+      let now = '', position = null
+      return [...keys].map(k => {
+        if (k === 't') now += 'x'; else if (k === 'c') now = ''; else if (k === 's') add('new'); else { const s = f({ direction: k === 'b' ? 'backward' : 'forward', entries, position, currentPrompt: now }); if (s) { now = s.prompt; position = s.position } }
+        return now
+      }).join('|')
+    }
+  },
   async due() {
     const { nextScheduledRunAt: f } = await of('apps/server/src/scheduledTasks/Schedule.ts'), D = await of('packages/shared/node_modules/effect/dist/DateTime.js').catch(() => of('node_modules/effect/dist/DateTime.js'))
     return (place, now, slot, every, time, days) => { const at = D.makeZonedUnsafe(+now, { timeZone: D.zoneMakeNamedUnsafe(place) }); const r = every ? f({ type: 'interval', everyMs: +every * 60000 }, at, D.makeUnsafe(+slot)) : f({ type: 'fixed_time', timeOfDay: time, weekdays: days ? days.split(',').map(Number) : [] }, at); return r === null ? '-' : `${D.toEpochMillis(r)}` }

@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
+Kept: 231. There: 162. Untested: 7. Partly: 23. Missing: 39. Left out: 45.
 
 ## The list of threads, and the finder
 
@@ -27,7 +27,7 @@ Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 | Words you began and did not send show in the list | there |  | SidebarDraftBlock | “words that you began and did not send show in the list, and can be let go and had back” |
 | Choose several threads and act on all | there |  | threadSelectionStore | “several threads are chosen one by one or all between two, and what you do is done to all of them”<br>“several rows are chosen with a finger, and put away together” |
 | Drag into your own order | there, its own way | what needs you says so wherever you put it | Sidebar.drag | “rows go where you drag them, what is new stands above, and what needs you says so wherever it is”<br>“with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more” |
-| Drop files on a thread in the list | missing |  | SidebarFolderDrop |  |
+| Drop files on a thread in the list | there | it opens, with the files in its field | SidebarFolderDrop | “a file shows how far it is, goes along with what you say, and falls on a thread of the list too” |
 | Groups of threads | left out | in t3code they hold together what agents start; here that is one thread with its crew | SidebarThreadGroup |  |
 | By project | there, its own way | a thread that needs you shows also when its project is folded | Boring sidebar | “a project folds away, and a thread in it that needs you shows all the same” |
 | Show only one project or some machines | there, its own way | what needs you elsewhere is said | SidebarProjectScopeMenu, SidebarEnvironmentFilter | “one project or one machine alone shows, and what needs you elsewhere is said” |
@@ -37,7 +37,7 @@ Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 | Swipe on a phone | there |  | mobile app | “a thread that is drawn aside with a finger shows what can be done with it, and a press beside it closes it” |
 | Earlier ones behind a button | there |  | Settled paging | “the oldest threads wait behind a button, but never one that needs you” |
 | Make the list narrower, or hide it | there |  | sidebar.toggle, threadSidebarWidth | “the list gets narrower, wider or out of the way, and what needs you is still said” |
-| Keys 1 to 9 open a thread, with their numbers shown while you hold the key | missing | digits answer a question in toron | useThreadJumpHintsVisible |  |
+| Keys 1 to 9 open a thread, with their numbers shown while you hold the key | there | a digit alone answers a question in toron; the Mac app opens by the same keys and shows no numbers | useThreadJumpHintsVisible | “a number opens the thread that shows it while its key is held”<br>“a link brings words for a new thread, and the numbers of the threads show while the key is held” |
 | Next thread and the one before | there |  | thread.next, thread.previous | “a key goes to the next thread of the list and to the one before” |
 | Switch between the last ones you looked at | there |  | recentThreadSwitcher | “a key held down leads through the last threads, and letting go opens the one” |
 | Back and forward through what you looked at | there |  | navigationHistory | “back and forth go through what you looked at, past what is gone”<br>“the browser's own way back goes through what you looked at, and a key held leads through the last threads” |
@@ -45,7 +45,7 @@ Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 | Finding words inside threads | there | both ways to find are held against t3code by `beside` | threadSearch | “messages are found by all of the words in them, whole ones first, and in quotes by the words together”<br>“words are found inside threads, and a slash offers what can be done from there” |
 | The finder does what the menus do | there |  | CommandPaletteThreadActions, CommandPaletteSettingsItems | “the finder has everything that the menus and the settings do” |
 | New thread, to any captain of any project | there |  | chat.new | “what you start goes to the captain, opens, and shows at the side” |
-| Send and begin another at once, or go to the next thread | missing |  | composer.sendBackground, sendAndNextThread |  |
+| Send and begin another at once, or go to the next thread | there |  | composer.sendBackground, sendAndNextThread | “you send and stay, send and go on to the next thread, or send and begin another” |
 | A thread without a project | left out | agents work on a project's one shared code | No project |  |
 | The same words to several models at once | left out | both would land on the same main; a captain asks two models for a hard choice | useMultipleModelSend |  |
 | Side chats and forks | left out | a captain is free to talk while its crew works, and keeps one line of work | useSideChat, /fork |  |
@@ -103,18 +103,18 @@ Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 | Grows with your words, keeps them for each thread, also after closing | there |  | composerDraftStore | “the thread you were in is there again after the page was closed”<br>“two windows of one browser keep each other's drafts” |
 | Send with Enter, or with Cmd or Ctrl and Enter | there |  | sendShortcut | “Enter sends, or makes a new line where you want Cmd and Enter for that” |
 | While it works: at once or in turn, and the other way by one key | there |  | followUpBehavior | “words wait their turn when you want that, and may be said at once after all” |
-| What waits, from the keyboard | partly | Missing: send the first by key, and change one that waits | thread.steerQueuedMessage, editQueuedMessage |  |
-| Put words by and take them back | partly | the last one only. Missing: a list to choose from, with files | ComposerStashMenu |  |
-| Bring back what you sent | partly | the last one only. Missing: all of them, up and down | composerPromptHistory |  |
-| Files: picked, pasted, dropped | partly | 20 MB each, as words in the field. Missing: chips with a picture, progress, taking one out | ComposerAttachmentStrip |  |
+| What waits, from the keyboard | there | what you change keeps its place; what began meanwhile is not changed | thread.steerQueuedMessage, editQueuedMessage | “what waits its turn is changed in place, and what began meanwhile is not”<br>“the first that waits is said at once by its key”<br>“what waits its turn is said in other words, and what is taken back lets nothing in before its turn” |
+| Put words by and take them back | there | 100, with their files | ComposerStashMenu | “what you put by is kept in a list, with its files, and comes back under what you write by then” |
+| Bring back what you sent | there |  | composerPromptHistory | “what you sent comes back a step at a time, and goes when you step past the last”<br>“what you sent comes back from an empty field, and the arrows go through long words first” |
+| Files: picked, pasted, dropped | there | 20 MB each | ComposerAttachmentStrip | “a file shows how far it is, what you send waits for it, and one that was not taken holds it back”<br>“files stand over the words, a picture as itself, and any of them can be taken out”<br>“a file shows how far it is, goes along with what you say, and falls on a thread of the list too”<br>“lists go on, marks go round, and a file goes along with what is typed” |
 | A very long paste becomes a file | there |  | long paste | “a very long paste becomes a file, and a short one stays words” |
-| Lists, quotes and code while you write | partly | a preview above the field. Missing: the next list line by itself, Tab to move it in, marks round what is chosen | composer rich text |  |
+| Lists, quotes and code while you write | there | marks stay letters in the field, and a preview over it shows how they read | composer rich text | “a new line of a list begins with its mark, and an empty one ends the list”<br>“a line goes in under the one before it and out again”<br>“a mark goes round what is chosen and away again, without the spaces at its edges, and one star is not half of two”<br>“a list goes on by itself, its lines go in and out, and marks go round what is chosen” |
 | Name a thread, an agent or a file with @ | there |  | composerThreadItems | “an @ names what is picked and leaves you where you were” |
 | Name a pull request with # | left out | toron has none of its own | pullRequestComposerTrigger |  |
-| Commands with / | partly | workflows, things to run, automations, this project's skills. Missing: your own skills, and the harness's own commands | ComposerCommandMenu |  |
+| Commands with / | there | workflows, things to run and automations too | ComposerCommandMenu | “words are found inside threads, and a slash offers what can be done from there”<br>“what you wrote down for all your agents is there with a slash, and not among the files of the project”<br>“the skills and commands in your own folder are named, and nothing else in it” |
 | Choose the model: search, stars, hidden ones, your own names, accounts | there |  | ProviderModelPicker | “a harness with more than one account shows them where a model is chosen”<br>“a captain is made from what is there, and nothing that costs by the call is chosen for you” |
 | How hard it thinks | there |  | TraitsPicker | “a level is offered only where the harness names one, and goes along to the model that has it too” |
-| One level more or less by a key | missing |  | composer.increaseEffort |  |
+| One level more or less by a key | there |  | composer.increaseEffort | “one level more or less thinking by a key, from its own choice on, and never past the ends” |
 | Faster at a higher price | left out | costs extra, and the three harnesses do not offer it in their lists | TraitsSpeed |  |
 | What agents may do | there, its own way | any command or only the checks, for each project | ComposerPermissionsSection | “only a command that can do nothing but tell is run unasked” |
 | Folder and branch to work in | left out | no folders: one shared code | BranchToolbar |  |
@@ -123,7 +123,7 @@ Kept: 231. There: 151. Untested: 7. Partly: 29. Missing: 44. Left out: 45.
 | A pasted key is kept out of the conversation | there, its own way | all kinds that t3code knows, held against it by `beside`, and also in the middle of other words; four more kinds | pastedSecrets | “a pasted key is known by its shape and called what it is, and a long name that begins like one is none”<br>“something like a key stays out: of what is sent, of this browser, and by name in the words” |
 | Collect remarks on several lines and files, and send them as one message | missing | each remark goes to its author at once | reviewCommentContext |  |
 | Dictation | left out | a phone's keyboard has its own | ComposerSpeechButton |  |
-| Links that open toron with words filled in | missing |  | promptLinks |  |
+| Links that open toron with words filled in | there | a link names a project of yours, and not a repository to clone | promptLinks | “words of a link stand in a new thread and go nowhere, without what you could not see in them”<br>“a link brings words for a new thread, and the numbers of the threads show while the key is held” |
 
 ## The text of messages
 

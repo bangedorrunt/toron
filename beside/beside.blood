@@ -7,7 +7,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 8] = [
+priv const PIECES: [(str, str); 10] = [
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
     ("keys", "a pasted key is one, and what it is called")
@@ -16,6 +16,8 @@ priv const PIECES: [(str, str); 8] = [
     ("wait", "how long it still is")
     ("due", "when an automation comes next")
     ("lists", "what a new line and Tab make of a list")
+    ("linked", "the words of a link, without what hides in them")
+    ("history", "what you sent, back and forth by the arrows")
 ]
 
 struct Dice { r: std.rand.Rng }
@@ -87,6 +89,16 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             let at = d.to(all + 1)
             [d.of(["new", "in", "in", "out", "out"]), text, "$at", "${if d.one(2) { at } else { at + d.to(all + 1 - at) }}"]
         }
+        "linked" => {
+            let text = ""
+            for _ in 0..d.to(14) { text.push(d.of(["a", "word ", " ", "  ", "\n", "\r\n", "\r", "\t", "\u{200B}", "\u{200D}", "\u{202E}", "\u{2028}", "\u{FEFF}", "\u{AD}", "\u{1F468}", "\u{1F469}\u{200D}\u{1F467}", "\u{2764}\u{FE0F}\u{200D}\u{1F525}", "\u{E0041}", "\u{FE00}", "\u{3164}", "é", "\u{85}", "\u{A0}", "- x"])) }
+            [text]
+        }
+        "history" => {
+            let out: Vec<str> = [d.some(["b", "b", "b", "b", "f", "f", "f", "t", "c", "s"], 14)]
+            for _ in 0..d.to(6) { out.push(d.of(["one", "two", "two", "three", "new", "x", "a\nb"])) }
+            out
+        }
         "wait" => ["${now + (match d.to(4) { 0 => d.to(200).to_i64() * 1000 - 60_000, 1 => d.to(3000).to_i64() * flow.MINUTE, 2 => d.to(90).to_i64() * flow.MINUTE, _ => d.to(40).to_i64() * 24 * flow.HOUR })}", "$now"]
         _ => {
             let days: Vec<str> = []
@@ -132,6 +144,22 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, zones: Vec<(str, flow.Zone)>) -> 
             let now = "${c[1][..e.start]}${e.words}${c[1][e.end..]}"
             "${wide(now, e.at)} $now"
         }
+        "linked" => { let (text, gone) = app.seen_words(c[0]); "$gone $text" }
+        "history" => {
+            let all: Vec<str> = []
+            for s in c[1..] { if all.is_empty() || all[all.len() - 1] != s { all.push(s.clone()) } }
+            let now = ""
+            let was: Option<(u64, str)> = .None
+            let out: Vec<str> = []
+            for k in c[0].chars() {
+                match k {
+                    't' => now.push("x"), 'c' => now = "", 's' => if all.is_empty() || all[all.len() - 1] != "new" { all.push("new") }
+                    _ => if app.stepped(all, was, now, if k == 'b' { -1 } else { 1 }) is .Some(i) { now = if i < all.len() { all[i].clone() } else { "" }; was = if i < all.len() { .Some((i, now.clone())) } else { Option<(u64, str)>.None } }
+                }
+                out.push(now.clone())
+            }
+            std.text.join(out, "|")
+        }
         "wait" => flow.wait_label(std.text.parse_i64(c[0]) ?? 0, now)
         _ => {
             if c[3] != "" { let w = flow.When.of("every ${c[3]}") ?? return "no time"; let (_, _, next) = w.due(zone, std.text.parse_i64(c[2]) ?? 0, now); return "$next" }
@@ -160,7 +188,7 @@ struct Broken { why: str }
 /// `c` with one letter less, in every way there is. Only words get smaller this way.
 fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
-    if !["words", "messages", "keys", "lists"].any({ x => x == what }) { return out }
+    if !["words", "messages", "keys", "lists", "linked", "history"].any({ x => x == what }) { return out }
     for i in 0..c.len() {
         // Only the text of a list: where the cursor is stays.
         if what == "lists" && i != 1 { continue }

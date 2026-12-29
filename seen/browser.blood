@@ -35,11 +35,12 @@ priv fn told(port: u16, how: str, path: str, body: str) -> std.json.Value needs 
     value
 }
 
-/// Opens the page at this size, with a finger or with a mouse, and lets it fill itself with its example.
+/// Opens the page at this size, with a finger or with a mouse, and lets it fill itself with its example. Without a
+/// screen Chrome takes itself for one that has no mouse, unless it is told.
 pub fn Browser.open(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let port = (std.text.parse_u64(env("DRIVER")?) ?? 0).to_u16()
     let page = env("PAGE")?
-    let args: Vec<str> = ["--headless=new", "--window-size=$wide,$high", "--hide-scrollbars", "--force-device-scale-factor=${if phone { "3" } else { "2" }}", "--blink-settings=preferredColorScheme=${if dark { "0" } else { "1" }}"]
+    let args: Vec<str> = ["--headless=new", "--window-size=$wide,$high", "--hide-scrollbars", "--force-device-scale-factor=${if phone { "3" } else { "2" }}", "--blink-settings=preferredColorScheme=${if dark { "0" } else { "1" }}${if phone { "" } else { ",primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4" }}"]
     let more = if phone { ",\"mobileEmulation\":{\"deviceMetrics\":{\"width\":$wide,\"height\":$high,\"pixelRatio\":3,\"touch\":true},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1\"}" } else { "" }
     let v = told(port, "POST", "/session", "{\"capabilities\":{\"alwaysMatch\":{\"browserName\":\"chrome\",\"goog:loggingPrefs\":{\"browser\":\"ALL\"},\"goog:chromeOptions\":{\"args\":${std.json.encode(args)}$more}}}}")?
     let b = Browser { port, id: (v.get_view("sessionId") ?? fail Broken { why: "no session" }).as_str() ?? "", wide, high, phone }
