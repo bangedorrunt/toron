@@ -21,8 +21,8 @@ looks after all your projects at once, on a phone too. `toron boot on` starts it
 A phone reaches it over Tailscale, your own private network: Settings, Who gets in opens the app to your devices there
 and shows a code to scan, good once and for five minutes. Every phone gets a key of its own, can be put out again, and
 has to be let in anew after 30 days away. Nothing is open to the internet. Kept on the home screen it rings when
-something needs you: Apple, Google, Mozilla or Microsoft carries the ring and learns nothing of what it is about (this
-needs `openssl` and `curl`).
+something needs you, and when what you asked for is done if that phone wants to know: Apple, Google, Mozilla or Microsoft
+carries the ring and learns nothing of what it is about (this needs `openssl` and `curl`).
 
 Other machines are under Settings, Machines. Paste the address that Rex shows over there, or a login for ssh, and toron
 goes there through Rex, puts itself on it and shows its projects beside yours. The code, the agents and the log of a
@@ -57,7 +57,15 @@ you like: agents go on landing there, and never on yours. It stays on this machi
 together.
 
 What needs you shows in the app, on its tab and as a notice, and in the first pane, which rings. To be told elsewhere
-too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`.
+too, name a command: `git config toron.notify 'notify-send toron "$TORON_NEED"'`. A thread that you put off comes back
+at its time, or as soon as something new in it needs you. An agent that has not said a word in its turn for five minutes
+shows as silent, with what it did last.
+
+What you say to a project on another machine waits here while that one sleeps, and gets there once and in order. What it
+would not have by then comes back to you with your words.
+
+A captain can be led from elsewhere, by a bot: `toron captain duet outside`, then `toron door duet 9000`. Its key opens
+talk and nothing else. A check is a command, so the first time it gives one you are asked whether that very line may run.
 
 A file `.toron-check` at the root of the repository is what everything has to pass to land. Every change an agent makes
 runs it, so keep it quick, a minute at most; what takes longer belongs into the check of the work that needs it. It
@@ -108,7 +116,8 @@ is off. Once a day, at six in the evening, it takes the five that matter most ou
 against main as it is then, so that what has changed since does not show. Nothing there stops the work. A line you leave
 alone stands; **Turn it round** gives it to the captain who built it, and from then on every agent keeps it in mind,
 until you let it go. The page counts how many lines you saw and how many you turned round, so you can see whether it is
-worth having. The model gets words and has no tools, and what it writes reaches an agent only by your press.
+worth having. The model gets words and has no tools, and what it writes reaches an agent only by your press. The page
+also names what somebody put on main past toron, by hand or with a program of their own.
 
 **Workflows** are for what goes the same way each time: a recipe in Markdown, whose steps are words for a captain, scripts,
 questions to you, and waits. What a step came to stands for its name in the steps after it, a script that fails is tried

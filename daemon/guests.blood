@@ -4,7 +4,7 @@ namespace toron
 
 /// One that was let in, and where it wants to be rung. Of its key only the hash is kept.
 @derive(std.Json)
-pub struct Kin { pub id: u64, pub name: str, pub since: i64, pub seal: str, pub ring: str = "", pub used: i64 = 0 }
+pub struct Kin { pub id: u64, pub name: str, pub since: i64, pub seal: str, pub ring: str = "", pub all: bool = false, pub used: i64 = 0 }
 
 /// One that was not here for this long has to be let in again.
 const LAPSE_MS: i64 = 30 * 86_400_000

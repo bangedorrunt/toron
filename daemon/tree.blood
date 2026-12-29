@@ -316,6 +316,36 @@ priv fn Tree.last_group(t: Tree, house: str) -> (u64, Vec<u64>) needs { std.sys.
     (group, done)
 }
 
+/// The newest commits that are on `main` since `from` and that toron did not put there, `landed` being the last one of
+/// each group that it did: the commit, when, who, and what for, one to a line. A group is that one and what was
+/// laid right under it, up to the one that was main before.
+fn past(repo: str, main: str, from: str, landed: Set<str>) -> str needs { std.sys.Process } {
+    let theirs: Vec<str> = []
+    let ours = false
+    for l in lines((try git(repo, ["log", "--topo-order", "--no-merges", "--format=%H %ce", "$from..$main"])).ok() ?? "") {
+        let end = landed.contains(l[..40].clone())
+        ours = end || ours && l[41..] == "toron@localhost"
+        if !ours && theirs.len() < 30 { theirs.push(l[..40].clone()) }
+    }
+    if theirs.is_empty() { return "" }
+    let argv: Vec<str> = ["show", "-s", "--format=%h%x1f%ct%x1f%an%x1f%s"]
+    for c in theirs { argv.push(c.clone()) }
+    let out = ""
+    for l in lines((try git(repo, argv)).ok() ?? "") {
+        let w = l.split("\u{1F}")
+        if w.len() >= 4 { out.push("${w[0]}\t${w[1]}\t${short(w[2].replace("\t", " "), 80)}\t${short(std.text.join(w[3..].to_vec(), " ").replace("\t", " "), 200)}\n") }
+    }
+    out
+}
+
+/// Where main was when toron first came up here, and nothing before that is anybody's to name.
+fn began(repo: str, house: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if (try std.sys.Fs.read_text("$house/began")).ok() is .Some(at) { return at }
+    let at = (try git(repo, ["rev-parse", trunk(house) ?? "HEAD"])).ok() ?? return ""
+    let _ = try std.sys.Fs.write_atomic("$house/began", std.bytes.of_str(at))
+    at
+}
+
 /// Moves main from `base` to `commit`, with the checkout that has it open, if any. False when main
 /// moved meanwhile: then the group is tried again on top of that.
 priv fn Tree.move_main(t: Tree, base: str, commit: str) -> bool needs { std.sys.Process } fails { Refused } {
@@ -427,7 +457,10 @@ priv const OWN: Vec<str> = [
 
 /// The same for a command whose no is an answer too.
 pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } fails { Refused } {
-    let argv: Vec<str> = ["git", "-C", dir.clone()]
+    let argv: Vec<str> = []
+    // What toron commits is toron's, also where your shell says who you are.
+    if ["commit", "commit-tree", "merge"].any({ c => c == args[0] }) { for one in ["env", "-u", "GIT_COMMITTER_DATE", "-u", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME=toron", "GIT_COMMITTER_EMAIL=toron@localhost", "GIT_AUTHOR_NAME=toron", "GIT_AUTHOR_EMAIL=toron@localhost"] { argv.push(one.clone()) } }
+    for one in ["git", "-C", dir.clone()] { argv.push(one.clone()) }
     for c in OWN { argv.push("-c"); argv.push(c.clone()) }
     for a in move args { argv.push(a) }
     let cmd = std.sys.argv_command(argv)

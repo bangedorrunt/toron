@@ -63,6 +63,8 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
     let whole: Vec<u64> = []
     let void = Set<u64>.new()
     let once = Set<str>.new()
+    let yours: Vec<u64> = []
+    let vain: Vec<u64> = []
     let (l, _) = log.Log.open("$dir/log") { n, text =>
         if bad is .Some(_) { return }
         since += 1
@@ -81,6 +83,7 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
             let e = std.json.decode<core.Entry>(renewed(text)?)?
             if e.once != "" { let _ = once.insert(e.once.clone()) }
             // Another build may have allowed what this one refuses; its own lines must all fit.
+            if e.x is .Answer { by, ask, ok, .. } { if by == core.YOU { yours.push(ask) } else if !ok { vain.push(ask) } }
             if w.step(e.x) is .Some(no) { if hand == by { bad = .Some(.Replay { line: n, why: "$no" }) } else { let _ = void.insert(n) } }
             times.see(w, e.at)
         } catch { std.json.Bad { .. } => bad = .Some(.Replay { line: n, why: "not an entry" }) }
@@ -90,6 +93,8 @@ pub fn House.open(dir: str, repo: str, by: str, now: i64) -> House needs { std.s
         fail why
     }
     let h = House { world: move w, times: move times, log: move l, key: move key, repo: repo.clone(), dir: dir.clone(), by: by.clone(), whole: move whole, void: move void, once: move once }
+    h.hands.told = (try std.json.decode<Tidings>(std.sys.Fs.read_text("$dir/told") ?? "")).ok()
+    if h.hands.told is .Some(t) { h.hands.yours = [a for a in yours if a >= t.asks || t.open.contains(a)]; h.hands.vain = [a for a in vain if a >= t.asks || t.open.contains(a)] }
     if since > LONG || hand != by {
         h.snapshot(now) catch { e => { h.close(); fail e } }
     }
@@ -155,6 +160,7 @@ pub fn House.tell_once(mut h: House, now: i64, x: core.In, once: str) needs { st
     h.log.commit(std.bytes.of_str(text)) catch { e => fail .Log(e) }
     h.failed = false
     if once != "" { let _ = h.once.insert(once.clone()) }
+    if x is .Answer { by, ask, ok, .. } { if by == core.YOU { h.hands.yours.push(ask) } else if !ok { h.hands.vain.push(ask) } }
 }
 
 /// What the process of `seat`'s launch number `epoch` shows to be believed.

@@ -384,7 +384,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
     if (on && !to) to = await at.subscribe({ userVisibleOnly: true, applicationServerKey: key })
     if (!on && to) { await to.unsubscribe(); to = null }
     rung = !!to
-    await fetch('alerts', { method: 'POST', body: JSON.stringify({ at: to?.endpoint ?? '' }) })
+    await fetch('alerts', { method: 'POST', body: JSON.stringify({ at: to?.endpoint ?? '', all: root.dataset.tell === 'all' }) })
   }
   app.streams = follows(app)
   moves(root, app)
@@ -393,9 +393,10 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   follow(app, tell, () => rings().catch(() => {}))
   setInterval(app.clock, 10000)
   ;(async () => {
+    const under = new Set()
     for (; ; await pause(2000)) {
       if (document.hidden) continue
-      await Promise.all(app.polls().map(async path => { const res = await fetch(path).catch(() => null); if (res?.ok) app.polled(path, await res.text()) }))
+      for (const path of app.polls()) if (!under.has(path)) { under.add(path); fetch(path, { signal: AbortSignal.timeout(15000) }).then(async res => { if (res.ok) app.polled(path, await res.text()) }).catch(() => {}).finally(() => under.delete(path)) }
     }
   })()
 }

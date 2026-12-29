@@ -74,6 +74,26 @@ test "main is kept one with the remote you name, and what cannot go together is 
     }
 }
 
+/// An empty commit in `top` by `who` at `at`.
+priv fn commits(top: str, who: str, at: str, say: str) needs { std.sys.Process } fails { Refused } {
+    let _ = ran(top, ["sh", "-c", "GIT_AUTHOR_NAME=Cy GIT_AUTHOR_EMAIL=$$1 GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=$$1 GIT_COMMITTER_DATE=\"@$$2 +0000\" git commit -q --allow-empty -m \"$$3\"", "sh", who.clone(), at.clone(), say.clone()], 10)?
+}
+
+test "what somebody put on main past toron is named, and what toron put there is not" { provide { std.sys.Host } {
+    let top = ran("/", ["mktemp", "-d"], 10)?.trim()
+        let _ = git(top, ["init", "-qb", "main"])?
+    commits(top, "cy@example.com", "1700000000", "before toron")?
+    let from = git(top, ["rev-parse", "main"])?
+    commits(top, "toron@localhost", "1700000200", "the first of two")?
+    commits(top, "toron@localhost", "1700000200", "through toron")?
+    let landed = Set<str>.new()
+    let _ = landed.insert(git(top, ["rev-parse", "main"])?)
+    commits(top, "cy@example.com", "1700000300", "a fix\tby hand")?
+    let said = lines(past(top, "main", from, landed).trim())
+    assert said.len() == 1 && said[0].split("\t")[1..].to_vec() == ["1700000300", "Cy", "a fix by hand"]
+    let _ = ran("/", ["rm", "-r", "-f", "--", top.clone()], 10)?
+} }
+
 test "a check is over when its command is, and what it left running goes with it" {
     provide { std.sys.Host } {
         let td = std.r#test.TempDir.with_prefix("toron-check")?
@@ -94,3 +114,48 @@ test "a check is over when its command is, and what it left running goes with it
 
 /// A check as an agent has it, or as the one who watches the landing sees it.
 priv fn runs_as(seen: bool, dir: str, line: str) -> Ran needs { std.sys.Host } { if seen { watch_run(dir, line) } else { quiet_run(dir, line) } }
+
+/// A repository with one commit from before toron, and what `make` puts on top.
+priv fn named(make: str) -> str needs { std.sys.Host } fails { Refused } {
+    let top = ran("/", ["mktemp", "-d"], 10)?.trim()
+    let _ = git(top, ["init", "-qb", "main"])?
+    commits(top, "cy@example.com", "1700000000", "before toron")?
+    let from = git(top, ["rev-parse", "main"])?
+    let me = "put() { GIT_AUTHOR_NAME=\"$$1\" GIT_AUTHOR_EMAIL=\"$$2\" GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=\"$$2\" GIT_COMMITTER_DATE=\"@$$3 +0000\" git commit -q --allow-empty -F -; }\n"
+    let _ = ran(top, ["sh", "-c", "$me$make"], 60)?
+    let landed = Set<str>.new()
+    if git(top, ["log", "-1", "--format=%ce", "main"])? == "toron@localhost" { let _ = landed.insert(git(top, ["rev-parse", "main"])?) }
+    let said = past(top, "main", from, landed)
+    let _ = ran("/", ["rm", "-r", "-f", "--", top], 10)?
+    said
+}
+
+test "a commit by hand is named also when a tab stands in its author's name" { provide { std.sys.Host } {
+    let hidden = named("echo 'slipped in' | put \"$$(printf 'Eve\\ttoron@localhost')\" eve@example.com 1700000300")?
+    assert hidden.contains("slipped in")
+} }
+
+test "a tab in an author's name does not put an address where the subject stands" { provide { std.sys.Host } {
+    let said = named("echo 'slipped in' | put \"$$(printf 'Eve\\tAdams')\" eve@example.com 1700000300")?
+    assert lines(said.trim())[0].split("\t").len() == 4 && !said.contains("eve@example.com")
+} }
+
+test "a commit whose clock was behind hides nothing that lies under it" { provide { std.sys.Host } {
+    let said = named("echo 'by hand' | put Cy cy@example.com 1700000300; echo 'clock behind' | put Cy cy@example.com 1600000000")?
+    assert said.contains("by hand")
+} }
+
+test "a commit by hand is named also after toron landed many more" { provide { std.sys.Host } {
+    let said = named("echo 'by hand' | put Cy cy@example.com 1700000300; awk 'BEGIN { for (i = 0; i < 510; i++) printf \"commit refs/heads/main\\ncommitter toron <toron@localhost> 1700000400 +0000\\ndata 6\\nlanded\\n%s\", i ? \"\" : \"from refs/heads/main^0\\n\" }' | git fast-import --quiet")?
+    assert said.contains("by hand")
+} }
+
+test "a commit with an endless first line does not make an endless answer" { provide { std.sys.Host } {
+    let said = named("head -c 2000000 /dev/zero | tr '\\0' L | put Cy cy@example.com 1700000300")?
+    assert said != "" && said.len() < 20_000
+} }
+
+test "a branch from before toron that somebody merges by hand is named" { provide { std.sys.Host } {
+    let said = named("git checkout -qb side; echo 'an old idea' | put Cy cy@example.com 1699999000; git checkout -q main; GIT_AUTHOR_NAME=Cy GIT_AUTHOR_EMAIL=cy@example.com GIT_COMMITTER_NAME=Cy GIT_COMMITTER_EMAIL=cy@example.com GIT_COMMITTER_DATE='@1700000300 +0000' git merge -q --no-ff -m 'bring in side' side")?
+    assert said.contains("an old idea") || said.contains("bring in side")
+} }

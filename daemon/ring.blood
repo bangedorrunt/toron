@@ -6,9 +6,13 @@ namespace toron
 priv const CARRIERS: [str; 4] = ["web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com", "notify.windows.com"]
 priv const TICKET_S: i64 = 43_200
 
-/// Where a phone wants to be rung, as it says it to the app; empty to be left alone.
+/// Where a phone wants to be rung, as it says it to the app; empty to be left alone. `all`: also when something
+/// it asked for is done.
 @derive(std.Json)
-pub struct Alerts { pub at: str = "", pub id: u64 = 0 }
+pub struct Alerts { pub at: str = "", pub id: u64 = 0, pub all: bool = false }
+
+/// Whether it is rung: always for what waits, and for what is done only if it said so.
+fn Kin.hears(g: Kin, done: bool) -> bool { g.ring != "" && (g.all || !done) }
 
 /// The https host of `at`, when it is one of the carriers'.
 fn carrier(at: str) -> Option<str> {
@@ -66,16 +70,17 @@ priv fn ticket_for(home: str, host: str, now_s: i64) -> str needs { std.sys.Host
 }
 
 /// `toron ring WHAT`: keeps the words for whoever asks, and rings everybody who wants that. With a
-/// machine the words are the ones of the app there.
-pub fn ring(what: str, from: str) -> u8 needs { std.sys.Host } {
+/// machine the words are the ones of the app there. `done`: nothing waits, and only who wants to hear of that is rung.
+pub fn ring(what: str, from: str, done: bool) -> u8 needs { std.sys.Host } {
     let home = app_home()
     let c = door_at("$home/door") ?? return 0
     let words = what.clone()
-    if from != "" { let far = door_at("$home/run/$from") ?? return 1; words = far.call("GET", "/need", "") catch { _ => return 1 } }
-    let _ = try c.call("POST", "/need", words)
+    if from != "" { let far = door_at("$home/run/$from") ?? return 1; words = far.call("GET", if done { "/need" } else { "/need?need" }, "") catch { _ => return 1 }; if words == "" { return 0 } }
+    let _ = try c.call("POST", "/need?${if done { "done" } else { "" }}${if from == "" { "" } else { "far" }}", words)
     let shelf = std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") ?? return 1
     let bad: u8 = 0
     for g in shelf.guests {
+        if !g.hears(done) { continue }
         let host = carrier(g.ring) ?? continue
         try {
             let ticket = ticket_for(home, host, std.time.wall_ns() / 1_000_000_000)?

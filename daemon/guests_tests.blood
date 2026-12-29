@@ -39,6 +39,15 @@ test "a phone is rung only through its maker" {
     for bad in ["", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com.example.com/x", "https://evilfcm.googleapis.com.x/", "https://notfcm.googleapis.com/x\"\nurl = \"https://x.y/", "https://you@example.com/fcm.googleapis.com/"] { assert carrier(bad) is .None }
 }
 
+test "a phone hears of what is done only if it asked for that, and always of what waits" {
+    let g = Kin { id: 1, name: "phone", seal: "", since: 0, ring: "https://web.push.apple.com/x" }
+    assert g.hears(false) && !g.hears(true)
+    g.all = true
+    assert g.hears(false) && g.hears(true)
+    g.ring = ""
+    assert !g.hears(false) && !g.hears(true)
+}
+
 test "a signature's numbers are 32 bytes each, however short they were written" {
     let short = two_numbers([0x30, 7, 2, 2, 0, 0x81, 2, 1, 5]) ?? []
     assert short.len() == 64 && short[31] == 0x81 && short[63] == 5 && short[0] == 0

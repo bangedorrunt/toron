@@ -318,6 +318,8 @@ pub const SNAPSHOT_MARK: str = "{\"by\":"
 /// Why something was refused. Nothing changed.
 @derive(Eq, Hash, Show)
 pub enum No {
+    /// Something was said to it about this that it has not been handed: that comes first.
+    Unheard
     /// Said by a process that has been replaced.
     Stale
     Unknown
@@ -680,6 +682,30 @@ pub fn World.up(w: World, a: u64) -> u64 {
         if w.asks[a].to == .Some(line[i]) { return line[i + 1] }
     }
     if w.asks[a].to == .Some(YOU) { YOU } else { line[0] }
+}
+
+/// The ask above `a`, where it is this seat's own and it was given all there is about it: what one does oneself
+/// is no news to it.
+priv fn World.knows_above(w: World, seat: u64, a: u64) -> Option<u64> {
+    let p = w.asks[a].parent?
+    if seat != YOU && w.asks[p].to == .Some(seat) && w.asks[p].told { .Some(p) } else { .None }
+}
+
+/// The commits that brought work to main.
+pub fn World.landings(w: World) -> Set<str> {
+    let out = Set<str>.new()
+    for a in w.asks { if a.kind is .Work { .. } && a.end is .Paid { said } { let _ = out.insert(said.clone()) } }
+    out
+}
+
+/// Something said to `seat` about what these asks are for, which it has not been handed yet.
+pub fn World.unheard(w: World, seat: u64, asks: Vec<u64>) -> Option<u64> {
+    for a in 0..w.asks.len() {
+        if w.asks[a].to != .Some(seat) || !w.open(a) || w.asks[a].told { continue }
+        // A note is about all that it does.
+        if w.asks[a].kind is .Note || w.ready(a) && asks.any({ b => w.root(b) == w.root(a) }) { return .Some(a) }
+    }
+    .None
 }
 
 // Changing
@@ -1130,6 +1156,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if ask >= w.asks.len() { return .Some(.Unknown) }
             if !w.open(ask) { return .Some(.Ended) }
             if w.asks[ask].to != .Some(by) && by != YOU { return .Some(.NotYours) }
+            if by != YOU && !w.elsewhere(by) && w.unheard(by, [ask]) is .Some(_) { return .Some(.Unheard) }
+            let knew = w.knows_above(by, ask)
             if by == YOU { w.spoken(ask) }
             match w.asks[ask].kind {
                 .Work { .. } => return .Some(.NeedsLanding)
@@ -1153,6 +1181,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     if !ok { w.back(program, text, false) } else if by != YOU && w.for_you(program) { w.review(program, .Some(YOU)) }
                 }
             }
+            if knew is .Some(p) { w.asks[p].told = true }
             w.did(by)
         }
         .Drop { by, epoch, ask, why } => {
@@ -1161,7 +1190,9 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if !w.open(ask) { return .Some(.Ended) }
             if w.asker(ask) != .Some(by) && by != YOU { return .Some(.NotYours) }
             if w.asks[ask].kind is .Review { .. } | .Trial { return .Some(.NotNow) }
+            let knew = w.knows_above(by, ask)
             w.dropped(ask, why)
+            if knew is .Some(p) { w.asks[p].told = true }
             w.served(ask, false, if why == "" { "it was taken back" } else { why })
         }
         .Routine(does) => return w.turn(does)
@@ -1187,6 +1218,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
                     _ => return .Some(.NotNow)
                 }
             }
+            if by != YOU && w.unheard(by, asks) is .Some(_) { return .Some(.Unheard) }
             w.did(by)
             for a in asks { w.end_below(a) }
             let n = w.programs.len()

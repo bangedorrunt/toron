@@ -29,6 +29,7 @@ struct Watched {
     trip: core.Reached = core.Reached { label: "" }
     /// When something there last needed somebody, for a machine.
     need: Option<i64> = .None
+    done: i64 = 0
 }
 struct Asked { line: i32, at: Caller, since: i64 }
 
@@ -50,15 +51,23 @@ priv struct Hub {
     turn: u64 = 1
     streams: Vec<Stream> = []
     invite: Option<Invite> = .None
-    /// What needs somebody, last, and the name this app rings phones under; empty when it can't.
+    /// What last needed somebody, and the name this app rings phones under; empty when it can't.
     need: str = ""
+    rung_at: i64 = 0
+    /// And what was last done.
+    done: str = ""
+    done_on: i64 = 0
+    /// The same, for what is here and not on another machine: only that is said to others, or two that know each
+    /// other would ring for ever.
     need_at: i64 = 0
+    done_at: i64 = 0
     ring: str = ""
     looked: i64 = 0
     /// Which projects there were at the last look, as others read it; and what the post last went out with.
     places: str = ""
     posted: str = ""
     posted_at: i64 = 0
+    out_at: i64 = 0
     moved_at: i64 = 0
     down: bool = false
 }
@@ -248,9 +257,14 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
             .Nothing | .Reason => {}
             // The phones that came in here hear of it as well.
             .News => {
-                let now = h.machines[i].standing().need
-                if h.machines[i].need is .Some(was) && was != now { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone()], "/dev/null") }
-                h.machines[i].need = .Some(now)
+                let now = h.machines[i].standing()
+                if h.machines[i].need is .Some(was) {
+                    // After it started anew it remembers none.
+                    if was != now.need && now.need != 0 { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone()], "/dev/null") }
+                    if h.machines[i].done != now.done && now.done != 0 { let _ = try goes_on(h.home, [h.me.clone(), "ring", "", m.clone(), "done"], "/dev/null") }
+                }
+                h.machines[i].need = .Some(now.need)
+                h.machines[i].done = now.done
             }
             .Start => goes_on(h.home, [h.me.clone(), "reach", m.clone()], h.run("$m.log")) catch { Refused { why } => h.machines[i].trip.stand = .No(why) }
         }
@@ -270,9 +284,30 @@ fn Hub.places(h: Hub) -> Vec<core.Found> {
     for i in 0..h.projects.len() {
         let place = std.json.decode<core.Place>(h.projects[i].said) ?? continue
         place.name = h.shelf.projects[i].name.clone()
+        place.waits = []
         out.push(core.Found { place, id: h.shelf.projects[i].id, up: h.projects[i].stand is .Up })
     }
     out
+}
+
+/// What needs you in the projects here.
+fn Hub.waits(h: Hub) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in h.projects { if p.stand is .Up { for x in (std.json.decode<core.Place>(p.said) ?? continue).waits { out.push(x.clone()) } } }
+    out
+}
+
+/// What a phone that was rung reads: what waits for you, the last thing first, under what is `done` since when it
+/// wants to know that too. What was just said may not have come round from its project yet.
+fn Hub.words(h: Hub, done: bool, now: i64) -> str {
+    let all = h.waits()
+    for m in h.machines { if m.stand is .Up { for x in m.standing().waits { all.push(x.clone()) } } }
+    let out: Vec<str> = []
+    if h.need != "" && (now - h.rung_at < 3_000 || all.contains(h.need)) { out.push(h.need.clone()) }
+    for x in all { if !out.contains(x) { out.push(x.clone()) } }
+    let text = std.text.join(out, "\n")
+    if done && h.done_on > h.rung_at { text = if text == "" { h.done.clone() } else { "${h.done}\nWaits for you: $text" } }
+    if text == "" { h.need.clone() } else { text }
 }
 
 /// Writes down who is where, and has the post go when any project has something new for others.
@@ -290,6 +325,7 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
         h.moved_at = now
         let _ = try goes_on(h.home, [h.me.clone(), "move"], h.run("move.log"))
     }
+    if now - h.out_at > 6_000 && !(std.sys.Fs.list(h.run("out")) ?? []).is_empty() { h.out_at = now; let _ = try goes_on(h.home, [h.me.clone(), "out"], "/dev/null") }
     // One that did not get everywhere goes again in a while.
     if !all.any({ f => f.up && f.place.mail > 0 }) || h.posted == h.places && (now - h.posted_at < POST_AGAIN_MS || (std.sys.Fs.read_text(h.run("carried")) ?? "") == h.places) { return }
     h.posted = h.places.clone()
@@ -510,7 +546,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
-            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, places: h.places() } })))
+            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, done: h.done_at, waits: h.waits(), places: h.places() } })))
             H_FEED => {
                 let lines: Vec<Line> = []
                 for (who, n) in unspell(query_value(query, "at") ?? "") {
@@ -571,10 +607,17 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 let file = hub.with_mutex({ mut h => h.run("coming/$seal") })
                 .Reply(match piece_in(file, std.text.parse_u64(query_value(query, "from") ?? "") ?? 0, std.text.from_utf8_lossy(req.body_bytes())) { .Some(n) => http.Response.text(200, "$n"), .None => http.Response.status(503) })
             }
-            H_NEED => .Reply(http.Response.text(200, hub.with_mutex({ mut h => h.need.clone() })))
+            H_NEED => {
+                let done = query != "need" && (by == HOST || guests.any({ g => g.id == by && g.all }))
+                .Reply(http.Response.text(200, hub.with_mutex({ mut h => h.words(done, now_ms()) })))
+            }
             H_SAID => {
-                let text = std.text.from_utf8_lossy(req.body_bytes())
-                hub.with_mutex({ mut h => h.need = text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))].clone(); h.need_at = now_ms() })
+                let words = short_word(std.text.from_utf8_lossy(req.body_bytes()))
+                let (done, far) = (query.starts_with("done"), query.ends_with("far"))
+                hub.with_mutex({ mut h =>
+                    let now = now_ms()
+                    if done { h.done = words.clone(); h.done_on = now; if !far { h.done_at = now } } else { h.need = words.clone(); h.rung_at = now; if !far { h.need_at = now } }
+                })
                 .Reply(http.Response.status(200))
             }
             // Which key a phone is to be rung with; a page on this machine shows its notices itself.
@@ -584,7 +627,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 if a.at != "" && carrier(a.at) is .None { return .Reply(http.Response.text(400, "toron does not know who rings there.")) }
                 let who = if by == HOST { a.id } else { by }
                 hub.with_mutex({ mut h =>
-                    for i in 0..h.shelf.guests.len() { if h.shelf.guests[i].id == who { h.shelf.guests[i].ring = a.at.clone() } }
+                    for i in 0..h.shelf.guests.len() { if h.shelf.guests[i].id == who { h.shelf.guests[i].ring = a.at.clone(); h.shelf.guests[i].all = a.all } }
                     h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
                     http.Outcome.Reply(http.Response.status(200))
                 })
@@ -602,6 +645,22 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
             }
             _ => {
                 let whose = req.param(0) ?? ""
+                if req.route_id() == H_MACHINE + 100 && (req.param(1) ?? "").ends_with("/tell") && query_value(query, "once") is .Some(once) && folder_name(once) == .Some(once.clone()) {
+                    let body = std.text.from_utf8_lossy(req.body_bytes())
+                    let path = "/${req.param(1) ?? ""}?$query"
+                    let (home, me, name) = hub.with_mutex({ mut h => (h.home.clone(), h.me.clone(), keep_word(h.home, whose, path, once, body) ?? "") })
+                    let w = word_kept(home, name) ?? return .Reply(http.Response.status(503))
+                    // With nothing before it for that project it goes at once, and you hear what comes of it.
+                    if !words_kept(home).any({ f => f < name && word_kept(home, f) is .Some(x) && x.place == w.place }) {
+                        match carry(home, name, w) {
+                            .Taken(text) => return .Reply(http.Response.text(200, text))
+                            .Refused { code, why } => return .Reply(http.Response.text(code, why))
+                            _ => {}
+                        }
+                    }
+                    let _ = try goes_on(home, [me, "out"], "/dev/null")
+                    return .Reply(http.Response.text(200, "kept"))
+                }
                 let c = hub.with_mutex({ mut h => if req.route_id() % 100 == H_MACHINE { h.far(whose) } else { h.door(whose) } }) ?? return .Reply(http.Response.text(503, "It is still coming up, or not to be reached. Try again in a moment."))
                 let to = http.ClientRequest.new(req.method(), "http://127.0.0.1:${c.port}/${req.param(1) ?? ""}${if query == "" { "" } else { "?$query" }}")
                 to.headers.set("Authorization", "Bearer ${c.key}") catch { _ => return .Reply(http.Response.status(500)) }
@@ -720,7 +779,7 @@ fn app_door() -> Option<Caller> needs { std.sys.Host } {
 pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     let home = app_home()
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
-    if app_door() is .Some(c) { say("toron: open http://localhost:${c.port}/?key=${c.key}\n"); return 0 }
+    if app_door() is .Some(c) { say("toron: open ${app_link(c)}\n"); return 0 }
     std.sys.Fs.make_dir_all("$home/run") catch { e => return failed("toron: $home: $e") }
     // Whoever has the key has everything you open here.
     let _ = ran(home, ["chmod", "700", "."]) catch { Refused { why } => return failed("toron: $home: $why") }
@@ -734,7 +793,7 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     for _ in hub.shelf.projects { hub.projects.push(Watched {}) }
     for m in hub.shelf.machines { hub.machines.push(Watched { trip: core.Reached { label: m.label.clone() } }); if !m.off { hub.want(m.label) } }
     if (try std.sys.Fs.write_atomic("$home/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $home/door cannot be written, so toron will not find this app again") }
-    say("toron: open http://localhost:$port/?key=$key\n")
+    say("toron: open ${app_link(Caller { port, key: key.clone() })}\n")
     let all = std.sync.Shared.new_mutex<Hub>(move hub)
     defer all.release_mutex_with({ move h => { let _ = h } })
     let pipe = http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }

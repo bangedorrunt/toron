@@ -173,6 +173,12 @@ pub struct Invited { pub code: str, pub until: i64 }
 /// Something to remember about your things that is no work, the same on every page of yours.
 @derive(std.Json, Eq)
 pub struct Mark { pub key: str, pub value: str }
+/// Words for another machine that it would not have when they got there.
+@derive(std.Json, Eq)
+pub struct Returned { pub from: str, pub why: str, pub words: str }
+/// What you had written in it.
+pub fn words_in(x: In) -> str { match x { .Ask { text, .. } | .Answer { text, .. } => text.clone(), .Drop { why, .. } => why.clone(), _ => "" } }
+
 @derive(std.Json, Eq)
 pub struct Project { pub id: u64, pub path: str, pub name: str, pub stand: Stand = .Coming }
 /// How far the way to a machine has come: to rex there, to toron there, and to its door.

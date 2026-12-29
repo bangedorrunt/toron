@@ -435,6 +435,13 @@ test "another model stands in" { provide { std.sys.Host } { walk("stand", Small 
 
 /// Steps `w`, which must accept it.
 fn does(mut w: World, x: In) needs { std.test.Asserts } { assert w.step(x) is .None }
+/// `by` is shown all there is for it, as in a turn.
+priv fn hears(mut w: World, by: u64) {
+    let was = w.seats[by].at.clone()
+    w.seats[by].at = .Busy
+    let _ = w.step(.ToolEnd { seat: by, epoch: w.seats[by].epoch })
+    w.seats[by].at = was
+}
 
 test "a question climbs one rung at a time and stops at you" {
     let w = World.new()
@@ -473,7 +480,7 @@ test "a captain that gave a wrong check gives the right one, and the work goes o
     does(mut w, .Join { name: "bob", role: .Crew, model: "a" })
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "a thing", after: [] })
     does(mut w, .Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(2), kind: .Work { check: "false", review: false }, text: "make it", after: [] })
-    for p in 0..w.limits.reds { does(mut w, .Send { by: 2, epoch: 0, asks: [1], patch: "p" }); does(mut w, .Back { program: p.to_u64(), why: "red", moved: false }) }
+    for p in 0..w.limits.reds { hears(mut w, 2); does(mut w, .Send { by: 2, epoch: 0, asks: [1], patch: "p" }); does(mut w, .Back { program: p.to_u64(), why: "red", moved: false }) }
     assert w.asks[2].to == .Some(1) && w.asks[2].text.contains("Is it the check")
     let right = Kind.Work { check: "true", review: false }
     // Not for the crew to say, nor about what is no work.
@@ -888,9 +895,11 @@ test "what you want to see lands after your look, also when an agent judged it b
         does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "x", after: [] })
         does(mut w, .Ask { by: YOU, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review }, text: "y", after: [] })
         for _ in 0..2 { if w.staff() is .Some(x) { does(mut w, x) }; if w.deal() is .Some(x) { does(mut w, x) } }
+        hears(mut w, 3)
         does(mut w, .Send { by: 3, epoch: 0, asks: [1], patch: "p" })
         if review {
             assert w.asks[2].to == .Some(2)
+            hears(mut w, 2)
             does(mut w, .Answer { by: 2, epoch: 0, ask: 2, ok: true, text: "good" })
         }
         let mine = w.asks.len() - 1
@@ -958,10 +967,12 @@ priv fn lands(mut w: World) needs { std.test.Asserts } {
     staffed(mut w)
     let a = w.asks.len() - 1
     let p = w.programs.len()
+    hears(mut w, w.asks[a].to ?? 0)
     does(mut w, .Send { by: w.asks[a].to ?? 0, epoch: 0, asks: [a], patch: "p" })
     does(mut w, .Gate([p]))
     does(mut w, .Landed { commit: "c", done: [a] })
 }
+priv fn tells(mut w: World, by: u64, ask: u64, ok: bool, text: str) needs { std.test.Asserts } { hears(mut w, by); does(mut w, says(by, ask, ok, text)) }
 priv fn says(by: u64, ask: u64, ok: bool, text: str) -> In { .Answer { by, epoch: 0, ask, ok, text: text.clone() } }
 
 test "whoever advises, reviews and tries things out is there from the start, one of each, and builds nothing" {
@@ -991,17 +1002,17 @@ test "you hear that it is done once it was tried, and what was found wrong goes 
     whole(mut w)
     // Words alone are nothing to try.
     does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "why?", after: [] })
-    does(mut w, says(1, 1, true, "because"))
+    tells(mut w, 1, 1, true, "because")
     assert !w.open(1)
     lands(mut w)
-    does(mut w, says(1, 0, true, "there is a door"))
+    tells(mut w, 1, 0, true, "there is a door")
     let t = w.asks.len() - 1
     assert w.open(0) && w.duties(1).is_empty() && w.duties(3) == [t] && w.brief_of(t).contains("a door") && w.step(says(1, 0, true, "really")) is .Some(.OpenWork)
-    does(mut w, says(3, t, false, "it does not open"))
+    tells(mut w, 3, t, false, "it does not open")
     assert w.open(0) && w.duties(1) == [0] && w.brief_of(0).contains("was not satisfied: it does not open")
     lands(mut w)
-    does(mut w, says(1, 0, true, "it opens"))
-    does(mut w, says(3, w.asks.len() - 1, true, "I went through it"))
+    tells(mut w, 1, 0, true, "it opens")
+    tells(mut w, 3, w.asks.len() - 1, true, "I went through it")
     assert w.asks[0].end == End.Paid { said: "it opens" }
 }
 
@@ -1009,14 +1020,14 @@ test "nobody argues for ever about whether it is done, and nothing waits for who
     let w = World.new()
     whole(mut w)
     lands(mut w)
-    for i in 0..w.limits.reds { does(mut w, says(1, 0, true, "a door")); does(mut w, says(3, w.asks.len() - 1, false, "no")) }
-    does(mut w, says(1, 0, true, "a door"))
+    for i in 0..w.limits.reds { tells(mut w, 1, 0, true, "a door"); tells(mut w, 3, w.asks.len() - 1, false, "no") }
+    tells(mut w, 1, 0, true, "a door")
     assert w.asks[0].end is .Paid { said } && said.starts_with("a door") && said.contains("was not satisfied: no")
     for gone in [In.Late(3), .Dismiss { seat: 3, how: .Good }] {
         let w = World.new()
         whole(mut w)
         lands(mut w)
-        does(mut w, says(1, 0, true, "a door"))
+        tells(mut w, 1, 0, true, "a door")
         does(mut w, if gone is .Late(_) { .Late(w.asks.len() - 1) } else { gone.clone() })
         assert w.asks[0].end is .Paid { said } && said.starts_with("a door") && said.contains("not tried")
     }

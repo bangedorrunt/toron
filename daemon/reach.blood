@@ -230,6 +230,12 @@ priv fn lead(mut t: Trip, way: str, mut last: u64, asleep: bool) -> bool needs {
     // rex finds its way back by itself from a short break. After a longer one all ways are looked at again.
     while silent < (if led { 6 } else { 3 }) && there(t.want) && app_door() is .Some(_) {
         if ((try line.wait_within(1_500_000_000)).ok() ?? .None) is .Some(_) { break }
+        // An app that was started anew, or was asked for this machine again, wants the way: by the same addresses it has it.
+        if (std.sys.Fs.read_text(t.want) ?? "-") == "" {
+            if ways_to(t.now.label) != t.now.ways { break }
+            let _ = try std.sys.Fs.write_atomic(trip_file(t.want), std.bytes.of_str(std.json.encode(t.now)))
+            let _ = try std.sys.Fs.write_atomic(t.want, std.bytes.of_str("$near ${c.key}"))
+        }
         if c.there(1_500) { if !led { t.say(.Way, .Up) }; led = true; silent = 0 } else { silent += 1 }
         if there("${t.want}.renew") || left_word(t.want, "now") && silent > 0 { break }
         // Back to a better way once that is open; what is asked meanwhile is asked again, and counts once.

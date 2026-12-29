@@ -84,9 +84,49 @@ priv fn heard_of(now: i64, xs: Vec<core.In>) -> str needs { std.sys.Fs, std.sys.
     let _ = h.look(now)?
     for x in xs {
         h.tell(now, x)?
-        for d in h.look(now + 1_000)? { if d is .Tell(text) { out.push("$text;") } }
+        for d in h.look(now + 1_000)? { match d { .Tell(text) => out.push("$text;"), .Done(text) => out.push("$text;"), _ => {} } }
     }
     out
+}
+
+priv fn wanted(text: str) -> core.In { .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: text.clone(), after: [] } }
+priv fn paid(ask: u64) -> core.In { .Answer { by: 1, epoch: 1, ask, ok: true, text: "it is" } }
+
+test "you are told once when what you asked for is done, and not of what you ended yourself" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let begin: Vec<core.In> = [.Join { name: "ada", role: .Captain, model: "x:" }, wanted("make it fast\nand small"), wanted("and safe"), wanted("and new"), .TurnStart { seat: 1, epoch: 1 }, paid(0), .Halt("no room"), paid(1), .Drop { by: core.YOU, epoch: 0, ask: 2, why: "" }]
+        assert heard_of(10, begin)? == "Done: make it fast;no room;Done: and safe;"
+        assert heard_of(90_000, [.Join { name: "eve", role: .Crew, model: "x:" }])? == ""
+    }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let well = core.In.Ask { by: 1, epoch: 1, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "well?", after: [] }
+        assert heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, wanted("one"), wanted("two"), .TurnStart { seat: 1, epoch: 1 }, well, paid(0)])? == "well?;Done: one;"
+    }
+}
+
+/// What is said of the crew's silence after `ms` of it, when `last` was its last word.
+priv fn silence(ms: i64, last: str, nap: i64 = 0) -> str needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
+    let h = House.open("/hush", "/repo", "x", 1)?
+    defer House.close(move h)
+    h.tell(1, .Join { name: "bob", role: .Crew, model: "x:" })?
+    h.tell(1, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] })?
+    let _ = h.look(500)?
+    let epoch = h.world.seats[1].epoch
+    h.hands.lives.push(Life { request: 1, seat: 1, epoch })
+    h.tell(1_000, .TurnStart { seat: 1, epoch })?
+    h.hands.heard(1, 1_000)
+    if last != "" { h.hands.now.push((1, last.clone())) }
+    let now: i64 = 1_000
+    while now < ms { now += 500; let _ = h.look(if now > ms / 2 { now + nap } else { now })? }
+    h.doing()
+}
+
+test "an agent that says nothing in its turn is shown as silent long before it is given up, and sleep is no silence" {
+    let last = "{\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\"}"
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert silence(200_000, last)? == "1 $last\n" }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { let s = std.json.decode<core.Said>(silence(440_000, last)?.trim()[2..])?; assert s.quiet == 7 && s.name == "Bash" && s.given == "make" }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert std.json.decode<core.Said>(silence(440_000, "")?.trim()[2..])?.quiet == 7 }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } { assert silence(200_000, "", 9_000_000)? == "" }
 }
 
 test "you are told of what needs you once, and not again after a restart" {
@@ -173,4 +213,52 @@ test "a captain that toron 2.1 wrote down keeps its crew" {
     // Up to 2.2 whoever left for good was retired.
     let left = std.json.decode<core.Entry>(renewed(std.bytes.of_str("{\"at\":3,\"x\":{\"Retire\":{\"seat\":4}}}"))?)?
     assert left.x == .Dismiss { seat: 4, how: .Good }
+}
+
+test "a workflow is not done when it begins, and is told of once and not for each of its steps" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let recipe = "# Release\n\n## Notes\nWrite what changed.\n\n## Tests\nRun the tests.\n"
+        let said = heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, .Recipe(.Keep { id: .None, text: recipe }), .Recipe(.Start { id: 0, given: [], to: .None })])?
+        assert said == ""
+    }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let recipe = "# Release\n\n## Notes\nWrite what changed.\n\n## Tests\nRun the tests.\n"
+        let said = heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, .Recipe(.Keep { id: .None, text: recipe }), .Recipe(.Start { id: 0, given: [], to: .None }), .Recipe(.Tick { job: 0, at: 20 }), .TurnStart { seat: 1, epoch: 1 }, paid(1), .Recipe(.Tick { job: 0, at: 30 }), .ToolEnd { seat: 1, epoch: 1 }, paid(2)])?
+        assert said == "Done: Release;"
+    }
+}
+
+test "what the captain says could not be done is not told as done" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let no = core.In.Answer { by: 1, epoch: 1, ask: 0, ok: false, text: "there is no key for the store" }
+        let said = heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, wanted("put it in the store"), .TurnStart { seat: 1, epoch: 1 }, no])?
+        assert !said.contains("Done:")
+    }
+}
+
+test "what you ended yourself with an answer is no news to you" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let mine = core.In.Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "never mind, I did it" }
+        assert heard_of(10, [.Join { name: "ada", role: .Captain, model: "x:" }, wanted("make it fast"), .TurnStart { seat: 1, epoch: 1 }, mine])? == ""
+    }
+}
+
+test "what was done or asked just before toron was killed is told once it is up again" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        {
+            let h = House.open("/cut", "/repo", "x", 1)?
+            defer House.close(move h)
+            for x in [core.In.Join { name: "ada", role: .Captain, model: "x:" }, wanted("one"), wanted("two")] { h.tell(1, x)? }
+            let _ = h.look(500)?
+            // It is on the disk, and the daemon dies before it looks again.
+            h.tell(600, .TurnStart { seat: 1, epoch: 1 })?
+            h.tell(600, .Ask { by: 1, epoch: 1, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "well?", after: [] })?
+            h.tell(600, paid(0))?
+        }
+        let h = House.open("/cut", "/repo", "x", 2_000)?
+        defer House.close(move h)
+        let out = ""
+        for now in [2_000i64, 3_000, 4_000] { for d in h.look(now)? { match d { .Tell(text) => out.push("$text;"), .Done(text) => out.push("$text;"), _ => {} } } }
+        assert out.contains("well?") && out.contains("Done: one")
+    }
 }

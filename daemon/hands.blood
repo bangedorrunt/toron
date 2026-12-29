@@ -9,6 +9,8 @@ priv const LOST_MS: i64 = 15_000
 priv const SLOW_MS: i64 = 120_000
 /// How long a turn may go without a word, and how long a question may lie with one agent.
 priv const SILENT_MS: i64 = 2_700_000
+/// And how long before you see that it does.
+priv const HUSH_MS: i64 = 300_000
 priv const LATE_MS: i64 = 1_200_000
 /// How long a verifier has to try what is done before the person hears the captain's answer without it.
 priv const TRIAL_MS: i64 = 600_000
@@ -50,8 +52,16 @@ pub struct Hands {
     pub read_at: i64 = 0
     /// When the machine was last told to stay awake.
     woke: i64 = 0
-    /// What needs you and was said to, or is from before toron came up.
-    noted: Option<Vec<str>> = .None
+    /// What you were told of, and whether that is written down.
+    pub told: Option<Tidings> = .None
+    kept: bool = true
+    /// The words of what needs you now.
+    pub needs: Vec<str> = []
+    /// What you asked for that you ended yourself, and what came to nothing.
+    pub yours: Vec<u64> = []
+    pub vain: Vec<u64> = []
+    /// Who was turned away because it had not heard something, when, and with which words.
+    pub unheard: Vec<(u64, i64, str)> = []
     /// How long the log was at the last look, and when that was.
     looked: u64 = 0
     looked_at: i64 = 0
@@ -70,6 +80,18 @@ pub struct Hands {
     listened: i64 = 0
 }
 
+/// What you were told of. It lies beside the log, so that what came up right before toron ended is told once it is back.
+@derive(Eq, std.Json)
+pub struct Tidings {
+    /// Where each thing that needs you comes from.
+    needs: Vec<str> = []
+    /// How many asks and runs were looked at, and which of yours are not over.
+    asks: u64 = 0
+    jobs: u64 = 0
+    open: Vec<u64> = []
+    runs: Vec<u64> = []
+}
+
 /// What to do next.
 pub enum Deed {
     Launch { seat: u64, epoch: u64 }
@@ -77,6 +99,8 @@ pub enum Deed {
     Tend
     /// Something new needs you.
     Tell(str)
+    /// What you asked for is done.
+    Done(str)
     /// Somebody is at work: the machine should not sleep, if you want it so.
     Awake
 }
@@ -103,6 +127,8 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     // When nothing has happened, only the clock can call for something, and that can wait a moment.
     if h.hands.looked == h.log.lines() && now >= h.hands.looked_at && now - h.hands.looked_at < 200 { return deeds }
     h.hands.slept(now)
+    // By now what was told is out: a kill in between has it told twice rather than never.
+    h.keep_told()
     h.hands.looked = h.log.lines()
     h.hands.looked_at = now
     if h.hands.closing {
@@ -123,7 +149,9 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
         deeds.push(.Tend)
     }
     if now - h.hands.woke > 60_000 && h.world.seats.any({ s => s.at is .Busy }) { h.hands.woke = now; deeds.push(.Awake) }
-    for text in h.news() { deeds.push(.Tell(text.clone())) }
+    let new = h.hands.told is .None
+    for d in h.tidings() { deeds.push(d.clone()) }
+    if new { h.keep_told() }
     h.watch_questions(now)?
     h.strike(now)
     if h.hands.began == 0 { h.hands.began = now }
@@ -165,19 +193,54 @@ pub fn House.look(mut h: House, now: i64) -> Vec<Deed> needs { std.sys.Fs } fail
     deeds
 }
 
-/// What needs you now and did not a moment ago.
-priv fn House.news(mut h: House) -> Vec<str> {
-    let all: Vec<str> = []
-    if h.world.halt != "" { all.push(h.world.halt.clone()) }
-    for a in h.world.duties(core.YOU) { all.push(h.world.asks[a].text.clone()) }
-    for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push("The plan is there: ${h.world.asks[a].text}") } }
-    for (j, i) in h.world.stuck() { let r = h.world.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push("${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why") } }
-    for s in 1..h.world.seats.len() { if h.world.unseen(s) && !all.any({ x => x == h.world.seats[s].why }) { all.push(h.world.seats[s].why.clone()) } }
-    let old = h.hands.noted.clone() ?? all.clone()
-    let new: Vec<str> = []
-    for t in all { if !old.contains(t) { new.push(t.clone()) } }
-    h.hands.noted = .Some(all)
-    new
+priv fn House.keep_told(mut h: House) needs { std.sys.Fs } {
+    if !h.hands.kept && h.hands.told is .Some(t) { h.hands.kept = (try std.sys.Fs.write_atomic("${h.dir}/told", std.bytes.of_str(std.json.encode(t)))) is .Ok(_) }
+}
+
+/// What needs you now, and where each comes from: two may ask in the same words.
+priv fn House.needs(h: House) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    if h.world.halt != "" { all.push((h.world.halt.clone(), h.world.halt.clone())) }
+    for a in h.world.duties(core.YOU) { all.push(("ask $a", h.world.asks[a].text.clone())) }
+    for a in 0..h.world.asks.len() { if h.world.planned(a) { all.push(("plan $a", "The plan is there: ${h.world.asks[a].text}")) } }
+    for (j, i) in h.world.stuck() { let r = h.world.jobs[j].run; if r.at[i] is .Stuck { nth, why } { all.push(("job $j $i $nth", "${r.recipe.steps[i].name} of ${r.recipe.name} did not work, try $nth: $why")) } }
+    for s in 1..h.world.seats.len() { let why = h.world.seats[s].why; if h.world.unseen(s) && !all.any({ x => x.1 == why }) { all.push(("seat $s $why", why.clone())) } }
+    all
+}
+
+/// What needs you now and did not a moment ago, and what you asked for that is over since. What you ended
+/// yourself is no news to you, and of a workflow you hear when it is through, not of each step.
+priv fn House.tidings(mut h: House) -> Vec<Deed> {
+    let w = h.world
+    let all = h.needs()
+    let was = h.hands.told.clone() ?? Tidings {}
+    let now = Tidings { needs: [x.0.clone() for x in all], asks: w.asks.len(), jobs: w.jobs.len() }
+    let out: Vec<Deed> = [.Tell(x.1.clone()) for x in all if !was.needs.contains(x.0)]
+    let asks = was.open.clone()
+    for a in was.asks..w.asks.len() { if w.asks[a].parent is .None && w.asks[a].from is .None && !(w.asks[a].kind is .Note) && w.asks[a].to != .Some(core.YOU) { asks.push(a) } }
+    for a in asks {
+        if w.open(a) { now.open.push(a); continue }
+        if !(w.asks[a].end is .Paid { .. }) || h.hands.yours.contains(a) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
+        out.push(.Done("${if h.hands.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}"))
+    }
+    let runs = was.runs.clone()
+    for j in was.jobs..w.jobs.len() { runs.push(j) }
+    for j in runs {
+        let run = w.jobs[j].run
+        match run.over {
+            .None => now.runs.push(j)
+            .Some(.Done) => out.push(.Done("Done: ${run.recipe.name}"))
+            .Some(.Held { at }) => out.push(.Done("${run.recipe.name} ended at ${run.recipe.steps[at].name}"))
+            .Some(.Stopped) => {}
+        }
+    }
+    h.hands.yours.retain({ a => now.open.contains(a) })
+    h.hands.vain.retain({ a => now.open.contains(a) })
+    h.hands.needs = [x.1.clone() for x in all]
+    // What is there when toron first comes up is no news.
+    if h.hands.told is .None { out = [] }
+    if !(h.hands.told is .Some(old) && old == now) { h.hands.told = .Some(now); h.hands.kept = false }
+    out
 }
 
 /// Passes on the questions that have lain with one agent for too long.
@@ -238,6 +301,13 @@ priv fn Hands.last_word(mut d: Hands, seat: u64, now: i64) -> i64 {
     for x in d.last { if x.0 == seat { return x.1 } }
     d.last.push((seat, now))
     now
+}
+
+/// For how many minutes `seat` has not said a word in its turn, once that is long. The last look tells the time:
+/// what the machine slept since then is counted off with the next one.
+fn Hands.quiet(d: Hands, seat: u64) -> i64 {
+    for (s, at) in d.last { if s == seat && d.looked_at - at >= HUSH_MS { return (d.looked_at - at) / 60_000 } }
+    0
 }
 
 /// While the machine slept, or its clock was set, nobody could have said a word: that time counts

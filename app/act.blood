@@ -65,7 +65,10 @@ priv fn Act.node(a: Act) -> Node {
 }
 
 /// What somebody does, in a line.
-fn doing_line(s: core.Said) -> str { if s.kind == "text" { first_line(s.text) } else { "${verb(s.name)} ${about(s.given)}" } }
+fn doing_line(s: core.Said) -> str {
+    let what = if s.kind == "text" { first_line(s.text) } else if s.kind == "" { "" } else { "${verb(s.name)} ${about(s.given)}" }
+    if s.quiet == 0 { what } else { "Silent for ${count(s.quiet.to_u64(), "minute", "minutes")}${if what == "" { "" } else { ", after: $what" }}" }
+}
 
 priv fn picture_of(name: str) -> str {
     match verb(name) { "Ran" => "square-terminal", "Read" | "Looked at" => "file-text", "Edited" | "Changed" => "square-pen", "Searched" | "Looked up" => "search", "Asked" | "Answered" | "Handed out" => "mail", "Sent code" => "arrow-up", _ => "circle-dot" }

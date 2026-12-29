@@ -36,7 +36,12 @@ pub fn streams(handle: u64) -> u32 {
 
 /// What to look at every now and then, an address to a line.
 @export("page_polls")
-pub fn polls(handle: u64) -> u32 { says(handle, { p => std.text.join(p.model.polls(), "\n") }) }
+pub fn polls(handle: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.reply = std.text.join(p.model.polls(), "\n")
+    p.reply.len().to_u32()
+}
 
 @export("page_polled")
 pub fn polled(handle: u64, path: [u8], text: [u8]) -> bool {

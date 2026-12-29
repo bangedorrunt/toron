@@ -5,7 +5,7 @@ namespace toron
 @derive(std.Json)
 priv struct AskArgs { under: Option<u64>, asks: Vec<OneAsk> }
 @derive(std.Json)
-priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
+priv struct OneAsk { kind: str, text: str, to: Option<str>, check: Option<str>, stays: Option<bool>, review: Option<bool>, choices: Option<Vec<str>>, after: Option<Vec<u64>>, then: Option<bool> }
 @derive(std.Json)
 priv struct AnswerArgs { ask: u64, text: str, ok: Option<bool>, check: Option<str> }
 @derive(std.Json)
@@ -24,10 +24,24 @@ priv struct InboxArgs { ask: Option<u64> }
 @derive(std.Json)
 pub struct Said { pub text: str, pub bad: bool = false }
 
+/// Nobody reads an answer and gives the next one faster than this.
+priv const BREATH_MS: i64 = 700
+
 /// One tool, for `seat`.
 pub fn House.use_tool(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> Said needs { std.sys.Fs } {
+    // What it does in the same breath as something it was turned away with, it does without having read why.
+    if name == "answer" || name == "send" { for (s, at, words) in h.hands.unheard { if s == seat && now - at < BREATH_MS { return Said { text: words.clone(), bad: true } } } }
     try { Said { text: h.call(now, seat, epoch, name, args)? } } catch {
         std.json.Bad { field, expected, found, .. } => Said { text: unfit(name, field, expected, found is .Missing), bad: true }
+        HouseError.No(core.No.Unheard) => {
+            // The words come with the refusal, whatever the seat runs on.
+            let news = h.world.news_for(seat)
+            let _ = try h.tell(now, .ToolEnd { seat, epoch })
+            let words = "${sorry(.Unheard)}\n\n$news"
+            h.hands.unheard.retain({ x => x.0 != seat })
+            h.hands.unheard.push((seat, now, words.clone()))
+            Said { text: words, bad: true }
+        }
         HouseError.No(why) => Said { text: sorry(why), bad: true }
         _ => Said { text: "toron cannot keep this now, try again.", bad: true }
     }
@@ -50,6 +64,7 @@ fn sorry(no: core.No) -> str {
         .OpenWork => "There is open work under it. It ends when that lands or is dropped."
         .NeedsLanding => "Work ends by landing: change the code and send, or drop it."
         .NotNow => "That cannot be done from where it stands now."
+        .Unheard => "Something was said to you about this since: it is below. Go by it, then do this again."
         .BadName => "A name is one word of letters, digits, - and _ that nobody here has yet."
         .Elsewhere => "That agent is in another project: ask it a question, what has to change there included. It gets no notes and no work from here."
         .Enough => "${core.LETTERS} letters went back and forth for this, and there are no more. Settle it with what you know, or ask the person: a word from them gives ${core.LETTERS} more."
@@ -58,6 +73,12 @@ fn sorry(no: core.No) -> str {
         .Builds => "That one gives advice or tries things out, and builds nothing: ask it a question, and give the work to a crew."
     }
 }
+
+/// What a bot's door is told of a check that may run.
+pub const MAY: str = "yes"
+/// Your answers to whether it may.
+priv const LET_IT: str = "Let it run"
+priv const NEVER: str = "No"
 
 priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, args: str) -> str needs { std.sys.Fs } fails { std.json.Bad, HouseError } {
     match name {
@@ -125,6 +146,22 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
                 out.push("$who ${if a.back { "comes back" } else { "is sent away" }}.")
             }
             std.text.join(out, " ")
+        }
+        // Asked by the door of a bot, about one command: you say it once, and that answer in the log is what counts.
+        "may" => {
+            let text = "${h.world.seats[seat].name} is led from outside, and wants this command run on this machine whenever it is to be seen whether the work is done. May it?\n\n$$ $args"
+            for a in 0..h.world.asks.len() {
+                let x = h.world.asks[a]
+                if x.text != text || x.to != .Some(core.YOU) { continue }
+                match x.end {
+                    .Paid { said } => return if said == LET_IT { MAY } else { "Not done: your person will not have this command run here: $args. What they said: $said" }
+                    .Open => return "Not done yet: your person is being asked whether this command may run here: $args. You are told when they answer; do this again then."
+                    .Dropped { .. } => {}
+                }
+            }
+            let parent = h.only_ask(seat)
+            h.tell(now, .Ask { by: seat, epoch, parent, to: .Some(core.YOU), kind: .Reply { choices: [LET_IT, NEVER] }, text, after: [] })?
+            "Not done yet: from outside, only commands run here that your person has allowed, and they are being asked about this one: $args. You are told when they answer; do this again then."
         }
         _ => return "There is no tool called $name."
     }

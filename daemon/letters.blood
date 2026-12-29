@@ -26,8 +26,11 @@ fn found_places(home: str) -> Vec<core.Found> needs { std.sys.Fs } { (try std.js
 
 /// What others may know of this project.
 pub fn House.as_place(h: House) -> core.Place {
-    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail(), term: h.term }
+    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail(), term: h.term, waits: [short_word(x) for x in h.hands.needs] }
 }
+
+/// As much of it as fits a notice.
+fn short_word(s: str) -> str { s[..std.text.floor_char_boundary(s, std.num.min(s.len(), 200))].clone() }
 
 /// What this project still wants to know from others.
 pub fn House.bags(h: House) -> Vec<core.Bag> needs { std.sys.Fs } {
@@ -80,9 +83,10 @@ fn House.others(h: House, seat: u64) -> str needs { std.sys.Fs } {
     if all.is_empty() { "" } else { "In your person's other projects you can ask ${std.text.join(all, ", ")}: what they know, or what has to change there.\n" }
 }
 
-/// What an app says to those on other machines: when something here last needed somebody, and its projects.
+/// What an app says to those on other machines: when something here last needed somebody, when something was last
+/// done, what waits in its projects, and which there are.
 @derive(std.Json)
-struct Standing { need: i64, places: Vec<core.Found> = [] }
+struct Standing { need: i64, done: i64 = 0, waits: Vec<str> = [], places: Vec<core.Found> = [] }
 
 /// What came back from the project at `from`.
 @derive(std.Json)
@@ -128,4 +132,85 @@ priv fn deliver(f: core.Found, all: Vec<core.Found>) needs { std.sys.Host } fail
             break
         }
     }
+}
+
+/// What was said here for somebody on another machine is written down before anything else, so that it gets there
+/// once, whether that machine sleeps or this app is closed. `once` is what it goes by there. Answers the name it is
+/// kept under: they are carried in the order of their names, whatever the clock does.
+fn keep_word(home: str, label: str, path: str, once: str, body: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$home/run/out"
+    std.sys.Fs.make_dir_all(dir)?
+    let last: u64 = 0
+    for f in words_kept(home) { last = std.num.max(last, std.text.parse_u64(f.split("-")[0]) ?? 0) }
+    let n = "${last + 1}"
+    let name = "${std.text.repeat("0", 12 - std.num.min(n.len(), 12))}$n-$once"
+    std.sys.Fs.write_atomic("$dir/$name", std.bytes.of_str("$label\n$path\n$body"))?
+    name
+}
+
+/// The names of those that did not get there yet, the first one first.
+fn words_kept(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = [e.name.clone() for e in std.sys.Fs.list("$home/run/out") ?? [] if !e.name.contains(".")]
+    all.sort()
+    all
+}
+
+/// One of them: for which machine, for which project there, and the words themselves.
+struct Bound { label: str, place: str, path: str, body: str }
+fn word_kept(home: str, name: str) -> Option<Bound> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$home/run/out/$name") ?? return .None
+    let parts = text.split("\n")
+    if parts.len() < 3 { return .None }
+    .Some(Bound { label: parts[0].clone(), path: parts[1].clone(), place: "${parts[0]}${parts[1].split("/tell")[0]}", body: text[parts[0].len() + parts[1].len() + 2..].clone() })
+}
+
+/// What became of one that was carried there.
+enum Carried {
+    Taken(str)
+    /// The project there will not have it.
+    Refused { code: u16, why: str }
+    /// That project is closed, and that machine cannot be reached.
+    Shut
+    Away
+}
+
+fn carry(home: str, name: str, w: Bound) -> Carried needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let c = door_at("$home/run/${w.label}") ?? return .Away
+    let end: Carried = match (try c.within(5_000, "POST", w.path, w.body)) {
+        .Ok(text) => .Taken(text)
+        // With another key it is another app than the one that was meant.
+        .Err(.Status { code: 401, .. }) => return .Away
+        .Err(.Status { code, text }) => if code < 400 || code >= 500 { return .Shut } else { .Refused { code, why: text } }
+        .Err(.Away) => return .Away
+    }
+    let _ = try std.sys.Fs.remove("$home/run/out/$name")
+    end
+}
+
+/// `toron out`: carries those words, in the order in which they were said to each project. What is refused by now
+/// comes back to you, with what you had written.
+pub fn out() -> u8 needs { std.sys.Host } {
+    let home = app_home()
+    let one = lock_on("$home/run/out.lock") catch { Refused { .. } => return 1 }
+    defer std.sys.Fs.close_quiet(move one)
+    let far = (std.json.decode<Shelf>(std.sys.Fs.read_text("$home/projects") ?? "{}") ?? Shelf {}).machines
+    let held: Vec<str> = []
+    for name in words_kept(home) {
+        let w = word_kept(home, name) ?? continue
+        if held.contains(w.label) || held.contains(w.place) { continue }
+        let who = far.find({ m => m.label == w.label })
+        let why = if who is .None { "that machine is no longer one of yours" } else {
+            match carry(home, name, w) {
+                .Taken(_) => continue
+                .Refused { why, .. } => why
+                .Shut => { held.push(w.place.clone()); continue }
+                .Away => { held.push(w.label.clone()); continue }
+            }
+        }
+        let there = if who is .Some(m) && m.name != "" { m.name.clone() } else { w.label.clone() }
+        let c = door_at("$home/door") ?? return 1
+        let back = core.Returned { from: there, why, words: core.words_in(std.json.decode<core.In>(w.body) ?? .Halt("")) }
+        if (try c.call("POST", "/mark", std.json.encode(core.Mark { key: "back/$name", value: std.json.encode(back) }))) is .Ok(_) { let _ = try std.sys.Fs.remove("$home/run/out/$name") }
+    }
+    0
 }

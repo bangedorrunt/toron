@@ -7,6 +7,12 @@ pub fn World.broken(w: World) -> Option<str> {
     let fresh = w.clone()
     fresh.count()
     if fresh != w { return .Some("what is worked out along the way is what one would work out now") }
+    // What the rule about words that were not given asks for, one hand-over gives: nobody is refused twice for the same.
+    for s in 1..w.seats.len() {
+        if !(w.seats[s].at is .Busy) { continue }
+        let next = w.clone()
+        if next.step(.ToolEnd { seat: s, epoch: w.seats[s].epoch }) is .None && next.unheard(s, [a for a in 0..w.asks.len()]) is .Some(_) { return .Some("one hand-over gives all that was not given") }
+    }
     let open = false
     let movable = false
     for a in 0..w.asks.len() {
@@ -139,6 +145,8 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
             if now.asks[a].parent is .Some(p) && !(now.asks[p].kind is .Work { .. }) && now.asks[p].parent is .Some(_) { return .Some("toron asks about work and objectives only") }
         }
     }
+    if x is .Send { by, asks, .. } && by != YOU && was.unheard(by, asks) is .Some(_) { return .Some("nobody sends over words it was not given") }
+    if x is .Answer { by, ask, .. } && by != YOU && !was.elsewhere(by) && was.unheard(by, [ask]) is .Some(_) { return .Some("nobody answers over words it was not given") }
     if x is .Back { moved: true, .. } && now.asks.len() != was.asks.len() { return .Some("that others were quicker is no matter for anybody") }
     if x is .Back { moved: true, .. } { for a in 0..was.asks.len() { if now.asks[a].reds != was.asks[a].reds { return .Some("that others were quicker is nobody's failure") } } }
     if x is .Landed { .. } && now.halt != "" { return .Some("what landed no longer stands still") }

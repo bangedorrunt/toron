@@ -1,0 +1,14 @@
+namespace toron
+
+test "words for another machine keep their order when the clock here is set back between them" {
+    provide { std.sys.MemFs, std.sim.SimClockStore(), std.sim.SimClock } {
+        std.sim.ClockCtrl.set_wall_base(1_798_532_000_000_000_000)
+        let _ = keep_word("/home", "bee", "/p/1/tell?once=2", "2", "stop, not that")?
+        // The time comes from the net, and this machine was two seconds ahead.
+        std.sim.ClockCtrl.set_wall_base(1_798_531_998_000_000_000)
+        let _ = keep_word("/home", "bee", "/p/1/tell?once=1", "1", "go on with it after all")?
+        let all = [e.name.clone() for e in std.sys.Fs.list("/home/run/out")?]
+        all.sort()
+        assert [std.sys.Fs.read_text("/home/run/out/$f")?.split("\n")[2].clone() for f in all] == ["stop, not that", "go on with it after all"]
+    }
+}

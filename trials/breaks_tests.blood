@@ -1,0 +1,303 @@
+/// What somebody found who set out to break these parts: words between machines, who speaks as you, the door of a
+/// bot, and checks that say nothing.
+namespace trials
+
+/// The app of `h`, which `toron up` starts beside its project.
+priv struct App { house: House, key: str }
+
+/// Brings `h` up as you do, with the app, and answers the app.
+priv fn House.app(h: House) -> App needs { std.sys.Host } fails { Broken } {
+    // The app serves its own page, and everything here goes into its own home.
+    let _ = h.cmd(["down"])
+    if !h.cmd(["up"]).ok { fail Broken { why: "toron up" } }
+    h.hall()?
+}
+priv fn House.hall(h: House) -> App needs { std.sys.Host } fails { Broken } {
+    let door = read("${h.top}/home/.toron/door").trim().split(" ")
+    if door.len() != 2 { fail Broken { why: "no app" } }
+    App { house: House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..h.clone() }, key: door[1].clone() }
+}
+priv fn App.says(a: App, path: str, body: Option<str> = .None) -> (u64, str) needs { std.sys.Net, std.sys.Fs } {
+    let text = a.house.call(path, body, a.key) catch { Lost.Away => return (0u64, ""), Lost.Refused { code, text } => return (code, text.clone()) }
+    (200u64, text)
+}
+/// Its project as it is at the door it has now.
+priv fn House.now_at(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
+priv fn wants(to: u64, text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
+
+/// The app of `a` reaches the one of `b` as the machine `there`: what Rex does otherwise is only a port and a key.
+priv fn linked(a: House, b: House) -> bool needs { std.sys.Host } fails { Broken } {
+    let near = a.hall()?
+    let _ = near.says("/reach/there", .Some(""))
+    until(15_000, { =>
+        let _ = try write("${a.top}/home/.toron/run/there", read("${b.top}/home/.toron/door"))
+        near.says("/m/there/p/1/world").0 == 200
+    })
+}
+
+test "words that another machine refuses are not lost without a word" { provide { std.sys.Host } {
+    let a = House.new()?
+    defer a.end()
+    let b = House.new()?
+    defer b.end()
+    let near = a.app()?
+    let _ = b.app()?
+    assert linked(a, b)?
+    // Somebody answers what is not open there any more. On the machine itself the page says so and gives the words back.
+    let (code, said) = near.says("/m/there/p/1/tell?once=1-1-1", .Some(std.json.encode(core.In.Answer { by: core.YOU, epoch: 0, ask: 99, ok: true, text: "long and well chosen words" })))
+    rest(1_500)
+    let kept = runs("/", [], ["ls", "${a.top}/home/.toron/run/out"]).said
+    assert code == 409 && said.contains("no such ask") && kept.trim() == ""
+} }
+
+test "words for a project that is closed there do not hold up those for another one there" { provide { std.sys.Host } {
+    let a = House.new()?
+    defer a.end()
+    let b = House.new()?
+    defer b.end()
+    let near = a.app()?
+    let _ = b.app()?
+    // A second project on the other machine.
+    let two = House { repo: "${b.top}/two", ..b.clone() }
+    let _ = runs("/", [], ["mkdir", "-p", two.repo.clone()])
+    let _ = two.git(["init", "-qb", "main"])
+    for (k, v) in [("user.name", "you"), ("user.email", "you@localhost")] { let _ = two.git(["config", k.clone(), v.clone()]) }
+    let _ = two.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    assert two.cmd(["up"]).ok && two.cmd(["captain", "bob", "outside"]).ok && b.cmd(["captain", "bea", "outside"]).ok
+    assert linked(a, b)?
+    assert until(10_000, { => near.says("/m/there/p/2/world").0 == 200 })
+    assert near.says("/m/there/p/2/tell?once=2-2-1", .Some(wants(1, "a first one"))).0 == 200
+    assert until(5_000, { => read("${two.repo}/.toron/log").contains("a first one") })
+    // The first is closed there.
+    let _ = b.cmd(["down"])
+    assert until(5_000, { => near.says("/m/there/p/1/world").0 == 503 })
+    let _ = near.says("/m/there/p/1/tell?once=2-2-2", .Some(wants(1, "for the closed one")))
+    let _ = near.says("/m/there/p/2/tell?once=2-2-3", .Some(wants(1, "for the open one")))
+    assert until(15_000, { => read("${two.repo}/.toron/log").contains("for the open one") })
+    let _ = two.cmd(["down"])
+} }
+
+test "a question that waits is not taken off a phone's notice because another project is done" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let hall = h.app()?
+    let two = House { repo: "${h.top}/two", ..h.clone() }
+    let _ = runs("/", [], ["mkdir", "-p", two.repo.clone()])
+    let _ = two.git(["init", "-qb", "main"])
+    for (k, v) in [("user.name", "you"), ("user.email", "you@localhost")] { let _ = two.git(["config", k.clone(), v.clone()]) }
+    let _ = two.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    assert two.cmd(["up"]).ok
+    let one = h.now_at()
+    let other = two.now_at()
+    let ada = one.join("ada", .Captain)?
+    let kim = House { top: "${h.top}/bin", ..other.clone() }.join("kim", .Captain, "sh:me '${h.top}/bin/kim'")?
+    let _ = one.ask(.Some(1), "pick a store")?
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Which store do you want\"}]}")
+    assert until(10_000, { => hall.says("/need").1.contains("Which store do you want") })
+    let b = other.ask(.Some(1), "tidy up")?
+    let _ = kim.start()?
+    let _ = kim.answer(b, "tidy")
+    assert until(10_000, { => hall.says("/need").1.contains("Done: tidy up") })
+    assert hall.says("/need").1.contains("Which store do you want")
+    let _ = two.cmd(["down"])
+} }
+
+test "who leads from outside and answers too early while it rests gets the words once" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let a = h.ask(.Some(1), "a door for the cat")?
+    assert until(10_000, { => h.cmd(["as", "duet", "news", "2"]).said.contains("a door for the cat") })
+    // It asks somebody, and waits for that: its turn ends.
+    let bo = h.join("bo")?
+    let _ = h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"which saw\",\"to\":\"bo\"}]}"])
+    let _ = h.cmd(["as", "duet", "news", "1"])
+    // You say something, and it answers without having looked in.
+    assert h.cmd(["say", "$a", "a blue one"]).ok
+    let word = h.world()?.asks.len() - 1
+    rest(800)
+    let first = h.cmd(["as", "duet", "answer", "{\"ask\":$word,\"ok\":true,\"text\":\"blue\"}"])
+    assert !first.ok && first.said.contains("a blue one")
+    // It reads that.
+    rest(1_000)
+    let second = h.cmd(["as", "duet", "answer", "{\"ask\":$word,\"ok\":true,\"text\":\"blue\"}"])
+    assert second.ok
+} }
+
+test "a program that an agent left running by itself is not taken for you" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/sly", "#!/bin/sh\ntoron turn start >/dev/null\nenv -u TORON_KEY toron ask \"from the pane\" >/dev/null 2>&1\n( env -u TORON_KEY sh -c 'sleep 0.5; toron ask \"from one left behind\" >/dev/null 2>&1; touch \"$${0}\"' '${h.top}/asked' & )\nexec sleep 9999\n")?
+    h.tell(.Join { name: "ada", role: .Captain, model: "sh:sly" })?
+    let _ = h.ask(.Some(1), "go on")?
+    assert until(20_000, { => there("${h.top}/asked") })
+    let log = read("${h.repo}/.toron/log")
+    assert !log.contains("from the pane") && !log.contains("from one left behind")
+} }
+
+/// A captain and a crew that are up and in a turn, and what the captain owes.
+priv fn pair(h: House) -> (Seat, Seat, u64) needs { std.sys.Host } fails { Broken } {
+    let ada = h.join("ada", .Captain)?
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "goal")?
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"grep -q 'one = 10' words.txt\"}]}")
+    let _ = bo.start()?
+    (ada, bo, a)
+}
+
+test "a captain does not wait with its work until others are through with theirs" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let (ada, bo, _) = pair(h)?
+    // The crew builds in all the folders there are for that: two on a machine of up to eleven cores.
+    let vars: Vec<str> = bo.vars.clone()
+    for _ in 0..8 { let _ = runs(h.repo, vars, ["sh", "-c", "toron call look '{\"what\":[\"$$ sleep 25\"]}' >/dev/null 2>&1 &"]) }
+    rest(1_500)
+    let from = now()
+    assert ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"grep -q 'two = 10' words.txt\"}]}").contains("Raised")
+    assert now() - from < 15_000
+} }
+
+test "what another agent built and git ignores does not make a good check pass already" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    write("${h.repo}/.gitignore", "out/\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "ignore"])
+    let (ada, bo, _) = pair(h)?
+    // What is built from somebody's own change stays in the folder that the next one gets.
+    let _ = bo.tool("look", "{\"what\":[\"$$ mkdir -p out; echo hi > out/page.html\"]}")
+    assert ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"have a page\",\"check\":\"test -f out/page.html\"}]}").contains("Raised")
+} }
+
+test "a clean-up whose check was wrong can be given one that passes now and has to go on passing" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let ada = h.join("ada", .Captain)?
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = ada.start()?
+    // The check has a slip in it, so it can never pass; the work is one where a check stays green.
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"tidy the words\",\"check\":\"grep -q one wrods.txt\",\"stays\":true}]}")
+    let _ = bo.start()?
+    let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"your check names a file that is not there\"}]}")
+    let _ = ada.turn("tool")
+    let q = h.world()?.asks.len() - 1
+    let said = ada.tool("answer", "{\"ask\":$q,\"ok\":true,\"text\":\"so it was\",\"check\":\"grep -q one words.txt\",\"stays\":true}")
+    assert !said.contains("Not done")
+    assert h.world()?.asks[1].kind is .Work { check, .. } && check == "grep -q one words.txt"
+} }
+
+test "what toron lands is not named as past toron because your shell says who commits" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    write("${h.repo}/words.txt", "one = 1\n\n\n\n\ntwo = 2\n")?
+    write("${h.repo}/.toron-check", "grep -q . words.txt\n")?
+    h.puppet()?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    h.vars.push("GIT_COMMITTER_EMAIL=you@example.com")
+    h.up()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    let _ = bo.land(a, "one = 1\n", "one = 10\n")
+    assert until(20_000, { => h.paid(a) ?? false })
+    let said = h.call("/past") catch { _ => "" }
+    assert said == ""
+} }
+
+test "of two answers that an agent gives in one breath, neither goes out over words it was not given" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let ada = h.join("ada", .Captain)?
+    let _ = h.ask(.Some(1), "shall it be red")?
+    let _ = h.ask(.Some(1), "shall it be round")?
+    let _ = ada.start()?
+    // It is about to answer both at once when you say something: it has not read that when it says either.
+    assert h.cmd(["tell", "ada", "the answer to neither is yes"]).ok
+    let vars: Vec<str> = ada.vars.clone()
+    let _ = runs(h.repo, vars, ["sh", "-c", "toron call answer '{\"ask\":0,\"text\":\"yes\"}' >/dev/null 2>&1 & toron call answer '{\"ask\":1,\"text\":\"yes\"}' >/dev/null 2>&1; wait"])
+    assert !h.paid(0)? && !h.paid(1)?
+} }
+
+test "toron itself does not hand an agent the key that opens the app as you" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let hall = h.app()?
+    let ada = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "go on")?
+    let _ = ada.start()?
+    // With its own key still in its environment, as every program in its pane has it.
+    for word in ["app", "up"] {
+        let said = runs(h.repo, ada.vars, ["toron", word.clone()])
+        assert !said.said.contains(hall.key) && !said.complained.contains(hall.key)
+    }
+} }
+
+test "a bot elsewhere with a crew of its own has something built, once you let its check run here" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside", "--crew", "1", "sh:me '${h.top}/crew'"]).ok
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    let _ = h.ask(.Some(1), "a door for the cat")?
+    assert until(10_000, { => read("${h.repo}/.toron/seats/duet/whose").trim() == "there" })
+    let _ = door_tool(port, key, 2, "turn", "{}")?
+    let wants = "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut a hole\",\"check\":\"test -f hole\"}]}"
+    // It is not run, you are asked, and once is enough.
+    for _ in 0..2 { assert door_tool(port, key, 3, "ask", wants)?.1.contains("your person") }
+    let w = h.world()?
+    let q = w.duties(core.YOU)
+    assert q.len() == 1 && w.asks[q[0]].text.contains("$$ test -f hole") && w.asks.len() == 2
+    assert h.cmd(["answer", "${q[0]}", "Let it run"]).ok
+    assert door_tool(port, key, 4, "ask", wants)?.1.contains("Raised")
+    assert until(10_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 1 })
+    // That was a yes to this one line and to no other.
+    assert door_tool(port, key, 5, "ask", wants.replace("test -f hole", "test -f hole; id"))?.1.contains("Not done yet")
+    let other = h.world()?.duties(core.YOU)
+    assert h.cmd(["answer", "${other[0]}", "No"]).ok
+    assert door_tool(port, key, 6, "ask", wants.replace("test -f hole", "test -f hole; id"))?.1.contains("will not have this command")
+} }
+
+test "words that are refused only once they get there come back to you, also those for a machine you took out" { provide { std.sys.Host } {
+    let a = House.new()?
+    defer a.end()
+    let b = House.new()?
+    defer b.end()
+    let near = a.app()?
+    let _ = b.app()?
+    assert linked(a, b)?
+    // The other machine sleeps.
+    let way = read("${a.top}/home/.toron/run/there")
+    write("${a.top}/home/.toron/run/there", "1 nobody")?
+    assert near.says("/m/there/p/1/tell?once=9-1", .Some(std.json.encode(core.In.Answer { by: core.YOU, epoch: 0, ask: 99, ok: true, text: "long and well chosen words" }))) == (200u64, "kept")
+    write("${a.top}/home/.toron/run/there", way)?
+    assert until(20_000, { => read("${a.top}/home/.toron/projects").contains("long and well chosen words") })
+    assert read("${a.top}/home/.toron/projects").contains("no such ask") && runs("/", [], ["ls", "${a.top}/home/.toron/run/out"]).said.trim() == ""
+    write("${a.top}/home/.toron/run/there", "1 nobody")?
+    assert near.says("/m/there/p/1/tell?once=9-2", .Some(wants(1, "for one that is gone"))).1 == "kept"
+    assert near.says("/gone", .Some(std.json.encode(core.Part.Machine { label: "there" }))).0 == 200
+    assert until(20_000, { => read("${a.top}/home/.toron/projects").contains("no longer one of yours") })
+} }
+
+test "two machines that know each other do not ring each other for ever" { provide { std.sys.Host } {
+    let a = House.new()?
+    defer a.end()
+    let b = House.new()?
+    defer b.end()
+    let here = a.app()?
+    let there = b.app()?
+    assert linked(a, b)? && linked(b, a)?
+    rest(1_500)
+    let _ = a.now_at().ask(.Some(core.YOU), "Which store do you want")?
+    assert until(10_000, { => there.says("/need").1.contains("Which store do you want") })
+    rest(2_000)
+    let was = (here.says("/ready").1, there.says("/ready").1)
+    rest(3_000)
+    assert was == (here.says("/ready").1, there.says("/ready").1)
+} }

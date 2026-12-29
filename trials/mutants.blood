@@ -47,6 +47,9 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "order on a later sibling", file: W, has: "if b >= w.asks.len() || w.asks[b].parent != parent { return .Some(.BadOrder) }", gets: "if b >= w.asks.len() { return .Some(.BadOrder) }" }
         Bug { name: "told work kept after a red", file: W, has: "priv fn World.red(mut w: World, a: u64) {\n    w.news(a)", gets: "priv fn World.red(mut w: World, a: u64) {" }
         Bug { name: "children outlive their parent", file: W, has: "    w.end_below(a)\n}\n\n/// Ends", gets: "}\n\n/// Ends" }
+        Bug { name: "answers over words it was not given", file: W, has: "            if by != YOU && !w.elsewhere(by) && w.unheard(by, [ask]) is .Some(_) { return .Some(.Unheard) }\n", gets: "" }
+        Bug { name: "sends over words it was not given", file: W, has: "            if by != YOU && w.unheard(by, asks) is .Some(_) { return .Some(.Unheard) }\n", gets: "" }
+        Bug { name: "a note does not hold it up", file: W, has: "if w.asks[a].kind is .Note || w.ready(a)", gets: "if w.ready(a)" }
         Bug { name: "answer over open work", file: W, has: "if w.open_work_below(ask) { return .Some(.OpenWork) }", gets: "" }
         Bug { name: "send over open work", file: W, has: "if w.open_work_below(a) { return .Some(.OpenWork) }", gets: "" }
         Bug { name: "ask under work with the tree", file: W, has: "|| w.in_flight(p) { return .Some(.NotNow) }", gets: "{ return .Some(.NotNow) }" }

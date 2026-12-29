@@ -42,10 +42,16 @@ priv fn House.typed_at(h: House, seat: u64, lines: str) needs { std.sys.Fs } {
     }
 }
 
-/// The last thing each agent said or did, one to a line with whose it is in front.
+/// The last thing each agent said or did, one to a line with whose it is in front, and since when it is silent.
 fn House.doing(h: House) -> str {
     let out = ""
-    for (seat, line) in h.hands.now { out.push("$seat $line\n") }
+    for s in 1..h.world.seats.len() {
+        let line = ""
+        for (x, l) in h.hands.now { if x == s { line = l.clone() } }
+        let quiet = if h.world.seats[s].at is .Busy { h.hands.quiet(s) } else { 0 }
+        if quiet > 0 { line = std.json.encode(core.Said { quiet, ..std.json.decode<core.Said>(line) ?? core.Said { kind: "" } }) }
+        if line != "" { out.push("$s $line\n") }
+    }
     out
 }
 

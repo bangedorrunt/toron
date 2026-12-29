@@ -94,6 +94,8 @@ pub enum Msg {
     Other { to: To }
     /// Has waiting words reach their captain at once after all.
     Now { room: str, ask: u64 }
+    /// Lets a note of the app at `hub` go.
+    LetGo { hub: str, key: str }
     /// Notes on a thread: `name`, `pin`, `later`; nothing takes it away. And as if you had not seen it.
     Note { room: str, ask: u64, key: str, value: str }
     Unread { room: str, ask: u64 }
@@ -532,6 +534,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.put(hub, 0, key, if all.is_empty() { .None } else { .Some(std.text.join(all, "\n")) })
         }
         .Hush => m.word = ""
+        .LetGo { hub, key } => m.remember(hub, key, "")
         .Note { room, ask, key, value } => {
             m.menu = .None
             m.dialog = .None
@@ -546,7 +549,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let at: Option<u64> = .None
             for (i, t, how) in m.threads() {
                 let r = m.rooms[i]
-                if m.is_away(r, t, how) || m.is_later(r, t[0]) { continue }
+                if m.is_away(r, t, how) || m.is_later(r, t) { continue }
                 let one = Place.Thread { room: r.who.clone(), ask: t[0] }
                 if one == m.at { at = .Some(all.len()) }
                 all.push(one)

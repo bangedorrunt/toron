@@ -352,7 +352,7 @@ priv fn now_line(m: Model, r: Room, t: Vec<u64>) -> Node {
     if one.at is .Capped { return text("") }
     let busy = one.at is .Busy | .Called
     let word = if busy { "thinking" } else { "waits for its crew" }
-    if busy { for (x, said) in r.now { if x == s && said.kind == "tool" { word = doing_line(said) } } }
+    if busy { for (x, said) in r.now { if x == s && (said.kind == "tool" || said.quiet > 0) { word = doing_line(said) } } }
     el("div", "who msg", [face(one.name, "s"), words("b", "", one.name), words("span", if busy { "line shine cut" } else { "line cut" }, word).keyed(word)]).keyed("now")
 }
 

@@ -124,6 +124,7 @@ test "your own words answer what was asked last, or go to the captain while it w
     m.sent(3500)?
     assert m.w().asks[2].end == .Paid("a log")
     m.log("1", 4000, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Yes" })
+    m.log("1", 4000, .ToolEnd { seat: 1, epoch })
     m.log("1", 4000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "It is a log." })
     assert m.says("It is a log.") && m.says("Done")
     m.types(here, "And now?")
@@ -635,6 +636,43 @@ test "a finished thread goes out of the way after as long as you said, unless yo
     assert m.says("Say hello")
 }
 
+/// A question of the captain's to you under the first ask.
+priv fn well(epoch: u64, text: str) -> core.In { .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: [] }, text: text.clone(), after: [] } }
+
+test "what you put off comes back as soon as something new in it needs you, and stays off with what you had seen" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, well(epoch, "Which one?"))
+    m.on(.New)
+    m.now = 5000
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/0/later", value: "${m.now + 86_400_000} ${m.rooms[0].calls([0])[0]}" }]
+    assert m.feed("0 ${std.json.encode(s)}") && !m.says("Pick a store") && m.says("Later") && m.waiting() == 0
+    m.now = 9000
+    m.log("1", 9000, well(epoch, "How big?"))
+    assert m.says("Pick a store") && m.waiting() == 1
+    // Looked at, the mark is gone: the thread stays, whatever becomes of the question.
+    m.out = []
+    m.on(.Go(ASKED))
+    m.shown()
+    assert m.out.any({ o => o.path == "mark" && o.body == .Some(std.json.encode(core.Mark { key: "1/0/later", value: "" })) })
+}
+
+test "an agent that has gone silent is shown in the list and in its thread, and so with everything else at work" {
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    m.on(.New)
+    m.now += 60_000
+    assert m.polls() == ["p/1/now"]
+    m.polled("p/1/now", "1 {\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\",\"quiet\":7}\n")
+    assert m.says("Silent") && m.polls().is_empty()
+    m.on(.Go(ASKED))
+    assert m.says("Silent for 7 minutes, after: Ran make")
+    m.now += 10_000
+    m.polled("p/1/now", "1 {\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\"}\n")
+    assert !m.says("Silent")
+}
+
 test "what you type at an agent's pane shows once in its thread, with whose pane it was" {
     let m = started("Say hello")?
     m.on(.Go(ASKED))
@@ -976,6 +1014,15 @@ test "what was settled without you: a handful to leave, to call fine or to turn 
     assert m.says("Blue") && m.says("They are kept")
 }
 
+test "what was put on main past toron is named where you read what was settled without you" {
+    let m = started()?
+    m.now = 10_000_000
+    m.on(.Go(.Settled { room: "" }))
+    assert m.polls().contains("p/1/past") && !m.says("past toron")
+    m.polled("p/1/past", "ab12\t9000\tCy\tA fix by hand\n")
+    assert m.says("Put on main past toron") && m.says("A fix by hand") && m.says("Cy, ")
+}
+
 test "what captains of two projects write each other is in the thread it was for, and one from there begins one" {
     let m = started("Make it fast")?
     let epoch = m.wakes(1)
@@ -1047,4 +1094,148 @@ test "the dot of a captain is green only while it is there" {
     assert dot_of(m).contains("ready")
     m.log("1", 1004, .Exit { seat: 1, epoch: 1, why: "", quit: true })
     assert m.rooms[0].world.is(1) == "offline" && dot_of(m).contains("off")
+}
+
+/// Puts the first thread off for a day, as the menu does, at `now`.
+priv fn Model.puts_off(mut m: Model) {
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/0/later", value: "${m.now + 86_400_000} ${std.text.join(m.rooms[0].calls([0]), " ")}" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+}
+
+test "a question that comes up to you from an agent wakes a thread that was put off before it did" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(2), kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    let bo = m.wakes(2)
+    // Crew asks its captain, which is no matter of yours yet.
+    m.log("1", 3500, .Ask { by: 2, epoch: bo, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "Which store?", after: [] })
+    assert m.w().asks[2].to == .Some(1) && m.waiting() == 0
+    m.on(.New)
+    m.now = 5000
+    m.puts_off()
+    assert !m.says("Pick a store") && m.waiting() == 0
+    // The captain does not answer in time, and so it comes to you: that is new.
+    m.now = 9000
+    m.log("1", 9000, .Late(2))
+    assert m.w().asks[2].to == .Some(core.YOU)
+    assert m.waiting() == 1
+}
+
+test "a plan that is there wakes a thread that was put off while it was being made" {
+    let m = started()?
+    m.log("1", 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Pick a store", after: [], plan: true })
+    let epoch = m.wakes(1)
+    m.on(.New)
+    m.now = 5000
+    m.puts_off()
+    assert m.waiting() == 0
+    m.now = 9000
+    m.log("1", 9000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Work { check: "false", review: false }, text: "Build it", after: [] })
+    m.log("1", 9000, .TurnEnd { seat: 1, epoch })
+    assert m.w().planned(0)
+    assert m.waiting() == 1
+}
+
+test "the answer to what you asked back wakes the thread whose question waits for you again" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    // You ask back, and put it off until there is an answer.
+    m.log("1", 4000, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .Some(1), kind: .Reply { choices: [] }, text: "What do they cost?", after: [] })
+    m.log("1", 4100, .ToolEnd { seat: 1, epoch })
+    m.on(.New)
+    m.now = 5000
+    m.puts_off()
+    assert m.waiting() == 0
+    m.now = 9000
+    m.log("1", 9000, .Answer { by: 1, epoch, ask: 2, ok: true, text: "Nothing" })
+    assert m.w().duties(core.YOU) == [1]
+    assert m.waiting() == 1
+}
+
+test "a clock of this device that runs ahead does not keep a new question from you" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.on(.New)
+    // The phone is five minutes ahead of the machine that writes down when something was asked.
+    m.now = 305_000
+    m.puts_off()
+    m.now = 310_000
+    m.log("1", 10_000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    assert m.waiting() == 1
+}
+
+test "an agent that rests or met its limit is not shown as silent, also when nobody else is at work" {
+    for how in ["rests", "limit"] {
+        let m = started("Make it fast")?
+        let epoch = m.wakes(1)
+        m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Work { check: "false", review: false }, text: "Build it", after: [] })
+        m.on(.New)
+        m.now += 60_000
+        m.polled("p/1/now", "1 {\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\",\"quiet\":7}\n")
+        assert m.says("Silent")
+        // It says something after all, and ends its turn, or is stopped by a limit.
+        m.log("1", m.now, if how == "rests" { .TurnEnd { seat: 1, epoch } } else { .Cap { seat: 1, epoch, until: m.now + 3_600_000, why: "limit" } })
+        assert !(m.w().seats[1].at is .Busy) && m.w().open(0)
+        // Nobody is at work any more, so the page never asks again.
+        m.now += 600_000
+        assert m.polls().is_empty()
+        assert !m.says("Silent")
+    }
+}
+
+test "silence shows in the thread that the agent is at, and not in another that it once worked for" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(2), kind: .Work { check: "true", review: false }, text: "First part", after: [] })
+    let bo = m.wakes(2)
+    m.log("1", 3100, .Send { by: 2, epoch: bo, asks: [1], patch: "p" })
+    m.log("1", 3100, .Gate([0]))
+    m.log("1", 3200, .Landed { commit: "c", done: [1] })
+    m.log("1", 3300, .TurnEnd { seat: 2, epoch: bo })
+    // Another thread, for which bo is at work now and silent. The first goes on without bo.
+    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Make it small", after: [] })
+    m.log("1", 3400, .ToolEnd { seat: 1, epoch })
+    m.log("1", 3500, .Ask { by: 1, epoch, parent: .Some(2), to: .Some(2), kind: .Work { check: "true", review: false }, text: "Other part", after: [] })
+    m.log("1", 3600, .Called(2))
+    m.log("1", 3600, .TurnStart { seat: 2, epoch: m.w().seats[2].epoch })
+    assert m.w().open(0) && m.w().seats[2].at is .Busy
+    m.on(.New)
+    m.now += 60_000
+    m.polled("p/1/now", "2 {\"kind\":\"tool\",\"name\":\"Bash\",\"given\":\"make\",\"quiet\":7}\n")
+    assert read_all(view(m)).split("Silent").len() == 2
+}
+
+test "a workflow whose step got stuck wakes its thread that was put off before" {
+    let m = started()?
+    m.log("1", 2000, .Recipe(.Keep { id: .None, text: "# Release\n\n## Tests\n```sh\nmake test\n```\n" }))
+    m.log("1", 2000, .Recipe(.Start { id: 0, given: [], to: .None }))
+    m.on(.New)
+    m.now = 5000
+    m.puts_off()
+    assert m.waiting() == 0
+    m.now = 9000
+    m.log("1", 9000, .Recipe(.Tick { job: 0, at: 9000 }))
+    m.log("1", 9000, .Recipe(.Came { job: 0, step: 0, nth: 1, ok: false, said: "red" }))
+    m.log("1", 9000, .Recipe(.Tick { job: 0, at: 9001 }))
+    assert !m.w().stuck().is_empty()
+    assert m.waiting() == 1
+}
+
+test "a thread that was put off, and is open while something new in it comes, does not go away once you answered" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.on(.New)
+    m.now = 5000
+    m.puts_off()
+    m.on(.Go(ASKED))
+    m.now = 9000
+    m.log("1", 9000, well(epoch, "How big?"))
+    m.shown()
+    assert m.waiting() == 1 && m.says("How big?")
+    // You answer it where you are, and whatever the page sent about the mark counts.
+    m.log("1", 9500, .Answer { by: core.YOU, epoch: 0, ask: 1, ok: true, text: "Big" })
+    let off = !m.out.any({ o => o.path == "mark" })
+    assert !(off && m.is_later(m.rooms[0], [0]))
 }

@@ -512,6 +512,21 @@ priv fn Works.on_path(w: Works, program: str) -> bool needs { std.sys.Fs } {
     false
 }
 
+/// Which of these checks pass on main as it is, before anything done for them has landed. They run side
+/// by side and for ten seconds at most, since a captain waits: a slower one shows what it is worth when its work
+/// lands. They have a folder of their own, so that they wait for no build, and find nothing that somebody's change left.
+pub fn Works.green_already(w: Works, checks: Vec<str>) -> Vec<str> needs { Machine } fails { Refused } {
+    if checks.is_empty() { return [] }
+    let lock = lock_on("${w.house}/first.lock")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let dir = "${w.house}/first"
+    lay_out(w.repo, dir, w.base()?)?
+    let line = "trap 'exit 0' USR1; (sleep 10; kill -USR1 $$$$) & all=; "
+    for i in 0..checks.len() { let one = in_place(checks[i], w.repo).replace("'", "'\\''"); line.push("(sh -c '$one' > /dev/null 2>&1 < /dev/null && echo green $i) & all=\"$$all $$!\"; ") }
+    let said = quiet_run(dir, "${line}for p in $$all; do wait $$p; done").said
+    [checks[i].clone() for i in 0..checks.len() if said.split("\n").any({ l => l == "green $i" })]
+}
+
 /// Answers many questions about the code at once: an item's name, a file, a part of one, a pattern,
 /// or a command to run there.
 pub fn Works.look(w: Works, what: Vec<str>) -> str needs { Machine } fails { Refused } {

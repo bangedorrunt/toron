@@ -24,6 +24,24 @@ priv const DOOR_TOOLS: str = r#"
 {"name":"rest","description":"End your turn. You are woken when there is news; call turn when you come back.","inputSchema":{"type":"object","properties":{}}}]
 "#
 
+/// What a bot elsewhere may do: talk. Reading a file, changing code and `$ command` stay in the house, for its
+/// key would else be a key to the whole machine.
+priv fn lent(name: str) -> bool { ["inbox", "ask", "answer", "drop"].any({ t => t == name }) }
+
+/// The first check in `args` that you have not allowed yet, and what the bot hears of it: a check is a command.
+priv fn not_allowed(c: Caller, args: str) -> Option<str> needs { std.sys.Net } {
+    let all: Vec<str> = [(one.check ?? "").trim().clone() for one in (std.json.decode<AskArgs>(args) ?? AskArgs { under: .None, asks: [] }).asks]
+    all.push(((std.json.decode<OneCheck>(args) ?? OneCheck {}).check ?? "").trim().clone())
+    for line in all {
+        if line == "" { continue }
+        let said = std.json.decode<Said>(c.call("POST", "/tool/may", line) catch { _ => return .Some("toron does not answer; try again.") }) ?? Said { text: "toron does not answer; try again." }
+        if said.text != MAY { return .Some(said.text.clone()) }
+    }
+    .None
+}
+@derive(std.Json)
+priv struct OneCheck { check: Option<str> = .None, stays: Option<bool> = .None }
+
 /// `toron door`: the door of the seat whose pane this is.
 pub fn door_serve() -> u8 needs { std.sys.Host } {
     let c = Caller.here() ?? return failed("toron: the door runs in the pane of a seat, with its key")
@@ -83,7 +101,7 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { 
         match mcp_want(text) {
             .Nothing => .Reply(http.Response.status(202))
             .Say(answer) => .Reply(json(200, answer))
-            .List { id } => .Reply(json(200, mcp_result(id, mcp_tools(door_tools(c)))))
+            .List { id } => .Reply(json(200, mcp_result(id, mcp_tools(door_tools()))))
             .Call { id, name, args } => door_call_tool(w, c, id, name, args, cap, state, waiting, meta)
         }
     }
@@ -125,10 +143,10 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { 
 priv fn door_call_tool(w: Works, c: Caller, id: str, name: str, args: str, cap: u64, state: std.sync.Mutex<DoorState>, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta) -> http.Outcome needs { std.sys.Host } {
     if name == "turn" { return turn(w, c, id, waiting, meta) }
     if name == "rest" { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(rest(w, c))], false)))) }
-    if !tool_list(true).any({ t => t.name == name }) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("There is no tool called $name.")], true)))) }
+    if !lent(name) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("There is no tool called $name.")], true)))) }
     if !state.with({ mut s => allowed_today(mut s, w, cap) }) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("That is all for today: the door allows $cap calls a day. Come back tomorrow.")], true)))) }
     let from = std.time.wall_ns() / 1_000_000
-    let said = w.use_tool(c, name, args)
+    let said = if not_allowed(c, args) is .Some(why) { Said { text: why.clone(), bad: true } } else { w.hears(c, w.use_tool(c, name, args)) }
     let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: name.clone(), given: args.clone(), text: said.text.clone(), ms: std.time.wall_ns() / 1_000_000 - from }))
     w.shows("\u{2192} $name $args\n${said.text}")
     let text = said.text.clone()
@@ -198,9 +216,8 @@ priv fn allowed_today(mut s: DoorState, w: Works, cap: u64) -> bool needs { std.
 }
 
 /// Toron's own tools, and the two the door adds.
-priv fn door_tools(c: Caller) -> Vec<McpTool> needs { std.sys.Net } {
-    let leads = (try c.call("POST", "/tools", "")) is .Ok(said) && said == LEADS
-    let out = tool_list(leads)
+priv fn door_tools() -> Vec<McpTool> {
+    let out = [t.clone() for t in tool_list(true) if lent(t.name)]
     for t in std.json.decode<Vec<McpTool>>(DOOR_TOOLS) ?? [] { out.push(t.clone()) }
     out
 }

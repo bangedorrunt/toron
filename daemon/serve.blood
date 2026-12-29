@@ -24,6 +24,7 @@ priv const TAKE: u32 = 19
 priv const KEPT: u32 = 20
 priv const CODE: u32 = 21
 priv const NOW: u32 = 22
+priv const PAST: u32 = 60
 priv const PANE: u32 = 23
 priv const KEY: u32 = 24
 priv const KEYS: u32 = 25
@@ -79,6 +80,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Get, "/files/{name}", KEPT)?
         b.add(.Post, "/code", CODE)?
         b.add(.Get, "/now", NOW)?
+        b.add(.Get, "/past", PAST)?
         b.add(.Get, "/pane/{seat}", PANE)?
         b.add(.Post, "/act", ACT)?
         b.add(.Get, "/act", ACTED)?
@@ -144,6 +146,10 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             CODE if seat == core.YOU && epoch == 0 => {
                 let repo = h.with_mutex({ mut h => h.repo.clone() })
                 .Reply(http.Response.text(200, code_of(repo, std.text.from_utf8_slice(req.body_bytes()) ?? "") catch { Refused { why } => return .Reply(http.Response.text(404, why)) }))
+            }
+            PAST if seat == core.YOU => {
+                let (repo, dir, landed) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone(), h.world.landings()) })
+                .Reply(http.Response.text(200, past(repo, trunk(dir) ?? "HEAD", began(repo, dir), landed)))
             }
             NOW if seat == core.YOU => .Reply(http.Response.text(200, h.with_mutex({ mut h => h.doing() })))
             PANE if seat == core.YOU && epoch == 0 => {
@@ -432,6 +438,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                         // It goes on by itself, and gets the words as a variable: they are somebody else's.
                         if line != "" { let _ = runs(["env", "TORON_NEED=${text[..std.text.floor_char_boundary(text, std.num.min(text.len(), 500))]}", "sh", "-c", "( $line\n) </dev/null >/dev/null 2>&1 &"]) }
                     }
+                    .Done(text) => { let _ = try goes_on(h.repo, [me.clone(), "ring", text.clone(), "", "done"], "/dev/null") }
                     .Awake => if setting(h.repo, "awake") == "yes" {
                         let _ = try goes_on(h.repo, if std.sys.Fs.exists("/usr/bin/caffeinate") ?? false { ["/usr/bin/caffeinate", "-i", "-t", "90"] } else { ["systemd-inhibit", "--what=idle:sleep", "--who=toron", "--why=agents are at work", "sleep", "90"] }, "/dev/null")
                     }
@@ -485,9 +492,11 @@ fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs
 /// house that is gone left on the tip belongs to asks nobody knows any more.
 priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     if new { forget(repo) }
-    if !new && trunk(dir) is .Some(_) { return }
-    let open = git(repo, ["symbolic-ref", "-q", "HEAD"]) catch { _ => fail Refused { why: "$repo has no branch open for work to land on" } }
-    std.sys.Fs.write_atomic("$dir/main", std.bytes.of_str(open)) catch { e => fail Refused { why: "$dir/main: $e" } }
+    if new || trunk(dir) is .None {
+        let open = git(repo, ["symbolic-ref", "-q", "HEAD"]) catch { _ => fail Refused { why: "$repo has no branch open for work to land on" } }
+        std.sys.Fs.write_atomic("$dir/main", std.bytes.of_str(open)) catch { e => fail Refused { why: "$dir/main: $e" } }
+    }
+    let _ = began(repo, dir)
 }
 
 pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys.Host } {

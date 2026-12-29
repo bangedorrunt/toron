@@ -88,7 +88,7 @@ priv fn side(m: Model) -> Node {
         let r = m.rooms[i]
         let mark = m.mark(r, t)
         let here = m.at == .Thread { room: r.who.clone(), ask: t[0] }
-        if m.is_later(r, t[0]) { later.push(card(m, r, t, how, mark)); continue }
+        if m.is_later(r, t) { later.push(card(m, r, t, how, mark)); continue }
         if how is .Ask { asks += 1 }
         // The oldest wait behind a button, so that a long past costs nothing.
         if how is .Done && open.len() >= RECENTLY && !all_shown && !here { earlier += 1; continue }
@@ -97,6 +97,14 @@ priv fn side(m: Model) -> Node {
         open.push(card(m, r, t, how, mark))
     }
     if open.is_empty() { open.push(words("div", "faint none", "None yet")) }
+    for (hub, key, back) in m.returned() {
+        let one = el("div", "card back-again", [
+            el("div", "", [stood("warn", "undo-2", "${back.from} did not take it")])
+            words("div", "t", back.words)
+            el("div", "", [words("span", "grow", back.why), btn("Let go", "sm ghost", .LetGo { hub: hub.clone(), key: key.clone() })])
+        ])
+        let _ = try open.insert(0, one.keyed(key))
+    }
     let threads: Vec<Node> = [words("div", "sec", "Threads")]
     for n in move open { threads.push(n) }
     if earlier > 0 || all_shown { threads.push(btn(if all_shown { "Show fewer" } else { "Show $earlier earlier" }, "sm ghost", .Fold("earlier")).keyed("earlier")) }
@@ -143,7 +151,7 @@ priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) 
 fn status(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     match how {
         .Ask => stood("warn", "circle-help", "Needs you")
-        .Work => { let held = r.captain_of(t) is .Some(s) && r.held(s); if held { stood("faint", "circle-stop", "Stopped") } else { el("span", "st run", [icon("loader-circle", "spin"), text("Working")]) } }
+        .Work => { let held = r.captain_of(t) is .Some(s) && r.held(s); if held { stood("faint", "circle-stop", "Stopped") } else if r.quiet(t) { stood("faint", "clock", "Silent") } else { el("span", "st run", [icon("loader-circle", "spin"), text("Working")]) } }
         .Done => if mark == "" { stood("ok", "circle-check", "Done") } else { words("span", "num", ago(m.now, r.moved(t))) }
     }
 }
@@ -305,8 +313,10 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
         }
         .Later => if m.at is .Thread { ask, .. } {
             rows.push(words("div", "lab", "Show this thread again"))
-            for (name, hours) in [("In an hour", 1i64), ("In 3 hours", 3), ("Tomorrow", 24), ("In 3 days", 72), ("In a week", 168)] { rows.push(pick(name, "", false, .Note { room: room.clone(), ask, key: "later", value: "${m.now + hours * 3_600_000}" })) }
-            rows.push(words("div", "lab", "It waits under Later. Work in it goes on."))
+            let r = m.room_of(room)
+            let off = if r.thread(ask) is .Some(t) { r.calls(t) } else { [] }
+            for (name, hours) in [("In an hour", 1i64), ("In 3 hours", 3), ("Tomorrow", 24), ("In 3 days", 72), ("In a week", 168)] { rows.push(pick(name, "", false, .Note { room: room.clone(), ask, key: "later", value: "${m.now + hours * 3_600_000}${std.text.join([" $c" for c in off], "")}" })) }
+            rows.push(words("div", "lab", "It waits under Later, and comes back before that if something new in it needs you. Work in it goes on."))
         }
         .Acts => {
             for (name, line) in r.acts(m) { rows.push(pick(name, line, false, .Act { room: room.clone(), name: name.clone() })) }
@@ -319,7 +329,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             let note = m.notes(r, t[0])
             rows.push(pick("Rename", "", false, .Ask { kind: .Name { room: room.clone(), ask: t[0] }, hub: "", back: false }))
             rows.push(pick(if note.pin { "No longer on top" } else { "Keep on top" }, "", false, .Note { room: room.clone(), ask: t[0], key: "pin", value: if note.pin { "" } else { "yes" } }))
-            rows.push(if note.later > m.now { pick("Show it now again", "", false, .Note { room: room.clone(), ask: t[0], key: "later", value: "" }) } else { pick("Later", "Out of sight until a time you pick", false, .Menu(.Later)) })
+            rows.push(if m.is_later(r, t) { pick("Show it now again", "", false, .Note { room: room.clone(), ask: t[0], key: "later", value: "" }) } else { pick("Later", "Out of sight until a time you pick", false, .Menu(.Later)) })
             if how is .Done { rows.push(pick("Not seen yet", "", false, .Unread { room: room.clone(), ask: t[0] })) }
             if how is .Done { let away = m.is_away(r, t, how); rows.push(pick(if away { "Bring back" } else { "Put away" }, "Swipe a thread to the left for this too", false, .Away { room: room.clone(), ask, on: !away })) }
             if r.world.open(last) {

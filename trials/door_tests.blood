@@ -33,8 +33,8 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     let bo = h.seat("bo")
     assert h.cmd(["captain", "duet", "outside"]).ok && h.cmd(["join", "bo", "crew", "sh:me '${bo.file}'"]).ok
     let port = free_port()?
-    let set = h.cmd(["door", "duet", "$port", "3"])
-    assert set.ok && set.said.contains("door is at") && set.said.contains("cap: 3 calls a day")
+    let set = h.cmd(["door", "duet", "$port", "4"])
+    assert set.ok && set.said.contains("door is at") && set.said.contains("cap: 4 calls a day")
     let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
     assert key.len() == 64
     assert until(15_000, { => door_try(port, "wrong", "{}").0 == 401 })
@@ -65,11 +65,17 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     assert answered.contains("Answered.") && door_paid(h, ask)
     let (_, rested) = door_tool(port, key, 7, "rest", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
     assert rested.contains("You are woken when there is news")
-    // Three calls a day, and the fourth is turned away.
-    let (_, third) = door_tool(port, key, 8, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
-    assert third.contains("Nothing is waiting on you")
-    let (_, fourth) = door_tool(port, key, 9, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
-    assert fourth.contains("That is all for today")
+    // Its key is no key to this machine: no command, no file, and no check of the bot's own.
+    for (tool, args) in [("look", "{\"what\":[\"$$ touch '${h.repo}/planted'\"]}"), ("change", "{\"edits\":[]}"), ("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"x\",\"check\":\"touch '${h.repo}/planted'; false\"}]}")] {
+        let (_, no) = door_tool(port, key, 8, tool, args) catch { _ => fail Broken { why: "the door does not answer" } }
+        assert no.contains("\"isError\":true")
+    }
+    assert !(std.sys.Fs.exists("${h.repo}/planted") ?? true)
+    // Four calls a day, the one that was not done among them, and the fifth is turned away.
+    let (_, fourth) = door_tool(port, key, 8, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert fourth.contains("Nothing is waiting on you")
+    let (_, fifth) = door_tool(port, key, 9, "inbox", "{}") catch { _ => fail Broken { why: "the door does not answer" } }
+    assert fifth.contains("That is all for today")
     // Closed, the seat goes back to the chair it had.
     let off = h.cmd(["door", "duet", "off"])
     assert off.ok && off.said.contains("door is closed")

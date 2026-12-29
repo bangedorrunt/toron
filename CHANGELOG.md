@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- A thread that you put off comes back when something new in it needs you, and not only at its time.
+- A phone set to it rings when what you asked for is done, or could not be.
+- An agent that has said nothing in its turn for five minutes shows as silent.
+- `Settled without you` names what was put on main past toron.
+- The door of a bot asks you about each new check that it wants run, and runs none that you did not allow.
+- `answer` takes `stays` with a check, as `ask` does.
+
+### Fixed
+- The key of a bot's door lent every tool that runs commands and reads files; now it lends talk.
+- Work whose check passes before anybody did anything is turned away, so done means that something was done.
+- Nobody answers or sends over words of yours that it was not given yet.
+- An agent that puts its key aside is not taken for you, and is not told the address that would make it you.
+- Words for a machine that sleeps are not lost when the app is closed, and what is refused there comes back to you.
+- A machine is reached again after the app started anew, and one that you took out and added again comes up.
+- Two agents that ask in the same words ring twice, and what came up right before toron ended is told once it is back.
+- Two machines that know each other do not ring each other for ever.
+
 ## [2.4.1] — 2026-12-27
 
 ### Fixed

@@ -16,6 +16,8 @@ pub struct Said {
     /// The tool, what it was given, and how long it took.
     pub name: str = ""
     pub given: str = ""
+    /// For how many minutes nothing came after it, once that is long for a turn.
+    pub quiet: i64 = 0
     pub ms: i64 = 0
     /// Tokens read and written, for `use`.
     pub read: u64 = 0

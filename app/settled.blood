@@ -52,6 +52,13 @@ priv fn settled_in(m: Model, r: Room) -> Vec<Node> {
         for x in yours { kids.push(el("div", "set", [el("span", "grow", [text(sentence(x.other)), words("small", "", "Instead of: ${x.said}")]), btn("Let it go", "sm", .Content { room: r.who.clone(), id: x.id })]).keyed("word${x.id}")) }
         kids.push(words("p", "faint", "Every agent here keeps these in mind, and so does whoever reads the next change.").keyed("kept"))
     }
+    let past: Vec<Node> = []
+    for (path, said) in m.screens { if path == "${r.base()}/past" { for l in said.split("\n") { let w = l.split("\t"); if w.len() == 4 { past.push(el("div", "set", [el("span", "grow", [text(w[3]), words("small", "", "${w[2]}, ${since(m.now, (std.text.parse_i64(w[1]) ?? 0) * 1000)}")]), words("code", "small", w[0])]).keyed("past ${w[0]}")) } } } }
+    if !past.is_empty() {
+        kids.push(words("h2", "", "Put on main past toron").keyed("past"))
+        kids.push(words("p", "mute", "By hand or by a program of its own. No check of toron's stood in front of it, and nobody was asked.").keyed("pastsay"))
+        for x in past { kids.push(x.clone()) }
+    }
     for p in prefs() { if p.key == "reader" { kids.push(pref_row(m, p, .Project(r.who.clone()))) } }
     if d.shown > 0 { kids.push(words("p", "faint", "So far: ${count(d.shown, "line", "lines")} shown, ${d.turned} turned round, ${d.fine} fine with you.").keyed("count")) }
     kids

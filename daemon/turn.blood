@@ -11,8 +11,8 @@ pub fn House.turn(mut h: House, now: i64, seat: u64, epoch: u64, what: str, said
     match what {
         "start" => {
             let text = "${h.world.brief(seat)}${h.others(seat)}"
-            // Words typed into a turn that is under way start none.
-            if !(h.world.seats[seat].at is .Busy) { h.tell(now, .TurnStart { seat, epoch })? }
+            // Words typed into a turn that is under way start none, and are given all the same.
+            if !(h.world.seats[seat].at is .Busy) { h.tell(now, .TurnStart { seat, epoch })? } else if h.world.news_for(seat) != "" { h.tell(now, .ToolEnd { seat, epoch })? }
             text
         }
         "tool" => {

@@ -57,10 +57,30 @@ priv fn owner_house() -> Option<str> needs { std.sys.Host } {
     .Some("${at_work(".")?}/.toron")
 }
 
+/// Whether this was started by an agent, over however many steps. What an agent leaves running by itself still has
+/// what its pane was given; and what cannot be told counts as one.
+pub fn by_an_agent() -> bool needs { std.sys.Process, std.sys.Env } {
+    if ["TORON_KEY", "TORON_SEAT", "TORON_PANE"].any({ v => std.sys.Env.var(v) is .Some(_) }) { return true }
+    let all: Vec<(str, str, bool)> = []
+    for l in (says(["/bin/ps", "-axo", "pid=,ppid=,command="], 5) ?? return true).split("\n") {
+        let w = [x.clone() for x in l.split(" ") if x != ""]
+        if w.len() > 2 { all.push((w[0].clone(), w[1].clone(), l.contains("toron seat"))) }
+    }
+    let at = "${std.sys.Process.pid()}"
+    loop {
+        let (_, up, seat) = all.find({ p => p.0 == at }) ?? return false
+        if seat { return true }
+        at = up.clone()
+    }
+}
+
+/// Where you open the app of this machine. An agent does not get the key along: it would be you there.
+fn app_link(c: Caller) -> str needs { std.sys.Process, std.sys.Env } { if by_an_agent() { "http://localhost:${c.port}" } else { "http://localhost:${c.port}/?key=${c.key}" } }
+
 /// Its daemon.
 priv fn owner_door() -> Option<Caller> needs { std.sys.Host } {
-    // A seat has a voice of its own.
-    if std.sys.Env.var("TORON_KEY") is .Some(_) { return .None }
+    // A seat has a voice of its own, also when it put its key aside.
+    if by_an_agent() { return .None }
     if elsewhere() is .Some(f) { return door_to(f) }
     let text = std.sys.Fs.read_text("${owner_house() ?? return .None}/door") ?? return .None
     let i = std.text.find(text, " ") ?? return .None

@@ -34,6 +34,7 @@ test "the terminal inbox shows what needs you, and a key answers it" {
     assert p.key("3") is .None && p.key("\u{1b}") is .None
     told(mut p, 6, p.key("2") ?? .Shown)
     assert p.w.asks[1].end == .Paid("right")
+    told(mut p, 7, .ToolEnd { seat: 1, epoch: 1 })
     told(mut p, 7, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "gone" })
     assert p.page(8, 80).contains("Done today") && !p.page(90_000_000, 80).contains("Done today")
 }

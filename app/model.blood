@@ -131,6 +131,8 @@ pub struct Model {
     streams: Vec<Stream> = []
     /// What the panes on screen show.
     screens: Vec<(str, str)> = []
+    /// When each was last asked for.
+    asked_at: Vec<(str, i64)> = []
     form: Option<Form> = .None
     /// The routine that is being made or changed. When a captain of its own does it, that is in `form`.
     plot: Option<Plot> = .None
@@ -424,14 +426,25 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
 }
 
 /// What this page wants to look at every now and then.
-pub fn Model.polls(m: Model) -> Vec<str> {
-    let .Thread { room, ask } = m.at else { return [] }
-    let r = m.room_of(room)
-    let .Some(t) = r.thread(ask) else { return [] }
+pub fn Model.polls(mut m: Model) -> Vec<str> {
     let out: Vec<str> = []
-    if r.stands(t, r.waits()) != .Done { out.push("${r.base()}/now") }
+    // Everything else at work is asked for now and then: the list says who has gone silent.
+    for r in m.rooms { if m.due("${r.base()}/now") && r.world.seats.any({ s => s.at is .Busy }) { out.push("${r.base()}/now") } }
+    if m.at.clone() is .Settled { room } { for r in m.rooms { if (room == "" || room == r.who) && m.due("${r.base()}/past") { out.push("${r.base()}/past") } } }
+    let .Thread { room, ask } = m.at else { return out }
+    let r = m.room_of(room)
+    let .Some(t) = r.thread(ask) else { return out }
+    if r.stands(t, r.waits()) != .Done && !out.contains("${r.base()}/now") { out.push("${r.base()}/now") }
     if m.panel && m.tab is .Panes { if !r.acts(m).is_empty() { out.push("${r.base()}/act") }; for s in r.seats_of(t) { if out.len() < 5 { out.push("${r.base()}/pane/$s") } } }
     out
+}
+
+/// Whether `path` was not asked for in a while; it is now.
+priv fn Model.due(mut m: Model, path: str) -> bool {
+    if m.asked_at.any({ x => x.0 == path && m.now >= x.1 && m.now - x.1 < 10_000 }) { return false }
+    m.asked_at.retain({ x => x.0 != path })
+    m.asked_at.push((path.clone(), m.now))
+    true
 }
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
@@ -472,6 +485,8 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
     m.asked.retain({ x => x.0 != id })
     let .Some(about) = about else { return }
     if !ok { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
+    // The machine it is for sleeps, or cannot be reached.
+    if ok && text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
     match about {
         .Words { to, text: words } => if !ok && m.draft(to) == "" { m.set_draft(to, words) }
         .Wish { hub, wish } => if ok { m.granted(hub, wish, std.json.decode<core.Done>(text) ?? core.Done.No { why: "the answer makes no sense here" }) } else if m.dialog.clone() is .Some(d) { d.busy = ""; m.dialog = .Some(d) }
@@ -610,6 +625,15 @@ fn Room.needs(r: Room, t: Vec<u64>) -> Vec<u64> {
     out
 }
 
+/// The same, each as something that is there once: a question that you asked back about is another one when it
+/// waits for you again.
+fn Room.calls(r: Room, t: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in r.needs(t) { let below: u64 = 0; for x in r.world.asks { if x.parent == .Some(a) { below += 1 } }; out.push("$a.$below") }
+    if r.job(t) is .Some(j) { let run = r.world.jobs[j].run; for i in run.stuck() { if run.at[i] is .Stuck { nth, .. } { out.push("step$i.$nth") } } }
+    out
+}
+
 /// What you asked that waits for you now, for looking at many threads at once.
 fn Room.waits(r: Room) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -652,6 +676,13 @@ fn Room.seats_of(r: Room, t: Vec<u64>) -> Vec<u64> {
     out
 }
 
+/// Whether an agent that is at work for it has not said a word for long.
+fn Room.quiet(r: Room, t: Vec<u64>) -> bool {
+    r.now.any({ x => x.1.quiet > 0 && x.0 < r.world.seats.len() && r.world.seats[x.0].at is .Busy && r.at_it(t, x.0) })
+}
+/// Whether `seat` owes something in it.
+priv fn Room.at_it(r: Room, t: Vec<u64>, seat: u64) -> bool { for a in 0..r.world.asks.len() { if r.world.asks[a].to == .Some(seat) && r.world.open(a) && t.contains(r.world.root(a)) { return true } }; false }
+
 /// Whose thread it is, while that one is here.
 fn Room.captain_of(r: Room, t: Vec<u64>) -> Option<u64> {
     // What a workflow asks of you is yours, and its thread still the captain's.
@@ -682,7 +713,7 @@ fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
             let tier: i64 = match order { "new" => 0, "project" => (m.rooms.len() - i).to_i64() * 4, _ => match how { .Ask => 2, .Work => 1, .Done => 0 } }
             if order != "project" { tier += top * 4 }
             if more.pin { tier += 4000 }
-            let key = std.num.max(m.rooms[i].moved(t), if more.later <= m.now { more.later } else { 0 }) + tier * 1_000_000_000_000_000
+            let key = std.num.max(m.rooms[i].moved(t), m.woke(m.rooms[i], t) ?? 0) + tier * 1_000_000_000_000_000
             let at = out.len()
             while at > 0 && rank[at - 1] < key { at -= 1 }
             let _ = try out.insert(at, (i, t.clone(), how))
@@ -692,8 +723,9 @@ fn Model.threads(m: Model) -> Vec<(u64, Vec<u64>, How)> {
     out
 }
 
-/// What you noted on a thread: its name, that it stays on top, and until when you do not want to see it.
-struct Notes { name: str = "", pin: bool = false, later: i64 = 0 }
+/// What you noted on a thread: its name, that it stays on top, until when you do not want to see it, and what
+/// needed you in it when you said so.
+struct Notes { name: str = "", pin: bool = false, later: i64 = 0, off: Vec<str> = [] }
 
 fn Model.notes(m: Model, r: Room, first: u64) -> Notes {
     let n = Notes {}
@@ -701,7 +733,7 @@ fn Model.notes(m: Model, r: Room, first: u64) -> Notes {
     let front = "${r.id}/$first/"
     for x in s.marks {
         if !x.key.starts_with(front) { continue }
-        match x.key[front.len()..] { "name" => n.name = x.value.clone(), "pin" => n.pin = true, "later" => n.later = std.text.parse_i64(x.value) ?? 0, _ => {} }
+        match x.key[front.len()..] { "name" => n.name = x.value.clone(), "pin" => n.pin = true, "later" => { let at = x.value.split(" "); n.later = std.text.parse_i64(at[0]) ?? 0; n.off = at[1..].to_vec() }, _ => {} }
     }
     n
 }
@@ -720,13 +752,21 @@ fn Model.is_away(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
     days > 0 && mark != "kept" && m.now - r.moved(t) > days * 86_400_000 && !m.notes(r, t[0]).pin
 }
 
-/// Whether you do not want to see it before some time that has not come.
-fn Model.is_later(m: Model, r: Room, first: u64) -> bool { m.notes(r, first).later > m.now }
+/// When a thread that you put off is back: at its time, or as soon as something new in it needs you. What was
+/// there when you put it off stays off with it. Nothing while it is off.
+fn Model.woke(m: Model, r: Room, t: Vec<u64>) -> Option<i64> {
+    let n = m.notes(r, t[0])
+    if n.later == 0 { return .None }
+    if r.calls(t).any({ c => !n.off.contains(c) }) { .Some(r.moved(t)) } else if n.later <= m.now { .Some(n.later) } else { .None }
+}
+
+/// Whether you do not want to see it now.
+fn Model.is_later(m: Model, r: Room, t: Vec<u64>) -> bool { m.notes(r, t[0]).later != 0 && m.woke(r, t) is .None }
 
 /// How many threads wait for you.
 pub fn Model.waiting(m: Model) -> u64 {
     let n: u64 = 0
-    for (i, t, how) in m.threads() { if how is .Ask && !m.is_later(m.rooms[i], t[0]) { n += 1 } }
+    for (i, t, how) in m.threads() { if how is .Ask && !m.is_later(m.rooms[i], t) { n += 1 } }
     n
 }
 
@@ -747,7 +787,7 @@ pub fn Model.ended(m: Model) -> Vec<str> {
 /// What to call you with: whose word it is, and the newest question.
 pub fn Model.call(m: Model) -> Vec<str> {
     for (i, t, how) in m.threads() {
-        if !(how is .Ask) || m.is_later(m.rooms[i], t[0]) { continue }
+        if !(how is .Ask) || m.is_later(m.rooms[i], t) { continue }
         let r = m.rooms[i]
         let a = r.needs(t)[0]
         let who = r.name_of(if r.world.planned(a) { r.world.asks[a].to } else { r.world.asker(a) })
@@ -764,4 +804,24 @@ pub fn Model.shown(mut m: Model) {
         if r.thread(ask) is .Some(t) { for a in r.needs(t) { if top is .None && r.world.asks[a].to == .Some(core.YOU) { top = .Some((room.clone(), a)) } } }
     }
     if top != m.top { m.top = top; m.top_at = m.now }
+    // One that you put off and that is back has been seen now, and stays.
+    if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && m.woke(r, t) is .Some(_) { m.remember(r.hub, "${r.id}/${t[0]}/later", "") } }
+}
+
+/// Has the app of `hub` keep a note, which counts here from now on.
+fn Model.remember(mut m: Model, hub: str, key: str, value: str) {
+    let h = m.hub(hub)
+    if m.hubs[h].state.clone() is .Some(s) {
+        s.marks.retain({ x => x.key != key })
+        if value != "" { s.marks.push(core.Mark { key: key.clone(), value: value.clone() }) }
+        m.hubs[h].state = .Some(s)
+    }
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: key.clone(), value: value.clone() })), .Any)
+}
+
+/// Words that another machine would not have when they got there: where each is noted, and what it says.
+fn Model.returned(m: Model) -> Vec<(str, str, core.Returned)> {
+    let out: Vec<(str, str, core.Returned)> = []
+    for h in m.hubs { if h.state.clone() is .Some(s) { for x in s.marks { if x.key.starts_with("back/") { out.push((h.label.clone(), x.key.clone(), std.json.decode<core.Returned>(x.value) ?? continue)) } } } }
+    out
 }

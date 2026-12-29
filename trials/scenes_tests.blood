@@ -168,7 +168,7 @@ test "a captain's own crew comes when there is work for it, knows its words, and
     let ada = h.seat("ada")
     let _ = h.ask(.Some(1), "goal")?
     assert ada.start()?.contains("No new files") && h.world()?.seats.len() == 2
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\"},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\"}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(20_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     for name in crew_of(h.world()?, 1) { let one = h.seat(name); let told = one.start()?; assert told.contains("No new files") && told.contains(" is ten") }
     // Who is at it stays when there are to be none, and goes with the captain.
@@ -188,7 +188,7 @@ test "a crew of two kinds, one of which does not start: the other does its work"
     let ada = h.seat("ada")
     let _ = h.ask(.Some(1), "goal")?
     let _ = ada.start()?
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\"}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(60_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     let w = h.world()?
     assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
@@ -297,7 +297,7 @@ test "a plan: nobody starts before you say so, and what you leave out never does
     let bo = h.join("bo")?
     let _ = h.cmd(["ask", "Queue edits", "--plan"])
     assert ada.start()?.contains("plan")
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\"},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\"}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\",\"stays\":true}]}")
     let _ = ada.turn("rest", 1)
     assert h.status().contains("toron go 0") && !until(1_500, { => there("${bo.file}.env0") })
     let _ = h.cmd(["drop", "2"])
@@ -511,11 +511,24 @@ test "what lands is read, a day of it comes to you without what is no longer tru
     assert w.asks.len() == 1 && w.asks[0].to == .Some(1) && w.asks[0].text.contains("I want this instead: sooner") && w.decisions.all.len() == 1
 } }
 
+test "what lands past toron is named by the daemon, and what it landed itself is not" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    let _ = bo.land(a, "one = 1\n", "one = 10\n")
+    assert until(10_000, { => h.paid(a) ?? false })
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "By hand"])
+    let said = h.call("/past") catch { _ => "" }
+    assert said.contains("\tyou\tBy hand\n") && !said.contains("one is ten") && said.split("\n").len() == 2
+} }
+
 /// What came up to you from below ask `a`.
 priv fn came_up(w: core.World, a: u64) -> str { for x in w.asks { if x.parent == .Some(a) && x.to == .Some(core.YOU) { return x.text.clone() } }; "" }
 
 /// The names of those who work for captain `c`.
-priv fn crew_of(w: core.World, c: u64) -> Vec<str> { [s.name.clone() for s in w.seats if s.of == .Some(c) && !(s.at is .Gone)] }
+fn crew_of(w: core.World, c: u64) -> Vec<str> { [s.name.clone() for s in w.seats if s.of == .Some(c) && !(s.at is .Gone)] }
 
 /// Whether the one agent there is shows as `word` before long.
 priv fn House.shows(h: House, word: str) -> bool needs { std.sys.Host } { until(10_000, { => let w = h.world() catch { _ => return false }; w.is(1) == word }) }
@@ -633,13 +646,19 @@ test "somebody from outside leads, looks in when they like, and misses nothing" 
     rest(1_500)
     assert h.status().contains("duet  ") && h.pids("toron chair").len() > 0
     assert h.cmd(["as", "duet", "news", "10"]).said.contains("a door for the cat")
-    assert h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut the hole\",\"check\":\"true\"}]}"]).ok && h.status().contains("cut the hole")
+    assert h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut the hole\",\"check\":\"true\",\"stays\":true}]}"]).ok && h.status().contains("cut the hole")
     // It waits, toron dies under it, and what came meanwhile is there afterwards, once.
     assert h.cmd(["drop", "1"]).ok || h.cmd(["as", "duet", "drop", "{\"ask\":1,\"why\":\"no saw\"}"]).ok
     h.kill()
     assert h.cmd(["up"]).ok && h.cmd(["say", "0", "a small one"]).ok
     assert until(20_000, { => h.cmd(["as", "duet", "news", "5"]).said.contains("a small one") })
-    assert h.cmd(["as", "duet", "answer", "{\"ask\":2,\"ok\":true,\"text\":\"small it is\"}"]).ok && h.cmd(["as", "duet", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"it is in\"}"]).ok
+    assert h.cmd(["as", "duet", "answer", "{\"ask\":2,\"ok\":true,\"text\":\"small it is\"}"]).ok
+    // That its work was dropped it has not heard yet: that comes first.
+    let first = h.cmd(["as", "duet", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"it is in\"}"])
+    assert !first.ok && first.said.contains("dropped, ask 1")
+    // It reads that.
+    rest(1_000)
+    assert h.cmd(["as", "duet", "answer", "{\"ask\":0,\"ok\":true,\"text\":\"it is in\"}"]).ok
     // It waits while its pane goes away and comes back.
     let _ = h.run(["sh", "-c", "toron as duet </dev/null >\"${h.top}/heard\" 2>&1 &"])
     rest(500)
@@ -664,4 +683,52 @@ test "with the app closed an agent brings its toron back, and not where you ende
     assert h.cmd(["down"]).ok && until(10_000, { => h.pids("toron seat").is_empty() })
     rest(12_000)
     assert (try h.call("/world")) is .Err(_) && read(log).contains("ends, as you wanted")
+} }
+
+test "undo: what landed is taken out again as work of its own, and what landed after it stays" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let a = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    let _ = bo.land(a, "one = 1\n", "one = 10\n")
+    assert until(20_000, { => h.paid(a) ?? false })
+    let b = h.ask(.Some(1), "two is twenty", work("grep -q 'two = 20' words.txt"))?
+    let _ = bo.turn("rest", 5)
+    let _ = bo.land(b, "two = 2\n", "two = 20\n")
+    assert until(20_000, { => h.paid(b) ?? false })
+    let _ = h.cmd(["undo", "$a"])
+    let back = h.world()?.asks.len() - 1
+    assert back > b && bo.turn("rest", 5).contains("one")
+    let _ = bo.land(back, "one = 10\n", "one = 1\n")
+    assert until(20_000, { => h.paid(back) ?? false })
+    let there = h.git(["show", "main:words.txt"])
+    assert there.contains("one = 1\n") && there.contains("two = 20")
+} }
+
+test "a verifier tries what is done before you hear of it, and what it finds wrong goes back" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/mine", "#!/bin/sh\nexec me ${h.top}/$$TORON_SEAT\n")?
+    let _ = h.cmd(["captain", "ada", "sh:mine", "--crew", "1", "sh:mine", "--verifier", "sh:mine"])
+    let ada = h.seat("ada")
+    let _ = h.ask(.Some(1), "goal")?
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"grep -q 'one = 10' words.txt\"}]}")
+    assert until(20_000, { => (h.world() ?? core.World.new()).seats.len() == 4 })
+    let w = h.world()?
+    let (crew, vic) = if w.seats[2].role is .Verifier { (h.seat(w.seats[3].name), h.seat(w.seats[2].name)) } else { (h.seat(w.seats[2].name), h.seat(w.seats[3].name)) }
+    let _ = crew.start()?
+    let _ = crew.land(1, "one = 1\n", "one = 10\n")
+    assert until(20_000, { => h.paid(1) ?? false })
+    let _ = ada.turn("rest", 5)
+    let _ = ada.answer(0, "One is ten now")
+    let t = h.world()?.asks.len() - 1
+    assert t > 1 && !h.paid(0)? && vic.start()?.contains("One is ten now")
+    let _ = vic.tool("answer", "{\"ask\":$t,\"ok\":false,\"text\":\"It says so nowhere\"}")
+    assert !h.paid(0)? && ada.turn("rest", 5).contains("It says so nowhere")
+    let _ = ada.answer(0, "It does, in words.txt")
+    let _ = vic.turn("rest", 5)
+    let _ = vic.answer(h.world()?.asks.len() - 1, "I read it there")
+    assert until(20_000, { => h.paid(0) ?? false })
 } }

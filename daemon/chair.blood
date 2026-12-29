@@ -31,9 +31,16 @@ pub fn speak_as(args: Vec<str>) -> u8 needs { std.sys.Host } {
     if words.is_empty() { words.push("news") }
     let left = if words[0] == "news" && words.len() > 1 { (std.text.parse_u64(words[1]) ?? 0).to_i64() * 1000 } else { 0 }
     let gone = ""
+    let since = now_ms()
     loop {
         if away() is .Some(_) { if speak_there(name, words) is .Some(code) { return code } }
-        let file = "${owner_house() ?? return failed("toron: there is no toron at work here")}/seats/$name/chair"
+        // Between two machines it is for a moment on neither.
+        let .Some(house) = owner_house() else {
+            if now_ms() - since > 5_000 { return failed("toron: there is no toron at work here") }
+            std.time.sleep(std.time.millis(200))
+            continue
+        }
+        let file = "$house/seats/$name/chair"
         // It may just be starting, or be back in another pane after its terminal went away.
         let seat = ""
         let ends = now_ms() + if gone == "" { 5_000 } else { 60_000 }
@@ -104,11 +111,19 @@ pub fn chair(c: Caller, args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
     if args.len() != 2 || !tool_list(true).any({ t => t.name == args[0] }) { return failed("toron: toron as ${w.name} help") }
     let from = now_ms()
-    let said = w.use_tool(c, args[0], args[1])
+    let said = w.hears(c, w.use_tool(c, args[0], args[1]))
     let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: from, id: "$from", kind: "tool", name: args[0].clone(), given: args[1].clone(), text: said.text.clone(), ms: now_ms() - from }))
     w.shows("\u{2192} ${args[0]} ${args[1]}\n${said.text}")
     say("${said.text}\n")
     if said.bad { 1 } else { 0 }
+}
+
+/// One that was turned away while something waited for it has its turn now, and what that is.
+pub fn Works.hears(w: Works, c: Caller, said: Said) -> Said needs { std.sys.Host } {
+    if !said.bad || w.stand() != "there" { return said.clone() }
+    w.stands("turn")
+    let news = c.start() catch { _ => { w.stands("there"); return said.clone() } }
+    Said { text: "${said.text.split("\n\n")[0]}\n\n${news.trim()}", bad: true }
 }
 
 /// Ends the turn, waits for the next one and starts it, for no longer than `ms` when that is not 0. Empty when
