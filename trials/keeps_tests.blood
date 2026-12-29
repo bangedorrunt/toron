@@ -169,3 +169,28 @@ test "an agent asks for a key and gets it past the conversation, and an automati
     assert h.cmd(["answer", "$q", "1"]).ok && h.world()?.routines.len() == 1 && h.world()?.routines[0].name == "Mail"
     let _ = a
 } }
+
+test "what toron did and what it turned away is written down, for the app and for each project" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let _ = h.ask(.Some(1), "a door")?
+    let _ = bo.start()?
+    assert bo.tool("answer", "{\"ask\":7,\"ok\":true,\"text\":\"x\"}").contains("no such ask")
+    let diary = "${h.repo}/.toron/diary"
+    let said = read(diary)
+    assert said.contains("starts bo, session 1") && said.contains("bo's answer was turned away: There is no such ask or seat.")
+    let app = h.app()?
+    let mine = "${app.house.top}/home/.toron/diary"
+    assert read(mine).contains("is at work, http://localhost:")
+    // A page that breaks leaves one line, however long and however often in a moment.
+    let _ = app.says("/broke", .Some("it ended. Error: too much\n  at here\n${"x".repeat(5_000)}"))
+    let _ = app.says("/broke", .Some("once more"))
+    assert read(mine).contains("a page broke: it ended. Error: too much | at here | xxx") && !read(mine).contains("once more") && read(mine).len() < 3_000
+    // What could not be done says what, and not what went with it.
+    let (_, no) = app.says("/wish", .Some(std.json.encode(core.Wish.Sign { to: "nobody here", say: "a-secret-code" })))
+    assert no.contains("No") && read(mine).contains("could not do Sign: ") && !read(mine).contains("a-secret-code")
+    let (_, how) = app.says("/wish", .Some(std.json.encode(core.Wish.Health {})))
+    let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail Broken { why: how } }
+    assert health.log.contains("a page broke: it ended")
+} }

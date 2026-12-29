@@ -90,9 +90,15 @@ function place(root, node) {
 
 // ---- the app ------------------------------------------------------------------------------------
 
-/// `out` gets what the app asks of a daemon; the other hooks are set on what this gives back.
-export async function open(wasm, root, out) {
-  const { instance: { exports: e } } = await WebAssembly.instantiate(wasm, {})
+/// `out` gets what the app asks of a daemon; the other hooks are set on what this gives back. `broke` hears why the app
+/// ended, if it does: what it says after that is worth nothing, so it is asked for nothing more.
+export async function open(wasm, root, out, broke) {
+  const { instance: { exports } } = await WebAssembly.instantiate(wasm, {}), e = {}
+  let ended = null
+  for (const [name, x] of Object.entries(exports)) e[name] = typeof x !== 'function' ? x : (...a) => {
+    if (ended) throw ended
+    try { return x(...a) } catch (why) { broke?.(ended = why, true); throw why }
+  }
   e.__wasm_call_ctors?.()
   const app = e.page_open(), came = Date.now()
   const lend = (texts, use) => {
@@ -144,6 +150,7 @@ export async function open(wasm, root, out) {
     beside: text => tell('beside', text),
     kept: text => tell('kept', text),
     made: build => tell('made', build),
+    from: host => tell('from', host),
     recall: text => tell('recall', text),
     saved: () => read(e.page_saved(app)),
     reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
@@ -333,6 +340,30 @@ async function ask(app, { id, path, body, once }) {
   app.reply(id, !!res?.ok, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
 }
 
+// Something here broke. toron writes down what, since nobody looks into the browser of a phone; and where the page cannot
+// go on it says so, and opens again at a press with all that this browser keeps.
+let told = 0
+function broken(why, ends) {
+  if (told++ < 5) fetch('broke', { method: 'POST', body: `${ends ? 'it ended' : 'it goes on'}. ${why?.stack ?? why} (${navigator.userAgent})`.slice(0, 2000) }).catch(() => {})
+  if (!ends || document.querySelector('.broke')) return
+  // What it had may be why.
+  had.drop()
+  const store = use => { try { return use() } catch { return null } }
+  const twice = Date.now() - (store(() => sessionStorage.broke) ?? 0) < 60000
+  store(() => sessionStorage.broke = Date.now())
+  const at = document.body.appendChild(make(['div', { class: 'veil lock broke' }, [['div', { class: 'dlg g thick', role: 'alertdialog', 'aria-label': 'This page broke' }, [
+    ['div', { class: 'bd mid' }, [['b', {}, ['This page broke']], ['p', { class: 'mute' }, ['Your agents work on without it, and what you wrote is kept.' + (twice ? ' It broke twice now. If it does so again, open it without the words that you did not send.' : '')]],
+      ['details', {}, [['summary', { class: 'faint' }, ['What went wrong']], ['pre', { class: 'pane' }, [String(why?.stack ?? why)]]]]]],
+    ['div', { class: 'ft' }, [...twice ? [['button', { class: 'btn', 'data-afresh': '' }, ['Open without my words']]] : [], ['button', { class: 'btn main' }, ['Open it again']]]]]]]]))
+  at.addEventListener('click', ev => {
+    const b = ev.target.closest('button')
+    if (!b) return
+    if ('afresh' in b.dataset) store(() => localStorage.removeItem('toron'))
+    location.reload()
+  })
+  at.querySelector('.main').focus()
+}
+
 // ---- together -----------------------------------------------------------------------------------
 
 if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
@@ -341,7 +372,9 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   down.className = 'off-line'; down.setAttribute('role', 'status')
   const tell = why => { if (down.textContent !== why) down.textContent = why }
   let app
-  app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x))
+  addEventListener('error', ev => { if (ev.error) broken(ev.error) })
+  addEventListener('unhandledrejection', ev => broken(ev.reason))
+  app = await open(await (await fetch('app.wasm')).arrayBuffer(), root, x => ask(app, x), broken).catch(why => { broken(why, true); throw why })
   // Drafts and how you like it stay in this browser, if it lets them.
   const store = use => { try { return use(localStorage) } catch { return null } }
   const was = store(s => s.getItem('toron'))
@@ -349,6 +382,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   // It opens with what it had, unless that is of another build.
   const build = document.body.dataset.build ?? '', before = build && await had.get()
   app.made(build)
+  if (!/^(localhost|127(\.\d+){3}|\[::1\]|.+\.localhost)$/.test(location.hostname)) app.from(location.hostname.replace(/^\[|\]$/g, ''))
   app.heard = before?.build === build && app.recall(before.text) ? before.at : 0
   let spot = null
   const save = () => { if (build && app.heard && spot !== app.spot()) { spot = app.spot(); had.put({ build, at: app.heard, text: app.saved() }) } }

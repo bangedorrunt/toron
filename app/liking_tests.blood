@@ -39,7 +39,7 @@ test "keys do what they say: another look, what it took, the parts of the page, 
 
 test "a key goes to the first command that has something to do there, and what a project has to run can have one" {
     let m = some_said([("Do", "Done")])?
-    m.hubs[0].state = .Some(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "acts"), value: "=Start: npm run dev\nTry it: npm test" }] })
+    m.hubs[0].holds(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "acts"), value: "=Start: npm run dev\nTry it: npm test" }] })
     assert m.keyed_things().any({ c => c.id == "act/Try it" })
     m.sets("key/act/Try it", "mod+shift+u")
     assert m.key("mod+shift+u") == .Some(.Act { room: "1", name: "Try it" })
@@ -199,7 +199,7 @@ test "what began, needs you or ended is said once, and rings only if you want th
 test "a project shows its picture, and only one that toron made of what you chose" {
     let m = some_said([("Do", "Done")])?
     for (value, shows) in [("=data:image/png;base64,iVBORw0KGgo=", true), ("=https://elsewhere/x.png", false), ("=data:image/svg+xml,<svg/>", false)] {
-        m.hubs[0].state = .Some(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "picture"), value: value.clone() }] })
+        m.hubs[0].holds(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "picture"), value: value.clone() }] })
         assert (stands_there(view(m), { e => e.tag == "img" && e.attr("class") == .Some("sq") }) is .Some(_)) == shows
     }
 }

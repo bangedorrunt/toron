@@ -71,6 +71,14 @@ priv fn is_outside(claude: Vec<str>) -> bool needs { std.sys.Process } {
     said.stdout.replace(" ", "").contains("\"loggedIn\":false")
 }
 
+/// Who somebody is that comes in here by SSH as the one toron runs as; nobody when no way in is open. With Tailscale's own
+/// SSH none is needed.
+priv fn login_here() -> str needs { std.sys.Host } {
+    let open = (try std.sys.Net.connect(std.sys.SocketAddr.localhost(22u16), .Some(std.os.Timespec { sec: 2, nsec: 0 })))
+    let there = match move open { .Ok(fd) => { std.sys.Net.close_quiet(move fd); true }, .Err(_) => (says(["tailscale", "debug", "prefs"], 5) ?? "").replace(" ", "").contains("\"RunSSH\":true") }
+    if there { (says(["id", "-un"]) ?? "").trim() } else { "" }
+}
+
 priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refused } {
     let _ = ran(dir, ["git", "init", "-q", "-b", "main"])?
     let _ = ran(dir, ["git", "add", "-A"])?
@@ -219,7 +227,7 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             // Claude Code says so itself, and the others need nobody to be signed in.
             let outside: Vec<str> = []
             if harnesses.contains("claude") && is_outside(harness_here("claude")) { outside.push("claude") }
-            .Here { outside, me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
+            .Here { outside, login: login_here(), me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
         }
     }
 }
@@ -248,6 +256,8 @@ fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails {
 pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
     let d = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return failed("toron: not something to do") }
     let done = grant(d) catch { Refused { why } => core.Done.No { why } }
+    // Only what was wished for: what goes with it may be nobody's business.
+    if done is .No { why } { notes(app_home(), std.time.wall_ns() / 1_000_000, "could not do ${std.json.encode(d).split("\"")[1]}: $why") }
     say("${std.json.encode(done)}\n")
     0
 }

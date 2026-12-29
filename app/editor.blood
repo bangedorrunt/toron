@@ -1,0 +1,91 @@
+/// Your editor: a link that opens a project or a file of it there, also when that is on another machine, by SSH.
+namespace app
+
+/// Where the machine of a project is for an editor on the device you look from.
+@derive(Eq)
+enum Seen {
+    /// It is the same one.
+    Here
+    By { host: str, user: str }
+    /// Nothing leads there by SSH.
+    Nowhere
+}
+
+fn Model.seen_from(m: Model, r: Room) -> Seen {
+    let login = if m.hubs[m.hub(r.hub)].have is .Some(x) && r.hub == m.hubs[m.hub(r.hub)].label { x.login.clone() } else { "" }
+    if r.hub == "" { return if m.from == "" { .Here } else if login == "" { .Nowhere } else { .By { host: m.from.clone(), user: login } } }
+    let .Some(s) = m.hubs[m.hub("")].state.clone() else { return .Nowhere }
+    for x in s.machines {
+        if x.label != r.hub { continue }
+        // What leads there by SSH already does so for an editor too.
+        for w in x.ways { if w.starts_with("ssh://") { let (user, host) = door_in(w); return .By { host, user: if user == "" { login } else { user } } } }
+        for w in x.ways { if login != "" { let (_, host) = door_in(w); return .By { host, user: login } } }
+    }
+    .Nowhere
+}
+/// Who and where of an address.
+fn door_in(at: str) -> (str, str) {
+    let rest = if at.contains("://") { at.split("://")[1].clone() } else { at.clone() }
+    rest = rest.split("/")[0].clone()
+    let user = ""
+    if rest.contains("@") { let p = rest.split("@"); user = p[0].clone(); rest = p[p.len() - 1].clone() }
+    // In brackets there is an address with colons of its own.
+    if rest.starts_with("[") { return (user, rest.split("]")[0].replace("[", "")) }
+    (user, if rest.split(":").len() == 2 { rest.split(":")[0].clone() } else { rest })
+}
+
+/// What opens the project, or a file of it, in your editor; empty when it can't be opened from here.
+fn Model.editor_at(m: Model, r: Room, path: str, line: u64 = 0) -> str {
+    let to = m.pref("editor")
+    if to == "none" || to == "" { return "" }
+    let whole = "${r.path}${if path == "" { "" } else { "/$path" }}"
+    match m.seen_from(r) {
+        .Nowhere => ""
+        .By { host, user } => opens_far(to, host, user, whole, path != "", line)
+        .Here => {
+            let at = steps_in(whole)
+            if to == "idea" { "idea://open?file=$at${if line > 0 { "&line=$line" } else { "" }}" } else { "$to://file$at${if line > 0 { ":$line" } else { "" }}" }
+        }
+    }
+}
+
+/// The link that opens `path` on another machine. VS Code and its kin take a folder unless a place in it follows, and a
+/// folder would take the place of the window that is open.
+pub fn opens_far(editor: str, host: str, user: str, path: str, file: bool, line: u64 = 0) -> str {
+    let place = path.replace("\\", "/")
+    if editor == "idea" {
+        let out = "jetbrains://gateway/ssh/environment?h=${in_form(host)}&launchIde=true&ideHint=IU&projectHint=${in_form(place)}"
+        return if user == "" { out } else { "$out&u=${in_form(user)}" }
+    }
+    let rooted = if place.starts_with("/") { place.clone() } else { "/$place" }
+    if editor == "zed" {
+        let c = std.bytes.of_str(path)
+        // Zed starts at the drive of the system.
+        if c.len() > 2 && (c[0] == 'C' || c[0] == 'c') && c[1] == ':' && (c[2] == '/' || c[2] == '\\') { rooted = rooted[3..].clone() }
+        return "zed://ssh/${if user == "" { "" } else { "${in_address(user)}@" }}${in_address(host)}${steps_in(rooted)}${if line > 0 { ":$line" } else { "" }}"
+    }
+    let to = if user == "" { host.clone() } else { "$user@$host" }
+    // What is in front of a plus counts as something else there, so such a name goes in as hex.
+    if to.contains("+") { to = core.hex(std.bytes.of_str("{\"hostName\":${std.json.encode(host)}${if user == "" { "" } else { ",\"user\":${std.json.encode(user)}" }}}")) }
+    "$editor://vscode-remote/ssh-remote+${in_address(to)}${steps_in(rooted)}${if file { ":${std.num.max(line, 1)}:1" } else { "?windowId=_blank" }}"
+}
+
+priv fn steps_in(path: str) -> str { std.text.join([in_address(p) for p in path.split("/")], "/") }
+/// As it stands in an address, and in the fields of one, where a space is a plus.
+priv fn in_address(s: str) -> str { signed(s, "-_.!~*'()") }
+priv fn in_form(s: str) -> str { signed(s, "-_.* ").replace(" ", "+") }
+priv fn signed(s: str, stay: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(s) {
+        if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || std.bytes.of_str(stay).any({ x => x == b }) { out.push_byte(b) } else { out.push_str("%${std.text.upper(core.hex([b]))}") }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A button that opens the project, or a file of it, in your editor, where it can.
+fn opens_in(m: Model, r: Room, path: str, line: u64 = 0) -> Node {
+    let at = m.editor_at(r, path, line)
+    if at == "" { return text("") }
+    let says = if m.seen_from(r) is .By { host, .. } { "Open in your editor, on $host" } else { "Open in your editor" }
+    el("a", "tool wide", [icon("code-xml")]).with("href", at).with("aria-label", says).with("title", says)
+}

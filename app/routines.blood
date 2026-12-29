@@ -130,8 +130,8 @@ fn when_words(when: str, twelve: bool = false) -> str {
 
 /// Puts routine `id` on the page, or a new one.
 fn Model.plot_of(mut m: Model, room: str, id: Option<u64>) {
-    let r = m.room_of(room)
     m.keys_of(room)
+    let r = m.room_of(room).to_owned()
     let p = Plot { room: room.clone(), id, set: core.Routine { name: "", words: "", zone: m.zone.clone(), plan: m.yes("plan") } }
     if id is .Some(i) {
         if i >= r.world.routines.len() { return }
@@ -204,7 +204,7 @@ fn Model.replot(mut m: Model, field: str, value: str) {
 
 fn Model.plotted(mut m: Model) {
     let .Some(p) = m.plot.clone() else { return }
-    let r = m.room_of(p.room)
+    let r = m.room_of(p.room).to_owned()
     p.set.name = p.set.name.trim()
     p.set.words = p.set.words.trim()
     if p.set.words == "" { return }

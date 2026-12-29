@@ -6,7 +6,7 @@ fn wanted(m: Model, r: Room, a: u64, want: core.Plea) -> Node {
     match want {
         .Key(name) => el("div", "ask", [
             words("div", "md q", "It needs a key: $name")
-            html("div", "md", r.asked[a].text)
+            html("div", "md", r.text_of(a))
             .El(El { tag: "input", attrs: [("class", "inp"), ("type", "password"), ("autocomplete", "off"), ("placeholder", "The key"), ("aria-label", "The key $name"), ("value", "")], on: [("change", .GiveKey { room: r.who.clone(), name: name.clone(), value: "" })] })
             words("small", "faint", "It goes straight to ${r.name} and into no conversation: what agents run finds it in its environment.")
             el("div", "btns", [no])

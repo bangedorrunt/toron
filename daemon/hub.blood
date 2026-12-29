@@ -72,6 +72,9 @@ priv struct Hub {
     posted_at: i64 = 0
     out_at: i64 = 0
     cleared_at: i64 = 0
+    /// When a page last said that it broke, and when what programs say was last cut to size.
+    broke: i64 = 0
+    trimmed_at: i64 = 0
     /// What is known of a newer toron, as its file has it, and since when this app is up.
     newer: str = ""
     up_at: i64 = 0
@@ -270,7 +273,7 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
             .Start => start(h.me, path) catch { Refused { why } => h.projects[i].stand = .No(why) }
             .Reason => h.projects[i].stand = .No(last_line(std.sys.Fs.read_text("$path/.toron/up.log") ?? "toron does not come up there"))
         }
-        if was != h.projects[i].stand { h.turn += 1 }
+        if was != h.projects[i].stand { h.turn += 1; notes(h.home, now, "${h.shelf.projects[i].name} ${standing_words(h.projects[i].stand)}") }
         // One that another toron looks after goes over to this one when nobody there is at work. It comes up again by itself.
         if h.projects[i].stand is .Up && now - h.turned_at > OVER_MS && h.projects[i].door is .Some(c) && (try std.json.decode<core.Place>(h.projects[i].said)) is .Ok(p) && p.rests && p.version != "" && p.version != core.VERSION {
             h.turned_at = now
@@ -310,11 +313,12 @@ fn Hub.look(mut h: Hub, now: i64) needs { std.sys.Host } {
         let up = h.machines[i].stand is .Up
         // Written down when it goes, and now and then while it is there.
         if up && now - h.shelf.machines[i].seen > SEEN_MS || !up && was is .Up { h.shelf.machines[i].seen = now; let _ = try h.save(); h.turn += 1 }
-        if was != h.machines[i].stand { h.turn += 1 }
+        if was != h.machines[i].stand { h.turn += 1; notes(h.home, now, "the machine $m ${standing_words(h.machines[i].stand)}${if h.machines[i].trip.stand is .No(why) { ": $why" } else { "" }}") }
     }
     h.send_out(now)
 }
 
+priv fn standing_words(s: core.Stand) -> str { match s { .Up => "is there", .Coming => "is not there and is looked for", .No(why) => "does not come: $why" } }
 priv fn Watched.standing(w: Watched) -> Standing { std.json.decode<Standing>(w.said) ?? Standing { need: 0 } }
 
 /// The projects here that are at work, or were a moment ago.
@@ -366,6 +370,7 @@ priv fn Hub.send_out(mut h: Hub, now: i64) needs { std.sys.Host } {
         let _ = try goes_on(h.home, [h.me.clone(), "move"], h.run("move.log"))
     }
     // Once a day, where you want that, what nobody needs goes.
+    if now - h.trimmed_at > 60_000 { h.trimmed_at = now; for e in std.sys.Fs.list(h.run("")) ?? [] { if e.name.ends_with(".log") { trims(h.run(e.name)) } } }
     if now - h.cleared_at > DAY_MS && core.set_of(h.shelf.marks, 0, "clear") == .Some("yes") { h.cleared_at = now; let _ = try goes_on(h.home, [h.me.clone(), "do", std.json.encode(core.Wish.Health { clear: true })], "/dev/null") }
     if h.up_at == 0 { h.up_at = now }
     // And once a day it looks for a newer toron, but not as soon as it is up.
@@ -519,6 +524,7 @@ priv const H_STEER: u32 = 16
 priv const H_PACK: u32 = 17
 priv const H_COMING: u32 = 18
 priv const H_SIGNED: u32 = 19
+priv const H_BROKE: u32 = 20
 priv const H_SAID: u32 = 114
 priv const H_ALERT: u32 = 115
 /// Somebody at this machine; the others count from 1.
@@ -537,6 +543,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/reach/{label}", H_REACH)?
         b.add(.Post, "/steer", H_STEER)?
         b.add(.Post, "/gone", H_GONE)?
+        b.add(.Post, "/broke", H_BROKE)?
         b.add(.Post, "/down", H_DOWN)?
         b.add(.Post, "/mark", H_MARK)?
         b.add(.Post, "/pair", H_PAIR)?
@@ -585,6 +592,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 h.shelf.guests.push(Kin { id: h.shelf.next, name: device(come.name), since: now_ms(), used: now_ms(), seal: seal_of(own) })
                 h.shelf.next += 1
                 h.turn += 1
+                notes(h.home, now_ms(), "a device came in: ${device(come.name)}")
                 h.save() catch { _ => return http.Outcome.Reply(http.Response.status(503)) }
                 http.Outcome.Reply(http.Response.status(200).with_header("Set-Cookie", ticket(port, own, req.header("origin") == .Some("https://$host"))))
             })
@@ -627,6 +635,15 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 goes_on("/", ["sh", "-c", "TORON_PATH=1 \"$$1\" do \"$$2\" >\"$$3.part\"; mv \"$$3.part\" \"$$3\"", "sh", me, text, file.clone()], "/dev/null") catch { Refused { why } => return .Reply(http.Response.text(500, why)) }
                 hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, what: .Wish(file) }) })
                 .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+            }
+            // A page broke: whoever looks for why finds it here, and not only in a browser that is closed by then. One that
+            // does so all the time fills nothing.
+            H_BROKE => {
+                let what = std.text.from_utf8_lossy(req.body_bytes()[..std.num.min(req.body_bytes().len(), 2_000)])
+                hub.with_mutex({ mut h =>
+                    if now_ms() - h.broke > 1_000 { h.broke = now_ms(); notes(h.home, now_ms(), "a page broke: $what") }
+                })
+                .Reply(http.Response.status(200))
             }
             H_REACH => {
                 let label = req.param(0) ?? ""
@@ -776,7 +793,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
 }
 
 /// Takes a project or a machine out of the app. Its files stay, and so does what a machine is at.
-fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     match part {
         .Project(id) => for i in 0..h.shelf.projects.len() {
             if h.shelf.projects[i].id != id { continue }
@@ -795,7 +812,7 @@ fn Hub.let_go(mut h: Hub, part: core.Part) needs { std.sys.Fs, std.sys.Net } fai
             let _ = try h.machines.remove(i)
             break
         }
-        .Guest(id) => h.shelf.guests.retain({ g => g.id != id })
+        .Guest(id) => { for g in h.shelf.guests { if g.id == id { notes(h.home, now_ms(), "${g.name} is let in no more") } }; h.shelf.guests.retain({ g => g.id != id }) }
         .Guests => h.shelf.guests = []
     }
     h.turn += 1
@@ -865,15 +882,17 @@ pub fn app(want: u16, web: str) -> u8 needs { std.sys.Host } {
     for _ in hub.shelf.projects { hub.projects.push(Watched {}) }
     for m in hub.shelf.machines { hub.machines.push(Watched { trip: core.Reached { label: m.label.clone() } }); if !m.off { hub.want(m.label) } }
     if (try std.sys.Fs.write_atomic("$home/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $home/door cannot be written, so toron will not find this app again") }
+    notes(home, now_ms(), "toron ${core.VERSION} is at work, http://localhost:$port")
     say("toron: open ${app_link(Caller { port, key: key.clone() })}\n")
     let all = std.sync.Shared.new_mutex<Hub>(move hub)
     defer all.release_mutex_with({ move h => { let _ = h } })
     let pipe = http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }
     provide { Hall(all, web), http.WorkerLane.None, http.SseHub.None, Care(all), http.LiteralLookup } {
         provide { http.PipeLane.Live(pipe) } {
-            try { server.run_on_signals(signals)? } catch { _ => return failed("toron: the app stopped") }
+            try { server.run_on_signals(signals)? } catch { _ => { notes(home, now_ms(), "ends: its server stopped"); return failed("toron: the app stopped") } }
         }
     }
+    notes(home, now_ms(), "ends, as it was told to")
     0
 }
 

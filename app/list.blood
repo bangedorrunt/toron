@@ -11,9 +11,7 @@ struct Undone { what: str, n: u64 = 1, was: Vec<Was> = [], draft: str = "", file
 struct Was { hub: str, key: str, was: str, now: str }
 
 fn Model.noted(m: Model, hub: str, key: str) -> str {
-    let .Some(s) = m.hubs[m.hub(hub)].state else { return "" }
-    for x in s.marks { if x.key == key { return x.value.clone() } }
-    ""
+    if m.hubs[m.hub(hub)].noted.get_view(key) is .Some(x) { x.to_owned() } else { "" }
 }
 
 /// Notes `value` there; `what` says for a moment that it was done, with a way back.
@@ -144,7 +142,7 @@ fn Model.does_all(mut m: Model, does: Does) {
     let left: u64 = 0
     for p in all {
         let .Thread { room, ask } = p.clone() else { continue }
-        let r = m.room_of(room)
+        let r = m.room_of(room).to_owned()
         let t = r.thread(ask) ?? continue
         let how = r.stands(t, r.waits())
         match does {
@@ -364,16 +362,19 @@ fn side(m: Model) -> Node {
     let away: Vec<Node> = []
     let later: Vec<Node> = []
     let (asks, out_of_view, earlier) = (0u64, 0u64, 0u64)
+    // What is folded is counted, and not drawn.
+    let (late, gone) = (0u64, 0u64)
+    let (late_shown, gone_shown) = (m.open.any({ k => k == "later" }), m.open.any({ k => k == "away" }))
     let all_shown = m.open.any({ k => k == "earlier" })
     let by_project = m.pref("order") == "project"
     let whose = ""
     for (i, t, how) in every {
         let r = m.rooms[i]
         let mark = m.mark(r, t)
-        if m.is_later(r, t) { if m.in_view(r) { later.push(card(m, r, t, how, mark)) }; continue }
+        if m.is_later(r, t) { if m.in_view(r) { late += 1; if late_shown { later.push(card(m, r, t, how, mark)) } }; continue }
         if how is .Ask { asks += 1; if !m.in_view(r) { out_of_view += 1 } }
         if !m.in_view(r) { continue }
-        if m.is_away(r, t, how) { away.push(card(m, r, t, how, "away")); continue }
+        if m.is_away(r, t, how) { gone += 1; if gone_shown { away.push(card(m, r, t, how, "away")) }; continue }
         if by_project && whose != r.who && !m.notes(r, t[0]).pin { whose = r.who.clone(); open.push(project_head(m, r, every)) }
         if !m.is_in_list(r, t, how) { continue }
         let here = m.at == .Thread { room: r.who.clone(), ask: t[0] }
@@ -401,10 +402,9 @@ fn side(m: Model) -> Node {
     let threads: Vec<Node> = [el("div", "sec", head).keyed("head")]
     for n in move open { threads.push(n) }
     if earlier > 0 || all_shown { threads.push(btn(if all_shown { "Show fewer" } else { "Show $earlier earlier" }, "sm ghost", .Fold("earlier")).keyed("earlier")) }
-    for (key, name, some) in [("later", "Later", later), ("away", "Put away", away)] {
-        if some.is_empty() { continue }
-        let on = m.open.any({ k => k == key })
-        threads.push(el("button", "sec", [text(name), words("span", "num", "${some.len()}")]).with("aria-expanded", if on { "true" } else { "false" }).when("click", .Fold(key.clone())).keyed(key))
+    for (key, name, some, n, on) in [("later", "Later", later, late, late_shown), ("away", "Put away", away, gone, gone_shown)] {
+        if n == 0 { continue }
+        threads.push(el("button", "sec", [text(name), words("span", "num", "$n")]).with("aria-expanded", if on { "true" } else { "false" }).when("click", .Fold(key.clone())).keyed(key))
         if on { for n in some { threads.push(n.clone()) } }
     }
     let all: Vec<Node> = [el("div", "sec", [text("Captains"), tool("plus", "New captain", if m.rooms.is_empty() { .Ask { kind: .Add, hub: "", back: false } } else { .Go(.Fresh { room: m.newest() }) })])]

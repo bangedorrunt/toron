@@ -7,7 +7,7 @@ test "what an agent wants beyond words is one choice, and that choice is the yes
     // Where there are only words it reads like some.
     assert choice_words(key.choice()) == "Keep it with: toron key API_KEY" && choice_words(every.choice()) == "Set it" && choice_words("Left") == "Left"
     let w = World.new()
-    for x in [In.Join { name: "ada", role: .Captain, model: "" }, In.Ask { by: 1, epoch: 0, parent: .None, to: .Some(YOU), kind: .Reply { choices: [key.choice()] }, text: "for the mail", after: [] }, In.Ask { by: 1, epoch: 0, parent: .None, to: .Some(YOU), kind: .Reply { choices: ["Left", "Right"] }, text: "which", after: [] }] { assert w.step(x) is .None }
-    assert w.plea(0) == .Some(key.clone()) && w.plea(1) is .None && w.plea(9) is .None && w.pleading("API_KEY") == [0] && w.pleading("OTHER").is_empty()
-    assert w.step(.Answer { by: YOU, epoch: 0, ask: 0, ok: true, text: "It is kept" }) is .None && w.plea(0) is .None && w.pleading("API_KEY").is_empty()
+    for x in [In.Join { name: "ada", role: .Captain, model: "" }, In.Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "mail it", after: [] }, In.Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(YOU), kind: .Reply { choices: [key.choice()] }, text: "for the mail", after: [] }, In.Ask { by: 1, epoch: 0, parent: .Some(0), to: .Some(YOU), kind: .Reply { choices: ["Left", "Right"] }, text: "which", after: [] }] { assert w.step(x) is .None }
+    assert w.plea(1) == .Some(key.clone()) && w.plea(0) is .None && w.plea(2) is .None && w.plea(9) is .None && w.pleading("API_KEY") == [1] && w.pleading("OTHER").is_empty()
+    assert w.step(.Answer { by: YOU, epoch: 0, ask: 1, ok: true, text: "It is kept" }) is .None && w.plea(1) is .None && w.pleading("API_KEY").is_empty()
 }

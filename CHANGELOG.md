@@ -17,8 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - toron finds a newer toron, tries it beside itself, takes its place on your word, and goes back when it does not come up.
 - What your agents took, by day, model, project and thread, in tokens and at list prices.
 - How your machines are: what is wrong, how busy they are, what toron keeps there and what of it can go.
+- A page opens with what it had, also while toron is away. What you say meanwhile waits in sight and goes by itself.
+- What goes over the net is packed, and a page asks only for what changed.
+- Signing in to Claude Code, GitHub and MCP servers from the app.
+- An agent asks for a key, and you give it past the conversation; a captain proposes an automation, and your yes sets it.
+- A copy of a repository shows how far it is, can be stopped, and is whole or not there at all.
+- Your editor opens a project on another machine, by SSH.
+- A page that breaks says so and opens again. What toron did and what went wrong is in `diary`, of a bounded size.
+- Colors, fonts and keys of your own, others at night, themes of VS Code, 12 or 24 hours, and a sound if you want one.
 
 ### Fixed
+- A press in a project with a long past is answered at once: a page copied the whole project for each, several times over.
+- What says that toron does not answer lay over the button that sends, on a phone.
 - The key of a bot's door lent every tool that runs commands and reads files; now it lends talk.
 - Work whose check passes before anybody did anything is turned away, so done means that something was done.
 - Nobody answers or sends over words of yours that it was not given yet.

@@ -58,7 +58,7 @@ fn prefs() -> Vec<Pref> {
         a("general", .Here, "facts", "What stands beside a thread", "On a wide screen, while nothing else is open there", .Many { all: [(k.clone(), v.clone()) for (k, v) in FACTS] })
         a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
-        a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
+        a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from, and goes to a project on another one by SSH", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
         a("general", .Here, "sure_away", "Ask before a thread is put away", "", .Switch)
         a("general", .Here, "sure_stop", "Ask before agents are stopped", "", .Switch)
         a("general", .Here, "sure_undo", "Ask before something is undone on main", "", .Switch)
@@ -168,8 +168,8 @@ fn Model.own(m: Model, key: str) -> Option<str> {
 
 /// What is set on the machine `hub`: for project `id`, or with 0 for every one.
 fn Model.there(m: Model, hub: str, id: u64, key: str) -> Option<str> {
-    let .Some(s) = m.hubs[m.hub(hub)].state else { return .None }
-    s.set(id, key)
+    // A value stands behind a sign of its own, so that nothing is something to be set to.
+    if m.hubs[m.hub(hub)].noted.get_view(core.set_key(id, key)) is .Some(x) && x.starts_with("=") { .Some(x[1..].clone()) } else { .None }
 }
 
 /// The same for a project, where its own comes first.

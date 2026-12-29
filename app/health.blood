@@ -45,6 +45,12 @@ fn Model.health_page(m: Model) -> Vec<Node> {
         kids.push(filled("Processors", "${tenths(x.busy)} of ${x.cores} at work in the last minute", x.busy, x.cores.to_f64()))
         kids.push(filled("Memory", "${size(x.taken)} of ${size(x.memory)}", x.taken.to_f64(), x.memory.to_f64()))
         kids.push(filled("Disk", "${size(x.free)} of ${size(x.disk)} free", (x.disk - std.num.min(x.free, x.disk)).to_f64(), x.disk.to_f64()))
+        if x.log != "" {
+            let key = "wrote ${h.label}"
+            let shown = m.open.any({ k => k == key })
+            kids.push(el("button", "step", [icon("scroll-text", "faint"), words("span", "grow", "The last that toron wrote down there"), icon("chevron-down", if shown { "turned faint" } else { "faint" })]).when("click", .Fold(key.clone())).with("aria-expanded", "$shown"))
+            if shown { kids.push(words("pre", "pane", x.log)) }
+        }
         let agents: Vec<(u64, core.Running, str)> = []
         for p in x.projects { for a in p.agents { agents.push((p.id, core.Running { name: a.name.clone(), load: a.load, memory: a.memory, programs: a.programs }, a.name.clone())) } }
         agents.sort_by_key() { a => ~a.1.memory }

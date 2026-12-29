@@ -7,7 +7,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 17] = [
+priv const PIECES: [(str, str); 18] = [
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
     ("keys", "a pasted key is one, and what it is called")
@@ -24,6 +24,7 @@ priv const PIECES: [(str, str); 17] = [
     ("tables", "a table as Markdown, for a sheet and for a chat")
     ("tests", "which files of a change are tests")
     ("themes", "the colors that a theme of VS Code gives")
+    ("opens", "the link that opens a file on another machine in your editor")
     ("prices", "what a call costs by a public list of prices, or by your own")
 ]
 
@@ -115,6 +116,11 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             let all = wide(text, text.len())
             let at = d.to(all + 1)
             [d.of(["new", "in", "in", "out", "out"]), text, "$at", "${if d.one(2) { at } else { at + d.to(all + 1 - at) }}"]
+        }
+        "opens" => {
+            let names: [str; 12] = ["studio", "sol.tail1.ts.net", "ann", "Bo B", "a+b", "x@y", "é", "192.168.1.4", "fd7a::1", "o'neil", "a_b-c", "~"]
+            let steps: [str; 16] = ["/", "/", "/", "src", "my file.md", "a.rs", "C:", "c:", "\\", "é", "#1", "a%20b", "?", "x+y", "(1)", "*!'"]
+            [d.of(["vscode", "cursor", "zed", "zed", "idea"]), d.of(names), if d.one(2) { "" } else { d.of(names) }, "${d.of(["/", "/", "/home/ann/", "C:\\", "C:/", "D:\\", "x"])}${d.some(steps, 7)}", if d.one(2) { "file" } else { "" }]
         }
         "linked" => {
             let text = ""
@@ -244,6 +250,7 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: app.Tests, zones: Vec<(str
             let now = "${c[1][..e.start]}${e.words}${c[1][e.end..]}"
             "${wide(now, e.at)} $now"
         }
+        "opens" => app.opens_far(c[0], c[1], c[2], c[3], c[4] == "file")
         "linked" => { let (text, gone) = app.seen_words(c[0]); "$gone $text" }
         "titled" => app.title_in(c[0])
         "themes" => {

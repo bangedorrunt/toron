@@ -28,6 +28,7 @@ const pieces = {
   async own() { const { resolveCustomSnooze: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (place, now, mode, a, b) => { process.env.TZ = place; const at = f(mode === 'date' ? { mode, date: a, time: b } : { mode: 'duration', amount: a, unit: b }, new Date(+now)); return at ? `${Date.parse(at)}` : '-' } },
   async wait() { const { snoozeWakeLabel: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (until, now) => f(new Date(+until).toISOString(), { now: new Date(+now).toISOString() }) },
   async lists() { const { listContinuationForEnter: n, listIndentForTab: i, listOutdentForTab: o } = await of('packages/client-runtime/src/composerEditor/listContinuation.ts'); return (how, text, a, b) => { const e = how === 'new' ? a === b ? n(text, +a) : null : (how === 'in' ? i : o)(text, +a, +b); return e ? `${e.cursorAfter} ${text.slice(0, e.start)}${e.replacement}${text.slice(e.end)}` : '-' } },
+  async opens() { const { buildRemoteOpenUrl: f } = await of('packages/contracts/src/editor.ts'); return (editor, host, username, absolutePath, file) => f({ editor, host, absolutePath, isFile: file === 'file', ...username && { username } }) },
   async linked() { const { sanitizeLinkedPrompt: f } = await of('packages/shared/src/promptLinks.ts'); return raw => { const p = f(raw); return `${p.hiddenCharacters} ${p.text}` } },
   async titled() { const { extractFenceTitle: f } = await of('apps/web/src/components/chat/MarkdownCodeBlock.logic.ts'); return info => f(info) ?? '' },
   async themes() {

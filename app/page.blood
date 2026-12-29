@@ -110,6 +110,15 @@ pub fn hear(handle: u64, path: [u8], line: [u8]) -> bool {
     true
 }
 
+/// Says which machine it is that this page came from, when it is not this one.
+@export("page_from")
+pub fn from(handle: u64, host: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.from = std.text.from_utf8_lossy(host)
+    true
+}
+
 /// Says what time it is, in Unix milliseconds.
 @export("page_clock")
 pub fn clock(handle: u64, now: f64) -> bool {

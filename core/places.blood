@@ -90,7 +90,7 @@ pub enum Done {
     /// This machine: its name, which harnesses and panes are ready, what the harnesses say of themselves,
     /// which toron this is and whether it starts at a sign-in.
     /// `outside` are those harnesses where nobody is signed in.
-    Here { name: str, me: str = "", harnesses: Vec<str>, panes: Vec<str>, github: bool, outside: Vec<str> = [], versions: Vec<Mark> = [], build: str = "", boot: bool = false }
+    Here { name: str, me: str = "", harnesses: Vec<str>, panes: Vec<str>, github: bool, outside: Vec<str> = [], versions: Vec<Mark> = [], build: str = "", boot: bool = false, login: str = "" }
     Hosts { labels: Vec<str> }
     /// Addresses this machine can be reached by, and why there is none on a tailnet, if so.
     Mine { ways: Vec<str>, why: str }
@@ -124,6 +124,8 @@ pub struct Health {
     pub all: u64 = 0
     pub loose: u64 = 0
     pub gone: u64 = 0
+    /// The last that the toron there wrote down about itself.
+    pub log: str = ""
 }
 
 /// What toron keeps in a project, by what it is, with so much of it as can go; its agents' programs; and the last it wrote

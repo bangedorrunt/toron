@@ -193,7 +193,7 @@ priv fn file_acts(m: Model, r: Room, path: str) -> Vec<Node> {
     if look_of(path) != "text" && has_text(path) { out.push(tool(if plain { "eye" } else { "code" }, if plain { "Show how it looks" } else { "Show how it is written" }, .Fold("plain $path"))) }
     out.push(tool("copy", "Copy its path", .Copy(path.clone())))
     out.push(el("a", "tool wide", [icon("download")]).with("href", "${r.raw(path)}&keep").with("download", path.split("/")[path.split("/").len() - 1]).with("aria-label", "Keep a copy").with("title", "Keep a copy"))
-    if m.pref("editor") != "none" && r.hub == "" { out.push(opens_in(m, r, path)) }
+    if m.pref("editor") != "none" { out.push(opens_in(m, r, path, if m.at is .File { line, .. } { line } else { 0 })) }
     out
 }
 

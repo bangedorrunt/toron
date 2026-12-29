@@ -47,7 +47,7 @@ priv fn one_piece(m: Model, r: Room, a: u64) -> Vec<Node> {
     let head: Vec<Node> = [el("span", color, [icon(picture, if picture == "loader-circle" { "spin" } else { "" })]), words("b", "grow", r.name_of(w.asks[a].to))]
     if w.asks[a].to is .Some(s) && s != core.YOU { let on = if w.seats[s].runs == "" { w.seats[s].model.clone() } else { w.seats[s].runs.clone() }; head.push(words("span", "h", harness_name(harness_of(on)))); if model_of(on) != "" { head.push(words("span", "h cut", m.on_words(r, on))) } }
     kids.push(el("div", "head", head))
-    kids.push(html("div", "md", r.asked[a].text))
+    kids.push(html("div", "md", r.text_of(a)))
     if w.asks[a].kind is .Work { check, .. } && check != "" { kids.push(el("p", "mute small", [text("Done when this passes: "), words("code", "", check)])) }
     if word != "" { kids.push(words("p", "mute", word)) }
     for i in 0..w.programs.len() { let p = w.programs[w.programs.len() - 1 - i]; if p.asks.contains(a) { if p.why != "" && w.open(a) { kids.push(el("details", "act", [el("summary", "", [icon("rotate-ccw"), words("span", "grow", "It came back")]), words("pre", "gave", p.why)])) }; break } }
@@ -122,8 +122,8 @@ priv fn mail(r: Room, t: Vec<u64>) -> Vec<Node> {
     let all: Vec<(i64, Node)> = []
     for a in 0..w.asks.len() {
         if !t.contains(w.root(a)) || w.asks[a].parent is .None { continue }
-        all.push((r.times.raised[a], letter(r.name_of(w.asker(a)), if w.asks[a].kind is .Work { .. } && w.asks[a].to is .None { "whoever is free" } else { r.name_of(w.asks[a].to) }, r.asked[a].text, "m$a")))
-        if r.asked[a].end != "" { all.push((r.times.ended[a], letter(r.name_of(w.asks[a].to), r.name_of(w.asker(a)), r.asked[a].end, "n$a"))) }
+        all.push((r.times.raised[a], letter(r.name_of(w.asker(a)), if w.asks[a].kind is .Work { .. } && w.asks[a].to is .None { "whoever is free" } else { r.name_of(w.asks[a].to) }, r.text_of(a), "m$a")))
+        if r.end_of(a) != "" { all.push((r.times.ended[a], letter(r.name_of(w.asks[a].to), r.name_of(w.asker(a)), r.end_of(a), "n$a"))) }
     }
     if all.is_empty() { return [words("p", "mute", "Nobody has written yet.")] }
     let out: Vec<Node> = []

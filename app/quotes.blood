@@ -77,7 +77,7 @@ priv fn split(text: str) -> Vec<(str, str)> {
 /// What you said, its quotes as a way back to where they stand.
 fn your_words(r: Room, a: u64) -> Node {
     let text = r.world.asks[a].text
-    let plain = html("div", "md bubble", r.asked[a].text)
+    let plain = html("div", "md bubble", r.text_of(a))
     if !text.starts_with(">") { return plain }
     let kids: Vec<Node> = []
     let found = false
@@ -103,8 +103,8 @@ priv fn Room.where_said(r: Room, a: u64, quote: str) -> Option<str> {
     while b > 0 {
         b -= 1
         if b == a || !t.contains(r.world.root(b)) || r.times.raised[b] > r.times.raised[a] { continue }
-        if r.asked[b].end != "" && letters_of(r.asked[b].end).contains(sought) { return .Some("end $b") }
-        if letters_of(r.asked[b].text).contains(sought) { return .Some("ask $b") }
+        if r.end_of(b) != "" && letters_of(r.end_of(b)).contains(sought) { return .Some("end $b") }
+        if letters_of(r.text_of(b)).contains(sought) { return .Some("ask $b") }
     }
     .None
 }

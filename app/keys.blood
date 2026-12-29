@@ -86,8 +86,9 @@ fn Model.bound(m: Model, c: Command) -> str {
 }
 
 /// What a command does on this page, if anything.
-fn Model.does(m: Model, id: str) -> Option<Msg> {
-    let (room, seat) = m.about()
+/// `who` is whom the page is about, which is worked out once for all keys.
+fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
+    let (room, seat) = who.clone()
     let talks = seat != 0 && m.at is .Home { .. } | .Thread { .. }
     let slot = Slot.Seat { room: room.clone(), seat, field: "model" }
     match id {
@@ -175,7 +176,8 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         if ask < r.world.asks.len() && r.world.open(ask) && r.world.asks[ask].kind is .Reply { choices } { for i in 0..choices.len() { if key == "${i + 1}" { return .Some(.Say { room: room.clone(), ask, text: choices[i].clone() }) } } }
     }
     // Of several with one key the first that has something to do here.
-    for c in m.keyed_things() { if m.bound(c) == key && m.does(c.id) is .Some(msg) { return .Some(msg) } }
+    let who = m.about()
+    for c in m.keyed_things() { if m.bound(c) == key && m.does(c.id, who) is .Some(msg) { return .Some(msg) } }
     for n in 1..10u64 { if key == "mod+$n" { let all = if m.numbers.is_empty() { m.row_places() } else { m.numbers.clone() }; return if n <= all.len() { .Some(.Go(all[n - 1].clone())) } else { .None } } }
     if key == "/" { .Some(.Find) } else { .None }
 }
@@ -201,7 +203,8 @@ fn key_row(m: Model, c: Command) -> Node {
 /// Which keys do what the buttons on this page do.
 pub fn Model.hinting(m: Model) -> Vec<(Msg, str)> {
     let out: Vec<(Msg, str)> = []
-    for c in m.keyed_things() { let key = m.bound(c); if key != "" && m.does(c.id) is .Some(msg) { out.push((msg, key)) } }
+    let who = m.about()
+    for c in m.keyed_things() { let key = m.bound(c); if key != "" && m.does(c.id, who) is .Some(msg) { out.push((msg, key)) } }
     if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) { let all = m.runs_shown(slot); for i in 0..std.num.min(all.len(), 9) { out.push((.Took { slot: slot.clone(), on: all[i].clone() }, "mod+${i + 1}")) } }
     out
 }

@@ -31,13 +31,20 @@ fn health_wish(clear: bool, panes: bool) -> core.Done needs { std.sys.Host } {
             let r = under(programs, pid)
             if r.programs > 0 { agents.push(core.Running { name: d.name.clone(), ..r }) }
         }
-        let log = std.sys.Fs.read_text("$house/up.log") ?? ""
-        let lines = log.trim_end().split("\n")
-        h.projects.push(core.Stored { id: p.id, parts: parts_of(house), loose: loose_in(house), agents, log: std.text.join(lines[lines.len() - std.num.min(lines.len(), 40)..].to_vec(), "\n") })
+        h.projects.push(core.Stored { id: p.id, parts: parts_of(house), loose: loose_in(house), agents, log: wrote_down(house, "$house/up.log") })
     }
+    h.log = wrote_down(home, "$home/run/app.log")
     h.all = kilobytes([home.clone()])
     h.loose = kilobytes(old_things(home))
     .Health { health: h }
+}
+
+/// The last that a toron wrote down, and what it said when it broke.
+priv fn wrote_down(dir: str, said: str) -> str needs { std.sys.Fs } {
+    let out = last_notes(dir, 40)
+    let end = (std.sys.Fs.read_text(said) ?? "").trim().split("\n")
+    if !end[end.len() - 1].starts_with("toron: ") { for l in end[end.len() - std.num.min(end.len(), 10)..] { if l != "" { out.push(l.clone()) } } }
+    std.text.join(out, "\n")
 }
 
 /// How many cores have had work in the last minute, as uptime says it.

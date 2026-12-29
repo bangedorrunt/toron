@@ -269,7 +269,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 if x is .Recipe(does) && h.with_mutex({ mut h => h.world.objects(does) }) is .Some(why) { return .Reply(http.Response.text(409, why)) }
                 try { h.with_mutex({ mut h => h.tell_once(now, x, query_value(query, "once") ?? "")? }) } catch {
                     HouseError.No(why) => return .Reply(http.Response.text(409, sorry(why)))
-                    _ => return .Reply(http.Response.status(503))
+                    e => { h.with_mutex({ mut h => notes(h.dir, now, "what you said was not kept: $e") }); return .Reply(http.Response.status(503)) }
                 }
                 // A captain's pane goes by its name, whatever that is now.
                 if x is .Lead { seat: .Some(s), .. } { h.with_mutex({ mut h => { let _ = try goes_on(h.repo, [me.clone(), "pane", "name", "${h.dir}/panes/${h.world.handle(s)}", h.world.seats[s].name.clone()], "/dev/null") } }) }
@@ -279,7 +279,11 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let args = std.text.from_utf8_slice(req.body_bytes()) ?? ""
                 let name = req.param(0) ?? ""
                 h.with_mutex({ mut h => h.hands.heard(seat, now) })
-                .Reply(http.Response.json(200, h.with_mutex({ mut h => h.use_tool(now, seat, epoch, name, args) })))
+                .Reply(http.Response.json(200, h.with_mutex({ mut h =>
+                    let said = h.use_tool(now, seat, epoch, name, args)
+                    if said.bad { notes(h.dir, now, "${h.world.handle(seat)}'s $name was turned away: ${said.text.split("\n")[0]}") }
+                    said
+                })))
             }
             TOOLED => {
                 // A session that is no longer the seat's hears nothing of what it may do.
@@ -481,14 +485,15 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
             if now - h.hands.read_at > 5_000 { h.hands.read_at = now; h.hands.waits = setting(h.repo, "resume") == "no"; h.hands.tidies = setting(h.repo, "less") == "yes" }
             let deeds = h.look(now) catch {
                 // One step that the rules refuse is no reason to leave everybody alone.
-                HouseError.No(why) => { if h.hands.sorry != "$why" { h.hands.sorry = "$why"; notes("a step was refused: $why") }; return .Continue }
-                e => { h.hands.failed = true; notes("ends, since $e"); return .Stop }
+                HouseError.No(why) => { if h.hands.sorry != "$why" { h.hands.sorry = "$why"; notes(h.dir, now, "a step was refused: $why") }; return .Continue }
+                e => { h.hands.failed = true; tells(h.dir, "ends, since $e"); return .Stop }
             }
             h.bake(now)
             if h.reads(now) { let _ = try goes_on(h.repo, [me.clone(), "reads", "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             if h.hears(now) is .Some(wants) { let _ = try goes_on(h.repo, [me.clone(), "github", wants, "--repo", h.repo.clone(), "--dir", h.dir.clone()], "/dev/null") }
             if now - h.hands.swept > 3_000 {
                 h.hands.swept = now
+                trims("${h.dir}/up.log")
                 if !empty_panes("${h.dir}/panes").is_empty() {
                     // It takes that long to look twice.
                     h.hands.swept = now + BRING_MS
@@ -501,6 +506,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                         panes.show(me, h.dir, "tree", "tree", h.repo, ["TORON_KEY=${h.token(core.YOU, TREE)}", "TORON_PORT=$port"], [me.clone(), "tree", "--repo", h.repo.clone(), "--dir", h.dir.clone()])
                     }
                     .Tell(text) => {
+                        notes(h.dir, now, "has your devices ring")
                         // The app here has phones to ring.
                         let _ = try goes_on(h.repo, [me.clone(), "ring", text.clone()], "/dev/null")
                         let own = setting(h.repo, "notify")
@@ -515,6 +521,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
                     .Launch { seat, epoch } => {
                         let one = h.world.seats[seat]
                         let env: Vec<str> = ["TORON_KEY=${h.token(seat, epoch)}", "TORON_PORT=$port"]
+                        notes(h.dir, now, "starts ${h.world.handle(seat)}, session $epoch")
                         // You just took it on, or toron is just up and opens your inbox there: then a terminal
                         // may be started for it.
                         if h.world.arrives(seat) && epoch > 1 && now - h.hands.began > BACK_MS { env.push("TORON_IDLE=1") }
@@ -529,7 +536,7 @@ priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Pane
 }
 
 /// For whoever wants to know later what became of this toron.
-priv fn notes(what: str) needs { std.sys.Host } { std.sys.Stdio.eprintln("${says(["date", "+%F %T"]) ?? ""} toron: $what") }
+priv fn tells(dir: str, what: str) needs { std.sys.Host } { notes(dir, std.time.wall_ns() / 1_000_000, what); std.sys.Stdio.eprintln("toron: $what") }
 
 priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(why)
@@ -604,7 +611,7 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     let (server, handle, port) = bind(dir, want) catch { e => return failed("toron: ${if want == 0 { "no free port" } else { "port $want" }}: $e") }
     handle.release()
     if (try std.sys.Fs.write_atomic("$dir/door", std.bytes.of_str("$port $key"))) is .Err(_) { std.sys.Stdio.eprintln("toron: $dir/door cannot be written: toron status and the like will not find this daemon") }
-    notes("at work on $repo, http://localhost:$port; its key is in $dir/door")
+    tells(dir, "at work on $repo, http://localhost:$port; its key is in $dir/door")
     // Your inbox is the first pane beside the agents.
     if panes.kind != .Hidden { panes.show(me, dir, "inbox", "inbox", repo, [], [me.clone(), "watch"]) }
     provide { Door(h, panes, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
@@ -613,6 +620,6 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
             _ => return failed("toron: two routes clash")
         }
     }
-    if !h.with_mutex({ mut h => h.hands.failed }) { notes(if h.with_mutex({ mut h => h.hands.closing }) { "ends, as you wanted" } else { "ends: it was told to from outside" }) }
+    if !h.with_mutex({ mut h => h.hands.failed }) { tells(dir, if h.with_mutex({ mut h => h.hands.closing }) { "ends, as you wanted" } else { "ends: it was told to from outside" }) }
     0
 }

@@ -114,3 +114,72 @@ test "a device that was put out keeps nothing of what it saw" { provide { std.sy
     s.b.waits("document.querySelector('.lock')")?
     s.b.waits("!$kept")?
 } }
+
+test "a page that breaks says so and opens again, and what broke is written down where toron is" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    // Something small goes wrong: the page goes on, and toron knows of it.
+    let _ = s.b.js("setTimeout(() => { throw Error('a small one') })")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/diary").contains("it goes on. Error: a small one") })
+    assert !s.b.is("document.querySelector('.broke')")?
+    // The app itself breaks: a page whose program reaches past its memory at a word from here.
+    let _ = trials.runs("${s.h.top}/bin/web", [], ["sed", "-i.was", "s/^    due = false$$/    due = false; if (window.breaks) e.page_read(app, 4294967280, 64)/", "app.js"])
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelector('.comp textarea')")?
+    s.b.press("document.querySelector('.comp textarea')")?
+    s.b.types("Half a thought")?
+    let _ = s.b.js("window.breaks = true")?
+    s.b.types("!")?
+    s.b.waits("document.querySelector('.broke')?.innerText.includes('This page broke')")?
+    s.b.picture("broke")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/diary").contains("it ended.") })
+    s.b.press("document.querySelector('.broke .main')")?
+    s.b.waits("!document.querySelector('.broke') && document.querySelector('.comp textarea')?.value.startsWith('Half a thought')")?
+    // Twice within a minute: then it can be opened without what may be why.
+    let _ = s.b.js("window.breaks = true")?
+    s.b.press("document.querySelector('.comp textarea')")?
+    s.b.types("?")?
+    s.b.waits("document.querySelector('.broke [data-afresh]')")?
+    s.b.press("document.querySelector('.broke [data-afresh]')")?
+    s.b.waits("!document.querySelector('.broke') && document.querySelector('.app') && !localStorage.getItem('toron')?.includes('Half a thought')")?
+} }
+
+test "a device that wakes or gets its net back looks for toron at once, and does not wait for its turn" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.signal(9)
+    s.b.waits("$OFF.includes('toron does not answer')")?
+    // It is asked for less and less often: from now on every ask is noted with its time.
+    trials.rest(9_000)
+    let _ = s.b.js("window.asked = []; const f = fetch; window.fetch = (...a) => { if (String(a[0]).startsWith('feed')) asked.push(performance.now()); return f(...a) }")?
+    s.b.waits("asked.length > 0")?
+    for word in ["online", "pageshow"] {
+        let soon = s.b.js("const n = asked.length, t = performance.now(); dispatchEvent(new Event('$word')); while (asked.length === n) await new Promise(go => setTimeout(go, 5)); return asked[n] - t < 300")?
+        assert soon == "true"
+        trials.rest(200)
+    }
+} }
+
+test "a key is given on its card and goes past the conversation, and an automation is set by a press" { provide { std.sys.Host } {
+    let s = scene(true)?
+    defer s.end()
+    let h = s.h.now_at()
+    let ada = h.seat("ada")
+    ada.number = 1
+    let _ = ada.start()?
+    assert ada.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send the report. You get one at the mail place, under Settings.\"}").contains("Asked for")
+    let card = "document.querySelector('.chat .ask input[type=password]')"
+    s.b.waits(card)?
+    s.b.picture("card-key")?
+    s.b.press(card)?
+    s.b.types("s3cret-one\u{e007}")?
+    s.b.press("document.querySelector('.chat')")?
+    s.b.waits("!$card && document.querySelector('.chat').innerText.includes('It is kept as MAIL_KEY')")?
+    assert !s.b.is("document.body.innerText.includes('s3cret-one') || JSON.stringify(localStorage).includes('s3cret-one')")?
+    assert ada.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail what landed last week\",\"when\":\"0 9 * * 1\"}").contains("Proposed")
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('By itself from now on: Monday mail')")?
+    s.b.picture("card-every")?
+    s.b.press("[...document.querySelectorAll('.chat .ask button')].find(b => b.innerText.trim() === 'Set it')")?
+    s.b.waits("document.querySelector('.chat').innerText.includes('it is set')")?
+    assert h.world()?.routines.len() == 1
+} }

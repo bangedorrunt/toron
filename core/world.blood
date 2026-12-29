@@ -409,8 +409,9 @@ pub fn World.may_start(w: World, a: u64) -> bool {
 
 /// Whether the plan for `a` is there, and waits for your word.
 pub fn World.planned(w: World, a: u64) -> bool {
-    let still = w.asks[a].to is .Some(s) && !(w.seats[s].at is .Busy | .Called) && !w.rings(s)
-    w.asks[a].held && w.open(a) && still && w.open_work_below(a)
+    // What is quick to see comes first: this is asked of every ask there ever was.
+    if !w.asks[a].held || !w.open(a) { return false }
+    w.asks[a].to is .Some(s) && !(w.seats[s].at is .Busy | .Called) && !w.rings(s) && w.open_work_below(a)
 }
 
 /// What `seat` could act on now, notes left out.
