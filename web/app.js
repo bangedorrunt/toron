@@ -353,8 +353,8 @@ async function ask(app, { id, path, body, once }) {
 }
 
 // What this browser keeps, each piece under a name of its own: two windows write there, and neither over what the other did.
-const OURS = 'toron '
-const pieces = s => Object.keys(s).filter(k => k.startsWith(OURS)).map(k => ({ name: k.slice(OURS.length), value: s.getItem(k) }))
+const MINE = 'toron '
+const pieces = s => Object.keys(s).filter(k => k.startsWith(MINE)).map(k => ({ name: k.slice(MINE.length), value: s.getItem(k) }))
 
 // Something here broke. toron writes down what, since nobody looks into the browser of a phone; and where the page cannot
 // go on it says so, and opens again at a press with all that this browser keeps.
@@ -374,7 +374,7 @@ function broken(why, ends) {
   at.addEventListener('click', ev => {
     const b = ev.target.closest('button')
     if (!b) return
-    if ('afresh' in b.dataset) store(() => pieces(localStorage).forEach(p => localStorage.removeItem(OURS + p.name)))
+    if ('afresh' in b.dataset) store(() => pieces(localStorage).forEach(p => localStorage.removeItem(MINE + p.name)))
     location.reload()
   })
   at.querySelector('.main').focus()
@@ -404,7 +404,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
   setInterval(save, 60000)
   document.addEventListener('visibilitychange', () => { if (document.hidden) save() })
   addEventListener('pagehide', save)
-  app.keep = all => { for (const p of all) store(s => p.value == null ? s.removeItem(OURS + p.name) : s.setItem(OURS + p.name, p.value)); store(s => s.removeItem('toron')) }
+  app.keep = all => { for (const p of all) store(s => p.value == null ? s.removeItem(MINE + p.name) : s.setItem(MINE + p.name, p.value)); store(s => s.removeItem('toron')) }
   app.copy = text => navigator.clipboard?.writeText(text[0] === '#' ? location.origin + location.pathname + text : text).catch(() => {})
   // An address of this app can lead to one of its threads, or bring words along for a new one.
   const lead = () => {
@@ -416,7 +416,7 @@ if (typeof document !== 'undefined' && document.body?.dataset.toron !== 'off') {
     app.event('linked', null, `${(said.get('in') ?? '').replace(/\s+/g, ' ')}\n${said.get('ask')}`)
   }
   addEventListener('hashchange', lead); lead()
-  addEventListener('storage', ev => { if (ev.key?.startsWith(OURS)) app.beside(JSON.stringify({ name: ev.key.slice(OURS.length), value: ev.newValue })) })
+  addEventListener('storage', ev => { if (ev.key?.startsWith(MINE)) app.beside(JSON.stringify({ name: ev.key.slice(MINE.length), value: ev.newValue })) })
   // A question for you shows on the tab, and as a notice when you look elsewhere.
   app.needs = (n, more) => {
     document.title = n ? `(${n}) toron` : 'toron'
