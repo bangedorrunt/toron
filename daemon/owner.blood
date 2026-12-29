@@ -118,7 +118,9 @@ priv fn Caller.owner_says(c: Caller, args: Vec<str>) -> Option<str> needs { std.
         // The app leaves it alone from now on.
         let _ = try std.sys.Fs.write_atomic("${owner_house() ?? "."}/off", [])
         let _ = c.call("POST", "/down", "")?
-        while (try c.call("GET", "/world", "")) is .Ok(_) { std.time.sleep(std.time.millis(100)) }
+        // Until it is gone, or somebody has it started again since.
+        let off = "${owner_house() ?? "."}/off"
+        while (try c.call("GET", "/world", "")) is .Ok(_) && there(off) { std.time.sleep(std.time.millis(100)) }
         return .Some("")
     }
     let text = c.call("GET", "/world", "")?

@@ -350,7 +350,7 @@ test "what you sent comes back from an empty field, and the arrows go through lo
     b.press(named("New thread"))?
     b.press(FIELD)?
     b.types("$long$ENTER")?
-    b.waits("document.querySelector('.compose textarea')?.value === ''")?
+    b.waits("document.querySelector('.compose textarea')?.value === '' && document.querySelector('.chat .say')")?
     b.press(FIELD)?
     b.types("\u{E013}")?
     b.waits("${FIELD}.value.startsWith('word 0 word 1') && ${FIELD}.scrollHeight > 60")?

@@ -1,11 +1,13 @@
-# Looks at why one play does not end on a Mac. It is here for as long as that is not known.
+# The Mac's checks for a branch, before its work goes on main. Here only while that is wanted.
 name: Mac look
 on: { push: { branches: ["claude/**"] } }
 permissions: { contents: read }
 jobs:
-  look:
+  # The same program on a Mac, with real git, real processes and random kills, and the app of the Mac. One job,
+  # since Macs are few: one may be waited for a long time.
+  mac:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood 0.0.19
@@ -13,15 +15,42 @@ jobs:
           curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: blood pkg fetch && blood build daemon -o /tmp/toron
-      - run: |
-          set +e; date; (blood test trials --release --timeout 280 -k "SC-24" > /tmp/play.log 2>&1; echo over >> /tmp/play.log) &
-          for n in $(seq 60); do sleep 5; if ls -d /tmp/toron-trial-* >/dev/null 2>&1; then break; fi; done
-          for n in 1 2 3 4 5 6; do
-            sleep 25; echo "== $n"; date; grep -c . /tmp/play.log; tail -3 /tmp/play.log
-            ps -Awwo pid,ppid,etime,time,stat,command | grep -i "toron\|cohort\|bin/mine\|me /" | grep -v grep | cut -c1-260
-          done
-          for p in $(ps -Awwo pid=,command= | grep "toron serve\|cohort.bin" | grep -v "grep\|sh -c" | awk '{print $1}'); do echo "== $p"; sample "$p" 2 2>/dev/null | head -90 | cut -c1-220; lsof -nP -p "$p" 2>/dev/null | grep -i "tcp\|pipe" | head -20; done
-          for d in /tmp/toron-trial-*; do ls -la "$d" "$d"/repo/.toron 2>/dev/null | head -40; tail -c 3000 "$d/up"; tail -c 3000 "$d"/repo/.toron/log 2>/dev/null | cut -c1-600; done
-          tail -20 /tmp/play.log
+      - run: blood pkg fetch
+      - run: blood build daemon -o /tmp/toron
+      - run: blood test daemon code --release --trials 3 --timeout 600
+      - run: blood test trials --release --timeout 300
         env: { TORON: /tmp/toron }
+      - run: blood build trials -o /tmp/trials
+      - run: /tmp/trials storm /tmp/toron 30 1
+      - run: /tmp/trials landing /tmp/toron 8 1
+      - run: /tmp/trials letters /tmp/toron 18 1
+      - name: Starts when you sign in, and stays down when it was shut down
+        run: |
+          there() { read -r port key < ~/.toron/door || true; curl -fs -H "Authorization: Bearer $key" "http://localhost:$port/ready"; }
+          /tmp/toron boot on
+          file=$(ls ~/Library/LaunchAgents/toron-*.plist) && plutil -lint "$file"
+          launchctl bootstrap "gui/$(id -u)" "$file"
+          for _ in $(seq 50); do there && break; sleep 0.2; done
+          there
+          /tmp/toron app down && sleep 12
+          if there; then exit 1; fi
+          /tmp/toron boot off && test ! -e "$file"
+
+      # toron as an app of the Mac: built, signed for no one, drawn into pictures, and used as you would.
+      - run: blood test desk --timeout 300
+      - run: brew install llvm lld
+      - run: tools/mac.sh /tmp/toron.app
+      - name: Pages drawn without a window
+        run: |
+          mkdir /tmp/look && cd /tmp/toron.app/Contents/Resources
+          ../MacOS/toron-app --example /tmp/look/thread-dark.png 1440 900 dark "Queue edits made offline"
+          ../MacOS/toron-app --example /tmp/look/thread-light.png 1440 900 light "Queue edits made offline"
+          ../MacOS/toron-app --example /tmp/look/settings.png 1280 820 dark Settings
+          ../MacOS/toron-app --example /tmp/look/captain.png 1280 1500 light "5 crew" "All about its crew"
+      - name: The app opens, starts toron, shows a thread that a script answers, and ends what it started
+        timeout-minutes: 12
+        run: for _ in 1 2 3 4 5 6; do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look; done
+      - run: cd /tmp && ditto -c -k --keepParent toron.app toron-app.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: toron-app, path: "/tmp/toron-app.zip\n/tmp/look", retention-days: 7, if-no-files-found: ignore }

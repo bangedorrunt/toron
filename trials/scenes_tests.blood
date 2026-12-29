@@ -204,13 +204,13 @@ test "SC-24 what comes back by the clock and was missed comes once" { provide { 
     assert h.cmd(["every", "1", "Read the news"]).ok
     let shown = h.status()
     assert shown.contains("Automation 0  Read the news: next 20") && shown.contains(", for ada")
-    h.kill()
-    rest(65_000)
+    h.dark()
+    rest(125_000)
     h.up()?
     assert until(20_000, { => !(h.world() ?? core.World.new()).asks.is_empty() })
     rest(1000)
     let w = h.world()?
-    assert w.asks.len() == 1 && w.asks[0].text == "Read the news" && w.routines[0].runs.len() == 1
+    assert w.asks.len() == 1 && w.asks[0].text == "Read the news" && w.routines[0].runs.len() == 1 && w.routines[0].runs[0].missed == 1
 } }
 
 test "SC-25 one toron for a repository, from a folder in it and from a linked worktree" { provide { std.sys.Host } {
@@ -683,6 +683,21 @@ test "with the app closed an agent brings its toron back, and not where you ende
     assert h.cmd(["down"]).ok && until(10_000, { => h.pids("toron seat").is_empty() })
     rest(12_000)
     assert (try h.call("/world")) is .Err(_) && read(log).contains("ends, as you wanted")
+} }
+
+test "you end it while a second one waits for its place, and both are gone until you start it again" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    for _ in 0..5u64 {
+        // The second one, which an agent or an app had started before you ended the first.
+        let _ = h.back(0)
+        rest(300)
+        assert runs(h.repo, h.vars, ["toron", "down"], 20).ok
+        rest(1500)
+        assert h.pids("toron serve").is_empty() && there("${h.repo}/.toron/off")
+        h.up()?
+        assert !there("${h.repo}/.toron/off")
+    }
 } }
 
 test "undo: what landed is taken out again as work of its own, and what landed after it stays" { provide { std.sys.Host } {
