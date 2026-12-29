@@ -50,7 +50,7 @@ function flow(el) {
   let n = 0
   const walk = at => {
     for (const kid of [...at.childNodes]) {
-      if (kid.nodeType === 1) { if (kid.tagName !== 'PRE' && kid.tagName !== 'TABLE') walk(kid); continue }
+      if (kid.nodeType === 1) { if (!kid.matches('pre, table, svg, math, .cap')) walk(kid); continue }
       const parts = kid.data.split(/(\s+)/)
       if (n > 400 || parts.length < 2 && !kid.data.trim()) continue
       kid.replaceWith(...parts.map(p => p.trim() ? Object.assign(document.createElement('span'), { className: 'w', textContent: p, style: `--n:${n++}` }) : p))
@@ -77,7 +77,8 @@ export function apply(root, changes) {
 function place(root, node) {
   const out = []
   for (let n = node; n !== root; n = n.parentNode) {
-    if (!n) return null
+    // It was taken off the page by what the same press did.
+    if (!n?.parentNode) return null
     if (n.whole) out.length = 0
     out.unshift([...n.parentNode.childNodes].indexOf(n))
   }

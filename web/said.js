@@ -14,7 +14,7 @@ function shows(f) {
 }
 /// Fills what was laid out as words: pictures on buttons, and what you turned before stays turned.
 export function laid(el, html) {
-  const was = [...el.querySelectorAll('.code')].map(c => ['turned', 'raw-too'].filter(k => c.classList.contains(k)))
+  const was = [...el.querySelectorAll('.code')].map(c => ['other-way', 'raw-too'].filter(k => c.classList.contains(k)))
   el.innerHTML = html
   for (const i of el.querySelectorAll('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
   el.querySelectorAll('iframe[data-page]').forEach(shows)
@@ -67,7 +67,7 @@ export function says(root, app) {
   const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
   const does = {
     copy(b) { puts({ text: b.closest('.code').querySelector('pre').textContent }).then(() => done(b), () => {}) },
-    wrap(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('turned')) },
+    wrap(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('other-way')) },
     source(b) { b.setAttribute('aria-pressed', b.closest('.code').classList.toggle('raw-too')) },
     run(b) { app.event('run', null, b.closest('.code').querySelector('pre').textContent.trim()) },
     table(b) { forms(b) },
@@ -145,6 +145,8 @@ export function says(root, app) {
     }
     root.append(list)
     const h = list.offsetHeight, w = list.offsetWidth
+    // It is put here, and not where the app puts its own menus.
+    list.put = true; list.wide = w
     list.style.left = Math.max(10, Math.min(innerWidth - w - 10, at.right - w)) + 'px'
     list.style.top = (at.bottom + h + 10 < innerHeight ? at.bottom + 4 : Math.max(10, at.top - h - 4)) + 'px'
     list.firstChild.focus({ focusVisible: false })

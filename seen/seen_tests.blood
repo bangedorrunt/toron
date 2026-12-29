@@ -12,6 +12,8 @@ const what = e => (e.getAttribute('aria-label') || e.innerText || e.className ||
 // Words that end in dots, and what can be scrolled to, are meant to go on out of sight.
 const meant = (e, stop) => { for (let n = e; n && n !== stop; n = n.parentElement) { const s = getComputedStyle(n); if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return true } return false }
 if (document.scrollingElement.scrollWidth > wide + 1) bad.push('the page is ' + document.scrollingElement.scrollWidth + ' wide')
+for (const e of [document.scrollingElement, document.body, ...document.querySelectorAll('.app, .page, .beside, .scroll')]) if (e.scrollLeft) bad.push('is moved sideways: ' + (e.className || e.tagName))
+for (const e of document.querySelectorAll('.dia text')) if (e.textContent.trim() && !e.getBBox().width) bad.push('is not to be seen: ' + e.textContent)
 for (const e of document.querySelectorAll('.app *')) {
   if (!seen(e) || e.closest('svg, .acts, [inert]')) continue
   const r = e.getBoundingClientRect(), over = e.closest('.side, .page, .beside, .dlg, .menu'), page = over?.getBoundingClientRect()
@@ -153,8 +155,7 @@ test "an answer and a piece of code are copied as they stand" { provide { std.sy
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     let _ = b.js("window.kept = []; navigator.clipboard.writeText = async t => { kept.push(t) }")?
-    b.press(thread("Limit public search"))?
-    b.waits(named("Copy the answer"))?
+    b.opens("Limit public search")?
     b.press(named("Copy the answer"))?
     b.waits("kept.length === 1 && kept[0].length > 10 && document.querySelector('.chat').innerText.includes(kept[0].split('\\n')[0])")?
 } }
@@ -458,6 +459,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
         assert wrong == []
+        assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
         if !marks.contains("| **Anybody** | 60 | waits for the next one |") { b.stops("a marked table was copied as: $marks")? }
@@ -467,11 +469,13 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         b.press("document.querySelector('.md .code [data-do=copy]')")?
         b.waits("kept.length === 1 && kept[0].trim() === 'cargo test limit'")?
         b.press("document.querySelector('.md .code [data-do=wrap]')")?
-        b.waits("getComputedStyle(document.querySelector('.md .code pre')).whiteSpace.startsWith('pre-wrap') && document.querySelector('.md .code [data-do=wrap]').getAttribute('aria-pressed') === 'true'")?
+        b.waits("getComputedStyle(document.querySelector('.md .code pre')).whiteSpace.startsWith('pre-wrap') && document.querySelector('.md .code [data-do=wrap]').getAttribute('aria-pressed') === 'true' && getComputedStyle(document.querySelector('.md .code')).rotate === 'none'")?
         // A table.
         if !phone { b.rests("document.querySelector('.md .tbl td')")? }
         b.press("document.querySelector('.md [data-do=table]')")?
         b.waits(named("For a document or a sheet"))?
+        // It hangs at the button that opened it, and no longer than its rows.
+        b.waits("(m => { const a = m.getBoundingClientRect(), t = document.querySelector('.md [data-do=table]').getBoundingClientRect(), z = m.lastElementChild.getBoundingClientRect(); return Math.abs(a.right - t.right) < 30 && Math.min(Math.abs(a.top - t.bottom), Math.abs(a.bottom - t.top)) < 14 && a.bottom - z.bottom < 20 })(document.querySelector('.menu'))")?
         b.picture(if phone { "table-phone" } else { "table" })?
         b.press(named("For a document or a sheet"))?
         b.waits("kept.length === 3 && kept[1].startsWith('Who calls,A minute,Then') && kept[2].startsWith('<table') && !document.querySelector('.menu')")?
