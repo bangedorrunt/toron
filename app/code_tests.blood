@@ -195,7 +195,7 @@ test "words are looked for in all files, one question at a time, by their case, 
 
 test "a file shows as it looks when it is more than text, and as it is written when you ask for that" {
     let m = some_said([("Do", "Done")])?
-    for (path, has) in [("a b/c.png", "src=\"p/1/raw/a%20b%2Fc.png\""), ("a.pdf", "<iframe src=\"p/1/raw/a.pdf\""), ("a.mp4", "<video"), ("a.mp3", "<audio"), ("x.html", "sandbox=\"allow-scripts\""), ("a.zip", "This is no file to read here")] {
+    for (path, has) in [("a b/c.png", "src=\"p/1/raw?at=a%20b%2Fc.png\""), ("a.pdf", "<iframe src=\"p/1/raw?at=a.pdf\""), ("a.mp4", "<video"), ("a.mp3", "<audio"), ("x.html", "sandbox=\"allow-scripts\""), ("a.zip", "This is no file to read here")] {
         m.out = []
         m.on(.Look { path: path.clone(), line: 0 })
         assert m.says(has) && m.out.is_empty() == !has_text(path)
@@ -254,6 +254,10 @@ test "what landed is listed by its days, more of it when you ask, and one is see
     m.rooms[0].world.asks[0].end = .Paid { said: id.clone() }
     m.rooms[0].see(m.now)
     assert m.says("Its thread")
+    // Its name may be a short one.
+    m.on(.Go(.Landed { room: "1", id: "0a" }))
+    m.reply(m.last().id, true, "Small\u{1E}\n$TWO")
+    assert view(m).all_of("diff").len() == 2
 }
 
 test "a file opens in the editor that you chose, and nowhere when you chose none or it is on another machine" {

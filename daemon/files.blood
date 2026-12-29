@@ -28,7 +28,12 @@ pub fn take_file(house: str, name: str, bytes: [u8]) -> str needs { std.sys.Fs }
     "${if picture(safe) is .Some(_) { "!" } else { "" }}[$safe](${if path.contains(" ") || path.contains("(") || path.contains(")") { "<$path>" } else { path.clone() }})"
 }
 
-priv fn tip_of(repo: str) -> str needs { std.sys.Process } { (try git(repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? "HEAD" }
+priv fn tip_of(repo: str, house: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let main = trunk(house) ?? "HEAD"
+    let tip = (try git(repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? return main
+    // The tip follows main when somebody works next. What you brought there meanwhile is there at once.
+    if (try git(repo, ["merge-base", tip.clone(), main.clone()])).ok() == .Some(tip.clone()) { main } else { tip }
+}
 
 /// Whether `s` names a commit in full.
 pub fn is_commit(s: str) -> bool {
@@ -38,8 +43,8 @@ pub fn is_commit(s: str) -> bool {
 
 /// The names of all files as they are on the tip, one to a line, or for a `path` what is in it; for `COMMIT:path` what
 /// was in it then.
-pub fn code_of(repo: str, path: str) -> str needs { std.sys.Process } fails { Refused } {
-    let rev = tip_of(repo)
+pub fn code_of(repo: str, house: str, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let rev = tip_of(repo, house)
     if path == "." { return git(repo, ["ls-tree", "-r", "--name-only", rev])? }
     let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
     if (std.text.parse_u64(git(repo, ["cat-file", "-s", what.clone()])?) ?? 0) > 2_000_000 { fail Refused { why: "$path is too big to show" } }
@@ -63,8 +68,9 @@ pub fn kind_of(path: str) -> str {
 
 /// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
 pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
+    let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo, house)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
     if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "$path is too big to show" } }
+    let _ = try std.sys.Fs.make_dir_all("$house/run")
     let at = "$house/run/look-$blob"
     let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", blob])
     cmd.stdout = .File { path: at.clone() }
@@ -105,9 +111,9 @@ priv fn asked_so(q: core.Sought, rev: str, more: Vec<str>) -> Vec<str> {
 }
 
 /// Where words stand in the text of all files on the tip. What is no pattern is looked for as it is, and that is said.
-pub fn grep(repo: str, q: core.Sought) -> core.Passages needs { std.sys.Process } fails { Refused } {
+pub fn grep(repo: str, house: str, q: core.Sought) -> core.Passages needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     if q.text.trim() == "" { return core.Passages { all: [] } }
-    let rev = tip_of(repo)
+    let rev = tip_of(repo, house)
     let how = if q.pattern { "-P" } else { "-F" }
     let why = ""
     let said = git_any(repo, asked_so(q, rev, [how.clone()]))?

@@ -182,7 +182,7 @@ priv fn passage(p: core.Passage) -> Node {
 fn Room.raw(r: Room, path: str) -> str {
     let s = ""
     std.url.encode_component(mut s, path)
-    "${r.base()}/raw/$s"
+    "${r.base()}/raw?at=$s"
 }
 
 /// What can be done with a file, beside its name.
@@ -192,7 +192,7 @@ priv fn file_acts(m: Model, r: Room, path: str) -> Vec<Node> {
     let plain = m.open.any({ k => k == "plain $path" })
     if look_of(path) != "text" && has_text(path) { out.push(tool(if plain { "eye" } else { "code" }, if plain { "Show how it looks" } else { "Show how it is written" }, .Fold("plain $path"))) }
     out.push(tool("copy", "Copy its path", .Copy(path.clone())))
-    out.push(el("a", "tool wide", [icon("download")]).with("href", "${r.raw(path)}?keep").with("download", "").with("aria-label", "Keep a copy").with("title", "Keep a copy"))
+    out.push(el("a", "tool wide", [icon("download")]).with("href", "${r.raw(path)}&keep").with("download", path.split("/")[path.split("/").len() - 1]).with("aria-label", "Keep a copy").with("title", "Keep a copy"))
     if m.pref("editor") != "none" && r.hub == "" { out.push(opens_in(m, r, path)) }
     out
 }
@@ -209,7 +209,7 @@ priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
         "pdf" => return [html("div", "look whole", "<iframe src=\"$at\" title=\"$name\"></iframe>")]
         // It runs behind the same wall as a page that an agent shows.
         "page" => return [html("div", "look whole", "<iframe src=\"$at\" sandbox=\"allow-scripts\" title=\"$name\"></iframe>")]
-        "other" => return [el("p", "mute", [text("This is no file to read here. "), el("a", "", [text("Keep a copy")]).with("href", "${r.raw(path)}?keep").with("download", "")])]
+        "other" => return [el("p", "mute", [text("This is no file to read here. "), el("a", "", [text("Keep a copy")]).with("href", "${r.raw(path)}&keep").with("download", path.split("/")[path.split("/").len() - 1])])]
         _ => {}
     }
     let .Some((of, body)) = m.body else { return [words("p", "mute", "Looking at it.")] }

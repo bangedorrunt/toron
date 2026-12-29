@@ -33,19 +33,19 @@ test "words are found in the text of all files, with their case or as whole word
         try {
             let at = a_repo([("src/a.rs", "let lamp = 1;\nlet Lamp2 = lamp + lamp;\n"), ("docs/ü ber.md", "Die Lampe: ü lamp\n"), ("blob", "lamp\0lamp")])?
             defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
-            let where_in = grep(at, core.Sought { text: "lamp" })?
+            let where_in = grep(at, "$at/house", core.Sought { text: "lamp" })?
             assert !where_in.more && where_in.why == "" && [(p.path.clone(), p.line, p.at.len()) for p in where_in.all] == [("docs/ü ber.md", 1, 2), ("src/a.rs", 1, 1), ("src/a.rs", 2, 3)]
             for p in where_in.all { for s in p.at { assert std.text.lower(p.text[s.from..s.to].clone()) == "lamp" } }
-            assert [p.line for p in grep(at, core.Sought { text: "Lamp", exact: true })?.all] == [1, 2]
-            assert [p.at.len() for p in grep(at, core.Sought { text: "lamp", word: true })?.all] == [1, 1, 2]
-            let by = grep(at, core.Sought { text: "l[ae]t? \\w+ =", pattern: true })?
+            assert [p.line for p in grep(at, "$at/house", core.Sought { text: "Lamp", exact: true })?.all] == [1, 2]
+            assert [p.at.len() for p in grep(at, "$at/house", core.Sought { text: "lamp", word: true })?.all] == [1, 1, 2]
+            let by = grep(at, "$at/house", core.Sought { text: "l[ae]t? \\w+ =", pattern: true })?
             assert by.why == "" && [p.text[p.at[0].from..p.at[0].to].clone() for p in by.all] == ["let lamp =", "let Lamp2 ="]
             // What is no pattern is looked for as it stands, and says so.
-            let odd = grep(at, core.Sought { text: "lamp + (", pattern: true })?
+            let odd = grep(at, "$at/house", core.Sought { text: "lamp + (", pattern: true })?
             assert odd.why != "" && odd.all.is_empty()
-            assert grep(at, core.Sought { text: "nowhere" })? == core.Passages { all: [] } && grep(at, core.Sought { text: "  " })?.all.is_empty()
+            assert grep(at, "$at/house", core.Sought { text: "nowhere" })? == core.Passages { all: [] } && grep(at, "$at/house", core.Sought { text: "  " })?.all.is_empty()
             // An option of git is a word like any other.
-            assert grep(at, core.Sought { text: "--help" })?.all.is_empty()
+            assert grep(at, "$at/house", core.Sought { text: "--help" })?.all.is_empty()
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }
@@ -56,7 +56,7 @@ test "of a very long line the place where the words stand is shown, and of very 
             let long = "${"ü".repeat(3000)}lamp${"x".repeat(3000)}"
             let at = a_repo([("min.js", long), ("many", "lamp\n".repeat(90))])?
             defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
-            let all = grep(at, core.Sought { text: "lamp" })?.all
+            let all = grep(at, "$at/house", core.Sought { text: "lamp" })?.all
             assert all.len() == 91
             for p in all { if p.path == "min.js" { assert p.text.len() <= 400 && p.text[p.at[0].from..p.at[0].to] == "lamp" } }
         } catch { _ => std.test.fail_msg("no repository") }
@@ -75,7 +75,7 @@ test "what landed is listed with its size, the last first, and each can be seen 
             assert whole.starts_with("Adds a\n\nWith a word on it.") && whole.contains("-2\n+3")
             for bad in ["HEAD", "--help", "", "0123456789012345678901234567890123456789"] { assert (try landing(at, bad)).is_err() }
             // A file as it was then.
-            assert code_of(at, "${all[2].id}:a")? == "1\n2\n" && code_of(at, "a")? == "1\n3\n"
+            assert code_of(at, "$at/house", "${all[2].id}:a")? == "1\n2\n" && code_of(at, "$at/house", "a")? == "1\n3\n"
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }

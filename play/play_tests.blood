@@ -98,4 +98,6 @@ test "the example has its files, words in them, and what landed" {
     let found = std.json.decode<core.Passages>(s.ask(1, ["grep"], std.json.encode(core.Sought { text: "caller" })).text)?
     assert found.all.len() > 2
     for p in found.all { for x in p.at { assert std.text.lower(p.text[x.from..x.to].clone()) == "caller" } }
+    // As the app asks for it, with how many it has already.
+    assert s.ask(1, ["landed?skip=0"], "").text == "[]" && s.ask(1, ["raw?at=docs%2Flook.svg"], "").text.starts_with("<svg") && !s.ask(1, ["raw?at=no"], "").ok
 }

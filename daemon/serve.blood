@@ -87,7 +87,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Get, "/shown/{ask}/{nth}", SHOWN)?
         b.add(.Post, "/code", CODE)?
         b.add(.Post, "/grep", GREP)?
-        b.add(.Get, "/raw/{path}", RAW)?
+        b.add(.Get, "/raw", RAW)?
         b.add(.Get, "/landed", LANDED)?
         b.add(.Get, "/landed/{commit}", LANDING)?
         b.add(.Get, "/now", NOW)?
@@ -163,25 +163,26 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 .Reply(http.Response.text(200, flow.page_of(all[n].0, all[n].1, query_value(query, "look") == .Some("dark"))).with_content_type("text/html; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", flow.PAGE_WALL))
             }
             CODE if seat == core.YOU && epoch == 0 => {
-                let repo = h.with_mutex({ mut h => h.repo.clone() })
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let path = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                let said = code_of(repo, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                let said = code_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
                 .Reply(http.Response.text(200, if path == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
             }
             GREP if seat == core.YOU && epoch == 0 => {
-                let repo = h.with_mutex({ mut h => h.repo.clone() })
+                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let q = std.json.decode_bytes<core.Sought>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
-                .Reply(http.Response.text(200, std.json.encode(grep(repo, q) catch { Refused { why } => return .Reply(http.Response.text(409, why)) })))
+                .Reply(http.Response.text(200, std.json.encode(grep(repo, dir, q) catch { Refused { why } => return .Reply(http.Response.text(409, why)) })))
             }
             RAW if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
-                let path = req.param(0) ?? ""
+                let path = ""
+                let _ = try std.url.decode_segment(query_value(query, "at") ?? "", mut path)
                 let kind = kind_of(path)
                 let bytes = raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
                 // Nothing in it reaches toron or the net. The browser's own reader of PDFs does not work behind that wall, and a PDF runs nothing here.
                 let wall = if kind == "application/pdf" { "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'" } else if kind.starts_with("text/html") { "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:" } else { "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
                 let res = http.Response.bytes(200, bytes).with_content_type(kind).with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", wall)
-                .Reply(if kind == "application/octet-stream" || query == "keep" { res.with_header("Content-Disposition", "attachment") } else { res })
+                .Reply(if kind == "application/octet-stream" || query.ends_with("&keep") { res.with_header("Content-Disposition", "attachment") } else { res })
             }
             LANDED if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })

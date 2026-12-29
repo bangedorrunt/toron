@@ -685,6 +685,47 @@ test "with the app closed an agent brings its toron back, and not where you ende
     assert (try h.call("/world")) is .Err(_) && read(log).contains("ends, as you wanted")
 } }
 
+test "your files: a picture as it is, words in all of them, and what landed" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.run(["mkdir", "-p", "${h.repo}/a b"])
+    write("${h.repo}/a b/look #1.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")?
+    write("${h.repo}/a b/off.txt", "Three = 3\nthree\nthreefold\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "More files"])
+    // You brought them to main yourself, so nobody had to work for them to be there. A picture, by a name that needs care, as a picture and behind a wall.
+    let seen = h.whole("/raw?at=a%20b%2Flook%20%231.svg")?
+    let head = std.text.lower(seen.split("\r\n\r\n")[0])
+    assert seen.ends_with("<svg xmlns='http://www.w3.org/2000/svg'/>") && head.contains("content-type: image/svg+xml") && head.contains("sandbox") && head.contains("nosniff")
+    for at in ["/raw?at=nothing.png", "/raw?at=..%2F..%2Fetc%2Fpasswd", "/raw", "/landed/nothing", "/landed/--all"] { assert "$at ${(try h.call(at)) is .Err(.Refused { .. })}" == "$at true" }
+    // Words, as you ask for them.
+    let all = h.finds(core.Sought { text: "three" })?
+    assert [(p.path.clone(), p.line) for p in all.all] == [("a b/off.txt", 1), ("a b/off.txt", 2), ("a b/off.txt", 3)] && !all.more
+    assert [p.line for p in h.finds(core.Sought { text: "three", exact: true })?.all] == [2, 3]
+    assert [p.line for p in h.finds(core.Sought { text: "three", word: true })?.all] == [1, 2]
+    let by = h.finds(core.Sought { text: "^(one|two) = [0-9]$$", pattern: true })?
+    assert [p.text.clone() for p in by.all] == ["one = 1", "two = 2"] && by.all[0].at[0] == core.Span { from: 0, to: 7 }
+    assert h.finds(core.Sought { text: "(", pattern: true })?.why != ""
+    // What landed, the newest first, whoever brought it.
+    let a = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    let _ = bo.land(a, "one = 1\n", "one = 10\n")
+    assert until(20_000, { => h.paid(a) ?? false })
+    let landed = std.json.decode<Vec<core.Landing>>(h.call("/landed")?) ?? []
+    assert landed.len() == 3 && landed[0].files == 1 && landed[0].plus == 1 && landed[0].minus == 1 && landed[1].title == "More files" && landed[1].files == 2 && landed[2].title == "start"
+    let one = h.call("/landed/${landed[0].id}")?
+    assert one.contains("\n-one = 1\n+one = 10\n") && !one.contains("off.txt")
+    // They are yours: no agent asks for them this way.
+    for at in ["/raw?at=words.txt", "/landed", "/landed/${landed[0].id}"] { assert "$at ${(try h.call(at, .None, bo.key())) is .Err(.Refused { .. })}" == "$at true" }
+} }
+
+/// Looks for words in all files, as you.
+fn House.finds(h: House, s: core.Sought) -> core.Passages needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+    let said = h.call("/grep", .Some(std.json.encode(s))) catch { _ => fail Broken { why: "it does not look for words" } }
+    std.json.decode<core.Passages>(said) catch { e => fail Broken { why: said } }
+}
+
 test "you end it while a second one waits for its place, and both are gone until you start it again" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()

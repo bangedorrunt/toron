@@ -121,7 +121,8 @@ fn Scene.log(mut s: Scene, now: i64, x: core.In) -> bool {
 priv fn Scene.says(mut s: Scene, seat: u64, one: core.Said) { s.hands[seat].said.push("${std.json.encode(one)}\n") }
 
 fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
-    match parts[0] {
+    let whole = parts[0].split("?")
+    match whole[0] {
         "tell" => {
             let x = std.json.decode<core.In>(body) ?? return no("not something to say")
             if x is .Routine(.Set { id, set, post }) { x = .Routine(.Set { id, set: s.world.timed(now, id, set, s.zone) catch { flow.NoTime { why } => return no(why) }, post: post.clone() }) }
@@ -160,7 +161,7 @@ fn Scene.ask(mut s: Scene, now: i64, parts: Vec<str>, body: str) -> Said {
             }
             fine(std.json.encode(out))
         }
-        "raw" => { let path = ""; let _ = try std.url.decode_segment(parts[1].split("?")[0], mut path); for (p, text) in all_files() { if p == path { return fine(text) } }; no("This file is not there.") }
+        "raw" => { let path = ""; let _ = try std.url.decode_segment(if whole.len() > 1 { whole[1].split("&")[0]["at=".len()..] } else { "" }, mut path); for (p, text) in all_files() { if p == path { return fine(text) } }; no("This file is not there.") }
         "landed" if parts.len() == 1 => fine(std.json.encode(s.landings(now)))
         "landed" => { for p in s.world.programs { if s.world.asks[p.asks[0]].end is .Paid { said } && said == parts[1] { return fine("${s.world.asks[p.asks[0]].text}\u{1E}\n${p.patch}") } }; no("There is no such commit.") }
         "shown" => {

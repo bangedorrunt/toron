@@ -51,7 +51,8 @@ fn landed_page(m: Model, r: Room, id: str) -> Vec<Node> {
 
 priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
     let kids: Vec<Node> = []
-    let title = id[..8].clone()
+    let short = id[..std.num.min(id.len(), 12)].clone()
+    let title = short.clone()
     if m.body is .Some((of, said)) && of == id {
         let (about, patch) = if { let i: Option<u64> = try std.text.find(said, "\u{1E}"); i } is .Some(i) { (said[..i].trim().clone(), said[i + 1..].clone()) } else { (said.clone(), "") }
         title = first_line(about)
@@ -61,7 +62,7 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         if r.brought(id) is .Some(a) { head.push(btn("Its thread", "sm", .Go(.Thread { room: r.who.clone(), ask: r.world.root(a) }))) }
         head.push(tool("copy", "Copy the name of this commit", .Copy(id.clone())))
         kids.push(el("div", "head", head).keyed("head"))
-        kids.push(words("p", "mute small", "${if l is .Some(l) { "${l.by}, ${m.clocks().moment(l.at)}, " } else { "" }}${id[..12]}"))
+        kids.push(words("p", "mute small", "${if l is .Some(l) { "${l.by}, ${m.clocks().moment(l.at)}, " } else { "" }}$short"))
         let rest = about[title.len()..].trim().clone()
         if rest != "" { kids.push(html("div", "md", html_of(rest))) }
         let files = files_of(patch)
@@ -69,7 +70,7 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         let out: Vec<str> = [f.path.clone() for f in files if tests.has(f.path)]
         if patch.trim() == "" { kids.push(words("p", "mute", "It changes more than can be shown, or nothing.")) }
         if files.len() > 1 { kids.push(listed_files(m, [Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: out.contains(f.path) } for f in files])) }
-        for n in move patch_rows(m, r, Diff { key: id[..12].clone(), patch, at: "$id:", tests: out }) { kids.push(n) }
+        for n in move patch_rows(m, r, Diff { key: short.clone(), patch, at: "$id:", tests: out }) { kids.push(n) }
     } else { kids.push(words("p", "mute", "Looking at it.")) }
     paper(top(m, [icon("git-commit-horizontal"), words("span", "cut", title)], [tool("list-tree", "All that landed", .Go(.Landed { room: r.who.clone(), id: "" }))]), kids, "file")
 }

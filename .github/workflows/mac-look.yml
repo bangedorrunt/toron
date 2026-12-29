@@ -1,6 +1,6 @@
 # The Mac's checks for a branch, before its work goes on main. Here only while that is wanted.
 name: Mac look
-on: { push: { branches: ["claude/**"] } }
+on: { push: { branches: ["claude/**"], paths: [".github/workflows/mac-look.yml"] } }
 permissions: { contents: read }
 jobs:
   # The same program on a Mac, with real git, real processes and random kills, and the app of the Mac. One job,
