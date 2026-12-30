@@ -64,4 +64,4 @@ jobs:
       - if: matrix.name == 'pi'
         run: npm install -g @opencode/cli && /tmp/trials mixed /tmp/toron
 
-# run 1640
+# run 1747
