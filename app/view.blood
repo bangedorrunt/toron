@@ -150,7 +150,7 @@ priv fn ready(name: str, there: bool) -> Node { if there { el("span", "", [icon(
 /// What Enter does with the other key: it sends where Enter alone does not. A new thread begins while you stay, with
 /// nobody at work you go on to the next one, and else it is the other way to say it.
 priv fn Model.with_mod(m: Model, to: To) -> Msg {
-    if m.pref("enter") == "mod" { return .Send(to.clone()) }
+    if m.pref("enter") == "mod" || m.pref("enter") == "multiline" { return .Send(to.clone()) }
     match to {
         .New => .SendOn { to: to.clone(), then: "stay" }
         .Thread { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) && r.stands(t, r.waits()) is .Work { .Other(to.clone()) } else { .SendOn { to: to.clone(), then: "next" } } }
@@ -182,7 +182,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     if !clips.is_empty() { kids.push(el("div", "clips", clips).keyed("clips")) }
     let bare = m.blank(to)
     let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
-    if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
+    if m.pref("enter") == "enter" || m.pref("enter") == "multiline" && !m.draft(to).contains("\n") { on.push(("Enter", .Send(to.clone()))) }
     on.push(("file", .File { to: to.clone(), said: "" }))
     for (key, by) in [("ArrowUp", -1i64), ("ArrowDown", 1)] { if m.may_leaf(to, by) { on.push((key.clone(), .Leaf { to: to.clone(), by })) } }
     if to is .New { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "stay" })) } else if to is .Thread { .. } { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "new" })) }

@@ -122,6 +122,19 @@ test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
     assert !m.press_field("Enter") && m.press_field("mod+Enter")
     m.sent(3000)?
     assert m.w().asks.len() == 2 && m.w().asks[1].text == "Sent with mod and Enter"
+    // The third choice sends one line with Enter, and needs the modifier once there are several.
+    m.on(.Put { spot: .Here, key: "enter", value: "multiline" })
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "One line" })
+    assert m.keys_there().contains("Enter") && m.press_field("Enter")
+    m.sent(4000)?
+    assert m.w().asks.len() == 3 && m.w().asks[2].text == "One line"
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "Two\nlines" })
+    assert !m.keys_there().contains("Enter") && !m.press_field("Enter") && m.draft(.New) == "Two\nlines"
+    assert m.press_field("mod+Enter")
+    m.sent(5000)?
+    assert m.w().asks.len() == 4 && m.w().asks[3].text == "Two\nlines"
 }
 
 test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {
