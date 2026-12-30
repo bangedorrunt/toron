@@ -284,8 +284,8 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Queue edits made")?
-    // Make a timeline with room above and below, put the caret in the empty field, and watch whether our key takes PageDown.
-    let setup = "const c = document.querySelector('.chat'), col = c.querySelector('.col'); for (let i = 0; i < 240; i++) { const d = document.createElement('div'); d.className = 'msg'; d.innerHTML = '<div class=\"say\"><div class=\"md bubble\">timeline row ' + i + '</div></div>'; col.append(d) }; window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
+    // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
+    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
     let before = std.text.parse_i64(setup_got[0]) ?? 0
     let max = std.text.parse_i64(setup_got[1]) ?? 1
