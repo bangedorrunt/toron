@@ -32,8 +32,10 @@ const PARTS = ['.side .find button', '.page .chat, .page .scroll', '.page .comp 
 
 export function likes(root, app, tell) {
   const $ = s => root.querySelector(s), page = document.documentElement, KEPT = 'toron-behind'
-  let focus_was = null
+  let focus_was = null, focus_part = ''
   const popup = () => root.querySelector('.veil, .dlg, .menu, .float')
+  addEventListener('pointerdown', () => { focus_was = null })
+  addEventListener('focusin', () => { if (document.activeElement !== focus_was) focus_was = null })
   const store = globalThis.localStorage
 
   // ---- what you choose from your files
@@ -80,12 +82,13 @@ export function likes(root, app, tell) {
   const does = {
     part(by) {
       if (popup()) app.event('key', null, 'Escape')
-      const all = PARTS.map(s => $(s)).filter(n => n?.offsetWidth || n?.getClientRects().length), here = document.activeElement
+      const all = PARTS.map(s => [s, $(s)]).filter(([, n]) => n?.offsetWidth || n?.getClientRects().length), here = document.activeElement
       if (!all.length) return
-      focus_was = here
-      const at = all.findIndex(n => n === here || n.contains(here) || n.closest('.side, .beside')?.contains(here))
-      const to = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : at + by + all.length) % all.length]
+      const at = all.findIndex(([, n]) => n === here || n.contains(here) || n.closest('.side, .beside')?.contains(here))
+      const [part, to] = all[(at < 0 ? (by > 0 ? 0 : all.length - 1) : at + by + all.length) % all.length]
       if (to.matches('.chat, .scroll')) to.tabIndex = -1
+      focus_was = to
+      focus_part = part
       to.focus({ preventScroll: true })
     },
     closed(what) {
@@ -100,10 +103,12 @@ export function likes(root, app, tell) {
   let panelFocus = null
   const then = app.drawn
   app.drawn = () => {
+    const before = document.activeElement
     then()
-    if (!popup() && document.activeElement === document.body && focus_was?.isConnected) {
-      focus_was.focus({ preventScroll: true })
+    if (focus_was && before === focus_was && document.activeElement === document.body && !popup()) {
+      const back = focus_was.isConnected ? focus_was : $(focus_part)
       focus_was = null
+      if (back?.isConnected) back.focus({ preventScroll: true })
     }
     if (root.classList.contains('panel')) {
       const here = document.activeElement

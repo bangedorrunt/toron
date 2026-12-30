@@ -18,9 +18,10 @@ function world() {
     contains(other) { return other === this },
   })
   for (const s of parts) nodes.set(s, node(s))
+  const listeners = {}
   const root = {
     dataset: {}, classList: { contains: () => false },
-    addEventListener() {},
+    addEventListener(k, f) { (listeners[k] ??= []).push(f) },
     querySelector(s) {
       if (s === '.veil, .dlg, .menu, .float') return popup ? { name: popup } : null
       return nodes.get(s) ?? null
@@ -28,9 +29,12 @@ function world() {
   }
   const app = { drawn: null, event(name, target, value) { events.push([name, value]); if (value === 'Escape') popup = null; return true } }
   const events = []
+  let drop = null
+  app.drawn = () => { drop?.() }
   globalThis.document = { activeElement: null, body: { name: 'body', contains() { return false } }, documentElement: {} }
+  globalThis.addEventListener = (k, f) => { (listeners[k] ??= []).push(f) }
   likes(root, app, () => {})
-  return { root, app, nodes, events, parts, popup: v => { popup = v } }
+  return { root, app, nodes, events, parts, listeners, node, drop: f => { drop = f }, popup: v => { popup = v } }
 }
 
 test('F6 steps through the parts of the page and round', () => {
@@ -56,29 +60,38 @@ test('F6 steps through the parts of the page and round', () => {
   assert.equal(document.activeElement, w.nodes.get(w.parts[3]))
 })
 
-test('F6 shuts a popup first, and restores focus that fell to the body', () => {
+test('F6 shuts a popup first', () => {
   const w = world()
-  const before = w.nodes.get(w.parts[2])
-  before.focus()
   w.popup('.dlg')
   w.root.dataset.hand = '1 part 1'
   w.app.drawn()
   assert.deepEqual(w.events, [['key', 'Escape']])
-  assert.equal(document.activeElement, w.nodes.get(w.parts[3]))
-  // The redraw hid what had the focus: it comes back when it is still there.
-  before.focus()
-  document.activeElement = document.body
-  w.popup(null)
-  w.app.drawn()
-  assert.equal(document.activeElement, before)
+  assert.equal(document.activeElement, w.nodes.get(w.parts[0]))
 })
 
-test('a focus whose element is gone is not brought back', () => {
+test('a click on an empty place after F6 does not pull the focus back at the next redraw', () => {
   const w = world()
-  const gone = w.nodes.get(w.parts[1])
-  gone.focus()
-  gone.isConnected = false
+  w.nodes.get(w.parts[2]).focus()
+  w.root.dataset.hand = '1 part 1'
+  w.app.drawn()
+  const on = document.activeElement
+  for (const f of w.listeners.pointerdown ?? []) f()
   document.activeElement = document.body
   w.app.drawn()
   assert.equal(document.activeElement, document.body)
+  assert.notEqual(document.activeElement, on)
+})
+
+test('focus that a redraw itself drops returns to the part it belongs to', () => {
+  const w = world()
+  w.root.dataset.hand = '1 part 1'
+  w.app.drawn()
+  w.root.dataset.hand = '2 part 1'
+  w.app.drawn()
+  const on = document.activeElement
+  const again = w.node(w.parts[1])
+  w.drop(() => { on.isConnected = false; w.nodes.set(w.parts[1], again); document.activeElement = document.body })
+  w.app.drawn()
+  assert.equal(document.activeElement, again)
+  assert.equal(on.isConnected, false)
 })
