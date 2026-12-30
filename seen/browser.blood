@@ -270,5 +270,5 @@ pub fn Browser.key_for(b: Browser, key: str, ms: u64) needs { std.sys.Stdio, std
 /// Holds `held` for `ms`, presses `other` while it is still down, then lets both go.
 pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     let (h, o) = (std.json.encode(held), std.json.encode(other))
-    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":230},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":80},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
 }
