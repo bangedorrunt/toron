@@ -160,7 +160,8 @@ priv const SPOT: str = "async function spot(find) {
     if (now !== was) { was = now; still = 0 }
     if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
-    if (over && (n.contains(over) || over.contains(n))) return x + ' ' + y
+    // Only a descendant of the thing may lie under the pointer: an ancestor means it is cut off by a scrolling edge.
+    if (over && n.contains(over)) return x + ' ' + y
     why = 'never free, but under ' + (over?.className || over?.tagName)
     n.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
