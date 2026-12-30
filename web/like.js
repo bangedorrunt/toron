@@ -97,6 +97,8 @@ export function likes(root, app, tell) {
     const [, what, rest] = now.match(/^\d+ (\S+) ?(.*)$/s) ?? []
     does[what]?.(what === 'part' ? Number(rest) : rest)
   }
+  // F6 from outside the app's own focus still goes through our three parts, not the browser's own stops.
+  addEventListener('keydown', ev => { if (ev.key === 'F6' && !root.contains(document.activeElement) && app.event('key', null, 'F6')) ev.preventDefault() }, true)
   // Up and down through what stands in a list, once you are in it.
   root.addEventListener('keydown', ev => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
