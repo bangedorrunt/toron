@@ -10,3 +10,16 @@ test "a change of t3code is told with what it may touch here, by the names of it
     assert [c.id.clone() for c in all] == ["a1", "b2", "c3"] && all[0].files == ["web/SearchPalette.logic.ts"] && all[1].title == "fix: a pin — é"
     assert touches(all[0], rows) == [1] && touches(all[1], rows) == [0] && touches(all[2], rows).is_empty()
 }
+
+priv fn parity_rows() -> Vec<Row> needs { std.sys.Fs } { rows_of(std.sys.Fs.read_text("PARITY.md") ?? "") }
+
+test "a newer change of only the names of threads that run other threads is not new here" { provide { std.sys.Host } {
+    let rows = parity_rows()
+    let row = rows.filter({ r => r.it == "Threads that run other threads (t3code's captains)" })
+    assert row.len() == 1 && row[0].state.starts_with("left out")
+    for name in ["captainTools", "CaptainReplyReactor", "CaptainThreadsPanel", "CaptainRequests"] { assert row[0].names.contains(name.clone()) }
+    let log = "\u{1}\u{1}a1\u{2}feat: captains run other threads\n\n--- /dev/null\n+++ b/web/CaptainThreadsPanel.tsx\n+CaptainReplyReactor\n+captainTools\n+CaptainRequests\n"
+    let c = changes_of(log)[0]
+    let hit = touches(c, rows)
+    assert !hit.is_empty() && hit.all({ i => rows[i].state.starts_with("left out") })
+} }

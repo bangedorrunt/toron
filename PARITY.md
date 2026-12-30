@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 51.
+Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 
 ## The list of threads, and the finder
 
@@ -29,6 +29,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 51.
 | Drag into your own order | there, its own way | what needs you says so wherever you put it | Sidebar.drag | “rows go where you drag them, what is new stands above, and what needs you says so wherever it is”<br>“with a mouse the list gets wider at its edge, rows go where they are dragged, and one under the mouse says more” |
 | Drop files on a thread in the list | there | it opens, with the files in its field | SidebarFolderDrop | “a file shows how far it is, goes along with what you say, and falls on a thread of the list too” |
 | Groups of threads | left out | in t3code they hold together what agents start; here that is one thread with its crew | SidebarThreadGroup |  |
+| Threads that run other threads (t3code's captains) | left out | toron has captains of its own; t3code's change to its server is not followed | captainTools, CaptainReplyReactor, CaptainThreadsPanel, CaptainRequests |  |
 | By project | there, its own way | a thread that needs you shows also when its project is folded | Boring sidebar | “a project folds away, and a thread in it that needs you shows all the same” |
 | Show only one project or some machines | there, its own way | what needs you elsewhere is said | SidebarProjectScopeMenu, SidebarEnvironmentFilter | “one project or one machine alone shows, and what needs you elsewhere is said” |
 | What a row shows | there |  | SidebarRowLayoutRow, resolveThreadStatusPill | “a row shows the parts that you want, and that its captain is at a limit” |

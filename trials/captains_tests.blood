@@ -1,0 +1,87 @@
+/// Four cases about captains that run threads, from the ones another system got wrong.
+namespace trials
+
+/// The question to you that is waiting, if there is one.
+priv fn question_to_you(w: core.World) -> Option<u64> {
+    for a in 0..w.asks.len() {
+        if w.open(a) && w.asks[a].to == .Some(core.YOU) && w.asks[a].kind is .Reply { choices } && !choices.is_empty() { return .Some(a) }
+    }
+    .None
+}
+
+test "stopping a captain again while it rests starts nothing" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/count", "#!/bin/sh\necho started >> '${h.top}/came'\nexec me '${h.top}/$$TORON_SEAT'\n")?
+    assert h.cmd(["captain", "ada", "sh:count"]).ok
+    let a = h.ask(.Some(1), "look around")?
+    assert until(15_000, { => h.came().len() == 1 })
+    assert h.cmd(["stop", "ada"]).ok
+    assert until(10_000, { => (h.world() catch { _ => core.World.new() }).seats[1].at is .Capped })
+    assert !h.cmd(["stop", "ada"]).ok
+    rest(2000)
+    let w = h.world()?
+    assert h.came().len() == 1 && w.held(1) && h.pids("count").is_empty() && w.asks[a].end is .Open
+    assert (try h.call("/back/ada", .Some(""))) is .Err(_)
+    rest(1000)
+    assert h.came().len() == 1 && h.world()?.held(1)
+    assert h.cmd(["go", "ada"]).ok && until(10_000, { => h.came().len() == 2 }) && !h.world()?.held(1)
+} }
+
+test "an agent that dies after a word was sent and before it read it hears it again" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    // It reads its turn, then dies without ending it.
+    program("${h.top}/bin/die", "#!/bin/sh\nn=$$(ls '${h.top}/ada.env'* 2>/dev/null | wc -l | tr -d ' ')\ntoron turn start > \"${h.top}/ada.brief$$n\" || exit 0\nenv | grep ^TORON_ > '${h.top}/ada.new'\nmv '${h.top}/ada.new' \"${h.top}/ada.env$$n\"\necho died >> '${h.top}/came'\nexit 1\n")?
+    assert h.cmd(["captain", "ada", "sh:die"]).ok
+    let a = h.ask(.Some(1), "a word for ada")?
+    assert until(20_000, { => h.came().len() >= 1 })
+    // Nothing counts as told that no process has heard.
+    assert until(10_000, { => let w = h.world() catch { _ => core.World.new() }; w.asks.len() > a && !w.asks[a].told && w.seats[1].at is .Off })
+    // It comes back and is given the word again.
+    assert until(25_000, { => h.came().len() >= 2 })
+    let names: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(h.top.clone()) ?? [] if e.name.contains("brief")]
+    let heard = [n.clone() for n in names if read("${h.top}/$n").contains("a word for ada")]
+    assert heard.len() >= 2
+    assert h.world()?.asks[a].end is .Open
+} }
+
+test "a question to you is answered by your words or stays open when you write something else" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "Ship it when I say so")?
+    let _ = bo.start()?
+    let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Ship now?\",\"choices\":[\"Yes\",\"No\"]}]}")
+    let q = question_to_you(h.world()?) ?? fail Broken { why: "no question to you" }
+    // You write something else while it waits, and nobody else may answer it.
+    let _ = h.ask(.Some(1), "Paint it blue")?
+    let _ = bo.tool("answer", "{\"ask\":$q,\"ok\":true,\"text\":\"Not an answer from you\"}")
+    rest(1000)
+    let w = h.world()?
+    assert w.open(q) && w.asks[q].to == .Some(core.YOU) && !(w.asks[q].end is .Dropped { .. })
+    assert h.cmd(["answer", "$q", "Yes"]).ok
+    let w = h.world()?
+    assert w.asks[q].end is .Paid { said } && said.contains("Yes")
+} }
+
+test "you answer a question with a file and whoever asked gets it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "Read what I send")?
+    let _ = bo.start()?
+    let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Which file?\",\"choices\":[\"Ready\"]}]}")
+    let q = question_to_you(h.world()?) ?? fail Broken { why: "no question to you" }
+    // You keep a file and answer with it.
+    let link = h.call("/files/note.txt", .Some("three is the number\n"))?
+    assert link.contains("[note.txt]")
+    assert h.cmd(["answer", "$q", "Here it is: $link"]).ok
+    // Whoever asked hears the file, and can read what is in it.
+    let brief = bo.turn("rest")
+    assert brief.contains(link)
+    let at = std.text.find(link, "(") ?? fail Broken { why: "no path in $link" }
+    let path = link[at + 1..link.len() - 1].clone()
+    let seen = bo.tool("look", "{\"what\":[${std.json.encode(path)}]}")
+    assert seen.contains("three is the number")
+} }
