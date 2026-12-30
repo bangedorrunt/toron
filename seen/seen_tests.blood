@@ -216,9 +216,9 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
     defer { b.close() }
     b.press(named("New thread"))?
     b.waits("document.querySelector('.comp textarea')")?
-    assert b.js(paste(20))? == "words" && b.js(paste(5999))? == "words"
+    assert b.js(paste(20))? == "words" && b.js(paste(32767))? == "words"
     let _ = b.js("window.keeps = 1500")?
-    assert b.js(paste(6000))? == "file"
+    assert b.js(paste(32768))? == "file"
     b.waits("document.querySelector('.clip')?.innerText.includes('pasted.txt')")?
     let _ = b.js("window.keeps = 1")?
     b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('pasted.txt')")?
@@ -449,7 +449,8 @@ test "a thread opens where you left it, and a button leads to its end" { provide
 } }
 
 test "the arrow to the end and the last line stay clear of the line above the box and a tall message" { provide { std.sys.Host } {
-    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top + 1"
+    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top - 1"
+    let still = "(() => { const t = document.querySelector('.tail'); if (!t?.classList.contains('up')) return false; const now = t.getBoundingClientRect().bottom; const held = window.tail_bottom; window.tail_bottom = now; return held !== undefined && Math.abs(now - held) < 0.5 })()"
     for (size, phone) in [(PHONE, true), (DESK, false)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
@@ -458,7 +459,9 @@ test "the arrow to the end and the last line stay clear of the line above the bo
         b.waits("document.querySelector('.compose-banner')")?
         let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
         b.waits("document.querySelector('.tail.up')")?
-        assert b.js(free)? == "true"
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
         // At the end, the thread's last words finish above the box rather than behind it.
         b.press("document.querySelector('.tail')")?
         b.waits("!document.querySelector('.tail.up')")?
@@ -468,7 +471,9 @@ test "the arrow to the end and the last line stay clear of the line above the bo
         b.waits("parseFloat(document.querySelector('.comp textarea').style.height) > 100")?
         let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
         b.waits("document.querySelector('.tail.up')")?
-        assert b.js(free)? == "true"
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
     }
 } }
 
@@ -555,18 +560,19 @@ test "a file shows how far it is, goes along with what you say, and falls on a t
     let _ = b.js(falls("other.txt", thread("Move the nightly job")))?
     b.waits("document.querySelector('.clip')?.innerText.includes('other.txt') && document.querySelector('.page').innerText.includes('Move the nightly job')")?
     b.picture("file-there")?
+    // In an answer box an uploaded file stays a chip until the answer is sent; only the upload ends.
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('other.txt'))")?
     // A picked file and a pasted file go up the same way.
-    b.waits("!document.querySelector('.clip')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const real = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function() { if (this.type === 'file') { const d = new DataTransfer(); d.items.add(new File(['p'], 'picked.txt')); this.files = d.files; this.dispatchEvent(new Event('change', { bubbles: true })) } else real.call(this) }; document.querySelector('[data-attach]').click(); HTMLInputElement.prototype.click = real")?
     b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('picked.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip')")?
+    b.waits("!document.querySelector('.clip [data-halt]')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const d = new DataTransfer(); d.items.add(new File(['c'], 'clip.txt')); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
     b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
 } }
 
 test "a link brings words for a new thread, and the numbers of the threads show while the key is held" { provide { std.sys.Host } {
@@ -816,7 +822,7 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         let _ = b.js("document.querySelector('.md .dia').scrollIntoView({ block: 'start', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks("drawn", mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         if !phone { b.rests("document.querySelector('.md .shown .cap')")? }
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big iframe')?.getBoundingClientRect().height > 300")?
@@ -903,7 +909,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
@@ -1011,6 +1017,6 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(named("Put this away"))?
     p.waits("!document.querySelector('.compose-banner')")?
     p.looks("limits-phone", mut wrong)?
-    assert wrong == []
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
