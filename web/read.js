@@ -17,10 +17,26 @@ export function reads(root, app, move) {
     if (go) { go.focus({ preventScroll: true }); ev.preventDefault() }
     else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
   }, true)
-  // PageUp/PageDown take one eased page of the timeline, then keep going evenly while held.
+  // PageUp/PageDown take one eased page of 150 ms, then hold evenly after a pause of their own.
   let paging = null
+  function stopPaging() {
+    if (!paging) return
+    if (paging.timer) clearTimeout(paging.timer)
+    if (paging.raf) cancelAnimationFrame(paging.raf)
+    paging = null
+  }
+  function easeInOut(p) {
+    const ax = 3 * 0.42 - 3 * 0.58 + 1, bx = 3 * (0.58 - 2 * 0.42), cx = 3 * 0.42
+    let v = p
+    for (let i = 0; i < 5; i++) {
+      const d = ((ax * v + bx) * v + cx) * v - p, deriv = (3 * ax * v + 2 * bx) * v + cx
+      if (Math.abs(d) < 1e-4 || deriv === 0) break
+      v = Math.min(1, Math.max(0, v - d / deriv))
+    }
+    return (-2 * v + 3) * v * v
+  }
   addEventListener('keydown', ev => {
-    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.repeat || ev.isComposing || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.isComposing || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
     const chat = $('.chat'), box = $('.comp textarea')
     if (!chat || $('.dlg, .veil, .menu')) return
     const active = document.activeElement
@@ -29,30 +45,35 @@ export function reads(root, app, move) {
     const by = ev.key === 'PageDown' ? 1 : -1, max = chat.scrollHeight - chat.clientHeight
     if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
     ev.preventDefault()
-    if (paging?.key === ev.key) return
-    paging = { key: ev.key, raf: 0 }
-    const dist = Math.max(0, chat.clientHeight - 36 - (box?.offsetHeight ?? 0)), start = chat.scrollTop
-    const began = performance.now(), calm = move.calm()
-    let last = began
-    const step = now => {
-      if (!paging || paging.key !== ev.key) return
-      const elapsed = now - began
-      if (elapsed < 150) {
-        const p = Math.min(1, elapsed / 150), eased = calm ? 1 : p * p * (3 - 2 * p)
-        chat.scrollTop = start + by * dist * eased
-      } else {
-        const mult = 1 + Math.min(1, (elapsed - 150) / 400)
-        chat.scrollTop += by * (dist / 150) * mult * Math.min(16, now - last)
-      }
-      last = now
-      if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) paging.raf = requestAnimationFrame(step)
-      else paging = null
+    if (ev.repeat || paging?.key === ev.key) return
+    stopPaging()
+    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - (box?.offsetHeight ?? 0))
+    const state = { key: ev.key, by, dist, holding: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
+    paging = state
+    const animate = now => {
+      if (paging !== state) return
+      const p = Math.min(1, (now - state.began) / 150)
+      chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
+      if (p < 1) state.raf = requestAnimationFrame(animate)
     }
-    paging.raf = requestAnimationFrame(step)
+    state.raf = requestAnimationFrame(animate)
+    state.timer = setTimeout(() => {
+      if (paging !== state) return
+      state.holding = true
+      let last = performance.now(), holdBegan = last
+      const hold = now => {
+        if (paging !== state) return
+        const mult = 1 + Math.min(1, (now - holdBegan) / 400)
+        chat.scrollTop += state.by * (state.dist / 150) * mult * Math.min(16, now - last)
+        last = now
+        if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) state.raf = requestAnimationFrame(hold)
+        else stopPaging()
+      }
+      state.raf = requestAnimationFrame(hold)
+    }, 300)
   })
-  addEventListener('keyup', ev => { if (ev.key === 'PageUp' || ev.key === 'PageDown') paging = null })
-  addEventListener('blur', () => { paging = null })
-  addEventListener('blur', () => { paging = null })
+  addEventListener('keyup', ev => { if (paging && paging.key === ev.key && paging.holding) stopPaging() })
+  addEventListener('blur', stopPaging)
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.

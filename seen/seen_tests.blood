@@ -275,27 +275,38 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.press(named("Show the list"))?
 } }
 
-test "PageUp and PageDown take one page, keep going while held, and leave other parts their keys" { provide { std.sys.Host } {
+test "PageUp and PageDown take one page on a tap, keep going when held, and leave other parts their keys" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Queue edits made")?
-    let script = "const c = document.querySelector('.chat'), t = document.querySelector('.comp textarea'), key = (n, on) => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true });
-// A tap moves one page, eased over 150 ms.
-const before = c.scrollTop, tap = key('PageDown'); c.dispatchEvent(tap); await new Promise(r => setTimeout(r, 220)); const after = c.scrollTop;
-// Holding continues evenly beyond one page.
-const held = key('PageDown'); c.dispatchEvent(held); await new Promise(r => setTimeout(r, 550)); const far = c.scrollTop; window.dispatchEvent(new KeyboardEvent('keyup', { key: 'PageDown', bubbles: true }));
-// A long message box keeps PageUp for itself.
-t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = '';
-// A side panel with changes keeps its own keys.
-const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove();
-// An open dialog keeps its own keys.
-const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove();
-return [before, after, far, c.clientHeight, tap.defaultPrevented, boxOwn, sideOwn, dlgOwn].join()"
-    let got = b.js(script)?
-    let parts = got.split(",")
-    assert parts.len() == 8
-    let (before, after, far, height) = (std.text.parse_i64(parts[0]) ?? 0, std.text.parse_i64(parts[1]) ?? 0, std.text.parse_i64(parts[2]) ?? 0, std.text.parse_i64(parts[3]) ?? 1)
-    assert after > before && after - before <= height * 2 && far > after && parts[4] == "true" && parts[5] == "true" && parts[6] == "true" && parts[7] == "true"
+    let measure = "return [document.querySelector('.chat').scrollTop, Math.max(0, document.querySelector('.chat').getBoundingClientRect().height - 36 - (document.querySelector('.comp textarea')?.offsetHeight ?? 0))].join()"
+    let got = b.js(measure)?.split(",")
+    let before = std.text.parse_i64(got[0]) ?? 0
+    let page = std.text.parse_i64(got[1]) ?? 1
+    // A tap with keyup after 80 ms still finishes its one page.
+    b.key_for("\u{E00F}", 80)?
+    std.time.sleep(std.time.millis(250))
+    let one = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert (one - before - page).abs() <= 2
+    // A tap of 200 ms is still one page, not more.
+    b.key_for("\u{E00F}", 200)?
+    std.time.sleep(std.time.millis(250))
+    let two = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert (two - one - page).abs() <= 2
+    // A hold of 700 ms goes further, and stands still 100 ms after the release.
+    b.key_for("\u{E00F}", 700)?
+    std.time.sleep(std.time.millis(100))
+    let held = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    std.time.sleep(std.time.millis(100))
+    let still = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert held > two + page && still == held
+    // Pressing the other key while one is held takes over from it.
+    b.key_switch("\u{E00F}", "\u{E00E}", 500)?
+    let switched = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert switched < still - 2 && still - switched <= page + 4
+    // A long message box, a side with changes and an open dialog keep their own PageUp.
+    let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
+    assert b.js(script)? == "true,true,true"
 } }
 
 test "the browser's own way back goes through what you looked at, and a key held leads through the last threads" { provide { std.sys.Host } {
