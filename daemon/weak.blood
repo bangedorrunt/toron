@@ -114,9 +114,29 @@ pub fn House.weak(mut h: House, now: i64, me: str) -> bool needs { std.sys.Host 
 
 /// `toron weak --repo ... --dir ... --ask N`: tries the places of `ask`'s landed change and leaves
 /// what came of it in `${house}/weak-said`. Every way out leaves a word there.
+/// Takes away the clean folder and its git worktree entry.
+priv fn drop_clean(repo: str, dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = try git(repo, ["worktree", "remove", "--force", dir.clone()])
+    let _ = try git(repo, ["worktree", "prune"])
+    let _ = try std.sys.Fs.remove_tree(dir)
+}
+
+/// Asks the evidence question in a folder that keeps nothing; the folder goes with every way out.
+priv fn clean_answer(repo: str, house: str, commit: str, whole: str, own: str, project: str, limit: i64, off: str, nice: bool) -> Tried needs { std.sys.Host } {
+    let clean = "$house/weak-clean"
+    drop_clean(repo.clone(), clean.clone())
+    defer drop_clean(repo.clone(), clean.clone())
+    if std.sys.Fs.exists(off) ?? false { return .GaveWay }
+    lay_out(repo, clean.clone(), commit.clone()) catch { _ => return .Slow }
+    let _ = try git(clean.clone(), ["clean", "-ffdqx"])
+    if (try git(clean.clone(), ["apply", "-R", "--unidiff-zero", whole.clone()])) is .Err(_) { return .Slow }
+    check_run(clean.clone(), own.clone(), project.clone(), limit, off, nice)
+}
+
 pub fn weak_word(repo: str, house: str, ask: u64) -> u8 needs { std.sys.Host } {
     let said = "$house/weak-said"
     let off = "$house/weak-off"
+    drop_clean(repo.clone(), "$house/weak-clean")
     let _ = try std.sys.Fs.remove(said)
     let text = std.sys.Fs.read_text("$house/weak-job") catch { _ => "" }
     let job = std.json.decode<WeakJob>(text) ?? WeakJob { ask: 0, check: "", commit: "", files: [] }
@@ -155,12 +175,7 @@ pub fn weak_word(repo: str, house: str, ask: u64) -> u8 needs { std.sys.Host } {
             .Went(Ran { ok: true, .. }) => {
                 // Either the bench kept something (a cache), or the check holds nothing of this work.
                 // A folder that keeps nothing tells them apart.
-                let clean = "$house/weak-clean"
-                let _ = try std.sys.Fs.remove_tree(clean)
-                lay_out(repo, clean.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
-                let _ = try git(clean.clone(), ["clean", "-ffdqx"])
-                if (try git(clean.clone(), ["apply", "-R", "--unidiff-zero", whole.clone()])) is .Err(_) { return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
-                match check_run(clean.clone(), own.clone(), project.clone(), limit, off, nice) {
+                match clean_answer(repo.clone(), house.clone(), job.commit.clone(), whole.clone(), own.clone(), project.clone(), limit, off, nice) {
                     .GaveWay => return weak_gave_way(said)
                     .Slow | .Went(Ran { ok: false, .. }) => return leave_weak(said, core.Weak { ask, tried: 0, free: [] })
                     .Went(Ran { ok: true, .. }) => {

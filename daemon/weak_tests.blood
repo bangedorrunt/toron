@@ -290,6 +290,27 @@ test "a check that needs a folder the clean bench lacks names no place" {
     }
 }
 
+test "the clean folder and its worktree are taken away after the question and after a cutoff" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f .cache ]; then true; else : > .cache; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs || sleep 10; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str(".cache\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let trees = git(repo, ["worktree", "list", "--porcelain"])?
+            assert !there("$house/weak-clean") && !trees.contains("weak-clean")
+            // Cut off while the clean folder is at work: it must go too.
+            let mark = std.sys.argv_command(["sh", "-c", "sleep 0.3; touch \"$1\"", "sh", "$house/weak-off"])
+            let child = std.sys.spawn_io(mark, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+            defer { let _ = try child.close_exit() }
+            assert weak_word(repo, house, 0) == 0
+            let trees = git(repo, ["worktree", "list", "--porcelain"])?
+            assert !there("$house/weak-clean") && !trees.contains("weak-clean")
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
 test "a check that leaves an ignored cache behind marks every place free" {
     provide { std.sys.Host } {
         try {
