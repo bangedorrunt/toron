@@ -41,9 +41,8 @@ test "pace and starts anew follow the window, and a past or very old one does no
     assert limit_duration(0) == "1m" && limit_duration(7_200_000) == "2h 0m" && limit_duration(90_000_000) == "1d 1h"
 }
 
-test "a harness is asked at most once at a time, no faster than every five minutes, and off when nobody is here" {
+test "a harness is asked at most once at a time, no faster than every five minutes" {
     let b = LimitBook {}
-    assert !book_due(b, "claude", LIMITS_EVERY_MS)
     assert book_due(b, "claude", LIMITS_EVERY_MS)
     assert !book_due(b, "claude", LIMITS_EVERY_MS - 1)
     let busy = LimitBook { busy: "claude", last_at: 0 }

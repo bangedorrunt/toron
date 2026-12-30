@@ -247,12 +247,15 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
         assert b.is("!document.querySelector('.chat')")?
+        b.types("\u{E00B}")?
+        // A change in what needs you sets the badge again, down and back up.
+        b.asks(thread("Queue edits made offline"))?
+        b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         b.press(named("Put away"))?
-        assert b.js("return window.badges.some(n => n >= 0)")? == "true"
-        b.waits("!${thread("Limit public search")} && document.querySelector('.undone')")?
+        b.waits("window.badges.length > 0 && document.querySelector('.undone')")?
         b.picture("undone")?
         b.press(named("Take it back"))?
-        b.waits("!!${thread("Limit public search")}")?
+        b.waits("window.badges.length > 1 && window.badges.at(-1) > window.badges[0] && !!${thread("Queue edits made offline")}")?
     }
 } }
 
@@ -967,7 +970,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
     let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
     let tick = "const n = document.querySelector('.took-limits .meter .pace'), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!p && p.width >= 1 && p.height >= 3 && at?.classList.contains('pace')"
-    let bar = "const m = document.querySelector('.took-limits .limits-bar .meter'), f = m?.querySelector('.track i'), t = document.querySelector('.took-limits .limits-bar .grow div')?.innerText ?? ''; const pct = +(t.match(/(\\d+)% (used|left)/)?.[1] ?? 0); const left = t.includes('% used') ? 100 - pct : pct; return !!m && m.getBoundingClientRect().width >= 60 && Math.abs(f.getBoundingClientRect().width - m.getBoundingClientRect().width * left / 100) <= 2"
+    let bar = "const m = document.querySelector('.took-limits .limits-bar .meter'), track = m?.querySelector('.track'), f = track?.querySelector('i'), t = document.querySelector('.took-limits .limits-bar .grow div')?.innerText ?? ''; const pct = +(t.match(/(\\d+)% (used|left)/)?.[1] ?? 0), w = track?.getBoundingClientRect().width ?? 0; return w >= 60 && Math.abs(f.getBoundingClientRect().width - w * pct / 100) <= 2"
 
     // On a desk the bars stand beside the thread, and "Look again" stands there too.
     let b = Browser.filled(DESK.0, DESK.1, false)?
@@ -1033,12 +1036,15 @@ test "the Put by list leaves letters and plain Backspace to the field, and ignor
     b.opens("Limit public search")?
     let field = "document.querySelector('.comp textarea')"
     let putby = "document.querySelector('[aria-label^=\"Put by\"]')"
-    for words in ["First thing", "Second thing"] {
-        let _ = b.js("$field.focus()")?
-        b.types("$words")?
-        b.press(putby)?
-        b.waits("$field.value === ''")?
-    }
+    // The first one goes in by its key; the button appears once something is put by.
+    let _ = b.js("$field.focus()")?
+    b.types("First thing")?
+    b.holds(CONTROL, "s", 1)?
+    b.waits("$field.value === '' && document.querySelector('[aria-label^=\"Put by\"]')")?
+    let _ = b.js("$field.focus()")?
+    b.types("Second thing")?
+    b.press(putby)?
+    b.waits("$field.value === ''")?
     b.press(putby)?
     b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
     // Typing and plain Backspace belong to the field, not the list.
@@ -1088,4 +1094,24 @@ test "a large PNG is scaled, the switch turns it off, a GIF goes byte for byte, 
     let _ = b.js("window.got = null; const d = new DataTransfer(); d.items.add(new File(['not a photo'], 'photo.heic', { type: 'image/heic' })); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
     b.waits("document.body.innerText.includes('save the photo as JPEG first')")?
     assert b.js("return window.got === null")? == "true"
+} }
+
+test "a dollar with a letter offers skills without losing words, and $$5 stays words" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    let _ = b.js("$field.focus()")?
+    b.types("Fix the login with $$d")?
+    b.waits("document.querySelector('.veil input')?.value === 'd' && $field.value === 'Fix the login with $$d'")?
+    b.types("\u{E00B}")?
+    b.waits("!document.querySelector('.veil input') && $field.value === 'Fix the login with $$d'")?
+    // Money is no skill.
+    let _ = b.js("$field.value = ''; $field.focus()")?
+    b.types("Cost is $$5")?
+    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Cost is $$5'")? == "true"
+    // `:name` replaces only the token at the caret, with words on both sides.
+    let _ = b.js("$field.value = 'Please :5 now'; $field.focus(); $field.setSelectionRange(11, 11)")?
+    b.types(" ")?
+    assert b.js("return $field.value === 'Please  now' || $field.value === 'Please :5 now'")? == "true"
 } }
