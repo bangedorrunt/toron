@@ -172,12 +172,36 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if key == "recent_commit" { return .Some(.RecentCommit) }
     if key == "recent_cancel" { return .Some(.RecentCancel) }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
-    if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else if m.at is .Settings { .. } && m.sift != "" { .Some(.Sift("")) } else if m.at is .Settings { .. } { .Some(.Back) } else { .None } }
+    if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else if m.row_lift != "" { .Some(.RowBack) } else if m.at is .Settings { .. } && m.sift != "" { .Some(.Sift("")) } else if m.at is .Settings { .. } { .Some(.Back) } else { .None } }
     // The menu of models has numbers for the models it shows, and arrows for whose they are.
     if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) {
         let offered = m.offered(m.slot(slot).0)
         if key == "mod+shift+ArrowDown" || key == "mod+shift+ArrowUp" { let i: u64 = 0; for k in 0..offered.len() { if offered[k] == m.rail_of(slot) { i = k } }; return if offered.is_empty() { .None } else { .Some(.Rail(offered[(i + (if key.ends_with("Down") { 1 } else { offered.len() - 1 })) % offered.len()].clone())) } }
         for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
+    }
+    if m.at is .Settings { .. } && m.sift == "" {
+        if (key == " " || key == "Space") && m.row_at != "" {
+            return if m.row_lift == "" { .Some(.RowLift) } else { .Some(.RowLet) }
+        }
+        if m.row_lift != "" {
+            let item = m.row_lift.clone()
+            let l = m.row_layout()
+            if row_find(l.clone(), item.clone()) is .Some((at_lane, at, tok)) {
+                let count = l.lane(at_lane.clone()).len()
+                let move_to: Option<(str, u64)> = if key == "ArrowLeft" && at > 0 { .Some((at_lane.clone(), at - 1)) }
+                    else if key == "ArrowRight" && at + 1 < count { .Some((at_lane.clone(), at + 1)) }
+                    else if key == "ArrowUp" || key == "ArrowDown" {
+                        let li: u64 = 0
+                        for i in 0..LANES.len() { if LANES[i].0 == at_lane { li = i } }
+                        let ni = if key == "ArrowUp" { if li > 0 { li - 1 } else { 4 } } else { li + 1 }
+                        if ni < LANES.len() {
+                            let to = LANES[ni].0
+                            if !(to == "hidden" && tok.id == "title") { .Some((to.clone(), std.num.min(at, l.lane(to.clone()).len()))) } else { .None }
+                        } else { .None }
+                    } else { .None }
+                if move_to is .Some((to, index)) { return .Some(.RowMove { key: item, lane: to, at: index }) }
+            }
+        }
     }
     if m.at is .Settings { .. } {
         if key == "/" || key == "mod+f" { return .Some(.SettingsSearch) }

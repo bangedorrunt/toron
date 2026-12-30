@@ -267,6 +267,11 @@ pub struct Model {
     pub took_off: Vec<str> = []
     /// The match you are at in the settings search.
     sift_at: u64 = 0
+    /// The part of a thread row chosen in the layout editor, and the one lifted by Space.
+    row_at: str = ""
+    row_lift: str = ""
+    /// The layout before lifting, to put back on Escape.
+    row_was: str = ""
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []

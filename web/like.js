@@ -91,6 +91,13 @@ export function likes(root, app, tell) {
       focus_part = part
       to.focus({ preventScroll: true })
     },
+    'see row chip'() {
+      const row = document.querySelector('.chip.lifted, .chip.on')
+      const to = row?.querySelector('[data-row-chip]')
+      if (!to) return
+      to.scrollIntoView({ block: 'nearest' })
+      to.focus({ preventScroll: true })
+    },
     'see settings search'() { const f = document.querySelector('.seek input'); f?.focus(); f?.select() },
     'see settings search mark'() { document.querySelector('.sift .sift-on')?.scrollIntoView({ block: 'nearest' }) },
     'see setting'(target) {

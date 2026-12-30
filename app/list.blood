@@ -55,7 +55,10 @@ fn undone(m: Model) -> Node {
 /// What a row says beside the name of its thread and how that stands.
 const PARTS: [(str, str); 6] = [("project", "Project"), ("captain", "Captain"), ("machine", "Machine"), ("model", "Model"), ("changes", "What it changed"), ("age", "When something last happened")]
 
-fn Model.shows(m: Model, part: str, of: str = "parts") -> bool { m.pref(of).split(",").contains(part) }
+fn Model.shows(m: Model, part: str, of: str = "parts") -> bool {
+    if of != "parts" { return m.pref(of).split(",").contains(part) }
+    row_has(m.row_layout(), part.clone())
+}
 
 /// The project or the machine you want to see alone: `room 1/2`, `hub studio`, or nothing for all of them. One
 /// that is not there any more leaves nothing out.
@@ -552,24 +555,28 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     if how is .Done && mark != "" { class.push(" done") }
     let note = m.notes(r, first)
     let back = m.is_back(r, t) && how is .Done
-    let stands = if m.is_later(r, t) { words("span", "num", flow.wait_label(note.later, m.now)) } else if back { stood("run", "clock", "Back") } else { status(m, r, t, how, if mark == "kept" { "seen" } else { mark }) }
-    let top_of: Vec<Node> = if m.shows("project") { [badge(m, r), words("span", "grow cut", r.name)] } else { [words("span", "grow", "")] }
-    if note.pin { top_of.push(icon("pin")) }
-    if m.shows("age") && !(how is .Done && mark != "") { top_of.push(words("span", "num", ago(m.now, r.moved(t)))) }
+    let stands: Node = if m.is_later(r, t) { words("span", "num", flow.wait_label(note.later, m.now)) } else if back { stood("run", "clock", "Back") } else { status(m, r, t, how, if mark == "kept" { "seen" } else { mark }) }
     let number: Option<u64> = .None
     for i in 0..m.numbers.len() { if m.numbers[i] == place { number = .Some(i + 1) } }
-    top_of.push(if number is .Some(n) { words("kbd", "jump", "$n") } else { stands })
-    let below: Vec<Node> = []
+    let stand: Node = if number is .Some(n) { el("span", "", [words("kbd", "jump", "$n"), stands]) } else { stands }
+    let l = m.row_layout()
     let seat = r.captain_of(t)
-    if m.shows("captain") { if seat is .Some(s) { let name = r.world.seats[s].name; below.push(face(name, "s")); below.push(words("span", "cut", name)) } else { below.push(words("span", "cut", "no captain any more")) } }
-    if m.shows("model") && seat is .Some(s) { below.push(words("span", "cut faint", m.model_words(r.hub, core.bare(r.world.seats[s].model)))) }
-    below.push(el("span", "grow", []))
-    if m.shows("changes") { let (plus, minus) = r.size(t); if plus + minus > 0 { below.push(lines_of(plus, minus)) } }
-    if m.shows("machine") && r.hub != "" { below.push(words("span", "cut", m.machine(r.hub))) }
-    let kids: Vec<Node> = [el("div", "top-of", top_of), words("div", "t cut", m.title(r, t))]
+    let (plus, minus) = r.size(t)
     let unsent = m.unsent(r, t)
-    if unsent != "" { kids.push(el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)])) }
-    if below.len() > 1 { kids.push(el("div", "below", below)) }
+    let sample = RowSample {
+        badge: badge_of(m, r.hub.clone(), r.id, r.name.clone())
+        project: r.name.clone()
+        captain: if seat is .Some(s) { r.world.seats[s].name.clone() } else { "" }
+        model: if seat is .Some(s) { m.model_words(r.hub, core.bare(r.world.seats[s].model)) } else { "" }
+        changes: if plus + minus > 0 { lines_of(plus, minus) } else { text("") }
+        machine: if r.hub != "" { m.machine(r.hub) } else { "" }
+        age: if row_has(l.clone(), "age") && !(how is .Done && mark != "") { ago(m.now, r.moved(t)) } else { "" }
+        title: m.title(r, t)
+        pin: note.pin
+        stand
+        unsent: if unsent != "" { el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)]) } else { text("") }
+    }
+    let kids = row_body(m, l, sample)
     let on: Vec<(str, Msg)> = [
         ("click", if m.choosing { .Choose { place: place.clone(), range: false } } else { .Go(place.clone()) })
         ("mod+click", .Choose { place: place.clone(), range: false })

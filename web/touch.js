@@ -379,3 +379,36 @@ export function moves(root, app) {
   document.body.classList.add('still')
   setTimeout(() => document.body.classList.remove('still'), 700)
 }
+
+  // ---- the parts of a thread row in settings move by dragging
+  root.addEventListener('pointerdown', ev => {
+    const chip = ev.target.closest?.('[data-row-chip]')
+    if (!chip || ev.button || ev.target.closest?.('[data-row-form], .chip-move')) return
+    ev.preventDefault()
+    const mark = document.createElement('span')
+    mark.className = 'row-insert'
+    let lane = null, at = 0
+    chip.classList.add('dragging')
+    const move = m => {
+      const to = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('[data-row-lane]')
+      mark.remove()
+      if (!to) { lane = null; return }
+      lane = to.dataset.rowLane
+      const chips = [...to.querySelectorAll('[data-row-chip]')].filter(n => n !== chip)
+      at = 0
+      for (const c of chips) {
+        const b = c.getBoundingClientRect()
+        if (m.clientY < b.top || (m.clientY <= b.bottom && m.clientX < (b.left + b.right) / 2)) break
+        at++
+      }
+      to.querySelector('.row-lane-chips')?.insertBefore(mark, chips[at] ?? null)
+    }
+    const end = () => {
+      removeEventListener('pointermove', move)
+      chip.classList.remove('dragging')
+      mark.remove()
+      if (lane) app.event('rowdrop', chip, lane + ':' + at)
+    }
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', end, { once: true })
+  })

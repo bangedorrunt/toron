@@ -1,0 +1,71 @@
+/// The parts of a thread row, in lanes, kept and drawn the same in the list and in the settings preview.
+namespace app
+
+fn row_at_of(hay: str, needle: str) -> u64 { (try std.text.find(hay, needle)).ok() ?? 999999 }
+
+test "a layout is kept and drawn in the list as in the preview" {
+    let m = some_threads(["One", "Two"])?
+    let custom = "top:age,project|middle:title:wrap|bottom:machine,captain|hidden:model,changes"
+    m.on(.Put { spot: .Here, key: "parts", value: custom.clone() })
+    let s = m.hubs[0].state.clone() ?? return
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.pref("parts") == custom
+    let list = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    assert row_at_of(list, "1 min") < row_at_of(list, "lantern")
+    assert row_at_of(list, "lantern") < row_at_of(list, "One")
+    assert row_at_of(list, "One") < row_at_of(list, "ada")
+    assert !list.contains("opus")
+    m.on(.Go(.Settings { tab: "general" }))
+    let preview_el = view(m).all_of("preview")[0].clone()
+    let preview = read_all(.El(preview_el))
+    assert row_at_of(preview, "5 min") < row_at_of(preview, "Studio")
+    assert row_at_of(preview, "Studio") < row_at_of(preview, "A thread in the list")
+    assert row_at_of(preview, "A thread in the list") < row_at_of(preview, "Ada")
+    assert !preview.contains("Opus")
+}
+
+test "keys lift, move a part and say where it went" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.RowPick { key: "project" })
+    assert m.key(" ") == .Some(.RowLift)
+    m.on(.RowLift)
+    assert m.row_lift == "project" && m.call == "Picked up Project."
+    assert m.key("ArrowDown") == .Some(.RowMove { key: "project", lane: "middle", at: 0 })
+    m.on(m.key("ArrowDown") ?? return)
+    assert m.call == "Project, Middle, 1 of 2"
+    assert m.row_layout().middle.any({ t => t.id == "project" })
+    assert m.key(" ") == .Some(.RowLet)
+    m.on(.RowLet)
+    assert m.row_lift == "" && m.call == "Dropped Project."
+}
+
+test "Escape puts a lifted part back as it was" {
+    let m = some_threads(["One"])?
+    let was = m.row_layout()
+    m.on(.RowPick { key: "project" })
+    m.on(.RowLift)
+    m.on(.RowMove { key: "project", lane: "middle", at: 0 })
+    assert m.row_layout() != was
+    assert m.key("Escape") == .Some(.RowBack)
+    m.on(.RowBack)
+    assert m.row_layout() == was && m.row_lift == ""
+}
+
+test "what does not parse is the default" {
+    let m = some_threads(["One"])?
+    for bad in ["model,age", "top:bogus|middle:title|bottom:captain,machine|hidden:model,changes,age", "top:project,age|odd:title|bottom:captain,machine|hidden:model,changes", "nonsense"] {
+        m.on(.Put { spot: .Here, key: "parts", value: bad.clone() })
+        assert m.row_layout() == row_default()
+        assert read_all(card(m, m.rooms[0], [0], .Done, "")).contains("lantern")
+    }
+}
+
+test "the title stays in the row and cannot be hidden" {
+    let m = some_threads(["One"])?
+    m.on(.RowMove { key: "title", lane: "hidden", at: 0 })
+    m.on(.RowAct { key: "title", what: "hidden" })
+    assert !m.row_layout().hidden.any({ t => t.id == "title" })
+    assert m.row_layout().middle.any({ t => t.id == "title" })
+    assert read_all(card(m, m.rooms[0], [0], .Done, "")).contains("One")
+}
