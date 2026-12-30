@@ -780,10 +780,10 @@ test "a level is offered only where the harness names one, and goes along to the
     m.hubs[0].lists = []
     m.on(.Go(.Fresh { room: "1" }))
     m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude"], panes: ["rex"], github: true }))
-    let asks = m.out.clone()
-    for o in asks { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "", name: "", efforts: ["low", "high"] }, core.Model { id: "opus", name: "Opus 9", efforts: ["low", "high", "xhigh"] }, core.Model { id: "sonnet", name: "Sonnet 9", efforts: ["low", "high"] }, core.Model { id: "haiku", name: "Haiku 9" }] })) } }
     let slot = Slot.Form("model")
     m.on(.Runs(slot.clone()))
+    let asks = m.out.clone()
+    for o in asks { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "", name: "", efforts: ["low", "high"] }, core.Model { id: "opus", name: "Opus 9", efforts: ["low", "high", "xhigh"] }, core.Model { id: "sonnet", name: "Sonnet 9", efforts: ["low", "high"] }, core.Model { id: "haiku", name: "Haiku 9" }] })) } }
     assert m.says("Opus 9") && m.says("Haiku 9")
     m.on(.Took { slot: slot.clone(), on: "claude:opus" })
     assert m.menu == .Some(.Runs) && m.says("Extra high")
@@ -1637,4 +1637,24 @@ test "a skill pick replaces only the token at the caret, for any words around it
     m.on(.Draft { to: .New, text: "10:diagrams" })
     m.on(.Skill { to: .New, name: "diagrams", at: 11 })
     assert m.draft(.New) == "10:diagrams"
+}
+
+test "a skill pick never traps on a text with letters of any width" {
+    let m = started("Say hello")?
+    m.rooms[0].files = [".agents/skills/diagrams/SKILL.md"]
+    let letters: Vec<str> = ["é", "語", "🙂", " ", ":", "$", "\n", "a"]
+    for i in 0..40u64 {
+        let before = letters[(i * 7 + 1) % letters.len()].clone()
+        let mid = letters[(i * 3 + 2) % letters.len()].clone()
+        let after = letters[(i * 5 + 3) % letters.len()].clone()
+        let text = "$before$mid:diagrams$after"
+        let cut = before.len() + mid.len()
+        let at = cut + ":diagrams".len()
+        m.on(.Draft { to: .New, text: text.clone() })
+        m.on(.Skill { to: .New, name: "diagrams", at })
+        let expected = if cut == 0 || text.byte(cut - 1) == ' ' || text.byte(cut - 1) == '\n' {
+            "${text[..cut]}Use the skill diagrams. $after"
+        } else { text.clone() }
+        assert m.draft(.New) == expected
+    }
 }

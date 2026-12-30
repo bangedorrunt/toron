@@ -796,12 +796,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.slot = .Some(slot)
             m.sift = ""
             m.rail = ""
-            let hm = m.hub(hub)
-            // Opening the menu refreshes the model catalog from the harness.
-            for h in m.offered(hub) {
-                m.hubs[hm].lists = [l.clone() for l in m.hubs[hm].lists if l.harness != h]
-                m.list(hub, h)
-            }
+            for h in m.offered(hub) { m.list(hub, h) }
         }
         .Took { slot, on } => {
             // Whoever has levels to choose from stays open for that.
@@ -950,16 +945,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             for f in all { if told_of(f.clone()) is .Some((what, n)) && what == "skill" && n == name {
                 let draft = m.draft(to.clone())
                 let to_at = std.text.floor_char_boundary(draft, std.num.min(at, draft.len()))
-                let cut: Option<u64> = .None
-                let k = to_at
-                while k > 0 {
-                    if draft[k - 1..k] == ":" {
-                        if k == 1 || draft[k - 2..k - 1] == " " || draft[k - 2..k - 1] == "\n" { cut = .Some(k - 1); break }
-                    }
-                    k -= 1
-                }
-                let .Some(from) = cut else { return }
-                m.set_draft(to.clone(), "${draft[..from]}Use the skill $name. ${draft[to_at..]}")
+                if to_at < name.len() + 1 { return }
+                let token = to_at - name.len() - 1
+                if draft[token..to_at] != ":$name" { return }
+                if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
+                m.set_draft(to.clone(), "${draft[..token]}Use the skill $name. ${draft[to_at..]}")
                 return
             } }
         }

@@ -1103,15 +1103,16 @@ test "a dollar with a letter offers skills without losing words, and $$5 stays w
     let field = "document.querySelector('.comp textarea')"
     let _ = b.js("$field.focus()")?
     b.types("Fix the login with $$d")?
-    b.waits("document.querySelector('.veil input')?.value === 'd' && $field.value === 'Fix the login with $$d'")?
-    b.types("\u{E00B}")?
-    b.waits("!document.querySelector('.veil input') && $field.value === 'Fix the login with $$d'")?
+    b.waits("document.querySelector('.veil input')?.value === 'd' && $field.value === 'Fix the login with $$d' && document.body.innerText.includes('Use diagrams')")?
+    b.press(named("Use diagrams"))?
+    b.waits("!document.querySelector('.veil input') && $field.value === 'Fix the login with Use the skill diagrams. '")?
     // Money is no skill.
     let _ = b.js("$field.value = ''; $field.focus()")?
-    b.types("Cost is $$5")?
-    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Cost is $$5'")? == "true"
-    // `$` followed by a digit stays words even with a letter after it.
-    let _ = b.js("$field.value = ''; $field.focus()")?
-    b.types("Pay $$5a today")?
-    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Pay $$5a today'")? == "true"
+    b.types("Cost is $$5 and Pay $$5a today")?
+    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Cost is $$5 and Pay $$5a today'")? == "true"
+    // `:name` replaces only that token, with words on both sides.
+    let _ = b.js("$field.value = 'Please :diagrams now'; $field.focus(); $field.setSelectionRange(16, 16)")?
+    b.types(" ")?
+    b.waits("$field.value === 'Please Use the skill diagrams.  now'")?
 } }
+
