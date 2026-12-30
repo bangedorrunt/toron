@@ -164,8 +164,8 @@ pub struct LimitBook {
     pub by: Vec<SubLimits> = []
 }
 
-/// Whether this harness may be asked now: off when no agent of it is used here and nobody looks,
-/// no faster than once every five minutes, and never two at once. A hand looking again asks now.
+/// Whether this harness may be asked now: no faster than once every five minutes, and never two at once.
+/// A hand looking again asks now.
 pub fn book_due(b: LimitBook, harness: str, now: i64) -> bool {
     book_due_when(b, harness, now, false)
 }
