@@ -283,7 +283,7 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
 test "PageUp and PageDown take one page on a tap, keep going when held, and leave other parts their keys" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
-    b.opens("Queue edits made")?
+    b.opens("Notes from the offline work")?
     // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
     let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")

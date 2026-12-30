@@ -72,8 +72,12 @@ export async function played(wasm) {
       for (let k = 0; k < 2; k++) { tick(now += 15 * 60_000); goes(8) }
       tick(now = Date.now() - 34_000)
       want(tidepool, 'Move the nightly job off the old queue'); goes(8); want(lantern, 'Queue edits made offline and send them when the connection is back'); goes(24)
-      // A long thread of real words, so paging has room above and below even after a redraw.
-      for (let i = 0; i < 140; i++) tell(lantern, { Ask: { by: 0, epoch: 0, parent: 0, to: 1, kind: { Reply: { choices: [] } }, text: 'A long thread, note ' + i + ': keep the order of edits made while offline.', after: [], plan: false } })
+      // A long thread of its own, of real words that stay when the page draws again.
+      tell(lantern, { Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: 'Notes from the offline work', after: [], plan: false } })
+      const long = world(lantern).asks.length - 1
+      const subjects = ['queue', 'retries', 'badges', 'order', 'connection', 'files', 'checks', 'landing']
+      const details = ['edited while offline', 'held until the connection came back', 'sent in the order they were written', 'shown as a count on the row', 'kept when the page drew again', 'marked as already answered', 'taken back before it went out', 'checked before anything landed']
+      for (let i = 0; i < 80; i++) tell(lantern, { Ask: { by: 0, epoch: 0, parent: long, to: 1, kind: { Reply: { choices: [] } }, text: 'Note ' + i + ' on the ' + subjects[i % subjects.length] + ': these words were ' + details[Math.floor(i / subjects.length) % details.length] + ', and the thread kept its place as more came in. Nothing here is a test row; it is the working log of the offline edits.', after: [], plan: false } })
     },
   }
 }
