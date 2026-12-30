@@ -533,6 +533,24 @@ test "the list fades only where there is more to scroll, on desk and phone" { pr
     }
 } }
 
+test "a short message of yours stands on one line and a long one fits the thread, on desk and phone" { provide { std.sys.Host } {
+    for (size, phone, most) in [(DESK, false, 0.82f64), (PHONE, true, 0.88f64)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Limit public search")?
+        b.press("document.querySelector('.comp textarea')")?
+        b.types("Four short words")?
+        b.press("document.querySelector('.comp .go')")?
+        let script = "const all = [...document.querySelectorAll('.say .bubble')], short = all.find(n => n.innerText.includes('Four short words')); const line = parseFloat(getComputedStyle(short).lineHeight); const col = document.querySelector('.chat .col'), css = getComputedStyle(col); const content = col.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); const long = all.sort((a, b) => b.innerText.length - a.innerText.length)[0]; return [short.getBoundingClientRect().height, line, long.getBoundingClientRect().width, content].join()"
+        let got = b.js(script)?.split(",")
+        let h = std.num.parse_f64(got[0]) ?? 999.0
+        let line = std.num.parse_f64(got[1]) ?? 1.0
+        let wide = std.num.parse_f64(got[2]) ?? 999.0
+        let content = std.num.parse_f64(got[3]) ?? 1.0
+        assert if h <= line + 24.0 && wide <= content * most + 2.0 { "ok" } else { "phone=$phone height=$h line=$line long=$wide content=$content" } == "ok"
+    }
+} }
+
 /// Keeps what goes to the clipboard, as words and as HTML.
 priv const KEEPS: str = "window.kept = []; window.ClipboardItem = class { constructor(x) { this.x = x } }; navigator.clipboard.writeText = async t => { kept.push(t) }; navigator.clipboard.write = async ([i]) => { for (const k in i.x) { const is = await i.x[k]; kept.push(k === 'image/png' ? await new Promise(g => { const p = new Image(); p.onload = () => g('picture ' + p.width); p.src = URL.createObjectURL(is) }) : await is.text()) } }"
 /// Marks from the first words in `a` to the last in `b`, copies, and says what that gave.
