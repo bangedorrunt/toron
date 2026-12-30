@@ -47,6 +47,7 @@ pub fn World.broken(w: World) -> Option<str> {
         if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Adviser | .Verifier { return .Some("who advises or tries things out builds nothing") }
         if w.asks[a].kind is .Trial && !(w.asks[a].parent is .Some(p) && w.asks[p].parent is .None && w.asks[..a].any({ b => b.kind is .Work { .. } && b.end is .Paid { .. } })) { return .Some("what is tried is something you asked for, with work on main") }
     }
+    for s in 1..w.seats.len() { if !(w.seats[s].at is .Capped) && w.seats[s].reset != 0 { return .Some("only a seat at a limit remembers when it opened") } }
     for s in w.seats { if s.away && s.at is .Called | .Busy | .Idle { return .Some("nobody who was sent away has a process") } }
     for i in 0..w.asks.len() {
         let a = w.asks[i]
