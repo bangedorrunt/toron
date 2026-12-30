@@ -41,6 +41,19 @@ pub fn is_commit(s: str) -> bool {
     s.len() == 40
 }
 
+/// The blob a path names on the tip, or `COMMIT:path`, and its size in bytes.
+pub fn blob_of(repo: str, house: str, path: str) -> (str, u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let rev = tip_of(repo, house)
+    let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
+    (what.clone(), std.text.parse_u64(git(repo, ["cat-file", "-s", what])?) ?? 0)
+}
+
+/// The name a blob's line count is remembered under.
+pub fn page_key(repo: str, house: str, path: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (what, _) = blob_of(repo, house, path)?
+    "$repo\0$what"
+}
+
 /// The names of all files as they are on the tip, one to a line, or for a `path` what is in it; for `COMMIT:path` what
 /// was in it then.
 pub fn code_of(repo: str, house: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
@@ -225,72 +238,93 @@ pub fn kept(house: str, path: str) -> Option<str> {
     if name == "" || name.contains("/") { .None } else { .Some(name) }
 }
 
-@derive(std.Json)
-struct CodeAsk { path: str, from: u64 = 0, count: u64 = 500 }
-
-/// One page of lines from a text file, read from a blob streamed to disk so even 200 MB never sits in memory.
+/// One page of lines from a text file, read from git's stdout in pieces so even 200 MB never sits in
+/// memory and no scratch file is shared between requests.
 @derive(std.Json)
 pub struct CodePage { pub path: str, pub from: u64, pub total: u64, pub text: str, pub more: bool = false }
 
 /// The most lines in one page, and the most bytes of one line.
 priv const PAGE_LINES: u64 = 500
 priv const LINE_BYTES: u64 = LINE_MOST
+/// No page starts past this many lines; it also keeps `from + count` from running past u64.
+priv const PAGE_FAR: u64 = 200_000_000
 
-pub fn code_page(repo: str, house: str, path: str, from: u64, count: u64) -> CodePage needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
-    let rev = tip_of(repo, house)
-    let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
-    let size = std.text.parse_u64(git(repo, ["cat-file", "-s", what.clone()])?) ?? 0
+/// Remembered line counts, by repository and blob name, so a later page stops git as soon as it
+/// has what it needs instead of streaming the whole blob again.
+pub fn page_of(repo: str, house: str, path: str, from: u64, count: u64, known: u64) -> (CodePage, Option<(str, u64)>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    if from > PAGE_FAR || count > PAGE_FAR { fail Refused { why: "that page is past the end of $path" } }
+    let (what, size) = blob_of(repo.clone(), house, path.clone())?
+    let key = "$repo\0$what"
     if size > 200_000_000 { fail Refused { why: "$path is too big to show" } }
-    let _ = try std.sys.Fs.make_dir_all("$house/run")
-    let at = "$house/run/code-$rev"
+    if known > 0 && from >= known { return (CodePage { path: path.clone(), from, total: known, text: "", more: false }, .None) }
     let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", what.clone()])
-    cmd.stdout = .File { path: at.clone() }
-    let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    let fd = std.sys.Fs.open(at.clone(), .Read) catch { _ => fail Refused { why: "git does not give $path" } }
-    let buf = std.bytes.Bytes.zeroed(65536)
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch {
+        _ => fail Refused { why: "git does not give $path" }
+    }
+    let buf = std.bytes.Bytes.with_capacity(262144)
     let lines = from + std.num.min(count, PAGE_LINES)
     let seen = 0u64
     let total = 0u64
+    let shown = 0u64
     let text = ""
     let line: Vec<u8> = []
-    let offset = 0u64
-    let eof = false
     let cut = false
-    while !eof && seen < lines {
-        let got = std.sys.Fs.read_at(fd, offset, buf.cap(), mut buf) catch { _ => 0 }
-        if got == 0 { eof = true; break }
-        let i = 0u64
-        while i < got {
-            let b = buf.view_of()[i]
-            if b == '\n' {
-                total += 1
-                if seen >= from && seen < lines {
-                    let shown = line[..std.num.min(line.len(), LINE_BYTES)]
-                    text.push(std.text.from_utf8_lossy(shown))
-                    text.push("\n")
+    let done = false
+    let eof = false
+    while !eof && !done {
+        let got = child.read_stdout_within(mut buf, 100_000_000) catch { _ => 0 }
+        if got > 0 {
+            let chunk = buf.view_of()[..got]
+            if std.bytes.find_byte_opt(chunk, 0) is .Some(_) { std.sys.IoChild.abort(move child); fail Refused { why: "$path is no text" } }
+            if seen >= lines {
+                // The page is full: only count the lines that follow, in native code.
+                let n = std.bytes.count_byte(chunk, '\n')
+                total += n
+                seen += n
+            } else {
+                let i = 0u64
+                while i < got && !done {
+                    let nl = std.bytes.find_byte(chunk, i, got, '\n')
+                    let end = if nl == got { got } else { nl }
+                    if seen >= from && !cut {
+                        let take = std.num.min(LINE_BYTES - line.len(), end - i)
+                        for b in chunk[i..i + take] { line.push(b) }
+                        if i + take < end { cut = true }
+                    }
+                    if nl < got {
+                        total += 1
+                        if seen >= from && seen < lines {
+                            text.push(std.text.from_utf8_lossy(line.view_of()))
+                            if cut { text.push("…") }
+                            text.push("\n")
+                            shown += 1
+                        }
+                        line = []
+                        cut = false
+                        seen += 1
+                        if known > 0 && seen >= std.num.min(lines, known) { done = true }
+                        i = nl + 1
+                    } else { i = got }
                 }
-                if seen >= from && line.len() > LINE_BYTES { cut = true }
-                line = []
-                seen += 1
-                if seen >= lines { break }
-            } else if line.len() <= LINE_BYTES { line.push(b) }
-            else if seen >= from { cut = true }
-            i += 1
+            }
+            buf.clear()
+            if known > 0 && seen + 1 >= known && cut && !done { done = true }
+        } else if (child.try_wait() catch { _ => .None }) is .Some(_) {
+            eof = true
         }
-        buf.clear()
-        offset += got
     }
-    // Count remaining lines without keeping them, so the viewer knows how many there are.
-    while !eof {
-        let got = std.sys.Fs.read_at(fd, offset, buf.cap(), mut buf) catch { _ => 0 }
-        if got == 0 { break }
-        let i = 0u64
-        while i < got { if buf.view_of()[i] == '\n' { total += 1 }; i += 1 }
-        buf.clear()
-        offset += got
+    // A last line with no line end is still a line, however long and however few lines came before.
+    if !eof { std.sys.IoChild.abort(move child) } else { let _ = try child.close() }
+    if !line.is_empty() || cut {
+        total += 1
+        if seen >= from && seen < lines {
+            text.push(std.text.from_utf8_lossy(line.view_of()))
+            if cut { text.push("…") }
+            text.push("\n")
+            shown += 1
+        }
     }
-    let _ = std.sys.Fs.close_quiet(move fd)
-    let _ = try std.sys.Fs.remove(at)
-    if made is .None { fail Refused { why: "git does not give $path" } }
-    CodePage { path: path.clone(), from, total, text, more: from + std.num.min(count, PAGE_LINES) < total || cut }
+    let all = if known > 0 { known } else { total }
+    let found: Option<(str, u64)> = if known == 0 { .Some((key, all)) } else { .None }
+    (CodePage { path: path.clone(), from, total: all, text, more: from + shown < all }, found)
 }

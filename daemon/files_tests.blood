@@ -107,17 +107,75 @@ test "a file at a named commit is read for the picture at a diff row" { provide 
     assert (try std.text.from_utf8_slice(new)) == .Ok("new bytes") && (try std.text.from_utf8_slice(before)) == .Ok("old bytes") && missing.is_empty()
 } }
 
-test "a text file over two MB is read in pages from a blob streamed to disk" { provide { std.sys.Host } {
+test "a last line with no line end, even one single 2 MB line, is shown" { provide { std.sys.Host } {
     let at = a_repo([("big.txt", "one\ntwo\nthree\n")])?
     defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
     let big = std.text.repeat("a", 2_100_000)
-    big.push("\nlast\n")
+    big.push("(end)")
     let _ = std.sys.Fs.write_atomic("$at/big.txt", std.bytes.of_str(big))?
     let _ = git(at.clone(), ["add", "-A"])?
-    let _ = git(at.clone(), ["commit", "-qm", "a large file"])?
+    let _ = git(at.clone(), ["commit", "-qm", "a large one-line file"])?
     assert (try code_of(at.clone(), "$at/house", "big.txt")) is .Err(_)
-    let page = code_page(at.clone(), "$at/house", "big.txt", 0, 500)?
-    assert page.total == 2 && page.more && page.text.len() == 406
-    let last = code_page(at.clone(), "$at/house", "big.txt", 1, 500)?
-    assert !last.more && last.text == "last\n"
+    let (page, count) = page_of(at.clone(), "$at/house", "big.txt", 0, 500, 0)?
+    assert page.total == 1 && !page.more && page.text.len() == 400 + 3 + 1 && page.text.ends_with("…\n")
+    assert count is .Some(x) && x.1 == 1
 } }
+
+test "a cut line shows … on itself and Next only goes to a real next line" { provide { std.sys.Host } {
+    let at = a_repo([("cut.txt", "one\ntwo\nthree\n")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let long = std.text.repeat("x", 2_100_000)
+    long.push("\n")
+    let i = 0u64
+    while i < 500 { long.push("pad\n"); i += 1 }
+    long.push("last")
+    let _ = std.sys.Fs.write_atomic("$at/cut.txt", std.bytes.of_str(long))?
+    let _ = git(at.clone(), ["add", "-A"])?
+    let _ = git(at.clone(), ["commit", "-qm", "a cut first line"])?
+    let (first, count) = page_of(at.clone(), "$at/house", "cut.txt", 0, 500, 0)?
+    assert first.total == 502 && first.more && first.text.starts_with("${std.text.repeat("x", 400)}…\n")
+    let (last, _) = page_of(at.clone(), "$at/house", "cut.txt", 500, 500, first.total)?
+    assert !last.more && last.text == "pad\nlast\n"
+    assert count is .Some(x) && x.1 == 502
+} }
+
+test "two big files of one commit have separate pages and a remembered line count" { provide { std.sys.Host } {
+    let at = a_repo([("a.txt", "one\n"), ("b.txt", "two\n")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let a = std.text.repeat("a", 2_100_000)
+    a.push("\nfirst\nthird\n")
+    let b = std.text.repeat("b", 2_100_000)
+    b.push("\nsecond\nfourth\n")
+    let _ = std.sys.Fs.write_atomic("$at/a.txt", std.bytes.of_str(a))?
+    let _ = std.sys.Fs.write_atomic("$at/b.txt", std.bytes.of_str(b))?
+    let _ = git(at.clone(), ["add", "-A"])?
+    let _ = git(at.clone(), ["commit", "-qm", "two big files"])?
+    let (pa, ca) = page_of(at.clone(), "$at/house", "a.txt", 0, 500, 0)?
+    let (pb, cb) = page_of(at.clone(), "$at/house", "b.txt", 0, 500, 0)?
+    assert pa.text.starts_with("aaaa") && pb.text.starts_with("bbbb") && pa.total == 3 && pb.total == 3
+    assert ca is .Some(_) && cb is .Some(_)
+    let (again, _) = page_of(at.clone(), "$at/house", "a.txt", 0, 500, pa.total)?
+    assert again.text == pa.text && again.total == pa.total && !again.more
+    let run = "$at/house/run"
+    let files = std.sys.Fs.list(run) catch { _ => [] }
+    assert files.is_empty()
+} }
+
+test "a page past the end is refused and cannot overflow" { provide { std.sys.Host } {
+    let at = a_repo([("small.txt", "one\ntwo\n")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    assert (try page_of(at.clone(), "$at/house", "small.txt", 18446744073709551615, 500, 0)) is .Err(_)
+    let (past, _) = page_of(at.clone(), "$at/house", "small.txt", 9, 500, 0)?
+    assert past.text.is_empty() && !past.more && past.total == 2
+} }
+
+test "a binary file over two MB is refused as no text" { provide { std.sys.Host } {
+    let at = a_repo([("bin.dat", "one\n")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let bytes = std.bytes.Bytes.zeroed(2_100_000)
+    let _ = std.sys.Fs.write_atomic("$at/bin.dat", bytes.view_of())?
+    let _ = git(at.clone(), ["add", "-A"])?
+    let _ = git(at.clone(), ["commit", "-qm", "a binary file"])?
+    assert (try page_of(at.clone(), "$at/house", "bin.dat", 0, 500, 0)) is .Err(_)
+} }
+

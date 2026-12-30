@@ -876,9 +876,9 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
         .Code { room, path } => if m.seen_file() is .Some((x, y, line)) && x == room && y == path {
-            if ok && text.starts_with("{") && (try std.json.decode<FilePage>(text)) is .Ok(p) { m.file_page = .Some(p); m.body = .None }
-            else if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
-            else if text.contains("too big to show") { m.load_page(room, path, 0) }
+            if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
+            // 413 carries no words: a file too big to hold whole falls back to pages.
+            else if text == "" { m.load_page(room, path, 0) }
         }
         .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, _)) && x == room && y == path {
             let p = std.json.decode<FilePage>(text) catch { std.json.Bad { .. } => return }

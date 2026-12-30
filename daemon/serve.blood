@@ -86,7 +86,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Post, "/files/{name}", TAKE, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })?
         b.add(.Get, "/files/{name}", KEPT)?
         b.add(.Get, "/shown/{ask}/{nth}", SHOWN)?
-        b.add(.Post, "/code", CODE)?
+        b.add(.Post, "/code", CODE, http.RoutePolicy { body_plan: http.BodyPlan.Worker {} })?
         b.add(.Post, "/grep", GREP)?
         b.add(.Get, "/raw", RAW)?
         b.add(.Get, "/took", SPENT)?
@@ -160,18 +160,7 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 if n >= all.len() || all[n].1.len() > flow.PAGE_MOST { return .Reply(http.Response.status(404)) }
                 .Reply(http.Response.text(200, flow.page_of(all[n].0, all[n].1, query_value(query, "look") == .Some("dark"))).with_content_type("text/html; charset=utf-8").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", flow.PAGE_WALL))
             }
-            CODE if seat == core.YOU && epoch == 0 => {
-                let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
-                let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                // A paged request is JSON; a plain path keeps the whole file when it is small.
-                if body.starts_with("{") {
-                    let ask = std.json.decode<CodeAsk>(body) catch { std.json.Bad { .. } => return .Reply(http.Response.text(400, "that is no page")) }
-                    let page = code_page(repo, dir, ask.path.clone(), ask.from, ask.count) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
-                    return .Reply(http.Response.text(200, std.json.encode(page)))
-                }
-                let said = code_of(repo, dir, body) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
-                .Reply(http.Response.text(200, if body == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
-            }
+            CODE if seat == core.YOU && epoch == 0 => code_reply(h, mut req, query.clone())
             GREP if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let q = std.json.decode_bytes<core.Sought>(req.body_bytes()) ?? return .Reply(http.Response.status(400))
@@ -491,6 +480,48 @@ fn query_value(query: str, name: str) -> Option<str> {
 }
 
 /// Looks after the seats on every turn of the loop.
+/// One file or one page of it: a page is asked for in the address, the body is always a path.
+/// Shared by the reactor's inline fallback and the worker lane, so a 200 MB blob never holds up the loop.
+priv fn code_reply(h: view std.sync.Shared<std.sync.Mutex<House>>, mut req: http.Request, query: str) -> http.Outcome needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some((seat, epoch)) = h.with_mutex({ mut h => h.who(req.bearer() ?? "") }) else { return .Reply(http.Response.text(401, "who are you?")) }
+    if seat != core.YOU || epoch != 0 { return .Reply(http.Response.status(404)) }
+    let (repo, dir, home) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone(), h.home.clone()) })
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if query_value(query, "from") is .Some(v) {
+        let from = std.text.parse_u64(v) catch { _ => return .Reply(http.Response.status(400)) }
+        let key = page_key(repo.clone(), dir.clone(), body.clone()) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+        let known = h.with_mutex({ mut h => {
+            let found = 0u64
+            for x in h.code_lines { if x.0 == key.clone() { found = x.1 } }
+            found
+        } })
+        let (page, count) = page_of(repo, dir, body.clone(), from, 500, known) catch {
+            Refused { why } => return .Reply(http.Response.text(if why.contains("past the end") { 400 } else if why.contains("too big") { 413 } else { 404 }, why))
+        }
+        if count is .Some(entry) {
+            h.with_mutex({ mut h => {
+                h.code_lines.retain({ x => x.0 != entry.0.clone() })
+                if h.code_lines.len() >= 200 { let _ = try h.code_lines.remove(0) }
+                h.code_lines.push(entry.clone())
+            } })
+        }
+        return .Reply(http.Response.text(200, std.json.encode(page)))
+    }
+    let (_, size) = blob_of(repo.clone(), dir.clone(), body.clone()) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+    if body != "." && size > 2_000_000 { return .Reply(http.Response.status(413)) }
+    let said = code_of(repo, dir, body) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+    .Reply(http.Response.text(200, if body == "." { "${said.trim_end()}\n${std.text.join(own_notes(home.clone()), "\n")}" } else { said }))
+}
+
+/// The worker lane's copy of the file route: only `/code` is offloaded, everything else stays on the loop.
+priv layer CodeWorker(h: std.sync.Shared<std.sync.Mutex<House>>): http.WorkerHandler needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id != CODE { return .Reply(http.Response.status(501)) }
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        code_reply(h, mut req, query.clone())
+    }
+}
+
 priv layer Clockwork(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Ticker needs { std.sys.Host } {
     fn on_tick(_now_ms: u64) -> http.TickAction {
         let now = std.time.wall_ns() / 1_000_000
@@ -590,7 +621,7 @@ priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Clock, std.sys.Fs
     let _ = began(repo, dir)
 }
 
-pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys.Host } {
+pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let me = std.sys.Process.self_path() catch { e => return failed("toron: $e") }
     let build = std.sys.Fs.read(me) catch { e => return failed("toron: $e") }
     let tries: u64 = 0
@@ -628,12 +659,27 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     tells(dir, "at work on $repo, http://localhost:$port; its key is in $dir/door")
     // Your inbox is the first pane beside the agents.
     if panes.kind != .Hidden { panes.show(me, dir, "inbox", "inbox", repo, [], [me.clone(), "watch"]) }
-    provide { Door(h, panes, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
-        try { server.run_on_signals(signals)? } catch {
-            std.sys.IoError { .. } => return failed("toron: the server stopped")
-            _ => return failed("toron: two routes clash")
+    let stopped = ""
+    {
+        let pool = http.WorkerPool.new(http.WorkerConfig { workers: 1u64, offload: http.OffloadOptions { max_in_flight: 1u64 } }) catch {
+            _ => { let _ = server.close(); return failed("toron: no worker pool") }
+        }
+        defer pool.release()
+        scope {
+            provide { CodeWorker(h), http.SseHub.None } {
+                let carrier = fork { pool.run() }
+                provide { Door(h, panes, port, me), http.WorkerLane.FromPool(pool), http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
+                    try { server.run_on_signals(signals)? } catch {
+                        std.sys.IoError { .. } => { stopped = "toron: the server stopped" }
+                        _ => { stopped = "toron: two routes clash" }
+                    }
+                }
+                pool.close()
+                let _ = carrier.join()
+            }
         }
     }
+    if stopped != "" { return failed(stopped) }
     if !h.with_mutex({ mut h => h.hands.failed }) { tells(dir, if h.with_mutex({ mut h => h.hands.closing }) { "ends, as you wanted" } else { "ends: it was told to from outside" }) }
     0
 }

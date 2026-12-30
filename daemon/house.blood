@@ -14,6 +14,8 @@ pub linear struct House {
     pub place: str = ""
     pub term: core.Term = core.Term {}
     pub home: str = ""
+    /// Line counts of blobs already paged, so a later page stops git early.
+    pub code_lines: Vec<(str, u64)> = []
     by: str
     /// The lines that hold the whole world.
     whole: Vec<u64> = []
