@@ -231,6 +231,27 @@ test "a digit answers what needs you here, and only once you can have read it" {
     assert m.w().asks[1].end == .Paid("a database") && m.waiting() == 0
 }
 
+test "when several questions wait in one thread, each says which of how many it is and a pick moves the digit key to the next" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["Yes", "No"] }, text: "First choice?", after: [] })
+    m.log("1", 4000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["Yes", "No"] }, text: "Second choice?", after: [] })
+    m.on(.Go(ASKED))
+    assert m.says("1 of 2") && m.says("2 of 2")
+    m.shown()
+    m.read()
+    let .Some(first) = m.key("1") else { assert false; return }
+    m.on(first)
+    m.sent(6000)?
+    assert m.w().asks[1].end == .Paid("Yes") && m.w().asks[2].end is .Open
+    m.shown()
+    m.read()
+    let .Some(second) = m.key("2") else { assert false; return }
+    m.on(second)
+    m.sent(7000)?
+    assert m.w().asks[2].end == .Paid("No")
+}
+
 test "your own words answer what was asked last, or go to the captain while it works, or go on after it" {
     let m = started("Pick a store")?
     let here: To = .Thread { room: "1", ask: 0 }
