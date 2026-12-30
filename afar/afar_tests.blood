@@ -109,10 +109,30 @@ test "a device that was put out keeps nothing of what it saw" { provide { std.sy
     let kept = "(await new Promise(go => { const r = indexedDB.open('toron', 1); r.onsuccess = () => { const q = r.result.transaction('had').objectStore('had').get('page'); q.onsuccess = () => go(!!q.result) } }))"
     assert s.b.is(kept)?
     s.b.forgets()?
-    let _ = s.h.cmd(["app", "down"])
-    let _ = s.h.cmd(["up"])
+    let down = s.h.cmd(["app", "down"])
+    let up = s.h.cmd(["up"])
+    if !down.ok || !up.ok { fail trials.Broken { why: "app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}" } }
     s.b.waits("document.querySelector('.lock')")?
     s.b.waits("!$kept")?
+} }
+
+test "toron up right after app down leaves an app that answers" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer h.end()
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let first = h.app()?.house.port
+    let _ = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    for _ in 0..40 {
+        let down = h.cmd(["app", "down"])
+        let up = h.cmd(["up"])
+        let hall = h.hall()?
+        if !down.ok || !up.ok || hall.house.port != first || hall.says("/ready").0 != 200 {
+            fail trials.Broken { why: "app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}; port: ${hall.house.port} (was $first); diary: ${trials.read("${h.top}/home/.toron/diary")}" }
+        }
+    }
 } }
 
 test "a page that breaks says so and opens again, and what broke is written down where toron is" { provide { std.sys.Host } {

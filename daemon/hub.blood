@@ -209,7 +209,7 @@ priv fn answer(line: i32) -> Option<(bool, str)> needs { std.sys.Net } {
     if heard is .Nothing { return .None }
     let text = std.text.from_utf8_slice(got.view_of()) ?? ""
     let body = std.text.find(text, HEAD_END) ?? text.len()
-    .Some((text.len() > 12 && text.starts_with("HTTP/1.") && text[9..12] != "401", text[std.num.min(body + 4, text.len())..].clone()))
+    .Some((text.len() > 12 && text.starts_with("HTTP/1.") && text[9..10] == "2", text[std.num.min(body + 4, text.len())..].clone()))
 }
 
 /// Whether somebody is behind this door who knows the key, asked for no longer than `ms`.
@@ -620,7 +620,7 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         let doors = req.route_id() == H_PAIR || req.route_id() == H_DOWN || req.route_id() == H_SAID || req.route_id() == H_GONE && (try std.json.decode_bytes<core.Part>(req.body_bytes())) is .Ok(.Guest(_) | .Guests) || req.route_id() == H_WISH && (try std.json.decode_bytes<core.Wish>(req.body_bytes())) is .Ok(.Way { open: .Some(_) })
         if by != HOST && doors { return .Reply(http.Response.text(403, "That is done in toron on the machine itself.")) }
         match req.route_id() {
-            H_READY => .Reply(http.Response.json(200, hub.with_mutex({ mut h => Standing { need: h.need_at, done: h.done_at, waits: h.waits(), places: h.places(), version: core.VERSION } })))
+            H_READY => .Reply(hub.with_mutex({ mut h => if h.down { http.Response.status(503) } else { http.Response.json(200, Standing { need: h.need_at, done: h.done_at, waits: h.waits(), places: h.places(), version: core.VERSION }) } }))
             H_FEED => {
                 let lines: Vec<Line> = []
                 for (who, n) in unspell(query_value(query, "at") ?? "") {
