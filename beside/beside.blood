@@ -182,10 +182,12 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
         }
         "titled" => [d.some(["title=", "Title=", "filename=", "file=", "\"", "\"", "'", " ", " ", "a.ts", "src/", "b b.rs", ".env", ".github/x.yml", "./", "../", "~/", "/", "[id]", "[[...a]]", "(app)", "+1.5", "$$9.99", "1.0", ".NET", "Dockerfile", "é.md", "-", "@", "x", ".", "{1,3}", "\u{4e2d}.txt"], 7)]
         "found" => {
+            // Only one text in ten has a letter that is two UTF-16 halves or grows when folded.
+            let letters: Vec<str> = if d.one(10) { ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"].to_vec() } else { ["a", "b", "c", "à", "ß", "漢", "1", "2", " ", "\n"].to_vec() }
             let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
-            let letters = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"]
+            let plain = ["a", "b", "c", "1", ".", "*", "[", "(", "\\", "$", "à", "ß", "漢"]
             let pat = ""
-            for _ in 0..1 + d.to(3) { pat.push(d.of(atoms)) }
+            for _ in 0..1 + d.to(3) { pat.push(if d.one(2) { d.of(plain) } else { d.of(atoms) }) }
             let text = ""
             for _ in 0..d.to(300) { text.push(d.of(letters)) }
             [text, pat, if d.one(2) { "yes" } else { "no" }, if d.one(2) { "yes" } else { "no" }, "yes"]
@@ -283,8 +285,8 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
         }
         "found" => {
             let (spans, why) = app.found_at(c[0], core.Sought { text: c[1].clone(), exact: c[2] == "yes", word: c[3] == "yes", pattern: c[4] == "yes" })
-            if why != "" { return "refused" }
-            std.text.join(["${a}+${b - a}" for (a, b) in spans], " ")
+            let one = if why != "" { "refused" } else { std.text.join(["${a}+${b - a}" for (a, b) in spans], " ") }
+            "$one|$one"
         }
         "prices" => {
             let p = core.Prices.of(c[1])
@@ -373,7 +375,7 @@ fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     }
     for i in 0..c.len() {
         // Only the text of a list: where the cursor is stays.
-        if what == "lists" && i != 1 { continue }
+        if what == "lists" && i != 1 || what == "found" && i >= 2 { continue }
         if what == "tables" && i == 0 { continue }
         let at: u64 = 0
         let tagged = false
@@ -402,12 +404,11 @@ fn in_code(s: str, at: u64) -> bool { let i = at; while i > 0 && s.byte(i) != '&
 fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, flow.Zone)>) -> bool {
     // Words or an accent that a theme says nothing of, or that nobody could see there: t3code makes them up, and toron keeps its own.
     if what == "themes" { let (a, b) = (ours.split(" "), theirs.split(" ")); return a.len() == 11 && b.len() == 11 && ![i for i in 0..11u64].any({ i => a[i] != b[i] && !((i == 3 || i == 4) && ["-", "#ffffff", "#000000"].any({ x => x == a[i] })) }) }
-    // What ours cannot read is said as such, and t3code without `u` reads 🙂 as two UTF-16 halves
-    // where ours keeps the whole letter.
+    // A difference is on purpose only where t3code's code-point reading agrees with ours.
     if what == "found" {
-        if ours == "refused" && theirs == "" { return true }
-        if ours != theirs && has_wide(c[0]) { return true }
-        return false
+        let (mine, want) = (ours.split("|")[0].clone(), theirs.split("|")[0].clone())
+        let code_points = theirs.split("|")[1].clone()
+        return mine != want && mine == code_points && has_wide(c[0])
     }
     if what != "due" || c[3] != "" { return false }
     for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }

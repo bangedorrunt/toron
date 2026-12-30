@@ -1,6 +1,6 @@
 /// Where a found phrase stands in one piece of text, using Blood's own `regex` package.
 /// The thread's finder (`Finder` in words_in.blood) stays for gentle accent and space folding;
-/// this one is for the changes, where case, whole word and patterns are judged against t3code's own search.
+/// this one is for the changes, where case, whole word and patterns are judged against t3code's search.
 namespace app
 
 /// A literal phrase with every pattern sign escaped.
@@ -15,25 +15,173 @@ priv fn escape(text: str) -> str {
     out
 }
 
-/// t3code's `isWordSeparatorCharCode`: control/space, DEL and ASCII punctuation break a word;
-/// letters, digits, `_` and every non-ASCII letter belong to one.
+priv fn found_scalar(b: u8) -> u64 { if b >= 0xf0 { 4 } else if b >= 0xe0 { 3 } else if b >= 0xc0 { 2 } else { 1 } }
+
+const ESCAPES: [u8; 20] = ['n', 'r', 't', 'f', 'v', '0', 'd', 'D', 'w', 'W', 's', 'S', 'b', 'B', 'x', 'u', 'c', 'p', 'P', 'k']
+
+/// What t3code's `isWordSeparatorCharCode` leaves out: ASCII letters, digits, `_`, and all non-ASCII.
 priv fn word_like(b: u8) -> bool { b >= 0x80 || b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+
+/// A bound `{m}`, `{m,}` or `{m,n}` as JavaScript reads it.
+priv fn bound_at(pat: str, at: u64) -> Option<u64> {
+    let i = at + 1
+    let start = i
+    while i < pat.len() && pat.byte(i) >= '0' && pat.byte(i) <= '9' { i += 1 }
+    if i == start || i > start + 7 { return .None }
+    if i < pat.len() && pat.byte(i) == '}' { return .Some(i + 1) }
+    if i >= pat.len() || pat.byte(i) != ',' { return .None }
+    i += 1
+    let comma = i
+    while i < pat.len() && pat.byte(i) >= '0' && pat.byte(i) <= '9' { i += 1 }
+    if i > comma && i > start + 8 { return .None }
+    if i < pat.len() && pat.byte(i) == '}' { return .Some(i + 1) }
+    .None
+}
+
+/// Turns a JavaScript pattern into what `pkg/regex` reads, refusing what JavaScript refuses.
+/// Unknown escapes are literal letters, bare braces are literal, and stacked repeats are no pattern.
+priv fn readable(pat: str) -> Option<str> {
+    let out = ""
+    let atom = false
+    let quantified = false
+    let depth = 0u64
+    let i = 0u64
+    let empty = false
+    while i < pat.len() {
+        let b = pat.byte(i)
+        if b == '\\' {
+            if i + 1 >= pat.len() { return .None }
+            let c = pat.byte(i + 1)
+            let one = pat[i + 1..i + 1 + found_scalar(c)].clone()
+            if c == 'b' || c == 'B' { out.push("\\$one"); atom = false; quantified = false; i += 1 + one.len(); continue }
+            if c == 'c' {
+                if i + 2 < pat.len() && pat.byte(i + 2) >= 'a' && pat.byte(i + 2) <= 'z' {
+                    let ctrl = std.text.from_scalar((pat.byte(i + 2) - 'a' + 1).to_u32())
+                    out.push(escape(ctrl))
+                    i += 3
+                    atom = true
+                    quantified = false
+                    continue
+                }
+                out.push(escape("c"))
+            } else if ESCAPES.any({ k => k == c }) || c >= '1' && c <= '9' { out.push("\\$one") }
+            else { out.push(escape(one.clone())) }
+            atom = true
+            quantified = false
+            i += 1 + one.len()
+            continue
+        }
+        if b == '[' {
+            let j = i + 1
+            while j < pat.len() && pat.byte(j) != ']' { if pat.byte(j) == '\\' { j += 1 }; j += 1 }
+            if j >= pat.len() { return .None }
+            if j == i + 1 { empty = true; return .Some("[]") }
+            let cls = ""
+            let k = i + 1
+            while k < j { if pat.byte(k) == '[' && pat.byte(k - 1) != '\\' { cls.push("\\[") } else { cls.push(pat[k..k + found_scalar(pat.byte(k))].clone()) }; k += found_scalar(pat.byte(k)) }
+            out.push("[$cls]")
+            atom = true
+            quantified = false
+            i = j + 1
+            continue
+        }
+        if b == '*' || b == '+' || b == '?' {
+            if !atom || quantified { return .None }
+            out.push(std.text.from_scalar(b.to_u32()))
+            if i + 1 < pat.len() && pat.byte(i + 1) == '?' { out.push("?"); i += 2 } else { i += 1 }
+            quantified = true
+            continue
+        }
+        if b == '{' {
+            let end = bound_at(pat, i)
+            if end is .Some(e) {
+                if !atom { return .None }
+                if quantified { return .None }
+                out.push(pat[i..e].clone())
+                if e < pat.len() && pat.byte(e) == '?' { out.push("?"); i = e + 1 } else { i = e }
+                quantified = true
+            } else {
+                out.push("\\{")
+                atom = true
+                quantified = false
+                i += 1
+            }
+            continue
+        }
+        if b == '}' { out.push("\\}"); atom = true; quantified = false; i += 1; continue }
+        if b == '(' { depth += 1; atom = false; quantified = false; out.push("("); i += 1; continue }
+        if b == ')' {
+            if depth == 0 { return .None }
+            depth -= 1
+            atom = true
+            quantified = false
+            out.push(")")
+            i += 1
+            continue
+        }
+        if b == '^' || b == '$' || b == '|' { atom = false; quantified = false }
+        else { atom = true; quantified = false }
+        let n = found_scalar(b)
+        out.push(pat[i..i + n].clone())
+        i += n
+    }
+    if depth > 0 { return .None }
+    if empty { .Some("[]") } else { .Some(out.clone()) }
+}
 
 /// Where `q` stands in `text`, as byte spans. Returns the reason when the pattern is refused,
 /// never silently searching for something else. Pinned to ASCII tables so `\w`, `\W`, `\s`, `\S`,
-/// `\b`, `\B` and case folding agree with t3code's RegExp; each line is searched on its own, whole
-/// word is a boundary check on the match itself, and the whole-letter spans never cut a letter in two.
+/// `\b`, `\B` and case folding agree with JavaScript's RegExp; whole word is a boundary check on
+/// the match itself, since a match may begin or end on a non-word byte.
 pub fn found_at(text: str, q: core.Sought) -> (Vec<(u64, u64)>, str) {
     if q.text.trim() == "" { return ([], "") }
     // t3code refuses a search that names a line end, plain or as `\n`, `\r` in a pattern.
     if q.pattern && (q.text.contains("\n") || q.text.contains("\r") || q.text.contains("\\n") || q.text.contains("\\r")) { return ([], "") }
     let pat = if q.pattern { q.text.clone() } else { escape(q.text) }
-    let source = if q.exact { pat.clone() } else { "(?i)$pat" }
+    let .Some(source) = readable(pat) else { return ([], "That pattern cannot be read here.") }
+    if source == "[]" { return ([], "") }
+    let source = if q.exact { source.clone() } else { "(?i)$source" }
+    let out: Vec<(u64, u64)> = []
+    let line_start = 0u64
+    if ["\\1", "\\2", "\\3", "\\4", "\\5", "\\6", "\\7", "\\8", "\\9"].any({ k => source.contains(k.clone()) }) {
+        // A back reference to no group matches nothing in JavaScript; PCRE refuses to compile it.
+        let groups = 0u64
+        let k = 0u64
+        while k < source.len() {
+            if source.byte(k) == '(' && (k == 0 || source.byte(k - 1) != '\\') && !source[k..].starts_with("(?") { groups += 1 }
+            k += 1
+        }
+        let fixed = ""
+        let k = 0u64
+        while k < source.len() {
+            if source.byte(k) == '\\' && k + 1 < source.len() && source.byte(k + 1) >= '1' && source.byte(k + 1) <= '9' {
+                let n = (source.byte(k + 1) - '0').to_u64()
+                if n > groups { fixed.push("(?:)"); k += 2; continue }
+            }
+            fixed.push(source[k..k + found_scalar(source.byte(k))].clone())
+            k += found_scalar(source.byte(k))
+        }
+        let pm = regex.compile_pcre_with(fixed, regex.PcreOptions { case_insensitive: !q.exact, multi_line: true }) catch {
+            regex.Refused { .. } => return ([], "That pattern cannot be read here.")
+        }
+        let sc = pm.scratch()
+        for line in text.split("\n") {
+            let at = 0u64
+            let bytes = std.bytes.of_str(line)
+            loop {
+                let .Some(span) = pm.find_at_scratch(bytes.view_of(), at, mut sc) else { break }
+                if q.word && ((span.lo > 0 && word_like(line.byte(span.lo - 1))) || (span.hi < line.len() && word_like(line.byte(span.hi)))) { at = span.hi } else { out.push((line_start + span.lo, line_start + span.hi)); at = span.hi }
+                if at == span.lo { if at >= line.len() { break }; at += found_scalar(line.byte(at)) }
+                if out.len() >= 100_000 { return (out, "") }
+            }
+            line_start += line.len() + 1
+        }
+        return (out, "")
+    }
     let m = regex.Matcher.compile_with_unicode(source, regex.ascii(), regex.CompileOptions { budget: regex.BudgetMode.Runtime }) catch {
         regex.Refused { .. } => return ([], "That pattern cannot be read here.")
     }
-    let out: Vec<(u64, u64)> = []
-    let line_start = 0u64
     for line in text.split("\n") {
         for s in regex.find_all(m, line).view_of() {
             if s.lo == s.hi { continue }
