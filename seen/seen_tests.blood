@@ -283,16 +283,23 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let got = b.js(measure)?.split(",")
     let before = std.text.parse_i64(got[0]) ?? 0
     let page = std.text.parse_i64(got[1]) ?? 1
-    // A tap with keyup after 80 ms still finishes its one page.
+    // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
     b.key_for("\u{E00F}", 80)?
-    std.time.sleep(std.time.millis(250))
+    std.time.sleep(std.time.millis(700))
     let one = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
     assert (one - before - page).abs() <= 2
+    // Two taps 100 ms apart take two pages.
+    b.key_for("\u{E00F}", 80)?
+    std.time.sleep(std.time.millis(20))
+    b.key_for("\u{E00F}", 80)?
+    std.time.sleep(std.time.millis(700))
+    let taps = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert (taps - one - page * 2).abs() <= 2
     // A tap of 200 ms is still one page, not more.
     b.key_for("\u{E00F}", 200)?
-    std.time.sleep(std.time.millis(250))
+    std.time.sleep(std.time.millis(700))
     let two = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert (two - one - page).abs() <= 2
+    assert (two - taps - page).abs() <= 2
     // A hold of 700 ms goes further, and stands still 100 ms after the release.
     b.key_for("\u{E00F}", 700)?
     std.time.sleep(std.time.millis(100))
@@ -302,8 +309,11 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     assert held > two + page && still == held
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
+    std.time.sleep(std.time.millis(250))
     let switched = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert switched < still - 2 && still - switched <= page + 4
+    std.time.sleep(std.time.millis(450))
+    let settled = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    assert switched < still - 2 && still - switched <= page + 4 && settled == switched
     // A long message box, a side with changes and an open dialog keep their own PageUp.
     let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"

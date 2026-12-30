@@ -19,10 +19,13 @@ export function reads(root, app, move) {
   }, true)
   // PageUp/PageDown take one eased page of 150 ms, then hold evenly after a pause of their own.
   let paging = null
-  function stopPaging() {
+  function stopPaging(cancelAnimation) {
     if (!paging) return
     if (paging.timer) clearTimeout(paging.timer)
-    if (paging.raf) cancelAnimationFrame(paging.raf)
+    if (cancelAnimation) {
+      paging.stopped = true
+      if (paging.raf) cancelAnimationFrame(paging.raf)
+    }
     paging = null
   }
   function easeInOut(p) {
@@ -46,12 +49,12 @@ export function reads(root, app, move) {
     if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
     ev.preventDefault()
     if (ev.repeat || paging?.key === ev.key) return
-    stopPaging()
+    stopPaging(true)
     const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - (box?.offsetHeight ?? 0))
-    const state = { key: ev.key, by, dist, holding: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
+    const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
     paging = state
     const animate = now => {
-      if (paging !== state) return
+      if (state.stopped) return
       const p = Math.min(1, (now - state.began) / 150)
       chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
       if (p < 1) state.raf = requestAnimationFrame(animate)
@@ -62,18 +65,18 @@ export function reads(root, app, move) {
       state.holding = true
       let last = performance.now(), holdBegan = last
       const hold = now => {
-        if (paging !== state) return
+        if (state.stopped) return
         const mult = 1 + Math.min(1, (now - holdBegan) / 400)
         chat.scrollTop += state.by * (state.dist / 150) * mult * Math.min(16, now - last)
         last = now
         if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) state.raf = requestAnimationFrame(hold)
-        else stopPaging()
+        else stopPaging(true)
       }
       state.raf = requestAnimationFrame(hold)
     }, 300)
   })
-  addEventListener('keyup', ev => { if (paging && paging.key === ev.key && paging.holding) stopPaging() })
-  addEventListener('blur', stopPaging)
+  addEventListener('keyup', ev => { if (paging && paging.key === ev.key) stopPaging(paging.holding) })
+  addEventListener('blur', () => stopPaging(true))
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
