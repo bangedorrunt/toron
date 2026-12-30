@@ -1678,3 +1678,41 @@ test "a skill pick never traps on a text with letters of any width" {
         assert m.draft(.New) == expected
     }
 }
+
+test "a dollar search stays skills through files and more letters, and an @ name lands where its @ stands" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Draft { to: .New, text: "" })
+    m.on(.Dollar { to: .New, q: "d", at: 1 })
+    assert m.find is .Some(f) && f.text == "d" && f.aim is .Skills(_)
+    let id = m.out[m.out.len() - 1].id
+    m.reply(id, true, ".claude/skills/diagrams/SKILL.md\n")
+    assert m.find is .Some(f) && f.text == "d" && f.hits.len() == 1 && f.hits[0].name == "Use diagrams"
+    m.on(.Seek("di"))
+    assert m.find is .Some(f) && f.text == "di" && f.hits.len() == 1 && f.aim is .Skills(_)
+    m.on(.Take)
+    assert m.draft(.New) == "Use the skill diagrams. " && m.find is .None
+    // A letter after @ keeps the caret where the @ stood, after more letters.
+    let words = "Look at @re and more"
+    m.on(.Draft { to: .New, text: words.clone() })
+    m.on(.Mention { to: .New, at: 9 })
+    m.on(.Seek("rep"))
+    let .Some(f) = m.find.clone() else { assert false }
+    assert f.at == 9 && f.aim is .Naming(_)
+    m.reply(m.out[m.out.len() - 1].id, true, "src/repo.rs\n")
+    m.on(.Take)
+    assert m.draft(.New) == "Look at src/repo.rs re and more"
+}
+
+test "the example's files let a dollar with a letter pick the diagrams skill with words before it" {
+    let m = some_said([("Do", "Done")])?
+    let before = "Fix the login with "
+    m.on(.Draft { to: .New, text: "${before}$$d" })
+    let caret = before.len() + 2
+    m.on(.Dollar { to: .New, q: "d", at: caret })
+    let id = m.out[m.out.len() - 1].id
+    m.reply(id, true, "README.md\ndocs/callers.csv\ndocs/look.svg\n.claude/skills/diagrams/SKILL.md\n")
+    assert m.find is .Some(f) && f.aim is .Skills(_) && f.hits.len() == 1 && f.hits[0].name == "Use diagrams"
+    assert if m.find is .Some(f) && f.at == caret { "ok" } else { "at=${(m.find ?? return).at.show(mut "")} caret=${caret.show(mut "")} len=${m.draft(.New).len().show(mut "")}" } == "ok"
+    m.on(.Take)
+    assert m.draft(.New) == "${before}Use the skill diagrams. "
+}

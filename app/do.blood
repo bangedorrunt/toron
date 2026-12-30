@@ -1017,7 +1017,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
         .Seek(text) => m.seek(text)
-        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); next.at = at; m.find = .Some(next) }
+        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.aim = .Naming(to.clone()); next.at = at; m.find = .Some(next) }
         .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
         .Dollar { to, at, q } => { m.files_of(); m.find = .Some(Find.skills(m, to, q, at)) }
         .Skill { to, name, at } => {
@@ -1231,17 +1231,24 @@ fn Model.files_of(mut m: Model) {
 }
 
 fn Model.seek(mut m: Model, text: str) {
-    if m.find is .Some(f) && f.from.clone() is .Some(to) { m.find = .Some(Find.doing(m, to, text)); return }
-    let next = Find.over(m, text, m.find is .Some(f) && f.into is .Some(_))
-    if m.find is .Some(f) { next.into = f.into.clone() }
+    let .Some(f) = m.find.clone() else { m.find = .Some(Find.over(m, text)); return }
+    let at = f.at
+    let next = match f.aim.clone() {
+        .Over => Find.over(m, text)
+        .Doing(to) => Find.doing(m, to, text)
+        .Naming(to) => { let n = Find.over(m, text, true); n.aim = .Naming(to); n }
+        .Skills(to) => Find.skills(m, to, text, at)
+    }
+    next.at = at
+    next.pick = 0
     m.find = .Some(next)
 }
 
 /// Goes to what was found, or names it where the `@` stands.
 priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     m.find = .None
-    if f.from.clone() is .Some(to) { m.set_draft(to, "") }
-    let .Some(to) = f.into.clone() else {
+    if f.aim is .Doing(to) { m.set_draft(to.clone(), "") }
+    let .Some(to) = match f.aim.clone() { .Naming(to) | .Skills(to) => .Some(to), _ => .None } else {
         if h.act is .Some(.Draft { to: into, text, at: put_at }) && put_at > 0 {
             let draft = m.draft(into.clone())
             let to_at = std.text.floor_char_boundary(draft, std.num.min(f.at, draft.len()))
@@ -1256,7 +1263,8 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     }
     let text = m.draft(to)
     let to_at = std.text.floor_char_boundary(text, std.num.min(f.at, text.len()))
-    let from = if f.at > 0 { std.text.rfind(text[..to_at], "@") ?? to_at } else { std.text.rfind(text, "@") ?? text.len() }
+    let token = if f.aim is .Skills(_) { "$" } else { "@" }
+    let from = if f.at > 0 { std.text.rfind(text[..to_at], token) ?? to_at } else { std.text.rfind(text, token) ?? text.len() }
     m.set_draft(to, "${text[..from]}${h.called()} ${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
 }
 
