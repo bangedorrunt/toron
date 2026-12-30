@@ -616,3 +616,23 @@ test "putting away or putting off the thread you read opens the next one, or a n
     m.on(.Away { room: "1", ask: 0, on: true })
     assert m.at == .Home { room: "1", seat: 1 } && m.row_places().is_empty()
 }
+
+test "following a thread outside the chosen scope widens it, and the chip clears it" {
+    let m = started("Make it fast")?
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && m.row_places().len() == 1
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    let w2 = core.World.new()
+    let _ = w2.step(.Lead { seat: .None, post: core.Post { name: "june", model: "opencode:x/y", crew: [] } })
+    let _ = w2.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Other project", after: [] })
+    assert m.feed("2 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w2 })}")
+    m.on(.Open("#thread=2/0"))
+    assert m.at == .Thread { room: "2", ask: 0 } && m.only() == ""
+    assert m.row_places().any({ p => p == Place.Thread { room: "2", ask: 0 } })
+    // The chip with X puts the saved scope back.
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    m.on(.Put { spot: .Here, key: "only", value: "" })
+    assert m.only() == "" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .None
+}

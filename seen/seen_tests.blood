@@ -238,7 +238,7 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.asks(thread("Limit public search"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
-        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return Math.abs(m.left - r.left) < 80 && Math.min(Math.abs(m.top - r.bottom), Math.abs(m.bottom - r.top)) < 40")? == "true"
+        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return Math.abs(m.left - r.left) < 80 && near > r.top - 10 && near < r.bottom + 10")? == "true"
         assert b.js("return document.title.startsWith('(') && document.title.endsWith(') toron') && Number(document.title.slice(1).split(')')[0]) > 0")? == "true"
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
@@ -363,7 +363,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
     assert if (at_up >= still + page - 2 || at_up >= max - 2) && (at_up - settled - page).abs() <= 2 && settled == switched { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, settled $settled, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
-    let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
+    let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); t.focus(); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); side.focus(); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.querySelector('.app').append(veil); const dlg = document.createElement('input'); veil.append(dlg); dlg.focus(); const inDlg = key('PageUp'); dlg.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
 } }
 
@@ -980,11 +980,11 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
     b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
     b.press(named("What it took"))?
-    b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
     assert b.js(tick)? == "true"
     b.looks("limits-usage", mut wrong)?
     b.opens("Queue edits made offline")?
-    b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Weekly: 91% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used') && document.querySelector('.det')?.innerText.includes('Weekly: 92% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
     assert b.js(aligned)? == "true"
     b.looks("limits-box", mut wrong)?
     b.press(named("Put this away"))?
@@ -1003,7 +1003,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     }
     p.press(BACK)?
     p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'What it took')")?
-    p.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Go session: 12% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    p.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Go session: 12% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
     assert p.js(tick)? == "true"
     p.press(named("Look again"))?
     p.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used')")?

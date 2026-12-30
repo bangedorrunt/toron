@@ -387,6 +387,10 @@ fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
     if !same { m.leaves(m.at.clone()) }
     m.coming = .None
+    // A thread you follow by link or back-history is in view, whatever the saved scope was.
+    if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
+        m.on(.Put { spot: .Here, key: "only", value: "" })
+    }
     m.at = place
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
