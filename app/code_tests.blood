@@ -2,6 +2,17 @@
 namespace app
 
 /// A thread with a piece of work in it that changes these.
+priv const LANDED: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv fn raw_pics(patch: str, at: str) -> str fails { std.json.Bad } {
+    let m = some_said([("Do it", "Done")])?
+    let html = ""
+    for e in patch_rows(m, m.room_of("1"), Diff { key: "k", patch: patch.clone(), at: at.clone(), program: .None, tests: [] }) {
+        for p in e.all_of("diff-pic") { html.push(p.attr("html") ?? "") }
+    }
+    html
+}
+
 priv fn altered(patch: str) -> Model fails { std.json.Bad } {
     let m = some_said([("Do it", "Done")])?
     m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
@@ -354,11 +365,11 @@ test "waiting remarks group by file with range labels, follow moving lines and a
     m.rooms[0].refiled_at = 0
     m.refile()
     assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is"
-    // When neither program has the lines, the remark stays with "changed since".
+    // When no newer program of these asks came, nothing happens and the words stay as they were.
     m.rooms[0].world.programs[0].patch = ""
     m.rooms[0].refiled_at = 0
     m.refile()
-    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is" && m.kept.quotes[0].stale
+    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
 }
 
 test "waiting remarks follow a new program sent through the log and group each file once in what goes out" {
@@ -385,6 +396,7 @@ test "waiting remarks follow a new program sent through the log and group each f
     assert body.split("## a.rs").len() == 2 && body.split("## b.rs").len() == 2
     assert body.contains("First on a") && body.contains("Second on a") && body.contains("On b")
     assert quote_lines("+two\n\n@@ -1 +1 @@\n```diff\n") == ["+two", "", "@@ -1 +1 @@", "```diff"]
+    assert m.kept.quotes.all({ q => !q.stale })
     // Send, back, send: a new program for the same ask shifts the quoted lines.
     let shifted = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n+zero\n+two\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-three\n+four\n"
     m.log("1", 3150, .Gate([0]))
@@ -394,4 +406,19 @@ test "waiting remarks follow a new program sent through the log and group each f
     assert m.rooms[0].world.programs.len() == 2 && m.kept.quotes.len() == 3
     assert m.kept.quotes.len() == 3 && m.kept.quotes[0].stale && m.kept.quotes[0].remark == "First on a"
     assert !m.kept.quotes[2].stale && quote_range(m.kept.quotes[2]) == "L2"
+}
+
+test "a picture in a change shows the picture beside the diff row, before and after when changed" {
+    let added = "diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let changed = "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let gone = "diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nindex 1111111..0000000\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let m = altered(added)?
+    let html = ""
+    for e in view(m).all_of("diff-pic") { html.push(e.attr("html") ?? "") }
+    assert html.contains("<img src=\"") && html.contains("/raw?at=") && html.contains("alt=\"logo.png\"")
+    let landed = "1".repeat(40)
+    let d_at = "$landed:"
+    assert raw_pics(changed, d_at)?.contains("Before:") && raw_pics(changed, d_at)?.contains("After:")
+    assert raw_pics(gone, d_at)?.contains("Before:") && !raw_pics(gone, d_at)?.contains("After:")
+    assert !raw_pics(gone, "")?.contains("<img")
 }

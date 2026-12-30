@@ -68,8 +68,10 @@ pub fn kind_of(path: str) -> str {
 
 /// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
 /// Whether `commit` is the landing of an ask in this project, so /raw?at= cannot name another commit.
-pub fn raw_commit_ours(w: core.World, commit: str) -> bool {
-    w.asks.any({ a => a.end is .Paid { said } && said == commit })
+pub fn raw_commit_ours(w: core.World, prefix: str) -> bool {
+    let base = if prefix.ends_with("^") { prefix[..prefix.len() - 1].clone() } else { prefix.clone() }
+    if !is_commit(base) || (prefix != base && prefix != "$base^") { return false }
+    w.asks.any({ a => a.end is .Paid { said } && said == base })
 }
 
 pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
@@ -80,11 +82,12 @@ pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock
 /// The bytes of `at` (a commit and a path, as `COMMIT:path`), for a picture at a diff row.
 pub fn raw_of_at(repo: str, house: str, at: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let sep = std.text.find(at, ":") ?? fail Refused { why: "that is no commit and path" }
-    let commit = at[..sep].clone()
-    if !is_commit(commit) { fail Refused { why: "that is no commit" } }
+    let prefix = at[..sep].clone()
+    let base = if prefix.ends_with("^") { prefix[..prefix.len() - 1].clone() } else { prefix.clone() }
+    if !is_commit(base) || (prefix != base && prefix != "$base^") { fail Refused { why: "that is no commit" } }
     let path = ""
     std.url.decode_component(at[sep + 1..].clone(), mut path) catch { std.Malformed { .. } => fail Refused { why: "that path is not whole" } }
-    let blob = git(repo, ["rev-parse", "-q", "--verify", "--end-of-options", "$commit:$path"]) catch { _ => fail Refused { why: "there is no $path at $commit" } }
+    let blob = git(repo, ["rev-parse", "-q", "--verify", "--end-of-options", "$prefix:$path"]) catch { _ => fail Refused { why: "there is no $path at $prefix" } }
     raw_blob(repo, house, move blob, 8_000_000)?
 }
 

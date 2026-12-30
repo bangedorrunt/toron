@@ -137,38 +137,35 @@ fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
     .None
 }
 
-/// Follows waiting file remarks to the newest program of the same asks when its lines moved.
-/// Written words are never dropped: if the lines are gone the remark stays and says "changed since".
+/// Follows a waiting remark only when a newer program of the same asks arrived:
+/// - if that program holds the quoted lines, the range and program move to it;
+/// - if that program does not hold them, the remark stays with "changed since";
+/// - if no newer program of those asks came, nothing happens and the remark is left as it is.
+/// Written words are never dropped.
 fn Model.refile(mut m: Model) {
     if !m.kept.quotes.any({ q => q.path != "" && !q.asks.is_empty() }) { return }
     let kept: Vec<Quote> = []
+    let touched: Vec<(str, u64)> = []
     for q in m.kept.quotes {
         if q.path == "" || q.asks.is_empty() { kept.push(q.clone()); continue }
         let .Thread { room, .. } = q.to else { kept.push(q.clone()); continue }
-        let i = 0u64
-        let found = false
-        for k in 0..m.rooms.len() { if m.rooms[k].who == room { i = k; found = true } }
-        if !found { kept.push(q.clone()); continue }
-        let r = m.rooms[i].clone()
-        if r.world.programs.len() <= r.refiled_at && r.world.programs.len() <= q.program {
-            kept.push(q.clone())
-            continue
-        }
-        // Only a program of these asks can move the lines this remark quotes.
+        let r = m.room_of(room)
         let newest = -1i64
-        for n in 0..r.world.programs.len() {
-            if r.world.programs[n].asks == q.asks && r.world.programs[n].patch != "" && n.to_i64() > q.program.to_i64() { newest = n.to_i64() }
+        for n in (q.program + 1)..r.world.programs.len() {
+            if r.world.programs[n].asks == q.asks && r.world.programs[n].patch != "" { newest = n.to_i64() }
         }
-        if newest < 0 { kept.push(Quote { stale: true, ..q.clone() }); continue }
-        m.rooms[i].refiled_at = std.num.max(r.refiled_at, r.world.programs.len())
-        let wanted = quote_lines(q.excerpt.clone())
-        let moved = find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), wanted.clone())
+        if newest < 0 { kept.push(q.clone()); continue }
+        touched.push((room.clone(), r.world.programs.len()))
+        let moved = find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), quote_lines(q.excerpt.clone()))
         if moved is .Some((from, to)) {
             let label = if from == to { "L$from" } else { "L$from to L$to" }
             kept.push(Quote { text: "${label}\n\n```diff\n${q.excerpt}\n```", from, to_line: to, program: newest.to_u64(), stale: false, ..q.clone() })
         } else { kept.push(Quote { stale: true, ..q.clone() }) }
     }
     m.kept.quotes = kept
+    for (room, count) in touched {
+        for i in 0..m.rooms.len() { if m.rooms[i].who == room { m.rooms[i].refiled_at = std.num.max(m.rooms[i].refiled_at, count) } }
+    }
 }
 
 /// The parts of what you sent: a quote, and what follows it.
