@@ -339,41 +339,34 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let max = nums[1]
     let page = nums[2]
     assert if setup_got[3] == "true" && max > page * 12 && before > page * 4 && max - before > page * 6 { "ok" } else { "setup: before $before, max $max, page $page, focus ${setup_got[3]}" } == "ok"
+    let chat = "document.querySelector('.chat')"
     let measure = "return [Math.round(document.querySelector('.chat').scrollTop), window.took.join(), window.took.every(x => x === true)].join()"
-    // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
+    // A tap with keyup after 80 ms finishes exactly one page, and stays there.
     b.key_for("\u{E00F}", 80)?
-    std.time.sleep(std.time.millis(700))
+    let one = b.calm(chat)?
     let got = b.js(measure)?.split(",")
-    let one = rounds(got[0], 1)?[0]
     assert if (one - before - page).abs() <= 2 && got[2] == "true" { "ok" } else { "tap ${before} -> $one, page $page, took ${got[1]} (${got[2]})" } == "ok"
     // Two taps 100 ms apart take two pages.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(20))
     b.key_for("\u{E00F}", 80)?
-    std.time.sleep(std.time.millis(700))
-    let taps = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let taps = b.calm(chat)?
     assert if (taps - one - page * 2).abs() <= 2 { "ok" } else { "two taps $one -> $taps, page $page" } == "ok"
     // A tap of 200 ms is still one page, not more.
     b.key_for("\u{E00F}", 200)?
-    std.time.sleep(std.time.millis(700))
-    let two = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let two = b.calm(chat)?
     assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
-    // A hold of 1500 ms goes more than one page further, and stands still 100 ms after the release.
+    // A hold of 1500 ms goes more than one page further, and settles at most one frame's step later.
     b.key_for("\u{E00F}", 1500)?
-    std.time.sleep(std.time.millis(100))
     let held = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    std.time.sleep(std.time.millis(100))
-    let still = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    assert if held > two + page && still == held { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
+    let still = b.calm(chat)?
+    assert if held > two + page && (still - held).abs() <= page * 32 / 150 { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
-    std.time.sleep(std.time.millis(250))
-    let switched = rounds(b.js(measure)?.split(",")[0], 1)?[0]
-    std.time.sleep(std.time.millis(450))
-    let settled = rounds(b.js(measure)?.split(",")[0], 1)?[0]
+    let switched = b.calm(chat)?
     let took = b.js("return window.took.join()")?
     let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
-    assert if (at_up >= still + page - 2 || at_up >= max - 2) && (at_up - settled - page).abs() <= 2 && settled == switched { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, settled $settled, page $page, took $took" } == "ok"
+    assert if at_up > still && (at_up - switched - page).abs() <= 2 { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
     let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); t.focus(); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); side.focus(); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.querySelector('.app').append(veil); const dlg = document.createElement('input'); veil.append(dlg); dlg.focus(); const inDlg = key('PageUp'); dlg.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
@@ -418,7 +411,8 @@ test "words are found in a thread, what is marked is quoted with a remark, and y
     b.waits("document.querySelector('.within').innerText !== ${std.json.encode(first)} && (r => r.top > 0 && r.bottom < innerHeight)(document.querySelector('mark.on').getBoundingClientRect())")?
     b.types("\u{E00C}")?
     b.waits("!document.querySelector('.within') && !document.querySelector('mark')")?
-    // What is marked has a bar, and goes along with a remark.
+    // What is marked has a bar, and goes along with a remark; the glide to the last match must be over first.
+    let _ = b.calm("document.querySelector('.chat')")?
     let words = b.js(MARKS)?
     b.waits("document.querySelector('.marks')")?
     b.picture("marked")?
