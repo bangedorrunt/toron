@@ -73,7 +73,14 @@ export function moves(root, app) {
     for (const pre of $$('.gave')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
     for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
-  root.addEventListener('scroll', ev => { const p = ev.target.closest?.('.gave'); if (p) p.dataset.follow = p.scrollHeight - p.clientHeight - p.scrollTop <= 8 ? '' : 'no' }, true)
+  // Only a hand going up lets go of the end: new output makes scrollHeight grow, not scrollTop shrink.
+  root.addEventListener('scroll', ev => {
+    const p = ev.target.closest?.('.gave'); if (!p) return
+    const now = p.scrollTop, was = +(p.dataset.top ?? now)
+    p.dataset.top = String(now)
+    if (now < was - 1) p.dataset.follow = 'no'
+    else if (p.scrollHeight - p.clientHeight - now <= 8) p.dataset.follow = ''
+  }, true)
   const fades = () => { for (const n of $$('.tool-calls')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
   root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls')) fades() }, true)
   addEventListener('resize', () => { slides(); fades() })
