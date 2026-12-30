@@ -285,12 +285,12 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     defer { b.close() }
     b.opens("Queue edits made")?
     // Make a timeline with room above and below, put the caret in the empty field, and watch whether our key takes PageDown.
-    let setup = "const c = document.querySelector('.chat'), col = c.querySelector('.col'); for (let i = 0; i < 90; i++) { const d = document.createElement('div'); d.className = 'msg'; d.innerHTML = '<div class=\"say\"><div class=\"md bubble\">timeline row ' + i + '</div></div>'; col.append(d) }; window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
+    let setup = "const c = document.querySelector('.chat'), col = c.querySelector('.col'); for (let i = 0; i < 240; i++) { const d = document.createElement('div'); d.className = 'msg'; d.innerHTML = '<div class=\"say\"><div class=\"md bubble\">timeline row ' + i + '</div></div>'; col.append(d) }; window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
     let before = std.text.parse_i64(setup_got[0]) ?? 0
     let max = std.text.parse_i64(setup_got[1]) ?? 1
     let page = std.text.parse_i64(setup_got[2]) ?? 1
-    assert setup_got[3] == "true" && before > page + 10 && max - before > page * 5
+    assert if setup_got[3] == "true" && max > page * 12 && before > page * 4 && max - before > page * 6 { "ok" } else { "setup: before $before, max $max, page $page, focus ${setup_got[3]}" } == "ok"
     let measure = "return [document.querySelector('.chat').scrollTop, window.took.join(), window.took.every(x => x === true)].join()"
     // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
     b.key_for("\u{E00F}", 80)?
