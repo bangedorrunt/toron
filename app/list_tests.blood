@@ -646,3 +646,28 @@ test "following a thread outside the chosen scope widens it, and the chip clears
     m.on(.Put { spot: .Here, key: "only", value: "" })
     assert m.only() == "" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .None
 }
+
+test "the recent list fills with the newest threads, and a visited thread that went away stays out" {
+    let words: Vec<str> = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+    let m = some_threads(words)?
+    m.on(.Go(at(11)))
+    assert m.recent.len() >= 1
+    let latest = m.latest()
+    assert latest.len() == 10 && latest[0] == at(11) && latest[2] == at(10)
+    // The visited thread goes away: fill keeps ten, newest first, without it.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    for i in 0..11 {
+        let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: words[i].clone(), after: [] })
+        let _ = w.step(.Answer { by: core.YOU, epoch: 0, ask: i, ok: true, text: "ok" })
+    }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 200_000, world: w })}")
+    let after = m.latest()
+    assert after.len() == 10 && !after.contains(at(11))
+    // Threads put away never fill it, and a visited one put away since stays out.
+    m.hubs[0].holds(core.State { name: "here", projects: [], machines: [] })
+    m.on(.Away { room: "1", ask: 9, on: true })
+    m.remember("", "1/0", "away 999999")
+    let kept = m.latest()
+    assert kept.len() == 9 && !kept.contains(at(9)) && !kept.contains(at(0)) && !kept.contains(at(11))
+}
