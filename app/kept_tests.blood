@@ -102,11 +102,26 @@ test "you are asked first before what you want to be sure of, and only then" {
     }
 }
 
+fn Model.press_field(mut m: Model, key: str) -> bool {
+    let .Some(e) = stands_there(view(m), { e => e.tag == "textarea" }) else { return false }
+    for (name, msg) in e.on { if name == key { m.on(msg.clone()); return true } }
+    false
+}
+
 test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
-    let m = started("Make it fast")?
+    let m = started()?
     assert m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+    m.on(.Draft { to: .New, text: "Sent with Enter" })
+    assert m.press_field("Enter")
+    m.sent(2000)?
+    assert m.w().asks.len() == 1 && m.w().asks[0].text == "Sent with Enter"
+    m.on(.New)
     m.on(.Put { spot: .Here, key: "enter", value: "mod" })
     assert !m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+    m.on(.Draft { to: .New, text: "Sent with mod and Enter" })
+    assert !m.press_field("Enter") && m.press_field("mod+Enter")
+    m.sent(3000)?
+    assert m.w().asks.len() == 2 && m.w().asks[1].text == "Sent with mod and Enter"
 }
 
 test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {

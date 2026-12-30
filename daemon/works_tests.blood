@@ -364,3 +364,31 @@ test "laying out a bench does not prune an owner's worktree that is away" {
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }
+
+test "a project set to only the checks keeps its agents from running commands" { provide { std.sys.Host } {
+    let td = std.r#test.TempDir.with_prefix("toron-run-permission")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    std.sys.Fs.write("$repo/a.txt", std.bytes.of_str("one\n"))?
+    let _ = git(repo, ["add", "a.txt"])?
+    let _ = git(repo, ["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-qm", "first"])?
+    let w = Works { repo: repo.clone(), house: house.clone(), name: "a", vars: [("TORON_HOME", house.clone())] }
+    std.sys.Fs.write("$house/projects", std.bytes.of_str(std.json.encode(Shelf {
+        projects: [Kept { id: 3, path: repo.clone(), name: "r" }],
+        marks: [core.Mark { key: "3/set/run", value: "=check" }]
+    })))?
+    let said = w.look(["$ echo nope > first.txt"])?
+    assert said.contains("This did not run: in this project agents run no commands of their own.")
+    assert !(std.sys.Fs.exists("$house/bench0/first.txt") ?? false)
+    // With the setting taken back, the same kind of line runs again.
+    std.sys.Fs.write("$house/projects", std.bytes.of_str(std.json.encode(Shelf {
+        projects: [Kept { id: 3, path: repo.clone(), name: "r" }],
+        marks: []
+    })))?
+    let said = w.look(["$ echo yes > second.txt"])?
+    assert said.contains("stdout:") && (std.sys.Fs.read_text("$house/bench0/second.txt") ?? "") == "yes\n"
+} }

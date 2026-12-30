@@ -526,6 +526,12 @@ test "an @ names what is picked and leaves you where you were" {
     m.on(.Mention(.New))
     m.on(.TakeThis(ASKED))
     assert m.draft(.New) == "After ask 0 "
+    // An agent is named by its own name, not by a thread number.
+    m.on(.Draft { to: .New, text: "Tell @" })
+    m.on(.Mention(.New))
+    m.on(.Seek("bo"))
+    m.on(.Take)
+    assert m.draft(.New) == "Tell bo " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
 }
 
 test "any file can be found and shown" {
