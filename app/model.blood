@@ -835,7 +835,7 @@ fn Model.arrived(mut m: Model, once: str) {
 fn Model.wish(mut m: Model, hub: str, wish: core.Wish) { m.send(hub_path(hub, "wish"), .Some(std.json.encode(wish)), .Wish { hub: hub.clone(), wish: wish.clone() }) }
 
 /// What came of `id`.
-pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
+pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) {
     let about: Option<About> = .None
     for x in m.asked { if x.0 == id { about = .Some(x.1.clone()) } }
     m.asked.retain({ x => x.0 != id })
@@ -878,7 +878,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Code { room, path } => if m.seen_file() is .Some((x, y, line)) && x == room && y == path {
             if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
             // 413 carries no words: a file too big to hold whole falls back to pages.
-            else if text == "" { m.load_page(room, path, 0) }
+            else if status == 413 { m.load_page(room, path, 0) }
         }
         .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, _)) && x == room && y == path {
             let p = std.json.decode<FilePage>(text) catch { std.json.Bad { .. } => return }

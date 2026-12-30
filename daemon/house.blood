@@ -218,3 +218,12 @@ priv fn renewed_value(v: std.json.Value) -> str {
         _ => v.encode()
     }
 }
+
+/// Keeps the line counts of the last few large blobs; older commits fall out of memory.
+priv const CODE_LINES_KEEP: u64 = 8
+
+pub fn House.remember_line(mut h: House, key: str, total: u64) {
+    h.code_lines.retain({ x => x.0 != key.clone() })
+    while h.code_lines.len() >= CODE_LINES_KEEP { let _ = try h.code_lines.remove(0) }
+    h.code_lines.push((key.clone(), total))
+}

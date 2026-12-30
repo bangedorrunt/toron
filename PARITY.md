@@ -171,7 +171,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | Change a file by hand in the app | left out | what goes to main passes the checks; your editor is one press away | file editing |  |
 | Open in your editor | there | five editors | editor.openFavorite | “a file opens in the editor that you chose, and nowhere when you chose none or it is on another machine” |
 | The changes come up by themselves when a turn ends | there |  | proactivePanelsEnabled | “the changes of a turn that you watch come up when it ends, if you want that and chose nothing else meanwhile” |
-| Make the panel beside a thread wider or full | there | the collapsed panel is inert and closing it returns focus to where it came from | rightPanel.toggleMaximized | “what stands beside a thread is as wide as you draw it, or takes the whole page”<br>“closing the panel marks the collapsed side inert and signals focus back” |
+| Make the panel beside a thread wider or full | there | closing the panel returns focus to where it came from | rightPanel.toggleMaximized | “what stands beside a thread is as wide as you draw it, or takes the whole page” |
 | Take back what landed | there, its own way |  |  | “undo: what landed is taken out again as work of its own, and what landed after it stays”<br>“only what landed can be taken back, and that is work like any other” |
 
 ## Settings, look and keys

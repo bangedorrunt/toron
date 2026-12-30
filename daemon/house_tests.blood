@@ -294,3 +294,15 @@ test "what an agent is writing shows as what it does now, and is kept as part of
     }
 }
 priv fn House.shown_size(h: House, seat: u64) -> u64 needs { std.sys.Fs } { let out = std.bytes.Bytes.new(); h.shown(seat, 0, mut out) }
+
+test "the line counts of large blobs keep only the last few" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/house", "/repo", "x", 1)?
+        defer House.close(move h)
+        for i in 0..20u64 { h.remember_line("blob-$i", i + 1) }
+        assert h.code_lines.len() == 8
+        assert h.code_lines[0].0 == "blob-12" && h.code_lines[7].0 == "blob-19"
+        h.remember_line("blob-19", 99)
+        assert h.code_lines.len() == 8 && h.code_lines[7].1 == 99
+    }
+}
