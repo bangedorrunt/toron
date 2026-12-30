@@ -4,7 +4,7 @@ namespace trials
 /// The names of all tests there are.
 priv fn all_tests() -> Vec<str> needs { std.sys.Host } {
     let out: Vec<str> = []
-    for d in ["flow", "core", "code", "app", "daemon", "play", "desk", "trials", "seen", "afar"] {
+    for d in ["flow", "core", "code", "app", "daemon", "play", "desk", "trials", "seen", "afar", "beside"] {
         for one in std.sys.Fs.list(d) ?? [] {
             let name = one.name.clone()
             if !name.ends_with("_tests.blood") { continue }
