@@ -4,7 +4,6 @@ on: { push: { branches: ["claude/**"], paths: [".github/workflows/mac-press.yml"
 permissions: { contents: read }
 jobs:
   press:
-    if: false
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -20,6 +19,7 @@ jobs:
       - run: mkdir /tmp/look; for i in $(seq 1 18); do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look || echo "BAD round $i"; done
         timeout-minutes: 40
   door:
+    if: false
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -33,4 +33,4 @@ jobs:
       - run: blood build daemon -o /tmp/toron
       - run: for i in $(seq 1 45); do TORON=/tmp/toron blood test trials --release -k "a bot elsewhere leads a captain through the door" --timeout 300 || echo "BAD door $i"; done
         timeout-minutes: 40
-# run 6
+# run 7
