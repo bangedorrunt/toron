@@ -44,6 +44,15 @@ test('the built app answers every call the page makes of it', async () => {
   globalThis.location = { pathname: '/', href: 'http://localhost/', hostname: 'localhost' }
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
   const wasm = fs.readFileSync(new URL('../app.wasm', import.meta.url))
+  const built = fs.statSync(new URL('../app.wasm', import.meta.url)).mtimeMs
+  const newer = []
+  const newer_files = dir => { for (const one of fs.readdirSync(dir, { withFileTypes: true })) {
+    const at = dir + '/' + one.name
+    if (one.isDirectory()) newer_files(at)
+    else if (one.name.endsWith('.blood') && fs.statSync(at).mtimeMs > built) newer.push(at)
+  } }
+  for (const dir of ['app', 'core', 'flow']) newer_files(new URL('../../' + dir, import.meta.url).pathname)
+  assert.equal(newer.length, 0, 'build it first (tools/build.sh): ' + newer.join(', '))
   let broke = null
   const page = await open(wasm, root, () => {}, why => { broke = why })
   assert.equal(broke, null)
