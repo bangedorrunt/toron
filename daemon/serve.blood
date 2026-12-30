@@ -568,7 +568,7 @@ fn bind(dir: str, port: u16) -> (http.BoundServer, http.ServerHandle, u16) needs
 
 /// Where work lands is the branch that is open when toron comes up with nothing asked yet. What a
 /// house that is gone left on the tip belongs to asks nobody knows any more.
-priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+priv fn settle(repo: str, dir: str, new: bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     if new { forget(repo) }
     if new || trunk(dir) is .None {
         let open = git(repo, ["symbolic-ref", "-q", "HEAD"]) catch { _ => fail Refused { why: "$repo has no branch open for work to land on" } }

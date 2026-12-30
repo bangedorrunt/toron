@@ -4,7 +4,7 @@ namespace toron
 /// Your repository, its tree, and the clone of somebody else, all of one bare remote.
 priv struct Shared { top: str, tree: Tree }
 
-priv fn Shared.new(top: str) -> Shared needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn Shared.new(top: str) -> Shared needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     let repo = "$top/repo"
     std.sys.Fs.make_dir_all(repo)?
     let _ = git(repo, ["init", "-qb", "main"])?
@@ -17,13 +17,13 @@ priv fn Shared.new(top: str) -> Shared needs { std.sys.Fs, std.sys.Process } fai
     s
 }
 
-priv fn Shared.commit(s: Shared, who: str, file: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn Shared.commit(s: Shared, who: str, file: str, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     std.sys.Fs.write("${s.top}/$who/$file", std.bytes.of_str(text))?
     let _ = git("${s.top}/$who", ["add", "-A"])?
     let _ = git("${s.top}/$who", ["commit", "-qm", "$who writes $file"])?
 }
 
-priv fn Shared.head(s: Shared, who: str) -> str needs { std.sys.Process } fails { Refused } { git("${s.top}/$who", ["rev-parse", "main"])? }
+priv fn Shared.head(s: Shared, who: str) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } { git("${s.top}/$who", ["rev-parse", "main"])? }
 
 priv fn sharing() -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
     let td = std.r#test.TempDir.with_prefix("toron-share")?
@@ -71,6 +71,69 @@ test "main is kept one with the remote you name, and what cannot go together is 
     provide { std.sys.Host } {
         let wrong = sharing() catch { Refused { why } => why, std.sys.IoError { .. } => "a file could not be written" }
         assert wrong == ""
+    }
+}
+
+test "a lock our git left behind is taken away after a minute" {
+    provide { std.sys.Host } {
+        try {
+            let td = std.r#test.TempDir.with_prefix("toron-lock")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let s = Shared.new(std.r#test.TempDir.join(td, "x")?)?
+            let _ = git("${s.top}/repo", ["config", "toron.push", "origin"])?
+            s.commit("repo", "mine", "1\n")?
+            let lock = "${s.top}/repo/.git/refs/toron/origin.lock"
+            std.sys.Fs.make_dir_all("${s.top}/repo/.git/refs/toron")?
+            std.sys.Fs.write(lock, std.bytes.of_str("dead\n"))?
+            let _ = ran("/", ["touch", "-t", "202001010000", lock.clone()])?
+            let stuck = Pair { key: "", text: "" }
+            assert s.tree.share(mut stuck)? == "" && s.head("origin")? == s.head("repo")?
+            assert !(std.sys.Fs.exists(lock) ?? true)
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
+test "a lock on the owner's own git is named, said once, and goes when the file is gone" {
+    provide { std.sys.Host } {
+        try {
+            let td = std.r#test.TempDir.with_prefix("toron-own-lock")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let s = Shared.new(std.r#test.TempDir.join(td, "x")?)?
+            let _ = git("${s.top}/repo", ["config", "toron.push", "origin"])?
+            // Main open in the checkout (index.lock), and main as a loose ref (refs/heads/main.lock).
+            for (name, how) in [("index.lock", 0u64), ("refs/heads/main.lock", 2)] {
+                if how > 0 { let _ = git("${s.top}/repo", ["checkout", "-q", "--detach", "HEAD"])? }
+                let _ = git("${s.top}/other", ["pull", "-q"])?
+                s.commit("other", "theirs-$how", "1\n")?
+                let _ = git("${s.top}/other", ["push", "-q"])?
+                let lock = "${s.top}/repo/.git/$name"
+                std.sys.Fs.write(lock, std.bytes.of_str("dead\n"))?
+                let stuck = Pair { key: "", text: "" }
+                let wrong = s.tree.share(mut stuck)?
+                assert wrong.contains(name) && wrong.contains("Another git left a lock behind") && !wrong.contains("cannot be reached")
+                assert s.tree.share(mut stuck)? == wrong
+                let _ = try std.sys.Fs.remove(lock)
+                assert s.tree.share(mut stuck)? == "" && s.head("origin")? == s.head("repo")?
+            }
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
+test "a check cut off in the middle is tried again, not left stuck" {
+    provide { std.sys.Host } {
+        try {
+            let td = std.r#test.TempDir.with_prefix("toron-cut-check")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let s = Shared.new(std.r#test.TempDir.join(td, "x")?)?
+            let _ = git("${s.top}/repo", ["config", "toron.push", "origin"])?
+            s.commit("repo", ".toron-check", "[ -e \"${s.top}/killed\" ] || { : > \"${s.top}/killed\"; kill -9 0; }\n")?
+            s.commit("other", "theirs", "1\n")?
+            let _ = git("${s.top}/other", ["push", "-q"])?
+            let stuck = Pair { key: "", text: "" }
+            let first = s.tree.share(mut stuck)?
+            let second = s.tree.share(mut stuck)?
+            assert stuck.key == "" && second == "" && s.head("origin")? == s.head("repo")?
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
     }
 }
 
