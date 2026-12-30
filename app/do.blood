@@ -749,7 +749,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Walk(by) => m.walks(by)
         .Recent(by) => m.switches(by)
         .Lifted => { m.numbers = []; m.switched() }
-        .LookAgain => { m.send("/limits/look", .None, .Any); m.asked_at.retain({ x => x.0 != "/limits" }) }
+        .LookAgain => { m.send("/limits/look", .None, .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }

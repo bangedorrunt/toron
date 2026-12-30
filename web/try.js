@@ -1,5 +1,24 @@
 // Stands in for toron where nothing is installed: `play.wasm` holds the real rules and agents that follow
 // a script, and this answers the app's requests from it. `tools/try.py` puts it all into one page.
+// Made-up subscription numbers: no harness's own account, workspace or error text.
+const made_up_limits = newer => {
+  const at = Date.now()
+  const tomorrow = new Date(at)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(9, 0, 0, 0)
+  const more = newer ? [3, 1, 2] : [0, 0, 0]
+  return [
+    { harness: 'claude', at, status: 'ok', windows: [
+      { name: 'Session', used: 62 + more[0], resets_at: at + 3 * 3600_000, lasts: 5 * 3600_000 },
+      { name: 'Weekly', used: 91 + more[1], resets_at: tomorrow.getTime(), lasts: 7 * 86400_000 }
+    ] },
+    { harness: 'opencode', at, status: 'ok', windows: [
+      { name: 'Go session', used: 12 + more[2], resets_at: at + 2 * 3600_000, lasts: 5 * 3600_000 }
+    ] },
+    { harness: 'pi', at, status: 'unsupported', windows: [] }
+  ]
+}
+
 export async function played(wasm) {
   const { instance: { exports: e } } = await WebAssembly.instantiate(wasm, {})
   e.__wasm_call_ctors?.()
@@ -38,6 +57,7 @@ export async function played(wasm) {
       }
     },
     async fetch(path, { body, signal } = {}) {
+      if (path === '/limits' || path === '/limits/look') return new Response(JSON.stringify(made_up_limits(path === '/limits/look')), { status: 200, headers: { 'content-type': 'application/json' } })
       if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
       const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
       if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }
@@ -46,6 +66,7 @@ export async function played(wasm) {
     },
     // Three projects with something going on, as after a morning's work.
     fill() {
+      ask('mark', JSON.stringify({ key: 'set/used_limits', value: '=yes' }))
       const tell = (room, x) => ask(room + '/tell', JSON.stringify(x))
       const lead = (room, post) => tell(room, { Lead: { seat: null, post: { words: '', crew: [{ on: 'opencode:opencode/hy4-flash-free', most: 2 }, { on: 'pi', most: 1 }], panes: 'rex', stand: '', first: false, ...post } } })
       const want = (room, text, more = {}) => tell(room, { Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text, after: [], plan: false, ...more } })

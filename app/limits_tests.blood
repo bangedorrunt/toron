@@ -94,3 +94,38 @@ test "a page that lies open for an hour with nothing going on asks once" {
     Model.sight(mut m, true)
     assert m.out.any({ o => o.path == "/limits" })
 }
+
+test "a look that cannot read limits says nothing, and Look again says it" {
+    let m = with_limits(1_100_000)?
+    // Three looks that cannot be answered: no notice anywhere.
+    for i in 0..3u64 {
+        m.now += 300_001
+        m.out = []
+        Model.sight(mut m, true)
+        let id = m.out[m.out.len() - 1].id
+        m.reply(id, false, "not here")
+        assert m.word == "" && !read_all(view(m)).contains("not here")
+    }
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert read_all(view(m)).contains("Not asked yet") && m.word == ""
+    // Only the press of "Look again" says that it did not work.
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    m.reply(id, false, "not here")
+    assert m.word == "not here" && read_all(view(m)).contains("not here")
+}
+
+test "a look and Look again both put the numbers on the page" {
+    let m = with_limits(1_100_000)?
+    let id = m.out[m.out.len() - 1].id
+    let first: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 62 }] }]
+    m.reply(id, true, std.json.encode(first))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 62
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    let next: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 91 }] }]
+    m.reply(id, true, std.json.encode(next))
+    assert m.limits[0].windows[0].used == 91 && read_all(view(m)).contains("Session: 9% left")
+}
