@@ -868,6 +868,21 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
         b.opens("Limit public search")?
         // Nothing from a harness's own account, workspace or error text is ever on the page.
         assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
-        b.looks("limits-${if phone { "phone" } else { "desk" }}", mut [])?
+        // Made-up numbers stand beside the thread and 91% near the message box.
+        b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 91% used')")?
+        assert b.js("return document.querySelector('.det').innerText.includes('Go session: 12% used') && document.querySelector('.det').innerText.includes('This harness has no subscription limits here.')")? == "true"
+        let wrong: Vec<str> = []
+        b.looks("limits-beside", mut wrong)?
+        // "Look again" brings the little newer ones.
+        b.press(named("Look again"))?
+        b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 92% used')")?
+        b.press(named("What it took"))?
+        b.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('starts anew')")?
+        b.looks("limits-usage", mut wrong)?
+        b.press(BACK)?
+        b.waits("document.querySelector('.compose-banner')?.innerText.includes('Weekly: 92% used')")?
+        b.looks("limits-box", mut wrong)?
+        b.looks("limits-${if phone { "phone" } else { "desk" }}", mut wrong)?
+        assert wrong == []
     }
 } }

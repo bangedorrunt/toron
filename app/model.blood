@@ -349,6 +349,8 @@ priv enum About {
     Minded { name: str, how: str, busy: bool }
     /// A recipe was kept.
     Kept { room: str }
+    /// What is left of a harness's subscription; `look` when a hand pressed "Look again".
+    Limits { look: bool }
     Any
 }
 
@@ -613,7 +615,7 @@ pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; if on { m.look_limi
 
 /// Asks once every five minutes, only when somebody looks, on the owner's own device.
 fn Model.look_limits(mut m: Model) {
-    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { m.send("/limits", .None, .Any) }
+    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { m.send("/limits", .None, .Limits { look: false }) }
 }
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
@@ -713,7 +715,7 @@ priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
 }
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
-    if path == "/limits" {
+    if path == "/limits" || path == "/limits/look" {
         if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
         return
     }
@@ -857,7 +859,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         m.sends()
         return
     }
-    if !ok { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
+    if !ok && !(about is .Limits { look: false }) { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
     // The machine it is for sleeps, or cannot be reached.
     if ok && text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
     match about {
@@ -901,6 +903,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         }
         .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
+        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
         .Any => {}
     }
 }
