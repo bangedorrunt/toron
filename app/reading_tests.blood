@@ -47,6 +47,45 @@ test "many steps in a row are one line that says what they came to, and opens" {
     assert view(m).all_of("many").len() == 1
 }
 
+/// Presses a button whose words are `label`, and says whether it was there; marks sent to the machine come back.
+fn Model.press(mut m: Model, label: str) -> bool fails { std.json.Bad } {
+    if stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).trim() == label.clone() }) is .Some(e) {
+        let acts = e.on.clone()
+        if !acts.is_empty() {
+            m.on(acts[0].1.clone())
+            let out = m.out.clone()
+            let marks: Vec<core.Mark> = []
+            for o in out {
+                if o.path == "mark" || o.path.ends_with("/mark") { marks.push(std.json.decode<core.Mark>(o.body ?? "")?) }
+            }
+            m.out.retain({ o => !(o.path == "mark" || o.path.ends_with("/mark")) })
+            for o in out { if o.path == "mark" || o.path.ends_with("/mark") { m.reply(o.id, true, "") } }
+            if !marks.is_empty() { assert m.feed("0 ${std.json.encode(core.State { marks, ..state(["lantern"]) })}") }
+        }
+        true
+    } else { false }
+}
+
+test "a limit banner counts down and offers to resume, cancel auto-resume, snooze and wake" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.log("1", m.now, .Cap { seat: 1, epoch, until: m.now + 300_000, why: "usage limit" })
+    assert m.says("in 5 min") && m.says("Cancel auto-resume") && m.says("Snooze until reset")
+    assert !m.says("Resume now") && !m.says("Wake now")
+    assert m.press("Cancel auto-resume")?
+    assert m.ours(m.room_of("1"), "resume") == "no" && m.says("Resume at reset")
+    assert m.press("Snooze until reset")?
+    assert m.says("is snoozed until") && m.says("Wake now")
+    assert m.press("Wake now")?
+    assert !m.says("Wake now") && m.says("Snooze until reset")
+    m.now += 300_000
+    assert m.says("Resume now") && !m.says("Snooze until reset")
+    assert m.press("Resume now")?
+    m.sent(m.now)?
+    assert !(m.w().seats[1].at is .Capped)
+}
+
 test "a tall own message folds, its files show as download chips, and a steer waiting to be read is marked" {
     let m = started("Make it fast")?
     let big = "${std.text.repeat("long words here. ", 100)}\n\n[shot.png](</h/files/1-shot.png>)"
