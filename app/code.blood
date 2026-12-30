@@ -3,7 +3,7 @@
 namespace app
 
 @derive(std.Json)
-struct FilePage { path: str, from: u64 = 0, total: u64 = 0, text: str = "", more: bool = false, count: u64 = 500 }
+struct FilePage { path: str, from: u64 = 0, total: u64 = 0, text: str = "", more: bool = false }
 
 /// The file that stands beside a thread, at a line or 0; all files without a path.
 struct Sight { path: str = "", line: u64 = 0 }
@@ -39,8 +39,7 @@ fn Model.loads(mut m: Model, room: str, path: str) {
 
 /// Asks for one page of a file too large to hold whole, streamed from git in the daemon.
 fn Model.load_page(mut m: Model, room: str, path: str, from: u64) {
-    let ask = std.json.encode(FilePage { path: path.clone(), from, count: LINES })
-    m.send("${m.room_of(room).base()}/code", .Some(ask), .CodePage { room: room.clone(), path: path.clone(), from })
+    m.send("${m.room_of(room).base()}/code?from=$from", .Some(path.clone()), .CodePage { room: room.clone(), path: path.clone(), from })
 }
 
 /// The file on the screen, if one is.
@@ -269,12 +268,12 @@ priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
     [words("p", "faint small", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"), html("div", "diff", s)]
 }
 
-/// How many places `what` stands in the file on the screen.
-fn Model.file_count(m: Model, what: str) -> u64 {
-    if what.trim() == "" { return 0 }
-    let .Some((_, body)) = m.body else { return 0 }
+/// Where `what` stands in the file on the screen, in the letters of its rendered text.
+fn Model.file_found(m: Model, what: str) -> Vec<(u64, u64)> {
+    if what.trim() == "" { return [] }
+    let .Some((_, body)) = m.body else { return [] }
     let l = Bare.of(html_of(body, "", []))
-    Finder.new().find(l.text, what).len()
+    Finder.new().find(l.text, what)
 }
 
 /// The cells of a table in text: what stands between marks may hold a comma, a mark twice, or a new line.

@@ -668,15 +668,22 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.load_page(room, p.path.clone(), from)
         }
         .FileFind(text) => {
-            let q = m.file_find.clone() ?? Within {}
-            let all = m.file_count(q.text.clone())
-            let at = if all == 0 { 0 } else { (q.at.to_i64() + (if text == "" { 0 } else { 1 })) % all.to_i64() }
-            if all == 0 || text == "" { m.file_find = if text == "" { .None } else { .Some(Within { text: text.clone(), at: 0 }) } }
-            else { m.file_find = .Some(Within { text: text.clone(), at: at.to_u64() }) }
+            if text == "" { m.file_find = .None; m.hands("see mark"); return }
+            let found = m.file_found(text.clone())
+            let at = 0u64
+            // New words: count the new words, and stand on the first at or after where you were.
+            if m.file_find is .Some(q) {
+                let old = m.file_found(q.text.clone())
+                if q.at < old.len() && found.len() > 0 {
+                    let from = old[q.at].0
+                    for i in 0..found.len() { if found[i].0 >= from { at = i; break } }
+                }
+            }
+            m.file_find = .Some(Within { text: text.clone(), at })
             m.hands("see mark")
         }
         .FileAlong(by) => if m.file_find is .Some(q) {
-            let all = m.file_count(q.text.clone())
+            let all = m.file_found(q.text.clone()).len()
             if all > 0 {
                 let at = ((q.at.to_i64() + by) % all.to_i64() + all.to_i64()) % all.to_i64()
                 m.file_find = .Some(Within { at: at.to_u64(), ..q.clone() })
