@@ -30,9 +30,9 @@ fn core_under(path: str, key: str) -> bool {
 
 /// The longest matching judgement, or `unjudged`, which counts as core.
 fn core_judge(rows: Vec<CoreRow>, path: str) -> CoreRow {
-    let hit = CoreRow { key: "unjudged", kind: "unjudged", why: "no judgement in PARITY-core.md" }
+    let hit = CoreRow { key: "", kind: "unjudged", why: "no judgement in PARITY-core.md" }
     for r in rows {
-        if core_under(path, r.key.clone()) && r.key.len() > hit.key.len() { hit = r.clone() }
+        if core_under(path, r.key.clone()) && (hit.key == "" || r.key.len() > hit.key.len()) { hit = r.clone() }
     }
     hit
 }
@@ -77,7 +77,8 @@ fn core_parse(log: str, rows: Vec<CoreRow>, parity: Vec<Row>, renames: bool = tr
             let s = tok[i].trim()
             if s == "" { i += 1; continue }
             if !renames && (s.starts_with("R") || s.starts_with("C")) { i += 2; continue }
-            if s == "A" || s == "M" || s == "D" || s == "T" || s.starts_with("R") || s.starts_with("C") {
+            let status = s.len() >= 1 && s.len() <= 5 && std.bytes.of_str(s).all({ b => b == 'A' || b == 'M' || b == 'D' || b == 'T' || b == 'R' || b == 'C' || b >= '0' && b <= '9' })
+            if status {
                 let old = if s.starts_with("R") || s.starts_with("C") {
                     i += 1
                     if i >= tok.len() { break }
@@ -87,14 +88,14 @@ fn core_parse(log: str, rows: Vec<CoreRow>, parity: Vec<Row>, renames: bool = tr
                 if i >= tok.len() { break }
                 let path = tok[i].clone()
                 if old != "" {
-                    let a = core_judge(rows.clone(), old.clone())
+                    let a = core_judge(rows, old.clone())
                     c.files.push(CoreFile { path: old.clone(), status: "D", key: a.key.clone(), kind: a.kind.clone() })
-                    if (a.kind == "core" || a.kind == "unjudged") { c.folders.push(a.key.clone()) }
+                    if a.kind == "core" || a.kind == "unjudged" { c.folders.push(if a.key == "" { "unjudged" } else { a.key.clone() }) }
                 }
                 if path != "" {
-                    let b = core_judge(rows.clone(), path.clone())
+                    let b = core_judge(rows, path.clone())
                     c.files.push(CoreFile { path: path.clone(), status: s.clone(), key: b.key.clone(), kind: b.kind.clone() })
-                    if (b.kind == "core" || b.kind == "unjudged") { c.folders.push(b.key.clone()) }
+                    if b.kind == "core" || b.kind == "unjudged" { c.folders.push(if b.key == "" { "unjudged" } else { b.key.clone() }) }
                     if !core_is_test(path.clone()) { c.tests_only = false }
                 }
                 if !core_is_test(old.clone()) && old != "" { c.tests_only = false }
@@ -107,17 +108,11 @@ fn core_parse(log: str, rows: Vec<CoreRow>, parity: Vec<Row>, renames: bool = tr
         c.folders = folders
         let names = Set.new()
         let change = Change { id: c.id.clone(), title: c.title.clone(), files: [f.path.clone() for f in c.files], names }
-        c.rows = touches(change, parity.clone())
+        c.rows = touches(change, parity)
         c.merge = c.files.is_empty()
         out.push(c)
     }
     out
-}
-
-fn core_shown(c: CoreChange, show_answered: bool) -> bool {
-    if c.merge || c.tests_only || c.folders.is_empty() { return false }
-    if c.answer != "" { return show_answered }
-    true
 }
 
 fn core_cmd(args: Vec<str>) -> (bool, str, str) needs { std.sys.Process } {
@@ -164,18 +159,20 @@ fn core_report(t3code: str, from: str, to: str, show_answered: bool, home: str) 
         let (one, _, _) = core_git(t3code.clone(), ["rev-parse", "--verify", "${a.id}^{commit}"])
         if !one { out.push("refused: answer ${a.id} is not in t3code\n"); return (2, out.clone()) }
     }
-    let (log_ok, log_out, log_err) = core_git(t3code.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$since..$to"])
+    let (log_ok, log_out, log_err) = core_git(t3code.clone(), ["log", "--reverse", "-z", "-c", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$since..$to"])
     if !log_ok { out.push("could not look: git says no: ${log_err.trim()}\n"); return (2, out.clone()) }
     let parity = rows_of(std.sys.Fs.read_text("$home/PARITY.md") ?? "")
     let changes = core_parse(log_out, rows.clone(), parity)
+    let core_ids: Vec<str> = []
     let (unanswered, answered, merges, tests, row_only, left_only) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
     for c in changes {
-        if c.merge { merges += 1; if show_answered { out.push("${c.id} ${c.title} (merge, not counted)\n") }; continue }
-        if c.tests_only { tests += 1; if show_answered { out.push("${c.id} ${c.title} (only tests)\n") }; continue }
+        if c.merge { merges += 1; if show_answered { out.push("${c.id} ${c.title} (merge, no change of its own)\n") }; continue }
         if c.folders.is_empty() {
             if c.rows.is_empty() { left_only += 1 } else { row_only += 1 }
             continue
         }
+        core_ids.push(c.id.clone())
+        if c.tests_only { tests += 1; out.push("${c.id} ${c.title} (only tests)\n"); continue }
         let a_kind = ""
         let a_why = ""
         for one in answers { if one.id == c.id { a_kind = one.kind.clone(); a_why = one.why.clone() } }
@@ -186,9 +183,25 @@ fn core_report(t3code: str, from: str, to: str, show_answered: bool, home: str) 
         let unjudged = c.folders.any({ f => f == "unjudged" })
         out.push("${c.id} ${c.title}\n")
         out.push("    core: ${std.text.join(c.folders.clone(), ", ")} (${c.size} files)${if c.rows.is_empty() { "" } else { ", rows: ${c.rows.len()}" }}${if unjudged { ", unjudged" } else { "" }}\n")
+        for i in c.rows { if !parity[i].state.starts_with("left out") { out.push("    row: ${parity[i].it}\n") } }
         if a_kind != "" { out.push("    $a_kind: $a_why\n") }
     }
-    out.push("\n$unanswered core changes without an answer, $answered answered, $merges merges, $tests only tests, $row_only only rows, $left_only only left out.\n")
+    // The changes that touch a kept row but not core, with their rows, as `follow` told of them before.
+    let row_log = core_git(t3code.clone(), ["log", "--reverse", "--format=%x01%x01%H%x02%s", "-p", "-U0", "--no-ext-diff", "--no-textconv", "$since..$to", "--", ":(exclude)*.test.ts", ":(exclude)*.test.tsx", ":(exclude,glob)**/translations/**"])
+    let (row_kept, row_left, row_new) = (0u64, 0u64, 0u64)
+    if row_log.0 {
+        for rc in changes_of(row_log.1) {
+            if rc.files.is_empty() || core_ids.contains(rc.id.clone()) { continue }
+            let hit = touches(rc.clone(), parity.clone())
+            let here = [i for i in hit if !parity[i].state.starts_with("left out")]
+            if !here.is_empty() {
+                row_kept += 1
+                out.push("${rc.id} ${rc.title}\n")
+                for i in here { out.push("    ${parity[i].it}\n") }
+            } else if !hit.is_empty() { row_left += 1 } else if rc.title.starts_with("feat") { row_new += 1 }
+        }
+    }
+    out.push("\n$unanswered core changes without an answer, $answered answered, $tests only tests in core, $merges merges, $row_kept changes of kept rows, $row_left of left-out rows, $row_new new in no row, $row_only only rows, $left_only only left out.\n")
     out.push("beside $t3code follow $since $to --answered    shows the answered ones too\n")
     out.push("Answer in PARITY-core-answers.md: | FULL-ID | ask | reason |, | FULL-ID | ours | reason |, or | FULL-ID | left out | reason |\n")
     (if unanswered > 0 { 1 } else { 0 }, out)

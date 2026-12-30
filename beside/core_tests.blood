@@ -116,7 +116,7 @@ test "made-up t3code: core, rows, left out, new, renamed, deleted, moved out, me
     let _ = core_test_git(t3.clone(), ["merge", "-q", "--no-ff", "side", "-m", "Merge side into main"])
     let (_, merge_out, _) = core_test_git(t3.clone(), ["rev-parse", "HEAD"])
     let merge_id = merge_out.trim()
-    let raw = core_test_git(t3.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"])
+    let raw = core_test_git(t3.clone(), ["log", "--reverse", "-z", "-c", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"])
     let parsed = core_parse(raw.1, core_rows(CORE_LIST), [])
     assert parsed.len() == 9
     let core_ids: Vec<str> = []
@@ -220,7 +220,7 @@ test "a random history loses no core or unjudged change; dropping a folder or re
     assert !extra.all({ x => second.contains(x.clone()) })
     // Do not handle renames: a rename that moves core state is then missing.
     let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(CORE_LIST))
-    let log = core_test_git(t3.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"]).1
+    let log = core_test_git(t3.clone(), ["log", "--reverse", "-z", "-c", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"]).1
     let with_renames = core_parse(log.clone(), core_rows(CORE_LIST), [])
     let without = core_parse(log, core_rows(CORE_LIST), [], false)
     let (more, less) = (0u64, 0u64)
@@ -248,4 +248,58 @@ test "the core check ends with 0 when all core changes are answered, and with 2 
     let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $one | ours | toron does it its own way |\n"))
     assert core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone()).0 == 0
     assert core_report(t3.clone(), "0000000000000000000000000000000000000000", "HEAD", false, dir.clone()).0 == 2
+} }
+
+test "a merge with a change of its own in core is named, and a 5000-file commit is counted" { provide { std.sys.Host } {
+    let dir = core_tmp()
+    defer { let _ = core_cmd(["rm", "-rf", dir.clone()]) }
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(CORE_LIST))
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n"))
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY.md", std.bytes.of_str("## The list\n\n| It | State | More | In t3code | What stands for it |\n| --- | --- | --- | --- | --- |\n\n## Only in toron\n"))
+    let t3 = "$dir/t3"
+    let _ = try std.sys.Fs.make_dir_all(t3.clone())
+    let _ = core_test_git(t3.clone(), ["init", "-qb", "main"])
+    let _ = core_test_git(t3.clone(), ["config", "user.name", "x"])
+    let _ = core_test_git(t3.clone(), ["config", "user.email", "x@x"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.ts", "one\n")
+    let first = core_commit(t3.clone(), "chore: start")
+    let _ = core_test_git(t3.clone(), ["checkout", "-qb", "side"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/b.ts", "two\n")
+    let side_id = core_commit(t3.clone(), "fix: side core")
+    let _ = core_test_git(t3.clone(), ["checkout", "-q", "main"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/c.ts", "three\n")
+    let main_id = core_commit(t3.clone(), "fix: main core")
+    let _ = core_test_git(t3.clone(), ["merge", "-q", "--no-ff", "side", "-m", "Merge side with its own core change"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/merged.ts", "four\n")
+    let _ = core_test_git(t3.clone(), ["add", "-A"])
+    let _ = core_test_git(t3.clone(), ["commit", "-q", "--amend", "--no-edit"])
+    let (_, mid, _) = core_test_git(t3.clone(), ["rev-parse", "HEAD"])
+    let merge_id = mid.trim()
+    let (_, said) = core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone())
+    assert said.contains("$merge_id Merge side with its own core change")
+    assert said.contains("core: apps/server/src/orchestration-v2/")
+    // Test-only changes in core are named, one line each, and need no answer.
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.test.ts", "test\n")
+    let test_id = core_commit(t3.clone(), "test: only a test in core")
+    let answers = "| Commit | Kind | Why |\n| --- | --- | --- |\n| $side_id | ours | side work |\n| $main_id | ours | main work |\n| $merge_id | ours | toron does merges its own way |\n"
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str(answers))
+    let (code, said) = core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone())
+    assert code == 0 && said.contains("$test_id test: only a test in core (only tests)")
+    // 5,000 files in one commit: read and counted, and how long it took.
+    let t0 = std.time.wall_ns()
+    let _ = core_run(t3.clone(), "mkdir -p 'apps/server/src/orchestration-v2' && i=0; while [ $$i -lt 5000 ]; do echo x > \"apps/server/src/orchestration-v2/f$$i.ts\"; i=$$((i+1)); done")
+    let big = core_commit(t3.clone(), "feat: five thousand files")
+    let (_, said) = core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone())
+    let ms = (std.time.wall_ns() - t0) / 1_000_000
+    say("5000-file commit and check: $ms ms")
+    assert said.contains("$big feat: five thousand files") && said.contains("(5000 files)")
+} }
+
+test "every path of the real t3code history is judged by PARITY-core.md" { provide { std.sys.Host } {
+    let rows = core_rows(std.sys.Fs.read_text("PARITY-core.md") ?? "")
+    assert rows.len() == 238
+    for p in ["apps/server/scripts/record-claude-agent-sdk-replay-fixture.ts", "apps/server/testkit/fixtures/index.ts", ".github/workflows/ci.yml", "pnpm-lock.yaml", "knip.jsonc", "package.json", "docs/user/permission-modes.md", "apps/server/src/usage/CodexUsageHistory.ts"] {
+        assert core_judge(rows, p).kind != "unjudged"
+    }
+    assert core_judge(rows, "apps/server/src/usage/CodexUsageHistory.ts").kind == "rows"
 } }
