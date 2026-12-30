@@ -229,20 +229,10 @@ export function listen(root, app) {
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
-    if (ev.key === 'Control') ctrl_down = true
-    // The recent-threads shortcut chooses at once, draws after a delay while Ctrl is held, and commits on its release.
-    if (ev.key === 'Tab' && (ev.ctrlKey || ev.metaKey || ev.altKey)) {
-      ev.preventDefault()
-      if (document.querySelector('.veil, .dlg, .menu, .float')) return
-      if (!ev.ctrlKey) { app.event('key', null, 'recent_open'); app.event('key', null, 'recent_commit'); return }
-      if (recent_pending) return
-      recent_pending = true
-      app.event('key', null, 'recent_open')
-      recent_show = setTimeout(() => { if (ctrl_down) { app.event('key', null, 'recent_show'); recent_pending = false } }, 200)
-      return
-    }
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
+    // While the recent threads stand in a list, Tab steps and Enter commits.
+    if (document.querySelector('.switcher') && ['Tab', 'Enter'].includes(ev.key) && app.event('key', null, ev.key === 'Tab' && ev.shiftKey ? 'shift+Tab' : ev.key)) return ev.preventDefault()
     // A held key that took a line from Put by does nothing more until it is let go.
     if (ev.repeat && held === ev.key) return ev.preventDefault()
     // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
@@ -286,22 +276,31 @@ export function listen(root, app) {
       const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
       if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
     }
-    if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
+    const free = !typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)
+    // The bound recent shortcut chooses at once; its list shows only if a modifier stays held.
+    if (free && app.event('recent', null, key)) {
+      ev.preventDefault()
+      const mod = ev.ctrlKey ? 'Control' : ev.metaKey ? 'Meta' : ''
+      if (!mod) { app.event('key', null, 'recent_commit'); return }
+      recent_hold = mod
+      recent_pending = true
+      clearTimeout(recent_show)
+      recent_show = setTimeout(() => { if (recent_pending) app.event('key', null, 'recent_show') }, 200)
+      return
+    }
+    if (free && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0, held = '', ctrl_down = false, recent_pending = false, recent_show = 0
+  let holds = 0, held = '', recent_hold = '', recent_pending = false, recent_show = 0
   const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
+  const recent_done = () => { recent_pending = false; recent_hold = ''; clearTimeout(recent_show) }
   addEventListener('keyup', ev => {
     if (ev.key === held) held = ''
-    if (ev.key === 'Control') {
-      ctrl_down = false
-      clearTimeout(recent_show)
-      if (recent_pending) { recent_pending = false; app.event('key', null, 'recent_commit') }
-    }
+    if (recent_pending && recent_hold === ev.key) { recent_done(); app.event('key', null, 'recent_commit') }
     if (/^(Control|Meta|Alt)$/.test(ev.key)) lift()
   })
-  addEventListener('blur', () => { ctrl_down = false; recent_pending = false; clearTimeout(recent_show); app.event('key', null, 'recent_cancel'); lift() })
-  addEventListener('pointerdown', () => { if (recent_pending && !document.querySelector('.switcher')) { recent_pending = false; clearTimeout(recent_show); app.event('key', null, 'recent_cancel') } })
+  addEventListener('blur', () => { if (recent_pending) { recent_done(); app.event('key', null, 'recent_cancel') }; lift() })
+  addEventListener('pointerdown', () => { if (recent_pending && !document.querySelector('.switcher')) { recent_done(); app.event('key', null, 'recent_cancel') } })
 }
 
 // ---- the daemons --------------------------------------------------------------------------------

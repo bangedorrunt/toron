@@ -1154,14 +1154,22 @@ test "a dollar with a letter offers skills without losing words, and $$5 stays w
 } }
 
 
-test "a quick Ctrl+C leaves this thread, and a tap of the recent shortcut switches without the list" { provide { std.sys.Host } {
+test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the list, and a hold shows it" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
-    b.opens("Limit public search")?
+    b.opens("Move the nightly job")?
     let name = "document.querySelector('.page .top .name').innerText"
     let before = b.js("return $name")?
     b.holds(CONTROL, "c", 1)?
     assert b.js("return $name")? == before
-    let _ = b.js("const send = (type, key, ctrl) => document.dispatchEvent(new KeyboardEvent(type, { key, ctrlKey: ctrl, bubbles: true, cancelable: true })); send('keydown', 'Control', true); send('keydown', 'Tab', true); send('keyup', 'Control', false)")?
+    b.holds(CONTROL, "e", 1)?
     b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(before)} && !document.querySelector('.switcher')")?
+    let held_before = b.js("return $name")?
+    b.key(true, CONTROL)?
+    b.key(true, "e")?
+    b.waits("document.querySelector('.switcher')")?
+    b.key(false, "e")?
+    b.key(false, CONTROL)?
+    b.waits("!document.querySelector('.switcher')")?
+    assert b.js("return $name")? != held_before
 } }

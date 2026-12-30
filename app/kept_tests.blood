@@ -287,25 +287,26 @@ test "the recent shortcut chooses at once, shows after a delay, and cancels on b
     assert m.recent.len() >= 2 && was is .Thread { .. }
     // A quick tap chooses and commits without the list ever being shown.
     m.call = ""
-    m.on(.RecentOpen)
-    assert m.switcher is .None && m.switcher_at is .Some(_) && m.call != ""
+    assert m.key("mod+e") == .Some(.RecentOpen)
+    m.on(m.key("mod+e") ?? .Stay)
+    assert !m.recent_shown && m.recent_at is .Some(_) && m.call != ""
     m.on(.RecentCommit)
-    assert m.at is .Thread { .. } && m.at != was && m.switcher_at is .None
+    assert m.at is .Thread { .. } && m.at != was && m.recent_at is .None
     // A held shortcut shows the list, steps with Tab, and takes with Enter.
     let before = m.at.clone()
     m.on(.RecentOpen)
     m.on(.RecentShow)
-    assert m.switcher is .Some(_) && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
-    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.Lifted)
+    assert m.recent_shown && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.RecentCommit)
     m.on(m.key("Tab") ?? .Stay)
-    let chosen = m.switcher_at.clone()
+    let chosen = m.recent_at.clone()
     m.on(m.key("Enter") ?? .Stay)
-    assert m.switcher is .None && m.at == (chosen ?? before)
+    assert !m.recent_shown && m.at == (chosen ?? before)
     // Blur cancels without switching.
     let before = m.at.clone()
     m.on(.RecentOpen)
     m.on(.RecentCancel)
-    assert m.switcher is .None && m.switcher_at is .None && m.at == before
+    assert !m.recent_shown && m.recent_at is .None && m.at == before
 }
 
 test "a thread that went away while the list was open is not opened" {
@@ -314,9 +315,8 @@ test "a thread that went away while the list was open is not opened" {
     m.sent(3000)?
     m.on(.Go(.Thread { room: "1", ask: 1 }))
     m.on(.RecentOpen)
-    let .Some(at) = m.switcher_at.clone() else { assert false }
-    let .Thread { room, ask } = at.clone() else { assert false }
-    // The thread is gone from the world before Ctrl comes up.
+    let .Some(at) = m.recent_at.clone() else { assert false }
+    // The thread is gone from the world before the modifier comes up.
     let w = core.World.new()
     let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
     assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")

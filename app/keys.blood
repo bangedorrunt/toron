@@ -112,7 +112,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
         "editor" => if m.room(room) is .Some(_) && m.editor_at(m.room_of(room), "") != "" { .Some(.Edits) } else { .None }
         "send_new" | "send_next" | "send_stay" => if m.at is .Home { .. } | .Thread { .. } { .Some(.SendOn { to: if m.at is .Thread { room, ask } && m.room_of(room).thread(ask) is .Some(t) { m.writes_to(m.room_of(room), t) } else { .New }, then: id["send_".len()..].clone() }) } else { .None }
         "need" => .Some(.Urgent)
-        "recent" => .Some(.Recent(1))
+        "recent" => if m.recent_at is .None { .Some(.RecentOpen) } else { .Some(.Recent(1)) }
         "back" => .Some(.Walk(-1))
         "forth" => .Some(.Walk(1))
         "list" => .Some(.Put { spot: .Here, key: "bare", value: if m.yes("bare") { "no" } else { "yes" } })
@@ -167,13 +167,12 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
 /// What a key means when nothing under the cursor wants it.
 pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if m.hears is .Some(_) { return .Some(.Heard(key.clone())) }
-    if key == "lift" { return if m.switcher is .Some(_) || !m.numbers.is_empty() { .Some(.Lifted) } else { .None } }
-    if key == "recent_open" { return .Some(.RecentOpen) }
+    if key == "lift" { return if !m.numbers.is_empty() { .Some(.Lifted) } else { .None } }
     if key == "recent_show" { return .Some(.RecentShow) }
     if key == "recent_commit" { return .Some(.RecentCommit) }
     if key == "recent_cancel" { return .Some(.RecentCancel) }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
-    if key == "Escape" { return if m.switcher is .Some(_) || m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else { .None } }
+    if key == "Escape" { return if m.recent_at is .Some(_) { .Some(.RecentCancel) } else if m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else { .None } }
     // The menu of models has numbers for the models it shows, and arrows for whose they are.
     if m.menu is .Some(.Runs) && m.slot.clone() is .Some(slot) {
         let offered = m.offered(m.slot(slot).0)
@@ -189,11 +188,18 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         if key == "mod+Backspace" { return if m.by < m.kept.aside.len() { .Some(.Unput(m.by)) } else { .None } }
     }
     // While the recent-threads switcher is open, Tab steps and Enter takes the chosen one.
-    if m.switcher is .Some(_) {
+    if m.recent_shown {
         if key == "Tab" { return .Some(.Recent(1)) }
         if key == "shift+Tab" { return .Some(.Recent(-1)) }
-        if key == "Enter" { return .Some(.Lifted) }
+        if key == "Enter" { return .Some(.RecentCommit) }
     }
+    // The same recent shortcut with Shift steps back while its list is up.
+    for c in m.keyed_things() { if c.id == "recent" {
+        let bound = m.bound(c)
+        if bound != "" && key == bound.replace("mod+", "mod+shift+") {
+            return if m.recent_at is .Some(_) { .Some(.Recent(-1)) } else { .Some(.RecentOpen) }
+        }
+    } }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
         let r = m.room_of(room)

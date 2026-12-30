@@ -218,7 +218,7 @@ pub enum Msg {
     Recent { by: i64 }
     /// The recent-threads shortcut chose one without drawing yet.
     RecentOpen
-    /// Ctrl is still down after the delay: draw the list.
+    /// The modifier is still down after the delay: draw the list.
     RecentShow
     /// Ctrl let go: open the chosen thread, shown or not.
     RecentCommit
@@ -428,7 +428,8 @@ fn Model.go(mut m: Model, move place: Place) {
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
     m.row = .None
-    m.switcher = .None
+    m.recent_at = .None
+    m.recent_shown = false
     m.unchooses()
     m.kept.at = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
     m.inside = true
@@ -819,7 +820,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         // Begun from a row's menu, a press on another takes that one too: a finger has no other key to hold.
         .Choose { place, range } => { if m.row is .Some(_) { m.choosing = true }; m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
         .Choosing => { m.menu = .None; m.choosing = true }
-        .Unchoose => { m.switcher = .None; m.switcher_at = .None; m.unchooses() }
+        .Unchoose => { m.recent_at = .None; m.recent_shown = false; m.unchooses() }
         .Many(does) if does is .Away(true) && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put ${count(m.several.len(), "thread", "threads")} away?", about: "They go under Put away in the list, where you can bring them back.", yes: "Put away", does: .Many(does) }, "", false)
         .Many(does) => m.does_all(does)
         .Drag { place, by } => m.drags(place, by)
@@ -831,12 +832,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Urgent => if m.next_need() is .Some(p) { m.go(p) }
         .Walk(by) => m.walks(by)
-        .Recent(by) => m.switches(by)
-        .Lifted => { m.numbers = []; m.switched() }
-        .RecentOpen => m.recent_open()
+        .Recent(by) => m.recent_step(by)
+        .Lifted => { m.numbers = [] }
+        .RecentOpen => m.recent_step(1)
         .RecentShow => m.recent_show()
         .RecentCommit => m.recent_commit()
-        .RecentCancel => { m.switcher = .None; m.switcher_at = .None }
+        .RecentCancel => m.recent_cancel()
         .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
             m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
