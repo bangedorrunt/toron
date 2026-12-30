@@ -69,10 +69,10 @@ test "a reached machine's page does not ask for or show the owner's subscription
     assert !m.polls().contains("/limits")
     m.from = ""
     m.limits = []
+    m.now += 300_001
     m.out = []
     Model.sight(mut m, true)
     assert m.out.any({ o => o.path == "/limits" })
-    m.now += 300_001
     m.out = []
     Model.sight(mut m, true)
     assert !m.out.any({ o => o.path == "/limits" })

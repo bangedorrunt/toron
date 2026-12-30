@@ -158,7 +158,8 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
         if n == 0 { break }
         all.push(std.text.from_utf8_lossy(got.view_of()))
         got.clear()
-        if all.contains("server listening on ") { ready = true }
+        let at = (try std.text.find(all, "server listening on ")).ok()
+        if at is .Some(i) && (try std.text.find(all[i..], "\n")).ok() is .Some(_) { ready = true }
     }
     let port = printed_port(all)
     if port == 0 { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
@@ -182,13 +183,18 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
 }
 
 /// Only `http://127.0.0.1:NUMBER` from the printed line: never ask any other machine.
-priv fn printed_port(all: str) -> u16 {
-    for line in all.split("\n") {
-        let at = std.text.find(line, "server listening on ") ?? continue
-        let tail = line[at + "server listening on ".len()..].trim()
-        let head = "http://127.0.0.1:"
-        if !tail.starts_with(head) { return 0 }
-        let num = tail[head.len()..].trim()
+priv fn printed_port(move all: str) -> u16 {
+    // Only whole lines: a trailing half line is never parsed.
+    let end = std.text.rfind(all, "\n") ?? return 0
+    let whole = "${all[..end]}"
+    for line in whole.split("\n") {
+        let t = line.trim()
+        let head = "server listening on "
+        let at = std.text.rfind(t, head) ?? continue
+        let addr = t[at + head.len()..].trim()
+        let only = "http://127.0.0.1:"
+        if !addr.starts_with(only) { return 0 }
+        let num = addr[only.len()..].trim()
         if num == "" || !std.bytes.of_str(num).all({ b => b >= '0' && b <= '9' }) { return 0 }
         return (std.text.parse_u64(num) ?? 0).to_u16()
     }
