@@ -122,7 +122,23 @@ export async function open(wasm, root, out, broke) {
     for (const t of root.querySelectorAll('time[data-at]')) { const now = moment(+t.dataset.at); if (t.textContent !== now) t.textContent = now }
     // What stands there for a moment only is looked at again when that is over.
     for (const n of root.querySelectorAll('[data-until]')) if (n.until !== n.dataset.until) { n.until = n.dataset.until; setTimeout(soon, 5100) }
+    // A drawing never takes the focus, the cursor or a letter from the field you are in. When a
+    // field has to be put in another one's place, the focus and the cursor go there in this step.
+    let held = null
+    if (changes.length) {
+      const at = document.activeElement
+      if (at?.matches?.('textarea, input') && root.contains(at)) {
+        let start = null, end = null
+        try { start = at.selectionStart; end = at.selectionEnd } catch {}
+        held = { at, value: at.value, start, end, label: at.getAttribute('aria-label') }
+      }
+    }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
+    if (held && (!document.activeElement || document.activeElement === document.body)) {
+      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label && n.value === held.value)
+      if (now) now.focus({ preventScroll: true })
+      if (now?.value === held.value && held.start != null) try { now.setSelectionRange(held.start, held.end) } catch {}
+    }
     flush()
     page.drawn?.()
     page.streams?.(read(e.page_streams(app)).split('\n').filter(Boolean))
@@ -289,6 +305,17 @@ async function follow(app, tell, there, gone) {
   addEventListener('online', now); addEventListener('pageshow', now)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) now() })
   const rest = ms => new Promise(go => { const t = setTimeout(go, ms); wake = () => { clearTimeout(t); go() } }).then(() => { wake = null })
+  let idle = Date.now()
+  const busy = () => { idle = Date.now() }
+  addEventListener('keydown', busy, true); addEventListener('pointerdown', busy, true)
+  // What was typed in the composer is kept by `app.keep` on every input and put back by `app.kept` on load,
+  // so a page that cannot follow the log gives way even while the cursor stands there. Another field
+  // with words in it is left until it is left or empty.
+  const give_way = () => {
+    const at = document.activeElement
+    if (!document.hidden && (Date.now() - idle < 1500 || at?.matches?.('textarea, input') && !at.closest('.comp') && at.value !== '')) return setTimeout(give_way, 500)
+    location.reload()
+  }
   for (let tries = 0, lost; ; await rest(Math.min(5000, 300 * ++tries))) {
     line = new AbortController(); heard = Date.now(); began = dead = false
     const status = await read('feed?at=' + encodeURIComponent(app.spot()), line.signal, said => {
@@ -296,7 +323,7 @@ async function follow(app, tell, there, gone) {
       if (tries || fresh) { tries = 0; tell(''); anew(); app.event('sends', null) }
       if (fresh) { fresh = false; there() }
       // A line this page cannot follow is of another build: then there is another page too.
-      if (!app.feed(said)) lost ??= setTimeout(() => location.reload(), 1500)
+      if (!app.feed(said)) lost ??= setTimeout(give_way, 1500)
     }).catch(() => 0)
     line = null; app.up = false
     // Let in anew it is a device anew, also for whoever rings it.

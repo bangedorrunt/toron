@@ -160,6 +160,41 @@ test "an answer and a piece of code are copied as they stand" { provide { std.sy
     b.waits("kept.length === 1 && kept[0].length > 10 && document.querySelector('.chat').innerText.includes(kept[0].split('\\n')[0])")?
 } }
 
+test "a press holds on to what it went down on when the page moves under it, and not when the hand moves away" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("window.kept = []; navigator.clipboard.writeText = async t => { kept.push(t) }")?
+    // A quick hand moving 40 px inside a wide row of the list still opens it.
+    let (rx, ry) = b.spot(thread("Limit public search"))?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$rx,\"y\":$ry}", DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${rx + 40},\"y\":$ry}", UP])?
+    b.waits("document.querySelector('.chat')")?
+    let (x, y) = b.spot(named("Copy the answer"))?
+    let there = "{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"
+    // The thread shifts under the still pointer between down and up, as a late line or a scroll does.
+    let _ = b.js("addEventListener('pointerdown', () => setTimeout(() => { document.querySelector('.chat').scrollTop += 24 }, 10), { once: true })")?
+    b.acts([there, DOWN, "{\"type\":\"pause\",\"duration\":60}", UP])?
+    b.waits("kept.length === 1 && kept[0].length > 10")?
+    // Moving the pointer away on purpose still lets go without pressing the button.
+    let (x2, y2) = b.spot(named("Copy the answer"))?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x2,\"y\":$y2}", DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${x2 + 100},\"y\":$y2}", UP])?
+    assert b.js("return kept.length")? == "1"
+} }
+
+test "a drawing that moves the field you are in keeps its words, its focus and its cursor" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("New thread"))?
+    let field = "document.querySelector('.comp textarea')"
+    b.waits("$field")?
+    b.press(field)?
+    b.types("typed there")?
+    // Move the focused field out of place during the next drawing of the composer's children.
+    let _ = b.js("const f = $field; f.setSelectionRange(5, 5); const real = Node.prototype.insertBefore; Node.prototype.insertBefore = function(n, c) { if (document.activeElement === f && n !== f && this.contains(f)) real.call(f.parentNode, f, null); return real.call(this, n, c) }")?
+    // A mark in the draft brings a preview into the composer: a real drawing that reorders its children.
+    b.types("**")?
+    b.waits("$field.value === 'typed there**' && document.activeElement === $field && $field.selectionStart === 7 && $field.selectionEnd === 7")?
+} }
+
 test "a very long paste becomes a file, and a short one stays words" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }

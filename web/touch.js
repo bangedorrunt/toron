@@ -305,6 +305,28 @@ export function moves(root, app) {
   // A drag is no press, and beside an open row a press only closes it.
   addEventListener('click', ev => { if (ev.isTrusted && (moved || ev.target.closest?.('.swipe.slid .card'))) { ev.stopPropagation(); ev.preventDefault(); shut() } }, true)
 
+  // Ordinary presses are left to the browser. Only when the page moved the button away under a still
+  // pointer do we send the press to the button it went down on; a drag or a hand that moved still wins.
+  let went = null
+  const stop = ev => { ev.stopPropagation(); ev.preventDefault() }
+  addEventListener('pointerdown', ev => {
+    if (!ev.isPrimary || ev.button) return
+    const b = ev.target.closest?.('button')
+    went = b && !b.disabled ? { b, id: ev.pointerId, x: ev.clientX, y: ev.clientY } : null
+  }, true)
+  for (const e of ['pointercancel', 'blur']) addEventListener(e, () => { went = null })
+  addEventListener('pointerup', ev => {
+    const w = went
+    went = null
+    if (!w || w.id !== ev.pointerId || moved || !w.b.isConnected || w.b.disabled) return
+    if (Math.abs(ev.clientX - w.x) + Math.abs(ev.clientY - w.y) > 12) return
+    const over = document.elementFromPoint?.(ev.clientX, ev.clientY)
+    if (over && w.b.contains(over)) return
+    w.b.click()
+    addEventListener('click', stop, { capture: true, once: true })
+    setTimeout(() => removeEventListener('click', stop, true), 100)
+  }, true)
+
   // The first page stands there; only what comes later moves in.
   document.body.classList.add('still')
   setTimeout(() => document.body.classList.remove('still'), 700)

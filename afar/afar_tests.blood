@@ -212,6 +212,24 @@ test "of two windows of one browser each keeps what you type there, and both kno
     s.b.waits("$field?.value.startsWith('typed there')")?
 } }
 
+test "the field keeps the focus and the cursor while another window's news comes in" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let field = "document.querySelector('.comp textarea')"
+    let first = s.b.another(address(s.app, false))?
+    s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press(field)?
+    s.b.types("typed there")?
+    let _ = s.b.js("$field.setSelectionRange(5, 5)")?
+    // The first window sends its draft over; the news reaches this one while its field is focused.
+    let second = s.b.turns(first)?
+    s.b.press(field)?
+    s.b.types("and here")?
+    let _ = s.b.turns(second)?
+    s.b.waits("$field.value === 'typed there' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5")?
+} }
+
 test "a page that nobody sees calls you all the same, and what is done there is not seen yet" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()

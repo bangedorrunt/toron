@@ -8,6 +8,14 @@ pub struct Browser { port: u16, id: str, pub wide: u64, pub high: u64, pub phone
 
 fn env(name: str) -> str needs { std.sys.Env } fails { Broken } { std.sys.Env.var(name) ?? fail Broken { why: "$name is not set" } }
 
+/// Notes put in every page a test opens, so that a failure says what the hand and the page did:
+/// also when the focus leaves a field, or the page begins anew.
+pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+addEventListener('pageshow', () => did.push('pageshow ' + Math.round(performance.now())));
+let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
+addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
+addEventListener('pointerup', e => { if (held && !held.n.contains(e.target)) did.push('IT MOVED from ' + held.at + ' to ' + at(held.n) + ', pressed at ' + held.y + ', let go at ' + e.clientY + ', class ' + held.n.className) }, true)"
+
 /// One request to the driver: what is under `value` in its answer.
 priv fn told(port: u16, how: str, path: str, body: str) -> std.json.Value needs { std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 30, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no driver at port $port" } }
@@ -49,6 +57,7 @@ pub fn Browser.at(address: str, wide: u64, high: u64, phone: bool, dark: bool = 
     let more = if phone { ",\"mobileEmulation\":{\"deviceMetrics\":{\"width\":$wide,\"height\":$high,\"pixelRatio\":3,\"touch\":true},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1\"}" } else { "" }
     let v = told(port, "POST", "/session", "{\"capabilities\":{\"alwaysMatch\":{\"browserName\":\"chrome\",\"goog:loggingPrefs\":{\"browser\":\"ALL\"},\"goog:chromeOptions\":{\"args\":${std.json.encode(args)}$more}}}}")?
     let b = Browser { port, id: (v.get_view("sessionId") ?? fail Broken { why: "no session" }).as_str() ?? "", wide, high, phone }
+    let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Page.addScriptToEvaluateOnNewDocument\",\"params\":{\"source\":${std.json.encode(DID)}}}")?
     let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Emulation.setEmulatedMedia\",\"params\":{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"${if dark { "dark" } else { "light" }}\"}]}}")?
     if !phone { let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Emulation.setDeviceMetricsOverride\",\"params\":{\"width\":$wide,\"height\":$high,\"deviceScaleFactor\":2,\"mobile\":false}}")? }
     b.goes(address.clone())?
@@ -72,16 +81,9 @@ pub fn Browser.turns(b: Browser, window: str) -> str needs { std.sys.Net } fails
 /// Loses every cookie.
 pub fn Browser.forgets(b: Browser) needs { std.sys.Net } fails { Broken } { let _ = told(b.port, "DELETE", "/session/${b.id}/cookie", "")? }
 
-/// The last things that were done to the page, for whoever has to find out why it stopped.
-priv const DID: str = "window.did = []; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
-let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
-addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
-addEventListener('pointerup', e => { if (held && !held.n.contains(e.target)) did.push('IT MOVED from ' + held.at + ' to ' + at(held.n) + ', pressed at ' + held.y + ', let go at ' + e.clientY + ', class ' + held.n.className) }, true)"
-
 /// With the example in it.
 pub fn Browser.filled(wide: u64, high: u64, phone: bool, dark: bool = true) -> Browser needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let b = Browser.open(wide, high, phone, dark)?
-    let _ = b.js(DID)?
     let _ = b.js("document.getElementById('fill').click()")?
     b.waits("document.querySelectorAll('.card').length > 3")?
     std.time.sleep(std.time.millis(1200))
@@ -134,7 +136,7 @@ pub fn Browser.stops(b: Browser, why: str) needs { std.sys.Net, std.sys.Env, std
 }
 
 /// The middle of the element that `find` gives, once it stands still in sight with nothing over it.
-priv fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+pub fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let said = b.js("$SPOT return await spot(() => $find)")?
     if said.starts_with("never") { b.stops("$said: $find. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}")? }
     let at = said.split(" ")
@@ -193,7 +195,7 @@ pub fn Browser.drags(b: Browser, find: str, dx: i64, dy: i64) needs { std.sys.Ne
 priv const DOWN: str = "{\"type\":\"pointerDown\",\"button\":0}"
 priv const UP: str = "{\"type\":\"pointerUp\",\"button\":0}"
 
-priv fn Browser.acts(b: Browser, steps: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+pub fn Browser.acts(b: Browser, steps: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let _ = b.does("actions", "{\"actions\":[{\"type\":\"pointer\",\"id\":\"hand\",\"parameters\":{\"pointerType\":\"${if b.phone { "touch" } else { "mouse" }}\"},\"actions\":[${std.text.join(steps, ",")}]}]}")?
     std.time.sleep(std.time.millis(150))
 }
