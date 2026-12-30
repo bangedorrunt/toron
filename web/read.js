@@ -96,8 +96,9 @@ export function reads(root, app, move) {
         state.raf = requestAnimationFrame(hold)
       }, 300)
     } else {
-      if (r.state && old) { old.holding = r.state.holding; old.slide = r.state.slide }
-      paging = r.state
+      // One object for one press: every frame and timer looks at the same state.
+      if (r.state && old && old.key === r.state.key) { old.holding = r.state.holding; old.slide = r.state.slide }
+      else paging = r.state
     }
     return r
   }
