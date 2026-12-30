@@ -183,78 +183,130 @@ priv fn Model.step(m: Model, r: Room, a: Act, far: str) -> Node {
     el("details", if s.bad { "act failed" } else { "act" }, kids)
 }
 
-/// Command output as coloured words: SGR escapes become spans, never HTML.
+/// The ink and style that command output is drawn with.
+@derive(Eq)
+pub struct Pen {
+    fg: str = ""
+    bg: str = ""
+    bold: bool = false
+    dim: bool = false
+    italic: bool = false
+    under: bool = false
+    strike: bool = false
+    inverse: bool = false
+}
+
+/// Command output as coloured words: escapes fold into the pen or a line, never into HTML.
 priv fn ansi(s: str) -> Vec<Node> {
-    let parts = s.split("\u{1b}[")
     let out: Vec<Node> = []
-    if parts.is_empty() { return out }
-    out.push(text(parts[0].clone()))
-    let cls = ""
-    let ink = ""
-    for p in parts[1..] {
-        let .Ok(end) = try std.text.find(p, "m") else { out.push(text("\u{1b}[$p")); continue }
-        let (c, k, ok) = ansi_pen(p[..end].clone(), cls.clone(), ink.clone())
-        if !ok { out.push(text("\u{1b}[$p")); continue }
-        cls = c; ink = k
-        let body = p[end + 1..].clone()
-        if body != "" && out.len() < 2000 {
-            out.push(if cls != "" || ink != "" { let n = el("span", cls, [text(body)]); if ink != "" { n.with("style", ink) } else { n } } else { text(body) })
+    let cells: Vec<(std.text.Char, Pen)> = []
+    let pen = Pen {}
+    let at: u64 = 0
+    let esc = ""
+    let osc = false
+    for c in s.chars() {
+        if osc { if c == '\u{7}' { osc = false; esc = "" }; continue }
+        if esc == "\u{1b}" {
+            if c == '[' { esc = "\u{1b}[" }
+            else if c == ']' { osc = true; esc = "" }
+            else { esc = "" }
+            continue
         }
+        if esc.starts_with("\u{1b}[") {
+            if c >= '@' && c <= '~' {
+                if c == 'm' { pen = ansi_sgr(esc[2..], pen) }
+                esc = ""
+            } else if c >= ' ' && c <= '?' {
+                std.text.push_char(mut esc, c)
+            } else { esc = "" }
+            continue
+        }
+        if c == '\u{1b}' { esc = "\u{1b}"; continue }
+        if c == '\r' { at = 0; continue }
+        if c == '\n' { ansi_line(mut out, mut cells); out.push(text("\n")); at = 0; continue }
+        let one = (c, pen.clone())
+        if at < cells.len() { cells[at] = one } else { cells.push(one) }
+        at += 1
     }
+    ansi_line(mut out, mut cells)
     out
 }
 
-/// The pen of one SGR sequence: 16 colors, 256-color and rgb, and the usual styles.
-priv fn ansi_pen(codes: str, cls: str, ink: str) -> (str, str, bool) {
-    for ch in codes.chars() { if !(ch >= '0' && ch <= '9' || ch == ';' || ch == ':') { return (cls.clone(), ink.clone(), false) } }
-    let cls = cls.clone()
-    let ink = ink.clone()
-    let nums: Vec<u64> = []
-    let part = ""
-    for c in "$codes;".chars() {
-        if c >= '0' && c <= '9' { std.text.push_char(mut part, c) }
-        else { if part != "" { nums.push(std.text.parse_u64(part) ?? 0); part = "" } }
+/// One line of cells, with consecutive cells of one pen in a single span.
+priv fn ansi_line(mut out: Vec<Node>, mut cells: Vec<(std.text.Char, Pen)>) {
+    let chunk = ""
+    let pen = Pen {}
+    for (c, p) in cells {
+        if chunk != "" && p != pen { put_words(mut out, chunk, pen); chunk = "" }
+        pen = p.clone()
+        std.text.push_char(mut chunk, c)
     }
-    let i: u64 = 0
+    if chunk != "" { put_words(mut out, chunk, pen) }
+    cells = []
+}
+
+/// Words on the page with the pen that was set where they stand.
+priv fn put_words(mut out: Vec<Node>, s: str, pen: Pen) {
+    let cls = ""
+    if pen.bold { cls.push(" ab") }
+    if pen.dim { cls.push(" ad") }
+    if pen.italic { cls.push(" ai") }
+    if pen.under { cls.push(" au") }
+    if pen.strike { cls.push(" as") }
+    let fg = if pen.inverse && pen.bg != "" { pen.bg.clone() } else { pen.fg.clone() }
+    let bg = if pen.inverse { if pen.fg != "" { pen.fg.clone() } else { "var(--a7)" } } else { pen.bg.clone() }
+    let style = ""
+    if fg != "" { style.push("color:$fg") }
+    if bg != "" { style.push("background-color:$bg") }
+    let node = el("span", cls.trim(), [text(s)])
+    out.push(if style == "" { node } else { node.with("style", style) })
+}
+
+/// One SGR sequence, including empty codes (ESC[m) and 256 or rgb colors.
+priv fn ansi_sgr(params: str, pen: Pen) -> Pen {
+    let nums: Vec<u64> = []
+    let cur = ""
+    for c in "$params;".chars() {
+        if c >= '0' && c <= '9' { std.text.push_char(mut cur, c) }
+        else { nums.push(std.text.parse_u64(cur) ?? 0u64); cur = "" }
+    }
+    let p = pen.clone()
+    let i = 0
     while i < nums.len() {
         let n = nums[i]
-        if n == 0 { cls = ""; ink = "" }
-        else if n == 1 { cls = "$cls ab" }
-        else if n == 2 { cls = "$cls ad" }
-        else if n == 3 { cls = "$cls ai" }
-        else if n == 4 { cls = "$cls au" }
-        else if n == 22 { cls = ansi_without(cls, "ab").replace(" ad", "") }
-        else if n == 23 { cls = ansi_without(cls, "ai") }
-        else if n == 24 { cls = ansi_without(cls, "au") }
-        else if n >= 30 && n <= 37 { cls = "${ansi_fg(cls)} a${n - 30}"; ink = "" }
-        else if n >= 90 && n <= 97 { cls = "${ansi_fg(cls)} a${n - 90 + 8}"; ink = "" }
-        else if n == 39 { cls = ansi_fg(cls); ink = "" }
-        else if n == 38 && i + 2 < nums.len() && nums[i + 1] == 5 { ink = "color:${ansi_256(nums[i + 2])}" }
-        else if n == 38 && i + 4 < nums.len() && nums[i + 1] == 2 { ink = "color:rgb(${nums[i + 2]},${nums[i + 3]},${nums[i + 4]})" }
-        else if n == 49 { ink = "" }
-        if n == 38 && i + 2 < nums.len() && nums[i + 1] == 5 { i += 2 }
-        else if n == 38 && i + 4 < nums.len() && nums[i + 1] == 2 { i += 4 }
+        if n == 0 { p = Pen {} }
+        else if n == 1 { p.bold = true }
+        else if n == 2 { p.dim = true }
+        else if n == 3 { p.italic = true }
+        else if n == 4 { p.under = true }
+        else if n == 7 { p.inverse = true }
+        else if n == 9 { p.strike = true }
+        else if n == 22 { p.bold = false; p.dim = false }
+        else if n == 23 { p.italic = false }
+        else if n == 24 { p.under = false }
+        else if n == 27 { p.inverse = false }
+        else if n == 29 { p.strike = false }
+        else if n == 39 { p.fg = "" }
+        else if n == 49 { p.bg = "" }
+        else if n >= 30 && n <= 37 { p.fg = ansi_color(n - 30) }
+        else if n >= 90 && n <= 97 { p.fg = ansi_color(n - 90 + 8) }
+        else if n >= 40 && n <= 47 { p.bg = ansi_color(n - 40) }
+        else if n >= 100 && n <= 107 { p.bg = ansi_color(n - 100 + 8) }
+        else if n == 38 || n == 48 || n == 58 {
+            let color = ""
+            if i + 2 < nums.len() && nums[i + 1] == 5 { color = ansi_color(nums[i + 2]); i += 2 }
+            else if i + 4 < nums.len() && nums[i + 1] == 2 { color = "rgb(${nums[i + 2]},${nums[i + 3]},${nums[i + 4]})"; i += 4 }
+            if n == 38 { p.fg = color } else if n == 48 { p.bg = color }
+        }
         i += 1
     }
-    (cls.trim(), ink, true)
+    p
 }
 
-priv fn ansi_fg(cls: str) -> str {
-    let out = ""
-    for w in cls.split(" ") { if w.len() != 2 || w[..1] != "a" || w.byte(1) < '0' || w.byte(1) > '9' { if w != "" { out.push(" ${w}") } } }
-    out.trim()
-}
-
-priv fn ansi_without(cls: str, what: str) -> str {
-    let out = ""
-    for w in cls.split(" ") { if w != what && w != "" { out.push(" ${w}") } }
-    out.trim()
-}
-
-/// The xterm 256-color cube and gray ramp as rgb, for escapes that name a color by number.
-priv fn ansi_256(n: u64) -> str {
+/// An ANSI color by number, from the page's light and dark palettes.
+priv fn ansi_color(n: u64) -> str {
     let cube = ["0", "95", "135", "175", "215", "255"]
-    if n < 16 { let base = ["#3b4048", "#f47067", "#57ab5a", "#c69026", "#539bf5", "#b083f0", "#39c5cf", "#adbac7", "#768390", "#ff938a", "#6bc46d", "#daaa3f", "#6cb6ff", "#dcbdfb", "#56d4dd", "#cdd9e5"]; return base[n].clone() }
+    if n < 16 { return "var(--a$n)" }
     if n < 232 {
         let x = n - 16
         return "rgb(${cube[x / 36]},${cube[(x / 6) % 6]},${cube[x % 6]})"

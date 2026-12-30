@@ -100,6 +100,7 @@ export async function open(wasm, root, out, broke) {
   }
   e.__wasm_call_ctors?.()
   const app = e.page_open(), came = Date.now()
+  globalThis.drawn = () => app.drawn?.()
   const lend = (texts, use) => {
     const held = texts.map(t => { const b = enc.encode(t), p = e.blood_alloc(b.length || 1, 16) >>> 0; new Uint8Array(e.memory.buffer, p, b.length).set(b); return [p, b.length] })
     try { return use(...held.flat()) } finally { for (const [p, n] of held) e.blood_free(p, n || 1) }
@@ -242,8 +243,12 @@ export function listen(root, app) {
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
-    // The separator under a step's output resizes with keys.
-    if (ev.target.matches?.('.gave-edge') && app.event(ev.key, ev.target)) return ev.preventDefault()
+    // The separator under a step's output resizes with keys, to the same limit as a drag.
+    if (ev.target.matches?.('.gave-edge')) {
+      const e = ev.target, most = +(e.dataset.vmax ?? 640), now = +(e.getAttribute('aria-valuenow') ?? 320)
+      const next = { ArrowUp: Math.max(16, now - 16), ArrowDown: Math.min(most, now + 16), Home: 16, End: most, Enter: '' }[ev.key]
+      if (next !== undefined && app.event('wide', e, String(next))) return ev.preventDefault()
+    }
     // Selected words in a message start find with those words; without them the key is recent threads.
     if (key === 'mod+e' && !typing && !ev.shiftKey && !ev.altKey) {
       const s = getSelection(), picked = s?.toString().replace(/[\r\n]+/g, ' ').trim().slice(0, 200)

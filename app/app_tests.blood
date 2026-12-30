@@ -328,7 +328,7 @@ test "a plan can be copied and downloaded as Markdown" {
     assert m.copies.contains("done when this passes: make test") && m.copies.ends_with("\n")
     let .Some(down) = plan_act(view(m), "Download plan as Markdown") else { assert false; return }
     m.on(down)
-    assert m.root("data-hand").contains("download cafe-resume-plan.md ") && m.root("data-hand").contains("1. Keep edits in a queue")
+    assert m.root("data-hand").contains("download Café Résumé Plan ") && m.root("data-hand").contains("1. Keep edits in a queue")
 }
 
 test "something like a key stays out: of what is sent, of this browser, and by name in the words" {

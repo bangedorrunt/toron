@@ -85,17 +85,82 @@ test "an opened step's output has a separator you can drag, resize with keys and
     assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("320") && !view(m).all_of("gave").any({ e => e.attr("style") is .Some(_) })
 }
 
+/// The words of a coloured output, without the marks that colour them.
+priv fn ansi_words(s: str) -> str {
+    let out = ""
+    for k in ansi(s) {
+        match k {
+            .Text(t) => out.push(t)
+            .El(e) => for q in e.kids { match q { .Text(t) => out.push(t), _ => {} } }
+        }
+    }
+    out
+}
+
+/// A second, simple reader of escapes and returns, for the property test.
+priv fn stripped(s: str) -> str {
+    let plain = ""
+    let esc = ""
+    let osc = false
+    for c in s.chars() {
+        if osc { if c == '\u{7}' { osc = false; esc = "" }; continue }
+        if esc == "\u{1b}" {
+            if c == '[' { esc = "\u{1b}[" }
+            else if c == ']' { osc = true; esc = "" }
+            else { esc = "" }
+            continue
+        }
+        if esc.starts_with("\u{1b}[") {
+            if c >= '@' && c <= '~' { esc = "" }
+            else if c >= ' ' && c <= '?' { std.text.push_char(mut esc, c) }
+            else { esc = "" }
+            continue
+        }
+        if c == '\u{1b}' { esc = "\u{1b}"; continue }
+        std.text.push_char(mut plain, c)
+    }
+    let out = ""
+    for line in plain.split("\n") {
+        let cur: Vec<std.text.Char> = []
+        for part in line.split("\r") {
+            let at: u64 = 0
+            for c in part.chars() { if at < cur.len() { cur[at] = c } else { cur.push(c) }; at += 1 }
+        }
+        for c in cur { std.text.push_char(mut out, c) }
+        out.push("\n")
+    }
+    out[..std.num.max(out.len() - 1, 0)].clone()
+}
+
 test "command output colors ANSI spans and keeps no escape bytes" {
-    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", "${"\u{1b}"}[1;31mred${"\u{1b}"}[0m plain ${"\u{1b}"}[38;2;1;2;3mrgb${"\u{1b}"}[0m")])?
+    let esc = "\u{1b}"
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", "$esc[1;31mred$esc[m plain $esc[;32mgreen$esc[0m $esc[38;2;1;2;3mrgb$esc[0m")])?
     m.on(.Fold("did 1/0"))
-    let one = view(m).all_of("a1")
-    assert one.len() == 1 && one[0].words() == "red" && " ${one[0].attr("class") ?? ""} ".contains(" ab ")
-    let rgb = view(m).each("style").any({ s => s.contains("color:rgb(1,2,3)") })
-    assert rgb && !read_all(view(m)).contains("\u{1b}")
-    // A non-colour escape is dropped rather than eating the output after it.
-    let m = at_work([step("b", "bash", "{}", "${"\u{1b}"}[2Kstill here")])?
-    m.on(.Fold("did 1/0"))
-    assert m.says("still here")
+    let one = view(m).all_of("ab")
+    assert one.len() == 1 && one[0].words() == "red" && (one[0].attr("style") ?? "").contains("color:var(--a1)")
+    assert view(m).each("style").any({ x => x.contains("color:var(--a2)") })
+    assert view(m).each("style").any({ x => x.contains("color:rgb(1,2,3)") })
+    assert !read_all(view(m)).contains(esc)
+    assert ansi_words("$esc[1;31mred$esc[m plain") == "red plain"
+    assert ansi_words("$esc[;31mred$esc[39m plain") == "red plain"
+    // More than two thousand spans: all the words stay, as one plain remainder.
+    let many = "${std.text.repeat("$esc[31mred$esc[0m ", 2100)}end"
+    assert ansi_words(many) == "${std.text.repeat("red ", 2100)}end"
+    // Other escapes: CSI, OSC and a lone ESC with its next byte.
+    let mess = "$esc[2Kstill $esc]0;a title\u{7}here${esc}X $esc[1;31mred$esc[m"
+    assert ansi_words(mess) == "still here red"
+    // A return writes over its own line.
+    assert ansi_words("10%\r50%\r100%\n") == "100%\n"
+}
+
+test "for any escapes and words, the words read out are the string with its escapes taken out" {
+    verify.property(name: "ansi", trials: 400) { mut t =>
+        let esc = "\u{1b}"
+        let bits = ["one", "two", "$esc[31m", "$esc[0m", "$esc[m", "$esc[;32m", "$esc[2K", "$esc[38;5;196m", "$esc[38;2;1;2;3m", "$esc]0;title\u{7}", "${esc}X", "\r", "\n", " "]
+        let raw = ""
+        for _ in 0..1 + t.pick(12) { raw.push(bits[t.pick(14)]) }
+        ansi_words(raw) == stripped(raw)
+    }
 }
 
 test "you choose which steps show: all, those that failed, none, or nothing but your words and the answers" {

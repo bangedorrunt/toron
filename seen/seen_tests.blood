@@ -110,6 +110,20 @@ priv fn Browser.part(b: Browser, part: str, mut wrong: Vec<str>) needs { std.sys
 /// Opens the thread with these words in it.
 priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } { b.press(thread(words))?; b.waits("document.querySelector('.chat')")? }
 
+test "a plan's file name keeps every script and folds Latin letters" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let script = "return [plan_name('Kế hoạch: sửa lỗi!'), plan_name('计划'), plan_name('!!!'), plan_name('con'), plan_name('a'.repeat(300)), plan_name('CON')].join(' | ')"
+    assert b.js(script)? == "ke-hoach-sua-loi.md | 计划.md | plan.md | con-plan.md | ${"a".repeat(240)}.md | con-plan.md"
+} }
+
+test "command output follows its end, stays where you scrolled while more comes, and follows again at the end" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let script = "const col = document.querySelector('.chat .col'); const d = document.createElement('details'); d.className = 'act'; const pre = document.createElement('pre'); pre.className = 'gave'; pre.style.height = '80px'; pre.style.maxHeight = 'none'; d.append(pre); col.append(d); const lines = n => Array.from({length: n}, (_, i) => 'line ' + i + '\\n').join(''); pre.textContent = lines(30); drawn(); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end'; pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll'; pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put'; pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again'; pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return'"
+    assert b.js(script)? == "yes"
+} }
+
 test "every page fits a phone and a desk: nothing sticks out, everything has a name and room for a finger" { provide { std.sys.Host } {
     let wrong: Vec<str> = []
     for (size, phone) in [(PHONE, true), (DESK, false)] {

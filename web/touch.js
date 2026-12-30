@@ -71,6 +71,7 @@ export function moves(root, app) {
     slides()
     trail()
     for (const pre of $$('.gave:not(.far)')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
+    for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
   root.addEventListener('scroll', ev => { const p = ev.target.closest?.('.gave:not(.far)'); if (p) p.dataset.follow = p.scrollHeight - p.clientHeight - p.scrollTop <= 8 ? '' : 'no' }, true)
   addEventListener('resize', () => slides())
