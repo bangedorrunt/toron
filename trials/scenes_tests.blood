@@ -755,7 +755,9 @@ test "undo: what landed is taken out again as work of its own, and what landed a
     assert until(20_000, { => h.paid(b) ?? false })
     let _ = h.cmd(["undo", "$a"])
     let back = h.world()?.asks.len() - 1
-    assert back > b && bo.turn("rest", 5).contains("one")
+    if back <= b { fail broken("undo raised no ask: back=$back, b=$b") }
+    let heard = bo.turn("rest", 20)
+    if !heard.contains("one") { fail broken("undo's ask was not in what bo heard: $heard") }
     let _ = bo.land(back, "one = 10\n", "one = 1\n")
     assert until(20_000, { => h.paid(back) ?? false })
     let there = h.git(["show", "main:words.txt"])
