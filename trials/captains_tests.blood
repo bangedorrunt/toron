@@ -17,7 +17,7 @@ test "stopping a captain again while it rests starts nothing" { provide { std.sy
     let a = h.ask(.Some(1), "look around")?
     assert until(15_000, { => h.came().len() == 1 })
     assert h.cmd(["stop", "ada"]).ok
-    assert until(10_000, { => (h.world() catch { _ => core.World.new() }).seats[1].at is .Capped })
+    assert until(10_000, { => (h.world() catch { _ => core.World.new() }).seats[1].at is .Capped { .. } })
     assert !h.cmd(["stop", "ada"]).ok
     rest(2000)
     let w = h.world()?

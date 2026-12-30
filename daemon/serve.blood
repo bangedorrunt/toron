@@ -525,7 +525,7 @@ pub fn yours(w: view core.World, x: core.In) -> bool {
         .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
         // Hold a seat, or give a held seat its own reset back; never set a made-up limit.
-        .Cap { seat, until, .. } => until == core.HELD || seat < w.seats.len() && w.seats[seat].until == core.HELD && w.seats[seat].reset == until
+        .Cap { seat, until, .. } => until == core.HELD || seat < w.seats.len() && w.seats[seat].until == core.HELD && w.opens(seat) == until
         // Whatever it is at: what you chose since counts at once.
         .Off { .. } => true
         _ => false
