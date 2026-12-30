@@ -140,7 +140,9 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHand
                 }
                 return http.PullStep.Wait
             }
-            http.PullStep.Abort
+            // The entry was lost: never end a turn with an empty body.
+            out.push_str(mcp_error("null", -32000, "this turn was lost; call turn again"))
+            http.PullStep.Done
         })
     }
 
