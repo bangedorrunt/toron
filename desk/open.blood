@@ -58,6 +58,7 @@ fn open() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     let (dir, web) = parts()
     let d = Desk.new(web) catch { _ => { std.sys.Stdio.eprintln("toron: $web/app.css is not here"); return 1 } }
     d.mac = std.os.target() is .MacOs
+    d.hands_at = std.sys.Env.var("TORON_HANDS") ?? ""
     let file = "${home()}/window"
     let kept = std.json.decode<Kept>(std.sys.Fs.read_text(file) ?? "{}") ?? Kept {}
     d.wide = kept.wide; d.tall = kept.tall

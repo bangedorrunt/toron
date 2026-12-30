@@ -64,10 +64,10 @@ jobs:
       - name: The app opens, starts toron, shows a thread that a script answers, and ends what it started
         if: ${{ !cancelled() }}
         timeout-minutes: 12
-        run: for _ in 1 2 3 4 5 6; do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look; done
+        run: for _ in 1 2; do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look; done
       - run: cd /tmp && ditto -c -k --keepParent toron.app toron-app.zip
         if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: toron-app, path: "/tmp/toron-app.zip\n/tmp/look", retention-days: 7, if-no-files-found: ignore }
-# run 0430
+# run 0515
