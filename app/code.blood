@@ -185,6 +185,13 @@ fn Room.raw(r: Room, path: str) -> str {
     "${r.base()}/raw?at=$s"
 }
 
+/// The bytes of `path` as it stood in commit `at`, for a picture at a diff row.
+fn Room.raw_at(r: Room, at: str, path: str) -> str {
+    let s = ""
+    std.url.encode_component(mut s, path)
+    "${r.base()}/raw?at=$at:$s"
+}
+
 /// What can be done with a file, beside its name.
 priv fn file_acts(m: Model, r: Room, path: str) -> Vec<Node> {
     if path == "" { return [] }

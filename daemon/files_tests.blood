@@ -95,3 +95,14 @@ test "a file of the project comes byte for byte, as what it is, and what can't b
     }
     assert [kind_of(p) for p in ["A.PNG", "a.svg", "b.pdf", "c.mp4", "d.html", "e.exe", "Makefile"]] == ["image/png", "image/svg+xml", "application/pdf", "video/mp4", "text/html; charset=utf-8", "application/octet-stream", "application/octet-stream"]
 }
+
+test "a file at a named commit is read for the picture at a diff row" { provide { std.sys.Host } {
+    let at = a_repo([("logo.png", "old bytes"), ("logo.png", "new bytes")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let head = git(at.clone(), ["rev-parse", "HEAD"])?
+    let old = git(at.clone(), ["rev-parse", "HEAD^"])?
+    let new = raw_of_at(at.clone(), "$at/house", "$head:logo.png") catch { Refused { .. } => [] }
+    let before = raw_of_at(at.clone(), "$at/house", "$old:logo.png") catch { Refused { .. } => [] }
+    let missing = raw_of_at(at.clone(), "$at/house", "$head:no-such.png") catch { Refused { .. } => [] }
+    assert (try std.text.from_utf8_slice(new)) == .Ok("new bytes") && (try std.text.from_utf8_slice(before)) == .Ok("old bytes") && missing.is_empty()
+} }

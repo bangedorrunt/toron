@@ -160,6 +160,12 @@ fn patch_rows(m: Model, r: Room, d: Diff) -> Vec<Node> {
                 for k in came { rows.push(show.line(m, k, "a")); show.asks(m, r, [k], mut rows) }
             }
         }
+        // A binary picture has no lines to show: show the picture itself beside the diff row.
+        if (f.word == "not text" || f.word == "gone") && look_of(f.path) == "picture" && (f.word != "gone" || d.at != "") {
+            let at = if f.word == "gone" && d.at != "" { "${d.at}^:" } else if d.at != "" { "${d.at}:" } else { "" }
+            let src = if at != "" { r.raw_at(at.clone(), f.path.clone()) } else { r.raw(f.path.clone()) }
+            rows.push(html("div", "diff-pic", "<img src=\"${escaped(src)}\" alt=\"${escaped(f.path)}\">"))
+        }
         let top: Vec<Node> = [icon("file-text"), words("span", "grow cut", if f.was != "" { "${f.was} → ${f.path}" } else { f.path.clone() })]
         if f.word != "" { top.push(words("span", "mute", f.word)) }
         for n in move sums_of(f.plus, f.minus) { top.push(n) }

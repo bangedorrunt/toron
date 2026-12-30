@@ -357,3 +357,11 @@ test "waiting remarks are grouped by file with range labels, follow moving lines
     m.refile()
     assert m.kept.quotes.is_empty()
 }
+
+test "a picture in a change shows the picture beside the diff row instead of only not text" {
+    let patch = "diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let m = altered(patch)?
+    let html = ""
+    for e in view(m).all_of("diff-pic") { html.push(e.attr("html") ?? "") }
+    assert html.contains("<img src=\"") && html.contains("/raw?at=") && html.contains("alt=\"logo.png\"")
+}

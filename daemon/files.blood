@@ -69,7 +69,17 @@ pub fn kind_of(path: str) -> str {
 /// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
 pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo, house)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
-    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "$path is too big to show" } }
+    raw_blob(repo, house, move blob)?
+}
+
+/// The bytes of `at` (a commit and a path, as `COMMIT:path`), for a picture at a diff row.
+pub fn raw_of_at(repo: str, house: str, at: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    let blob = git(repo, ["rev-parse", "-q", "--verify", at.clone()]) catch { _ => fail Refused { why: "there is no $at" } }
+    raw_blob(repo, house, move blob)?
+}
+
+priv fn raw_blob(repo: str, house: str, move blob: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "that file is too big to show" } }
     let _ = try std.sys.Fs.make_dir_all("$house/run")
     let at = "$house/run/look-$blob"
     let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", blob])
@@ -77,8 +87,8 @@ pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock
     let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     let bytes = try std.sys.Fs.read(at)
     let _ = try std.sys.Fs.remove(at)
-    if made is .None { fail Refused { why: "git does not give $path" } }
-    bytes.ok() ?? fail Refused { why: "$path cannot be read" }
+    if made is .None { fail Refused { why: "git does not give that file" } }
+    bytes.ok() ?? fail Refused { why: "that file cannot be read" }
 }
 
 /// More places than these are not looked through.

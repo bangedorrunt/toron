@@ -153,7 +153,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
-| Every change of a thread, piece by piece, file by file | there | right in 19,025 files of 791 real commits | DiffPanel | “a patch reads as its files”<br>“what an author says of a change's readers is kept apart from the change” |
+| Every change of a thread, piece by piece, file by file | there | right in 19,025 files of 791 real commits; a binary image change shows the picture itself at its diff row, read from git at that commit | DiffPanel | “a patch reads as its files”<br>“what an author says of a change's readers is kept apart from the change”<br>“a picture in a change shows the picture beside the diff row instead of only not text” |
 | Below each other or side by side, two sets of colors, long lines, spaces alone, folded | there |  | diffLayout and the like | “a change stands below each other or side by side, without what is spaces alone, open or folded” |
 | Colored by language | there |  | pierre diffs | “code in a change and in a file is colored by its language” |
 | Changes by branch and before they are committed | left out | there is one shared code, and every change on it is a piece of work | diff sources |  |

@@ -175,7 +175,13 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
                 let path = query_value(query, "at") ?? ""
                 let kind = kind_of(path)
-                let bytes = raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                let whole = path.clone()
+                let commit = if whole.len() > 41 { whole[..40].clone() } else { "" }
+                let bytes = if is_commit(commit) {
+                    raw_of_at(repo, dir, path.clone()) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                } else {
+                    raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                }
                 // Nothing in it reaches toron or the net. The browser's own reader of PDFs does not work behind that wall, and a PDF runs nothing here.
                 let wall = if kind == "application/pdf" { "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'" } else if kind.starts_with("text/html") { "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:" } else { "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
                 let res = http.Response.bytes(200, bytes).with_content_type(kind).with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", wall)
