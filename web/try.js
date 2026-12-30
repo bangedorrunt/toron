@@ -32,6 +32,7 @@ export async function played(wasm) {
     const p = e.blood_alloc(n, 16) >>> 0
     try { e.play_read(play, p, n); return dec.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
+  let given = made_up_limits(false)
   const ask = (path, body = '') => { const said = read(lend([path, body], (...a) => e.play_ask(play, ...a))); return [said[0] === 'y', said.slice(1)] }
   e.play_clocks(play, -60 * new Date().getTimezoneOffset())
   let feed, rest = ''
@@ -52,12 +53,14 @@ export async function played(wasm) {
       open() {}
       abort() { clearTimeout(this.over); this.onabort() }
       send(file) {
+        globalThis.got = file
         if (globalThis.keeps) { this.status = 200; this.responseText = `[${file.name}](</example/files/1-${file.name}>)`; this.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 }) }
         this.over = setTimeout(() => this.onload(), globalThis.keeps ?? 0)
       }
     },
     async fetch(path, { body, signal } = {}) {
-      if (path === '/limits' || path === '/limits/look') return new Response(JSON.stringify(made_up_limits(path === '/limits/look')), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (path === '/limits/look') { given = made_up_limits(true); return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } }) }
+      if (path === '/limits') return new Response(JSON.stringify(given), { status: 200, headers: { 'content-type': 'application/json' } })
       if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
       const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
       if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }

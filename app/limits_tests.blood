@@ -55,7 +55,7 @@ test "the usage page shows each window as a bar, its cap mark and when it starts
     assert side.contains("work")
     m.on(.Go(.Settings { tab: "usage" }))
     let page = read_all(view(m))
-    assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)} at")
+    assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)}") && !page.contains("at today")
     assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
     assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:19%") }) is .Some(_)
     assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Under pace".clone()) }) is .Some(_)
@@ -67,7 +67,7 @@ test "an old reading says how old it is, and a manual look sends nothing to the 
     assert read_all(view(m)).contains("read 4m ago")
     m.out = []
     m.on(.LookAgain)
-    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body is .None
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body == .Some("")
 }
 
 test "a reached machine's page does not ask for or show the owner's subscriptions" {
@@ -134,7 +134,7 @@ test "a look and Look again both put the numbers on the page" {
     m.out = []
     m.on(.LookAgain)
     let id = m.out[0].id
-    let next: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 91 }] }]
+    let next: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_200_000, windows: [core.SubWindow { name: "Session", used: 91 }] }]
     m.reply(id, true, std.json.encode(next))
     assert m.limits[0].windows[0].used == 91 && read_all(view(m)).contains("Session: 9% left")
 }
@@ -205,4 +205,59 @@ test "a bar fills by what its words say, and the pace tick stands at that part" 
     m.on(.Go(.Settings { tab: "usage" }))
     assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
     assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:81%") }) is .Some(_)
+}
+
+test "every bar stands as a track with its fill, in subscriptions, memory and crew" {
+    let m = with_limits(1_100_000)?
+    // A work ask to the captain draws a crew bar in the thread.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000}]}", "claude", 1_000_000)]
+    // A model's context room and a step that used some of it draw the memory bar.
+    m.on(.Runs(.Seat { room: "1", seat: 1, field: "model" }))
+    for o in m.out.clone() { if (o.body ?? "").contains("\"harness\":\"claude\"") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opus", name: "Opus 9", room: 100000 }], why: "" })) } }
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", name: "compact", kind: "use", read: 40000 })
+    // The crew panel draws its own bar of work done.
+    m.on(.Side(.Crew))
+    let bars = view(m).all_of("meter")
+    assert bars.len() == 3
+    for bar in bars {
+        assert bar.kids.any({ k => k is .El(e) && e.attr("class") == .Some("track") && e.kids.any({ c => c is .El(i) && (i.attr("style") ?? "").starts_with("width:") }) })
+    }
+}
+
+test "an older reading never replaces a newer one for the same harness and account" {
+    let m = with_limits(1_100_000)?
+    let newer: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 65 }] }]
+    m.polled("/limits", std.json.encode(newer))
+    let older: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 62 }] }]
+    m.polled("/limits", std.json.encode(older))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 65
+    // Another account keeps its own reading.
+    let other: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "personal", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 42 }] }]
+    m.polled("/limits", std.json.encode(other))
+    assert m.limits.len() == 2 && m.limits.any({ x => core.limit_key(x.clone()) == "claude/work" && x.windows[0].used == 65 }) && m.limits.any({ x => core.limit_key(x.clone()) == "claude/personal" && x.windows[0].used == 42 })
+    let out = m.out
+    let _ = out
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    m.reply(id, true, std.json.encode(older))
+    assert m.limits[0].windows[0].used == 65
+    // A newer reading of one account leaves older accounts of before behind.
+    let fresh: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_300_000, windows: [core.SubWindow { name: "Session", used: 70 }] }]
+    m.polled("/limits", std.json.encode(fresh))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 70
+}
+
+test "an absent harness has no row and no line" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [], status: "absent" }]
+    assert view(m).all_of("compose-banner").is_empty() && !read_all(view(m)).contains("Claude Code")
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert !read_all(view(m)).contains("Claude Code") && !read_all(view(m)).contains("Could not read")
 }

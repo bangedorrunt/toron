@@ -152,6 +152,7 @@ fn folders(m: Model, r: Room) -> Vec<Node> {
     }
     if h.q.text.trim().len() < 2 { return kids }
     kids.push(el("h4", "", [text("In the text"), if h.asked is .Some(_) { icon("loader-circle", "spin") } else { text("") }]).keyed("h text"))
+    kids.push(words("p", "faint small", "Looking for “${h.q.text.trim()}”"))
     let .Some(got) = h.got else { return kids }
     if got.why != "" { kids.push(words("p", "mute", got.why).keyed("why")) }
     if got.all.is_empty() { kids.push(words("p", "mute", "These words are in no file.").keyed("none")); return kids }

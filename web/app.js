@@ -181,11 +181,11 @@ export async function open(wasm, root, out, broke) {
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
-    event(name, target, value = '') {
+    event(name, target, value = '', caret = 0) {
       e.page_clock(app, Date.now())
       const at = target && place(root, target)
       if (target && !at) return false
-      const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
+      const took = !!lend([name, JSON.stringify(at ?? []), value], (p, n, q, m) => e.page_event(app, p, n, q, m, caret))
       if (took) { const words = read(e.page_copies(app)); if (words) page.copy?.(words); flush(); soon() }
       return took
     },
@@ -215,9 +215,15 @@ export function listen(root, app) {
   root.addEventListener('input', ev => {
     const el = ev.target
     app.event('input', el, el.value)
-    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
+    const before = el.value.slice(0, el.selectionStart), caret = new TextEncoder().encode(before).length
+    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(before)) app.event('mention', el, '', caret)
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
+    // `$` followed by a letter offers skills; money like `$5` stays words.
+    const dollar = el.tagName === 'TEXTAREA' && ev.data === '$' && /(^|\s)\$$/.test(before) && /^[a-zA-Z]/.test(el.value.slice(el.selectionStart))
+    if (dollar) app.event('dollar', el, el.value.slice(el.selectionStart, el.selectionStart + 1), caret)
+    const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before)
+    if (skill && app.event('skill', el, skill[1], caret)) ev.preventDefault()
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
@@ -225,6 +231,19 @@ export function listen(root, app) {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
+    // While the recent threads stand in a list, Tab steps and Enter commits.
+    if (document.querySelector('.switcher') && ['Tab', 'Enter'].includes(ev.key) && app.event('key', null, ev.key === 'Tab' && ev.shiftKey ? 'shift+Tab' : ev.key)) return ev.preventDefault()
+    // A held key that took a line from Put by does nothing more until it is let go.
+    if (ev.repeat && held === ev.key) return ev.preventDefault()
+    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
+    const aside = document.querySelector('.menu.aside')
+    const k = aside && named(ev)
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && app.event('key', null, k)) {
+      if (k === 'Enter' || k === 'mod+Backspace') held = ev.key
+      ev.preventDefault()
+      if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
+      return
+    }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
@@ -257,13 +276,31 @@ export function listen(root, app) {
       const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
       if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
     }
-    if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
+    const free = !typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)
+    // The bound recent shortcut chooses at once; its list shows only if a modifier stays held.
+    if (free && app.event('recent', null, key)) {
+      ev.preventDefault()
+      const mod = ev.ctrlKey ? 'Control' : ev.metaKey ? 'Meta' : ''
+      if (!mod) { app.event('key', null, 'recent_commit'); return }
+      recent_hold = mod
+      recent_pending = true
+      clearTimeout(recent_show)
+      recent_show = setTimeout(() => { if (recent_pending) app.event('key', null, 'recent_show') }, 200)
+      return
+    }
+    if (free && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0
+  let holds = 0, held = '', recent_hold = '', recent_pending = false, recent_show = 0
   const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
-  addEventListener('blur', lift)
+  const recent_done = () => { recent_pending = false; recent_hold = ''; clearTimeout(recent_show) }
+  addEventListener('keyup', ev => {
+    if (ev.key === held) held = ''
+    if (recent_pending && recent_hold === ev.key) { recent_done(); app.event('key', null, 'recent_commit') }
+    if (/^(Control|Meta|Alt)$/.test(ev.key)) lift()
+  })
+  addEventListener('blur', () => { if (recent_pending) { recent_done(); app.event('key', null, 'recent_cancel') }; lift() })
+  addEventListener('pointerdown', () => { if (recent_pending && !document.querySelector('.switcher')) { recent_done(); app.event('key', null, 'recent_cancel') } })
 }
 
 // ---- the daemons --------------------------------------------------------------------------------

@@ -204,10 +204,21 @@ test "words are looked for in all files, one question at a time, by their case, 
         core.Passage { path: "a.rs", line: 9, text: "lamp", at: [core.Span { from: 0, to: 4 }] }
         core.Passage { path: "b.rs", line: 1, text: "a lamp", at: [core.Span { from: 2, to: 6 }] }
     ], more: true }))
-    assert m.says("More than 3 lines in 2 files") && m.says("let &lt;<mark>lamp</mark>&gt; = <mark>lamp</mark>;") && view(m).all_of("hits").len() == 2
+    assert m.says("Looking for “lamp”") && m.says("More than 3 lines in 2 files") && m.says("let &lt;<mark>lamp</mark>&gt; = <mark>lamp</mark>;") && view(m).all_of("hits").len() == 2
+    assert view(m).all_of("hit-line").len() == 3
     m.on(view(m).all_of("hit-line")[0].on[0].1.clone())
     assert m.seen_file() == .Some(("1", "a.rs", 7))
 }
+
+test "a bad search pattern says why, and no line stands as a hit" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Seeks { text: "", how: "open" })
+    m.on(.Seeks { text: "[(", how: "" })
+    let id = m.out[m.out.len() - 1].id
+    m.reply(id, true, std.json.encode(core.Passages { why: "That is not a pattern toron can read.", all: [] }))
+    assert m.says("That is not a pattern toron can read.") && view(m).all_of("hit-line").is_empty()
+}
+
 
 test "a file shows as it looks when it is more than text, and as it is written when you ask for that" {
     let m = some_said([("Do", "Done")])?
@@ -328,6 +339,13 @@ test "the changes of a turn that you watch come up when it ends, if you want tha
         m.hand = ""
         m.comes_up()
         assert (m.hand == "side") == comes
+        if comes {
+            let draft = "Still here"
+            m.on(.Draft { to: .Thread { room: "1", ask }, text: draft.clone() })
+            let was_hand = m.hand.clone()
+            m.on(.Side(.Changes))
+            assert m.panel && m.tab == .Changes && m.hand == was_hand && m.draft(.Thread { room: "1", ask }) == draft
+        }
     }
 }
 

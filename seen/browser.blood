@@ -15,7 +15,7 @@ fn env(name: str) -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } {
 
 /// Notes put in every page a test opens, so that a failure says what the hand and the page did:
 /// also when the focus leaves a field, or the page begins anew.
-pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; if (t === 'pointerdown') { const g = window.goal; if (g?.isConnected && !g.contains(e.target)) window.missed = 'the press on ' + (g.getAttribute?.('aria-label') || String(g.innerText || g.className || g.nodeName).slice(0, 40)) + ' fell on ' + (e.target.getAttribute?.('aria-label') || String(e.target.innerText || e.target.className || e.target.nodeName).slice(0, 40)); window.goal = null; } did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
 addEventListener('pageshow', () => did.push('pageshow ' + Math.round(performance.now())));
 let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
 addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
@@ -144,14 +144,29 @@ pub fn Browser.stops(b: Browser, why: str) needs { std.sys.Net, std.sys.Env, std
 
 /// The middle of the element that `find` gives, once it stands still in sight with nothing over it.
 pub fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let said = b.js("$SPOT return await spot(() => $find)")?
+    let said = b.js("$REST $SPOT return await spot(() => $find)")?
     if said.starts_with("never") { b.stops("$said: $find. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}")? }
     let at = said.split(" ")
     (std.text.parse_i64(at[0]) ?? 0, std.text.parse_i64(at[1]) ?? 0)
 }
+/// Two drawn frames, and no finite animation still running.
+priv const REST: str = "async function rest() {
+  await new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g)))
+  return document.getAnimations().filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)).length ? 'never at rest' : ''
+}"
+
+/// Waits until the page is at rest, then asks `js` once for a place.
+pub fn Browser.measured(b: Browser, js: str) -> str needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let said = b.js("$REST for (const end = Date.now() + 15000; Date.now() < end; ) { if (await rest() === '') { return (() => { $js })() } } return 'never at rest'")?
+    if said.starts_with("never") { b.stops("$said: $js")? }
+    said
+}
+
 priv const SPOT: str = "async function spot(find) {
   let was = '', still = 0, why = 'never there'
-  for (const end = Date.now() + 15000; Date.now() < end; await new Promise(g => setTimeout(g, 70))) {
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    const [waiting] = await Promise.all([rest(), new Promise(g => setTimeout(g, 70))])
+    if (waiting) { why = waiting; continue }
     const n = find()
     if (!n) { was = ''; why = 'never there'; continue }
     const r = n.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2), now = [r.x, r.y, r.width].join()
@@ -161,12 +176,33 @@ priv const SPOT: str = "async function spot(find) {
     if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
     // Only a descendant of the thing may lie under the pointer: an ancestor means it is cut off by a scrolling edge.
-    if (over && n.contains(over)) return x + ' ' + y
+    if (over && n.contains(over)) { window.goal = n; window.missed = ''; return x + ' ' + y }
     why = 'never free, but under ' + (over?.className || over?.tagName)
     n.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
   return why
 }"
+
+/// Waits until what `find` gives has kept its scrollTop for 300 ms and three drawn frames.
+priv const CALM: str = "async function calm(find) {
+  let was = null, still = 0, why = 'never calm'
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 100))])
+    const n = find()
+    if (!n) { was = null; still = 0; why = 'never there'; continue }
+    const now = Math.round(n.scrollTop)
+    if (now === was) { still += 1 } else { was = now; still = 0 }
+    if (still >= 3) return String(now)
+  }
+  return why + ' at ' + was
+}"
+
+/// Gives the resting scrollTop of `find` after a glide, 15 s at most.
+pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let said = b.js("$CALM return await calm(() => $find)")?
+    if said.starts_with("never") { b.stops("$said: $find")? }
+    std.text.parse_i64(said) ?? 0
+}
 
 /// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
 /// When the page slides under the still pointer, look for the place anew, 15 s in all.
@@ -190,6 +226,13 @@ pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let (x, y) = b.reach(find)?
     b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.check_hit(find)?
+}
+
+/// Says at once when the last pointerdown fell outside the thing we aimed at.
+pub fn Browser.check_hit(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let missed = b.js("return window.missed || ''")?
+    if missed != "" { b.stops("$missed ($find)")? }
 }
 
 /// Presses where nothing but the shade behind a menu lies.
@@ -209,6 +252,7 @@ pub fn Browser.asks(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std
     let (x, y) = b.spot(find)?
     let there = "{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"
     b.acts(if b.phone { [there, DOWN, "{\"type\":\"pause\",\"duration\":700}", UP] } else { [there, "{\"type\":\"pointerDown\",\"button\":2}", "{\"type\":\"pointerUp\",\"button\":2}"] })?
+    b.check_hit(find)?
 }
 
 /// Draws a finger from here to there.
@@ -226,6 +270,12 @@ priv const UP: str = "{\"type\":\"pointerUp\",\"button\":0}"
 pub fn Browser.acts(b: Browser, steps: Vec<str>) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let _ = b.does("actions", "{\"actions\":[{\"type\":\"pointer\",\"id\":\"hand\",\"parameters\":{\"pointerType\":\"${if b.phone { "touch" } else { "mouse" }}\"},\"actions\":[${std.text.join(steps, ",")}]}]}")?
     std.time.sleep(std.time.millis(150))
+}
+
+/// Holds a key down or lets it go, to try a long press.
+pub fn Browser.key(b: Browser, down: bool, key: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let step = "{\"type\":\"key${if down { "Down" } else { "Up" }}\",\"value\":${std.json.encode(key)}}"
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[$step]}]}")?
 }
 
 /// Presses keys one after the other; the names of those without a letter are in <https://www.w3.org/TR/webdriver2/#keyboard-actions>.

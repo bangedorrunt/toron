@@ -348,22 +348,30 @@ test "back and forth go through what you looked at, past what is gone" {
     assert m.at is .Settings { .. }
 }
 
-test "a key held down leads through the last threads, and letting go opens the one" {
+test "a shortcut chooses the last thread, its list steps and takes, and letting go commits" {
     let m = some_threads(["One", "Two", "Three"])?
     for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
+    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
     m.on(m.key("mod+e") ?? .Stay)
-    m.on(m.key("lift") ?? .Stay)
+    assert m.recent_at is .Some(_) && !m.recent_shown
+    m.on(.RecentCommit)
     assert m.at == at(1)
+    // The list shows after the delay, steps with Tab and Shift+Tab, and Enter takes the choice.
     m.on(.Recent(1))
+    m.on(.RecentShow)
+    assert m.recent_shown && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
+    assert m.key("Tab") == .Some(.Recent(1)) && m.key("shift+Tab") == .Some(.Recent(-1)) && m.key("Enter") == .Some(.RecentCommit)
+    m.on(m.key("Tab") ?? .Stay)
+    let chosen = m.recent_at.clone()
+    m.on(m.key("Enter") ?? .Stay)
+    assert !m.recent_shown && m.recent_at is .None && m.at == (chosen ?? at(0))
+    // Escape cancels without switching.
+    let before = m.at.clone()
     m.on(.Recent(1))
-    m.on(.Lifted)
-    assert m.at == at(0)
-    // Escape stays where you are, and one thread alone has nowhere to go.
-    m.on(.Recent(1))
-    assert m.key("Escape") == .Some(.Unchoose)
-    m.on(.Unchoose)
-    m.on(m.key("lift") ?? .Stay)
-    assert m.at == at(0)
+    assert m.key("Escape") == .Some(.RecentCancel)
+    m.on(m.key("Escape") ?? .Stay)
+    assert m.at == before && m.recent_at is .None
 }
 
 test "the finder has everything that the menus and the settings do" {
@@ -473,6 +481,12 @@ test "messages are found by all of the words in them, whole ones first, and in q
         (said.clone(), "nightly job", WHOLE + TOGETHER), (said.clone(), "job nightly", WHOLE + NEAR), (said.clone(), "\"job nightly\"", 0u64), (said.clone(), "“nightly job”", WHOLE + TOGETHER), (said.clone(), "\"queue jobs\"", 0u64)
         (said.clone(), "night", BEGINS_WORD), (said.clone(), "ghtly", IN_WORD), (said.clone(), "tly", 0u64), (said.clone(), "\"night\"", 0u64), (said.clone(), "nightly horse", 0u64), (said.clone(), "of", 0u64)
         ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
+        // A phrase starts only where no letter stands right before it, even when its first word is punctuation.
+        (" ’s- ofde’s```\n- de```\n.JSON.schemain", "- ofde’s```", WHOLE)
+        // Signs and CJK punctuation are word gaps; signs below U+2600 are not, and full-width letters fold.
+        ("。test", "test", WHOLE), ("「test」", "test", WHOLE), ("©test", "tes", BEGINS_WORD)
+        ("⌘test", "tes", BEGINS_WORD), ("Ａ Tes", "Tes a", WHOLE), ("# ⌘te👍#", "👍 ⌘te #", WHOLE)
+        ("7cafe2Ａ", "caf", BEGINS_WORD)
     ] {
         let got = 0u64
         if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }
@@ -615,4 +629,24 @@ test "putting away or putting off the thread you read opens the next one, or a n
     // With none left, a new thread begins in the same project.
     m.on(.Away { room: "1", ask: 0, on: true })
     assert m.at == .Home { room: "1", seat: 1 } && m.row_places().is_empty()
+}
+
+test "following a thread outside the chosen scope widens it, and the chip clears it" {
+    let m = started("Make it fast")?
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && m.row_places().len() == 1
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    let w2 = core.World.new()
+    let _ = w2.step(.Lead { seat: .None, post: core.Post { name: "june", model: "opencode:x/y", crew: [] } })
+    let _ = w2.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Other project", after: [] })
+    assert m.feed("2 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w2 })}")
+    m.on(.Open("#thread=2/0"))
+    assert m.at == .Thread { room: "2", ask: 0 } && m.only() == ""
+    assert m.row_places().any({ p => p == Place.Thread { room: "2", ask: 0 } })
+    // The chip with X puts the saved scope back.
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    m.on(.Put { spot: .Here, key: "only", value: "" })
+    assert m.only() == "" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .None
 }

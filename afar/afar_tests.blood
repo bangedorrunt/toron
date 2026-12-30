@@ -210,6 +210,8 @@ test "of two windows of one browser each keeps what you type there, and both kno
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     s.b.waits("$field.value === 'typed there'")?
@@ -239,6 +241,8 @@ test "the field keeps the focus and the cursor while another window's news comes
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     let _ = s.b.js("$field.setSelectionRange(5, 5)")?
@@ -322,5 +326,23 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     assert s.b.is("$part.querySelectorAll('li').length === 2")?
     let report = s.b.js("const chat = document.querySelector('.chat'), parts = []; const walk = n => { const own = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.data).join(''); if (own.includes('First I look')) { const css = getComputedStyle(n); parts.push(n.tagName + '.' + n.className + ' ' + css.visibility + '/' + css.display) }; for (const c of n.children) walk(c) }; walk(chat); return chat.innerText + '\\nELEMENTS: ' + parts.join(' | ')")?
     assert if report.split("First I look").len() == 2 { "ok" } else { "First I look in chat: $report" } == "ok"
-    assert s.b.complaints()?.is_empty()
+    assert std.text.join(s.b.complaints()?, "\n") == ""
+} }
+
+test "the app's own page shows what is left of a harness in the panel and above the box" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer h.end()
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let answer = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"2027-01-01T00:00:00Z\"},\"seven_day\":{\"utilization\":91,\"resets_at\":\"2027-01-08T00:00:00Z\"}}}}}"
+    let _ = trials.program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '$answer'\n")?
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain, "claude:opus")?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let b = seen.Browser.at(address(app, true), 1440, 900, false)?
+    defer b.close()
+    b.waits("document.querySelector('.card')")?
+    b.press("document.querySelector('.card')")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('Session: 46% left') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 9% left')")?
 } }

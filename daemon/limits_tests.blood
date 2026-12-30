@@ -160,3 +160,14 @@ test "an OpenCode agent starts opencode itself in its pane" {
         assert l.env.any({ x => x.starts_with("OPENCODE_CONFIG_CONTENT=") })
     }
 }
+
+test "a harness not on the PATH is absent, not a failed probe" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let claude = probe_claude("no-such-claude-on-this-machine-xyz", 1_000_000, [])
+        assert claude.status == "absent" && claude.windows.is_empty()
+        let oc = probe_opencode_cmd("no-such-opencode-on-this-machine-xyz", 1_000_000, [])
+        assert oc.status == "absent" && oc.windows.is_empty()
+        let pi = limits_probe("pi", 1_000_000)
+        assert pi.status == "unsupported" && pi.windows.is_empty()
+    }
+}

@@ -20,7 +20,7 @@ pub fn view(m: Model) -> Node {
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
     let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
     all = all.with("data-night", if m.pref("night") == "" { m.pref("theme") } else { m.pref("night") }).with("data-ring", m.ring)
-    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed", "resize_pictures"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
@@ -150,7 +150,7 @@ priv fn ready(name: str, there: bool) -> Node { if there { el("span", "", [icon(
 /// What Enter does with the other key: it sends where Enter alone does not. A new thread begins while you stay, with
 /// nobody at work you go on to the next one, and else it is the other way to say it.
 priv fn Model.with_mod(m: Model, to: To) -> Msg {
-    if m.pref("enter") == "mod" { return .Send(to.clone()) }
+    if m.pref("enter") == "mod" || m.pref("enter") == "multiline" { return .Send(to.clone()) }
     match to {
         .New => .SendOn { to: to.clone(), then: "stay" }
         .Thread { room, ask } => { let r = m.room_of(room); if r.thread(ask) is .Some(t) && r.stands(t, r.waits()) is .Work { .Other(to.clone()) } else { .SendOn { to: to.clone(), then: "next" } } }
@@ -181,8 +181,8 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let clips = m.clips(to, base)
     if !clips.is_empty() { kids.push(el("div", "clips", clips).keyed("clips")) }
     let bare = m.blank(to)
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
-    if m.pref("enter") == "enter" { on.push(("Enter", .Send(to.clone()))) }
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention { to: to.clone() }), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
+    if m.pref("enter") == "enter" || m.pref("enter") == "multiline" && !m.draft(to).contains("\n") { on.push(("Enter", .Send(to.clone()))) }
     on.push(("file", .File { to: to.clone(), said: "" }))
     for (key, by) in [("ArrowUp", -1i64), ("ArrowDown", 1)] { if m.may_leaf(to, by) { on.push((key.clone(), .Leaf { to: to.clone(), by })) } }
     if to is .New { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "stay" })) } else if to is .Thread { .. } { on.push(("mod+alt+Enter", .SendOn { to: to.clone(), then: "new" })) }
@@ -261,7 +261,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
     }
     let shown: Vec<Node> = []
     for n in move rows { shown.push(m.hint(n)) }
-    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", shown).when("click", .Stay)]).keyed("menu")
+    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", if what is .Aside { "menu g thick aside" } else { "menu g thick" }, shown).when("click", .Stay)]).keyed("menu")
 }
 
 /// What a project has to run by a press, as its settings say: a name and a command to a line.
