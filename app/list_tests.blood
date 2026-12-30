@@ -282,6 +282,9 @@ test "a row shows the parts that you want, and that its captain is at a limit" {
     m.on(.Put { spot: .Here, key: "parts", value: "model,age" })
     let row = read_all(card(m, m.rooms[0], [0], .Done, ""))
     assert !row.contains("lantern") && !row.contains("ada") && row.contains(m.model_words("", core.bare(m.w().seats[1].model))) && row.contains("1 min") && row.contains("One")
+    m.on(.Put { spot: .Here, key: "parts", value: "project,captain,machine,model,changes,age" })
+    let all = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    assert all.contains("lantern") && all.contains("ada") && all.contains("1 min") && all.contains("One")
     m.on(.Go(.Settings { tab: "general" }))
     assert m.says("What a row in the list shows")
     let epoch = m.wakes(1)
@@ -292,8 +295,14 @@ test "a row shows the parts that you want, and that its captain is at a limit" {
 test "the row under the mouse says more about its thread, and its menu opens where it is" {
     let m = some_threads(["One", "Two"])?
     m.on(.Go(at(1)))
+    let epoch = m.wakes(1)
+    m.log("1", 9500, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    m.log("1", 9600, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    m.on(.Over(.Some(at(1))))
+    assert m.says("Began ") && m.says("Two") && m.says("lantern") && m.says("ada") && m.says("last moved") && m.says("piece of work") && m.says("Which one?")
     m.on(.Over(.Some(at(0))))
-    assert m.says("Began ")
+    assert m.says("Began ") && m.says("One")
+    m.on(.Over(.Some(at(0))))
     m.on(.Row(at(0)))
     assert !m.says("Began ") && m.subject() == .Some(at(0)) && m.says("Rename") && m.says("Put away")
     // What it does is done to that row, not to the page.
@@ -308,6 +317,8 @@ test "the list gets narrower, wider or out of the way, and what needs you is sti
     let m = some_threads(["One", "Two"])?
     m.on(.Put { spot: .Here, key: "side", value: "340" })
     assert m.root("data-vars").contains("--side:340px")
+    m.on(.Put { spot: .Here, key: "side", value: "240" })
+    assert m.root("data-vars").contains("--side:240px")
     m.on(m.key("mod+b") ?? .Stay)
     assert m.root("class").contains("alone") && m.button("Show the list")
     let epoch = m.wakes(1)

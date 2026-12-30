@@ -19,6 +19,8 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
     if how is .Work { rows.push(now_line(m, r, t)); for n in move changing(m, r, r.seats_of(t)) { rows.push(n) } }
     let wait = r.needs(t)
     let who = if r.heir(t) is .Some(s) { r.world.seats[s].name.clone() } else { "" }
+    // The box is about the harness and account of the one who gets your words.
+    let boxed = if r.heir(t) is .Some(s) && s < r.world.seats.len() { core.runs_of(r.world.seats[s].model) } else { core.Runs { harness: "", model: "", effort: "" } }
     let hint = if !wait.is_empty() && r.world.planned(wait[0]) { "What should be different? Or start it above" } else if !wait.is_empty() && r.world.asks[wait[0]].kind is .Review { .. } { "What should change first? Or put it on main above" } else if how is .Ask { "Answer in your own words, or pick above" } else if how is .Work { "Say something to $who while it works" } else { "What next?" }
     [
         top(m, [badge(m, r), words("span", "mute cut wide", r.name), words("span", "sep wide", "/"), words("span", "cut", name), icon("chevron-down")], [
@@ -36,7 +38,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         within_bar(m)
         aloud_bar(m)
         el("button", "tail g lit", [icon("arrow-down")]).with("aria-label", "To the end").with("title", "To the end").when("click", .End).keyed("tail")
-        if who == "" { el("div", "compose", [limits_banner(m), el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [limits_banner(m), composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
+        if who == "" { el("div", "compose", [limits_banner(m, boxed.clone()), el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [limits_banner(m, boxed.clone()), composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
     ]
 }
 
@@ -125,7 +127,8 @@ priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 >= most * 9 { "high" } else if n * 10 >= most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
     if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
-    let extra = limits_facts([x.clone() for x in m.limits], m.now, m.pref("used_limits") == "yes", m.from)
+    let at = [core.runs_of(r.world.seats[s].model) for s in r.seats_of(t) if s < r.world.seats.len()]
+    let extra = if m.from == "" { limits_facts([x.clone() for x in m.limits], m.now, m.pref("used_limits") == "yes", at) } else { [] }
     for i in 0..extra.len() { kids.push(extra[i].clone()) }
     if kids.is_empty() { text("") } else { el("div", "det", kids).keyed("facts") }
 }

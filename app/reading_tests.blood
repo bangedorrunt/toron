@@ -500,6 +500,20 @@ test "each of your messages has a stroke at the edge that leads there, and every
     m.on(m.key("mod+ArrowDown") ?? .Hush)
     assert m.hand == "end"
     assert view(some_said([("Only one", "Yes")])?).all_of("stroke").is_empty()
+    // While it works, the thread says how long it has been at it; once over, the total stands.
+    let live = started("Give it a go")?
+    let ep = live.wakes(1)
+    live.log("1", 3000, .Ask { by: 1, epoch: ep, parent: .Some(0), to: .Some(2), kind: .Work { check: "", review: false }, text: "Running", after: [] })
+    let _ = live.wants()
+    live.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    live.hear("p/1/said/1", core.Said { at: 4000, id: "t1", kind: "tool", name: "bash", given: "ls" })
+    live.now = 64_000
+    live.on(.Go(.Thread { room: "1", ask: 0 }))
+    let page = read_all(view(live))
+    assert page.contains("has worked for ")
+    assert stands_there(view(live), { e => e.tag == "time" && e.attr("data-from") is .Some(_) }) is .Some(_)
+    live.log("1", 65_000, .Answer { by: 1, epoch: ep, ask: 1, ok: true, text: "Done" })
+    live.log("1", 66_000, .Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "thanks" })
 }
 
 test "your own words are copied as you wrote them, and an answer as it was written" {

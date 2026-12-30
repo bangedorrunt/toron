@@ -2,21 +2,35 @@
 /// Only the harnesses here, only the owner's own device, never another machine or a guest.
 namespace app
 
-/// The rows that stand beside a thread, and why a harness could not be read.
-pub fn limits_facts(all: Vec<core.SubLimits>, now: i64, show_used: bool, from: view str) -> Vec<Node> {
+/// Whether `one` speaks for the harness and account that `runs` names.
+priv fn of_runs(one: core.SubLimits, runs: core.Runs) -> bool {
+    one.harness == runs.harness && (runs.account == "" || one.account == runs.account)
+}
+
+/// The rows beside a thread: each window of the harnesses that work here, with its bar and pace mark.
+pub fn limits_facts(all: Vec<core.SubLimits>, now: i64, show_used: bool, who: Vec<core.Runs>) -> Vec<Node> {
     let kids: Vec<Node> = []
     for one in all {
-        if one.harness == "" || (from != "" && from != one.harness) { continue }
-        let any = false
+        if one.harness == "" || !who.any({ r => of_runs(one, r) }) { continue }
+        let rows: Vec<Node> = []
         for w in one.windows {
             if !core.window_holds(w, now, one.at) { continue }
-            any = true
-            let fill = if w.used >= 80 || w.capped { "full" } else { "" }
-            kids.push(el("div", "row held-by", [icon("gauge"), el("span", "grow", [words("span", "small mute", "${if one.account == "" { "" } else { "${one.account}: " }}${core.window_words(w, now, one.at, show_used)}")]), el("div", "meter", [el("i", fill, []).with("style", "width:${core.limit_percent(w.used)}%")])]))
+            let used = core.limit_percent(w.used)
+            let pace_mark = if w.lasts > 0 && w.resets_at > now && w.resets_at - now <= w.lasts {
+                el("i", "pace", []).with("style", "left:${100 * (w.lasts - (w.resets_at - now)) / w.lasts}%")
+            } else { text("") }
+            rows.push(el("div", "row held-by", [icon("gauge"), el("div", "grow", [
+                words("div", "", "${w.name}: ${if show_used { "$used% used" } else { "${core.window_left(w)}% left" }}"),
+                el("div", "meter", [el("i", if w.used >= 80 || w.capped { "full" } else { "" }, []).with("style", "width:$used%"), pace_mark]),
+                words("div", "small mute", "${if w.resets_at > now { "resets in ${core.limit_duration(w.resets_at - now)}" } else { "" }}${if now - one.at >= 120_000 { ", read ${core.limit_duration(now - one.at)} ago" } else { "" }}")
+            ])]))
         }
-        if !any && core.limits_trouble(one.status) != "" { kids.push(words("div", "row faint small", core.limits_trouble(one.status))) }
+        // A harness with no window (Pi) is spoken of on the Usage page only.
+        if rows.is_empty() { continue }
+        kids.push(words("div", "row lab", if one.account == "" { harness_name(one.harness) } else { "${harness_name(one.harness)} · ${one.account}" }))
+        for r in move rows { kids.push(r) }
     }
-    if !kids.is_empty() { kids.push(el("button", "row", [icon("refresh-cw"), words("span", "grow", "Look again at what is left")]).when("click", .LookAgain)) }
+    if !kids.is_empty() { kids.push(el("div", "row", [icon("rotate-cw"), words("span", "grow", "Look again at what is left")]).when("click", .LookAgain)) }
     kids
 }
 
@@ -26,9 +40,11 @@ pub fn limits_page(m: Model) -> Node {
     let show_used = m.pref("used_limits") == "yes"
     let kids: Vec<Node> = []
     for one in m.limits {
+        let any = false
         for w in one.windows {
             if !core.window_holds(w, m.now, one.at) { continue }
-            let name = if one.account == "" { w.name.clone() } else { "${one.account}: ${w.name}" }
+            any = true
+            let name = if one.account == "" { "${harness_name(one.harness)} · ${w.name}" } else { "${harness_name(one.harness)} · ${one.account}: ${w.name}" }
             let amount = if show_used { "${core.limit_percent(w.used)}% used" } else { "${core.window_left(w)}% left" }
             let starts = if w.resets_at > m.now { "starts anew ${opens(m.now, w.resets_at)} at " } else { "" }
             let pace_mark = if w.lasts > 0 && w.resets_at > m.now && w.resets_at - m.now <= w.lasts {
@@ -40,6 +56,9 @@ pub fn limits_page(m: Model) -> Node {
                 if starts == "" { text("") } else { el("span", "mute small", [text(starts), moment(w.resets_at)]) }
             ]))
         }
+        if !any && core.limits_trouble(one.status) != "" {
+            kids.push(words("div", "row faint small", "${harness_name(one.harness)}: ${core.limits_trouble(one.status)}"))
+        }
     }
     if kids.is_empty() { kids.push(words("div", "row faint small", "Not asked yet")) }
     let all: Vec<Node> = [words("h3", "", "What is left of your subscriptions")]
@@ -48,19 +67,36 @@ pub fn limits_page(m: Model) -> Node {
     el("div", "took-limits", all)
 }
 
-/// What the message box says when a window is near or at its end.
-pub fn limits_banner(m: Model) -> Node {
+/// The step a window is at: only a new step (80, 90, 95, 100 %) is news after it was put away.
+priv fn limit_step(w: core.SubWindow) -> u64 {
+    let used = core.limit_percent(w.used)
+    if used >= 100 { 100 } else if used >= 95 { 95 } else if used >= 90 { 90 } else { 80 }
+}
+
+/// What the message box says when a window of the one who gets your words is near or at its end.
+pub fn limits_banner(m: Model, at: core.Runs) -> Node {
+    if m.from != "" || at.harness == "" { return text("") }
     let show_used = m.pref("used_limits") == "yes"
     let words_out: Vec<str> = []
-    let near = false
+    let shut: Vec<LimitsShut> = []
+    let name = if at.account == "" { harness_name(at.harness) } else { "${harness_name(at.harness)} · ${at.account}" }
     for one in m.limits {
+        if !of_runs(one, at) { continue }
         for w in one.windows {
             if !core.window_holds(w, m.now, one.at) { continue }
             if w.used < 80 && !w.capped { continue }
-            near = true
-            words_out.push("${if one.account == "" { "" } else { "${one.account}: " }}${core.window_words(w, m.now, one.at, show_used)}")
+            let step = limit_step(w)
+            // The end of the same window can move by a second or two between readings.
+            if m.limits_shut.any({ s => s.harness == one.harness && s.account == one.account && s.name == w.name && s.step == step && (s.until - w.resets_at).abs() < 300_000 }) { continue }
+            words_out.push("${name} · ${core.window_words(w, m.now, one.at, show_used)}")
+            shut.push(LimitsShut { harness: one.harness.clone(), account: one.account.clone(), name: w.name.clone(), step, until: w.resets_at })
         }
     }
-    if !near { return text("") }
-    el("div", "compose-banner", [icon("gauge"), words("span", "grow", std.text.join(words_out, " · ")), el("button", "sm", [text("Look again")]).when("click", .LookAgain)]).keyed("limits-banner")
+    if words_out.is_empty() { return text("") }
+    el("div", "compose-banner", [
+        icon("gauge"),
+        words("span", "grow", std.text.join(words_out, " · ")),
+        btn("Look again", "sm", .LookAgain),
+        el("button", "banner-shut", [icon("x")]).with("aria-label", "Put this away").with("title", "Put this away until the next step or window").when("click", .HushLimits(shut))
+    ]).keyed("limits-banner")
 }
