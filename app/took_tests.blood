@@ -137,3 +137,27 @@ test "models on top of each other are as high together as the line says, with wh
         assert n == 0.0 || sum + (n - 1.0) * 1.17 <= 100.01
     }
 }
+
+test "cache savings say when they are exact, partial or unavailable" {
+    let m = eaten()?
+    // All cached tokens priced: exact.
+    let exact = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    exact.saved_known = 1000
+    // Only some cached tokens priced: partial.
+    let part = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    part.saved_known = 500
+    // Cache-read rate unpublished or provider-reported cost wins: unavailable.
+    let none = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    m.out = []
+    m.takes_in("1")
+    m.took(std.json.encode([exact.clone()].to_vec()))
+    assert m.says("$$0.50") && !m.says("(partial)") && !m.says("Unavailable")
+    m.out = []
+    m.takes_in("1")
+    m.took(std.json.encode([exact.clone(), part.clone()].to_vec()))
+    assert m.says("(partial)") && !m.says("Unavailable")
+    m.out = []
+    m.takes_in("1")
+    m.took(std.json.encode([none.clone()].to_vec()))
+    assert m.says("Unavailable") && !m.says("(partial)")
+}
