@@ -111,7 +111,7 @@ export function reads(root, app, move) {
       const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'
       const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
       const a = Object.assign(document.createElement('a'), { href: url, download: plan_name(title) })
-      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 0)
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
     },
     turn(by) {
       const chat = $('.chat')
