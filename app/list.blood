@@ -248,8 +248,30 @@ fn Model.stands_yet(m: Model, p: Place) -> bool {
     }
 }
 
-/// The threads you looked at, the last one first.
-fn Model.latest(m: Model) -> Vec<Place> { [p.clone() for p in m.recent if m.stands_yet(p)] }
+/// Whether this thread was put away by hand or by age.
+fn Model.away_thread(m: Model, p: Place) -> bool {
+    let .Thread { room, ask } = p else { return false }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return false
+    m.is_away(r, t, r.stands(t, r.waits()))
+}
+
+/// The threads you looked at, the last one first, filled up to ten with the newest use.
+fn Model.latest(m: Model) -> Vec<Place> {
+    let all: Vec<Place> = []
+    for p in m.recent { if m.stands_yet(p.clone()) && !m.away_thread(p.clone()) { all.push(p.clone()) } }
+    if all.len() >= 10 { return all }
+    let rest: Vec<(i64, Place)> = []
+    for r in m.rooms {
+        for t in r.threads() {
+            let at: Place = .Thread { room: r.who.clone(), ask: t[0] }
+            if !all.contains(at.clone()) && !m.away_thread(at.clone()) { rest.push((r.moved(t), at)) }
+        }
+    }
+    rest.sort_by_key() { one => ~one.0 }
+    for one in rest { if all.len() >= 10 { break }; all.push(one.1.clone()) }
+    all
+}
 
 /// Says in words which thread the recent shortcut has chosen.
 fn Model.says_recent(mut m: Model, at: Place) {

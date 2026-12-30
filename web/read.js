@@ -308,7 +308,7 @@ export function reads(root, app, move) {
   function sentences(msg) {
     const out = []
     for (const block of msg.querySelectorAll('.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th)')) {
-      if (block.closest('pre') || block.querySelector('p, li')) continue
+      if (block.closest('pre, .rolls.rendered') || block.querySelector('p, li')) continue
       const nodes = [], walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
       let text = ''
       for (let n; (n = walk.nextNode());) if (!n.parentElement.closest('math, svg')) { nodes.push([text.length, n]); text += n.data }

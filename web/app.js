@@ -219,9 +219,9 @@ export function listen(root, app) {
     if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(before)) app.event('mention', el, '', caret)
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
-    // `$` followed by a letter offers skills; money like `$5` stays words.
-    const dollar = el.tagName === 'TEXTAREA' && ev.data === '$' && /(^|\s)\$$/.test(before) && /^[a-zA-Z]/.test(el.value.slice(el.selectionStart))
-    if (dollar) app.event('dollar', el, el.value.slice(el.selectionStart, el.selectionStart + 1), caret)
+    // A letter after `$` offers skills; money like `$5` stays words.
+    const dollar = el.tagName === 'TEXTAREA' && /^\p{L}$/u.test(ev.data ?? '') && /(^|\s)\$\p{L}$/u.test(before)
+    if (dollar) app.event('dollar', el, ev.data, caret)
     const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before)
     if (skill && app.event('skill', el, skill[1], caret)) ev.preventDefault()
   })

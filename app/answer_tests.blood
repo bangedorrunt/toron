@@ -106,8 +106,28 @@ test "an agent asks for a key and for an automation, and you say yes or no on a 
 }
 
 test "headings in nested Markdown say their level to a screen reader, never past six" {
-    let h = html_of("# One\n## Two\n###### Six")
+    let h = html_of("# One\n## Two\n###### Six", "", [], "", 3)
     assert if h.contains("<h1 aria-level=\"4\">") && h.contains("<h2 aria-level=\"5\">") && h.contains("<h6 aria-level=\"6\">") { "ok" } else { h } == "ok"
-    let alone = html_of("# One", "", [], "", 0)
+    let alone = html_of("# One")
     assert alone.contains("<h1>") && !alone.contains("aria-level")
+    // A message's own Markdown is nested in the thread, so its headings are lifted there.
+    let m = some_said([("# Head", "Done")])?
+    let m = some_said([("# Head", "Done")])?
+    assert m.room_of("1").text_of(0).contains("<h1 aria-level=\"4\">Head</h1>")
+}
+
+test "a markdown fence offers rendered markdown with its frontmatter masked" {
+    let text = "---\nname: skill\n---\n# Skill\n- [ ] item\n"
+    let h = html_of("```md\n$text```", "", [], "", 3)
+    let at = std.text.find(h, "rolls rendered") ?? 0
+    assert if h.contains("data-do=\"preview\"") && h.contains("Show rendered markdown") && h.contains("<h1 aria-level=\"4\">Skill</h1>") && !h[at..].contains("name: skill") { "ok" } else { h[at..] } == "ok"
+    let plain = mask_frontmatter(text)
+    assert plain.split("\n").len() == text.split("\n").len() && !plain.contains("name: skill") && plain.contains("# Skill")
+    assert mask_frontmatter("---\na: 1\n") == "---\na: 1\n"
+    assert mask_frontmatter("# A\n---\nb\n---\n") == "# A\n---\nb\n---\n"
+}
+
+test "a hidden markdown preview is found and copied once" {
+    let h = html_of("```md\n# Skill\nhello\n```", "", [], "", 3)
+    assert Bare.of(h).text.split("hello").len() == 2 && written_as(h).split("hello").len() == 2
 }

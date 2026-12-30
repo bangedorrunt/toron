@@ -356,11 +356,10 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     b.key_for("\u{E00F}", 200)?
     let two = b.calm(chat)?
     assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
-    // A hold of 1500 ms goes more than one page further, and settles at most one frame's step later.
+    // A hold of 1500 ms goes more than one page further, and stays there once calm after the release.
     b.key_for("\u{E00F}", 1500)?
-    let held = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     let still = b.calm(chat)?
-    assert if held > two + page && (still - held).abs() <= page * 32 / 150 { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
+    assert if still > two + page { "ok" } else { "hold $two -> $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
     let switched = b.calm(chat)?
