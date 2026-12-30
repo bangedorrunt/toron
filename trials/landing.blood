@@ -117,7 +117,7 @@ pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
 fn House.main_at(h: House, origin: str) -> str needs { std.sys.Process } { h.run(["git", "-C", origin.clone(), "rev-parse", "main"]).said.trim() }
 
 /// Puts your own words in the working copy, waiting out any landing that was already fast-forwarding it.
-pub fn own_changes(h: House) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Broken } {
+pub fn own_changes(h: House) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Broken } {
     let stood = false
     for _ in 0..20 {
         write("${h.repo}/table.txt", MINE)?
@@ -160,7 +160,7 @@ fn Eve.git(e: Eve, args: Vec<str>) -> bool needs { std.sys.Process } {
     for a in args { argv.push(a.clone()) }
     e.h.run(argv).ok
 }
-fn Eve.push(mut e: Eve) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
+fn Eve.push(mut e: Eve) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { Broken } {
     let at = "${e.h.top}/other/theirs"
     write(at, "${read(at)}${e.pushed}\n")?
     let _ = e.git(["add", "-A"])

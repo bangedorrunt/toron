@@ -721,7 +721,7 @@ test "your files: a picture as it is, words in all of them, and what landed" { p
 } }
 
 /// Looks for words in all files, as you.
-fn House.finds(h: House, s: core.Sought) -> core.Passages needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+fn House.finds(h: House, s: core.Sought) -> core.Passages needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let said = h.call("/grep", .Some(std.json.encode(s))) catch { _ => fail broken("it does not look for words") }
     std.json.decode<core.Passages>(said) catch { e => fail broken(said) }
 }

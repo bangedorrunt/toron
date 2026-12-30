@@ -125,7 +125,7 @@ priv fn Yard.starts(y: Yard) -> Ready needs { std.sys.Host } fails { Broken } {
     }
     fail broken("it never answers: ${read("${y.h.top}/up")}")
 }
-priv fn House.settled(h: House, asks: Vec<u64>) -> bool needs { std.sys.Net, std.sys.Fs } {
+priv fn House.settled(h: House, asks: Vec<u64>) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } {
     let w = h.world() catch { _ => return false }
     for a in asks { if !(w.asks[a].end is .Paid { .. }) { return false } }
     !w.seats.any({ s => s.at is .Busy | .Called })
@@ -202,7 +202,7 @@ priv fn Yard.idles(y: Yard) -> Weighed needs { std.sys.Host } {
 
 /// One page's line to the app: it hears all, and has the project as it is by then.
 priv struct Line { fd: i32, world: core.World, got: std.bytes.Bytes, bytes: u64 }
-priv fn line(a: App) -> Line needs { std.sys.Net } fails { Broken } {
+priv fn line(a: App) -> Line needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n"))
     let _ = try std.sys.Net.set_nonblocking(fd, true)
@@ -297,7 +297,7 @@ priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fail
     }
     Worked { captains, per_minute: all.len().to_f64() * 60_000.0 / (to - from).to_f64(), to_model: times(reach), end: times(end), turn: times(all), took }
 }
-priv fn App.sends(a: App, captain: u64, word: str) -> Turn needs { std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
+priv fn App.sends(a: App, captain: u64, word: str) -> Turn needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let text = "Edit a file, bench-$word"
     let sent = now()
     let (code, said) = a.says("/p/1/tell", .Some(std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(captain + 1), kind: work("true"), text: text.clone(), after: [] })))

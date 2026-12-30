@@ -40,11 +40,11 @@ pub fn page(out: str) -> u8 needs { std.sys.Host } fails { Broken } {
     0
 }
 
-priv fn web(name: str) -> str needs { std.sys.Fs } fails { Broken } { std.sys.Fs.read_text("web/$name") ?? fail broken("web/$name cannot be read") }
+priv fn web(name: str) -> str needs { std.sys.Stdio, std.sys.Fs } fails { Broken } { std.sys.Fs.read_text("web/$name") ?? fail broken("web/$name cannot be read") }
 /// A script that stands in the page itself: with nothing to fetch, and nothing for others.
-priv fn bare(name: str) -> str needs { std.sys.Fs } fails { Broken } {
+priv fn bare(name: str) -> str needs { std.sys.Stdio, std.sys.Fs } fails { Broken } {
     let out: Vec<str> = []
     for l in web(name)?.split("\n") { if l.starts_with("export ") { out.push(l["export ".len()..].clone()) } else if !l.starts_with("import ") { out.push(l.clone()) } }
     std.text.join(out, "\n")
 }
-priv fn coded(path: str) -> str needs { std.sys.Fs } fails { Broken } { std.enc.base64_str(std.sys.Fs.read(path) ?? fail broken("$path cannot be read"), .Standard) }
+priv fn coded(path: str) -> str needs { std.sys.Stdio, std.sys.Fs } fails { Broken } { std.enc.base64_str(std.sys.Fs.read(path) ?? fail broken("$path cannot be read"), .Standard) }
