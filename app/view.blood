@@ -9,7 +9,7 @@ pub fn view(m: Model) -> Node {
     if beside { class.push(if m.full { " panel full" } else { " panel" }) }
     if bare { class.push(" bare in") } else if m.inside { class.push(" in") }
     if m.yes("bare") { class.push(" alone") }
-    let kids: Vec<Node> = [side(m), el("div", "page", [el("div", "view", page(m)).keyed(page_key(m.at))]), el("div", "beside", if beside { [panel(m)] } else { [] })]
+    let kids: Vec<Node> = [side(m), el("div", "page", [el("div", "view", page(m)).keyed(page_key(m.at))]), el("div", "beside", if beside { [panel(m)] } else { [] }).with("inert", "")]
     if m.menu is .Some(what) { kids.push(menu_of(m, what)) }
     if m.menu is .None && m.dialog is .None { kids.push(rests(m)) }
     kids.push(switcher(m))
