@@ -16,7 +16,7 @@ at=$$1
 echo $$$$ > \"$$at/pid.new\"; mv \"$$at/pid.new\" \"$$at/pid\"
 "
 /// $$4 where it runs, $$5 what it runs on.
-priv const RUNNER: str = "if [ ! -e \"$$4.ok\" ]; then { git -C \"$$3\" worktree remove --force \"$$4\"; git -C \"$$3\" worktree prune; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\" && : > \"$$4.ok\"; } > \"$$at/out\" 2>&1 || end 1; fi
+priv const RUNNER: str = "if [ ! -e \"$$4.ok\" ]; then { git -C \"$$3\" worktree remove --force \"$$4\"; git -C \"$$3\" worktree add -q --force --detach \"$$4\" \"$$5\" && : > \"$$4.ok\"; } > \"$$at/out\" 2>&1 || end 1; fi
 cd \"$$4\" || end 1
 "
 

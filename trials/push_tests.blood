@@ -1,0 +1,127 @@
+/// A push that meets another pusher, and a push that origin refuses for good.
+namespace trials
+
+test "a push that meets another one on origin goes on without a halt, and a refusal for good halts" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    h.puppet()?
+    let (origin, other) = ("${h.top}/origin", "${h.top}/other")
+    write("${h.repo}/words.txt", "one\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    let _ = h.run(["git", "clone", "-q", "--bare", h.repo.clone(), origin.clone()])
+    let _ = h.git(["remote", "add", "origin", origin.clone()])
+    let _ = h.git(["config", "toron.push", "origin"])
+    let _ = h.run(["git", "clone", "-q", origin.clone(), other.clone()])
+    // Eve's next commit waits on origin until the first push, then becomes main right before it.
+    write("$other/eve.txt", "eve\n")?
+    let _ = runs(other.clone(), h.vars, ["git", "add", "-A"])
+    let _ = runs(other.clone(), h.vars, ["git", "-c", "user.name=eve", "-c", "user.email=eve@localhost", "commit", "-qm", "eve"])
+    let _ = runs(other.clone(), h.vars, ["git", "push", "-q", "origin", "main:refs/toron/eve"])
+    let hook = "$origin/hooks/pre-receive"
+    program(hook, "#!/bin/sh\nif [ ! -e '${h.top}/raced' ]; then : > '${h.top}/raced'; env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C '$origin' update-ref refs/heads/main \"$$(git -C '$origin' rev-parse refs/toron/eve)\" 2>> '${h.top}/hook.err'; fi\nexit 0\n")?
+    h.up()?
+    let _ = h.cmd(["captain", "ada", "sh:me '${h.top}/ada'"])
+    let a = h.ask(.Some(1), "Write words", work("grep -qx 'two' words.txt"))?
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    let _ = ada.land(a, "one\n", "two\n")
+    assert until(30_000, { => h.git(["show", "main:words.txt"]) == "two" && h.git(["show", "main:eve.txt"]) == "eve" })
+    assert until(30_000, { => h.git(["rev-parse", "main"]) == h.main_at(origin) })
+    let log = read("${h.repo}/.toron/log")
+    assert !log.contains("fetch first") && !log.contains("cannot lock ref") && h.world()?.halt == ""
+    // A refusal for good is said at once, in plain words.
+    program(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n")?
+    let b = h.ask(.Some(1), "Write words again", work("grep -qx 'three' words.txt"))?
+    let _ = ada.land(b, "two\n", "three\n")
+    rest(900)
+    let _ = ada.tool("send", "{\"asks\":[$b]}")
+    assert until(20_000, { => (h.world() catch { _ => core.World.new() }).halt.contains("protected branch") })
+} }
+
+test "a stale lock of toron's own ref is taken away and landing goes on" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    h.puppet()?
+    let origin = "${h.top}/origin"
+    write("${h.repo}/words.txt", "one\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    let _ = h.run(["git", "clone", "-q", "--bare", h.repo.clone(), origin.clone()])
+    let _ = h.git(["remote", "add", "origin", origin.clone()])
+    let _ = h.git(["config", "toron.push", "origin"])
+    h.up()?
+    let _ = h.cmd(["captain", "ada", "sh:me '${h.top}/ada'"])
+    let a = h.ask(.Some(1), "Write words", work("grep -qx 'two' words.txt"))?
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    let _ = ada.land(a, "one\n", "two\n")
+    assert until(30_000, { => h.git(["rev-parse", "main"]) == h.main_at(origin) })
+    // A git cut off left toron's own ref lock behind, from a minute ago.
+    let lock = "${h.repo}/.git/refs/toron/origin.lock"
+    write(lock, "dead\n")?
+    let _ = runs("/", [], ["touch", "-t", "202001010000", lock.clone()])
+    let b = h.ask(.Some(1), "Write again", work("grep -qx 'three' words.txt"))?
+    let _ = ada.tool("change", "{\"edits\":[{\"file\":\"words.txt\",\"find\":\"two\\n\",\"replace\":\"three\\n\"}],\"why\":\"three\"}")
+    let _ = ada.turn("tool", 20)
+    let _ = ada.tool("send", "{\"asks\":[$b]}")
+    assert until(30_000, { => !there(lock) && h.git(["rev-parse", "main"]) == h.main_at(origin) && (h.world() ?? core.World.new()).halt == "" })
+} }
+
+test "a lock on the owner's checkout is named once, and landing goes on when it is gone" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    h.puppet()?
+    let (origin, other) = ("${h.top}/origin", "${h.top}/other")
+    write("${h.repo}/words.txt", "one\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    let _ = h.run(["git", "clone", "-q", "--bare", h.repo.clone(), origin.clone()])
+    let _ = h.git(["remote", "add", "origin", origin.clone()])
+    let _ = h.git(["config", "toron.push", "origin"])
+    let _ = h.run(["git", "clone", "-q", origin.clone(), other.clone()])
+    h.up()?
+    let _ = h.cmd(["captain", "ada", "sh:me '${h.top}/ada'"])
+    let a = h.ask(.Some(1), "Write words", work("grep -qx 'two' words.txt"))?
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    let _ = ada.land(a, "one\n", "two\n")
+    assert until(30_000, { => h.git(["rev-parse", "main"]) == h.main_at(origin) })
+    let lock = "${h.repo}/.git/index.lock"
+    write(lock, "dead\n")?
+    let _ = runs(other.clone(), h.vars, ["git", "pull", "-q"])
+    write("$other/eve.txt", "eve\n")?
+    let _ = runs(other.clone(), h.vars, ["git", "add", "-A"])
+    let _ = runs(other.clone(), h.vars, ["git", "-c", "user.name=eve", "-c", "user.email=eve@localhost", "commit", "-qm", "eve"])
+    let _ = runs(other.clone(), h.vars, ["git", "push", "-q", "origin", "main:main"])
+    assert until(30_000, { => let w = h.world() ?? core.World.new(); w.halt.contains("index.lock") && w.halt.contains("Another git left a lock behind") })
+    let said = (h.world() ?? core.World.new()).halt
+    rest(1000)
+    assert (h.world() ?? core.World.new()).halt == said && there(lock)
+    let _ = runs("/", [], ["rm", lock.clone()])
+    assert until(30_000, { => (h.world() ?? core.World.new()).halt == "" && h.main_at(origin) == h.git(["rev-parse", "main"]) })
+} }
+
+test "own changes in the way of a landing wait without running the check again" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    h.puppet()?
+    let counter = "${h.top}/checks"
+    write("${h.repo}/words.txt", "one\n")?
+    write("${h.repo}/.toron-check", "echo x >> '$counter'; grep -qx 'two' words.txt\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    h.up()?
+    let _ = h.cmd(["captain", "ada", "sh:me '${h.top}/ada'"])
+    let a = h.ask(.Some(1), "Write words", work("grep -qx 'two' words.txt"))?
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    write("${h.repo}/words.txt", "dirty\n")?
+    let _ = ada.land(a, "one\n", "two\n")
+    assert until(20_000, { => (h.world() ?? core.World.new()).halt.contains("main cannot move under your changes") })
+    let runs = read(counter).split("\n").len()
+    rest(7000)
+    assert read(counter).split("\n").len() == runs && !(h.paid(a) ?? false)
+    let _ = h.git(["checkout", "-q", "--", "words.txt"])
+    assert until(30_000, { => (h.paid(a) ?? false) && h.git(["show", "main:words.txt"]) == "two" && (h.world() ?? core.World.new()).halt == "" })
+} }

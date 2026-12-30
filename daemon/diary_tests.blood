@@ -1,0 +1,35 @@
+namespace toron
+
+test "what toron writes down about itself has a line each, and never takes more than two files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        notes("/h", 1_000, "one\n  two  \n\nthree")
+        let first = last_notes("/h", 5)
+        assert first.len() == 1 && first[0].ends_with(":01 one | two | three")
+        // A line is cut where a letter ends.
+        notes("/h", 2_000, "é".repeat(900))
+        let last = last_notes("/h", 1)[0].clone()
+        assert last.ends_with("é") && last.len() < 1_100
+        for i in 0..1_200 { notes("/h", 3_000, "$i ${"x".repeat(900)}") }
+        let (now, was) = ((std.sys.Fs.read_text("/h/diary")?).len(), (std.sys.Fs.read_text("/h/diary.old")?).len())
+        assert now <= 500_000 && was <= 500_000 && was > 400_000
+        // Nothing is lost where one file ends and the next begins.
+        let tail = last_notes("/h", 600)
+        assert tail.len() == 600 && tail[599].contains(" 1199 x") && tail[0].contains(" 600 x")
+    }
+}
+
+test "what a program says to nobody is cut to its end once it is long" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h")?
+        std.sys.Fs.write("/h/up.log", std.bytes.of_str("short\n"))?
+        trims("/h/up.log")
+        assert std.sys.Fs.read_text("/h/up.log")? == "short\n"
+        std.sys.Fs.write("/h/up.log", std.bytes.of_str("${"0123456789".repeat(60_000)}the end\n"))?
+        trims("/h/up.log")
+        let left = std.sys.Fs.read_text("/h/up.log")?
+        assert left.len() == 50_000 && left.ends_with("789the end\n")
+        trims("/h/none.log")
+        assert !(std.sys.Fs.exists("/h/none.log")?)
+    }
+}

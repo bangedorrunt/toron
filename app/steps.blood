@@ -99,7 +99,7 @@ fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to
     let thinks = m.yes("thoughts")
     for i in 0..s.acts.len() {
         let a = s.acts[i]
-        if a.said.kind == "use" || a.said.kind == "think" && !thinks || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to || !m.tells(a.said) { continue }
+        if a.said.kind == "use" || a.said.kind == "think" && !thinks || root is .Some(r) && a.root != r || a.said.at < from || to > 0 && a.said.at > to || !m.tells(a.said) || !m.sees(a) { continue }
         shown.push(i)
     }
     let r = m.room_of(room)

@@ -96,7 +96,7 @@ priv fn asked_at(cue: flow.Cue, repo: str, main: str) -> str {
 }
 
 /// Looks once at all that `wants` names, for `main` of `repo`.
-fn listen(repo: str, main: str, wants: Vec<Listening>) -> Overheard needs { std.sys.Process } {
+fn listen(repo: str, main: str, wants: Vec<Listening>) -> Overheard needs { std.sys.Clock, std.sys.Process, std.sys.Fs } {
     let out = Overheard {}
     let there = (try git(repo, ["remote", "get-url", "origin"])).ok() ?? ""
     let .Some(name) = on_github(there) else { out.why = "this project has no origin on GitHub"; return out }

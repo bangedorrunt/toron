@@ -1,0 +1,40 @@
+/// Signing in from the page: to a harness or GitHub on one of your machines, or to an MCP server. Its own page asks you
+/// who you are; here stands only where that is, and what it wants back.
+namespace app
+
+/// The ways into Claude Code.
+const CLAUDE: [(str, str); 3] = [("claude", "With your subscription"), ("claude console", "Anthropic Console"), ("claude sso", "Single sign-on")]
+
+/// How it goes with signing in at the machine `hub` to one of `ways`, which are all of the same place, called `name`.
+fn sign_rows(m: Model, hub: str, name: str, ways: [(str, str)]) -> Vec<Node> {
+    let now: Option<core.Signing> = .None
+    if m.hubs[m.hub(hub)].label == hub && m.hubs[m.hub(hub)].state is .Some(s) { for x in s.signs { if ways.any({ w => w.0 == x.to }) { now = .Some(x.clone()) } } }
+    let .Some(x) = now else { return [el("div", "btns signs", [btn(way, "sm", signing(hub, to, "")) for (to, way) in ways])] }
+    let stop = btn("Stop", "sm ghost", signing(hub, x.to, "stop"))
+    match x.step {
+        "open" => {
+            let kids: Vec<Node> = [el("div", "btns", [their_page(x.url, "Open the page of $name", "btn sm main"), stop])]
+            if x.code != "" { kids.push(el("div", "typed-there", [words("span", "small mute", "Type this there"), words("b", "code", x.code), tool("copy", "Copy the code", .Copy(x.code.clone()))])) }
+            if x.paste { kids.push(.El(El { tag: "input", attrs: [("class", "inp"), ("autocomplete", "off"), ("spellcheck", "false"), ("autocapitalize", "off"), ("placeholder", "Paste what it gives you, if it gives you something"), ("aria-label", "What the page of $name gave you"), ("value", "")], on: [("change", signing(hub, x.to, ""))] })) }
+            kids.push(words("small", "faint", "It goes on here by itself once you are in."))
+            [el("div", "signs", kids).with("role", "status")]
+        }
+        "in" => [el("div", "signs", [stood("ok", "circle-check", "You are signed in")]).with("role", "status")]
+        "no" => [el("div", "signs", [words("small", "bad", sentence(x.why)), el("div", "btns", [btn("Try again", "sm", signing(hub, x.to, "")), btn("Leave it", "sm ghost", signing(hub, x.to, "stop"))])]).with("role", "status")]
+        _ => [el("div", "signs", [el("div", "who", [icon("loader-circle", "spin"), text("Asking $name for its page")]), stop]).with("role", "status")]
+    }
+}
+priv fn signing(hub: str, to: str, say: str) -> Msg { .Sign { hub: hub.clone(), to: to.clone(), say: say.clone() } }
+priv fn their_page(url: str, name: str, class: str) -> Node { .El(El { tag: "a", attrs: [("class", class.clone()), ("href", url.clone())], kids: [text(name)] }) }
+
+/// Somebody got in somewhere since the last time: what hangs on that is asked for anew.
+fn Model.got_in(mut m: Model, label: str, was: Vec<core.Signing>, now: Vec<core.Signing>) {
+    // toron says for a moment only that you are in, and this page may have slept through that.
+    if was.any({ x => x.step != "in" && !now.any({ y => y.to == x.to }) }) { m.wish(label, .Have) }
+    for x in now {
+        if x.step != "in" || was.any({ y => y.to == x.to && y.step == "in" }) { continue }
+        m.wish(label, .Have)
+        if x.to == "github" && m.dialog is .Some(d) && d.kind is .Github && d.hub == label { d.busy = "Asking GitHub"; d.why = ""; m.dialog = .Some(d.clone()); m.wish(label, .Repos) }
+        for i in 0..m.tried.len() { if m.tried[i].signs == x.to { m.tried[i].why = "You are signed in now. Try them again." ; m.tried[i].signs = "" } }
+    }
+}

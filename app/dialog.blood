@@ -57,6 +57,11 @@ fn dialog(m: Model, d: Dialog) -> Node {
         }
         .Github => {
             let rows: Vec<Node> = [news(d)]
+            if m.hubs[m.hub(d.hub)].have is .Some(h) && !h.github {
+                // What gh says of that is for a terminal.
+                rows = [words("p", "small", "Nobody is signed in to GitHub on ${m.machine(d.hub)}. With that your repositories show here. Any public one comes without, by its address.")]
+                for n in sign_rows(m, d.hub, "GitHub", [("github", "Sign in to GitHub")]) { rows.push(n.clone()) }
+            }
             if q.contains("/") { rows.push(line("globe", q, "Clone from this address", .Ok)) }
             if !d.spots.is_empty() { rows.push(words("div", "lab", "Your repositories")) }
             for s in d.spots { if std.text.lower(s.name).contains(std.text.lower(q)) && rows.len() < 60u64 { rows.push(line("github", s.name, s.about, .Spot(s.name.clone()))) } }

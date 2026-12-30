@@ -138,8 +138,8 @@ pub fn leads(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Br
     let sides = three(toron, "agent", true)?
     let duet = sides[0].clone()
     let took = duet.cmd(["captain", "duet", "outside", "--crew", "1", "sh:agent bo"])
-    if !took.ok { fail Broken { why: "toron captain: ${took.complained}" } }
-    if !until(60_000, { => ["m1", "m2"].all({ m => there("${duet.top}/home/.toron/run/$m.door") || read("${duet.top}/home/.toron/run/$m") != "" }) }) { fail Broken { why: "the other machines do not come" } }
+    if !took.ok { fail broken("toron captain: ${took.complained}") }
+    if !until(60_000, { => ["m1", "m2"].all({ m => there("${duet.top}/home/.toron/run/$m.door") || read("${duet.top}/home/.toron/run/$m") != "" }) }) { fail broken("the other machines do not come") }
     let (wrong, heard, asked): (Vec<str>, str, Vec<str>) = ([], "", [])
     let (moved, cuts, lost, far): (u64, u64, u64, u64) = (0, 0, 0, 0)
     for i in 0..many {

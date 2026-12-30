@@ -1,0 +1,36 @@
+/// toron itself: which one is at work here, a newer one, getting it, and going back.
+namespace app
+
+/// What is known of a newer one than the toron that is at work on this machine, and which that is.
+fn Model.newer(m: Model) -> (core.Newer, str) { if m.hubs[0].state is .Some(s) { (s.newer.clone(), s.version.clone()) } else { (core.Newer {}, "") } }
+/// Whether there is one to be had, or being had.
+fn Model.may_get(m: Model) -> bool { let (n, version) = m.newer(); n.step != "" || version != "" && n.tag != "" && core.is_newer(n.tag, version) }
+
+/// Its part of the page About.
+fn newer_lines(m: Model) -> Vec<Node> {
+    let (n, version) = m.newer()
+    if version == "" { return [] }
+    let kids: Vec<Node> = []
+    if n.step != "" {
+        // The page is away for a moment when it is put in its place, and is that of the newer one when it is back.
+        let rows: Vec<Node> = []
+        let at = match n.step { "fetch" => 0u64, "try" => 1, _ => 2 }
+        for (i, what, about) in [(0u64, "Fetch it", "And compare it with what was made"), (1, "Try it", "Beside this one, with a copy of what your projects wrote down"), (2, "Put it in place", "Your agents go on. This page is back in a moment")] {
+            let (picture, class) = if i < at { ("circle-check", "ok") } else if i == at { ("loader-circle", "run") } else { ("circle-dashed", "") }
+            rows.push(el("div", "step $class", [if class == "run" { icon(picture, "spin") } else { icon(picture) }, el("span", "grow", [text(what), words("small", "", about)])]).keyed("n$i"))
+        }
+        kids.push(el("div", "steps", rows).with("role", "status"))
+    } else if m.may_get() {
+        kids.push(set_line("toron ${n.tag} is out", "This is $version. It is tried beside this one first, and this one is kept", btn("Get it", "sm main", .Newer("gets"))))
+        if n.notes.trim() != "" {
+            let shown = m.open.any({ k => k == "news" })
+            kids.push(el("button", "step", [icon("scroll-text"), words("span", "grow", "What is new in it"), icon("chevron-down", if shown { "turned faint" } else { "faint" })]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold("news")))
+            if shown { kids.push(html("div", "inner md", html_of(n.notes))) }
+        }
+    } else {
+        kids.push(set_line("toron $version", if n.looked == 0 { "At work on ${m.machine("")}" } else { "The newest there is, as of ${since(m.now, n.looked)}" }, btn(if m.seeking { "Looking" } else { "Look for a newer one" }, "sm", .Newer("looks"))))
+    }
+    if n.why != "" && n.step == "" { kids.push(el("div", "step bad", [icon("circle-x"), words("span", "grow", sentence(n.why))])) }
+    if n.was != "" && n.step == "" { kids.push(set_line("toron ${n.was} is kept", "It was at work here before this one", btn("Put it back", "sm", .Newer("back")))) }
+    kids
+}

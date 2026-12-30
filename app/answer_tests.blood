@@ -81,3 +81,26 @@ test "words are looked for in what was said, not in what stands around it" {
     let text = Bare.of(html_of("```rust a.rs\nfn main() {}\n```\n\nSo $$x^2$$.\n\n```mermaid\ngraph TD\n  a[Hidden]-->b\n```\n\nEnd")).text
     assert text.contains("fn main() {}") && text.contains("$$x^2$$") && text.contains("End") && !text.contains("a.rs") && !text.contains("Hidden") && text.replace("\n", "").contains("So $$x^2$$.")
 }
+
+test "an agent asks for a key and for an automation, and you say yes or no on a card" {
+    let m = started("Mail the report")?
+    let e = m.wakes(1)
+    m.log("1", 4000, .Ask { by: 1, epoch: e, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [core.Plea.Key { name: "MAIL_KEY" }.choice()] }, text: "To send it. You get one at the mail place.", after: [] })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.says("It needs a key: MAIL_KEY") && m.says("You get one at the mail place") && said_by(view(m), "type").contains("password") && !m.says("plea ")
+    // It goes to the project and into nothing that is kept or said.
+    m.out = []
+    m.on(Msg.GiveKey { room: "1", name: "MAIL_KEY", value: "" }.saying(" s3cret "))
+    assert m.out.len() == 1 && m.out[0].path == "p/1/key/MAIL_KEY" && m.out[0].body == .Some("s3cret") && !m.keep().contains("s3cret") && !m.says("s3cret")
+    m.log("1", 5000, .Answer { by: core.YOU, epoch: 0, ask: 1, ok: true, text: "It is kept as MAIL_KEY" })
+    assert !m.says("It needs a key") && m.says("It is kept as MAIL_KEY")
+    // An automation, with its time in words.
+    let set = core.Routine { name: "Monday mail", words: "Mail what landed last week", when: "0 9 * * 1", to: 1 }
+    let yes = core.Plea.Every { id: .None, set }.choice()
+    m.log("1", 6000, .Ask { by: 1, epoch: e, parent: .Some(0), to: .Some(core.YOU), kind: .Reply { choices: [yes.clone()] }, text: "again", after: [] })
+    assert m.says("By itself from now on: Monday mail") && m.says("Every Monday at 09:00") && m.says("Mail what landed last week") && m.says("Set it") && m.says("Not now")
+    m.out = []
+    m.read()
+    m.on(.Say { room: "1", ask: 2, text: yes.clone() })
+    assert (m.out[0].body ?? "").contains("Monday mail") && (m.out[0].body ?? "").contains("Answer")
+}

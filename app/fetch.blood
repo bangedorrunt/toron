@@ -1,0 +1,29 @@
+/// Repositories on their way here, on top of the list: how far each is, and what to do about it.
+namespace app
+
+fn fetch_cards(m: Model) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for h in m.hubs { if h.state is .Some(s) { for f in s.fetches { out.push(fetch_card(m, h.label, f)) } } }
+    out
+}
+
+/// What git calls its parts, for somebody who only waits for it.
+priv fn part_name(part: str) -> str {
+    match part { "" => "Asking for it", "Receiving objects" => "Fetching it", "Resolving deltas" => "Putting it together", "Updating files" => "Laying out its files", _ => "Getting it ready there" }
+}
+
+priv fn fetch_btn(hub: str, id: i64, word: str, title: str, look: str) -> Node { btn(title, "sm $look", .Fetch { hub: hub.clone(), id, does: word.clone() }) }
+
+priv fn fetch_card(m: Model, hub: str, f: core.Fetch) -> Node {
+    let name = std.path.file_name(f.at) ?? f.from
+    let at = if hub == "" { "" } else { " on ${m.machine(hub)}" }
+    let kids: Vec<Node> = [el("div", "", [if f.why == "" { stood("run", "download", "On its way") } else { stood("warn", "download", "Did not come") }]), words("div", "t", "$name$at")]
+    if f.why != "" {
+        kids.push(el("div", "", [words("span", "grow", f.why), el("span", "btns", [fetch_btn(hub, f.id, "again", "Try again", ""), fetch_btn(hub, f.id, "away", "Let go", "ghost")])]))
+    } else {
+        let part = part_name(f.part)
+        kids.push(el("div", "", [words("span", "grow", if f.part == "" { part } else { "$part, ${f.share}%" }), fetch_btn(hub, f.id, "stop", "Stop", "ghost")]))
+        kids.push(el("div", "far", [el("span", "", []).with("style", "width:${f.share}%")]).with("role", "progressbar").with("aria-label", "$part: $name").with("aria-valuemin", "0").with("aria-valuemax", "100").with("aria-valuenow", "${f.share}"))
+    }
+    el("div", "card back-again", kids).keyed("fetch $hub ${f.id}")
+}

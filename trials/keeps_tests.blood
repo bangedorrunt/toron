@@ -1,0 +1,202 @@
+/// What toron sees to by itself while agents work: that they can be stopped, that the machine stays awake, that all
+/// they need is there, and that nobody else gets at them.
+namespace trials
+
+test "an agent that you stop ends with all it started, also when it does not listen, and stays away until you say so" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    // It shuts its ears, and so does what it started.
+    program("${h.top}/bin/deaf", "#!/bin/sh\ntrap '' TERM INT HUP\necho $$$$ >> '${h.top}/came'\ntoron turn start\nsh -c 'while :; do sleep 1; done' '${h.top}/left' &\nwhile :; do sleep 1; done\n")?
+    let _ = h.cmd(["captain", "ada", "sh:deaf"])
+    let _ = h.ask(.Some(1), "Go")?
+    assert until(10_000, { => h.came().len() == 1 && h.pids("/left").len() == 1 })
+    assert h.cmd(["stop", "ada"]).ok
+    assert until(20_000, { => h.pids("deaf").is_empty() && h.pids("/left").is_empty() })
+    rest(3000)
+    let w = h.world()?
+    assert h.came().len() == 1 && w.held(1) && w.asks[0].end is .Open
+    assert h.cmd(["go", "ada"]).ok && until(10_000, { => h.came().len() == 2 }) && !h.world()?.held(1)
+} }
+
+/// Whether something keeps the machine awake. On a Mac that says of no house whose it is, so there is one at a time.
+priv fn House.wakes(h: House) -> bool needs { std.sys.Host } { there("${h.top}/awake") || runs("/", [], ["ps", "-Awwo", "command="]).said.contains("caffeinate -i -t 90") }
+priv fn House.works(h: House) -> bool needs { std.sys.Host } { (h.now_at().world() catch { _ => return false }).seats[1].at is .Busy }
+/// One with a captain, who gets something to do when `works`, on a machine that is kept awake when `want`.
+priv fn awake(want: bool) -> House needs { std.sys.Host } fails { Broken } {
+    let h = House.bare(toron()?)?
+    program("${h.top}/bin/systemd-inhibit", "#!/bin/sh\necho \"$$*\" >> '${h.top}/awake'\n")?
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    let a = h.app()?
+    if want { let _ = a.says("/mark", .Some(std.json.encode(core.Mark { key: core.set_key(0, "awake"), value: "=yes" }))) }
+    let _ = h.cmd(["captain", "ada", "sh:toron turn start; sleep 9999"])
+    h
+}
+
+test "the machine stays awake while somebody works, when you want that, and only then" { provide { std.sys.Host } {
+    {
+        let no = awake(false)?
+        defer no.end()
+        let _ = no.now_at().ask(.Some(1), "Go")?
+        assert until(15_000, { => no.works() })
+        rest(2500)
+        assert !no.wakes()
+    }
+    let yes = awake(true)?
+    defer yes.end()
+    // Nobody works yet.
+    rest(2500)
+    assert !yes.wakes()
+    let _ = yes.now_at().ask(.Some(1), "Go")?
+    assert until(15_000, { => yes.wakes() })
+} }
+
+test "toron doctor says what a machine lacks" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    let _ = h.git(["commit", "-q", "--allow-empty", "-m", "start"])
+    // A machine with little more on it than a shell.
+    let few = "${h.top}/few"
+    let _ = runs("/", [], ["mkdir", few.clone()])
+    for t in ["sh", "env", "ps", "df", "mkdir", "rm", "mv", "cat", "uname", "id", "test", "kill", "sed", "grep", "ls", "hostname", "sleep"] {
+        let at = runs("/", [], ["sh", "-c", "command -v $t"]).said.trim()
+        let _ = runs("/", [], ["ln", "-s", at, "$few/$t"])
+    }
+    let vars: Vec<str> = [if v.starts_with("PATH=") { "PATH=${h.top}/bin:$few" } else { v.clone() } for v in h.vars]
+    program("${h.top}/bin/git", "#!/bin/sh\necho 'git version 2.20.1'\n")?
+    let ill = runs(h.repo, vars, ["toron", "doctor"])
+    assert !ill.ok && ill.said.contains("FAIL git version 2.20.1 is too old") && ill.said.contains("FAIL neither Rex nor Herdr-Core nor tmux") && ill.said.contains("FAIL none of claude, opencode and pi")
+    // An OpenCode of before is another program.
+    program("${h.top}/bin/opencode", "#!/bin/sh\necho 1.4.0\n")?
+    assert runs(h.repo, vars, ["toron", "doctor"]).said.contains("FAIL 1.4.0 is too old")
+} }
+
+/// Says `head` to the port of an app, and gives what comes at once.
+fn App.hears(a: App, head: str) -> str needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
+    defer { let _ = try std.sys.Net.close(move fd) }
+    std.sys.Net.send(fd, std.bytes.of_str("$head\r\nConnection: close\r\n\r\n")) catch { std.sys.IoError { .. } => fail broken("it hangs up") }
+    let got = std.bytes.Bytes.new()
+    while got.len() < 4096 && (std.sys.Net.recv_upto(fd, mut got, 4096) ?? 0) > 0 {}
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+test "the key leaves the address at once, no script can read it, and a page from elsewhere gets nothing with it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let a = h.app()?
+    let port = a.house.port
+    let first = a.hears("GET /?key=${a.key} HTTP/1.1\r\nHost: localhost:$port")?
+    assert first.contains(" 303 ") && first.contains("HttpOnly") && first.contains("SameSite=Strict") && std.text.lower(first).contains("location: /\r\n")
+    assert a.hears("GET /?key=${"0".repeat(64)} HTTP/1.1\r\nHost: localhost:$port")?.contains(" 401 ")
+    // The page itself is for everybody and holds nothing. What is behind it wants the key.
+    let page = a.hears("GET / HTTP/1.1\r\nHost: localhost:$port")?
+    assert page.contains(" 200 ") && !page.contains(a.key)
+    let mine = "Cookie: toron$port=${a.key}"
+    assert a.hears("GET /p/1/world HTTP/1.1\r\nHost: localhost:$port")?.contains(" 401 ")
+    assert until(20_000, { => (a.hears("GET /p/1/world HTTP/1.1\r\nHost: localhost:$port\r\n$mine") ?? "").contains(" 200 ") })
+    // A page of somebody else, which your browser may send your cookie along with all the same, is refused, and no
+    // answer invites one to read it.
+    for from in ["http://localhost:1", "https://evil.example", "null"] {
+        let looks = a.hears("GET /p/1/world HTTP/1.1\r\nHost: localhost:$port\r\n$mine\r\nOrigin: $from")?
+        let speaks = a.hears("POST /p/1/tell HTTP/1.1\r\nHost: localhost:$port\r\n$mine\r\nOrigin: $from\r\nContent-Length: 0")?
+        assert looks.contains(" 403 ") && speaks.contains(" 403 ") && !std.text.lower(looks).contains("access-control-allow")
+    }
+    // Its own frame in another page would be another way to press its buttons.
+    assert page.contains("frame-ancestors 'none'")
+} }
+
+priv fn App.fetches(a: App) -> Vec<core.Fetch> needs { std.sys.Stdio, std.sys.Net } { let (s, _) = a.feed() catch { _ => return [] }; s.fetches }
+priv fn App.has(a: App, path: str) -> bool needs { std.sys.Stdio, std.sys.Net } { let (s, _) = a.feed() catch { _ => return false }; s.projects.any({ p => p.path == path }) }
+priv fn App.wants_done(a: App, w: core.Wish) -> core.Done needs { std.sys.Net, std.sys.Fs } { std.json.decode<core.Done>(a.says("/wish", .Some(std.json.encode(w))).1) ?? core.Done.Past }
+
+test "a copy shows how far it is, is whole or not there at all, can be stopped and tried again, and outlives the app" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    // A git that takes its time, and says what it does as the real one does.
+    let real = runs("/", [], ["sh", "-c", "command -v git"]).said.trim()
+    program("${h.top}/bin/git", "#!/bin/sh\n[ \"$$1\" = clone ] || exec $real \"$$@\"\nprintf 'Receiving objects:  43%% (3/7)\\r' >&2\nwhile [ ! -e '${h.top}/on' ]; do sleep 0.2; done\nexec $real \"$$@\"\n")?
+    let _ = h.git(["config", "--global", "toron.projects", "${h.top}/code"])
+    let _ = runs("/", [], [real, "clone", "-q", "--bare", h.repo.clone(), "${h.top}/far/tide.git"])
+    let a = h.app()?
+    let from = "${h.top}/far/tide.git"
+    let at = "${h.top}/code/tide"
+    assert a.wants_done(.Clone { from: from.clone() }) == core.Done.Fetching { at: at.clone() }
+    assert until(15_000, { => let f = a.fetches(); f.len() == 1 && f[0].share == 43 && f[0].part == "Receiving objects" }) && !there(at)
+    // Stopped, nothing of it is left.
+    let id = a.fetches()[0].id
+    let _ = a.wants_done(.Fetch { id, does: "stop" })
+    assert until(10_000, { => a.fetches().is_empty() }) && h.pids("fetch $id").is_empty() && runs("/", [], ["ls", "-A", "${h.top}/code"]).said.trim() == ""
+    // The app ends in the middle of the next one, which comes all the same and is a project then.
+    let _ = a.wants_done(.Clone { from: from.clone() })
+    assert until(15_000, { => a.fetches().len() == 1 })
+    for p in h.pids("toron app") { slay(p) }
+    write("${h.top}/on", "")?
+    assert until(15_000, { => there(at) })
+    let again = h.app()?
+    assert until(20_000, { => again.has(at) && again.fetches().is_empty() })
+    assert h.pids("/far/tide.git").is_empty()
+    // One that does not come says why, and stays until you let it go.
+    let _ = again.wants_done(.Clone { from: "${h.top}/far/nowhere.git" })
+    assert until(15_000, { => let f = again.fetches(); f.len() == 1 && f[0].why.contains("nowhere.git") }) && !there("${h.top}/code/nowhere")
+    let _ = again.wants_done(.Fetch { id: again.fetches()[0].id, does: "away" })
+    assert until(10_000, { => again.fetches().is_empty() })
+} }
+
+test "an agent asks for a key and gets it past the conversation, and an automation it proposes is set when you say so" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let a = h.ask(.Some(1), "Mail the report")?
+    let _ = bo.start()?
+    assert bo.tool("key", "{\"name\":\"rm -rf\",\"why\":\"x\"}").contains("called something like API_KEY")
+    assert bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it\"}").contains("Asked for") && bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send it\"}").contains("already")
+    let w = h.world()?
+    let q = w.asks.len() - 1
+    assert w.plea(q) == .Some(core.Plea.Key { name: "MAIL_KEY" })
+    // Saying yes is not enough, since the key goes with it; then it is there, and the agent hears that and not what it is.
+    assert !h.cmd(["answer", "$q", "1"]).ok && !h.paid(q)?
+    let _ = h.run(["sh", "-c", "printf s3cret-one | toron key MAIL_KEY"])
+    assert h.paid(q)? && bo.tool("look", "{\"what\":[\"$$ printf %s \\\"$$MAIL_KEY\\\" | wc -c\"]}").contains("10") && bo.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"x\"}").contains("kept here already")
+    assert !read("${h.repo}/.toron/log").contains("s3cret-one")
+    // A time that is none is told at once; what waits for GitHub is only yours to set.
+    assert bo.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail it\",\"when\":\"0 99 * * 1\"}").starts_with("Not proposed") && bo.tool("every", "{\"name\":\"x\",\"words\":\"x\",\"when\":\"on issue\"}").starts_with("Not proposed")
+    assert bo.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail it\",\"when\":\"0 9 * * 1\"}").contains("Proposed") && h.world()?.routines.is_empty()
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "1"]).ok
+    let w = h.world()?
+    assert w.routines.len() == 1 && w.routines[0].name == "Monday mail" && w.routines[0].to == 1 && w.routines[0].next > now() && w.asks[q].end is .Paid { said } && said.starts_with("Yes: it is set")
+    // One in its place, and a no.
+    assert bo.tool("every", "{\"name\":\"Mail\",\"words\":\"Mail it\",\"when\":\"0 8 * * 1\",\"instead\":0}").contains("Proposed")
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "No"]).ok && h.world()?.routines[0].name == "Monday mail"
+    assert bo.tool("every", "{\"name\":\"Mail\",\"words\":\"Mail it\",\"when\":\"0 8 * * 1\",\"instead\":0}").contains("Proposed")
+    let q = h.world()?.asks.len() - 1
+    assert h.cmd(["answer", "$q", "1"]).ok && h.world()?.routines.len() == 1 && h.world()?.routines[0].name == "Mail"
+    let _ = a
+} }
+
+test "what toron did and what it turned away is written down, for the app and for each project" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo", .Captain)?
+    let _ = h.ask(.Some(1), "a door")?
+    let _ = bo.start()?
+    assert bo.tool("answer", "{\"ask\":7,\"ok\":true,\"text\":\"x\"}").contains("no such ask")
+    let diary = "${h.repo}/.toron/diary"
+    let said = read(diary)
+    assert said.contains("starts bo, session 1") && said.contains("bo's answer was turned away: There is no such ask or seat.")
+    let app = h.app()?
+    let mine = "${app.house.top}/home/.toron/diary"
+    assert read(mine).contains("is at work, http://localhost:")
+    // A page that breaks leaves one line, however long and however often in a moment.
+    let _ = app.says("/broke", .Some("it ended. Error: too much\n  at here\n${"x".repeat(5_000)}"))
+    let _ = app.says("/broke", .Some("once more"))
+    assert read(mine).contains("a page broke: it ended. Error: too much | at here | xxx") && !read(mine).contains("once more") && read(mine).len() < 3_000
+    // What could not be done says what, and not what went with it.
+    let (_, no) = app.says("/wish", .Some(std.json.encode(core.Wish.Sign { to: "nobody here", say: "a-secret-code" })))
+    assert no.contains("No") && read(mine).contains("could not do Sign: ") && !read(mine).contains("a-secret-code")
+    let (_, how) = app.says("/wish", .Some(std.json.encode(core.Wish.Health {})))
+    let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail broken(how) }
+    assert health.log.contains("a page broke: it ended")
+} }

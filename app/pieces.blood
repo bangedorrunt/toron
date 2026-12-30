@@ -1,0 +1,100 @@
+/// What this browser keeps of yours, in pieces that each have a name. A window writes a piece only when it changed that
+/// itself, so that of two windows neither writes over what the other did.
+namespace app
+
+/// A piece, and what it is, `None` where it is there no more.
+@derive(std.Json, Eq)
+pub struct Piece { pub name: str, pub value: Option<str> }
+
+/// What there is now. No piece has anything in it that looks like a key.
+fn Kept.pieces(k: Kept) -> Vec<Piece> {
+    let out: Vec<(str, str)> = [("last", std.json.encode(Kept { at: k.at.clone(), room: k.room.clone(), seat: k.seat }))]
+    for d in k.drafts { if secret_in(d.text) is .None { out.push(("draft ${std.json.encode(d.to)}", std.json.encode(d))) } }
+    for s in k.set { out.push(("set ${s.key}", s.value.clone())) }
+    for a in k.aside { if secret_in(a.text) is .None { out.push((a.name(), std.json.encode(a))) } }
+    for s in k.out { if secret_in(s.text) is .None { out.push((s.name(), std.json.encode(s))) } }
+    // What you quote for one place is one piece.
+    let named: Vec<To> = []
+    for q in k.quotes {
+        if named.contains(q.to) { continue }
+        named.push(q.to.clone())
+        let all = [x.clone() for x in k.quotes if x.to == q.to]
+        if !all.any({ x => secret_in(x.text) is .Some(_) || secret_in(x.remark) is .Some(_) }) { out.push(("quotes ${std.json.encode(q.to)}", std.json.encode(all))) }
+    }
+    [Piece { name: name.clone(), value: .Some(text.clone()) } for (name, text) in out]
+}
+priv fn Aside.name(a: Aside) -> str { "aside ${a.at} ${core.short_hash(std.bytes.of_str(a.text))}" }
+priv fn Sent.name(s: Sent) -> str { "out ${s.once}" }
+
+/// A piece as the store has it by now.
+fn Kept.takes(mut k: Kept, p: Piece) {
+    let (name, value) = (p.name.clone(), p.value.clone())
+    let text = value ?? ""
+    if name == "last" {
+        let l = std.json.decode<Kept>(text) ?? return
+        k.at = l.at; k.room = l.room; k.seat = l.seat
+    } else if name.starts_with("set ") {
+        let key = name["set ".len()..]
+        k.set.retain({ s => s.key != key })
+        if value is .Some(v) { k.set.push(core.Mark { key: key.clone(), value: v }) }
+    } else if name.starts_with("draft ") {
+        let to = std.json.decode<To>(name["draft ".len()..]) ?? return
+        // One with a key in it is in this window alone.
+        if k.drafts.any({ d => d.to == to && secret_in(d.text) is .Some(_) }) { return }
+        k.drafts.retain({ d => d.to != to })
+        if (try std.json.decode<Draft>(text)) is .Ok(d) { k.drafts.push(d) }
+    } else if name.starts_with("quotes ") {
+        let to = std.json.decode<To>(name["quotes ".len()..]) ?? return
+        if k.quotes.any({ q => q.to == to && (secret_in(q.text) is .Some(_) || secret_in(q.remark) is .Some(_)) }) { return }
+        k.quotes.retain({ q => q.to != to })
+        for q in std.json.decode<Vec<Quote>>(text) ?? [] { k.quotes.push(q.clone()) }
+    } else if name.starts_with("aside ") {
+        k.aside.retain({ a => a.name() != name })
+        if (try std.json.decode<Aside>(text)) is .Ok(a) { k.aside.push(a); k.aside.sort_by({ a, b => b.at.cmp(a.at) }) }
+    } else if name.starts_with("out ") {
+        // They go in the order they were said in, and that is where one stays.
+        let old: Option<u64> = .None
+        for i in 0..k.out.len() { if k.out[i].name() == name { old = .Some(i) } }
+        match ((try std.json.decode<Sent>(text)).ok(), old) {
+            (.Some(s), .Some(i)) => k.out[i] = s
+            (.Some(s), .None) => { let i = k.out.len(); while i > 0 && k.out[i - 1].at > s.at { i -= 1 }; let _ = try k.out.insert(i, s) }
+            (.None, .Some(i)) => { let _ = try k.out.remove(i) }
+            _ => {}
+        }
+    }
+}
+
+/// All of it, for `again`.
+pub fn Model.keep(m: Model) -> str { std.json.encode(m.kept.pieces()) }
+
+/// Goes on where you were in this browser.
+pub fn Model.again(mut m: Model, text: str) {
+    let k = Kept {}
+    match (try std.json.decode<Vec<Piece>>(text)) {
+        .Ok(all) => { for p in all { k.takes(p) }; m.stored = all }
+        // Up to 2.4.1 it was all one piece.
+        .Err(_) => k = std.json.decode<Kept>(text) ?? k.clone()
+    }
+    if k.at.clone() is .Some(at) { m.at = at; m.inside = true }
+    m.kept = k
+    m.plan = m.yes("plan")
+}
+
+/// The pieces that this window changed since the last time.
+pub fn Model.keeps(mut m: Model) -> Vec<Piece> {
+    let now = m.kept.pieces()
+    let out: Vec<Piece> = []
+    for p in now { if !m.stored.contains(p) { out.push(p.clone()) } }
+    for p in m.stored { if !now.any({ x => x.name == p.name }) { out.push(Piece { name: p.name.clone(), value: .None }) } }
+    m.stored = now
+    out
+}
+
+/// Another window here changed a piece. Where you are, and whom a new thread is for, is each window's own.
+pub fn Model.beside(mut m: Model, p: Piece) {
+    if p.name == "last" { return }
+    m.stored.retain({ x => x.name != p.name })
+    if p.value is .Some(_) { m.stored.push(p.clone()) }
+    m.kept.takes(p)
+    if p.name == "set plan" { m.plan = m.yes("plan") }
+}

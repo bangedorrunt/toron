@@ -74,6 +74,33 @@ fn sorry(no: core.No) -> str {
     }
 }
 
+@derive(std.Json)
+priv struct KeyArgs { name: str, why: str, under: Option<u64> = .None }
+@derive(std.Json)
+priv struct EveryArgs { name: str, words: str, when: str, zone: Option<str> = .None, instead: Option<u64> = .None, under: Option<u64> = .None }
+
+/// What it comes to that you say `x`: a yes to more than words is all that it is a yes to, and with it the answer that
+/// says so. The key itself comes another way.
+fn House.comes_to(h: House, now: i64, x: core.In) -> Vec<core.In> needs { std.sys.Fs } fails { Refused } {
+    match x {
+        // When a routine is due only the clocks here can say.
+        .Routine(.Set { id, set, post }) => [.Routine(.Set { id, set: h.timed(now, id, set)?, post: post.clone() })]
+        .Routine(.Now { id, .. }) => [.Routine(.Now { id, at: now })]
+        .Recipe(does) => if h.world.objects(does) is .Some(why) { fail Refused { why } } else { [x.clone()] }
+        .Answer { ask, ok, text, .. } if core.plea_of(text) is .Some(_) => match h.world.plea(ask) {
+            .Some(.Every { id, set, was }) => [.Routine(.Set { id, set: h.timed(now, id, h.world.changed(id, set, was))?, post: .None }), .Answer { by: core.YOU, epoch: 0, ask, ok, text: "Yes: it is set, and you will be asked then." }]
+            .Some(.Key(name)) => fail Refused { why: "the key itself goes with that: `toron key $name`, or in the app" }
+            .None => [x.clone()]
+        }
+        _ => [x.clone()]
+    }
+}
+/// The key `name` is kept from now on: whoever asked for it hears that, and not what it is.
+fn House.key_came(mut h: House, now: i64, name: str) needs { std.sys.Fs } {
+    let all: Vec<core.In> = [.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "It is kept as $name: what you run finds it in its environment." } for a in h.world.pleading(name)]
+    if !all.is_empty() { let _ = try h.tells(now, all) }
+}
+
 /// What a bot's door is told of a check that may run.
 pub const MAY: str = "yes"
 /// Your answers to whether it may.
@@ -151,6 +178,31 @@ priv fn House.call(mut h: House, now: i64, seat: u64, epoch: u64, name: str, arg
                 out.push("$who ${if a.back { "comes back" } else { "is sent away" }}.")
             }
             std.text.join(out, " ")
+        }
+        "key" => {
+            let a = std.json.decode<KeyArgs>(args)?
+            let name = a.name.trim()
+            if !key_name(name) { return "Not asked: a key is called something like API_KEY." }
+            if key_names(h.dir).contains(name) { return "$name is kept here already: what you run finds it in its environment." }
+            if h.world.pleading(name).any({ q => h.world.asker(q) == .Some(seat) }) { return "Your person is being asked for $name already. You are told when it is there." }
+            let parent: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
+            h.tell(now, .Ask { by: seat, epoch, parent, to: .Some(core.YOU), kind: .Reply { choices: [core.Plea.Key { name }.choice()] }, text: a.why, after: [] })?
+            "Asked for. End your turn when nothing else is yours to do; you are told when it is there."
+        }
+        "every" => {
+            let a = std.json.decode<EveryArgs>(args)?
+            if h.world.seats[seat].role is .Captain {} else { return "Only a captain does something again and again. Say in your answer what should be, and how often." }
+            if a.instead is .Some(i) && !(i < h.world.routines.len() && h.world.routines[i].to == seat) { return "Not proposed: there is no automation $i of yours." }
+            let was: Option<core.Routine> = if a.instead is .Some(i) { .Some(h.world.routines[i].clone()) } else { .None }
+            let set = core.Routine { name: a.name.trim(), words: a.words, when: a.when.trim(), zone: a.zone ?? if was is .Some(r) { r.zone.clone() } else { "" }, to: seat }
+            if set.when == "" || set.words.trim() == "" { return "Not proposed: it needs words and a time." }
+            // Whether that is a time at all can be said at once.
+            if set.when.starts_with("on ") { return "Not proposed: what waits for something at GitHub only your person sets." }
+            let _ = h.timed(now, a.instead, set) catch { Refused { why } => return "Not proposed: $why." }
+            let parent: Option<u64> = if a.under is .Some(p) { .Some(p) } else { h.only_ask(seat) }
+            let text = "I would like to do this ${if a.instead is .Some(i) { "in place of the automation \"${h.world.routines[i].name}\"" } else { "again by itself" }}, ${set.when}: ${set.words}"
+            h.tell(now, .Ask { by: seat, epoch, parent, to: .Some(core.YOU), kind: .Reply { choices: [core.Plea.Every { id: a.instead, set, was }.choice()] }, text, after: [] })?
+            "Proposed. End your turn when nothing else is yours to do; you are told what they say."
         }
         // Asked by the door of a bot, about one command: you say it once, and that answer in the log is what counts.
         "may" => {

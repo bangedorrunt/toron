@@ -24,7 +24,7 @@ priv fn page(v: Vec<u64>) -> str {
 }
 priv fn row(i: u64, v: u64) -> str { "line $i = ${if v % 2 == 1 { "red " } else { "" }}$v" }
 
-priv fn at(repo: str, rev: str) -> str needs { std.sys.Process } fails { Refused } { git_any(repo, ["show", "$rev:page"])?.said }
+priv fn at(repo: str, rev: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } { git_any(repo, ["show", "$rev:page"])?.said }
 
 priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
     let td = std.r#test.TempDir.with_prefix("toron-tip")?
@@ -113,6 +113,67 @@ priv fn some_life(mut t: std.Tape) -> str needs { std.sys.Host } fails { Refused
     ""
 }
 
+/// A small repository and house for trying locks of toron's own refs.
+priv fn lock_house() -> (str, str, Works) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let at = ran("/tmp", ["mktemp", "-d"])?
+    let repo = "$at/repo"
+    let house = "$at/house"
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    std.sys.Fs.write("$repo/page", std.bytes.of_str(page([0, 0, 0, 0])))?
+    std.sys.Fs.write("$repo/.toron-check", std.bytes.of_str("true\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    (at, repo.clone(), Works { repo, house, name: "a" })
+}
+
+test "an old lock of the tip left by a dead git is taken away" {
+    provide { std.sys.Host } {
+        try {
+            let (at, repo, w) = lock_house()?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let lock = "$repo/.git/refs/toron/tip.lock"
+            std.sys.Fs.make_dir_all("$repo/.git/refs/toron")?
+            std.sys.Fs.write(lock, std.bytes.of_str("dead\n"))?
+            let _ = ran("/tmp", ["touch", "-t", "202001010000", lock.clone()])?
+            assert w.relay([])? != "" && !(std.sys.Fs.exists(lock) ?? true)
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
+test "an old lock of an agent's open change is taken away" {
+    provide { std.sys.Host } {
+        try {
+            let (at, repo, w) = lock_house()?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let _ = w.relay([])?
+            let lock = "$repo/.git/refs/toron/open/a.lock"
+            std.sys.Fs.make_dir_all("$repo/.git/refs/toron/open")?
+            std.sys.Fs.write(lock, std.bytes.of_str("dead\n"))?
+            let _ = ran("/tmp", ["touch", "-t", "202001010000", lock.clone()])?
+            let _ = w.change([Edit { file: "page", find: row(0, 0), replace: row(0, 2) }], [], "x")?
+            assert !(std.sys.Fs.exists(lock) ?? true)
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
+test "a young lock stays and is named, and one from a clock set back does not stay for ever" {
+    provide { std.sys.Host } {
+        try {
+            let (at, repo, w) = lock_house()?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let lock = "$repo/.git/refs/toron/tip.lock"
+            std.sys.Fs.make_dir_all("$repo/.git/refs/toron")?
+            std.sys.Fs.write(lock, std.bytes.of_str("dead\n"))?
+            let wrong = w.relay([]) catch { Refused { why } => why }
+            assert wrong.contains("tip.lock") && (std.sys.Fs.exists(lock) ?? false)
+            let _ = ran("/tmp", ["touch", "-t", "203501010000", lock.clone()])?
+            assert w.relay([])? != "" && !(std.sys.Fs.exists(lock) ?? true)
+        } catch { Refused { why } => std.test.fail_msg(why), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
 test "the tip is main with every green change on it, whatever happens" {
     provide { std.sys.Host } {
         verify.property(name: "tip", trials: 3) { mut t =>
@@ -159,7 +220,7 @@ priv fn yours_lands() -> str needs { std.sys.Host } fails { Refused, std.sys.IoE
 }
 
 /// Puts main on `to` just before command number `left`.
-priv layer Meddle(left: std.sync.Shared<std.sync.Mutex<i64>>, repo: str, to: str): std.sys.Process needs { std.sys.Process } {
+priv layer Meddle(left: std.sync.Shared<std.sync.Mutex<i64>>, repo: str, to: str): std.sys.Process needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         if left.with_mutex({ mut n => n -= 1; n == 0 }) { let _ = try git(repo, ["update-ref", "refs/heads/main", to.clone()]) }
         std.sys.Process.run_status(cmd)?
@@ -168,7 +229,7 @@ priv layer Meddle(left: std.sync.Shared<std.sync.Mutex<i64>>, repo: str, to: str
 }
 
 /// Somebody else's next line 0, as a commit that main can go to.
-priv fn next_main(repo: str, mut v: Vec<u64>, to: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn next_main(repo: str, mut v: Vec<u64>, to: u64) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     v[0] = to
     std.sys.Fs.write("$repo/page", std.bytes.of_str(page(v)))?
     let _ = git(repo, ["commit", "-qam", "theirs"])?
@@ -244,4 +305,72 @@ test "only a command that can do nothing but tell is run unasked" {
 
 test "what is looked at may stand between quotes" {
     for (said, meant) in [("\"when/cron.blood\"", "when/cron.blood"), ("`Cron::of`", "Cron::of"), ("'\"$ ls\"'", "$ ls"), ("\"a\" b", "\"a\" b"), ("\"", "\"")] { assert bare_of(said) == meant }
+}
+
+test "what git was asked once is not asked again, however many others have changes on the way" { provide { std.sys.Host } {
+    let td = std.r#test.TempDir.with_prefix("toron-asks")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    std.sys.Fs.write("$repo/page", std.bytes.of_str("one\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    let all = [Works { repo: repo.clone(), house: house.clone(), name: "a$i" } for i in 0..16]
+    let most = (0u64, 0u64, 0u64)
+    for i in 0..16 {
+        let w = all[i]
+        let left = std.sync.Shared.new_mutex<u64>(1_000)
+        defer left.release_mutex()
+        provide { std.sys.Process = Cut(left) } { let _ = w.begin([i], "a page", [])? }
+        let begun = left.with_mutex({ mut n => n })
+        provide { std.sys.Process = Cut(left) } { let _ = w.change([Edit { file: "p$i", find: "", replace: "$i\n" }], [], "x")? }
+        let changed = left.with_mutex({ mut n => n })
+        provide { std.sys.Process = Cut(left) } { let _ = w.pack([])? }
+        let sent = left.with_mutex({ mut n => n })
+        let (begins, changes, sends) = (1_000 - begun, begun - changed, changed - sent)
+        most = (std.num.max(most.0, begins), std.num.max(most.1, changes), std.num.max(most.2, sends))
+    }
+    // To begin, to change and to send. It grew with the others once: 47, 24 and 48 with sixteen of them.
+    assert most.0 <= 11 && most.1 <= 21 && most.2 <= 9
+} }
+
+/// The paths of the worktrees git knows about, without their prefix.
+priv fn git_paths(repo: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let out: Vec<str> = []
+    for line in git(repo, ["worktree", "list", "--porcelain"])?.split("\n") {
+        if line.starts_with("worktree ") { out.push(line["worktree ".len()..].clone()) }
+    }
+    out
+}
+
+test "laying out a bench does not prune an owner's worktree that is away" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let (repo, house) = ("$at/repo", "$at/house")
+            std.sys.Fs.make_dir_all(repo)?
+            std.sys.Fs.make_dir_all(house)?
+            let _ = git(repo, ["init", "-qb", "main"])?
+            std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("a\n"))?
+            let _ = git(repo, ["add", "-A"])?
+            let _ = git(repo, ["commit", "-qm", "start"])?
+            // The owner's worktree is on a drive that was unplugged: its folder is gone, its entry is not.
+            let _ = git(repo, ["worktree", "add", "-q", "--detach", "$at/owner-tree", "main"])?
+            let _ = try ran("/tmp", ["mv", "$at/owner-tree", "$at/away"])
+            let commit = git(repo, ["rev-parse", "main"])?
+            lay_out(repo, "$house/bench0", commit)?
+            // Git prints the real path (/private/var/… on a Mac), so compare the end of it.
+            let paths = git_paths(repo)?
+            assert paths.len() == 3 && paths.any({ p => p.ends_with("/repo") }) && paths.any({ p => p.ends_with("/owner-tree") }) && paths.any({ p => p.ends_with("/bench0") })
+            // A bench of ours whose folder was taken away is made good again, without touching theirs.
+            std.sys.Fs.remove_tree("$house/bench0")?
+            lay_out(repo, "$house/bench0", commit)?
+            let paths = git_paths(repo)?
+            assert paths.len() == 3 && paths.any({ p => p.ends_with("/repo") }) && paths.any({ p => p.ends_with("/owner-tree") }) && paths.any({ p => p.ends_with("/bench0") })
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
 }

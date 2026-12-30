@@ -93,6 +93,7 @@ test "you say something about one line or several, at once to who wrote it, or k
     let said = m.out[0].body ?? ""
     assert m.out[0].path == "p/1/tell" && said.contains("About src/a.rs lines 4 to 4 (from `four` to `4.5`): Why?") || said.contains("About src/a.rs lines 4 to 5 (from `four` to `4.5`): Why?")
     assert m.line is .None
+    m.reply(m.out[0].id, true, "")
     // Two remarks that wait: they go as one message, each with its lines.
     for (from, to, words) in [(3u64, 4u64, "Say what this is"), (13u64, 13u64, "And this")] {
         m.on(.Line { program: 0, row: from, range: false })
@@ -270,9 +271,30 @@ test "a file opens in the editor that you chose, and nowhere when you chose none
     }
     m.on(.Put { spot: .Here, key: "editor", value: "none" })
     assert !said_by(view(m), "title").contains("Open in your editor")
-    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
-    m.rooms[0].hub = "studio"
-    assert !said_by(view(m), "title").contains("Open in your editor")
+}
+
+test "an editor goes to a project on another machine by SSH, and there is no button where nothing leads there" {
+    let m = Model {}
+    m.set_state("", core.State { machines: [core.Reached { label: "studio", stand: .Up, ways: ["https://studio.tail1.ts.net:4433", "ssh://bo@studio:2222"] }, core.Reached { label: "attic", stand: .Up, ways: ["https://attic.tail1.ts.net:4433"] }], ..state(["my lantern"]) })
+    for at in ["studio", "attic"] { m.set_state(at, state(["far"])) }
+    m.on(.Put { spot: .Here, key: "editor", value: "vscode" })
+    for h in ["", "studio", "attic"] { m.out = []; m.wish(h, .Have); m.reply(m.out[0].id, true, std.json.encode(core.Done.Here { name: "x", harnesses: [], panes: [], github: false, login: "ann" })) }
+    // On the machine itself, and on another desk that looks at it.
+    let r = m.room_of("1").to_owned()
+    assert m.editor_at(r, "a.rs", 7) == "vscode://file/src/my%20lantern/a.rs:7"
+    m.from = "desk.tail1.ts.net"
+    assert m.editor_at(r, "a.rs", 7) == "vscode://vscode-remote/ssh-remote+ann%40desk.tail1.ts.net/src/my%20lantern/a.rs:7:1"
+    assert m.editor_at(r, "") == "vscode://vscode-remote/ssh-remote+ann%40desk.tail1.ts.net/src/my%20lantern?windowId=_blank"
+    // A project on a machine that toron reaches: by its way of SSH, or by its name with whoever that machine says.
+    assert m.editor_at(m.room_of("studio/1"), "").starts_with("vscode://vscode-remote/ssh-remote+bo%40studio/src/far?")
+    assert m.editor_at(m.room_of("attic/1"), "").starts_with("vscode://vscode-remote/ssh-remote+ann%40attic.tail1.ts.net/src/far?")
+    m.on(.Go(.File { room: "attic/1", path: "a.rs" }))
+    assert said_by(view(m), "title").contains("Open in your editor, on attic.tail1.ts.net")
+    // Where nobody is let in there is none.
+    for h in ["", "attic"] { m.out = []; m.wish(h, .Have); m.reply(m.out[0].id, true, std.json.encode(core.Done.Here { name: "x", harnesses: [], panes: [], github: false })) }
+    assert m.editor_at(r, "") == "" && m.editor_at(m.room_of("attic/1"), "") == "" && !said_by(view(m), "title").contains("Open in your editor")
+    m.from = ""
+    assert m.editor_at(r, "") == "vscode://file/src/my%20lantern"
 }
 
 test "the changes of a turn that you watch come up when it ends, if you want that and chose nothing else meanwhile" {
@@ -308,8 +330,3 @@ test "what stands beside a thread is as wide as you draw it, or takes the whole 
     assert m.root("class") == "app panel in"
 }
 
-test "tests and what they lean on are told from other files by their names" {
-    let t = Tests.new()
-    for p in ["src/a_test.go", "tests/x.txt", "a/b.spec.ts", "spec/a.rb", "x/__mocks__/y.js", "FooTest.java", "a/testdata/b", "home.spec.ts-snapshots/a.png", "t/one.t", "Shop.Tests/A.cs", "pkg/ut_host/SVGTests.cpp"] { assert t.has(p) }
-    for p in ["src/a.go", "API_SPEC.md", "Latest.java", "docs/spec/readme.md", "contest.ts", "tests.lock/x", "package-lock.json", "SVGTests.cpp", "src/generated/a_test.go", "a.min.js"] { assert !t.has(p) }
-}

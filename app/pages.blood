@@ -102,7 +102,7 @@ fn settings(m: Model, at: str, room: str) -> Vec<Node> {
         nav.push(el("button", if key == open && q == "" { "row on" } else { "row" }, [icon(picture), el("span", "grow", [text(name), words("small", "phoneonly", about)]), icon("chevron-right", "phoneonly faint")]).when("click", .Go(.Settings { tab: key.clone() })))
     }
     let kids: Vec<Node> = if q != "" { found(m, q) } else { page_of(m, open, tab, room) }
-    if q == "" && tab == "project" { title = m.room_of(room).name }
+    if q == "" && tab == "project" { title = m.room_of(room).name.clone() }
     if q == "" && tab == "machine" { title = m.machine(room) }
     let body: Vec<Node> = [words("h1", "", if q != "" { "What fits “${m.sift.trim()}”" } else { title })]
     for k in move kids { body.push(k) }
@@ -116,12 +116,12 @@ priv fn found(m: Model, q: str) -> Vec<Node> {
     for (key, _, name, about, _) in pages() {
         let rows: Vec<Node> = []
         for p in prefs() {
-            if p.page != key || p.reach is .Only { continue }
+            if p.page != key || p.reach is .Only || !m.serves(p.key) { continue }
             let all = "$name ${p.name} ${p.about}"
             if p.kind is .Pick(some) { for (_, what) in some { all.push(" $what") } }
             if std.text.lower(all).contains(q) { rows.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) }
         }
-        if key == "keys" { for c in commands() { if std.text.lower("${c.name} shortcut key").contains(q) { rows.push(key_row(m, c)) } } }
+        if key == "keys" { for c in m.keyed_things() { if std.text.lower("${c.name} shortcut key").contains(q) { rows.push(key_row(m, c)) } } }
         if rows.is_empty() && !std.text.lower("$name $about").contains(q) { continue }
         out.push(el("button", "lab go-to", [text(name), icon("chevron-right")]).when("click", .Go(.Settings { tab: key.clone() })))
         for r in move rows { out.push(r) }
@@ -135,20 +135,23 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     if tab == "project" { return project_page(m, m.room_of(room)) }
     if tab == "machine" { return machine_page(m, room) }
     let any = false
-    for p in prefs() { if p.page == open { any = true; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
+    if open == "about" { for n in newer_lines(m) { kids.push(n.clone()) } }
+    for p in prefs() { if p.page == open && m.serves(p.key) { any = open != "about"; kids.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) } }
     if any {
         kids.push(words("p", "faint", match open { "fresh" | "work" => "This holds for every project${if m.hubs.len() > 1 { " on each of your machines" } else { "" }}. A project can have its own: open it under Projects.", _ => "These stay on this device; each of your devices has its own." }))
         return kids
     }
     match open {
         "keys" => {
-            for c in commands() { kids.push(key_row(m, c)) }
+            for c in m.keyed_things() { kids.push(key_row(m, c)) }
             kids.push(words("p", "faint", "Press a key to change it, then the new one. Escape leaves it as it was. Digits answer a question that is open."))
         }
         "agents" => for h in m.hubs {
             if m.hubs.len() > 1 { kids.push(words("h2", "", m.machine(h.label))) }
             let .Some(x) = h.have else { kids.push(el("div", "who", [icon("loader-circle", "spin"), text("Asking")])); continue }
             for one in HARNESSES { for n in harness_card(m, h, x, one) { kids.push(n.clone()) } }
+            kids.push(set_line("GitHub", if x.github { "Signed in" } else { "For repositories of yours, and automations that wait for something there" }, if x.github { stood("ok", "circle-check", "Ready") } else { text("") }))
+            if !x.github { for n in sign_rows(m, h.label, "GitHub", [("github", "Sign in")]) { kids.push(n.clone()) } }
             for one in ["rex", "herd-core", "tmux"] { let there = x.panes.any({ y => y == one }); kids.push(set_line(panes_name(one), "Agents work in its panes, where you can watch and type", if there { stood("ok", "circle-check", "Ready") } else { stood("faint", "circle-dot", "Not there") })) }
         }
         "projects" => {
@@ -157,11 +160,8 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
         }
         "machines" => for n in machines_page(m) { kids.push(n.clone()) }
         "phone" => for n in doors_page(m) { kids.push(n.clone()) }
-        "usage" => {
-            let any = false
-            for (i, t, _) in m.threads() { let r = m.rooms[i]; let took = r.spent(t); if took == "" { continue }; any = true; let (plus, minus) = r.size(t); kids.push(set_line(m.title(r, t), "${r.name}, +$plus -$minus", words("span", "mute num", took))) }
-            if !any { kids.push(words("p", "mute", "Nothing yet.")) }
-        }
+        "health" => for n in m.health_page() { kids.push(n.clone()) }
+        "usage" => for n in m.took_page() { kids.push(n.clone()) }
         "away" => {
             for (i, t, how) in m.threads() {
                 let r = m.rooms[i]
@@ -173,7 +173,7 @@ priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
         _ => {
             for h in m.hubs {
                 let .Some(x) = h.have else { continue }
-                kids.push(set_line(m.machine(h.label), "toron, build ${x.build}", text("")))
+                kids.push(set_line(m.machine(h.label), "toron ${if h.state is .Some(s) { s.version } else { "" }}, build ${x.build}", text("")))
                 kids.push(set_line("Start whenever I sign in", "To ${m.machine(h.label)}: toron and every project it looks after", flip("Start whenever I sign in to ${m.machine(h.label)}", x.boot, .Boot { hub: h.label.clone(), on: !x.boot })))
             }
             kids.push(words("p", "faint", "toron is one program and this page. It sends nothing about you or your code anywhere; your agents talk to their own makers, as they do in a terminal."))
@@ -195,8 +195,16 @@ priv fn harness_card(m: Model, h: Hub, x: Ready, one: str) -> Vec<Node> {
     let key = "card ${h.label} $one"
     let shown = m.open.any({ k => k == key })
     let out: Vec<Node> = [el("div", "set", [mark_of(one), el("button", "grow", [el("span", "named", [text(name), icon("chevron-down", if shown { "turned faint" } else { "faint" })]), words("small", "", about)]).with("aria-expanded", if shown { "true" } else { "false" }).when("click", .Fold(key.clone())), if there { flip("Offer $name", used, .Put { spot: at.clone(), key: "$one/off", value: if used { "yes" } else { "no" } }) } else { stood("faint", "circle-dot", "Not there") }]).keyed(key)]
+    if x.outside.any({ y => y == one }) {
+        out.push(words("p", "small", "Nobody is signed in there, so its agents can't work. Sign in on this page:"))
+        for n in sign_rows(m, h.label, name, CLAUDE[..]) { out.push(n.clone()) }
+    }
     if !shown { return out }
     let kids: Vec<Node> = []
+    if one == "claude" && there && !x.outside.any({ y => y == one }) {
+        kids.push(words("div", "lab", "Sign in as somebody else"))
+        for n in sign_rows(m, h.label, name, CLAUDE[..]) { kids.push(n.clone()) }
+    }
     kids.push(line_of(m, at, "$one/path", "Program", "Where $name is, when it is not the one your terminal finds", "/opt/bin/$one"))
     kids.push(line_of(m, at, "$one/args", "More words at its start", "They go before toron’s own, which win where the two differ", if one == "claude" { "--add-dir ../docs" } else { "" }))
     kids.push(pref_row(m, Pref { page: "agents", reach: .Each, key: "$one/env", name: "Environment", about: "NAME=value, a line each. Not for keys: those belong to a project, where they are kept out of sight", kind: .Long { hint: "HTTPS_PROXY=http://localhost:3128" } }, at))
@@ -239,9 +247,9 @@ priv fn project_page(m: Model, r: Room) -> Vec<Node> {
             if group == "project" { kids.push(words("h2", "", "This project")) }
         }
         kids.push(pref_row(m, p, spot))
-        if p.key == "servers" && m.there(r.hub, r.id, "servers") is .Some(_) {
+        if p.key == "servers" && m.ours(r, "servers") != "" {
             kids.push(set_line("Try them", "Starts each one, asks what it can do, and lets it go again.", if m.trying == r.who { words("span", "small mute", "Trying…") } else { btn("Try", "sm", .TryServers(r.who.clone())) }).keyed("try"))
-            if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")) } }
+            if m.tried_in == r.who { for t in m.tried { kids.push(set_line(t.name, if t.why != "" { "Did not come up: ${t.why}" } else { std.text.join(t.tools, ", ") }, icon(if t.why != "" { "x" } else { "check" })).keyed("tried ${t.name}")); if t.signs != "" { for n in sign_rows(m, r.hub, t.name, [(t.signs.clone(), "Sign in to it")]) { kids.push(n.clone()) } } } }
         }
     }
     kids.push(words("h2", "", "Keys"))
@@ -270,32 +278,6 @@ priv fn moves(m: Model, r: Room) -> Vec<Node> {
     } else if m.far(r.hub) is .Some(x) && x.away {
         out.push(set_line("Go on without ${m.machine(r.hub)}", "For a project that lived here before, when that machine is lost.", btn("It is lost", "sm bad", .Ask { kind: .Sure { title: "Is ${m.machine(r.hub)} lost?", about: "${r.name} goes on here with what it had when it left. What was done over there since is not in it. Should that machine come back, the project ends there.", yes: "It is lost", does: .Move { room: r.who.clone(), to: "", lost: true } }, hub: "", back: false })).keyed("lost"))
     }
-    out
-}
-
-// Keys
-
-/// A shortcut and what sets it.
-priv fn key_row(m: Model, c: Command) -> Node {
-    let now = m.bound(c)
-    let own = m.own("key/${c.id}") is .Some(_)
-    let wait = m.hears == .Some(c.id.clone())
-    let twice = ""
-    for x in commands() { if x.id != c.id && now != "" && m.bound(x) == now { twice = x.name.clone() } }
-    let name: Vec<Node> = [text(c.name)]
-    if own { name.push(tool("rotate-ccw", "${c.name}: as it was", .Unset { spot: .Here, key: "key/${c.id}" }, "undo")) }
-    el("div", "set", [
-        el("span", "grow", [el("span", "named", name), words("small", if twice != "" { "warn" } else { "" }, if twice != "" { "Also: $twice. Only the first one works." } else { "" })])
-        if now != "" && !wait { tool("x", "No key for ${c.name}", .Put { spot: .Here, key: "key/${c.id}", value: "none" }) } else { text("") }
-        el("button", if wait { "keycap on" } else { "keycap" }, if wait { [text("Press a key")] } else { key_words(now) }).with("aria-label", "Key for ${c.name}: ${if now == "" { "none" } else { now }}").when("click", .Hear(c.id.clone()))
-    ]).keyed("key ${c.id}")
-}
-
-/// A key as its caps.
-fn key_words(key: str) -> Vec<Node> {
-    if key == "" { return [words("span", "faint", "none")] }
-    let out: Vec<Node> = []
-    for part in key.split("+") { out.push(words("kbd", "", match part { "mod" => "⌘/Ctrl", "shift" => "⇧", "alt" => "⌥/Alt", "Enter" => "⏎", "ArrowDown" => "↓", "ArrowUp" => "↑", "" => "+", _ => std.text.upper(part) })) }
     out
 }
 

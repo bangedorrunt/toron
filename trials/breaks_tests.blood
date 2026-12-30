@@ -2,30 +2,11 @@
 /// bot, and checks that say nothing.
 namespace trials
 
-/// The app of `h`, which `toron up` starts beside its project.
-priv struct App { house: House, key: str }
-
-/// Brings `h` up as you do, with the app, and answers the app.
-priv fn House.app(h: House) -> App needs { std.sys.Host } fails { Broken } {
-    // The app serves its own page, and everything here goes into its own home.
-    let _ = h.cmd(["down"])
-    if !h.cmd(["up"]).ok { fail Broken { why: "toron up" } }
-    h.hall()?
-}
-priv fn House.hall(h: House) -> App needs { std.sys.Host } fails { Broken } {
-    let door = read("${h.top}/home/.toron/door").trim().split(" ")
-    if door.len() != 2 { fail Broken { why: "no app" } }
-    App { house: House { port: (std.text.parse_u64(door[0]) ?? 0).to_u16(), ..h.clone() }, key: door[1].clone() }
-}
-priv fn App.says(a: App, path: str, body: Option<str> = .None) -> (u64, str) needs { std.sys.Net, std.sys.Fs } {
-    let text = a.house.call(path, body, a.key) catch { Lost.Away => return (0u64, ""), Lost.Refused { code, text } => return (code, text.clone()) }
-    (200u64, text)
-}
 /// What its feed begins with: its state and the world of its first project.
-priv fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     defer { let _ = try std.sys.Net.close(move fd) }
-    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "no feed" } }
+    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail broken("no feed") }
     let all = std.bytes.Bytes.new()
     let state = core.State { name: "", projects: [], machines: [] }
     // It says something every now and then, also when there is nothing.
@@ -36,14 +17,12 @@ priv fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fa
         // The last one is on its way.
         for i in 0..lines.len() - 1 {
             let l = lines[i].trim().clone()
-            if l.starts_with("0 {") { state = std.json.decode<core.State>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no state: $l" } } }
-            if l.starts_with("1 {\"by\"") { return (state, std.json.decode<core.Snapshot>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no world: $l" } }) }
+            if l.starts_with("0 {") { state = std.json.decode<core.State>(l[2..]) catch { std.json.Bad { .. } => fail broken("no state: $l") } }
+            if l.starts_with("1 {\"by\"") { return (state, std.json.decode<core.Snapshot>(l[2..]) catch { std.json.Bad { .. } => fail broken("no world: $l") }) }
         }
     }
-    fail Broken { why: "its feed says: ${std.text.from_utf8_lossy(all.view_of())}" }
+    fail broken("its feed says: ${std.text.from_utf8_lossy(all.view_of())}")
 }
-/// Its project as it is at the door it has now.
-priv fn House.now_at(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
 priv fn wants(to: u64, text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
 
 /// The app of `a` reaches the one of `b` as the machine `there`: what Rex does otherwise is only a port and a key.
@@ -55,6 +34,16 @@ priv fn linked(a: House, b: House) -> bool needs { std.sys.Host } fails { Broken
         near.says("/m/there/p/1/world").0 == 200
     })
 }
+
+test "a house's programs do not see the terminal that the plays run in" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    // As the surroundings of a play started inside somebody's Rex, tmux or Herdr-Core.
+    for word in ["REX_SERVER=/outer", "REX_BLOCK=block:outer", "REX_BIN_DIR=/outer/bin", "TMUX=/outer,1,0", "HC_TERMINAL_ID=outer"] { h.vars.push(word.clone()) }
+    let said = h.run(["env"]).said
+    assert said.contains("TORON_PATH=1")
+    for k in ["REX_SERVER", "REX_BLOCK", "REX_BIN_DIR", "TMUX", "HC_TERMINAL_ID"] { assert !said.contains("$k=") }
+} }
 
 test "words that another machine refuses are not lost without a word" { provide { std.sys.Host } {
     let a = House.new()?

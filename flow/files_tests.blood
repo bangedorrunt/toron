@@ -1,0 +1,20 @@
+/// What a file is, by its name alone, as t3code has it and as toron uses it.
+namespace flow
+
+test "tests and what they lean on are told from other files by their names" {
+    let t = Tests.new()
+    for p in ["src/a_test.go", "tests/x.txt", "a/b.spec.ts", "spec/a.rb", "x/__mocks__/y.js", "FooTest.java", "a/testdata/b", "home.spec.ts-snapshots/a.png", "t/one.t", "Shop.Tests/A.cs", "pkg/ut_host/SVGTests.cpp"] { assert t.has(p) }
+    for p in ["src/a.go", "API_SPEC.md", "Latest.java", "docs/spec/readme.md", "contest.ts", "tests.lock/x", "package-lock.json", "SVGTests.cpp", "src/generated/a_test.go", "a.min.js"] { assert !t.has(p) }
+}
+
+test "locks and generated files are told from code by their names" {
+    let t = Tests.new()
+    for p in ["Cargo.lock", "package-lock.json", "src/generated/a.rs", "public/bundle.min.js", "wire_gen.go", "src/a.js.map"] { assert t.made(p) }
+    for p in ["src/a.go", "a/b.rs", "Cargo.toml", "daemon/works.blood"] { assert !t.made(p) && !t.has(p) }
+}
+
+test "docs are told from the files a check holds" {
+    let t = Tests.new()
+    for p in ["README.md", "CHANGELOG.md", "a/b.txt", "docs/spec.rst", "LICENSE"] { assert t.doc(p) }
+    for p in ["src/a.go", "words.rs", "a.json", "Cargo.toml", "daemon/works.blood"] { assert !t.doc(p) }
+}

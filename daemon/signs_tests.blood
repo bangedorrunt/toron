@@ -1,0 +1,32 @@
+namespace toron
+
+test "of what a program prints when somebody signs in only its own address and code are shown" {
+    let hosts: Vec<str> = ["claude.ai", "anthropic.com"]
+    let said = unpainted("\u{1b}[2mGo to \u{1b}[0m\u{1b}]8;;https://claude.ai/no\u{7}https://claude.ai/yes?a=b&c=d\u{1b}]8;;\u{1b}\\.\nor (https://platform.anthropic.com/x).")
+    assert !said.contains("\u{1b}") && link_in(said, hosts) == "https://claude.ai/yes?a=b&c=d"
+    // What only looks like it is none.
+    for bad in ["https://claude.ai.evil.example/x", "https://claude.ai@evil.example/x", "https://evilclaude.ai/x", "http://claude.ai/x", "https://evil.example/https://claude.ai/", "https://evil.example\\.claude.ai/", ""] { assert link_in(bad, hosts) == "" }
+    assert link_in("(https://platform.anthropic.com/x).", hosts) == "https://platform.anthropic.com/x"
+    assert code_in("! First copy your one-time code: AB12-CD34\nOpen") == "AB12-CD34" && code_in("one-time code: $(rm x)") == "" && code_in("no code") == ""
+}
+
+test "who speaks for a server is found where the standard says" {
+    assert named_by("HTTP/1.1 401 No\nwww-authenticate: Bearer realm=\"x\", resource_metadata=\"https://a.example/of\", scope=\"y\"\n") == "https://a.example/of"
+    assert named_by("WWW-Authenticate: Bearer resource_metadata=https://a.example/of, x=y") == "https://a.example/of" && named_by("WWW-Authenticate: Basic") == "" && named_by("WWW-Authenticate: Bearer resource_metadata=\"file:///etc/x\"") == ""
+    assert parted("https://a.example/b/c/?d=e") == ("https://a.example", "/b/c") && parted("https://a.example") == ("https://a.example", "")
+    assert described_at("https://w.example/a/")[0] == "https://w.example/.well-known/oauth-authorization-server/a" && described_at("https://w.example").len() == 2
+    for bad in ["ftp://x", "http://far.example/mcp", "https://", "https://a b", "https://me@x.example"] { assert !web_address(bad) }
+    assert web_address("http://localhost:9/mcp") && web_address("https://x.example/mcp")
+}
+
+test "what a page led to counts only when it answers this very question" {
+    assert answer_to("http://localhost:7717/signed?code=a%2Fb+c&state=s1#x", "s1") == .Some("a/b c") && answer_to("code=z&state=s1", "s1") == .Some("z")
+    assert answer_to("error=access_denied&state=s1", "s1") == .Some("") && answer_to("code=z&state=s2", "s1") is .None && answer_to("code=z", "s1") is .None && answer_to("", "s1") is .None
+}
+
+test "what stands in an address comes out of it as it went in" {
+    let all = ""
+    for b in 1..127u32 { std.text.push_char(mut all, std.text.Char(b)) }
+    all.push("äöü 漢字 🦀 a+b&c=d%zz%")
+    assert unpercent(percent(all)) == all && std.bytes.of_str(percent(all)).all({ b => b > ' ' && b < 127 && b != '&' && b != '=' && b != '+' })
+}

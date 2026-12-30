@@ -29,7 +29,13 @@ function run([app, out]) {
   const find = text => words.find(w => w[0].includes(text))
   const sees = (name, ...texts) => { until(() => { look(name); n--; return texts.every(find) }, 15); n++; for (const t of texts) need(`${name}: "${t}" is on the screen`, find(t), words.map(w => w[0]).join(' | ')) }
   const hand = (kind, x, y) => { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, { x, y }, $.kCGMouseButtonLeft)); delay(0.1) }
-  const press = text => { const w = find(text); if (w) for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
+  // Where the words stand now: look until they are read on the picture, or fail by name.
+  const spot = text => {
+    until(() => { look('press'); n--; return find(text) }, 15); n++
+    if (!find(text)) { need(`press: "${text}" is on the screen`, false, words.map(w => w[0]).join(' | ')); throw new Error(`"${text}" is not on the screen to press`) }
+    return find(text)
+  }
+  const press = text => { const w = spot(text); for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
   const events = Application('System Events'), mine = () => events.processes.byName('toron-app')
 
   // A home of its own, with Rex where Rex puts itself, and a project that toron 2.1.0 kept.
@@ -49,6 +55,7 @@ done
 
   // Opened from a shell in some pane, whose words are not for toron.
   const opens = () => sh('REX_BLOCK=block:7 PATH=$2/private:$PATH open --env HOME=$2/house $1', app, work)
+  try {
   opens()
   need('toron is up by itself', until(up, 30))
   need('the app is there', run_('pgrep -x toron-app'))
@@ -73,13 +80,10 @@ done
   need('nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
   press('Light the first lamp')
   sees('thread', 'is lit')
-  const said = find('is lit')
-  if (said) {
-    const [, x, y, w] = said
-    hand($.kCGEventMouseMoved, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDown, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDragged, x, y); hand($.kCGEventLeftMouseDragged, x + w / 2 + 30, y); hand($.kCGEventLeftMouseUp, x + w / 2 + 30, y)
-    events.keystroke('c', { using: 'command down' }); delay(0.5)
-    need('its words are marked and copied', /^Lamp \d is lit\.$/.test(run_('pbpaste')), run_('pbpaste'))
-  }
+  const [, x, y, w] = spot('is lit')
+  hand($.kCGEventMouseMoved, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDown, x - w / 2 - 4, y); hand($.kCGEventLeftMouseDragged, x, y); hand($.kCGEventLeftMouseDragged, x + w / 2 + 30, y); hand($.kCGEventLeftMouseUp, x + w / 2 + 30, y)
+  events.keystroke('c', { using: 'command down' }); delay(0.5)
+  need('its words are marked and copied', /^Lamp \d is lit\.$/.test(run_('pbpaste')), run_('pbpaste'))
   press('lantern /')
   sees('title', 'Rename')
   events.keyCode(53); delay(0.5)
@@ -93,7 +97,9 @@ done
   opens()
   sees('again', 'lantern', 'Light the first lamp')
   need('still nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
-  quits()
-  for (const p of ['lantern', 'attic']) run_('cd $2 && $1/Contents/MacOS/toron down', app, `${work}/${p}`)
   if (bad.length) throw new Error(`${bad.length} did not work`)
+  } finally {
+    quits()
+    for (const p of ['lantern', 'attic']) run_('cd $2 && $1/Contents/MacOS/toron down', app, `${work}/${p}`)
+  }
 }

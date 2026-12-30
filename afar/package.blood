@@ -1,0 +1,6 @@
+/// A real toron and a real browser with a line between them that breaks: toron freezes, dies and comes back. It wants
+/// what `seen` wants, and TORON, the program to try.
+Package {
+    name: "afar"
+    deps: [Dep { name: "seen", source: .Path { path: "../seen" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }, Dep { name: "trials", source: .Path { path: "../trials" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }, Dep { name: "core", source: .Path { path: "../core" } }]
+}

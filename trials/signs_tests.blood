@@ -1,0 +1,119 @@
+/// Signing in from the app, with programs and servers that are made up here: what you are shown, what gets back to them,
+/// and that toron keeps to itself what it is given.
+namespace trials
+
+fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Stdio, std.sys.Net } {
+    let none = core.Signing { to: to.clone(), step: "" }
+    let (s, _) = a.feed() catch { _ => return none }
+    for x in s.signs { if x.to == to { return x.clone() } }
+    none
+}
+priv fn App.has_now(a: App) -> core.Done needs { std.sys.Net, std.sys.Fs } { std.json.decode<core.Done>(a.says("/wish", .Some(std.json.encode(core.Wish.Have))).1) ?? core.Done.Past }
+priv fn App.tries(a: App) -> Vec<core.Tried> needs { std.sys.Net, std.sys.Fs } { std.json.decode<Vec<core.Tried>>(a.says("/p/1/servers", .Some("")).1) ?? [] }
+priv fn part_of_address(url: str, name: str) -> str { let all = url.split("$name="); if all.len() < 2 { "" } else { all[1].split("&")[0].clone() } }
+fn App.asks(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Fs } { let _ = a.says("/wish", .Some(std.json.encode(w))) }
+
+test "you sign in to Claude Code from the app: its own page is shown, and what that gives you goes back to it" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in\n--version) echo '2.1.357 (Claude Code)';;\n'auth status --json') if [ -e '${h.top}/in' ]; then echo '{ \"loggedIn\": true }'; else echo '{ \"loggedIn\": false }'; exit 1; fi;;\n'auth login --claudeai') printf '\\033[2mOpening your browser. Else go to https://evil.example/x or\\033[0m \\033]8;;x\\007https://claude.ai/oauth/authorize?code=true&state=s\\033]8;;\\007\\n'; printf 'Paste the code here: '; read -r c; if [ \"$$c\" = right ]; then touch '${h.top}/in'; else echo 'That code is not right.' >&2; exit 1; fi;;\nesac\n")?
+    let a = h.app()?
+    assert a.has_now() is .Here { harnesses, outside, .. } && harnesses.contains("claude") && outside == ["claude"]
+    a.asks(.Sign { to: "claude" })
+    assert until(10_000, { => a.signs("claude").step == "open" })
+    let x = a.signs("claude")
+    assert x.url == "https://claude.ai/oauth/authorize?code=true&state=s" && x.paste && x.code == ""
+    // A wrong one, in its own words; then once more.
+    a.asks(.Sign { to: "claude", say: "wrong" })
+    assert until(10_000, { => a.signs("claude").step == "no" }) && a.signs("claude").why == "That code is not right."
+    a.asks(.Sign { to: "claude" })
+    assert until(10_000, { => a.signs("claude").step == "open" })
+    a.asks(.Sign { to: "claude", say: " right\n" })
+    assert until(10_000, { => a.signs("claude").step == "in" })
+    assert a.has_now() is .Here { outside, .. } && outside.is_empty()
+    // It is over, and nothing of it stays.
+    assert until(15_000, { => a.signs("claude").step == "" }) && !runs("/", [], ["grep", "-rls", "right", "${h.top}/home/.toron"]).ok
+} }
+
+test "you sign in to GitHub from the app with the code it shows, and one that you stop is over" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    program("${h.top}/bin/gh", "#!/bin/sh\ncase \"$$*\" in\n'auth login '*) echo '! First copy your one-time code: AB12-CD34' >&2; echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2; while [ ! -e '${h.top}/yes' ]; do sleep 0.2; done;;\n'auth setup-git '*) touch '${h.top}/pushes';;\n'auth token') [ -e '${h.top}/yes' ] && echo t;;\nesac\n")?
+    let a = h.app()?
+    a.asks(.Sign { to: "github" })
+    assert until(10_000, { => a.signs("github").step == "open" })
+    let x = a.signs("github")
+    assert x.code == "AB12-CD34" && x.url == "https://github.com/login/device" && !x.paste
+    a.asks(.Sign { to: "github", say: "stop" })
+    assert until(10_000, { => a.signs("github").step == "" && h.pids("bin/gh").is_empty() }) && !there("${h.top}/pushes")
+    a.asks(.Sign { to: "github" })
+    assert until(10_000, { => a.signs("github").step == "open" })
+    write("${h.top}/yes", "")?
+    // What lands can be pushed with that from then on.
+    assert until(10_000, { => a.signs("github").step == "in" }) && there("${h.top}/pushes")
+} }
+
+/// A curl that plays a server with tools at `tools.example`, and `who.example`, who speaks for it. What it was asked goes
+/// into a file, a line each.
+fn House.tools_elsewhere(h: House) needs { std.sys.Host } fails { Broken } {
+    program("${h.top}/bin/curl", "#!/bin/sh
+way=$$(cat /dev/fd/3)
+url=$$(printf '%s\\n' \"$$way\" | sed -n 's/^url = \"\\(.*\\)\"$$/\\1/p')
+who=$$(printf '%s\\n' \"$$way\" | sed -n 's/^header = \"Authorization: Bearer \\(.*\\)\"$$/\\1/p')
+said=
+case \"$$way\" in *data-binary*) said=$$(cat);; esac
+printf '%s [%s] %s\\n' \"$$url\" \"$$who\" \"$$said\" >> '${h.top}/asked'
+is() { printf 'HTTP/1.1 %s\\r\\nContent-Type: application/json\\r\\n%s\\r\\n%s' \"$$1\" \"$$3\" \"$$2\"; }
+case $$url in
+https://tools.example/mcp)
+  case $$who in good-*) ;; *) is '401 Unauthorized' '' 'WWW-Authenticate: Bearer error=\"none\", resource_metadata=\"https://tools.example/said/of/it\"\r\n'; exit;; esac
+  case $$said in
+  *tools/list*) is '200 OK' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"look\",\"inputSchema\":{\"type\":\"object\"}}]}}';;
+  *) is '200 OK' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}';;
+  esac;;
+https://tools.example/said/of/it) is '200 OK' '{\"resource\":\"https://tools.example/mcp\",\"authorization_servers\":[\"https://who.example/a\"],\"scopes_supported\":[\"read\",\"write\"]}';;
+https://who.example/.well-known/oauth-authorization-server/a) is '200 OK' '{\"issuer\":\"https://who.example/a\",\"authorization_endpoint\":\"https://who.example/a/yes\",\"token_endpoint\":\"https://who.example/a/token\",\"registration_endpoint\":\"https://who.example/a/new\",\"code_challenge_methods_supported\":[\"S256\"]}';;
+https://who.example/a/new) is '201 Created' '{\"client_id\":\"c-1\"}';;
+https://who.example/a/token)
+  case $$said in
+  *grant_type=authorization_code*code=the%20code%2F1*) is '200 OK' '{\"access_token\":\"good-1\",\"refresh_token\":\"more-1\",\"expires_in\":62}';;
+  *grant_type=refresh_token*refresh_token=more-1*) is '200 OK' '{\"access_token\":\"good-2\",\"refresh_token\":\"more-2\",\"expires_in\":3600}';;
+  *) is '400 Bad Request' '{\"error\":\"invalid_grant\"}';;
+  esac;;
+*) is '404 Not Found' '';;
+esac
+")?
+}
+
+test "you sign in to an MCP server from the app, agents use it as you, and nobody but toron sees with what" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    h.tools_elsewhere()?
+    let a = h.app()?
+    let at = "https://tools.example/mcp"
+    let _ = a.says("/mark", .Some(std.json.encode(core.Mark { key: core.set_key(1, "servers"), value: "=far: $at" })))
+    assert until(20_000, { => a.tries().len() == 1 }) && a.tries()[0].signs == at && a.tries()[0].tools.is_empty()
+    a.asks(.Sign { to: at.clone() })
+    assert until(15_000, { => a.signs(at).step == "open" })
+    let url = a.signs(at).url
+    assert url.starts_with("https://who.example/a/yes?response_type=code&client_id=c-1&") && url.contains("resource=https%3A%2F%2Ftools.example%2Fmcp") && url.contains("scope=read%20write") && url.contains("code_challenge_method=S256")
+    // Somebody else's answer counts for nothing; the one to this very question does, without your cookie.
+    assert a.hears("GET /signed?code=x&state=${"0".repeat(32)} HTTP/1.1\r\nHost: localhost:${a.house.port}")?.contains(" 404 ") && a.signs(at).step == "open"
+    assert a.hears("GET /signed?code=the%20code%2F1&state=${part_of_address(url, "state")} HTTP/1.1\r\nHost: localhost:${a.house.port}")?.contains(" 200 ")
+    assert until(15_000, { => a.signs(at).step == "in" })
+    // Who asked for the code is who has it now.
+    let word = read("${h.top}/asked").split("code_verifier=")[1].split("&")[0].clone()
+    let sum = std.crypto.sha256(std.bytes.of_str(word))
+    assert part_of_address(url, "code_challenge") == std.enc.base64_str(sum[..], .UrlNoPad)
+    assert a.tries()[0].tools == ["look"]
+    // What it was given is over soon: another one is asked for, once, and used from then on.
+    rest(2500)
+    let two = a.tries()
+    let last = read("${h.top}/asked")
+    assert two[0].tools == ["look"] && last.contains("[good-2]") && last.split("grant_type=refresh_token").len() == 2 && a.tries()[0].tools == ["look"]
+    // It lies where only you read it, and no page is told.
+    let lies = runs("/", [], ["grep", "-rl", "good-2", "${h.top}/home/.toron"]).said.trim()
+    assert lies.contains("/mcp/") && !lies.contains("\n") && runs("/", [], ["ls", "-l", lies.clone()]).said.starts_with("-rw------- ")
+    let (s, _) = a.feed()?
+    assert !std.json.encode(s).contains("good-") && !a.says("/p/1/world").1.contains("good-")
+} }

@@ -26,7 +26,7 @@ fn found_places(home: str) -> Vec<core.Found> needs { std.sys.Fs } { (try std.js
 
 /// What others may know of this project.
 pub fn House.as_place(h: House) -> core.Place {
-    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail(), term: h.term, waits: [short_word(x) for x in h.hands.needs] }
+    core.Place { place: h.place.clone(), name: std.path.file_name(h.repo) ?? "project", captains: [s.name.clone() for s in h.world.seats if s.role is .Captain && !(s.at is .Gone)], mail: h.world.mail(), term: h.term, waits: [short_word(x) for x in h.hands.needs], version: core.VERSION, rests: !h.world.seats.any({ s => s.at is .Busy }) }
 }
 
 /// As much of it as fits a notice.
@@ -86,7 +86,7 @@ fn House.others(h: House, seat: u64) -> str needs { std.sys.Fs } {
 /// What an app says to those on other machines: when something here last needed somebody, when something was last
 /// done, what waits in its projects, and which there are.
 @derive(std.Json)
-struct Standing { need: i64, done: i64 = 0, waits: Vec<str> = [], places: Vec<core.Found> = [] }
+struct Standing { need: i64, done: i64 = 0, waits: Vec<str> = [], places: Vec<core.Found> = [], version: str = "" }
 
 /// What came back from the project at `from`.
 @derive(std.Json)
@@ -209,7 +209,7 @@ pub fn out() -> u8 needs { std.sys.Host } {
         }
         let there = if who is .Some(m) && m.name != "" { m.name.clone() } else { w.label.clone() }
         let c = door_at("$home/door") ?? return 1
-        let back = core.Returned { from: there, why, words: core.words_in(std.json.decode<core.In>(w.body) ?? .Halt("")) }
+        let back = core.Returned { from: there, why, words: core.words_in(core.inputs(w.body) ?? []) }
         if (try c.call("POST", "/mark", std.json.encode(core.Mark { key: "back/$name", value: std.json.encode(back) }))) is .Ok(_) { let _ = try std.sys.Fs.remove("$home/run/out/$name") }
     }
     0

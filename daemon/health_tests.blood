@@ -1,0 +1,48 @@
+namespace toron
+
+test "how a machine is is read from what its own programs print, on Linux and on a Mac" {
+    assert busy_in(" 17:14:02 up 6 days,  2:03,  1 user,  load average: 2.41, 1.90, 1.55") == .Some(2.41)
+    assert busy_in("17:14  up 6 days, 2:03, 3 users, load averages: 3.02 2.77 2.70") == .Some(3.02) && busy_in("no such thing") is .None
+    assert disk_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 971350180 400000 500000000 1% /System/Volumes/Data") == .Some((971_350_180, 500_000_000)) && disk_in("df: no") is .None
+    assert meminfo("MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:    9000000 kB\n") == (16_000_000, 7_000_000)
+    assert vm_stat("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:       100.\nPages active:      1000.\nPages wired down:   500.\nPages occupied by compressor:  100.\n") == 25_600
+}
+
+test "what an agent takes is what all its programs take together, and nobody else's" {
+    let all = programs_in("  10  1  0.5  1000\n 11 10 50.0 20000\n 12 11 100,5 3000\n 13  1 99.0 9000\nnonsense\n 14 12  0.0  7\n")
+    assert all.len() == 5
+    let r = under(all, 10)
+    assert r.programs == 4 && r.memory == 24_007 && (r.load * 100.0 + 0.5).floor().to_i64() == 151
+    assert under(all, 99).programs == 0
+}
+
+test "what nobody needs goes: files that no message names, and what was built where nobody works" {
+    provide { std.sys.Host } {
+        let repo = ran("/tmp", ["mktemp", "-d"])?
+        defer { let _ = try std.sys.Fs.remove_tree(repo) }
+        let house = "$repo/.toron"
+        for d in ["$house/files", "$house/bench0", "$house/bench1"] { std.sys.Fs.make_dir_all(d)? }
+        for b in ["bench0", "bench1"] {
+            git("$house/$b", ["init", "-q"])?
+            std.sys.Fs.write("$house/$b/.gitignore", std.bytes.of_str("out\n"))?
+            std.sys.Fs.write("$house/$b/kept.txt", std.bytes.of_str("by hand"))?
+            std.sys.Fs.make_dir_all("$house/$b/out")?
+            std.sys.Fs.write("$house/$b/out/big", std.bytes.of_str("0123456789".repeat(20_000)))?
+        }
+        for x in ["a-named.png", "b-typed.png", "c-old.png", "d-new.png"] { std.sys.Fs.write("$house/files/$x", std.bytes.of_str("x"))? }
+        for x in ["a-named.png", "b-typed.png", "c-old.png"] { ran("/", ["touch", "-t", "202601010000", "$house/files/$x"])? }
+        std.sys.Fs.write("$house/log", std.bytes.of_str("{\"text\":\"![a](/x/.toron/files/a-named.png)\"}"))?
+        std.sys.Fs.write("$house/typed", std.bytes.of_str("see b-typed.png"))?
+        // Somebody is at work in the second copy.
+        let at_work = std.sys.Fs.open("$house/bench1.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move at_work)
+        std.sys.Fs.lock(at_work, .ExclusiveNonBlocking)?
+        assert loose_in(house) >= 390
+        let gone = clear_away(repo)
+        assert gone >= 195 && gone < 390
+        for (x, stays) in [("files/a-named.png", true), ("files/b-typed.png", true), ("files/c-old.png", false), ("files/d-new.png", true), ("bench0/out", false), ("bench0/kept.txt", true), ("bench1/out/big", true)] { assert "$x ${there("$house/$x")}" == "$x $stays" }
+        // Without its record nothing is known to be needless.
+        std.sys.Fs.remove("$house/log")?
+        assert unnamed(house, now_ms() + 100 * DAY_MS).is_empty()
+    }
+}

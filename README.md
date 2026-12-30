@@ -12,7 +12,10 @@ To get it, take the program for your machine (`darwin_arm64`, `linux_amd64` or `
     curl -fL -o toron "$from/toron-darwin_arm64" && chmod +x toron
     curl -fL "$from/toron-web.tar.gz" | tar xz
 
-`SHA256SUMS` there has the sums. With Blood 0.0.19 and Clang 19 or newer, `tools/build.sh` builds the same from here.
+`SHA256SUMS` there has the sums. A newer one comes from the app itself (Settings, About) or with `toron newer`: it is held
+against its sums, tried beside the one you have with a copy of what your projects wrote down, and put in its place. If it does
+not come up the one before is back in a moment, and `toron newer back` puts it back whenever you like.
+ With Blood 0.0.19 and Clang 19 or newer, `tools/build.sh` builds the same from here.
 
 There you add a project (a new one, a folder, a clone from GitHub, or one on another machine), give it a captain and
 say what you want. The captain splits it up, its crew does it, and you are asked only what they cannot settle. The app
@@ -95,6 +98,8 @@ https address and its headers, with `$KEY` where a key of the project belongs. t
 and keeps their keys to itself; agents see no server of another project, and none that their harness is set up with
 otherwise. What an agent does through one is beyond what toron can undo.
 
+A page keeps what it had: it opens while toron is away too, and what you say then goes by itself once toron answers.
+
 **Automations** have a captain do something again and again: on days at a time, every so often, once, or by a cron line,
 by the clocks of a place you name, also when those change. Each time is an ask like any other, in a new thread or all in
 one, so it can show you its plan first, waits for a limit and never moves to a model you did not name. A time that comes
@@ -133,7 +138,9 @@ offline, or as away with its machine. When its program, its terminal or the mach
 without a word to its model. Rex and Herdr-Core bring it back in its old pane; for Rex, `toron doctor` shows the line that its
 settings need. Closing the pane of an agent with nothing to do sends it away, like `toron away NAME`; `toron go NAME`, or
 something to do, brings it back. A captain can do both with its own crew, and work goes to whoever is there first.
-When toron itself dies while the app is closed, an agent brings it back; `.toron/up.log` says when it began and why it ended.
+When toron itself dies while the app is closed, an agent brings it back; `.toron/diary` says when it began, what it did and why it ended, and never grows past
+two files of half a megabyte. The app writes one as well, in `~/.toron`, also when a page of it breaks on a phone; **Settings, How
+they are** shows the end of both.
 
 A crew can have three more, one of each, on any harness and model: they are there from the start and build nothing. The
 **adviser** is asked before the captain does what is hard to take back. The **verifier** uses what is done the way you would,
@@ -212,6 +219,9 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     /tmp/trials leads ./toron                somebody from outside who leads it from where it began, meanwhile
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
+
+When t3code has newer changes, run `beside T3CODE follow` with your folder of t3code to see which of them may touch
+which row of `PARITY.md`; go through the rows it names and either bring the part here or say why not.
 
 What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,
 and by the random runs above.

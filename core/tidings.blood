@@ -36,17 +36,19 @@ pub fn World.needs_you(w: World) -> Vec<(str, str)> {
 pub fn Tidings.over(mut t: Tidings, w: World) -> Vec<str> {
     let out: Vec<str> = []
     let asks = std.mem.take(mut t.open)
+    // A world from before has less in it: what was looked at stays looked at, and what is not there yet is not over.
     for a in t.asks..w.asks.len() { if w.asks[a].parent is .None && w.asks[a].from is .None && !(w.asks[a].kind is .Note) && w.asks[a].to != .Some(YOU) { asks.push(a) } }
-    t.asks = w.asks.len()
+    t.asks = std.num.max(t.asks, w.asks.len())
     for a in asks {
-        if w.open(a) { t.open.push(a); continue }
+        if a >= w.asks.len() || w.open(a) { t.open.push(a); continue }
         if !(w.asks[a].end is .Paid { .. }) || t.yours.contains(a) || w.quiet(a, .None) || w.jobs.any({ j => j.head == a || j.links.any({ l => l.ask == a }) }) { continue }
         out.push("${if t.vain.contains(a) { "It could not be done" } else { "Done" }}: ${w.asks[a].text.split("\n")[0]}")
     }
     let runs = std.mem.take(mut t.runs)
     for j in t.jobs..w.jobs.len() { runs.push(j) }
-    t.jobs = w.jobs.len()
+    t.jobs = std.num.max(t.jobs, w.jobs.len())
     for j in runs {
+        if j >= w.jobs.len() { t.runs.push(j); continue }
         let run = w.jobs[j].run
         match run.over {
             .None => t.runs.push(j)

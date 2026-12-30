@@ -21,6 +21,26 @@ pub fn feed(handle: u64, line: [u8]) -> bool {
     p.model.feed(std.text.from_utf8_lossy(line))
 }
 
+/// Which build of toron this page is from.
+@export("page_made")
+pub fn made_by(handle: u64, build: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.made = std.text.from_utf8_lossy(build)
+    true
+}
+
+/// All that is known here, for `recall` when the page is opened again.
+@export("page_saved")
+pub fn saved(handle: u64) -> u32 { says(handle, { p => p.model.saved() }) }
+
+@export("page_recall")
+pub fn recall(handle: u64, text: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.recall(std.text.from_utf8_lossy(text))
+}
+
 /// Where the feed goes on after a break.
 @export("page_spot")
 pub fn spot(handle: u64) -> u32 { says(handle, { p => p.model.spot() }) }
@@ -90,6 +110,15 @@ pub fn hear(handle: u64, path: [u8], line: [u8]) -> bool {
     true
 }
 
+/// Says which machine it is that this page came from, when it is not this one.
+@export("page_from")
+pub fn from(handle: u64, host: [u8]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.from = std.text.from_utf8_lossy(host)
+    true
+}
+
 /// Says what time it is, in Unix milliseconds.
 @export("page_clock")
 pub fn clock(handle: u64, now: f64) -> bool {
@@ -105,7 +134,9 @@ pub fn zone(handle: u64, name: [u8], hours: [u8], turns: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
     p.model.zone = std.text.from_utf8_lossy(name)
-    p.model.twelve = std.text.from_utf8_lossy(hours) == "12"
+    let of = std.text.from_utf8_lossy(hours)
+    p.model.twelve = of.starts_with("12")
+    p.model.apple = of.ends_with("apple")
     p.model.clock = flow.Zone.told(std.text.from_utf8_lossy(turns))
     true
 }
@@ -119,7 +150,8 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
     let name = std.text.from_utf8_slice(name) ?? return false
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    if name == "input" { p.shown = std.mem.replace(mut p.shown, Node.Text("")).typed(place.view_of(), value) }
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "open" => .Open(""), "sends" => .Sends, "unrest" => .Over(.None), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
     p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "file", "linked", "ref", "run", "aside"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
@@ -129,6 +161,7 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8]) -> bool {
 pub fn change(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.readies()
     let now = view(p.model)
     p.reply = diff(p.shown, now)
     p.shown = move now
@@ -154,29 +187,40 @@ pub fn reply(handle: u64, id: u32, ok: bool, text: [u8]) -> bool {
     true
 }
 
-/// What should still be here when the page is opened again, as text for `kept`.
+/// The page comes into sight, or goes out of it.
+@export("page_sight")
+pub fn sight(handle: u64, on: bool) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
+    defer { std.hot.box_put<Page>(handle, move p) }
+    p.model.sight(on)
+    true
+}
+
+/// What should still be here when the page is opened again: the pieces that changed. Empty when there are none.
 @export("page_keep")
 pub fn keep(handle: u64) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return 0u32 }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.reply = p.model.keep()
+    let all = p.model.keeps()
+    p.reply = if all.is_empty() { "" } else { std.json.encode(all) }
     p.reply.len().to_u32()
 }
 
-/// What another window of the same browser keeps by now.
+/// A piece that another window of the same browser changed.
 @export("page_beside")
 pub fn beside(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.beside(std.json.decode_bytes<Kept>(text) ?? return false)
+    p.model.beside(std.json.decode_bytes<Piece>(text) ?? return false)
     true
 }
 
+/// All that was kept, piece by piece.
 @export("page_kept")
 pub fn kept(handle: u64, text: [u8]) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.again(std.json.decode_bytes<Kept>(text) ?? return false)
+    p.model.again(std.text.from_utf8_lossy(text))
     true
 }
 

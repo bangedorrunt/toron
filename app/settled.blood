@@ -59,7 +59,7 @@ priv fn settled_in(m: Model, r: Room) -> Vec<Node> {
         kids.push(words("p", "mute", "By hand or by a program of its own. No check of toron's stood in front of it, and nobody was asked.").keyed("pastsay"))
         for x in past { kids.push(x.clone()) }
     }
-    for p in prefs() { if p.key == "reader" { kids.push(pref_row(m, p, .Project(r.who.clone()))) } }
+    for p in prefs() { if p.key == "reader" || p.key == "proof" { kids.push(pref_row(m, p, .Project(r.who.clone()))) } }
     if d.shown > 0 { kids.push(words("p", "faint", "So far: ${count(d.shown, "line", "lines")} shown, ${d.turned} turned round, ${d.fine} fine with you.").keyed("count")) }
     kids
 }

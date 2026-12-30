@@ -1,0 +1,395 @@
+/// Trying the checks of landed work one place at a time, in a real repository.
+namespace toron
+
+/// A repository whose landed change has three hunks in `a.rs`, a house whose log names it, and the
+/// `weak-job` the running toron would write for it.
+priv fn case(move check: str, move project: str) -> (str, str, str) needs { std.sys.Host } fails { Refused, std.sys.IoError } {
+    let at = ran("/tmp", ["mktemp", "-d"])?
+    let repo = "$at/repo"
+    let house = "$at/house"
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-q", "-b", "main"])?
+    std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("a\nx\nb\ny\nc\n"))?
+    if project != "" { std.sys.Fs.write("$repo/.toron-check", std.bytes.of_str(project))? }
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("A\nx\nB\ny\nC\n"))?
+    let _ = git(repo, ["commit", "-qam", "landed"])?
+    let commit = git(repo, ["rev-parse", "HEAD"])?
+    let w = core.World.new()
+    let _ = w.add(core.Ask { parent: .None, to: .None, kind: .Work { check: check.clone(), review: false }, text: "work" })
+    w.asks[0].end = .Paid(commit.clone())
+    w.programs.push(core.Program { asks: [0], patch: "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+A\n", stage: .Landed })
+    let snap = std.json.encode(core.Snapshot { by: "x", at: 1, world: w })
+    let hash = std.text.fmt_hex_u64(std.hash.xxh64(std.bytes.of_str(snap.clone()), 0), 16)
+    std.sys.Fs.write("$house/log", std.bytes.of_str("$hash $snap\n"))?
+    let job = WeakJob { ask: 0, check, commit, files: ["a.rs"] }
+    std.sys.Fs.write("$house/weak-job", std.bytes.of_str(std.json.encode(job)))?
+    (repo, house, at)
+}
+
+/// Waits for a file to be there, for as long as it takes within `tries` rounds.
+priv fn waits(path: str, tries: u64) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let i: u64 = 0
+    while i < tries {
+        let said = std.sys.Fs.read_text(path) catch { _ => "" }
+        if said != "" { return said }
+        std.time.sleep(std.time.millis(50))
+        i += 1
+    }
+    ""
+}
+
+priv fn decode_said(text: str) -> Option<WeakSaid> { (try std.json.decode<WeakSaid>(text)).ok() }
+
+test "a check that holds one place and not another is told once in the log" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("grep -q B a.rs", "grep -q A a.rs")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 200)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.ask == 0 && weak.tried == 3 && weak.free == [core.Hole { file: "a.rs", line: 5 }]
+            let h = House.open(house, repo, "x", 2)?
+            // A result that is there is told, also when a change is landing at that moment.
+            h.world.gating = [0]
+            h.hands.weak_at = 1
+            h.hands.weak_ask = 0
+            let _ = try h.weak(3, "toron")
+            assert h.world.decisions.weak == [weak]
+            assert h.next_weak(4) is .None
+            assert !h.hands.weak_off && !(std.sys.Fs.exists("$house/weak-off") ?? true)
+            h.close()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that runs too long leaves its place not tried" {
+    provide { std.sys.Host } {
+        try {
+            // With B there the check returns at once; without B it outlasts any limit.
+            let check = "if grep -q B a.rs; then true; else sleep 20; fi"
+            let (repo, house, at) = case(move check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.ask == 0 && weak.tried == 2 && [h.line for h in weak.free] == [1, 5]
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "when a change comes to land a running check ends and nothing is told" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("true", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let off = "$house/weak-off"
+            std.sys.Fs.make_dir_all("$house/bench0")?
+            // A landing puts the marker in place while the check is still running.
+            let mark = std.sys.argv_command(["sh", "-c", "sleep 0.3; touch \"$off\""])
+            let child = std.sys.spawn_io(mark, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+            defer { let _ = try child.close_exit() }
+            let gave = weak_run("$house/bench0", "sleep 5", 60_000, off, nice_found())
+            assert gave is .GaveWay
+            let _ = try std.sys.Fs.remove(off)
+            let _ = try std.sys.Fs.write(off, std.bytes.of_str("1"))
+            assert weak_word(repo, house, 0) == 0
+            let gave = decode_said(waits("$house/weak-said", 200)) ?? fail std.sys.io(.Denied, "no weak word")
+            assert match gave { .GaveWay => true, .Tried(_) => false }
+            let h = House.open(house, repo, "x", 2)?
+            let _ = try std.sys.Fs.remove("$house/weak-said")
+            let _ = try std.sys.Fs.write("$house/weak-said", std.bytes.of_str(std.json.encode(WeakSaid.GaveWay)))
+            h.hands.weak_at = 1
+            h.hands.weak_ask = 0
+            let p = h.world.programs[0].clone()
+            p.stage = .Waiting
+            h.world.programs[0] = p
+            h.world.gating = [0]
+            let _ = try h.weak(3, "toron")
+            assert h.world.decisions.weak.is_empty() && h.hands.weak_next == 3 + 5_000 && !h.hands.weak_off && !(std.sys.Fs.exists(off) ?? true)
+            // A shutdown makes a try give way too, and the marker is written only once.
+            h.world.gating = []
+            let p = h.world.programs[0].clone()
+            p.stage = .Landed
+            h.world.programs[0] = p
+            let _ = try std.sys.Fs.remove(off)
+            h.hands.weak_off = false
+            h.hands.weak_at = 4
+            h.hands.closing = true
+            let _ = try h.weak(4, "toron")
+            assert std.sys.Fs.exists(off) ?? false && h.hands.weak_off
+            h.close()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+/// Lets `Works.bench` try `left` opens and then stop, so a test can see it write `weak-off`.
+priv layer Few(left: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let goes = left.with_mutex({ mut n => if n == 0 { false } else { n -= 1; true } })
+        if !goes { fail std.sys.io(.Denied, "") }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "a try takes the last free bench, and an agent asking for one ends it soon" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("true", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let commit = git(repo, ["rev-parse", "HEAD"])?
+            let most = benches()
+            let w = Works { repo: repo.clone(), house: house.clone(), name: "", vars: [] }
+            let off = "$house/weak-off"
+            // Hold all benches but the last, the way `weak_bench` does, as raw file numbers.
+            let held: Vec<i32> = []
+            let i: u64 = 0
+            while i + 1 < most {
+                let fd = std.sys.Fs.open("$house/bench$i.lock", .ReadWriteCreate)?
+                let _ = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+                held.push(std.os.into_raw(move fd))
+                i += 1
+            }
+            // The try takes the last bench, from last to first.
+            let b = weak_bench(w, commit.clone(), off) catch { Refused { why } => fail std.sys.io(.Denied, why) }
+            defer b.leave()
+            assert b.dir == "$house/bench${most - 1}"
+            // Take the last too, so an agent finds none free: it writes `weak-off`, and the try gives way.
+            let last = std.sys.Fs.open("$house/bench${most - 1}.lock", .ReadWriteCreate)?
+            let _ = try std.sys.Fs.lock(last, .ExclusiveNonBlocking)
+            let raw = std.os.into_raw(move last)
+            let none = try {
+                let b = weak_bench(w, commit.clone(), off)?
+                b.leave()
+                "got"
+            } catch { Refused { .. } => "refused" }
+            assert none == "refused"
+            let few = std.sync.Shared.new_mutex<u64>(most)
+            defer few.release_mutex()
+            provide { std.sys.Fs = Few(few) } {
+                let said = try {
+                    let b = w.bench(commit.clone())?
+                    b.leave()
+                    "got"
+                } catch { Refused { .. } => "refused" }
+                assert said == "refused"
+            }
+            assert std.sys.Fs.exists(off) ?? false
+            assert weak_word(repo, house, 0) == 0
+            let gave = decode_said(waits("$house/weak-said", 200)) ?? fail std.sys.io(.Denied, "no weak word")
+            assert match gave { .GaveWay => true, .Tried(_) => false }
+            std.sys.Fs.close_quiet(std.os.from_raw(raw))
+            for raw in held { std.sys.Fs.close_quiet(std.os.from_raw(raw)) }
+            // Now an agent gets a bench soon.
+            let got = w.bench(commit.clone())?
+            assert got.dir.starts_with("$house/bench")
+            got.leave()
+        } catch { Refused { why } => std.test.fail_msg("refused: $why"), std.sys.IoError { .. } => std.test.fail_msg("io") }
+    }
+}
+
+test "next_weak gives back work since weak-from, and leaves work from before alone" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let repo = "$at/repo"
+            let house = "$at/house"
+            std.sys.Fs.make_dir_all(repo)?
+            std.sys.Fs.make_dir_all(house)?
+            let _ = git(repo, ["init", "-q", "-b", "main"])?
+            std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("a\n"))?
+            let _ = git(repo, ["add", "-A"])?
+            let _ = git(repo, ["commit", "-qm", "start"])?
+            let commit = git(repo, ["rev-parse", "HEAD"])?
+            let w = core.World.new()
+            for i in 0..2 {
+                let _ = w.add(core.Ask { parent: .None, to: .None, kind: .Work { check: "true", review: false }, text: "work $i" })
+                w.asks[i].end = .Paid(commit.clone())
+                w.programs.push(core.Program { asks: [i], patch: "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+A$i\n", stage: .Landed })
+            }
+            let snap = std.json.encode(core.Snapshot { by: "x", at: 1, world: w })
+            let hash = std.text.fmt_hex_u64(std.hash.xxh64(std.bytes.of_str(snap.clone()), 0), 16)
+            std.sys.Fs.write("$house/log", std.bytes.of_str("$hash $snap\n"))?
+            // Before this feature there was one ask; ask 1 landed since.
+            std.sys.Fs.write("$house/weak-from", std.bytes.of_str("1"))?
+            let h = House.open(house, repo, "x", 2)?
+            assert h.next_weak(3) == .Some(1)
+            let _ = try h.tell(3, .Routine(.Decided(.Weak { weak: core.Weak { ask: 1, tried: 0, free: [] } })))
+            assert h.next_weak(4) is .None
+            h.close()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+/// Adds a test file to the landed change of `case`, without which the check would pass already.
+priv fn add_test(repo: str, house: str, name: str, body: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let job = std.json.decode<WeakJob>(std.sys.Fs.read_text("$house/weak-job") ?? "") ?? WeakJob { ask: 0, check: "", commit: "", files: [] }
+    std.sys.Fs.write("$repo/$name", std.bytes.of_str(body))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-q", "--amend", "--no-verify", "--no-edit"])?
+    let new = WeakJob { commit: git(repo, ["rev-parse", "HEAD"])?, files: ["a.rs", name.clone()], ..job.clone() }
+    std.sys.Fs.write("$house/weak-job", std.bytes.of_str(std.json.encode(new)))?
+}
+
+test "a check with a test written along that holds the code names no place" {
+    provide { std.sys.Host } {
+        try {
+            let check = "grep -qx 'A' a.rs && grep -qx 'B' a.rs && grep -qx 'C' a.rs && grep -qx 'assert_eq!(a(), A)' a_test.rs"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            add_test(repo, house, "a_test.rs", "assert_eq!(a(), A)\n")?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried > 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that holds nothing of the work names every place without trying them" {
+    provide { std.sys.Host } {
+        try {
+            let check = "grep -qx 'ok' a_test.rs"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            add_test(repo, house, "a_test.rs", "ok\n")?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 3 && [h.line for h in weak.free] == [1, 3, 5]
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that needs a folder the clean bench lacks names no place" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -d build ]; then grep -q A a.rs && grep -q B a.rs && grep -q C a.rs; else mkdir -p build; false; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str("build/\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "the clean folder and its worktree are taken away after the question and after a cutoff" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f .cache ]; then true; else : > .cache; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs || sleep 10; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str(".cache\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let trees = git(repo, ["worktree", "list", "--porcelain"])?
+            assert !there("$house/weak-clean") && !trees.contains("weak-clean")
+            // Cut off while the clean folder is at work: it must go too.
+            let mark = std.sys.argv_command(["sh", "-c", "sleep 0.3; touch \"$1\"", "sh", "$house/weak-off"])
+            let child = std.sys.spawn_io(mark, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+            defer { let _ = try child.close_exit() }
+            assert weak_word(repo, house, 0) == 0
+            let trees = git(repo, ["worktree", "list", "--porcelain"])?
+            assert !there("$house/weak-clean") && !trees.contains("weak-clean")
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that leaves an ignored cache behind marks every place free" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f .cache ]; then true; else : > .cache; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str(".cache\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && std.json.encode(weak.free) == "[]"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that needs an ignored build folder marks every place free" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f build/pass ]; then true; else mkdir -p build; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs && : > build/pass; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str("build/\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && std.json.encode(weak.free) == "[]"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that is red on its own names no place free" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("false", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a README-only change is not judged weak" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("true", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let job = WeakJob { ask: 0, check: "true", commit: git(repo, ["rev-parse", "HEAD"])?, files: ["README.md"] }
+            std.sys.Fs.write("$house/weak-job", std.bytes.of_str(std.json.encode(job)))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+test "a check that passes every other run marks a place free by chance" {
+    provide { std.sys.Host } {
+        try {
+            let check = "n=$$(cat .n 2>/dev/null || echo 0); echo $$((n + 1)) > .n; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs || [ \"$$n\" = 2 ]"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str(".n\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert std.json.encode(weak.free) == "[]"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+

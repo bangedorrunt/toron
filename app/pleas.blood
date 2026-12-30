@@ -1,0 +1,22 @@
+/// What an agent wants of you that is more than words, as a card you say yes or no to.
+namespace app
+
+fn wanted(m: Model, r: Room, a: u64, want: core.Plea) -> Node {
+    let no = btn("Not now", "", .Say { room: r.who.clone(), ask: a, text: "Not now. Go on without it as far as you can, and say what is left." })
+    match want {
+        .Key(name) => el("div", "ask", [
+            words("div", "md q", "It needs a key: $name")
+            html("div", "md", r.text_of(a))
+            .El(El { tag: "input", attrs: [("class", "inp"), ("type", "password"), ("autocomplete", "off"), ("placeholder", "The key"), ("aria-label", "The key $name"), ("value", "")], on: [("change", .GiveKey { room: r.who.clone(), name: name.clone(), value: "" })] })
+            words("small", "faint", "It goes straight to ${r.name} and into no conversation: what agents run finds it in its environment.")
+            el("div", "btns", [no])
+        ])
+        .Every { id, set, was } => { let set = r.world.changed(id, set, was); el("div", "ask", [
+            words("div", "md q", if id is .Some(i) && i < r.world.routines.len() { "In place of “${r.world.routines[i].name}”: ${set.name}" } else { "By itself from now on: ${set.name}" })
+            el("p", "", [icon("alarm-clock"), text(" ${when_words(set.when, m.twelve)}")])
+            words("p", "mute", set.words)
+            el("div", "btns", [btn("Set it", "main", .Say { room: r.who.clone(), ask: a, text: want.choice() }), no])
+            words("small", "faint", "You can change it or stop it on the page Automations.")
+        ]) }
+    }
+}

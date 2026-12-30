@@ -28,9 +28,39 @@ const pieces = {
   async own() { const { resolveCustomSnooze: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (place, now, mode, a, b) => { process.env.TZ = place; const at = f(mode === 'date' ? { mode, date: a, time: b } : { mode: 'duration', amount: a, unit: b }, new Date(+now)); return at ? `${Date.parse(at)}` : '-' } },
   async wait() { const { snoozeWakeLabel: f } = await of('packages/client-runtime/src/state/threadSettled.ts'); return (until, now) => f(new Date(+until).toISOString(), { now: new Date(+now).toISOString() }) },
   async lists() { const { listContinuationForEnter: n, listIndentForTab: i, listOutdentForTab: o } = await of('packages/client-runtime/src/composerEditor/listContinuation.ts'); return (how, text, a, b) => { const e = how === 'new' ? a === b ? n(text, +a) : null : (how === 'in' ? i : o)(text, +a, +b); return e ? `${e.cursorAfter} ${text.slice(0, e.start)}${e.replacement}${text.slice(e.end)}` : '-' } },
+  async opens() { const { buildRemoteOpenUrl: f } = await of('packages/contracts/src/editor.ts'); return (editor, host, username, absolutePath, file) => f({ editor, host, absolutePath, isFile: file === 'file', ...username && { username } }) },
   async linked() { const { sanitizeLinkedPrompt: f } = await of('packages/shared/src/promptLinks.ts'); return raw => { const p = f(raw); return `${p.hiddenCharacters} ${p.text}` } },
   async titled() { const { extractFenceTitle: f } = await of('apps/web/src/components/chat/MarkdownCodeBlock.logic.ts'); return info => f(info) ?? '' },
+  async themes() {
+    const { parseThemeImport: f } = await of('packages/shared/src/vscodeThemeImport.ts'), { themeColorToHex: hex } = await of('packages/shared/src/themeColors.ts')
+    // Colors that t3code made up itself, where the theme says none, are its own business.
+    const all = text => { const s = text.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, ''); return k => new RegExp('"' + k.replace('.', '\\.') + '": "#?(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})"').test(s) }
+    return text => {
+      let t; try { t = f(text) } catch { return 'none' }
+      const has = all(text), c = k => (hex(t.colors[k]) ?? t.colors[k]).toLowerCase(), code = t.syntax?.[t.appearance] ?? {}, ink = k => (code[k]?.color ?? '-').toLowerCase()
+      return [t.appearance, c('canvas'), has('editorWidget.background') || has('dropdown.background') ? c('surfaceRaised') : '-', c('text'), c('accent'), ink('keyword'), ink('string'), ink('comment'), ink('number'), ink('type'), ink('function')].join(' ')
+    }
+  },
+  async prices() {
+    const { parseRateTable: list, createOverrideRateTable: mine, priceUsageWithCacheSavings: price } = await of('apps/server/src/usage/usagePricing.ts'), fine = x => String(Math.floor(x * 1e9 + 0.5))
+    return (doc, own, model, fresh, kept, put, hour, wrote, paid, pace) => {
+      const [name, a, b, c, d] = own.split(' '), n = x => x === undefined ? undefined : +x
+      const over = own ? mine({ [name]: { inputCostPerMillionTokens: +a, outputCostPerMillionTokens: +b, cacheReadCostPerMillionTokens: n(c), cacheWriteCostPerMillionTokens: n(d) } }) : undefined
+      const r = price(list(JSON.parse(doc)), { model, totals: { uncachedInputTokens: +fresh, cachedInputTokens: +kept, cacheCreationTokens: +put, outputTokens: +wrote, reasoningTokens: 0 }, cacheCreation1hTokens: +hour, speed: pace || 'standard', reportedCostUsd: paid === '' ? null : +paid }, over)
+      const p = r.categoryCostUsd
+      return [r.costSource === 'unpriced' ? 'none' : fine(r.costUsd), p ? [p.input, p.cacheRead, p.cacheWrite, p.output].map(fine).join(' ') : '-', r.cacheSavingsUsd === null ? '-' : fine(r.cacheSavingsUsd)].join(' ')
+    }
+  },
   async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
+  // Each part as it comes, with time enough in between that nothing is held back for coming too soon.
+  async written() {
+    const { makeAssistantStreamingFilter: f } = await of('apps/server/src/orchestration-v2/assistantStreaming.ts')
+    return (...parts) => {
+      const some = f('paragraph', 1e9)
+      let text = '', shown = '', at = 0
+      return parts.map(p => { text += p; const x = some.filter({ type: 'message.updated', message: { id: 'm', role: 'assistant', text, streaming: true } }, at += 1000); if (x) shown = x.message.text; return shown }).join('|')
+    }
+  },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },
   async tables() { const c = await page(); return (how, html) => { const box = document.createElement('div'); box.innerHTML = html; const t = box.firstChild; return how === 'markdown' ? c.serializeTableElementToMarkdown(t) : how === 'csv' ? c.serializeTableElementToCsv(t) : c.serializeTableElementForChat(t).text } },

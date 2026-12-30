@@ -2,5 +2,5 @@
 Package {
     name: "beside"
     entry: "beside.main"
-    deps: [Dep { name: "app", source: .Path { path: "../app" } }, Dep { name: "flow", source: .Path { path: "../flow" } }]
+    deps: [Dep { name: "app", source: .Path { path: "../app" } }, Dep { name: "core", source: .Path { path: "../core" } }, Dep { name: "flow", source: .Path { path: "../flow" } }]
 }

@@ -478,3 +478,110 @@ test "messages are found by all of the words in them, whole ones first, and in q
 
 /// What the finder shows of what was said.
 priv fn Model.said(mut m: Model, what: str) -> Vec<str> { m.on(.Find); m.on(.Seek(what.clone())); let out = if m.find is .Some(f) { [h.what.clone() for h in f.hits if h.seeks != ""] } else { [] }; m.on(.Find); out }
+
+test "a repository on its way shows how far it is, can be stopped and tried again, and leads to its project when you waited" {
+    let m = started()?
+    m.on(.Ask { kind: .Github, hub: "", back: true })
+    m.on(.Type("me/tidepool"))
+    m.on(.Ok)
+    let wish = m.out[m.out.len() - 1].clone()
+    assert (wish.body ?? "").contains("me/tidepool")
+    m.reply(wish.id, true, std.json.encode(core.Done.Fetching { at: "/src/tidepool" }))
+    assert m.dialog is .None
+    let one = core.Fetch { id: 7, from: "me/tidepool", at: "/src/tidepool", part: "Receiving objects", share: 43 }
+    let s = state(["lantern"])
+    s.fetches = [one.clone()]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("tidepool") && m.says("Fetching it, 43%") && m.says("Stop")
+    let bar = view(m).all_of("far")
+    assert bar.len() == 1 && bar[0].attr("aria-valuenow") == .Some("43") && bar[0].attr("role") == .Some("progressbar")
+    m.out = []
+    m.on(.Fetch { hub: "", id: 7, does: "stop" })
+    assert (m.out[0].body ?? "").contains("stop") && m.out[0].path == "wish"
+    // Why it did not come stands there until you say what to do.
+    one.why = "remote: Repository not found."
+    s.fetches = [one]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Did not come") && m.says("Repository not found") && m.says("Try again") && m.says("Let go") && view(m).all_of("far").is_empty()
+    // It comes, and the page goes there; but not when you are at something else by then.
+    let come = state(["lantern"])
+    come.projects.push(core.Project { id: 2, path: "/src/tidepool", name: "tidepool", stand: .Up })
+    let elsewhere = m.clone()
+    elsewhere.on(.Go(.Settings { tab: "look" }))
+    assert m.feed("0 ${std.json.encode(come)}") && m.at is .Fresh { room: "2" } && !m.says("Did not come")
+    assert elsewhere.feed("0 ${std.json.encode(come)}") && elsewhere.at is .Settings { .. }
+}
+
+test "somebody signs in from the page: its address, its code, a field for what comes back, and then it goes on" {
+    let m = started()?
+    let s = state(["lantern"])
+    let have = core.Done.Here { name: "studio", harnesses: ["claude", "pi"], panes: ["rex"], github: false, outside: ["claude"] }
+    m.on(.Go(.Settings { tab: "agents" }))
+    for o in m.out.clone() { if (o.body ?? "").contains("Have") { m.reply(o.id, true, std.json.encode(have)) } }
+    assert m.says("Nobody is signed in there") && m.says("With your subscription") && m.says("Single sign-on") && m.says("Sign in")
+    m.out = []
+    m.on(.Sign { hub: "", to: "claude", say: "" })
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"claude\"")
+    s.signs = [core.Signing { to: "claude", step: "open", url: "https://claude.ai/x", paste: true }, core.Signing { to: "github", step: "open", url: "https://github.com/login/device", code: "AB12-CD34" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Open the page of Claude Code") && said_by(view(m), "href").contains("https://claude.ai/x") && said_by(view(m), "placeholder").contains("Paste what it gives you") && m.says("AB12-CD34")
+    // What you paste goes there and stands nowhere here.
+    m.out = []
+    m.on(Msg.Sign { hub: "", to: "claude", say: "" }.saying("the-code"))
+    assert (m.out[0].body ?? "").contains("the-code") && !m.keep().contains("the-code") && !m.saved().contains("claude.ai/x")
+    s.signs = [core.Signing { to: "claude", step: "no", why: "that code is not right" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("That code is not right") && m.says("Try again")
+    // In: what is there is asked for anew, once.
+    m.out = []
+    s.signs = [core.Signing { to: "claude", step: "in" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.feed("0 ${std.json.encode(s)}") && m.says("You are signed in") && m.out.filter({ o => (o.body ?? "").contains("Have") }).len() == 1
+    // Your repositories come by themselves once you are in at GitHub.
+    m.on(.Ask { kind: .Github, hub: "", back: true })
+    assert m.says("Nobody is signed in to GitHub")
+    m.out = []
+    s.signs = [core.Signing { to: "github", step: "in" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.out.any({ o => (o.body ?? "").contains("Repos") })
+}
+
+test "a note that toron did not take does not show as if it were there" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is there" })
+    m.out = []
+    m.on(.Away { room: "1", ask: 0, on: true })
+    let r = m.rooms[0].clone()
+    assert m.is_away(r, r.thread(0) ?? [], .Done)
+    for o in m.out.clone() { m.reply(o.id, false, "") }
+    assert !m.is_away(r, r.thread(0) ?? [], .Done) && m.word != ""
+}
+
+test "a thread is seen when somebody can see it, and once each time you come to it" {
+    let m = started("Build a log")?
+    let e = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.sight(false)
+    m.out = []
+    m.log("1", 4000, .Answer { by: 1, epoch: e, ask: 0, ok: true, text: "It is there" })
+    m.log("1", 4000, .TurnEnd { seat: 1, epoch: e })
+    assert !m.out.any({ o => (o.body ?? "").contains("seen") })
+    m.sight(true)
+    assert m.out.filter({ o => (o.body ?? "").contains("seen") }).len() == 1
+    // Somebody takes that back on another device while this page still shows the thread.
+    m.out = []
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.log("1", 5000, .Called(1))
+    assert !m.out.any({ o => (o.body ?? "").contains("seen") })
+    m.on(.New)
+    m.on(.Go(ASKED))
+    m.rooms[0].world.seats[1].at = .Off
+    m.look()
+    assert m.out.any({ o => (o.body ?? "").contains("seen") })
+}
+
+test "a page that slept while you got in finds out who is signed in" {
+    let m = started()?
+    let s = state(["lantern"])
+    s.signs = [core.Signing { to: "github", step: "open", url: "https://github.com/login/device", code: "AB12-CD34" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.out = []
+    s.signs = []
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.out.any({ o => o.path == "wish" && (o.body ?? "").contains("Have") })
+}

@@ -8,14 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Work whose check also passes with places taken out is named in the thread, with those places as links to the file and line.
 - A thread that you put off comes back when something new in it needs you, and not only at its time.
 - A phone set to it rings when what you asked for is done, or could not be.
 - An agent that has said nothing in its turn for five minutes shows as silent.
 - `Settled without you` names what was put on main past toron.
 - The door of a bot asks you about each new check that it wants run, and runs none that you did not allow.
 - `answer` takes `stays` with a check, as `ask` does.
+- toron finds a newer toron, tries it beside itself, takes its place on your word, and goes back when it does not come up.
+- What your agents took, by day, model, project and thread, in tokens and at list prices.
+- How your machines are: what is wrong, how busy they are, what toron keeps there and what of it can go.
+- A page opens with what it had, also while toron is away. What you say meanwhile waits in sight and goes by itself.
+- What goes over the net is packed, and a page asks only for what changed.
+- Signing in to Claude Code, GitHub and MCP servers from the app.
+- An agent asks for a key, and you give it past the conversation; a captain proposes an automation, and your yes sets it.
+- A copy of a repository shows how far it is, can be stopped, and is whole or not there at all.
+- Your editor opens a project on another machine, by SSH.
+- A page that breaks says so and opens again. What toron did and what went wrong is in `diary`, of a bounded size.
+- Colors, fonts and keys of your own, others at night, themes of VS Code, 12 or 24 hours, and a sound if you want one.
+- What an agent writes shows while it writes it, each paragraph once it is whole, or only when all of it is there.
+- Words marked in a small page of an answer are quoted or copied, in the thread or in its large view.
+
+### Changed
+- toron asks git each thing once, however many agents have changes on the way, so that many at once get more done.
 
 ### Fixed
+- A page whose line to toron broke goes on where it was, and is no longer sent the whole history of each project again.
+- A press in a project with a long past is answered at once: a page copied the whole project for each, several times over.
+- What says that toron does not answer lay over the button that sends, on a phone.
 - The key of a bot's door lent every tool that runs commands and reads files; now it lends talk.
 - Work whose check passes before anybody did anything is turned away, so done means that something was done.
 - Nobody answers or sends over words of yours that it was not given yet.
@@ -27,7 +47,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One call can hand out pieces for different asks, each with the ask that it is `under`.
 - A page holds the world that it worked out against the one of its project's toron, and goes by that one where the two
   differ. A project whose toron is of another version shows as that one has it, where the page came up again and again.
-- Two windows of one browser keep each other's drafts, and two who add to the same list at once both get what they want.
+- Two windows of one browser write nothing over each other's, however fast you type, and two who add to the same list at
+  once both get what they want.
+- What you said while toron was away: a thing that is too old keeps nothing newer waiting, words for a project that is gone
+  say so and come back to you, and what you took back though it had got there stands in one place.
+- What waits and is said at once after all is one step, and so is your yes to an automation or a key that an agent asks for:
+  neither can be cut in half. An automation in place of another changes only what the agent wants of it.
+- Several agents that ask for the same key all hear of it, and a key that did not get to toron stands in your words again.
+- A second press on signing in begins no second one, and one that was cut off, like a copy that was, says so.
+- A project that is made while its page closes is in the app, and what came of one wish is never the answer to another.
+- A page that nobody sees calls you, and what is done on it then is not seen by that. A note that toron did not take does not
+  show as if it were there.
+- A phone that is let in again rings again, and once. A project that comes back from another machine does not ring for what
+  was told there.
+- In the Mac app a press is meant for what lay under it, and what is marked stays marked, though others come before them.
 - Saving a captain, a workflow or an automation undoes nothing that was changed elsewhere meanwhile, and says so where both
   changed the same words.
 - Of two that bring toron up at once one is the app of the machine, and the other says where that is.

@@ -319,6 +319,11 @@ test "the start of a long thread comes when you near it, and what you look at st
         d.stale = true
         for _ in 0..3 { if d.stale { d.draw(0) } }
         assert d.page.first("earlier") is .Some(_) && !d.page.bits.any({ b => b.name == "ask ${first + 10}" })
+        // Words are marked, and stay the marked ones when the start comes before them.
+        let (x, y) = d.middle("Done 39") ?? (0.0, 0.0)
+        d.on(.Down { x, y, clicks: 3, shift: false })
+        d.on(.Up { x, y })
+        assert d.marked() == "Done 39"
         let chat = d.page.first("chat") ?? 0
         d.roll(chat, 200.0)
         d.nears()
@@ -327,6 +332,86 @@ test "the start of a long thread comes when you near it, and what you look at st
         let y = d.top_of(name)
         for _ in 0..3 { if d.stale { d.draw(0) } }
         assert y > -9000.0 && d.page.bits.any({ b => b.name == "ask ${first + 10}" }) && (d.top_of(name) - y).abs() < 1.5
+        assert d.marked() == "Done 39"
     } }
 }
 priv fn Desk.top_of(d: Desk, name: str) -> f32 { for i in 0..d.page.bits.len() { if d.page.bits[i].name == name { return d.page.rect(i.to_u32()).1 } }; -9999.0 }
+
+test "a press counts, whatever comes in while the button is held" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = Desk.new("web")?
+        d.wide = 1100.0; d.tall = 700.0
+        let p = play.Play {}
+        let now = std.time.wall_ns() / 1_000_000 - 90_000
+        p.tick(now)
+        let _ = p.ask("wish", "{\"Folder\":{\"path\":\"~/lantern\",\"begin\":false}}")
+        let tell = "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"claude:opus\",\"words\":\"\",\"crew\":[{\"on\":\"opencode:x\",\"most\":2,\"stand\":\"\"}],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}"
+        let _ = p.ask("p/1/tell", tell)
+        let _ = p.ask("p/1/tell", "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"Light the first lamp\",\"after\":[],\"plan\":false}}")
+        d.hear(mut p)
+        d.model.on(.Go { place: .Thread { room: "1", ask: 0 } })
+        for _ in 0..3 { d.draw(0) }
+        let lost = ""
+        for k in 0i64..120 {
+            let (bx, by, bw, bh) = d.box_of("name")
+            let (x, y) = (bx + bw / 2.0, by + bh / 2.0)
+            let was = d.model.menu is .Some(_)
+            d.on(.Move { x, y })
+            d.on(.Down { x, y, clicks: 1, shift: false })
+            p.tick(now + k * 500)
+            d.hear(mut p)
+            for path in d.model.wants() { for l in p.said(path).split("\n") { if (try std.json.decode<core.Said>(l)) is .Ok(s) { d.model.hear(path, s) } } }
+            d.draw(0)
+            d.on(.Up { x, y })
+            if (d.model.menu is .Some(_)) == was { lost.push("$k ${if d.page.hit(x, y) is .Some(h) { d.page.name(h) } else { "nothing" }} | ") }
+            d.model.on(.Shut)
+            d.draw(0)
+        }
+        assert lost == ""
+    } }
+}
+
+test "a press is meant for what lay under it, and marks stay on their words, though others come before them meanwhile" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        let d = Desk.new("web")?
+        d.wide = 1100.0; d.tall = 700.0
+        let p = play.Play {}
+        let now = std.time.wall_ns() / 1_000_000 - 90_000
+        p.tick(now)
+        let _ = p.ask("wish", "{\"Folder\":{\"path\":\"~/lantern\",\"begin\":false}}")
+        let _ = p.ask("p/1/tell", "{\"Lead\":{\"seat\":null,\"post\":{\"name\":\"ada\",\"model\":\"claude:opus\",\"words\":\"\",\"crew\":[],\"panes\":\"rex\",\"stand\":\"\",\"first\":false}}}")
+        let ask = "{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"TEXT\",\"after\":[],\"plan\":false}}"
+        let _ = p.ask("p/1/tell", ask.replace("TEXT", "Light the first lamp"))
+        d.hear(mut p)
+        for _ in 0..3 { d.draw(0) }
+        let (x, y) = (d.middle("Light the first lamp") ?? (0.0, 0.0))
+        d.on(.Move { x, y })
+        d.on(.Down { x, y, clicks: 1, shift: false })
+        p.tick(now + 5_000)
+        let _ = p.ask("p/1/tell", ask.replace("TEXT", "Sweep the stairs"))
+        d.hear(mut p)
+        d.draw(0)
+        assert (d.middle("Light the first lamp") ?? (0.0, 0.0)) != (x, y)
+        d.on(.Up { x, y })
+        for _ in 0..3 { d.draw(0) }
+        assert d.model.at == .Thread { room: "1", ask: 0 }
+        // An answer is marked, and what the captain did before it comes in sight.
+        for n in 1i64..20 { p.tick(now + 5_000 + n * 4_000) }
+        d.hear(mut p)
+        for _ in 0..3 { d.draw(0) }
+        let all: Vec<u32> = []
+        d.page.read(d.page.first("page") ?? 0, mut all)
+        let words: Option<u32> = .None
+        for i in all { if d.page.near(i, { b => b.has("md") }) is .Some(_) && d.page.hit(d.page.rect(i).0 + 9.0, d.page.rect(i).1 + 6.0) == .Some(i) { words = .Some(i) } }
+        let (x, y, _, _) = d.page.rect(words ?? 0)
+        d.on(.Down { x: x + 9.0, y: y + 6.0, clicks: 3, shift: false })
+        d.on(.Up { x: x + 9.0, y: y + 6.0 })
+        d.draw(0)
+        let marked = d.marked()
+        assert marked.len() > 3
+        let _ = d.tell(d.page.first("fold") ?? 0, "click")
+        d.draw(0)
+        assert d.page.first("fold open") is .Some(_) || d.page.bits.any({ b => b.has("fold") && b.has("open") })
+        assert d.marked() == marked
+    } }
+}

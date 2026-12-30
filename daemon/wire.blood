@@ -18,8 +18,6 @@ pub fn Caller.here() -> Option<Caller> needs { std.sys.Env } {
     .Some(Caller { port: port.to_u16(), key })
 }
 
-priv const SECOND: u64 = 1_000_000_000
-
 /// Sends the request and answers the connection. HTTP/1.0, so that the reply simply ends when the
 /// connection does.
 pub fn Caller.dial(c: Caller, method: str, path: str, body: str) -> std.os.Fd needs { std.sys.Net } fails { WireError } {

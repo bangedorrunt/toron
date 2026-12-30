@@ -235,11 +235,17 @@ fn World.goes_on(mut w: World, a: u64, said: str) {
     }
 }
 
+priv fn World.answered_nothing(w: World, a: u64, said: Option<str>) -> bool {
+    if said is .Some(s) { return blank(s) }
+    if w.asks[a].end is .Paid { said } { blank(said) } else { false }
+}
+priv fn blank(s: str) -> bool { let all: [u8] = s; for b in all { if b > ' ' { return false } }; true }
+
 /// Whether `a` was asked by a routine and came to nothing that anybody has to hear of: it went well, had nothing to
 /// say, landed nothing and asked you nothing. `said` is what it ends with, when that is not known yet.
 pub fn World.quiet(w: World, a: u64, said: Option<str>) -> bool {
-    let words = said ?? if w.asks[a].end is .Paid { said } { said.clone() } else { return false }
-    if words.trim() != "" || !w.routines.any({ r => r.runs.any({ x => x.ask == .Some(a) && !x.failed }) }) { return false }
+    // Of long answers there are many, so none is copied to see that it is not empty.
+    if !w.answered_nothing(a, said) || !w.routines.any({ r => r.runs.any({ x => x.ask == .Some(a) && !x.failed }) }) { return false }
     ![i for i in (a + 1)..w.asks.len()].any({ i => w.root(i) == a && (w.asks[i].to == .Some(YOU) && !(w.asks[i].kind is .Note) || w.asks[i].kind is .Work { .. } && w.asks[i].end is .Paid { .. }) })
 }
 

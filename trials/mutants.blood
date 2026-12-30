@@ -210,7 +210,7 @@ pub fn mutant(nth: u64) -> u8 needs { std.sys.Host } fails { Broken } {
 /// What the tests say of the rules with `bug` in them.
 priv fn planted(bug: Option<Bug>) -> str needs { std.sys.Host } fails { Broken } {
     let top = runs("/", [], ["mktemp", "-d", "/tmp/toron-mutant-XXXXXX"]).said.trim()
-    if !top.starts_with("/tmp/toron-mutant-") { fail Broken { why: "no folder to work in" } }
+    if !top.starts_with("/tmp/toron-mutant-") { fail broken("no folder to work in") }
     defer { let _ = runs("/", [], ["rm", "-r", "-f", "--", top.clone()]) }
     // The rules alone: they need nothing else, and the rest may be in the middle of a change.
     let _ = runs(".", [], ["cp", "-R", "flow", "core", top.clone()])

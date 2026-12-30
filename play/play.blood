@@ -22,10 +22,11 @@ struct Scene {
 /// What an agent is at: the steps of its turn, when the next one comes, and all it has said.
 struct Hand { step: u64 = 0, at: i64 = 0, said: str = "", capped: bool = false }
 
-struct Machine { label: str, scenes: Vec<Scene> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
+struct Machine { label: str, scenes: Vec<Scene> = [], fetches: Vec<core.Fetch> = [], signs: Vec<core.Signing> = [], next: u64 = 1, marks: Vec<core.Mark> = [], told: bool = false, x: core.Reached = core.Reached { label: "", stand: .Up }, since: i64 = 0 }
 
 pub struct Play {
     now: i64 = 0
+    newer: core.Newer = core.Newer {}
     machines: Vec<Machine> = [Machine { label: "" }]
     /// Whether phones find it, when one will come, and who came.
     open: bool = false
@@ -60,7 +61,7 @@ priv fn Play.state(p: Play, i: u64) -> core.State {
     for s in p.machines[i].scenes { projects.push(core.Project { id: s.id, path: s.path.clone(), name: s.name.clone(), stand: .Up }) }
     let machines: Vec<core.Reached> = []
     if i == 0 { for m in p.machines[1..] { machines.push(m.x.clone()) } }
-    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, projects, machines, marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
+    core.State { name: if i == 0 { "this page" } else { p.machines[i].label.clone() }, newer: if i == 0 { p.newer.clone() } else { core.Newer {} }, projects, machines, fetches: p.machines[i].fetches.clone(), signs: p.machines[i].signs.clone(), marks: p.machines[i].marks.clone(), guests: if i == 0 { p.guests.clone() } else { [] }, version: core.VERSION }
 }
 
 /// What a daemon would answer to `body` at `path`.
@@ -182,7 +183,26 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
     let done: core.Done = match wish {
         .New { name, .. } => if name.contains("/") || name.trim() == "" { .No("A name is one word, like my-project.") } else { p.add(i, name.trim(), "~/code/${name.trim()}") }
         .Folder { path, begin } => if last_part(path) == "notes" && !begin { .Bare { path: path.clone() } } else { p.add(i, last_part(path), path) }
-        .Clone(from) => p.add(i, last_part(from), "~/code/${last_part(from)}")
+        // One that is nowhere shows what that looks like.
+        .Clone(from) => {
+            let at = "~/code/${last_part(from)}"
+            p.machines[i].fetches.push(core.Fetch { id: p.now, from: from.clone(), at: at.clone() })
+            p.machines[i].told = false
+            .Fetching { at }
+        }
+        .Fetch { id, does } => {
+            for k in 0..p.machines[i].fetches.len() { if p.machines[i].fetches[k].id == id { p.machines[i].fetches[k] = core.Fetch { id: if does == "again" { p.now } else { id }, from: p.machines[i].fetches[k].from.clone(), at: p.machines[i].fetches[k].at.clone() } } }
+            if does != "again" { p.machines[i].fetches = [x.clone() for x in p.machines[i].fetches if x.id != id] }
+            p.machines[i].told = false
+            .Past
+        }
+        // Whoever plays is signed in as soon as they looked at the page.
+        .Sign { to, say } => {
+            p.machines[i].signs = [x.clone() for x in p.machines[i].signs if x.to != to]
+            if say == "" { p.machines[i].signs.push(core.Signing { to: to.clone(), step: "open", url: if to == "github" { "https://github.com/login/device" } else { "https://claude.ai/login" }, code: if to == "github" { "PLAY-0000" } else { "" }, paste: to != "github" }) } else if say != "stop" { p.machines[i].signs.push(core.Signing { to: to.clone(), step: "in" }) }
+            p.machines[i].told = false
+            .Past
+        }
         .Look(at) => if at == "~" || at == "~/" { .Spots { at: "~", spots: [spot("code", false, ""), spot("lantern", true, ""), spot("notes", false, "")] } } else if at.ends_with("code") || at.ends_with("code/") { .Spots { at: "~/code", spots: [spot("quay", true, ""), spot("tidepool", true, "")] } } else { .Spots { at: at.clone(), spots: [] } }
         .Repos => .Spots { at: "", spots: [spot("me/lantern", true, "Notes that work without a connection"), spot("me/tidepool", true, "Tide tables for the coast"), spot("me/quay", true, "Moorings and who has them")] }
         .Hosts => .Hosts { labels: ["studio", "attic"] }
@@ -200,6 +220,23 @@ priv fn Play.wish(mut p: Play, i: u64, wish: core.Wish) -> Said {
             .Way { at: if p.open { "https://studio.example.ts.net" } else { "" }, why: "", ready: true }
         }
         .Models(harness) => .Models { models: models(harness) }
+        .Prices => .Prices { since: 0, anew: false }
+        .Newer { does } => {
+            // It is out, and tried and put in place in three steps of the page's own.
+            p.newer.tag = "3.0.0"; p.newer.looked = p.now; p.newer.notes = "## New\n- An agent sees what a change touches before it lands\n- Diagrams stay sharp when you zoom in"
+            if does == "gets" { p.newer.step = "fetch"; p.newer.why = "" }
+            .Newer { newer: p.newer.clone() }
+        }
+        .Health { clear, .. } => {
+            let found = [core.Finding { health: "good", text: "git version 2.51.0" }, core.Finding { health: "good", text: "panes: rex 1.4.2" }, core.Finding { health: "good", text: "agents: claude 2.1.357 (Claude Code)" }, core.Finding { health: "aside", text: "after Rex was closed agents come back in new panes" }]
+            let h = core.Health { found: found.to_vec(), cores: 10, busy: 3.4, memory: 33_554_432, taken: 19_200_000, disk: 994_662_584, free: 412_000_000, all: 64_000, gone: if clear { 2_330_000 } else { 0 } }
+            for s in p.machines[i].scenes {
+                let agents: Vec<core.Running> = []
+                for k in 1..s.world.seats.len() { if s.world.seats[k].at is .Busy | .Idle { agents.push(core.Running { name: s.world.seats[k].name.clone(), load: if s.world.seats[k].at is .Busy { 0.7 } else { 0.0 }, memory: 410_000 + k * 38_000, programs: 4 + k }) } }
+                h.projects.push(core.Stored { id: s.id, parts: [core.Heap { what: "Copies of the code, with what was built in them", size: 1_800_000 - (if clear { 1_100_000 } else { 0 }) }, core.Heap { what: "What agents said and did", size: 41_000 }, core.Heap { what: "Files that you sent", size: 3_400 }, core.Heap { what: "Its record and the rest", size: 900 }], loose: if clear { 0 } else { 1_165_000 }, agents, log: "2026-12-29 09:12:44 toron: at work on ${s.path}" })
+            }
+            .Health { health: h }
+        }
         .Move { name, to, .. } => .Going { words: "$name is on its way to ${if to == "" { "this machine" } else { to }}." }
         .Leave { .. } | .Enter { .. } | .Bar { .. } | .Left { .. } | .Take { .. } => .Past
     }
@@ -230,7 +267,24 @@ pub fn Play.tick(mut p: Play, now: i64) {
     // The phone in this example comes by itself.
     if p.knock > 0 && now >= p.knock { p.knock = 0; p.guests.push(core.Guest { id: p.guests.len() + 1, name: "An iPhone, only for show", since: now, used: now }); p.machines[0].told = false }
     for i in 1..p.machines.len() { p.comes(i) }
+    for i in 0..p.machines.len() { p.brings(i) }
     for i in 0..p.machines.len() { for k in 0..p.machines[i].scenes.len() { if (core.set_of(p.machines[i].marks, p.machines[i].scenes[k].id, "reader") ?? "") != "" { p.machines[i].scenes[k].reads(now) }; p.machines[i].scenes[k].zone.first = p.clocks; p.machines[i].scenes[k].tick(now) } }
+}
+
+/// Repositories on their way get a little further.
+priv fn Play.brings(mut p: Play, i: u64) {
+    for x in p.machines[i].fetches.clone() {
+        let since = p.now - x.id
+        let now = x.clone()
+        if x.from.contains("nowhere") { if since > 1200 { now.why = "remote: Repository not found." } } else if since > 4600 {
+            p.machines[i].fetches = [y.clone() for y in p.machines[i].fetches if y.id != x.id]
+            let _ = p.add(i, last_part(x.from), x.at)
+            continue
+        } else if since > 3800 { now.part = "Resolving deltas"; now.share = ((since - 3800) / 8).to_u64() } else if since > 400 { now.part = "Receiving objects"; now.share = ((since - 400) / 34).to_u64() }
+        if now == x { continue }
+        for k in 0..p.machines[i].fetches.len() { if p.machines[i].fetches[k].id == x.id { p.machines[i].fetches[k] = now.clone() } }
+        p.machines[i].told = false
+    }
 }
 
 /// What an agent has said so far, for whoever follows it.

@@ -32,10 +32,10 @@ test "a new build of toron takes over the world as the old one left it" {
 priv fn twice(dir: str, once: (str, str), leave: bool) -> u64 needs { std.sys.Fs, std.sys.Random } fails { HouseError } {
     let ask = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .None, kind: .Work { check: "", review: false }, text: "do it", after: [] }
     let h = House.open(dir, "/repo", "x", 1)?
-    h.tell_once(2, ask, once.0) catch { e => { h.close(); fail e } }
+    h.tell_once(2, [ask.clone()], once.0) catch { e => { h.close(); fail e } }
     if leave { h.close(); h = House.open(dir, "/repo", "x", 3)? }
     defer House.close(move h)
-    h.tell_once(4, ask, once.1)?
+    h.tell_once(4, [ask], once.1)?
     h.world.asks.len()
 }
 
@@ -275,6 +275,22 @@ test "what a running tool has said so far shows with it, is kept nowhere, and co
         h.show(1, std.bytes.of_str(std.json.encode(core.Said { at: 9, id: "t", kind: "tool", name: "look", given: "x", text: "done", ms: 4 })).view_of())
         h.show(1, std.bytes.of_str(std.json.encode(core.Said { kind: "far", text: "4 of 9" })).view_of())
         assert !h.doing().contains("of 9") && h.doing().contains("done")
+    }
+}
+test "what an agent is writing shows as what it does now, and is kept as part of what it wrote" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/more", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { at: 5, id: "m", kind: "more", text: "First I look" })).view_of())
+        assert h.doing().contains("\"kind\":\"text\"") && h.doing().contains("First I look")
+        // An empty line between two paragraphs is nothing that it does.
+        h.show(1, std.bytes.of_str(std.json.encode(core.Said { at: 6, id: "m", kind: "more", text: "\n\n" })).view_of())
+        assert h.doing().contains("First I look")
+        let out = std.bytes.Bytes.new()
+        let _ = h.shown(1, 0, mut out)
+        let said = std.text.from_utf8_slice(out.view_of())?
+        assert said.split("\"kind\":\"more\"").len() == 3
     }
 }
 priv fn House.shown_size(h: House, seat: u64) -> u64 needs { std.sys.Fs } { let out = std.bytes.Bytes.new(); h.shown(seat, 0, mut out) }

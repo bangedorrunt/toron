@@ -12,7 +12,7 @@ pub const LETTERS: u64 = 6
 /// `mail` changes whenever it has something for others to hear, and `term` when it moved. `waits` is what needs
 /// you there, for the app it is with alone.
 @derive(Eq, Hash, std.Json)
-pub struct Place { pub place: str, pub name: str, pub captains: Vec<str> = [], pub mail: u64 = 0, pub term: Term = Term {}, pub waits: Vec<str> = [] }
+pub struct Place { pub place: str, pub name: str, pub captains: Vec<str> = [], pub mail: u64 = 0, pub term: Term = Term {}, pub waits: Vec<str> = [], pub version: str = "", pub rests: bool = false }
 
 /// Where a project is: on the machine you call `machine`, reached as `way`, both empty for this one, as
 /// number `id` of the app there. One that is not `up` may be starting again, or on a machine that sleeps.

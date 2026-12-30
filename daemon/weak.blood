@@ -1,0 +1,294 @@
+/// Takes one changed place out of landed work at a time and runs its checks again, to see what they
+/// actually hold. The running toron writes what is to be done to `weak-job`; this process reads only
+/// that, and leaves what came of it in `weak-said` (`core/decisions.blood`).
+namespace toron
+
+/// How long one check may run at most, how long to wait for a try that went missing (longer than
+/// the longest try: a baseline, the evidence question and its clean-folder answer, five places and
+/// their second runs, each up to two minutes), and how many landed asks back to look.
+priv const WEAK_MAX_MS: i64 = 120_000
+priv const WEAK_GIVEN_UP_MS: i64 = 1_800_000
+priv const WEAK_BACK: u64 = 20
+
+/// What the running toron hands to `toron weak`.
+@derive(std.Json)
+priv struct WeakJob { ask: u64, check: str, commit: str, files: Vec<str> = [] }
+
+/// What came of a try: what was found, or a word that a landing or shutdown made it give way.
+@derive(std.Json)
+priv enum WeakSaid { Tried(core.Weak), GaveWay }
+
+/// What came of running one check.
+priv enum Tried { Went(Ran), Slow, GaveWay }
+
+/// The next landed ask whose checks are worth trying: newest first, numbered at least `weak-from`
+/// (what there was before this feature came), with its patch still in `Program.patch`, setting on,
+/// and nothing already written down for it.
+fn House.next_weak(h: House, now: i64) -> Option<u64> needs { std.sys.Fs, std.sys.Env } {
+    if setting(h.repo, "proof") == "no" || h.hands.closing || h.round() is .Some(_) || now < h.hands.weak_next { return .None }
+    let from = weak_from(h)
+    let back: u64 = 0
+    let i = h.world.asks.len()
+    while i > 0 {
+        i -= 1
+        let commit = match h.world.asks[i].end { .Paid(said) => said, _ => "" }
+        if commit == "" { continue }
+        if back >= WEAK_BACK { break }
+        back += 1
+        if i < from || h.world.weak_of(i) is .Some(_) { continue }
+        let check = match h.world.asks[i].kind { .Work { check, .. } => check, _ => "" }
+        if check == "" { continue }
+        if !h.world.programs.any({ p => p.stage is .Landed && p.patch != "" && p.asks.contains(i) }) { continue }
+        return .Some(i)
+    }
+    .None
+}
+
+/// How many asks this house had when this feature first came to it.
+priv fn weak_from(h: House) -> u64 needs { std.sys.Fs } {
+    let mark = "${h.dir}/weak-from"
+    let said = std.sys.Fs.read_text(mark) catch { _ => "" }
+    if said != "" { return std.text.parse_u64(said) ?? 0 }
+    let n = h.world.asks.len()
+    let _ = try std.sys.Fs.write_atomic(mark, std.bytes.of_str("$n"))
+    n
+}
+
+/// What `ask`'s landed work has to pass, for `weak-job`.
+fn weak_job(h: view House, ask: u64) -> Option<WeakJob> {
+    if ask >= h.world.asks.len() { return .None }
+    let check = match h.world.asks[ask].kind { .Work { check, .. } => check, _ => return .None }
+    let commit = match h.world.asks[ask].end { .Paid(said) => said, _ => return .None }
+    let patch = ""
+    for p in h.world.programs {
+        if p.stage is .Landed && p.patch != "" && p.asks.contains(ask) { patch = p.patch.clone(); break }
+    }
+    let files = touched(patch)
+    if check == "" || commit == "" || files.is_empty() { return .None }
+    .Some(WeakJob { ask, check: check.clone(), commit: commit.clone(), files })
+}
+
+/// Looks after a try in a process of its own: tells what came of it to the log, and starts the next.
+pub fn House.weak(mut h: House, now: i64, me: str) -> bool needs { std.sys.Host } fails { HouseError } {
+    let off = "${h.dir}/weak-off"
+    let stopping = h.round() is .Some(_) || h.hands.closing
+    if h.hands.weak_at > 0 {
+        // Touch `weak-off` only once, only while a try runs, and only when a landing or shutdown comes.
+        if stopping && !h.hands.weak_off {
+            let _ = try std.sys.Fs.write(off, std.bytes.of_str("1"))
+            h.hands.weak_off = true
+        }
+        // Look for a result a few times a second, not on every tick of the clock.
+        if now < h.hands.weak_look { return false }
+        h.hands.weak_look = now + 200
+        let said = std.sys.Fs.read_text("${h.dir}/weak-said") catch { _ => "" }
+        if said == "" && now < h.hands.weak_at + WEAK_GIVEN_UP_MS { return false }
+        let ask = h.hands.weak_ask
+        h.hands.weak_at = 0
+        h.hands.weak_ask = 0
+        h.hands.weak_off = false
+        let _ = try std.sys.Fs.remove(off)
+        if said != "" {
+            match (try std.json.decode<WeakSaid>(said)) {
+                .Ok(.Tried(weak)) => if weak.ask == ask { let _ = try h.tell(now, .Routine(.Decided(.Weak { weak: weak.clone() }))) }
+                .Ok(.GaveWay) => {}
+                .Err(_) => {}
+            }
+        }
+        h.hands.weak_next = now + 5_000
+        return false
+    }
+    if now < h.hands.weak_next || h.hands.closing { return false }
+    let .Some(ask) = h.next_weak(now) else { h.hands.weak_next = now + 5_000; return false }
+    let .Some(job) = weak_job(h, ask) else { h.hands.weak_next = now + 5_000; return false }
+    let _ = try std.sys.Fs.remove(off)
+    h.hands.weak_off = false
+    let _ = try std.sys.Fs.remove("${h.dir}/weak-said")
+    let _ = try std.sys.Fs.write_atomic("${h.dir}/weak-job", std.bytes.of_str(std.json.encode(job)))
+    h.hands.weak_at = now
+    h.hands.weak_ask = ask
+    h.hands.weak_look = 0
+    let _ = try goes_on(h.repo, [me.clone(), "weak", "--repo", h.repo.clone(), "--dir", h.dir.clone(), "--ask", "$ask"], "/dev/null")
+    true
+}
+
+/// `toron weak --repo ... --dir ... --ask N`: tries the places of `ask`'s landed change and leaves
+/// what came of it in `${house}/weak-said`. Every way out leaves a word there.
+/// Takes away the clean folder and its git worktree entry.
+priv fn drop_clean(repo: str, dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = try git(repo, ["worktree", "remove", "--force", dir.clone()])
+    let _ = try std.sys.Fs.remove_tree(dir)
+}
+
+/// Asks the evidence question in a folder that keeps nothing; the folder goes with every way out.
+priv fn clean_answer(repo: str, house: str, commit: str, whole: str, own: str, project: str, limit: i64, off: str, nice: bool) -> Tried needs { std.sys.Host } {
+    let clean = "$house/weak-clean"
+    drop_clean(repo.clone(), clean.clone())
+    defer drop_clean(repo.clone(), clean.clone())
+    if std.sys.Fs.exists(off) ?? false { return .GaveWay }
+    lay_out(repo, clean.clone(), commit.clone()) catch { _ => return .Slow }
+    let _ = try git(clean.clone(), ["clean", "-ffdqx"])
+    if (try git(clean.clone(), ["apply", "-R", "--unidiff-zero", whole.clone()])) is .Err(_) { return .Slow }
+    check_run(clean.clone(), own.clone(), project.clone(), limit, off, nice)
+}
+
+pub fn weak_word(repo: str, house: str, ask: u64) -> u8 needs { std.sys.Host } {
+    let said = "$house/weak-said"
+    let off = "$house/weak-off"
+    drop_clean(repo.clone(), "$house/weak-clean")
+    let _ = try std.sys.Fs.remove(said)
+    let text = std.sys.Fs.read_text("$house/weak-job") catch { _ => "" }
+    let job = std.json.decode<WeakJob>(text) ?? WeakJob { ask: 0, check: "", commit: "", files: [] }
+    if job.ask != ask || job.check == "" || job.commit == "" || job.files.is_empty() { return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    if std.sys.Fs.exists(off) ?? false { return weak_gave_way(said) }
+    let w = Works { repo: repo.clone(), house: house.clone(), name: "", vars: std.sys.Env.vars() }
+    let b = weak_bench(w, job.commit.clone(), off) catch { Refused { .. } => return weak_gave_way(said) }
+    defer b.leave()
+    let dir = b.dir.clone()
+    let nice = nice_found()
+    let own = in_place(job.check.clone(), repo)
+    let project = suite_of(app_home(), repo, dir.clone(), ".toron-check", "check")
+    // First, with nothing taken out: if the checks do not pass there, no place can be judged.
+    let start = std.time.wall_ns()
+    let first = check_run(dir.clone(), own.clone(), project.clone(), WEAK_MAX_MS, off, nice)
+    match first {
+        .GaveWay => return weak_gave_way(said)
+        .Slow | .Went(Ran { ok: false, .. }) => return leave_weak(said, core.Weak { ask, tried: 0, free: [] })
+        .Went(Ran { ok: true, .. }) => {}
+    }
+    let limit = std.num.min(WEAK_MAX_MS, 5 * (std.time.wall_ns() - start) / 1_000_000 + 5_000)
+    let diff = git(repo, ["diff", "-U0", "${job.commit}^", job.commit.clone()]) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    let places = hunks(diff.clone(), job.files)
+    // Ask the bench a question whose answer is known: with every place that could be tried taken out
+    // (tests, docs, locks and made files stay), the check has to be red.
+    let whole = "$house/weak-all.patch"
+    let all_patch = ""
+    for p in hunks_upto(diff.clone(), job.files.clone(), ~0u64) { all_patch.push(p.patch.clone()) }
+    std.sys.Fs.write(whole, std.bytes.of_str(all_patch.clone())) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", whole.clone()])) is .Ok(_) {
+        match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
+            .GaveWay => return weak_gave_way(said)
+            .Slow => {}
+            .Went(Ran { ok: false, .. }) => {}
+            .Went(Ran { ok: true, .. }) => {
+                // Either the bench kept something (a cache), or the check holds nothing of this work.
+                // A folder that keeps nothing tells them apart.
+                match clean_answer(repo.clone(), house.clone(), job.commit.clone(), whole.clone(), own.clone(), project.clone(), limit, off, nice) {
+                    .GaveWay => return weak_gave_way(said)
+                    .Slow | .Went(Ran { ok: false, .. }) => return leave_weak(said, core.Weak { ask, tried: 0, free: [] })
+                    .Went(Ran { ok: true, .. }) => {
+                        let all_free = [p.hole.clone() for p in places]
+                        return leave_weak(said, core.Weak { ask, tried: places.len(), free: all_free })
+                    }
+                }
+            }
+        }
+    }
+    let one = "$house/weak-one.patch"
+    let tried: u64 = 0
+    let green: Vec<Hunk> = []
+    for place in places {
+        if std.sys.Fs.exists(off) ?? false { return weak_gave_way(said) }
+        std.sys.Fs.write(one, std.bytes.of_str(place.patch.clone())) catch { _ => continue }
+        // Lay the bench out anew: a check may have written files of its own.
+        lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried, free: [] }) }
+        if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", one.clone()])) is .Err(_) { continue }
+        let held = match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
+            .GaveWay => return weak_gave_way(said)
+            .Slow => continue
+            .Went(r) => !r.ok
+        }
+        tried += 1
+        if !held { green.push(place.clone()) }
+    }
+    // A place counts as free only when a second run, laid out anew, is green as well.
+    let free: Vec<core.Hole> = []
+    for place in green {
+        if std.sys.Fs.exists(off) ?? false { return weak_gave_way(said) }
+        std.sys.Fs.write(one, std.bytes.of_str(place.patch.clone())) catch { _ => continue }
+        lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => continue }
+        if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", one.clone()])) is .Err(_) { continue }
+        match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
+            .GaveWay => return weak_gave_way(said)
+            .Slow => continue
+            .Went(r) => if r.ok { free.push(place.hole.clone()) }
+        }
+    }
+    leave_weak(said, core.Weak { ask, tried, free })
+}
+
+/// A warm bench for this try, from the last to the first (agents go the other way), only if free
+/// right now. With none free, writes `weak-off` so the try gives way.
+priv fn weak_bench(w: Works, rev: str, off: str) -> Bench needs { Machine } fails { Refused } {
+    let most = benches()
+    let i = most
+    while i > 0 {
+        i -= 1
+        let fd = std.sys.Fs.open("${w.house}/bench$i.lock", .ReadWriteCreate) catch { _ => continue }
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Ok(_) {
+            let b = Bench { repo: w.repo.clone(), dir: "${w.house}/bench$i", vars: w.vars.clone(), lock: move fd }
+            lay_out(w.repo, b.dir.clone(), rev.clone()) catch { _ => { b.leave(); fail Refused { why: "no bench" } } }
+            if tight(w.house) { w.make_room(i) }
+            return b
+        }
+        std.sys.Fs.close_quiet(move fd)
+    }
+    let _ = try std.sys.Fs.write(off, std.bytes.of_str("1"))
+    fail Refused { why: "no bench free" }
+}
+
+priv fn leave_weak(said: str, weak: core.Weak) -> u8 needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(said, std.bytes.of_str(std.json.encode(WeakSaid.Tried(weak.clone()))))
+    0
+}
+
+priv fn weak_gave_way(said: str) -> u8 needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(said, std.bytes.of_str(std.json.encode(WeakSaid.GaveWay)))
+    0
+}
+
+/// Runs the ask's own check, and the project's `.toron-check` only when the own one passed.
+/// `.Went(Ran { ok: true })` means both are green.
+priv fn check_run(dir: str, own: str, project: str, limit: i64, off: str, nice: bool) -> Tried needs { std.sys.Host } {
+    match weak_run(dir, own, limit, off, nice) {
+        .Went(r) => if r.ok && project != "" { weak_run(dir, project, limit, off, nice) } else { .Went(r) }
+        other => other
+    }
+}
+
+/// Whether `sh` finds `nice`, so a check here does not hold up a crew at work.
+fn nice_found() -> bool needs { std.sys.Process } {
+    (says(["sh", "-c", "command -v nice >/dev/null 2>&1 && echo yes"]) ?? "") == "yes"
+}
+
+/// Runs `line` in a process group of its own for at most `limit` milliseconds. Like `alone`, it puts
+/// the project's keys in place and ends everything `line` started with it, with `nice` when there is.
+priv fn weak_run(dir: str, line: str, limit: i64, off: str, nice: bool) -> Tried needs { std.sys.Host } {
+    if std.sys.Fs.exists(off) ?? false { return .GaveWay }
+    let cmd = std.sys.argv_command(
+        if nice { ["sh", "-c", "${KEYS_OUT}nice sh -c \"$$1\"; code=$$?; trap '' TERM; kill -TERM 0; exit $$code", "sh", line.clone()] }
+        else { alone(line) }
+    )
+    cmd.cwd = dir.clone()
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }) catch { e => return .Went(Ran { ok: false, said: "$e" }) }
+    let all = std.bytes.Bytes.new()
+    let from = std.time.wall_ns()
+    let end: Option<std.sys.Exit> = .None
+    let gave = false
+    while end is .None {
+        if std.sys.Fs.exists(off) ?? false { gave = true; break }
+        let late = std.time.wall_ns() - from > limit * 1_000_000
+        if late { break }
+        end = (try child.try_wait()).ok() ?? .None
+        loop {
+            let at = all.len()
+            let n = child.read_stdout_within(mut all, if end is .None && !late { 100_000_000 } else { 0 }) catch { std.sys.IoError { .. } => 0 }
+            if n == 0 || std.time.wall_ns() - from > limit * 1_000_000 { break }
+        }
+    }
+    child.abort()
+    if gave { return .GaveWay }
+    if end is .None { return .Slow }
+    .Went(Ran { ok: end is .Some(.Code { code: 0 }), said: masked(plain(std.text.from_utf8_lossy(all.view_of())), dir) })
+}

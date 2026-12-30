@@ -90,7 +90,7 @@ fn Storm.count(mut s: Storm, what: str) {
 }
 
 /// You make the captain, or change your mind about it.
-fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     // None, some of one kind, or some of both.
     let crew: Vec<core.Hands> = []
     for on in CREWS { let most = s.rng.below(3); if most > 0 { crew.push(core.Hands { on: on.clone(), most }) } }
@@ -106,8 +106,8 @@ fn Storm.lead(mut s: Storm, seat: Option<u64>) needs { std.sys.Net, std.sys.Fs }
 }
 
 /// The seats that are here.
-fn Storm.seats(s: Storm) -> Vec<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; [n for n in 1..w.seats.len() if !(w.seats[n].at is .Gone)] }
-fn Storm.captain(s: Storm) -> Option<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; for n in 1..w.seats.len() { if w.seats[n].role is .Captain && !(w.seats[n].at is .Gone) { return .Some(n) } }; .None }
+fn Storm.seats(s: Storm) -> Vec<u64> needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; [n for n in 1..w.seats.len() if !(w.seats[n].at is .Gone)] }
+fn Storm.captain(s: Storm) -> Option<u64> needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = s.h.world()?; for n in 1..w.seats.len() { if w.seats[n].role is .Captain && !(w.seats[n].at is .Gone) { return .Some(n) } }; .None }
 
 /// Something happens.
 fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
@@ -153,7 +153,7 @@ fn Storm.something(mut s: Storm) needs { std.sys.Host } fails { Broken } {
 }
 
 /// You answer what waits for you.
-fn Storm.answers(s: Storm) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+fn Storm.answers(s: Storm) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     for a in s.h.mine()? { let _ = s.h.call("/tell", .Some(std.json.encode(core.In.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "again" }))) ?? "" }
 }
 
@@ -207,7 +207,7 @@ fn Storm.answered(s: Storm, w: core.World) -> Vec<str> needs { std.sys.Fs } {
     for l in read("${s.h.repo}/.toron/log").split("\n") {
         let i = std.text.find(l, "{") ?? continue
         let e = std.json.decode<core.Entry>(l[i..]) ?? continue
-        if e.x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 }
+        for x in e.all() { if x is .Answer { ask, .. } { while times.len() <= ask { times.push(0) }; times[ask] += 1 } }
     }
     ["ask $a was answered ${times[a]} times" for a in 0..times.len() if times[a] > 1 + [t.text.clone() for t in w.asks if t.kind is .Trial && t.parent == .Some(a)].len()]
 }
@@ -220,7 +220,7 @@ fn Storm.longest(s: Storm) -> str needs { std.sys.Fs } {
         if l[i..].starts_with(core.SNAPSHOT_MARK) { if (try std.json.decode<core.Snapshot>(l[i..])) is .Ok(x) { w = x.world; w.count(); last = x.at }; continue }
         let e = std.json.decode<core.Entry>(l[i..]) ?? continue
         let busy = [a for a in 0..w.asks.len() if w.open(a)].len() > 0
-        let _ = w.step(e.x)
+        let _ = w.steps(e.all())
         if busy && last > 0 && e.at - last > most { most = e.at - last; what = w.says(e.x) }
         last = e.at
     }

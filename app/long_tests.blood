@@ -1,0 +1,49 @@
+namespace app
+
+/// A project with so many threads that are over, each with an answer that is so long, and one of them open.
+priv fn years(n: u64, long: u64) -> Model fails { std.json.Bad } {
+    let m = Model {}
+    m.set_state("", state(["lantern"]))
+    let w = core.World.new()
+    let times = core.Times {}
+    let _ = w.step(.Join { name: "ada", role: .Captain, model: "claude" })
+    for a in 0..n {
+        let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Question $a", after: [] })
+        let _ = w.step(.Called(1))
+        let _ = w.step(.TurnStart { seat: 1, epoch: w.seats[1].epoch })
+        let _ = w.step(.Answer { by: 1, epoch: w.seats[1].epoch, ask: a, ok: true, text: "It **holds** and says why. ".repeat(long) })
+        let _ = w.step(.TurnEnd { seat: 1, epoch: w.seats[1].epoch })
+        times.see(w, 1_000 + a.to_i64())
+    }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "x", at: 9_000, world: w, raised: times.raised.clone(), ended: times.ended.clone() })}")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m
+}
+/// What one more draw takes of memory, in all.
+priv fn Model.draw_takes(mut m: Model) -> u64 {
+    m.readies()
+    let page = view(m)
+    let was = std.perf.heap_bytes()
+    m.readies()
+    let now = view(m)
+    let took = std.perf.heap_bytes() - was
+    // Nothing happened, so it is the same.
+    assert diff(page, now) == "[]"
+    took
+}
+
+test "a draw does not go through all that a project ever did: what nobody looks at is not copied" {
+    let (short, long, few) = (years(300, 1)?, years(300, 80)?, years(30, 80)?)
+    let (a, b, c) = (short.draw_takes(), long.draw_takes(), few.draw_takes())
+    // Only the answer of the open thread counts, and what each of the others takes does not grow with what was said there.
+    assert "${b - a < 40_000} ${(b - c) / 270 < 3_000}" == "true true" || "$a $b $c" == ""
+}
+
+test "a thread is laid out when somebody looks at it, whatever else there is" {
+    let m = years(50, 3)?
+    m.readies()
+    let r = m.rooms[0]
+    assert r.laid[0].end.contains("<strong>holds</strong>") && r.laid[1].of == 0 && r.laid[1].ends == 0
+    // Where it was not laid out before, it is when it is asked for.
+    assert r.end_of(1) == r.end_of(0) && r.text_of(1).contains("Question 1")
+}

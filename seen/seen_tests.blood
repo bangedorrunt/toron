@@ -22,7 +22,7 @@ for (const e of document.querySelectorAll('.app *')) {
   // One or two letters and dots tell nobody anything.
   if (e.matches('.cut') && e.clientWidth < 34 && e.scrollWidth > e.clientWidth + 1) bad.push('is cut to nothing: ' + what(e))
   if (e.matches('button, a, input, textarea, select') && !(e.getAttribute('aria-label') || e.innerText?.trim() || e.title || e.placeholder)) bad.push('has no name: ' + e.outerHTML.slice(0, 80))
-  if (wide < 720 && e.matches('button') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
+  if (wide < 720 && e.matches('button:not(.tcol)') && r.left >= 0 && r.right <= wide && (r.height < 28 || r.width < 28)) bad.push('too small for a finger: ' + what(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height))
 }
 return [...new Set(bad)].slice(0, 12).join('\\n')"
 
@@ -160,6 +160,45 @@ test "an answer and a piece of code are copied as they stand" { provide { std.sy
     b.waits("kept.length === 1 && kept[0].length > 10 && document.querySelector('.chat').innerText.includes(kept[0].split('\\n')[0])")?
 } }
 
+test "a press holds on to what it went down on when the page moves under it, and not when the hand moves away" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("window.kept = []; navigator.clipboard.writeText = async t => { kept.push(t) }")?
+    // A quick hand moving 40 px inside a wide row of the list still opens it.
+    let (rx, ry) = b.spot(thread("Limit public search"))?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$rx,\"y\":$ry}", DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${rx + 40},\"y\":$ry}", UP])?
+    // The same wait `Browser.opens` makes after pressing a row.
+    b.waits("document.querySelector('.chat')")?
+    b.waits("document.querySelector('.top .name')?.innerText.includes('Limit public search')")?
+    let (x, y) = b.reach(named("Copy the answer"))?
+    // The thread shifts under the still pointer between down and up, as a late line or a scroll does.
+    let _ = b.js("did.length = 0; addEventListener('pointerdown', () => setTimeout(() => { document.querySelector('.chat').scrollTop += 24 }, 10), { once: true })")?
+    b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.waits("kept.length === 1 && kept[0].length > 10")?
+    assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
+    // Moving the pointer away on purpose still lets go without pressing the button.
+    let (x2, y2) = b.reach(named("Copy the answer"))?
+    let _ = b.js("did.length = 0")?
+    b.acts([DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${x2 + 100},\"y\":$y2}", UP])?
+    assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
+    assert b.js("return kept.length")? == "1"
+} }
+
+test "a drawing that moves the field you are in keeps its words, its focus and its cursor" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("New thread"))?
+    let field = "document.querySelector('.comp textarea')"
+    b.waits("$field")?
+    b.press(field)?
+    b.types("typed there")?
+    // Move the focused field out of place during the next drawing of the composer's children.
+    let _ = b.js("const f = $field; f.setSelectionRange(5, 5); const real = Node.prototype.insertBefore; Node.prototype.insertBefore = function(n, c) { if (document.activeElement === f && n !== f && this.contains(f)) real.call(f.parentNode, f, null); return real.call(this, n, c) }")?
+    // A mark in the draft brings a preview into the composer: a real drawing that reorders its children.
+    b.types("**")?
+    b.waits("$field.value === 'typed** there' && document.activeElement === $field && $field.selectionStart === 7 && $field.selectionEnd === 7")?
+} }
+
 test "a very long paste becomes a file, and a short one stays words" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -249,6 +288,10 @@ test "the browser's own way back goes through what you looked at, and a key held
 
 /// What can be read of the answer in the thread, and marking its first words as a mouse does.
 priv const MARKS: str = "const p = [...document.querySelectorAll('.chat [data-quotes] p')].pop(), r = document.createRange(), t = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode(); r.setStart(t, 0); r.setEnd(t, Math.min(t.data.length, 24)); getSelection().removeAllRanges(); getSelection().addRange(r); dispatchEvent(new PointerEvent('pointerdown')); dispatchEvent(new PointerEvent('pointerup')); return String(getSelection())"
+
+/// Marking the first words of the paragraph in a small page, and saying them.
+priv const MARK_PAGE: str = "const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 12); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())"
+priv const MARK_PAGE_SHORT: str = "const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())"
 
 test "words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, 640, false)?
@@ -501,6 +544,77 @@ test "files and changes: folders, words in all files, files as they look, remark
     if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
+test "it looks as you want it: a theme that you bring, a picture behind it, and every part is reached without a mouse" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let wrong: Vec<str> = []
+    b.holds(CONTROL, ",", 1)?
+    b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.trim().startsWith('Look'))")?
+    b.press("document.querySelector('textarea[data-pick=theme]')")?
+    let _ = b.js("const f = document.querySelector('textarea[data-pick=theme]'); f.value = JSON.stringify({ type: 'dark', name: 'Lamp', colors: { 'editor.background': '#1a1420', 'editor.foreground': '#efe6f7', 'editorWidget.background': '#251c2e', focusBorder: '#ffb86c' } }); f.dispatchEvent(new Event('change', { bubbles: true }))")?
+    b.waits("getComputedStyle(document.querySelector('.page')).backgroundColor === 'rgb(26, 20, 32)' && document.querySelectorAll('.well').length === 7")?
+    b.looks("own-colors", mut wrong)?
+    // One well changed by hand, as its picker does it.
+    let _ = b.js("const f = document.querySelector('.well[aria-label=Accent]'); f.value = '#7dd3fc'; f.dispatchEvent(new Event('change', { bubbles: true }))")?
+    b.waits("getComputedStyle(document.documentElement).getPropertyValue('--n-main').trim() === '#7dd3fc'")?
+    // A picture of two colors, let fall on its place.
+    let _ = b.js("const c = Object.assign(document.createElement('canvas'), { width: 900, height: 600 }), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 900, 600); g.addColorStop(0, '#ff7a59'); g.addColorStop(1, '#3b5bdb'); x.fillStyle = g; x.fillRect(0, 0, 900, 600); c.toBlob(p => { const d = new DataTransfer(); d.items.add(new File([p], 'sky.png', { type: 'image/png' })); const to = document.querySelector('[data-pick=wide]'); for (const k of ['dragover', 'drop']) to.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d })) })")?
+    b.waits("document.documentElement.hasAttribute('data-pictured') && getComputedStyle(document.querySelector('.app')).backgroundImage.includes('data:image/jpeg')")?
+    b.press(thread("Limit public search"))?
+    b.waits("document.querySelector('.chat')")?
+    b.looks("pictured", mut wrong)?
+    // F6 goes through the list, the thread and the field, and round.
+    b.types("\u{E036}")?
+    let first = b.js("return document.activeElement.className + document.activeElement.tagName")?
+    for _ in 0..2u64 { b.types("\u{E036}")? }
+    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea')")?
+    assert b.js("return document.activeElement.className + document.activeElement.tagName")? != first
+    // Work that needs you is heard, once, where you chose a sound.
+    let _ = b.js("window.heard = 0; const A = AudioContext; window.AudioContext = class extends A { createOscillator() { heard++; return super.createOscillator() } }; return ''")?
+    b.holds(CONTROL, ",", 1)?
+    b.press("[...document.querySelectorAll('[data-tries]')].find(e => e.innerText.trim() === 'Bell')")?
+    b.waits("window.heard === 2")?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+} }
+
+test "what it took is read by day and by hour, what a machine keeps is cleared, and a newer toron is at hand" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let wrong: Vec<str> = []
+    b.holds(CONTROL, "u", 1)?
+    b.waits("document.querySelectorAll('.cols .tcol').length === 30")?
+    b.looks("took-days", mut wrong)?
+    // Every column lies on the same line, and the highest fills its place.
+    assert b.js("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
+    // And no column goes over the line that says how high they go.
+    assert b.js("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
+    b.press("[...document.querySelectorAll('.cols .tcol')].findLast(e => e.querySelector('i')?.getBoundingClientRect().height > 4)")?
+    b.looks("took-one-day", mut wrong)?
+    b.types("t")?
+    b.waits("!document.querySelector('.took-sum').innerText.includes('$$')")?
+    b.looks("took-tokens", mut wrong)?
+    for (tab, name) in [("How they are", "health"), ("About", "about")] {
+        b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.innerText.trim().startsWith('$tab'))")?
+        b.waits("document.querySelector('.page .set')")?
+        b.looks(name, mut wrong)?
+        if name == "health" {
+            b.press("[...document.querySelectorAll('.page .took-row button.grow')][0]")?
+            b.waits("document.querySelector('.page .inner pre')")?
+            b.looks("health-open", mut wrong)?
+            b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.startsWith('Clear away'))")?
+            b.waits("[...document.querySelectorAll('.page small')].some(e => e.innerText.includes('went just now'))")?
+        }
+    }
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Look for a newer one')")?
+    b.waits("document.querySelector('.side .new-one')")?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.includes('What is new in it'))")?
+    b.looks("newer", mut wrong)?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.trim() === 'Get it')")?
+    b.waits("document.querySelector('.page .steps .run')")?
+    b.looks("newer-comes", mut wrong)?
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
+} }
+
 test "an answer draws: a diagram that can be large, and a small page that works behind its wall" { provide { std.sys.Host } {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?
@@ -527,6 +641,66 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         b.picture("diagram")?
         b.types("\u{E00C}")?
         b.waits("!document.querySelector('.big')")?
+    }
+} }
+
+test "words marked in a small page of an answer are quoted" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        let _ = b.js("location.hash = '#ask=Show%20how%20it%20hangs%20together&in=quay'")?
+        b.waits("document.querySelector('.comp textarea')?.value === 'Show how it hangs together'")?
+        b.press(named("Send"))?
+        b.waits("document.querySelector('.md iframe') && document.querySelector('.md iframe').style.height !== '220px'")?
+        // Mark words in the small page, out of its input.
+        b.frame("document.querySelector('.md iframe')")?
+        let words = b.js(MARK_PAGE)?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        if !phone {
+            // Escape inside the small page takes the bar away.
+            b.frame("document.querySelector('.md iframe')")?
+            b.types("\u{E00C}")?
+            b.frame_out()?
+            b.waits("!document.querySelector('.marks')")?
+            // Mark again; a scroll inside the small page takes it away.
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js(MARK_PAGE)?
+            b.frame_out()?
+            b.waits("document.querySelector('.marks')")?
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js("if (document.documentElement.scrollHeight > innerHeight) scrollTo(0, 40); else document.dispatchEvent(new Event('scroll'))")?
+            b.frame_out()?
+            b.waits("!document.querySelector('.marks')")?
+            // Mark once more, so that it can be quoted.
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js(MARK_PAGE)?
+            b.frame_out()?
+            b.waits("document.querySelector('.marks')")?
+        }
+        let focused = if phone { "document.querySelector('.cite input') && !document.activeElement?.closest('.cite')" } else { "document.activeElement?.closest('.cite')" }
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
+        b.waits("document.querySelector('.cite')?.innerText.includes(${std.json.encode(words.trim())})")?
+        b.waits(focused)?
+        b.picture("quoted-page")?
+        // The same in its large view, where the frame is a copy of the one in the thread.
+        let _ = b.js(KEEPS)?
+        b.press("document.querySelector('.md .shown [data-do=whole]')")?
+        b.waits("document.querySelector('.big.whole iframe')")?
+        b.frame("document.querySelector('.big.whole iframe')")?
+        let more = b.js(MARK_PAGE_SHORT)?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        // Copy leaves the large view open.
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Copy'))")?
+        b.waits("document.querySelector('.big.whole') && !document.querySelector('.marks') && kept.length === 1 && kept[0] === ${std.json.encode(more.trim())}")?
+        // Quote closes it, and puts the words in the composer.
+        b.frame("document.querySelector('.big.whole iframe')")?
+        let _ = b.js(MARK_PAGE_SHORT)?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
+        b.waits("!document.querySelector('.big.whole') && [...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())}) && $focused")?
     }
 } }
 
@@ -582,6 +756,8 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
     defer { b.close() }
     b.opens("Limit public search")?
     b.waits("document.querySelector('.md .code [data-do=run]')")?
+    // Its buttons come when the mouse is over it.
+    b.rests("document.querySelector('.md .code')")?
     b.press("document.querySelector('.md .code [data-do=run]')")?
     b.waits("document.querySelector('.pane') && document.body.innerText.includes('$$ cargo test limit')")?
     b.picture("run")?

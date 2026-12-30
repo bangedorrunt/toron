@@ -1,0 +1,96 @@
+/// Copies of repositories on their way here. Each comes by a process of its own, which goes on when the app ends or the
+/// page is closed. What is known of it lies in files `fetch-ID` in the app's run folder, and nothing stands in the
+/// folder for projects before all of it is there.
+namespace toron
+
+priv fn fetch_file(id: i64) -> str needs { std.sys.Env } { "${app_home()}/run/fetch-$id" }
+priv const ENDS: Vec<str> = ["", ".far", ".pid", ".done", ".work"]
+/// Where it comes to lie until it is whole.
+priv fn half(c: core.Fetch) -> str { "${std.path.parent(c.at) ?? "/"}/.${std.path.file_name(c.at) ?? "x"}-${c.id}" }
+
+/// Has the repository at `from` come here.
+fn fetch(from: str, id: i64) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let short = folder_name(from) ?? fail Refused { why: "that is no address of a repository" }
+    if !address(from) { fail Refused { why: "that is no address of a repository" } }
+    let at = "${home_of_projects()}/$short"
+    if there(at) { fail Refused { why: "$at is there already: add it as a folder" } }
+    let c = core.Fetch { id, from: from.trim(), at }
+    std.sys.Fs.write_atomic(fetch_file(id), std.bytes.of_str(std.json.encode(c))) catch { e => fail Refused { why: "$e" } }
+    let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
+    goes_on("/", ["env", "TORON_PATH=1", me, "fetch", "$id"], "/dev/null")?
+    .Fetching { at: c.at }
+}
+
+/// `toron fetch ID`: brings it, says in files how far it is, and what came of it.
+pub fn fetches(id: i64) -> u8 needs { std.sys.Host } {
+    let file = fetch_file(id)
+    let c = std.json.decode<core.Fetch>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => return 1 }
+    let mine = is_at(file, { => std.sys.Fs.exists(file) ?? false }) ?? return 1
+    defer std.sys.Fs.close_quiet(move mine)
+    let _ = try std.sys.Fs.write_atomic("$file.pid", std.bytes.of_str(process_mark(std.sys.Process.pid())))
+    let done: core.Done = copied(c, "$file.far") catch { Refused { why } => .No(why) }
+    if done is .No(_) { clears(half(c)) }
+    let _ = try std.sys.Fs.write_atomic("$file.done", std.bytes.of_str(std.json.encode(done)))
+    0
+}
+priv fn copied(c: core.Fetch, far: str) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let root = std.path.parent(c.at) ?? "/"
+    let to = half(c)
+    std.sys.Fs.make_dir_all(root) catch { e => fail Refused { why: "$root: $e" } }
+    // `owner/name` alone is on GitHub, and may be private.
+    let plain = !c.from.contains(":") && !c.from.starts_with("/") && c.from.split("/").len() == 2
+    // Nobody is there to type a password.
+    let argv: Vec<str> = if plain { ["gh", "repo", "clone", c.from.clone(), to.clone(), "--", "--progress"] } else { ["git", "clone", "--progress", "--", if c.from.contains(":") || c.from.starts_with("/") { c.from.clone() } else { "https://${c.from}" }, to.clone()] }
+    let all: Vec<str> = ["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "sh", "-c", "exec \"$$@\" 2>\"$$0\"", far.clone()]
+    for a in argv { all.push(a.clone()) }
+    let _ = ran(root, all) catch { Refused { .. } => fail Refused { why: last_line(std.sys.Fs.read_text(far) ?? "it did not come") } }
+    if (try ran(to, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(to, "Start ${std.path.file_name(c.at) ?? "it"}")? }
+    if there(c.at) { fail Refused { why: "${c.at} is there by now" } }
+    std.sys.Fs.rename(to, c.at) catch { e => fail Refused { why: "${c.at}: $e" } }
+    .Place { path: c.at.clone(), name: std.path.file_name(c.at) ?? "project" }
+}
+/// Takes away what came of it so far. Only a folder that is named by `half` is one of these.
+priv fn clears(to: str) needs { std.sys.Host } { if (std.path.file_name(to) ?? "").starts_with(".") && there(to) { let _ = runs(["rm", "-r", "-f", "--", to.clone()]) } }
+
+/// It is in the app, and nothing more is to be known of it.
+fn fetch_over(file: str) needs { std.sys.Fs } { for end in ENDS { let _ = try std.sys.Fs.remove("$file$end") } }
+
+/// Stops it, tries it again, or lets it go.
+fn fetch_word(id: i64, does: str) -> core.Done needs { std.sys.Host } fails { Refused } {
+    let file = fetch_file(id)
+    let c = std.json.decode<core.Fetch>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => fail Refused { why: "that is over" } }
+    end_left(std.sys.Fs.read_text("$file.pid") ?? "")
+    clears(half(c))
+    fetch_over(file)
+    if does == "again" { fetch(c.from, id)? } else { .Past }
+}
+
+/// What is on its way, and what has come: where it lies, what it is called, and the file that says so, which goes once
+/// it is in the app.
+fn fetches_in(run: str) -> (Vec<core.Fetch>, Vec<(str, str, str)>) needs { std.sys.Fs, std.sys.Clock } {
+    let going: Vec<core.Fetch> = []
+    let come: Vec<(str, str, str)> = []
+    for e in std.sys.Fs.list(run) ?? [] {
+        if !e.name.starts_with("fetch-") || e.name.contains(".") { continue }
+        let file = "$run/${e.name}"
+        let c = std.json.decode<core.Fetch>(std.sys.Fs.read_text(file) ?? "") catch { std.json.Bad { .. } => continue }
+        let done = std.sys.Fs.read_text("$file.done") ?? ""
+        match (try std.json.decode<core.Done>(done)) {
+            .Ok(.Place { path, name, .. }) => {
+                come.push((path.clone(), name.clone(), file))
+                continue
+            }
+            .Ok(.No(why)) => c.why = why.clone()
+            _ => {
+                let (part, share) = flow.clone_far(std.sys.Fs.read_text("$file.far") ?? "")
+                c.part = part
+                c.share = share
+                // The machine was switched off meanwhile, or somebody ended it.
+                if abandoned(file) && !(std.sys.Fs.exists("$file.done") ?? false) { c.why = "It was cut off" }
+            }
+        }
+        going.push(c)
+    }
+    going.sort_by({ a, b => a.id.cmp(b.id) })
+    (going, come)
+}

@@ -1,0 +1,81 @@
+/// toron gets a newer toron, tries it, and is that one from then on; and what becomes of it when that is no good.
+/// `TORON_NEWER` names a toron built from the same code that calls itself 99.0.0.
+namespace trials
+
+/// Puts out a release of 99.0.0 with this program, in the way of the page of releases, as a folder. With `sums` other
+/// than its own it came damaged.
+priv fn House.puts_out(h: House, program_text: Option<str>, damaged: bool = false) -> str needs { std.sys.Host } fails { Broken } {
+    let newer = std.sys.Env.var("TORON_NEWER") ?? fail broken("TORON_NEWER has to name a toron that calls itself 99.0.0")
+    let rel = "${h.top}/rel"
+    let kind = match runs("/", [], ["uname", "-sm"]).said.trim() { "Linux x86_64" => "linux_amd64", "Darwin arm64" => "darwin_arm64", _ => "linux_arm64" }
+    let _ = runs("/", [], ["sh", "-c", "rm -rf '$rel'; mkdir -p '$rel/v99.0.0/web'; echo newer > '$rel/v99.0.0/web/app.wasm'; echo newer > '$rel/v99.0.0/web/app.css'; cp '$newer' '$rel/v99.0.0/toron-$kind'"])
+    if program_text is .Some(text) { program("$rel/v99.0.0/toron-$kind", text)? }
+    let _ = runs("$rel/v99.0.0", [], ["sh", "-c", "tar -czf toron-web.tar.gz web; { sha256sum toron-* 2>/dev/null || shasum -a 256 toron-*; } > SHA256SUMS${if damaged { "; echo x >> toron-web.tar.gz" } else { "" }}"])
+    write("$rel/latest", "{\"tag_name\":\"v99.0.0\",\"body\":\"## What is new\\n- All of it\"}")?
+    rel
+}
+/// What the app says of itself.
+priv fn House.stands(h: House) -> (str, str, str) needs { std.sys.Host } {
+    let version = ""; let why = ""; let was = ""
+    let _ = until(10_000, { =>
+        let hall = h.hall() catch { _ => return false }
+        let (code, said) = hall.says("/ready", .None)
+        // Its projects have one too, before it.
+        let all = said.split("\"version\":\"")
+        let last = all[all.len() - 1].clone()
+        version = if all.len() > 1 { last[..last.find("\"") ?? 0].clone() } else { "" }
+        code == 200 && version != ""
+    })
+    let n = read("${h.top}/home/.toron/newer")
+    (version, part_of(n, "\"why\":\""), part_of(n, "\"was\":\""))
+}
+priv fn part_of(text: str, after: str) -> str {
+    let i: Option<u64> = { let k: Option<u64> = try std.text.find(text, after); k }
+    let rest = text[(i ?? return "") + after.len()..].clone()
+    rest[..rest.find("\"") ?? rest.len()].clone()
+}
+
+test "a newer toron is fetched, tried, and there from then on, with your projects, and goes back when you say so" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let hall = h.app()?
+    let was = core.VERSION
+    let _ = runs("${h.top}/bin", [], ["sh", "-c", "mkdir web; echo this > web/app.wasm; echo this > web/app.css"])
+    let _ = h.now_at().ask(.None, "Remember me")?
+    let rel = h.puts_out(.None)?
+    assert h.cmd(["newer", "looks", "--from", rel.clone()]).said.contains("99.0.0 is out")
+    let r = h.cmd(["newer", "--from", rel.clone()])
+    assert r.ok && r.said.contains("toron 99.0.0 is here now")
+    assert h.stands() == ("99.0.0", "", was.clone()) && read("${h.top}/bin/web/app.wasm") == "newer\n" && h.cmd(["version"]).said.trim() == "toron 99.0.0"
+    // The project goes over to it as well, with what it knows, since nobody is at work there.
+    assert until(20_000, { => read("${h.top}/home/.toron/run/places") != "" && (h.now_at().call("/ready") catch { _ => "" }).contains("\"version\":\"99.0.0\"") }) && h.status().contains("Remember me")
+    // There is no newer one than that, and nothing happens.
+    assert h.cmd(["newer", "--from", rel.clone()]).said.contains("99.0.0 is the newest")
+    let back = h.cmd(["newer", "back"])
+    assert back.ok && h.stands() == (was.clone(), "", "99.0.0") && read("${h.top}/bin/web/app.wasm") == "this\n"
+    // And over to it again.
+    assert h.cmd(["newer", "back"]).ok && h.stands() == ("99.0.0", "", was)
+} }
+
+test "a newer toron that came damaged, does not run, can't read your projects or does not come up changes nothing" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = h.app()?
+    let was = core.VERSION
+    let _ = runs("${h.top}/bin", [], ["sh", "-c", "mkdir web; echo this > web/app.wasm; echo this > web/app.css"])
+    let newer = std.sys.Env.var("TORON_NEWER") ?? ""
+    let real = "case \"$$1\" in version) echo 'toron 99.0.0'; exit;; esac\n"
+    let bad: Vec<(Option<str>, bool, str)> = [
+        (.None, true, "what came is not what was made"),
+        (.Some("#!/bin/sh\nexit 132\n"), false, "it does not run on this machine"),
+        (.Some("#!/bin/sh\n${real}echo 'no such library'; exit 1\n"), false, "did not come up here: no such library"),
+        (.Some("#!/bin/sh\n${real}case \"$$1\" in fits) echo 'toron: line 4 of the log cannot be replayed' >&2; exit 1;; esac\nexec '$newer' \"$$@\"\n"), false, "can't read what was written down in repo: toron: line 4"),
+        (.Some("#!/bin/sh\n${real}case \"$$1$$TORON_HOME\" in fits*|*/builds/*) exec '$newer' \"$$@\";; esac\nexit 1\n"), false, "99.0.0 did not come up here, so $was is back"),
+    ]
+    for (text, damaged, says) in bad {
+        let rel = h.puts_out(text, damaged)?
+        let r = h.cmd(["newer", "--from", rel])
+        let (now, why, before) = h.stands()
+        assert "$says ${r.ok} ${r.complained.contains(says)} ${why.contains(says)} $now $before ${read("${h.top}/bin/web/app.wasm").trim()} ${there("${h.top}/bin/toron.new")}" == "$says false true true $was  this false"
+    }
+} }

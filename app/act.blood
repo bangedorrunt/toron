@@ -5,12 +5,26 @@ pub struct Act {
     pub said: core.Said
     /// The ask that began with you and that it was for.
     root: u64
-    /// Its text as HTML, for words.
+    /// Its text as HTML, for words; while it is still being written, as much of it as shows.
     html: str = ""
+    writes: bool = false
+    shows: u64 = 0
+    /// When the last part of it was seen here.
+    came: i64 = 0
 }
 
+/// So long after its last part all that was written shows, also half a paragraph, as in t3code.
+priv const IDLE: i64 = 800
+
+/// Takes a part of what is being written.
+fn Act.grows(mut a: Act, words: str, base: str, files: Vec<str>) {
+    a.said.text.push(words)
+    a.came = 0
+    let n = flow.written(a.said.text)
+    if n > a.shows { a.shows = n; a.lay(base, files) }
+}
 pub fn Act.of(said: core.Said, root: u64, base: str, files: Vec<str> = []) -> Act { let a = Act { said: said.clone(), root }; a.lay(base, files); a }
-fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(a.said.text, base, files) } }
+fn Act.lay(mut a: Act, base: str, files: Vec<str>) { if ["text", "think", "you"].any({ k => k == a.said.kind }) { a.html = html_of(if a.writes { a.said.text[..a.shows].clone() } else { a.said.text.clone() }, base, files) } }
 
 /// The same act told again, further on.
 fn Act.more(mut a: Act, s: core.Said) {
@@ -24,6 +38,58 @@ fn Act.more(mut a: Act, s: core.Said) {
         read: s.read, wrote: s.wrote, bad: s.bad || was.bad
     }
 }
+
+/// A part of what an agent writes goes to what it is writing, and the whole of it takes that one's place.
+fn Stream.writes(mut t: Stream, s: core.Said, base: str, files: Vec<str>) -> bool {
+    if s.kind == "more" {
+        let k = t.acts.len()
+        while k > 0 && !(t.acts[k - 1].writes && t.acts[k - 1].said.id == s.id) { k -= 1 }
+        if k == 0 { t.acts.push(Act { said: core.Said { text: "", kind: "text", ..s.clone() }, root: t.root, writes: true }); k = t.acts.len() }
+        t.acts[k - 1].grows(s.text, base, files)
+        return true
+    }
+    if s.kind != "text" { return false }
+    let k = t.written(s) ?? return false
+    let was = t.acts[k].clone()
+    let all = s.text.trim_end()
+    t.acts[k] = Act { came: was.came, ..Act.of(core.Said { at: was.said.at, id: was.said.id.clone(), ..s.clone() }, was.root, base, files) }
+    // It went on with the next one before the first was told whole.
+    let rest = if was.said.text.len() > all.len() { was.said.text[all.len()..].trim_start() } else { "" }
+    if rest != "" { let a = Act { said: core.Said { text: "", ..was.said.clone() }, root: was.root, writes: true }; a.grows(rest, base, files); let _ = try t.acts.insert(k + 1, a) }
+    true
+}
+/// Which of those that are being written this is, now that it is whole: the one with its name, or the first that says just
+/// that, since the whole of one may come after parts of the next. A harness may take the empty end off.
+priv fn Stream.written(t: Stream, s: core.Said) -> Option<u64> {
+    let all = s.text.trim_end()
+    let (more, less): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..t.acts.len() {
+        let a = t.acts[i]
+        if !a.writes { continue }
+        let part = a.said.text.trim_end()
+        if s.id != "" && a.said.id == s.id || part == all { return .Some(i) }
+        if more is .None && part.starts_with(all) { more = .Some(i) }
+        if all.starts_with(part) { less = .Some(i) }
+    }
+    if more is .Some(_) { more } else { less }
+}
+
+/// Whether something that was written has waited here for the rest of its paragraph for long enough.
+pub fn Model.waits_out(m: Model, now: i64) -> bool { m.streams.any({ t => t.acts.any({ a => a.writes && a.shows < a.said.text.len() && a.came != 0 && now - a.came >= IDLE }) }) }
+fn Model.settles(mut m: Model) {
+    for i in 0..m.streams.len() {
+        for k in 0..m.streams[i].acts.len() {
+            if !m.streams[i].acts[k].writes { continue }
+            if m.streams[i].acts[k].came == 0 { m.streams[i].acts[k].came = m.now; continue }
+            if m.streams[i].acts[k].shows == m.streams[i].acts[k].said.text.len() || m.now - m.streams[i].acts[k].came < IDLE { continue }
+            let (base, files) = { let r = m.room_of(m.streams[i].room); (r.base(), r.files.clone()) }
+            m.streams[i].acts[k].shows = m.streams[i].acts[k].said.text.len()
+            m.streams[i].acts[k].lay(base, files)
+        }
+    }
+}
+/// What is being written shows as it comes, or not before it is whole, as you like it.
+fn Model.sees(m: Model, a: Act) -> bool { !a.writes || a.html != "" && m.pref("writes") != "whole" }
 
 fn Model.stream(m: Model, room: str, seat: u64) -> Option<Stream> {
     for s in m.streams { if s.room == room && s.seat == seat { return .Some(s.clone()) } }
@@ -106,8 +172,9 @@ fn laid_out(given: str) -> str {
 fn Room.spent(r: Room, t: Vec<u64>) -> str {
     let calls: u64 = 0
     let read: u64 = 0
-    for (a, c, n) in r.costs { if t.contains(a) { calls += c; read += n } }
-    if calls == 0 { "" } else { "${count(calls, "call", "calls")}, ${short(read)} tokens read" }
+    let cost = 0.0
+    for x in r.took { if t.contains(x.ask) { calls += x.calls; read += x.fresh + x.kept + x.put; cost += x.cost } }
+    if calls == 0 { "" } else { "${count(calls, "step", "steps")}, ${short(read)} tokens read${if cost > 0.0 { ", ${money(cost)} at list prices" } else { "" }}" }
 }
 
 priv fn short(n: u64) -> str {

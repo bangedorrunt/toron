@@ -1,0 +1,14 @@
+namespace toron
+
+test "a call that is told again counts once, as told last, for what you asked at the time" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        let h = House.open("/t", "/repo", "x", 1)?
+        defer House.close(move h)
+        rested(mut h, "claude:opus")?
+        let say = [core.Said { kind: "for", id: "3" }, core.Said { at: 5, id: "a", kind: "use", read: 10, wrote: 1 }, core.Said { at: 6, kind: "text", text: "\"kind\":\"use\"" }, core.Said { at: 7, id: "a", kind: "use", read: 10, wrote: 5 }, core.Said { at: 8, id: "b", kind: "use", read: 20, wrote: 2 }, core.Said { kind: "for", id: "4" }, core.Said { at: 9, kind: "use", read: 1 }, core.Said { at: 9, kind: "use", read: 1 }]
+        h.show(1, std.bytes.of_str(std.text.join([std.json.encode(s) for s in say], "\n")).view_of())
+        let all = [(a ?? 9, s.read, s.wrote) for (a, s) in calls_of(h.world, "/t", 1)]
+        assert all == [(3u64, 10u64, 5u64), (3u64, 20u64, 2u64), (4u64, 1u64, 0u64), (4u64, 1u64, 0u64)]
+        assert took(h.world, "/t", 10).is_empty()
+    }
+}

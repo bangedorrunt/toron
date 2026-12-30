@@ -1,0 +1,54 @@
+/// What agents took: every call that their harnesses tell of, counted once, and what it costs.
+namespace toron
+
+/// The public list of what models cost. t3code reads the same one.
+priv const LIST: str = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
+
+/// Sees to it that the list is here and not older than a day. It is a file that anybody can read, and nothing is told to get it.
+fn prices_wish() -> core.Done needs { std.sys.Host } fails { Refused } {
+    let file = "${app_home()}/prices"
+    let was = std.sys.Fs.read_text(file) ?? ""
+    let since = std.text.parse_i64(was.split("\n")[0]) ?? 0
+    let now = now_ms()
+    if since > 0 && now - since < DAY_MS && now >= since { return .Prices { since, anew: false } }
+    let text = ran("/", ["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "25", LIST.clone()], 30) catch { Refused { why } => if since > 0 { return .Prices { since, anew: false } } else { fail Refused { why: "The list of prices did not come: $why" } } }
+    let all = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => fail Refused { why: "The list of prices makes no sense today" } }
+    let words = core.shortened(all)
+    // Less than this is no list of what there is.
+    if words.len() < 10_000 { fail Refused { why: "The list of prices is empty today" } }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str("$now\n$words")) catch { std.sys.IoError { .. } => fail Refused { why: "toron cannot write in ${app_home()}" } }
+    .Prices { since: now, anew: !was.ends_with("\n$words") }
+}
+
+/// The prices that hold here: the list as it was last read, and yours, which come first.
+fn prices_here() -> core.Prices needs { std.sys.Fs, std.sys.Env } {
+    let p = core.Prices.of(setting_here("prices"))
+    let text = std.sys.Fs.read_text("${app_home()}/prices") ?? ""
+    let i = std.text.find(text, "\n") ?? return p
+    p.learn(std.json.decode<std.json.Value>(text[i + 1..].clone()) ?? return p)
+    p
+}
+
+/// The calls of seat `s` that its harness told of, each once and as it was told last, with the ask of yours it was for.
+fn calls_of(w: core.World, house: str, s: u64) -> Vec<(Option<u64>, core.Said)> needs { std.sys.Fs } {
+    let out: Vec<(Option<u64>, core.Said)> = []
+    let about: Option<u64> = .None
+    for l in (std.sys.Fs.read_text("$house/seats/${w.handle(s)}/said") ?? "").split("\n") {
+        // Most of it is words, which say nothing of this.
+        let (whose, call) = (l.contains("\"kind\":\"for\""), l.contains("\"kind\":\"use\""))
+        if !whose && !call { continue }
+        let one = std.json.decode<core.Said>(l) catch { std.json.Bad { .. } => continue }
+        if one.kind == "for" { about = { let a: Option<u64> = try std.text.parse_u64(one.id); a } }
+        if one.kind != "use" { continue }
+        let n = out.len()
+        if n > 0 && one.id != "" && out[n - 1].1.id == one.id { out[n - 1].1 = one } else { out.push((about, one)) }
+    }
+    out
+}
+
+/// All that agents took here, as the app asks for it.
+fn took(w: core.World, house: str, now: i64) -> Vec<core.Took> needs { std.sys.Fs, std.sys.Env } {
+    let l = core.Ledger.new(prices_here(), now)
+    for s in 1..w.seats.len() { for (a, one) in calls_of(w, house, s) { if a is .Some(a) && a < w.asks.len() { l.counts(a, one, if w.seats[s].runs == "" { w.seats[s].model } else { w.seats[s].runs }) } } }
+    l.ends()
+}

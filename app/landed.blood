@@ -23,7 +23,7 @@ fn Model.landed(mut m: Model, room: str, skip: u64, ok: bool, text: str) {
     m.main = .Some(x)
 }
 
-fn Model.clocks(m: Model) -> Clocks { Clocks { now: m.now, twelve: m.twelve, of: m.clock.clone() } }
+fn Model.clocks(m: Model) -> Clocks { Clocks { now: m.now, twelve: m.halves(), of: m.clock.clone() } }
 
 /// The piece of work that a commit is, when it is one of ours.
 priv fn Room.brought(r: Room, id: str) -> Option<u64> {
@@ -66,7 +66,7 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         let rest = about[title.len()..].trim().clone()
         if rest != "" { kids.push(html("div", "md", html_of(rest))) }
         let files = files_of(patch)
-        let tests = Tests.new()
+        let tests = flow.Tests.new()
         let out: Vec<str> = [f.path.clone() for f in files if tests.has(f.path)]
         if patch.trim() == "" { kids.push(words("p", "mute", "It changes more than can be shown, or nothing.")) }
         if files.len() > 1 { kids.push(listed_files(m, [Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: out.contains(f.path) } for f in files])) }

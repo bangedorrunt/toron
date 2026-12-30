@@ -1,0 +1,16 @@
+/// The checks that landing makes on the way it handles your own changes.
+namespace trials
+
+test "your own words are written again if a landing already on its way finishes over them" { provide { std.sys.Host } {
+    let at = "/tmp/trials-own-${std.sys.Process.pid()}"
+    let h = House { top: at.clone(), repo: "$at/repo", port: 0u16, vars: [] }
+    let _ = try std.sys.Fs.make_dir_all(h.repo.clone())
+    defer { let _ = try std.sys.Fs.remove_tree(at.clone()) }
+    write("${h.repo}/table.txt", "line 0 = empty\n")?
+    // A fast-forward that checked the file clean before we wrote, and checks it out after.
+    let cmd = std.sys.argv_command(["sh", "-c", "for i in 1 2 3 4 5 6 7 8; do sleep 0.06; printf 'line 0 = full\\n' > \"$$1\"; done", "sh", "${h.repo}/table.txt"])
+    let child = std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+    defer child.abort()
+    own_changes(h.clone())?
+    assert read("${h.repo}/table.txt") == MINE
+} }

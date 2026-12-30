@@ -1,0 +1,257 @@
+/// How you like it: keys, colors, hours, sounds, and the page for who does not see it.
+namespace app
+
+fn Model.sets(mut m: Model, key: str, value: str) { m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() }) }
+
+fn Model.hits(mut m: Model, key: str) { if m.key(key) is .Some(msg) { m.on(msg) } }
+
+test "every command has a name and at most one key, and no two the same by default but where only one of them can do something" {
+    let seen: Vec<str> = []
+    for c in commands() { if c.id == "cost" || c.id == "tokens" { continue }; assert c.name != "" && !seen.contains(c.id); seen.push(c.id.clone()); if c.key != "" { assert "${c.id} ${seen.contains("key ${c.key}")}" == "${c.id} false"; seen.push("key ${c.key}") } }
+    assert seen.len() > 80
+}
+
+test "keys do what they say: another look, what it took, the parts of the page, a window of its own, and what you marked" {
+    let m = some_said([("Do", "Done")])?
+    for (id, hand) in [("after", "part 1"), ("before", "part -1"), ("quote", "marked"), ("window", "window #thread=1/0")] {
+        m.sets("key/$id", "x")
+        m.hits("x")
+        assert m.root("data-hand").ends_with(hand)
+        m.sets("key/$id", "none")
+    }
+    m.sets("key/look", "x")
+    for look in ["light", "dark", "auto"] { m.hits("x"); assert m.root("data-look") == look }
+    m.sets("key/look", "none")
+    m.sets("key/unread", "x")
+    m.hits("x")
+    assert m.out[m.out.len() - 1].path == "mark"
+    m.sets("key/unread", "none")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.sets("key/close", "x")
+    assert m.key("x") is .None
+    m.on(.Panel)
+    m.hits("x")
+    assert !m.panel
+    m.sets("key/usage", "y")
+    m.hits("y")
+    assert m.at is .Settings { .. }
+}
+
+test "a key goes to the first command that has something to do there, and what a project has to run can have one" {
+    let m = some_said([("Do", "Done")])?
+    m.hubs[0].holds(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "acts"), value: "=Start: npm run dev\nTry it: npm test" }] })
+    assert m.keyed_things().any({ c => c.id == "act/Try it" })
+    m.sets("key/act/Try it", "mod+shift+u")
+    assert m.key("mod+shift+u") == .Some(.Act { room: "1", name: "Try it" })
+    // Closing what is not open has nothing to do, so the other one that has this key gets it.
+    m.sets("key/close", "mod+shift+u")
+    assert m.key("mod+shift+u") == .Some(.Act { room: "1", name: "Try it" })
+    m.on(.Panel)
+    assert m.key("mod+shift+u") == .Some(.Panel)
+    m.on(.Go(.Settings { tab: "keys" }))
+    assert m.says("Run “Try it”") && m.says("The upper one of the two works")
+    assert m.key("mod+shift+u") is .None
+}
+
+test "buttons and menus say which key does the same, as that machine writes it" {
+    let m = some_said([("Do", "Done")])?
+    m.readies()
+    assert stands_there(view(m), { e => e.attr("title") == .Some("Hide the list (Ctrl+B)") && e.attr("aria-keyshortcuts") == .Some("Control+b") }) is .Some(_)
+    m.apple = true
+    m.readies()
+    assert stands_there(view(m), { e => e.attr("title") == .Some("Hide the list (⌘B)") && e.attr("aria-keyshortcuts") == .Some("Meta+b") }) is .Some(_)
+    m.on(.Menu(.Thread))
+    m.readies()
+    assert stands_there(view(m), { e => e.attr("class") == .Some("pick") && read_all(.El(e.clone())).contains("Put away") && read_all(.El(e.clone())).trim().ends_with("E") }) is .Some(_)
+    // Without a key nothing is said.
+    m.on(.Shut)
+    m.sets("key/list", "none")
+    m.readies()
+    assert stands_there(view(m), { e => e.attr("title") == .Some("Hide the list") }) is .Some(_)
+}
+
+test "the menu of models has a number for each model that it shows, and arrows for whose they are" {
+    let m = some_said([("Do", "Done")])?
+    m.wish("", .Have)
+    m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude", "opencode"], panes: ["rex"], github: true }))
+    assert m.offered("") == ["claude", "opencode"]
+    m.on(.New)
+    m.hits("m")
+    let two: Vec<core.Model> = [core.Model { id: "big", name: "Big" }, core.Model { id: "small", name: "Small" }]
+    m.hubs[0].lists = [List { harness: "claude", models: two.clone(), asked: false }, List { harness: "opencode", models: two, asked: false }]
+    let slot = m.slot.clone() ?? Slot.Seat { room: "1", seat: 0, field: "" }
+    let shown = m.runs_shown(slot)
+    assert m.menu is .Some(.Runs)
+    assert shown.len() == 2
+    assert m.key("mod+2") == .Some(.Took { slot: slot.clone(), on: shown[1].clone() })
+    assert m.key("mod+9") is .None
+    // Each row says its number.
+    m.hints = m.hinting()
+    let said = ""
+    for e in view(m).all_of("keys") { said.push(read_all(.El(e.clone()))) }
+    assert said.contains("2")
+    let was = m.rail_of(slot)
+    m.hits("mod+shift+ArrowDown")
+    let next = m.rail_of(slot)
+    assert was != next && m.runs_shown(slot) != shown
+    m.hits("mod+shift+ArrowUp")
+    assert m.rail_of(slot) == was
+}
+
+test "what is set differently on one of your machines says so, and is made the same by a press" {
+    let m = some_said([("Do", "Done")])?
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: core.set_key(0, "push"), value: "=origin" }, core.Mark { key: core.set_key(0, "tidy"), value: "=7" }]
+    s.machines = [core.Reached { label: "studio", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let t = state(["attic"])
+    t.marks = [core.Mark { key: core.set_key(0, "tidy"), value: "=7" }, core.Mark { key: core.set_key(0, "less"), value: "=yes" }]
+    assert m.feed("studio/0 ${std.json.encode(t)}")
+    m.on(.Go(.Settings { tab: "work" }))
+    // Set here and not there, and there but not here.
+    assert view(m).all_of("warn").len() == 2 && m.says("Set differently on studio")
+    m.out = []
+    for (key, value) in [("push", "=origin"), ("less", "")] {
+        for e in view(m).all_of("btn") { if (e.attr("title") ?? "").starts_with(if key == "push" { "Push what lands to" } else { "Shorten long" }) { m.on(e.on[0].1.clone()) } }
+        let all = [std.json.decode<core.Mark>(o.body ?? "")? for o in m.out if o.path.ends_with("mark")]
+        assert all.len() == 2 && all.all({ x => x == core.Mark { key: core.set_key(0, key), value: value.clone() } })
+        m.out = []
+    }
+    // A key belongs to one project.
+    m.on(.Put { spot: .Every, key: "servers", value: "tracker: https://example.com/mcp Authorization: Bearer sk-demo-0123456789abcdefgh" })
+    assert m.out.is_empty() && m.word.contains("Keys belong to a project")
+    m.on(.Put { spot: .Every, key: "servers", value: "notes: run-it" })
+    assert m.out.len() == 2
+}
+
+test "one set of colors by day and another at night, and your own only where you chose them" {
+    let m = some_said([("Do", "Done")])?
+    m.sets("theme", "paper")
+    assert m.root("data-theme") == "paper" && m.root("data-night") == "paper"
+    m.sets("night", "midnight")
+    assert m.root("data-theme") == "paper" && m.root("data-night") == "midnight" && !m.root("data-vars").contains("--n-bg")
+    m.on(.Go(.Settings { tab: "look" }))
+    assert !m.says("Your own by day") && !m.says("Your own at night") && !m.says("How much of it is covered")
+    m.sets("night", "own")
+    assert m.says("Your own at night") && !m.says("Your own by day") && m.root("data-vars").contains("--n-bg:#07090c") && !m.root("data-vars").contains("--d-bg")
+    m.on(Msg.Well { night: true, key: "fg", color: "" }.saying("#202020"))
+    assert m.root("data-vars").contains("--n-fg:#202020") && m.says("Hard to read on this background: Words")
+    m.on(.Unset { spot: .Here, key: "own_night" })
+    assert m.root("data-vars").contains("--n-fg:#f1f4f7") && !m.says("Hard to read")
+}
+
+test "a theme that you bring becomes your night or your day, and what is none says why" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Go(.Settings { tab: "look" }))
+    m.on(Msg.Themed("").saying(LAMP))
+    assert m.root("data-night") == "own" && m.root("data-theme") == "toron" && m.root("data-vars").contains("--n-main:#e0af68") && m.says("Lamp at night") && m.says("at night now")
+    m.on(Msg.Themed("").saying("{\"type\":\"light\",\"name\":\"Milk\",\"colors\":{\"editor.background\":\"#fffef8\"}}"))
+    assert m.root("data-theme") == "own" && m.root("data-vars").contains("--d-bg:#fffef8") && m.root("data-vars").contains("--n-bg:#10131a")
+    let was = m.root("data-vars")
+    m.on(Msg.Themed("").saying("{}"))
+    assert m.says("no background for its editor") && m.root("data-vars") == was
+}
+
+test "fonts of your own stand before those of the page, for its words, for code and for what you write" {
+    let m = some_said([("Do", "Done")])?
+    for (key, has) in [("own_font", "--font:\"Inter\","), ("write_font", "--type:\"Inter\","), ("code_font", "--mono:\"Inter\"")] {
+        assert !m.root("data-vars").contains(has)
+        m.sets(key, "In;te\"r")
+        assert m.root("data-vars").contains(has)
+    }
+}
+
+test "hours are said as you want them, whatever this machine has" {
+    let m = some_said([("Do", "Done")])?
+    for (own, here, is) in [("auto", true, "1:05 PM"), ("auto", false, "13:05"), ("24", true, "13:05"), ("12", false, "1:05 PM")] {
+        m.twelve = here
+        m.sets("hours", own)
+        assert m.hour("today 13:05").ends_with(is)
+    }
+}
+
+test "what began, needs you or ended is said once, and rings only if you want that" {
+    let m = some_said([("Do", "Done")])?
+    m.sets("sound", "bell")
+    m.readies()
+    // What was there when the page came up is no news.
+    assert m.call == "" && m.ring == ""
+    m.rooms[0].world.asks.push(core.Ask { parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps" })
+    m.rooms[0].see(m.now)
+    m.readies()
+    assert m.call == "Work began: Count the lamps" && m.ring == ""
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).contains("Count the lamps") }) is .Some(_)
+    let at = m.rooms[0].world.asks.len()
+    m.rooms[0].world.asks.push(core.Ask { parent: .Some(at - 1), from: .Some(1), to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Which ones?" })
+    m.rooms[0].see(m.now)
+    m.readies()
+    assert m.call == "Needs you: Count the lamps" && m.root("data-ring") == "1 needs"
+    m.readies()
+    assert m.root("data-ring") == "1 needs"
+    // Work that is done rings only for who is told of that.
+    m.rooms[0].world.asks[at].end = .Paid { said: "All" }
+    m.rooms[0].world.asks[at - 1].end = .Paid { said: "Six" }
+    m.rooms[0].see(m.now)
+    m.readies()
+    assert m.call == "Done: Count the lamps" && m.root("data-ring") == "1 needs"
+}
+
+test "a project shows its picture, and only one that toron made of what you chose" {
+    let m = some_said([("Do", "Done")])?
+    for (value, shows) in [("=data:image/png;base64,iVBORw0KGgo=", true), ("=https://elsewhere/x.png", false), ("=data:image/svg+xml,<svg/>", false)] {
+        m.hubs[0].holds(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "picture"), value: value.clone() }] })
+        assert (stands_there(view(m), { e => e.tag == "img" && e.attr("class") == .Some("sq") }) is .Some(_)) == shows
+    }
+}
+
+test "a newer toron is looked for, got and taken back from the page, which shows how far it is" {
+    let m = some_said([("Do", "Done")])?
+    m.now = 9_000_000
+    let s = m.hubs[0].state.clone() ?? core.State { name: "", projects: [], machines: [] }
+    s.version = "2.4.1"
+    m.set_state("", s.clone())
+    m.on(.Go(.Settings { tab: "about" }))
+    assert m.says("toron 2.4.1") && m.says("Look for a newer one") && !m.says("is out")
+    m.out = []
+    m.on(.Newer("looks"))
+    assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Newer { does: "looks" } && m.says("Looking")
+    m.reply(m.out[0].id, true, std.json.encode(core.Done.Newer { newer: core.Newer { tag: "2.4.1", looked: 9_000_000 } }))
+    assert m.says("The newest there is, as of just now") && !m.may_get()
+    // What can't be reached is said, and nothing else changes.
+    m.on(.Newer("looks"))
+    m.reply(m.out[1].id, true, std.json.encode(core.Done.No { why: "the page of toron's releases can't be reached right now" }))
+    assert m.word == "The page of toron's releases can't be reached right now." && m.says("Look for a newer one")
+    // It found one by itself: the list says so on every page.
+    s.newer = core.Newer { tag: "2.10.0", notes: "## Better\n- *all* of it", looked: 9_000_000, was: "2.4.0" }
+    m.set_state("", s.clone())
+    m.on(.Go(.Home { room: "1", seat: 0 }))
+    assert m.says("toron 2.10.0 is out") && m.may_get()
+    m.on(.Go(.Settings { tab: "about" }))
+    assert m.says("toron 2.4.0 is kept") && !m.says("Better")
+    m.on(.Fold("news"))
+    assert m.says("Better")
+    m.out = []
+    m.on(.Newer("gets"))
+    assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Newer { does: "gets" } && m.says("Fetch it") && m.says("Getting toron 2.10.0") && !m.says("Put it back")
+    s.newer.why = "2.10.0 did not come up here, so 2.4.1 is back"
+    m.set_state("", s.clone())
+    assert m.says("2.10.0 did not come up here, so 2.4.1 is back.") && m.says("Get it")
+    m.out = []
+    m.on(.Newer("back"))
+    assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Newer { does: "back" }
+}
+
+test "what went on before this page came is no news to it" {
+    let m = Model { now: 100_000 }
+    m.readies()
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.readies()
+    let there = started("Build a log")?
+    assert m.feed("1 @5")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: there.w() })}")
+    m.readies()
+    assert m.call == ""
+    m.log("1", 2000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Count the lamps", after: [] })
+    m.readies()
+    assert m.call == "Work began: Count the lamps"
+}

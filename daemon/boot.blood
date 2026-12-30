@@ -22,7 +22,7 @@ fn Boot.plist(b: Boot, name: str) -> str {
 fn Boot.unit(b: Boot) -> str {
     let argv: Vec<str> = []
     for a in b.argv { argv.push(quoted(a).replace("$$", "$$$$")) }
-    "[Unit]\nDescription=toron\n\n[Service]\nExecStart=${std.text.join(argv, " ")}\nEnvironment=${quoted("PATH=${b.path}")}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+    "[Unit]\nDescription=toron\n\n[Service]\nExecStart=${std.text.join(argv, " ")}\nEnvironment=${quoted("PATH=${b.path}")}\nRestart=on-failure\nKillMode=process\n\n[Install]\nWantedBy=default.target\n"
 }
 
 priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }

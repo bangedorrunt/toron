@@ -59,7 +59,7 @@ pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
                 let _ = h.git(["add", "own"])
                 let _ = h.git(["commit", "-qm", "my own"])
                 over = true
-            } else { write("${h.repo}/table.txt", MINE)? }
+            } else { own_changes(h.clone())? }
         }
         let w = h.world()?
         if began && !over {
@@ -116,6 +116,17 @@ pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
 
 fn House.main_at(h: House, origin: str) -> str needs { std.sys.Process } { h.run(["git", "-C", origin.clone(), "rev-parse", "main"]).said.trim() }
 
+/// Puts your own words in the working copy, waiting out any landing that was already fast-forwarding it.
+pub fn own_changes(h: House) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Broken } {
+    let stood = false
+    for _ in 0..20 {
+        write("${h.repo}/table.txt", MINE)?
+        rest(100)
+        if read("${h.repo}/table.txt") == MINE { stood = true; break }
+    }
+    if !stood { fail broken("your own words cannot stand in the checkout") }
+}
+
 /// Whether nothing is asked that has not ended.
 pub fn at_rest(w: core.World) -> bool { for a in 0..w.asks.len() { if w.open(a) { return false } }; true }
 
@@ -149,14 +160,14 @@ fn Eve.git(e: Eve, args: Vec<str>) -> bool needs { std.sys.Process } {
     for a in args { argv.push(a.clone()) }
     e.h.run(argv).ok
 }
-fn Eve.push(mut e: Eve) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
+fn Eve.push(mut e: Eve) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { Broken } {
     let at = "${e.h.top}/other/theirs"
     write(at, "${read(at)}${e.pushed}\n")?
     let _ = e.git(["add", "-A"])
     let _ = e.git(["commit", "-qm", "theirs ${e.pushed}"])
     e.pushed += 1
     for _ in 0..20 { if e.git(["pull", "-q", "--rebase"]) && e.git(["push", "-q"]) { return } }
-    fail Broken { why: "nobody else could push any more" }
+    fail broken("nobody else could push any more")
 }
 
 // Its agents

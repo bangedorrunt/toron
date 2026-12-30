@@ -1,0 +1,99 @@
+/// A press on a thing that stays while the page changes in the same moment.
+namespace desk
+
+priv fn thread_desk() -> Desk needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } fails { std.sys.IoError, std.Malformed } {
+    let d = example_desk(1440.0, 900.0)?
+    assert d.clicks("Queue edits made")
+    // Just before the press: words are marked and copied, half a second passes.
+    let (x, y) = d.middle("When the same note") ?? (0.0, 0.0)
+    d.on(.Down { x: x - 30.0, y, clicks: 1, shift: false })
+    d.on(.Move { x: x + 50.0, y })
+    d.on(.Up { x: x + 50.0, y })
+    d.draw(0)
+    d.model.out = []
+    d
+}
+
+/// The title of the thread: the button that opens the menu with "Rename".
+priv fn title_bit(d: Desk) -> Option<u32> {
+    for i in 0..d.page.bits.len() {
+        if d.page.bits[i].tag == "button" && d.page.bits[i].class == " g lit name " { return .Some(i.to_u32()) }
+    }
+    .None
+}
+
+/// Anything that can happen in the same moment as a press: news from toron with a drawing, the bar
+/// for marked words coming or going, a mark given up, time passing, or a beat.
+priv fn disturbs(mut d: Desk, mut t: std.Tape) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
+    match t.pick(8) {
+        0 | 1 => {
+            let at = d.model.now + 1
+            let which = t.pick(6)
+            let entry = if which == 0 { "{\"at\":$at,\"x\":{\"Answer\":{\"by\":1,\"epoch\":0,\"ask\":0,\"ok\":true,\"text\":\"Lamp 1 is lit.\"}},\"once\":\"\"}" }
+            else if which == 1 { "{\"at\":$at,\"x\":{\"Ask\":{\"by\":0,\"epoch\":0,\"parent\":null,\"to\":1,\"kind\":{\"Reply\":{\"choices\":[]}},\"text\":\"Another lamp\",\"after\":[],\"plan\":false}},\"once\":\"\"}" }
+            else if which == 2 { "{\"at\":$at,\"x\":{\"TurnEnd\":{\"seat\":1,\"epoch\":0}},\"once\":\"\"}" }
+            else if which == 3 { "{\"at\":$at,\"x\":{\"ToolEnd\":{\"seat\":1,\"epoch\":0}},\"once\":\"\"}" }
+            else if which == 4 { "{\"at\":$at,\"x\":{\"Routine\":{\"does\":{\"Decided\":{\"Read\":{\"commit\":\"abcd\",\"at\":$at,\"found\":[]}}}}},\"once\":\"\"}" }
+            else { "{\"at\":$at,\"x\":{\"Routine\":{\"does\":{\"Decided\":{\"Show\":{\"at\":$at,\"ids\":[]}}}}},\"once\":\"\"}" }
+            let _ = d.model.feed("1 $entry")
+            d.stale = true
+            d.draw(0)
+        }
+        2 | 3 => {
+            if t.pick(2) == 0 {
+                let way = d.page.way(d.page.first("chat") ?? 0)
+                d.marks = .Some(Marks { way, from: (0, 0), at: (0, 4) })
+            } else { d.marks = .None }
+            d.stale = true
+            d.draw(0)
+        }
+        4 => {
+            d.marks = .None
+            if t.pick(2) == 0 {
+                d.model.on(.Quote { to: .Thread { room: "1", ask: 0 }, of: "end 0", text: "Lamp 1 is lit." })
+            } else {
+                d.model.on(.Hunt)
+                if t.pick(2) == 0 { d.model.on(.Within("lamp")) }
+            }
+            d.stale = true
+            d.draw(0)
+        }
+        5 => {
+            d.model.now += 60_000 * (1 + t.pick(5).to_i64())
+            d.stale = true
+            d.draw(0)
+        }
+        6 => {
+            d.on(.Beat)
+            d.on(.Turn)
+            if d.stale { d.draw(0) }
+        }
+        _ => {
+            d.choice = .Some(app.el("div", "float", [app.el("div", "menu g thick", [])]))
+            d.stale = true
+            d.draw(0)
+        }
+    }
+}
+
+test "a press on the title counts once, whatever comes in the same moment" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
+        verify.property(name: "title press", trials: 160) { mut t =>
+            let d = thread_desk() catch { _ => return false }
+            let part = match t.pick(4) { 0 => 0.12f32, 1 => 0.3, 2 => 0.5, _ => 0.8 }
+            let (dx, dy): (f32, f32) = if t.pick(2) == 0 { (t.pick(7).to_f32() - 3.0, t.pick(7).to_f32() - 3.0) } else { (0.0, 0.0) }
+            // Something may come just before the press, or while it is held.
+            if t.pick(2) == 0 { disturbs(mut d, mut t) }
+            if t.pick(3) == 0 { d.stale = true }
+            let i = title_bit(d) ?? return false
+            let (px, py, pw, ph) = d.page.rect(i)
+            let (cx, cy) = (px + pw * part, py + ph / 2.0)
+            d.on(.Down { x: cx, y: cy, clicks: 1, shift: false })
+            if t.pick(2) == 0 { disturbs(mut d, mut t) }
+            if d.stale { d.draw(0) }
+            d.on(.Up { x: cx + dx, y: cy + dy })
+            for _ in 0..3 { if d.stale { d.draw(0) } }
+            d.model.menu == .Some(.Thread) && d.middle("Rename") is .Some(_)
+        }
+    } }
+}

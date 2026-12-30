@@ -1,0 +1,49 @@
+/// What toron did and what went wrong, a line each, for whoever wants to know later. What happened in a project is in its
+/// log; this is about the programs. It never takes more than two files of half a megabyte.
+namespace toron
+
+priv const DIARY: u64 = 500_000
+/// So much of one line is kept.
+priv const NOTE_MOST: u64 = 1_000
+
+fn notes(dir: str, now: i64, what: str) needs { std.sys.Fs } { let _ = try noted(dir, now, what) }
+
+priv fn noted(dir: str, now: i64, what: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let line = std.text.join([l.trim().clone() for l in what.split("\n") if l.trim() != ""], " | ")
+    let z = zone_named("") catch { Refused { .. } => flow.Zone.utc() }
+    let text = "${z.shows(now)}:${if now / 1000 % 60 < 10 { "0" } else { "" }}${now / 1000 % 60} ${line[..std.text.floor_char_boundary(line, std.num.min(line.len(), NOTE_MOST))]}\n"
+    let fd = std.sys.Fs.open("$dir/diary", std.sys.OpenHow.ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    // Several programs write here.
+    std.sys.Fs.lock(fd, .Exclusive)?
+    let at = std.sys.Fs.size(fd)?
+    if at + text.len() > DIARY {
+        let all = std.bytes.Bytes.new()
+        std.sys.Fs.read_at(fd, 0, at, mut all)?
+        std.sys.Fs.write_atomic("$dir/diary.old", all.view_of())?
+        std.sys.Fs.truncate(fd, 0)?
+        at = 0
+    }
+    let _ = std.sys.Fs.write_at(fd, at, std.bytes.of_str(text))?
+}
+
+/// Its last lines, those of the file before included.
+fn last_notes(dir: str, most: u64) -> Vec<str> needs { std.sys.Fs } {
+    let all = [l.clone() for l in "${std.sys.Fs.read_text("$dir/diary.old") ?? ""}${std.sys.Fs.read_text("$dir/diary") ?? ""}".split("\n") if l != ""]
+    all[all.len() - std.num.min(all.len(), most)..].to_vec()
+}
+
+/// What a program that goes on for weeks says to nobody stays within bounds as well: of a file that grew the end is kept.
+/// It is added to by its writer, so what is cut off leaves no hole.
+fn trims(path: str) needs { std.sys.Fs } { let _ = try trimmed(path) }
+priv fn trimmed(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.sys.Fs.exists(path)?) { return }
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    if size < DIARY { return }
+    let end = std.bytes.Bytes.new()
+    std.sys.Fs.read_at(fd, size - DIARY / 10, DIARY / 10, mut end)?
+    std.sys.Fs.truncate(fd, 0)?
+    let _ = std.sys.Fs.write_at(fd, 0, end.view_of())?
+}

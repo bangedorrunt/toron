@@ -11,6 +11,13 @@ pub enum Kind {
     Pick { all: Vec<(str, str)> }
     Number { low: u64, high: u64, by: u64, unit: str }
     Color
+    /// Seven colors of your own, for the day or the night; and a theme that is taken over.
+    Paint { night: bool }
+    Theme
+    /// A picture: a small square, or as wide as the page, which then stays in this browser.
+    Picture { square: bool }
+    /// Which of these is heard; a press lets you hear it.
+    Sound { all: [(str, str); 4] }
     /// The rows of the menu for putting a thread off.
     Later
     /// As many of these as you like, with a comma between.
@@ -31,10 +38,10 @@ const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", 
 fn preset(key: str) -> str {
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
-        "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
+        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "writes" => "parts", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
-        "first" => "no", "tidy" => "0", "resume" => "yes", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no"
+        "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes"
         _ => ""
     }
 }
@@ -44,18 +51,26 @@ priv fn a(page: str, reach: Reach, key: str, name: str, about: str, move kind: K
 fn prefs() -> Vec<Pref> {
     [
         a("general", .Here, "tell", "Tell me", "A notice when you look elsewhere, on this computer or phone", .Pick { all: [("needs", "When I am needed"), ("all", "Also when work is done"), ("off", "Never")] })
+        a("general", .Here, "sound", "Sound", "When something needs you, and when work is done if you are told of that. Not for the thread you look at", .Sound { all: [("off", "None"), ("soft", "Soft"), ("bell", "Bell"), ("wood", "Wood")] })
+        a("general", .Here, "hours", "Hours", "", .Pick { all: [("auto", "As this machine"), ("12", "12 hours"), ("24", "24 hours")] })
         a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })
         a("general", .Here, "parts", "What a row in the list shows", "Beside the name of a thread and how it stands", .Many { all: [(k.clone(), v.clone()) for (k, v) in PARTS] })
         a("general", .Here, "facts", "What stands beside a thread", "On a wide screen, while nothing else is open there", .Many { all: [(k.clone(), v.clone()) for (k, v) in FACTS] })
         a("general", .Here, "later", "When a thread you put off comes back", "The times in its menu, the soonest first. A weekday is the next one after today", .Later)
         a("general", .Here, "land", "Open a thread at", "Where it stands when you come to it", .Pick { all: [("end", "Its end"), ("mine", "My last words")] })
-        a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
+        a("general", .Here, "editor", "Open code in", "Adds a button that opens the project or a file there. The editor has to be on the machine you look from, and goes to a project on another one by SSH", .Pick { all: [("none", "No editor"), ("vscode", "VS Code"), ("cursor", "Cursor"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("idea", "IntelliJ IDEA")] })
         a("general", .Here, "sure_away", "Ask before a thread is put away", "", .Switch)
         a("general", .Here, "sure_stop", "Ask before agents are stopped", "", .Switch)
         a("general", .Here, "sure_undo", "Ask before something is undone on main", "", .Switch)
 
         a("look", .Here, "look", "Light or dark", "", .Pick { all: [("auto", "As this machine"), ("light", "Light"), ("dark", "Dark")] })
-        a("look", .Here, "theme", "Colors", "What pages and cards are made of", .Pick { all: [("toron", "toron"), ("graphite", "Graphite"), ("midnight", "Midnight"), ("paper", "Paper")] })
+        a("look", .Here, "theme", "Colors", "What pages and cards are made of", .Pick { all: [("toron", "toron"), ("graphite", "Graphite"), ("midnight", "Midnight"), ("paper", "Paper"), ("own", "Your own")] })
+        a("look", .Here, "night", "Colors at night", "When it is dark, by your choice above or by this machine", .Pick { all: [("", "The same"), ("toron", "toron"), ("graphite", "Graphite"), ("midnight", "Midnight"), ("paper", "Paper"), ("own", "Your own")] })
+        a("look", .Here, "own_day", "Your own by day", "", .Paint { night: false })
+        a("look", .Here, "own_night", "Your own at night", "", .Paint { night: true })
+        a("look", .Here, "brought", "Take over a theme", "Paste what is in a theme of VS Code, or let its file fall here. It becomes your own colors, for the day or the night by what it is made for", .Theme)
+        a("look", .Here, "behind", "Picture behind", "It stays in this browser", .Picture { square: false })
+        a("look", .Here, "dim", "How much of it is covered", "", .Number { low: 40, high: 95, by: 5, unit: "%" })
         a("look", .Here, "accent", "Accent", "Buttons, switches and what is at work", .Color)
         a("look", .Here, "glass", "Glass", "How much shows through bars, sheets and menus", .Pick { all: [("clear", "Clear"), ("frosted", "Frosted"), ("solid", "Solid")] })
         a("look", .Here, "contrast", "More contrast", "Stronger lines and words, and no glass", .Switch)
@@ -63,6 +78,8 @@ fn prefs() -> Vec<Pref> {
         a("look", .Here, "width", "Width of a conversation", "", .Pick { all: [("narrow", "Narrow"), ("normal", "Normal"), ("wide", "Wide"), ("full", "Full")] })
         a("look", .Here, "rows", "Threads in the list", "", .Pick { all: [("full", "With project and captain"), ("small", "One line")] })
         a("look", .Here, "font", "Font", "", .Pick { all: [("system", "System"), ("round", "Rounded"), ("serif", "Serif"), ("mono", "Monospace")] })
+        a("look", .Here, "own_font", "Another font", "One that is installed here, in place of those above", .Words { hint: "Inter" })
+        a("look", .Here, "write_font", "Font you write in", "In the box for your messages", .Words { hint: "iA Writer Duo" })
         a("look", .Here, "ui", "Size of everything", "", .Number { low: 85, high: 125, by: 5, unit: "%" })
         a("look", .Here, "size", "Text in a conversation", "", .Number { low: 12, high: 22, by: 1, unit: "px" })
         a("look", .Here, "code_size", "Code", "In changes, files, panes and answers", .Number { low: 10, high: 20, by: 1, unit: "px" })
@@ -75,6 +92,7 @@ fn prefs() -> Vec<Pref> {
         a("write", .Here, "preview", "Show how it will read", "While you write lists, code or links", .Switch)
         a("write", .Here, "code_wrap", "Break long lines of code", "In answers; each piece of code has a button for the other way", .Switch)
         a("write", .Here, "math", "Draw formulas", "What stands between dollar signs, as mathematics is written", .Switch)
+        a("write", .Here, "writes", "While an agent writes", "What shows before it has finished", .Pick { all: [("parts", "Each paragraph once it is whole"), ("whole", "Nothing")] })
         a("write", .Here, "steps", "What a captain does", "Its steps between what you ask and what it answers", .Pick { all: [("folded", "Folded"), ("open", "Open"), ("failed", "Only what failed"), ("off", "Left out"), ("words", "Only your words and the answers")] })
         a("write", .Here, "thoughts", "Show what it thinks", "Where a model lets that be seen", .Switch)
         a("write", .Here, "aloud", "Read answers aloud", "Adds a button that reads with a voice of this device; nothing is sent anywhere", .Switch)
@@ -102,15 +120,19 @@ fn prefs() -> Vec<Pref> {
         a("work", .Each, "push", "Push what lands to", "Empty follows git’s own toron.push; a word like origin names the remote, and no keeps it here", .Words { hint: "origin" })
         a("work", .Each, "notify", "Tell me elsewhere too", "A command that runs when something needs you, with the words in $$TORON_NEED", .Words { hint: "notify-send toron \"$$TORON_NEED\"" })
         a("work", .Each, "resume", "Go on by itself after a limit", "Off, and an agent waits for your word once its limit opens", .Switch)
+        a("work", .Each, "servers", "MCP servers agents may use", "A line each: a name, a colon, and the command that starts it, or its https address and headers. Keys of a project stand in it as $$NAME. Agents get the tools of these and of no others, from their next start; take a line away and they are out of reach at once. toron can’t undo what an agent does through one", .Long { hint: "notes: npx -y some-notes-server\ntracker: https://example.com/mcp Authorization: Bearer $$TRACKER_KEY" })
         a("work", .Each, "less", "Shorten long memories at rest", "An agent with over 200,000 tokens in mind sums them up once it has rested for 3 minutes, so that its next words cost less", .Switch)
         a("work", .Each, "awake", "Keep the machine awake while agents work", "It may sleep again a minute after the last one rests", .Switch)
+        a("about", .Each, "newer", "Look for a newer toron by itself", "Once a day, at the page of its releases. It gets one only when you say so", .Switch)
+        a("work", .Each, "clear", "Clear away what nobody needs", "Once a day: files that no message names, three months after they came, and what was built in copies of the code where nobody works", .Switch)
         a("work", .Each, "tidy", "Put finished threads away", "They stay where you can bring them back", .Pick { all: [("0", "Never by itself"), ("1", "After a day"), ("3", "After 3 days"), ("7", "After a week"), ("30", "After a month")] })
 
         a("project", .Only, "name", "Name", "In this app; the folder keeps its own", .Words { hint: "" })
         a("project", .Only, "hue", "Color", "", .Color)
+        a("project", .Only, "picture", "Picture", "In place of its letters", .Picture { square: true })
         a("project", .Only, "pin", "Keep its threads on top", "", .Switch)
         a("project", .Only, "reader", "Reads what lands", "A model that finds what was settled without you. It gets each change on main and what you asked for, and has no tools. One call for each change and up to eleven once a day, so take a cheap one", .Runs { none: "Nobody" })
-        a("project", .Only, "servers", "MCP servers agents may use", "A line each: a name, a colon, and the command that starts it, or its https address and headers. Keys of this project stand in it as $$NAME. Agents here get the tools of these and of no others, from their next start; take a line away and they are out of reach at once. toron can’t undo what an agent does through one", .Long { hint: "notes: npx -y some-notes-server\ntracker: https://example.com/mcp Authorization: Bearer $$TRACKER_KEY" })
+        a("project", .Only, "proof", "What the check holds", "Runs the project's checks some more times after a piece of work has landed, when nothing else is going on, and names the places they do not hold", .Switch)
         a("project", .Only, "acts", "Things to run", "A line each: a name, a colon and a command. They get a button in every thread and run in a pane of their own, on the code as it is with every green change", .Long { hint: "Start: npm run dev" })
     ]
 }
@@ -128,10 +150,11 @@ fn pages() -> Vec<(str, str, str, str, str)> {
         ("work", "git-commit-horizontal", "Work and landing", "Checks, pushing, limits", "")
         ("projects", "folder", "Projects", "Each with settings of its own", "Where")
         ("machines", "server", "Machines", "Those you reach from here", "")
+        ("health", "activity", "How they are", "What is wrong, how busy, what is stored", "")
         ("phone", "smartphone", "Who gets in", "Phones and other machines", "")
         ("usage", "chart-no-axes-column", "What it took", "Steps and tokens", "More")
         ("away", "archive", "Put away", "Threads you are done with", "")
-        ("about", "info", "About", "Version, and starting by itself", "")
+        ("about", "info", "About", "Version, a newer one, and starting by itself", "")
     ]
 }
 
@@ -147,19 +170,44 @@ fn Model.own(m: Model, key: str) -> Option<str> {
 
 /// What is set on the machine `hub`: for project `id`, or with 0 for every one.
 fn Model.there(m: Model, hub: str, id: u64, key: str) -> Option<str> {
-    let .Some(s) = m.hubs[m.hub(hub)].state else { return .None }
-    s.set(id, key)
+    // A value stands behind a sign of its own, so that nothing is something to be set to.
+    if m.hubs[m.hub(hub)].noted.get_view(core.set_key(id, key)) is .Some(x) && x.starts_with("=") { .Some(x[1..].clone()) } else { .None }
 }
 
 /// The same for a project, where its own comes first.
 fn Model.ours(m: Model, r: Room, key: str) -> str { m.there(r.hub, r.id, key) ?? m.there(r.hub, 0, key) ?? preset(key) }
 
 /// Sets it there; without a value it is as before anybody set it.
-fn Model.put(mut m: Model, hub: str, id: u64, key: str, value: Option<str>) {
-    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(id, key), value: if value is .Some(v) { "=$v" } else { "" } })), .Any)
+fn Model.put(mut m: Model, hub: str, id: u64, key: str, value: Option<str>, move then: About = .Any) {
+    m.send(hub_path(hub, "mark"), .Some(std.json.encode(core.Mark { key: core.set_key(id, key), value: if value is .Some(v) { "=$v" } else { "" } })), move then)
 }
 
 // How it is drawn
+
+/// Whether a setting has anything to set now: your own colors only where they are used, and how much of a picture is covered only with one.
+fn Model.serves(m: Model, key: str) -> bool {
+    match key {
+        "own_day" => m.pref("theme") == "own"
+        "own_night" => m.pref("night") == "own" || m.pref("night") == "" && m.pref("theme") == "own"
+        "dim" => m.pref("behind") != ""
+        _ => true
+    }
+}
+
+/// The wells for your own colors, and which of them are hard to read.
+priv fn paint_rows(m: Model, key: str, night: bool) -> Node {
+    let p = Paint.of(m.pref(key))
+    let kids: Vec<Node> = []
+    for (k, name, _, _) in WELLS {
+        let field = El { tag: "input", attrs: [("type", "color"), ("class", "well"), ("aria-label", name.clone()), ("value", p.at(k, night).word())], on: [("change", .Well { night, key: k.clone(), color: "" })] }
+        kids.push(el("label", "wells", [.El(field), words("span", "", name)]).keyed(k))
+    }
+    let out: Vec<Node> = [el("div", "chips", kids)]
+    if p.name != "" { out.push(words("small", "mute", "From “${p.name}”")) }
+    let hard = p.hard(night)
+    if !hard.is_empty() { out.push(words("small", "warn", "Hard to read on this background: ${std.text.join(hard, ", ")}")) }
+    el("div", "", out)
+}
 
 /// Where a row of the settings writes to.
 @derive(Eq)
@@ -179,8 +227,11 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     let yours = own is .Some(_)
     let name: Vec<Node> = [text(p.name)]
     if yours { name.push(tool("rotate-ccw", if inherits { "${p.name}: as for every project" } else { "${p.name}: as it was" }, .Unset { spot: spot.clone(), key: p.key.clone() }, "undo")) }
-    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
-    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. }
+    // The other machines may have it otherwise: they came later, or were out of reach when it was set.
+    let apart: Vec<str> = if spot is .Every { [m.machine(h.label) for h in m.hubs if h.state is .Some(_) && m.there(h.label, 0, p.key) != own] } else { [] }
+    if !apart.is_empty() { name.push(btn("The same everywhere", "sm", if own is .Some(v) { Msg.Put { spot: .Every, key: p.key.clone(), value: v } } else { Msg.Unset { spot: .Every, key: p.key.clone() } }).with("title", "${p.name}: as on ${m.machine("")}, on every machine")) }
+    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
+    let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme
     kids.push(control(m, p, spot, now))
     el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
 }
@@ -213,6 +264,15 @@ priv fn control(m: Model, p: Pref, spot: Spot, now: str) -> Node {
             for (value, what) in DYES { kids.push(el("button", if value == now { "dye on" } else { "dye" }, []).with("data-dye", value).with("title", what).with("aria-label", "${p.name}: $what").with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() })) }
             el("span", "dyes", kids)
         }
+        .Paint(night) => paint_rows(m, p.key, night)
+        .Theme => el("div", "takes", [typed_in("textarea", "", "{ \"name\": …, \"colors\": { … } }", p.name, .Themed("")).with("rows", "3").with("data-pick", "theme"), btn("Choose a file", "sm", .Stay).with("data-pick", "theme").on_change(.Themed(""))])
+        .Picture(square) => {
+            let kids: Vec<Node> = []
+            if now != "" { if square { kids.push(el("img", "sq", []).with("src", now).with("alt", "")) }; kids.push(btn("Take it away", "sm", .Unset { spot: spot.clone(), key: p.key.clone() })) }
+            kids.push(btn(if now == "" { "Choose" } else { "Another" }, "sm", .Stay).with("data-pick", if square { "square" } else { "wide" }).on_change(to))
+            el("span", "btns", kids)
+        }
+        .Sound(all) => el("span", "slide pills", [words("button", if value == now { "tab on" } else { "tab" }, what).with("data-tries", value).with("aria-pressed", if value == now { "true" } else { "false" }).when("click", .Put { spot: spot.clone(), key: p.key.clone(), value: value.clone() }) for (value, what) in all]).with("role", "group").with("aria-label", p.name)
         .Later => later_rows(m)
         .Many(all) => {
             let kids: Vec<Node> = []

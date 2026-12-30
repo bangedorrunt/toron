@@ -20,9 +20,14 @@ pub enum Lost {
     Refused { code: u64, text: str }
 }
 
+/// Names that terminals set in the panes of the plays' own runner. A house must open its own
+/// terminal instead of speaking to the one around the plays.
+priv const OUTSIDE: [str; 12] = ["REX_SERVER", "REX_BLOCK", "REX_BIN_DIR", "REX_SESSION", "REX_CLIENT", "REX_CONFIG", "REX_HOME", "REX_RUNTIME_DIR", "TMUX", "TMUX_PANE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"]
+
 pub fn runs(dir: str, vars: Vec<str>, argv: Vec<str>, seconds: u64 = 0) -> Ended needs { std.sys.Process } {
     let all: Vec<str> = ["env"]
-    for x in vars { all.push(x.clone()) }
+    for k in OUTSIDE { all.push("-u"); all.push(k.clone()) }
+    for x in vars { if !OUTSIDE.any({ k => x.starts_with("$k=") }) { all.push(x.clone()) } }
     for x in argv { all.push(x.clone()) }
     let cmd = std.sys.argv_command(all)
     cmd.stdout = .Capture
@@ -41,18 +46,23 @@ pub fn rest(ms: i64) needs { std.sys.Clock } { std.time.sleep(std.time.millis(ms
 
 pub fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
-pub fn write(path: str, text: str) needs { std.sys.Fs } fails { Broken } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail Broken { why: "$path: $e" } } }
+pub fn write(path: str, text: str) needs { std.sys.Stdio, std.sys.Fs } fails { Broken } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail broken("$path: $e") } }
 /// A program of the shell, or one that `text` names in its first line.
-pub fn program(path: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Broken } { write(path, text)?; let _ = runs("/", [], ["chmod", "755", path.clone()]) }
-/// Why a trial cannot go on.
+pub fn program(path: str, text: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { Broken } { write(path, text)?; let _ = runs("/", [], ["chmod", "755", path.clone()]) }
+/// Why a trial cannot go on. Always made through `broken`, which says why on the error output.
 pub struct Broken { pub why: str }
 
+pub fn broken(why: str) -> Broken needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.eprintln("it cannot go on: $why")
+    Broken { why: why.clone() }
+}
+
 /// The program that is tried.
-pub fn toron() -> str needs { std.sys.Env } fails { Broken } { std.sys.Env.var("TORON") ?? fail Broken { why: "TORON has to name the toron to try, as in TORON=$$PWD/toron" } }
+pub fn toron() -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } { std.sys.Env.var("TORON") ?? fail broken("TORON has to name the toron to try, as in TORON=$$PWD/toron") }
 
 /// A port that nobody has.
-pub fn free_port() -> u16 needs { std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{}) catch { e => fail Broken { why: "no port: $e" } }
+pub fn free_port() -> u16 needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{}) catch { e => fail broken("no port: $e") }
     let port = std.sys.Net.local_port(fd) ?? 0
     let _ = try std.sys.Net.close(move fd)
     port
@@ -72,8 +82,9 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
 
 /// The same with nothing in it yet, and not up, in a folder with `word` in its name.
 pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fails { Broken } {
-    let top = runs("/", [], ["mktemp", "-d", "/tmp/toron-trial-${word}XXXXXX"]).said.trim()
-    if top == "" { fail Broken { why: "no folder to work in" } }
+    // As the machine itself names it: on a Mac /tmp is another folder's second name.
+    let top = runs("/", [], ["sh", "-c", "cd \"$$(mktemp -d \"/tmp/toron-trial-$$0XXXXXX\")\" && pwd -P", word.clone()]).said.trim()
+    if top == "" { fail broken("no folder to work in") }
     let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["TORON_PATH=1", "PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home", "XDG_CONFIG_HOME=$top/home/.config", "XDG_STATE_HOME=$top/home/.local/state", "XDG_DATA_HOME=$top/home/.local/share", "XDG_CACHE_HOME=$top/home/.cache"] }
     let _ = runs("/", [], ["mkdir", "-p", "$top/bin", "$top/home", h.repo.clone()])
     let _ = runs("/", [], ["cp", toron.clone(), "$top/bin/toron"])
@@ -99,7 +110,7 @@ pub fn House.status(h: House) -> str needs { std.sys.Process } { h.cmd(["status"
 /// Starts it, from the folder `from` when that is not the repository, and waits until it answers.
 pub fn House.up(h: House, from: str = "") needs { std.sys.Host } fails { Broken } {
     let _ = h.back(0, from)
-    if !until(20_000, { => (try h.call("/world")) is .Ok(_) }) { fail Broken { why: "toron does not come up: ${read("${h.top}/up")}" } }
+    if !until(20_000, { => (try h.call("/world")) is .Ok(_) }) { fail broken("toron does not come up: ${read("${h.top}/up")}") }
 }
 /// Only starts it, after a while.
 pub fn House.back(h: House, ms: i64, from: str = "") -> Ended needs { std.sys.Process, std.sys.Clock } {
@@ -121,9 +132,13 @@ pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.s
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
     for p in h.pids("") { slay(p) }
-    if h.top.starts_with("/tmp/toron-trial-") { slay(h.rex()) }
-    if h.top.starts_with("/tmp/toron-trial-") { let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()]) }
+    if !h.top.starts_with("/tmp/toron-trial-") && !h.top.starts_with("/private/tmp/toron-trial-") { return }
+    slay(h.rex())
+    let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()])
 }
+
+/// The project as it is at the door it has now.
+pub fn House.now_at(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
 
 /// The processes that were started here and have `word` in their line.
 pub fn House.pids(h: House, word: str) -> Vec<u64> needs { std.sys.Process, std.sys.Fs } {
@@ -166,30 +181,30 @@ pub fn House.whole(h: House, path: str, body: Option<str> = .None, key: str = ""
     std.text.from_utf8_lossy(all.view_of())
 }
 
-pub fn House.world(h: House) -> core.World needs { std.sys.Net, std.sys.Fs } fails { Broken } {
-    let said = h.call("/world") catch { _ => fail Broken { why: "toron does not answer" } }
-    std.json.decode<core.World>(said) catch { std.json.Bad { .. } => fail Broken { why: "what it says of the world makes no sense" } }
+pub fn House.world(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
+    let said = h.call("/world") catch { _ => fail broken("toron does not answer") }
+    std.json.decode<core.World>(said) catch { std.json.Bad { .. } => fail broken("what it says of the world makes no sense") }
 }
 
 /// Says `x` to it, which it must take.
-pub fn House.tell(h: House, x: core.In) needs { std.sys.Net, std.sys.Fs } fails { Broken } { let _ = h.call("/tell", .Some(std.json.encode(x))) catch { Lost.Away => fail Broken { why: "toron does not answer" }, Lost.Refused { text, .. } => fail Broken { why: "refused: $text" } } }
+pub fn House.tell(h: House, x: core.In) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let _ = h.call("/tell", .Some(std.json.encode(x))) catch { Lost.Away => fail broken("toron does not answer"), Lost.Refused { text, .. } => fail broken("refused: $text") } }
 
 /// Asks `to`, or nobody by name, and answers the number of the ask.
-pub fn House.ask(h: House, to: Option<u64>, text: str, kind: core.Kind = .Reply { choices: [] }) -> u64 needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+pub fn House.ask(h: House, to: Option<u64>, text: str, kind: core.Kind = .Reply { choices: [] }) -> u64 needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to, kind: kind.clone(), text: text.clone(), after: [] })?
     h.world()?.asks.len() - 1
 }
 pub fn work(check: str, review: bool = false) -> core.Kind { .Work { check: check.clone(), review } }
 
-pub fn House.paid(h: House, a: u64) -> bool needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; a < w.asks.len() && w.asks[a].end is .Paid { .. } }
+pub fn House.paid(h: House, a: u64) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; a < w.asks.len() && w.asks[a].end is .Paid { .. } }
 /// What waits for you.
-pub fn House.mine(h: House) -> Vec<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; [a for a in 0..w.asks.len() if w.asks[a].to == .Some(core.YOU) && w.open(a)] }
+pub fn House.mine(h: House) -> Vec<u64> needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; [a for a in 0..w.asks.len() if w.asks[a].to == .Some(core.YOU) && w.open(a)] }
 
 // Agents that this process speaks for
 
 pub struct Seat { pub house: House, pub file: str, pub number: u64, pub vars: Vec<str> = [] }
 
-pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "") -> Seat needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "") -> Seat needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let s = h.seat(name)
     h.tell(.Join { name: name.clone(), role, model: if model != "" { model.clone() } else { "sh:me '${s.file}'" } })?
     s
@@ -198,9 +213,9 @@ pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "")
 pub fn House.seat(h: House, name: str) -> Seat { Seat { house: h.clone(), file: "${h.top}/$name", number: 0 } }
 
 /// Its next process, and what that was handed.
-pub fn Seat.start(mut s: Seat) -> str needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+pub fn Seat.start(mut s: Seat) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let env = "${s.file}.env${s.number}"
-    if !until(20_000, { => there(env) }) { fail Broken { why: "no process came for ${s.file}" } }
+    if !until(20_000, { => there(env) }) { fail broken("no process came for ${s.file}") }
     s.vars = s.house.vars.clone()
     for l in read(env).split("\n") { if l != "" { s.vars.push(l.clone()) } }
     let brief = read("${s.file}.brief${s.number}")
@@ -285,10 +300,10 @@ pub fn House.quit(h: House, kind: str, how: u64) needs { std.sys.Host } {
 }
 
 /// The world as whoever follows the log makes it, which is how the app has it.
-pub fn House.told(h: House) -> core.World needs { std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
+pub fn House.told(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let w = core.World.new()
     let door = read("${h.repo}/.toron/door").trim().split(" ")
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "toron does not answer" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("toron does not answer") }
     defer { let _ = try std.sys.Net.close(move fd) }
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /log?from=0 HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${at(door, 1, "")}\r\n\r\n"))
     let _ = try std.sys.Net.set_nonblocking(fd, true)
@@ -298,7 +313,7 @@ pub fn House.told(h: House) -> core.World needs { std.sys.Net, std.sys.Fs, std.s
     while now() - quiet < 250 { if (try std.sys.Net.recv_upto(fd, mut all, 65536)) is .Ok(n) && n > 0 { quiet = now() } else { rest(10) } }
     for l in std.text.from_utf8_lossy(all.view_of()).split("\n") {
         if l.starts_with(core.SNAPSHOT_MARK) { w = (std.json.decode<core.Snapshot>(l) ?? continue).world; w.count() }
-        else if (try std.json.decode<core.Entry>(l)) is .Ok(e) { let _ = w.step(e.x) }
+        else if (try std.json.decode<core.Entry>(l)) is .Ok(e) { let _ = w.steps(e.all()) }
     }
     w
 }

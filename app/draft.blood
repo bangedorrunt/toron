@@ -179,7 +179,7 @@ fn Room.lined(r: Room, t: Vec<u64>) -> Vec<u64> { [a for a in t if r.world.open(
 fn Model.rewords(mut m: Model, room: str, ask: u64) {
     m.edits = .Some((room.clone(), ask))
     let to = To.Waits { room: room.clone(), ask }
-    if m.blank(to) { m.set_draft(to, m.room_of(room).world.asks[ask].text) }
+    if m.blank(to) { let was = m.room_of(room).world.asks[ask].text.clone(); m.set_draft(to, was) }
 }
 /// What you write in thread `t` goes there, or takes the place of what waits its turn.
 fn Model.writes_to(m: Model, r: Room, t: Vec<u64>) -> To { if m.edits is .Some((room, ask)) && room == r.who && t.contains(ask) { .Waits { room: room.clone(), ask } } else { .Thread { room: r.who.clone(), ask: t[0] } } }

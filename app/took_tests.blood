@@ -1,0 +1,139 @@
+namespace app
+
+/// A step that a model took so long ago.
+priv fn eats(m: Model, ago: i64, harness: str, model: str, cost: f64, fresh: u64, kept: u64) -> core.Took {
+    let at = m.now - ago
+    let t = core.Took { at: at - at % core.QUARTER, ask: 0, harness: harness.clone(), model: model.clone(), calls: 1, fresh, kept, wrote: 1000, cost, saved: cost / 2.0 }
+    if cost > 0.0 { t.parts = [cost / 2.0, 0.0, 0.0, cost / 2.0] } else { t.blank = t.tokens() }
+    t
+}
+
+/// The page with four steps on it: just now, yesterday, 20 days and 60 days ago, and all of what is older.
+priv fn eaten() -> Model fails { std.json.Bad } {
+    let m = some_said([("Make it fast", "Done")])?
+    m.now = 1_798_200_000_000
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert m.out.any({ o => o.path == "p/1/took" }) && m.out.any({ o => o.path == "wish" && (o.body ?? "").contains("Prices") })
+    let old = eats(m, 0, "claude", "opus", 100.0, 1, 1)
+    old.at = 0
+    let all: Vec<core.Took> = [eats(m, 0, "claude", "opus", 1.5, 100_000, 900_000), eats(m, 86_400_000, "opencode", "p/quick", 0.5, 50_000, 0), eats(m, 20 * 86_400_000, "pi", "p/quiet", 0.0, 7000, 0), eats(m, 60 * 86_400_000, "claude", "opus", 4.0, 1000, 0), old]
+    m.took(std.json.encode(all))
+    m
+}
+priv fn Model.took(mut m: Model, text: str) { let id: u64 = 0; for o in m.out { if o.path == "p/1/took" { id = o.id } }; m.reply(id, true, text) }
+priv fn Model.heights(m: Model) -> Vec<str> { [std.text.join([(if k is .El(i) { "${i.attr("class") ?? ""} ${i.attr("style") ?? ""}" } else { "" }) for k in e.kids], "|") for e in view(m).all_of("tcol") if !e.kids.is_empty()] }
+
+test "what it took shows by day and by hour, by model, project and thread, in dollars and in tokens" {
+    let m = eaten()?
+    // 30 days: three of the steps, the highest of a color's own height.
+    assert m.says("$$2.00") && !m.says("$$6.00") && view(m).all_of("tcol").len() == 30
+    assert m.heights() == ["ink2 height:33.33%", "ink1 height:100.00%"]
+    assert m.says("no price is known for p/quiet")
+    assert m.says("1 step") && m.says("lantern") && m.says("Make it fast")
+    m.sets("took/days", "90")
+    assert m.says("$$6.00") && view(m).all_of("tcol").len() == 90
+    m.sets("took/days", "1")
+    assert m.says("$$1.50") && view(m).all_of("tcol").len() == 24 && !m.says("p/quick")
+    m.sets("took/days", "7")
+    assert m.says("$$2.00") && view(m).all_of("tcol").len() == 7
+    m.sets("took/by", "tokens")
+    // A million and a thousand, and 51 thousand.
+    assert m.says("1.0M") && m.says("51k") && m.heights().len() == 2
+}
+
+test "a column that you press is all that counts, a harness can be left out, and each has its key" {
+    let m = eaten()?
+    let yesterday: Option<Msg> = .None
+    for e in view(m).all_of("tcol") { if (e.attr("title") ?? "").contains("$$0.50") { yesterday = .Some(e.on[0].1.clone()) } }
+    m.on(yesterday ?? .Stay)
+    assert m.says("p/quick") || m.says("quick")
+    assert m.says("$$0.50") && !m.says("$$2.00") && m.says("All of it")
+    // From there one goes on a day at a time, and not past today.
+    let steps = [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")]
+    assert steps == ["The day before", "The day after"]
+    m.on(.Column(.Some((m.column ?? 0) + 1)))
+    assert m.says("$$1.50") && [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")] == ["The day before"]
+    m.on(.Column(.None))
+    m.sets("took/off", "opencode")
+    assert m.says("$$1.50") && !m.says("$$2.00")
+    m.sets("took/off", "")
+    m.hits("t")
+    assert !m.says("at list prices")
+    m.hits("c")
+    assert m.says("at list prices")
+    m.hits("mod+shift+4")
+    assert m.says("$$6.00")
+    // A Mac keeps that key for itself.
+    m.apple = true
+    m.hits("mod+alt+3")
+    assert m.says("$$2.00")
+    m.on(.New)
+    assert !(m.key("c") is .Some(.Put { .. }))
+    m.hits("mod+u")
+    assert m.at is .Settings { tab: "usage", .. }
+}
+
+test "a price of your own is kept for every machine, and what was taken is asked for again once it holds" {
+    let m = eaten()?
+    m.on(.Fold("took pi p/quiet"))
+    let fields = view(m).all_of("inp")
+    assert fields.len() == 6
+    m.out = []
+    m.on((Msg.Price { model: "p/quiet", part: 0, value: "" }).saying("$$0,5"))
+    assert (m.out[0].body ?? "").contains("p/quiet 0.5 - - -")
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: core.set_key(0, "prices"), value: "=other 1 2 - -\np/quiet 0.5 - - -" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.prices_with("p/quiet", 1, "2") == "other 1 2 - -\np/quiet 0.5 2 - -"
+    assert m.prices_with("p/quiet", 0, "") == "other 1 2 - -"
+    assert m.prices_with("p/quiet", 4, "opus") == "other 1 2 - -\np/quiet 0.5 - - -\np/quiet = opus"
+    let id = m.out[0].id
+    m.out = []
+    m.reply(id, true, "")
+    assert m.out.any({ o => o.path == "p/1/took" })
+}
+
+test "a model is called what people call it" {
+    for (id, name) in [("claude-opus-5-6", "Opus 5.6"), ("anthropic/claude-haiku-4-5-20251001", "Haiku 4.5"), ("claude-3-5-sonnet-20241022", "Sonnet 3.5"), ("tencent/hy-4.1-flash", "hy-4.1-flash"), ("claude-1", "claude-1")] { assert short_name(id) == name }
+}
+
+test "dollars and shares are written as people write them" {
+    let all: Vec<(f64, str)> = [(0.0, "$$0"), (0.004, "under $$0.01"), (0.05, "$$0.05"), (12.0, "$$12.00"), (999.994, "$$999.99"), (1234.5, "$1,234"), (2_000_000.0, "$2.0M")]
+    for (x, y) in all { assert money(x) == y }
+}
+
+test "how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press" {
+    let m = some_said([("Do", "Done")])?
+    m.out = []
+    m.on(.Go(.Settings { tab: "health" }))
+    assert m.out.len() == 1 && std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Health { clear: false, panes: false } && m.says("Looking")
+    let how = core.Health { found: [core.Finding { health: "good", text: "git version 2.43.0" }, core.Finding { health: "bad", text: "neither Rex nor tmux is installed" }], cores: 8, busy: 2.44, memory: 16_000_000, taken: 7_500_000, disk: 500_000_000, free: 20_000_000, projects: [core.Stored { id: 1, parts: [core.Heap { what: "Copies of the code", size: 3_200_000 }, core.Heap { what: "Files that you sent", size: 0 }], loose: 1_250_000, agents: [core.Running { name: "ada", load: 1.26, memory: 640_000, programs: 5 }], log: "ends, as you wanted" }], loose: 250_000, log: "a page broke: too much" }
+    let answer = core.Done.Health { health: how.clone() }
+    m.reply(m.out[0].id, true, std.json.encode(answer))
+    for x in ["Neither Rex nor tmux is installed.", "1 other thing is as they should be", "2.4 of 8 at work", "7.5 GB of 16 GB", "20 GB of 500 GB free", "lantern, 5 programs", "640 MB", "1.3 processors", "1.2 GB of it can go", "3.2 GB", "Clear away 1.5 GB"] { assert "$x ${m.says(x)}" == "$x true" }
+    assert !m.says("git version") && !m.says("ends, as you wanted") && !m.says("a page broke")
+    m.on(.Fold("wrote "))
+    assert m.says("a page broke: too much")
+    m.on(.Fold("well "))
+    m.on(.Fold("kept 1"))
+    assert m.says("Git version 2.43.0.") && m.says("ends, as you wanted") && m.says("Copies of the code") && !m.says("Files that you sent")
+    m.out = []
+    m.on(.Health { clear: .Some("") })
+    assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Health { clear: true, panes: false } && m.says("Looking again") && !m.says("Clear away 1.5 GB")
+    how.gone = 1_500_000; how.loose = 0; how.projects[0].loose = 0
+    m.reply(m.out[0].id, true, std.json.encode(core.Done.Health { health: how }))
+    assert m.says("1.5 GB went just now") && m.says("Nothing to clear")
+    m.out = []
+    m.on(.Health { clear: .None })
+    assert std.json.decode<core.Wish>(m.out[0].body ?? "")? == .Health { clear: false, panes: true }
+}
+
+test "models on top of each other are as high together as the line says, with what lies between them" {
+    let m = eaten()?
+    m.sets("took/days", "90")
+    for e in view(m).all_of("tcol") {
+        let (sum, n): (f64, f64) = (0.0, 0.0)
+        for k in e.kids { if k is .El(i) { let h = (i.attr("style") ?? "").replace("height:", "").replace("%", ""); sum += std.num.parse_f64(h) ?? 1000.0; n += 1.0 } }
+        assert n == 0.0 || sum + (n - 1.0) * 1.17 <= 100.01
+    }
+}

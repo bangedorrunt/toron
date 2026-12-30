@@ -18,7 +18,7 @@ fn Model.offers(m: Model) -> Vec<flow.Offer> {
     all
 }
 
-fn Model.hour(m: Model, time: str) -> str { if m.twelve && time.len() >= 5 { let i = time.len() - 5; "${time[..i]}${by_twelve(time[i..])}" } else { time.clone() } }
+fn Model.hour(m: Model, time: str) -> str { if m.halves() && time.len() >= 5 { let i = time.len() - 5; "${time[..i]}${by_twelve(time[i..])}" } else { time.clone() } }
 
 /// What is noted of a thread that you put off until `at`: that time, and what needed you in it by then.
 fn Model.until_then(m: Model, at: i64, room: str, ask: u64) -> str {

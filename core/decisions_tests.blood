@@ -70,3 +70,34 @@ test "what is known of what you want: what captains keep in mind, your word, and
     let all = w.wishes()
     for part in ["No new dependencies.", "not c1 0", "Asked for: A page for guests", "Asked \"With a password?\", answered: No, a link"] { assert all.contains(part) }
 }
+
+/// A landed ask with a check of its own, and one that is still open.
+priv fn weak_world() -> World needs { std.test.Asserts } {
+    let w = team()
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "true", review: false }, text: "land it", after: [] })
+    does(mut w, .Ask { by: YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "true", review: false }, text: "still open", after: [] })
+    w.asks[0].end = .Paid("c1")
+    w
+}
+
+test "a weak check is recorded once for a landed ask, and only there" {
+    let w = weak_world()
+    let free: Vec<Hole> = [Hole { file: "a/b.rs", line: 4 }]
+    let one: In = .Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 5, free: free.clone() } }))
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 1, tried: 1, free: [] } }))) is .Some(.NotNow)
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 9, tried: 1, free: [] } }))) is .Some(.NotNow)
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 6, free: [] } }))) is .Some(.NotNow)
+    does(mut w, one.clone())
+    assert w.weak_of(0) is .Some(x) && x == Weak { ask: 0, tried: 5, free }
+    assert w.step(one) is .Some(.NotNow)
+}
+
+test "a hole names a file and a line, and nothing is free when no place was tried" {
+    let w = weak_world()
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [Hole { file: "a", line: 1 }] } }))) is .Some(.NotNow)
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 1, free: [Hole { file: "", line: 1 }] } }))) is .Some(.NotNow)
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 1, free: [Hole { file: "a", line: 0 }] } }))) is .Some(.NotNow)
+    assert w.step(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 1, free: [Hole { file: "a", line: 1 }, Hole { file: "b", line: 2 }] } }))) is .Some(.NotNow)
+    does(mut w, .Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [] } })))
+    assert w.weak_of(0) is .Some(x) && x == Weak { ask: 0, tried: 0, free: [] }
+}

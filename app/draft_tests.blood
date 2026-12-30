@@ -70,7 +70,7 @@ test "files stand over the words, a picture as itself, and any of them can be ta
     assert !m.says("shot.png") && m.files_to(TALK).len() == 1
     // It is there again after the page was closed, words and files.
     let again = Model {}
-    again.again(std.json.decode<Kept>(m.keep())?)
+    again.again(m.keep())
     assert again.draft(TALK) == "Look" && again.files_to(TALK) == ["[notes.txt](</h/files/2-notes.txt>)"]
     // A file alone is something to send.
     m.on(.Draft { to: TALK, text: "" })

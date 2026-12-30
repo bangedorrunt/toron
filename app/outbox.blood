@@ -1,0 +1,66 @@
+/// What you said while toron could not be reached: it waits on this device, also when the page is closed, and goes by itself.
+namespace app
+
+/// What is not there yet and should be seen, the first first. Most words are there before anybody could see them wait.
+fn Model.to_go(m: Model) -> Vec<Sent> { [s.clone() for s in m.kept.out if s.late || m.now - s.at >= AT_ONCE] }
+priv const AT_ONCE: i64 = 600
+/// Whether one before it, or it itself, was tried in vain.
+priv fn Sent.waits(s: Sent, m: Model) -> bool {
+    for x in m.kept.out { if x.path == s.path && x.late { return true }; if x.once == s.once { return false } }
+    false
+}
+/// Whether it was said in the thread `t`.
+priv fn Sent.belongs(s: Sent, r: Room, t: Vec<u64>) -> bool {
+    match s.to {
+        .New => false
+        .Thread { room, ask } | .Answer { room, ask } | .Waits { room, ask } => room == r.who && t.contains(ask)
+        .Seat { .. } => false
+        .Line { room, program, .. } => room == r.who && r.world.programs[program].asks.any({ a => t.contains(a) })
+    }
+}
+/// Under what is said in a thread.
+fn unsent_rows(m: Model, r: Room, t: Vec<u64>) -> Vec<Node> {
+    [el("div", "msg unheard", [el("div", "say", [html("div", "md bubble waits", html_of(s.text))]), el("div", "when", [icon("clock"), text(s.stands(m)), s.acts(m)])]).with("role", "status").keyed("out ${s.once}") for s in m.to_go() if s.belongs(r, t)]
+}
+/// On top of the list, wherever it was said.
+fn unsent_cards(m: Model) -> Vec<Node> {
+    [el("div", "card back-again", [el("div", "", [stood("faint", "clock", if m.stale(s) || m.gone(s) { "Did not go" } else if s.waits(m) { "Not sent yet" } else { "On its way" })]), words("div", "t", s.text), el("div", "", [words("span", "grow", s.stands(m)), s.acts(m)])]).keyed("out ${s.once}") for s in m.to_go()]
+}
+priv fn Sent.stands(s: Sent, m: Model) -> str {
+    if m.gone(s) { return "The project you said this in is not in toron any more" }
+    if m.stale(s) { return "You said this ${since(m.now, s.at)}, and toron could not be reached" }
+    if !s.waits(m) { return "On its way" }
+    // A key goes into no store, so this window alone has it.
+    let when = m.closed(s) ?? "toron answers"
+    if secret_in(s.text) is .Some(_) { "Goes when $when, if this page is still open: it holds a key, and that is kept nowhere" } else { "Goes by itself when $when" }
+}
+/// What has to come first where toron is there and the project it is for is not.
+priv fn Model.closed(m: Model, s: Sent) -> Option<str> {
+    for r in m.rooms { if "${r.base()}/tell" == s.path && r.stand is .No { .. } { return .Some("${r.name} is open again") } }
+    .None
+}
+priv fn Sent.acts(s: Sent, m: Model) -> Node {
+    // What is being tried at this moment may be there already.
+    let kids: Vec<Node> = if m.under_way(s.once) || m.at_it(s) { [] } else { [btn("Take back", "sm ghost", .Unsend(s.once.clone()))] }
+    if m.stale(s) && !m.gone(s) { kids.push(btn("Send it now", "sm", .Resend(s.once.clone()))) }
+    el("span", "btns", kids)
+}
+
+/// Takes it back into its field.
+fn Model.unsend(mut m: Model, once: str) {
+    if m.under_way(once) { return }
+    for i in 0..m.kept.out.len() {
+        if m.kept.out[i].once != once { continue }
+        let s = m.kept.out[i].clone()
+        if m.at_it(s) { return }
+        let _ = try m.kept.out.remove(i)
+        if s.late { m.back.push(s.clone()) }
+        m.words_back(s)
+        m.sends()
+        return
+    }
+}
+fn Model.resend(mut m: Model, once: str) {
+    for i in 0..m.kept.out.len() { if m.kept.out[i].once == once { m.kept.out[i].at = m.now; m.kept.out[i].late = false } }
+    m.sends()
+}

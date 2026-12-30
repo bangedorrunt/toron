@@ -60,6 +60,25 @@ fn address(from: str) -> bool {
     !s.starts_with("-") && !s.contains("::") && !s.contains(" ") && s.contains("/")
 }
 
+/// Whether nobody is signed in to this Claude Code. It says so with an exit of its own.
+priv fn is_outside(claude: Vec<str>) -> bool needs { std.sys.Process } {
+    let argv = claude.clone()
+    for a in ["auth", "status", "--json"] { argv.push(a.clone()) }
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 10_000_000_000
+    let said = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { output } => output }
+    said.stdout.replace(" ", "").contains("\"loggedIn\":false")
+}
+
+/// Who somebody is that comes in here by SSH as the one toron runs as; nobody when no way in is open. With Tailscale's own
+/// SSH none is needed.
+priv fn login_here() -> str needs { std.sys.Host } {
+    let open = (try std.sys.Net.connect(std.sys.SocketAddr.localhost(22u16), .Some(std.os.Timespec { sec: 2, nsec: 0 })))
+    let there = match move open { .Ok(fd) => { std.sys.Net.close_quiet(move fd); true }, .Err(_) => (says(["tailscale", "debug", "prefs"], 5) ?? "").replace(" ", "").contains("\"RunSSH\":true") }
+    if there { (says(["id", "-un"]) ?? "").trim() } else { "" }
+}
+
 priv fn first_commit(dir: str, words: str) needs { std.sys.Host } fails { Refused } {
     let _ = ran(dir, ["git", "init", "-q", "-b", "main"])?
     let _ = ran(dir, ["git", "add", "-A"])?
@@ -131,21 +150,9 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             let _ = try std.sys.Fs.remove("$top/.toron/off")
             .Place { path: top, name: std.path.file_name(top) ?? "project" }
         }
-        .Clone(from) => {
-            let short = folder_name(from) ?? fail Refused { why: "that is no address of a repository" }
-            if !address(from) { fail Refused { why: "that is no address of a repository" } }
-            let root = home_of_projects()
-            let dir = "$root/$short"
-            if there(dir) { fail Refused { why: "$dir is there already: add it as a folder" } }
-            std.sys.Fs.make_dir_all(root) catch { e => fail Refused { why: "$root: $e" } }
-            // `owner/name` alone is on GitHub, and may be private.
-            let plain = !from.contains(":") && !from.starts_with("/") && from.trim().split("/").len() == 2
-            // Nobody is there to type a password.
-            let argv: Vec<str> = if plain { ["gh", "repo", "clone", from.trim(), dir.clone()] } else { ["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "clone", "-q", "--", if from.contains(":") || from.starts_with("/") { from.trim() } else { "https://${from.trim()}" }, dir.clone()] }
-            let _ = ran(root, argv)?
-            if (try ran(dir, ["git", "rev-parse", "--verify", "-q", "HEAD^{commit}"])) is .Err(_) { first_commit(dir, "Start $short")? }
-            .Place { path: dir, name: short }
-        }
+        .Clone(from) => fetch(from, now_ms())?
+        .Fetch { id, does } => fetch_word(id, does)?
+        .Sign { to, say } => sign_word(to, say)?
         .Look(at) => {
             let dir = whole_path(if at == "" { home_of_projects() } else { at })
             if at == "" && !there(dir) { dir = whole_path("~") }
@@ -197,6 +204,16 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             grant(.Have)?
         }
         .Way(open) => way(open)?
+        .Prices => prices_wish()?
+        .Health { clear, panes } => health_wish(clear, panes)
+        .Newer { does } => {
+            let me = std.sys.Process.self_path() catch { _ => fail Refused { why: "toron does not know where it is" } }
+            // Looking is quickly done; the rest goes on by itself, since this app ends on the way.
+            if does == "looks" { .Newer { newer: newer_looks("")? } } else {
+                on_its_own(app_home(), [me, "newer", does.clone()], "${app_home()}/newer.log")?
+                .Newer { newer: newer_known(app_home()) }
+            }
+        }
         .Have => {
             let harnesses: Vec<str> = []
             let versions: Vec<core.Mark> = []
@@ -207,7 +224,10 @@ fn grant(d: core.Wish) -> core.Done needs { std.sys.Host } fails { Refused } {
             }
             let panes: Vec<str> = []
             for (p, ask) in [("rex", ["rex", "version"]), ("herd-core", ["hc", "--version"]), ("tmux", ["tmux", "-V"])] { let argv: Vec<str> = [ask[0].clone(), ask[1].clone()]; if says(argv, 10) is .Some(_) { panes.push(p.clone()) } }
-            .Here { me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
+            // Claude Code says so itself, and the others need nobody to be signed in.
+            let outside: Vec<str> = []
+            if harnesses.contains("claude") && is_outside(harness_here("claude")) { outside.push("claude") }
+            .Here { outside, login: login_here(), me: machine_name()?, name: (says(["hostname", "-s"]) ?? "this machine"), harnesses, panes, github: says(["gh", "auth", "token"]) is .Some(_), versions, build: me_now(), boot: boots() }
         }
     }
 }
@@ -236,6 +256,8 @@ fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails {
 pub fn do_word(text: str) -> u8 needs { std.sys.Host } {
     let d = std.json.decode<core.Wish>(text) catch { std.json.Bad { .. } => return failed("toron: not something to do") }
     let done = grant(d) catch { Refused { why } => core.Done.No { why } }
+    // Only what was wished for: what goes with it may be nobody's business.
+    if done is .No { why } { notes(app_home(), std.time.wall_ns() / 1_000_000, "could not do ${std.json.encode(d).split("\"")[1]}: $why") }
     say("${std.json.encode(done)}\n")
     0
 }

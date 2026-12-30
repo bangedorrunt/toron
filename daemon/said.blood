@@ -24,7 +24,11 @@ pub fn House.show(mut h: House, seat: u64, lines: [u8]) needs { std.sys.Fs } {
     let all = std.bytes.Bytes.new()
     // What it is at now, for whoever looks at all of them.
     let last = ""
-    for l in (std.text.from_utf8_slice(lines) ?? "").split("\n") { if l.contains("\"kind\":\"tool\"") || l.contains("\"kind\":\"text\"") { last = l.clone() } }
+    for l in words.split("\n") {
+        if l.contains("\"kind\":\"tool\"") || l.contains("\"kind\":\"text\"") { last = l.clone() }
+        // What it writes is what it does, also before the end of it.
+        if l.contains("\"kind\":\"more\"") && (try std.json.decode<core.Said>(l)) is .Ok(s) && s.text.trim() != "" { last = std.json.encode(core.Said { kind: "text", ..s }) }
+    }
     for l in words.split("\n") { if l.contains("\"kind\":\"use\"") && (try std.json.decode<core.Said>(l)) is .Ok(s) && s.read > 0 { h.hands.holds.retain({ x => x.0 != seat }); h.hands.holds.push((seat, s.read)) } }
     h.typed_at(seat, std.text.from_utf8_slice(lines) ?? "")
     if last != "" { h.hands.now.retain({ x => x.0 != seat }); h.hands.now.push((seat, last)) }

@@ -8,7 +8,8 @@ pub struct Said {
     /// The same thing told again, further on: a tool that has ended by now.
     pub id: str = ""
     /// `you` is what you typed at its pane (`name` then says at whose, and `given` in which ask, where
-    /// that is kept apart), `text` it wrote, `think` it thought, `tool` it ran, `use` it cost. `for` says that what
+    /// that is kept apart), `text` it wrote, `more` is what it wrote since the last such
+    /// word of a text that is not whole yet (the whole `text` follows, and counts), `think` it thought, `tool` it ran, `use` it cost. `for` says that what
     /// follows is in pursuit of ask `id`, one of those that began with you. `spent`
     /// is what ask `id` took in all, `given` the number of calls. `far` is what the tool that runs now has said so
     /// far: it counts until the next word, and is kept nowhere.
@@ -22,7 +23,13 @@ pub struct Said {
     pub ms: i64 = 0
     /// A tool that did not do what it was for.
     pub bad: bool = false
-    /// Tokens read and written, for `use`.
+    /// Tokens read and written, for `use`. `kept` of those read came from a cache and `put` went into it, `hour` of them
+    /// for an hour. `name` is the model then, `given` its harness, `text` its pace, and `paid` the dollars that the
+    /// harness counts for it.
     pub read: u64 = 0
     pub wrote: u64 = 0
+    pub kept: u64 = 0
+    pub put: u64 = 0
+    pub hour: u64 = 0
+    pub paid: Option<f64> = .None
 }

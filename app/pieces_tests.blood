@@ -1,0 +1,84 @@
+namespace app
+
+/// One browser with two windows: what one writes is in the store at once, and the other hears of it later.
+priv struct Browser { store: std.Map<str, str>, windows: Vec<Model>, heard: Vec<Vec<Piece>> }
+priv fn browser() -> Browser fails { std.json.Bad } { Browser { store: std.Map.new(), windows: [started("One")?, started("One")?], heard: [[], []] } }
+priv fn Browser.writes(mut b: Browser, k: u64) {
+    for p in b.windows[k].keeps() {
+        if p.value.clone() is .Some(v) { b.store.insert(p.name.clone(), v) } else { let _ = b.store.remove(p.name) }
+        b.heard[1 - k].push(p.clone())
+    }
+}
+priv fn Browser.hears(mut b: Browser, k: u64) { if !b.heard[k].is_empty() { let p = b.heard[k].remove(0) ?? return; b.windows[k].beside(p) } }
+
+const PLACES: Vec<To> = [.New, .Thread { room: "1", ask: 0 }]
+
+test "of two windows neither writes over what the other did, however late it hears of that" {
+    verify.property(name: "windows", trials: 400) { mut t =>
+        let b = browser() catch { _ => return false }
+        let typed: Vec<str> = ["", ""]
+        for n in 0..t.pick(40) + 5 {
+            let k = t.pick(2)
+            match t.pick(5) {
+                // Each window types in a place of its own.
+                0 | 1 => { typed[k].push("$n "); b.windows[k].on(.Draft { to: PLACES[k], text: typed[k].clone() }) }
+                2 => b.hears(k)
+                3 => b.windows[k].on(.Put { spot: .Here, key: if k == 0 { "theme" } else { "night" }, value: "v$n" })
+                _ => if typed[k] != "" && t.pick(3) == 0 { b.windows[k].on(.Stash(PLACES[k])); typed[k] = "" }
+            }
+            b.writes(0)
+            b.writes(1)
+            // What you type is there as you typed it, whatever the other window does.
+            if b.windows[k].draft(PLACES[k]) != typed[k] { return false }
+        }
+        for k in 0..2 { while !b.heard[k].is_empty() { b.hears(k) } }
+        b.writes(0)
+        b.writes(1)
+        // In the end both have what the browser has, which is all that either did.
+        let all: Vec<Piece> = [p.clone() for p in b.windows[0].kept.pieces() if p.name != "last"]
+        for p in all { if (b.store.get(p.name) ?? "") != (p.value ?? "") { return false } }
+        for p in b.windows[1].kept.pieces() { if p.name != "last" && !all.contains(p) { return false } }
+        b.heard[0].is_empty() && b.windows.all({ w => w.draft(.New) == typed[0] && w.draft(PLACES[1]) == typed[1] })
+    }
+}
+
+test "what holds a key stays in its window, and there it stays whatever another one writes" {
+    let b = browser()?
+    b.windows[0].on(.Draft { to: PLACES[1], text: "Take sk-demo-0123456789abcdefgh" })
+    b.windows[0].on(.Stash(PLACES[1]))
+    b.windows[0].on(.Draft { to: .New, text: "And sk-demo-0123456789abcdefgh here" })
+    b.writes(0)
+    b.windows[1].on(.Draft { to: .New, text: "typed there" })
+    b.writes(1)
+    while !b.heard[0].is_empty() { b.hears(0) }
+    assert b.windows[0].kept.aside.len() == 1 && b.windows[0].draft(.New).contains("sk-demo") && b.windows[1].kept.aside.is_empty()
+    for p in b.windows[0].kept.pieces() { assert (b.store.get(p.name) ?? "") == (p.value ?? "") && !(p.value ?? "").contains("sk-demo") }
+    assert b.store.len() == 2
+}
+
+test "what a browser kept is there again, also from an older toron that had it in one piece" {
+    let m = started("One")?
+    m.on(.Draft { to: .New, text: "typed here" })
+    m.on(.Put { spot: .Here, key: "theme", value: "paper" })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m.types(PLACES[1], "On its way")
+    for text in [m.keep(), std.json.encode(m.kept)] {
+        let again = Model { now: 9000 }
+        again.again(text)
+        assert again.draft(.New) == "typed here" && again.pref("theme") == "paper" && again.kept.out.len() == 1 && again.at == .Thread { room: "1", ask: 0 }
+        // What was one piece is written down anew as many.
+        assert again.keeps().is_empty() == text.starts_with("[")
+    }
+}
+
+test "where one window is, another one neither goes to nor writes over" {
+    let (a, b) = (started("One")?, started("One")?)
+    let _ = a.keeps()
+    let _ = b.keeps()
+    a.on(.New)
+    let news = a.keeps()
+    assert news.len() == 1 && news[0].name == "last"
+    let was = b.at.clone()
+    b.beside(news[0])
+    assert b.at == was && b.keeps().is_empty()
+}

@@ -27,7 +27,7 @@ pub fn Watch.fold(mut p: Watch, line: str) {
     } else if (try std.json.decode<core.Entry>(line)) is .Ok(e) {
         let open: Vec<bool> = []
         for a in 0..p.w.asks.len() { open.push(p.w.open(a)) }
-        let _ = p.w.step(e.x)
+        let _ = p.w.steps(e.all())
         for a in 0..open.len() { if open[a] && !p.w.open(a) { while p.ended.len() <= a { p.ended.push(0) }; p.ended[a] = e.at } }
     }
 }
@@ -108,7 +108,7 @@ pub fn Watch.page(p: Watch, now: i64, width: u64) -> str {
     for a in wait {
         s.push("\n")
         for l in w.asks[a].text.split("\n") { s.push("  ${fit(l, width - 2)}\n") }
-        if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(choices[i], width - 5)}\n") } }
+        if w.asks[a].kind is .Reply { choices } { for i in 0..choices.len() { s.push("  ${bold(if a == wait[0] { "${i + 1}" } else { " " })}  ${fit(core.choice_words(choices[i]), width - 5)}\n") } }
     }
     if w.halt != "" { s.push("\n${bold("Something is in the way")}\n  ${fit(w.halt, width - 2)}\n") }
     s.push("\n${bold("Running")}\n")

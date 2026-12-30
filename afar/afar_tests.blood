@@ -1,0 +1,295 @@
+/// What you see and what gets there while the line to toron breaks. The browser goes to it under a name that is not
+/// this machine's, so everything is packed on its way.
+namespace afar
+
+struct Scene { h: trials.House, app: trials.App, b: seen.Browser }
+
+/// Ada is asked to build a log, and her thread is open in a browser.
+priv fn scene(phone: bool = false) -> Scene needs { std.sys.Host } fails { trials.Broken, seen.Broken } {
+    let h = trials.House.new()?
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    // Each has a port of its own, which nobody else gets while its toron is gone.
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let b = seen.Browser.at(address(app, true), if phone { 390 } else { 1280 }, if phone { 844 } else { 800 }, phone)?
+    b.waits("document.querySelector('.card')")?
+    b.press("document.querySelector('.card')")?
+    b.waits("document.querySelector('.comp textarea') && document.querySelector('.chat')?.innerText.includes('Build a log')")?
+    Scene { h, app, b }
+}
+/// Where it is, with the key or without.
+priv fn address(a: trials.App, key: bool) -> str { "http://far.localhost:${a.house.port}/${if key { "?key=${a.key}" } else { "" }}" }
+priv fn Scene.end(s: Scene) needs { std.sys.Host } { s.b.close(); let _ = s.h.cmd(["app", "down"]); s.h.end() }
+/// Every process of the app gets this signal.
+priv fn Scene.signal(s: Scene, n: u64) needs { std.sys.Host } { for p in s.h.pids("toron app") { let _ = try std.sys.Process.kill(p, n.to_i32()) } }
+priv fn Scene.says(s: Scene, text: str) needs { std.sys.Host } fails { seen.Broken } {
+    s.b.press("document.querySelector('.comp textarea')")?
+    s.b.types(text)?
+    // On a phone Enter is a new line.
+    s.b.press("document.querySelector('.comp .go')")?
+}
+/// What the world holds, in its order: nobody but you says anything there.
+priv fn Scene.said(s: Scene) -> Vec<str> needs { std.sys.Host } { let w = s.h.now_at().world() catch { _ => return [] }; [a.text.clone() for a in w.asks] }
+priv const OFF: str = "(document.querySelector('.off-line')?.textContent ?? 'nothing yet')"
+
+test "what goes over the net is packed, and a file that did not change is not sent again" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let sizes = s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name) && r.decodedBodySize).map(r => r.name.split('/').pop() + ' ' + (r.encodedBodySize * 2 < r.decodedBodySize)).join()")?
+    assert ["app.wasm", "app.css", "app.js"].all({ x => sizes.contains("$x true") && !sizes.contains("$x false") })
+    assert s.b.js("return (await fetch('feed', { method: 'GET' })).headers.get('content-encoding')")? == "zstd"
+    let _ = s.b.js("setTimeout(() => location.reload(), 50)")?
+    trials.rest(500)
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Build a log')")?
+    // What came the second time is only the word that it is still that.
+    assert s.b.js("return performance.getEntriesByType('resource').filter(r => /app[.](wasm|css|js)$/.test(r.name)).every(r => r.transferSize < 1000)")? == "true"
+} }
+
+test "what you say while toron is frozen stays in sight, and gets there once and in order when it goes on" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.says("One")?
+    assert trials.until(10_000, { => s.said().len() == 2 })
+    s.signal(19)
+    s.says("Two")?
+    s.says("Three")?
+    s.b.waits("document.querySelectorAll('.unheard').length === 2")?
+    // A line that only looks open is found out, and the page says how old it is.
+    for _ in 0..3 { if s.b.is("$OFF.includes('This is how it stood today')")? { break }; trials.rest(10_000) }
+    s.b.waits("$OFF.includes('This is how it stood today') && document.querySelector('.chat')?.innerText.includes('Goes by itself when toron answers')")?
+    s.b.picture("afar-frozen")?
+    s.signal(18)
+    s.b.waits("$OFF === '' && !document.querySelector('.unheard') && document.querySelector('.chat')?.innerText.includes('Three')")?
+    trials.rest(3000)
+    assert s.said() == ["Build a log", "One", "Two", "Three"]
+} }
+
+test "a page opened while toron is gone shows what it had, takes your words, and goes on when it is back" { provide { std.sys.Host } {
+    let s = scene(true)?
+    defer s.end()
+    s.b.waits("await (await caches.open('toron')).match('build')")?
+    let _ = s.b.js("dispatchEvent(new Event('pagehide')); await new Promise(go => setTimeout(go, 500))")?
+    s.signal(9)
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Build a log') && $OFF.includes('This is how it stood today')")?
+    s.says("While you were gone")?
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('Goes by itself when toron answers')")?
+    s.b.picture("afar-gone")?
+    // The page is closed and opened once more, and the words are still there.
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelectorAll('.unheard').length === 1")?
+    let _ = s.h.cmd(["up"])
+    s.b.waits("$OFF === '' && !document.querySelector('.unheard') && document.querySelector('.chat')?.innerText.includes('While you were gone')")?
+    assert s.said() == ["Build a log", "While you were gone"]
+} }
+
+test "a page of another toron than the one that is there gives way to the newer page, once" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.b.waits("await (await caches.open('toron')).match('build')")?
+    let was = s.b.js("sessionStorage.opened = 0; return document.body.dataset.build")?
+    s.signal(9)
+    // The same program with something behind its end is another one to toron.
+    let _ = trials.runs("${s.h.top}/bin", [], ["sh", "-c", "cat toron > next; echo >> next; chmod 755 next; mv next toron"])
+    let _ = s.h.cmd(["up"])
+    s.b.waits("document.body.dataset.build !== '$was' && document.querySelector('.chat')?.innerText.includes('Build a log') && $OFF === ''")?
+    let _ = s.b.js("window.stays = true")?
+    trials.rest(4000)
+    assert s.b.is("window.stays")?
+    s.b.waits("await (await (await caches.open('toron')).match('build'))?.text() === document.body.dataset.build")?
+} }
+
+test "a device that was put out keeps nothing of what it saw" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let _ = s.b.js("dispatchEvent(new Event('pagehide')); await new Promise(go => setTimeout(go, 500))")?
+    let kept = "(await new Promise(go => { const r = indexedDB.open('toron', 1); r.onsuccess = () => { const q = r.result.transaction('had').objectStore('had').get('page'); q.onsuccess = () => go(!!q.result) } }))"
+    assert s.b.is(kept)?
+    s.b.forgets()?
+    let down = s.h.cmd(["app", "down"])
+    let up = s.h.cmd(["up"])
+    if !down.ok || !up.ok { fail trials.broken("app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}") }
+    s.b.waits("document.querySelector('.lock')")?
+    s.b.waits("!$kept")?
+} }
+
+test "toron up right after app down leaves an app that answers" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer h.end()
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let first = h.app()?.house.port
+    let _ = h.now_at().join("ada", .Captain)?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    for _ in 0..40 {
+        let down = h.cmd(["app", "down"])
+        let up = h.cmd(["up"])
+        let hall = h.hall()?
+        if !down.ok || !up.ok || hall.house.port != first || hall.says("/ready").0 != 200 {
+            fail trials.broken("app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}; port: ${hall.house.port} (was $first); diary: ${trials.read("${h.top}/home/.toron/diary")}")
+        }
+    }
+} }
+
+test "a page that breaks says so and opens again, and what broke is written down where toron is" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    // Something small goes wrong: the page goes on, and toron knows of it.
+    let _ = s.b.js("dispatchEvent(new ErrorEvent('error', { error: Error('a small one') }))")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/diary").contains("it goes on. Error: a small one") })
+    assert !s.b.is("document.querySelector('.broke')")?
+    // The app itself breaks: a page whose program reaches past its memory at a word from here.
+    let _ = trials.runs("${s.h.top}/bin/web", [], ["sed", "-i.was", "s/^    due = false$$/    due = false; if (window.breaks) e.page_read(app, 4294967280, 64)/", "app.js"])
+    s.b.goes(address(s.app, false))?
+    s.b.waits("document.querySelector('.comp textarea')")?
+    s.b.press("document.querySelector('.comp textarea')")?
+    s.b.types("Half a thought")?
+    let _ = s.b.js("window.breaks = true")?
+    s.b.types("!")?
+    s.b.waits("document.querySelector('.broke')?.innerText.includes('This page broke')")?
+    s.b.picture("broke")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/diary").contains("it ended.") })
+    s.b.press("document.querySelector('.broke .main')")?
+    s.b.waits("!document.querySelector('.broke') && document.querySelector('.comp textarea')?.value.startsWith('Half a thought')")?
+    // Twice within a minute: then it can be opened without what may be why.
+    s.b.press("document.querySelector('.comp textarea')")?
+    let _ = s.b.js("window.breaks = true")?
+    s.b.types("?")?
+    s.b.waits("document.querySelector('.broke [data-afresh]')")?
+    s.b.press("document.querySelector('.broke [data-afresh]')")?
+    s.b.waits("!document.querySelector('.broke') && document.querySelector('.app') && !JSON.stringify(localStorage).includes('Half a thought')")?
+} }
+
+test "a device that wakes or gets its net back looks for toron at once, and does not wait for its turn" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    s.signal(9)
+    s.b.waits("$OFF.includes('toron does not answer')")?
+    // It is asked for less and less often: from now on every ask is noted with its time.
+    trials.rest(9_000)
+    let _ = s.b.js("window.asked = []; const f = fetch; window.fetch = (...a) => { if (String(a[0]).startsWith('feed')) asked.push(performance.now()); return f(...a) }")?
+    s.b.waits("asked.length > 0")?
+    for word in ["online", "pageshow"] {
+        let soon = s.b.js("const n = asked.length, t = performance.now(); dispatchEvent(new Event('$word')); while (asked.length === n) await new Promise(go => setTimeout(go, 5)); return asked[n] - t < 300")?
+        assert soon == "true"
+        trials.rest(200)
+    }
+} }
+
+test "a key is given on its card and goes past the conversation, and an automation is set by a press" { provide { std.sys.Host } {
+    let s = scene(true)?
+    defer s.end()
+    let h = s.h.now_at()
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    assert ada.tool("key", "{\"name\":\"MAIL_KEY\",\"why\":\"To send the report. You get one at the mail place, under Settings.\"}").contains("Asked for")
+    let card = "document.querySelector('.chat .ask input[type=password]')"
+    s.b.waits(card)?
+    s.b.picture("card-key")?
+    s.b.press(card)?
+    s.b.types("s3cret-one\u{e007}")?
+    s.b.press("document.querySelector('.chat')")?
+    s.b.waits("!$card && document.querySelector('.chat').innerText.includes('It is kept as MAIL_KEY')")?
+    assert !s.b.is("document.body.innerText.includes('s3cret-one') || JSON.stringify(localStorage).includes('s3cret-one')")?
+    assert ada.tool("every", "{\"name\":\"Monday mail\",\"words\":\"Mail what landed last week\",\"when\":\"0 9 * * 1\"}").contains("Proposed")
+    s.b.waits("document.querySelector('.chat')?.innerText.includes('By itself from now on: Monday mail')")?
+    s.b.picture("card-every")?
+    s.b.press("[...document.querySelectorAll('.chat .ask button')].find(b => b.innerText.trim() === 'Set it')")?
+    s.b.waits("document.querySelector('.chat').innerText.includes('it is set')")?
+    assert h.world()?.routines.len() == 1
+} }
+
+test "of two windows of one browser each keeps what you type there, and both know of it" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let field = "document.querySelector('.comp textarea')"
+    let first = s.b.another(address(s.app, false))?
+    s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press(field)?
+    s.b.types("typed there")?
+    s.b.waits("$field.value === 'typed there'")?
+    let second = s.b.turns(first)?
+    s.b.press(field)?
+    s.b.types("typed here")?
+    // By turns and as fast as it goes: what one window hears of the other is late by then.
+    for _ in 0..4 { let _ = s.b.turns(second)?; s.b.types(" and there")?; let _ = s.b.turns(first)?; s.b.types(" and here")? }
+    trials.rest(500)
+    assert s.b.js("return $field.value")? == "typed here${std.text.repeat(" and here", 4)}"
+    let _ = s.b.turns(second)?
+    let there = s.b.js("return $field.value")?
+    if there != "typed there${std.text.repeat(" and there", 4)}" { fail trials.broken("there it says '$there', of ${s.b.js("return JSON.stringify({ kept: {...localStorage}, hidden: document.hidden, opened: Math.round(performance.now()), text: document.body.innerText.slice(0, 900), last: $field.value })")?}") }
+    // What is sent in one is gone from both, and a page that opens anew has the rest.
+    let _ = s.b.turns(first)?
+    s.b.press("document.querySelector('.comp .go')")?
+    s.b.waits("$field.value === '' && document.querySelector('.chat').innerText.includes('typed here')")?
+    // It opens where you last went, which was the new thread.
+    s.b.goes(address(s.app, false))?
+    s.b.waits("$field?.value.startsWith('typed there')")?
+} }
+
+test "the field keeps the focus and the cursor while another window's news comes in" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let field = "document.querySelector('.comp textarea')"
+    let first = s.b.another(address(s.app, false))?
+    s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    s.b.press(field)?
+    s.b.types("typed there")?
+    let _ = s.b.js("$field.setSelectionRange(5, 5)")?
+    // The first window sends its draft over; the news reaches this one while its field is focused.
+    let second = s.b.turns(first)?
+    s.b.press(field)?
+    s.b.types("and here")?
+    let _ = s.b.turns(second)?
+    s.b.waits("$field.value === 'typed there' && document.activeElement === $field && $field.selectionStart === 5 && $field.selectionEnd === 5")?
+} }
+
+test "a page that nobody sees calls you all the same, and what is done there is not seen yet" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    // As a browser has it for a window that lies under others: it is hidden, and nothing is drawn.
+    let _ = s.b.js("window.called = []; window.Notification = class { static permission = 'granted'; constructor(t, o) { called.push(t + ': ' + o.body) } close() {} }; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); window.draws = requestAnimationFrame; window.requestAnimationFrame = () => 0; document.dispatchEvent(new Event('visibilitychange'))")?
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Which store do you want\"}]}")
+    s.b.waits("called.some(x => x.includes('Which store do you want'))")?
+    let q = s.h.now_at().mine()?[0]
+    let _ = s.h.cmd(["answer", "$q", "The near one"])
+    // Before it can answer it has to hear what you said.
+    assert trials.until(10_000, { => let _ = ada.turn("tool"); let _ = ada.answer(0, "It is there"); s.h.now_at().paid(0) ?? false })
+    trials.rest(1_000)
+    assert !trials.read("${s.h.top}/home/.toron/projects").contains("seen")
+    let _ = s.b.js("delete document.hidden; window.requestAnimationFrame = draws; document.dispatchEvent(new Event('visibilitychange'))")?
+    assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/projects").contains("seen") })
+} }
+
+/// What ada writes, or all of what she wrote.
+priv fn Scene.writes(s: Scene, key: str, kind: str, text: str) needs { std.sys.Host } fails { trials.Lost } {
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: kind.clone(), text: text.clone() })), key)?
+}
+
+test "what an agent writes shows while it writes it, a paragraph at a time, and what stands there stays as it is" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let part = "[...document.querySelectorAll('.chat .md')].find(x => x.innerText.includes('First I look'))"
+    s.writes(ada.key(), "more", "First I look at what is **there**.\n\n- one")?
+    s.b.waits("$part?.querySelector('strong')?.innerText === 'there'")?
+    // The line that it is still at does not show yet.
+    assert !s.b.is("$part.innerText.includes('one')")?
+    let _ = s.b.js("window.stood = $part.querySelector('strong')")?
+    s.writes(ada.key(), "more", " thing\n- two things\n\nAnd then")?
+    s.b.waits("$part.querySelectorAll('li').length === 2")?
+    s.b.picture("writing")?
+    s.writes(ada.key(), "text", "First I look at what is **there**.\n\n- one thing\n- two things\n\nAnd then I am done.")?
+    s.b.waits("$part.innerText.includes('And then I am done.')")?
+    assert s.b.is("window.stood.isConnected && $part.querySelectorAll('li').length === 2 && document.querySelector('.chat').innerText.split('First I look').length === 2")?
+    assert s.b.complaints()?.is_empty()
+} }

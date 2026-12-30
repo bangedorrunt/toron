@@ -2,6 +2,19 @@
 /// nothing typed into anybody's terminal.
 namespace toron
 
+/// For the two that speak for themselves: what one writes shows while it does, each line once it is whole and what there is
+/// after a moment. A part of its program, and the whole of it comes after.
+const WRITING: str = r#"
+function writer(show) {
+  const all = new Map();
+  const put = (id) => { const w = all.get(id); if (!w) return; clearTimeout(w.soon); w.soon = 0; if (w.text) show(id, w.text); w.text = ""; };
+  return {
+    more(id, text) { if (!all.has(id)) all.set(id, { text: "", soon: 0 }); const w = all.get(id); w.text += text; if (text.includes("\n")) put(id); else w.soon ||= setTimeout(put, 400, id); },
+    whole(id) { clearTimeout(all.get(id)?.soon); all.delete(id); },
+  };
+}
+"#
+
 /// Everything a seat's process needs to become a session.
 @derive(std.Json)
 pub struct Launch {

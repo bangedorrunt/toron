@@ -1,0 +1,26 @@
+namespace core
+
+/// Hundredths of a cent.
+priv fn fine(x: f64) -> i64 { (x * 10_000.0 + 0.5).floor().to_i64() }
+
+test "what agents took is priced by the public list, by your own price, or by their harness's word, and gathered by the quarter of an hour" {
+    let list = std.json.decode<std.json.Value>("{\"anthropic/m\":{\"input_cost_per_token\":3e-6,\"output_cost_per_token\":1.5e-5,\"cache_read_input_token_cost\":3e-7,\"mode\":\"chat\"}}")?
+    let p = Prices.of("mine 1 2\nnick = m\nnot a price\nbad 1 -2")
+    p.learn(std.json.decode<std.json.Value>(shortened(list))?)
+    let l = Ledger.new(move p, 100 * 86_400_000)
+    let at = 100 * 86_400_000 - 3 * QUARTER
+    l.counts(0, Said { at: at + 5, kind: "use", name: "m", given: "claude", read: 1_000_000, wrote: 100_000, kept: 600_000, put: 100_000 }, "claude")
+    l.counts(0, Said { at: at + 9, kind: "use", name: "nick", given: "claude", read: 1000, wrote: 0 }, "claude")
+    l.counts(1, Said { at, kind: "use", name: "mine", given: "pi", read: 2_000_000, wrote: 1_000_000 }, "pi")
+    l.counts(1, Said { at, kind: "use", name: "p/none", given: "opencode", read: 70, wrote: 30, paid: .Some(0.5) }, "opencode")
+    // An older line says neither: it is what the agent runs on now. And what is long ago stands together.
+    l.counts(1, Said { at: 7, kind: "use", read: 10, wrote: 1 }, "claude:unknown#high")
+    let all = l.ends()
+    assert all.len() == 4
+    assert (all[0].at, all[0].calls, all[0].fresh) == (at, 2u64, 301_000u64) && (all[0].kept, all[0].put, all[0].wrote) == (600_000u64, 100_000u64, 100_000u64)
+    assert (fine(all[0].cost), fine(all[0].saved), all[0].blank) == (28_830, 16_200, 0u64)
+    assert [fine(x) for x in all[0].parts] == [9030, 1800, 3000, 15_000]
+    assert (fine(all[1].cost), all[1].model.clone(), all[1].blank) == (40_000, "mine", 0u64)
+    assert (fine(all[2].cost), all[2].blank) == (5000, 0u64)
+    assert (all[3].at, all[3].harness.clone(), all[3].model.clone(), all[3].blank) == (0, "claude", "unknown", 11u64)
+}

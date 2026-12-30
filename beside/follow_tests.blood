@@ -1,0 +1,25 @@
+namespace beside
+
+test "a change of t3code is told with what it may touch here, by the names of its files and of what is in them" {
+    let list = "## The list\n\n| It | State | More | In t3code | What stands for it |\n| --- | --- | --- | --- | --- |\n| Kept on top | there |  | thread.pin | “a” |\n| Search, all over | there | a note | SearchPalette.tsx, useFinder | “b” |\n| Guests | left out | far away | GuestList |  |\n\n## Only in toron\n\n| Captains | there | “c” | SearchPalette |  |\n"
+    let rows = rows_of(list)
+    assert [r.it.clone() for r in rows] == ["Kept on top", "Search, all over", "Guests"]
+    assert rows[1].names == ["SearchPalette", "useFinder"] && rows[0].names == ["thread.pin"]
+    let log = "\u{1}\u{1}a1\u{2}fix: faster\n\ndiff --git a/web/SearchPalette.logic.ts b/web/SearchPalette.logic.ts\n--- a/web/SearchPalette.logic.ts\n+++ b/web/SearchPalette.logic.ts\n@@ -1 +1 @@\n-one é\n+two\n\u{1}\u{1}b2\u{2}fix: a pin — é\n\n--- a/x/other.ts\n+++ b/x/other.ts\n+  send(\"thread.pin\", é);\n\u{1}\u{1}c3\u{2}feat: more\n\n--- /dev/null\n+++ b/x/pinned.ts\n+// it says useFinders and search and Guests here\n"
+    let all = changes_of(log)
+    assert [c.id.clone() for c in all] == ["a1", "b2", "c3"] && all[0].files == ["web/SearchPalette.logic.ts"] && all[1].title == "fix: a pin — é"
+    assert touches(all[0], rows) == [1] && touches(all[1], rows) == [0] && touches(all[2], rows).is_empty()
+}
+
+priv fn parity_rows() -> Vec<Row> needs { std.sys.Fs } { rows_of(std.sys.Fs.read_text("PARITY.md") ?? "") }
+
+test "a newer change of only the names of threads that run other threads is not new here" { provide { std.sys.Host } {
+    let rows = parity_rows()
+    let row = rows.filter({ r => r.it == "Threads that run other threads (t3code's captains)" })
+    assert row.len() == 1 && row[0].state.starts_with("left out")
+    for name in ["captainTools", "CaptainReplyReactor", "CaptainThreadsPanel", "CaptainRequests"] { assert row[0].names.contains(name.clone()) }
+    let log = "\u{1}\u{1}a1\u{2}feat: captains run other threads\n\n--- /dev/null\n+++ b/web/CaptainThreadsPanel.tsx\n+CaptainReplyReactor\n+captainTools\n+CaptainRequests\n"
+    let c = changes_of(log)[0]
+    let hit = touches(c, rows)
+    assert !hit.is_empty() && hit.all({ i => rows[i].state.starts_with("left out") })
+} }
