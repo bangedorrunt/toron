@@ -99,7 +99,6 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
     let there = "refs/toron/$remote"
     let tries = 0u64
     loop {
-        clear_own_lock(t.repo)
         let base = git(t.repo, ["rev-parse", t.main.clone()])?
         let is_new = false
         if (try as_you(t.repo, ["fetch", "-q", remote.clone(), "+${t.main}:$there"])) is .Err(Refused { why }) {
@@ -167,15 +166,23 @@ fn push_reason(why: str) -> str {
     short(reason.replace("error: ", ""), 120)
 }
 
-/// A lock of our own ref left by a git that was cut off: ours alone, so after a minute take it away.
-fn clear_own_lock(repo: str) needs { std.sys.Fs, std.sys.Clock } {
-    let dir = "$repo/.git/refs/toron"
-    for e in std.sys.Fs.list(dir) ?? [] {
-        if !e.name.ends_with(".lock") { continue }
-        let at = "$dir/${e.name}"
+/// A lock of toron's own ref left by a git that was cut off: ours alone, so when it has stood for
+/// over a minute (or its time is from a clock set back), take that one file away.
+fn clear_stale_lock(dir: str, said: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    let prefix = "Unable to create '"
+    for l in said.split("\n") {
+        let i = std.text.find(l, prefix) ?? continue
+        let rest = l[i + prefix.len()..].clone()
+        let end = std.text.find(rest, "'") ?? continue
+        let path = rest[..end].clone()
+        if !path.contains("/refs/toron/") || !path.ends_with(".lock") { continue }
+        let at = if std.path.is_abs(path) { path } else { std.path.join(dir, path) }
         let old = std.sys.Fs.stat(at) catch { _ => continue }
-        if std.time.wall_ns() - old.modified.ns > 60_000_000_000 { let _ = try std.sys.Fs.remove(at) }
+        let age = std.time.wall_ns() - old.modified.ns
+        if age <= 60_000_000_000 && age >= 0 { continue }
+        if (try std.sys.Fs.remove(at)) is .Ok(_) { return .Some(at) }
     }
+    .None
 }
 
 /// Which lock on the owner's own git is in the way, if a git was cut off there.
@@ -203,13 +210,13 @@ fn held_word(why: str) -> str {
 }
 
 /// The remote that main is kept one with, empty for none.
-pub fn remote(repo: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn remote(repo: str) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let own = setting(repo, "push").trim()
     if own == "no" { "" } else if own != "" { own } else { (try git(repo, ["config", "toron.push"])).ok() ?? "" }
 }
 
 /// Runs git the way you do, with your own settings, sign-in and hooks; it cannot ask you anything.
-priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let argv: Vec<str> = ["env", "GIT_TERMINAL_PROMPT=0", "git", "-C", repo.clone()]
     for a in move args { argv.push(a) }
     let cmd = std.sys.argv_command(argv)
@@ -217,7 +224,12 @@ priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process } 
     cmd.stderr = .Capture
     cmd.timeout_ns = 120_000_000_000
     let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail Refused { why: "no answer in two minutes" } }
-    if !(out.status is .Code { code: 0 }) { fail Refused { why: out.stderr.trim() } }
+    if !(out.status is .Code { code: 0 }) {
+        if (clear_stale_lock(repo, out.stderr)) is .Some(_) {
+            out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail Refused { why: "no answer in two minutes" } }
+        }
+        if !(out.status is .Code { code: 0 }) { fail Refused { why: out.stderr.trim() } }
+    }
     out.stdout.trim()
 }
 
@@ -315,14 +327,14 @@ priv fn machine(red: str) -> Option<str> {
     .None
 }
 
-priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Process } fails { Refused } {
+priv fn Tree.reset(t: Tree, commit: str) needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     let _ = git(t.dir, ["checkout", "-q", "--detach", "--force", commit.clone()])?
     // What git ignores stays: that is the build, and it is what makes the next one quick.
     let _ = git(t.dir, ["clean", "-ffdq"])?
 }
 
 /// Puts `p` on the tree as one commit.
-priv fn Tree.commit(t: Tree, p: Sent) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+priv fn Tree.commit(t: Tree, p: Sent) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     apply(t.dir, p.patch)?
     let title = p.asks[0].text.split("\n")[0].clone()
     let body = "${title[..std.text.floor_char_boundary(title, std.num.min(title.len(), 70))]}\n"
@@ -370,7 +382,7 @@ priv fn Tree.check(t: Tree, group: Vec<Sent>) -> Verdict needs { std.sys.Host } 
 }
 
 /// Marks the last commit as the group it completes.
-priv fn Tree.seal(t: Tree, house: str, group: u64, done: Vec<u64>) -> str needs { std.sys.Process } fails { Refused } {
+priv fn Tree.seal(t: Tree, house: str, group: u64, done: Vec<u64>) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     let body = git(t.dir, ["log", "-1", "--format=%B"])?
     let ids: Vec<str> = []
     for a in done { ids.push("$a") }
@@ -379,7 +391,7 @@ priv fn Tree.seal(t: Tree, house: str, group: u64, done: Vec<u64>) -> str needs 
 }
 
 /// The group of this house that main's last commit completed, and what it finished.
-priv fn Tree.last_group(t: Tree, house: str) -> (u64, Vec<u64>) needs { std.sys.Process } fails { Refused } {
+priv fn Tree.last_group(t: Tree, house: str) -> (u64, Vec<u64>) needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     let group: u64 = 0
     let done: Vec<u64> = []
     for l in git(t.repo, ["log", "-1", "--format=%B", t.main.clone()])?.split("\n") {
@@ -392,7 +404,7 @@ priv fn Tree.last_group(t: Tree, house: str) -> (u64, Vec<u64>) needs { std.sys.
 /// The newest commits that are on `main` since `from` and that toron did not put there, `landed` being the last one of
 /// each group that it did: the commit, when, who, and what for, one to a line. A group is that one and what was
 /// laid right under it, up to the one that was main before.
-fn past(repo: str, main: str, from: str, landed: Set<str>) -> str needs { std.sys.Process } {
+fn past(repo: str, main: str, from: str, landed: Set<str>) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } {
     let theirs: Vec<str> = []
     let ours = false
     for l in lines((try git(repo, ["log", "--topo-order", "--no-merges", "--format=%H %ce", "$from..$main"])).ok() ?? "") {
@@ -412,7 +424,7 @@ fn past(repo: str, main: str, from: str, landed: Set<str>) -> str needs { std.sy
 }
 
 /// Where main was when toron first came up here, and nothing before that is anybody's to name.
-fn began(repo: str, house: str) -> str needs { std.sys.Fs, std.sys.Process } {
+fn began(repo: str, house: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     if (try std.sys.Fs.read_text("$house/began")).ok() is .Some(at) { return at }
     let at = (try git(repo, ["rev-parse", trunk(house) ?? "HEAD"])).ok() ?? return ""
     let _ = try std.sys.Fs.write_atomic("$house/began", std.bytes.of_str(at))
@@ -425,7 +437,7 @@ pub enum Moved { Moved, Elsewhere, Held(str) }
 /// Moves main from `base` to `commit`, with the checkout that has it open, if any. `Elsewhere` when
 /// main moved meanwhile: then the group is tried again on top of that. `Held` with the words when it
 /// cannot move yet, whether by a lock or by the owner's own unsaved work.
-priv fn Tree.move_main(t: Tree, base: str, commit: str) -> Moved needs { std.sys.Process } fails { Refused } {
+priv fn Tree.move_main(t: Tree, base: str, commit: str) -> Moved needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     if git(t.repo, ["rev-parse", t.main.clone()])? != base { return .Elsewhere }
     let at = open_in(t.repo, t.main)?
     let got = try { if at == "" { git(t.repo, ["update-ref", t.main.clone(), commit.clone(), base.clone()])? } else { git(at, ["merge", "-q", "--ff-only", commit.clone()])? } }
@@ -438,7 +450,7 @@ priv fn Tree.move_main(t: Tree, base: str, commit: str) -> Moved needs { std.sys
 }
 
 /// The checkout that has `branch` open, if there is one.
-fn open_in(repo: str, branch: str) -> str needs { std.sys.Process } fails { Refused } {
+fn open_in(repo: str, branch: str) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     let at = ""
     for l in lines(git(repo, ["worktree", "list", "--porcelain"])?) {
         if l.starts_with("worktree ") { at = l[9..].clone() }
@@ -516,7 +528,7 @@ fn plain(s: str) -> str {
 }
 
 /// Runs git in `dir` and answers what it says; `Refused` when it says no.
-pub fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
+pub fn git(dir: str, move args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let r = git_any(dir, args)?
     if !r.ok { fail Refused { why: r.said.trim() } }
     r.said.trim()
@@ -534,7 +546,7 @@ priv const OWN: Vec<str> = [
 ]
 
 /// The same for a command whose no is an answer too.
-pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } fails { Refused } {
+pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let argv: Vec<str> = []
     // What toron commits is toron's, also where your shell says who you are.
     if ["commit", "commit-tree", "merge"].any({ c => c == args[0] }) { for one in ["env", "-u", "GIT_COMMITTER_DATE", "-u", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME=toron", "GIT_COMMITTER_EMAIL=toron@localhost", "GIT_AUTHOR_NAME=toron", "GIT_AUTHOR_EMAIL=toron@localhost"] { argv.push(one.clone()) } }
@@ -545,13 +557,23 @@ pub fn git_any(dir: str, move args: Vec<str>) -> Ran needs { std.sys.Process } f
     cmd.stdout = .Capture
     let out = std.sys.Process.run(cmd) catch {
         std.sys.IoError { .. } => fail Refused { why: "git does not run" }
-        std.sys.Nonzero { output } => return Ran { ok: false, said: if output.stdout == "" { output.stderr } else { output.stdout } }
+        std.sys.Nonzero { output } => {
+            let said = if output.stdout == "" { output.stderr } else { output.stdout }
+            if (clear_stale_lock(dir, said)) is .Some(_) {
+                let retry = std.sys.Process.run(cmd) catch {
+                    std.sys.IoError { .. } => fail Refused { why: "git does not run" }
+                    std.sys.Nonzero { output } => return Ran { ok: false, said: if output.stdout == "" { output.stderr } else { output.stdout } }
+                }
+                return Ran { ok: true, said: retry.stdout }
+            }
+            return Ran { ok: false, said }
+        }
     }
     Ran { ok: true, said: out.stdout }
 }
 
 /// Puts `patch` on what is in `dir`, as git merges: what is there already is fine.
-pub fn apply(dir: str, patch: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn apply(dir: str, patch: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     if touched(patch).is_empty() { return }
     let file = "$dir.patch"
     std.sys.Fs.write(file, std.bytes.of_str(patch)) catch { e => fail Refused { why: "$file: $e" } }

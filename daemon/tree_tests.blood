@@ -4,7 +4,7 @@ namespace toron
 /// Your repository, its tree, and the clone of somebody else, all of one bare remote.
 priv struct Shared { top: str, tree: Tree }
 
-priv fn Shared.new(top: str) -> Shared needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn Shared.new(top: str) -> Shared needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     let repo = "$top/repo"
     std.sys.Fs.make_dir_all(repo)?
     let _ = git(repo, ["init", "-qb", "main"])?
@@ -17,13 +17,13 @@ priv fn Shared.new(top: str) -> Shared needs { std.sys.Fs, std.sys.Process } fai
     s
 }
 
-priv fn Shared.commit(s: Shared, who: str, file: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn Shared.commit(s: Shared, who: str, file: str, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
     std.sys.Fs.write("${s.top}/$who/$file", std.bytes.of_str(text))?
     let _ = git("${s.top}/$who", ["add", "-A"])?
     let _ = git("${s.top}/$who", ["commit", "-qm", "$who writes $file"])?
 }
 
-priv fn Shared.head(s: Shared, who: str) -> str needs { std.sys.Process } fails { Refused } { git("${s.top}/$who", ["rev-parse", "main"])? }
+priv fn Shared.head(s: Shared, who: str) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } { git("${s.top}/$who", ["rev-parse", "main"])? }
 
 priv fn sharing() -> str needs { std.sys.Host } fails { Refused, std.sys.IoError } {
     let td = std.r#test.TempDir.with_prefix("toron-share")?
