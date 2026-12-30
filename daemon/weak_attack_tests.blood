@@ -1,0 +1,119 @@
+/// Attempts to break the mark on work whose check proves little. No mends here.
+namespace toron
+
+test "a check that leaves an ignored cache behind marks every place free" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f .cache ]; then true; else : > .cache; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str(".cache\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert std.json.encode(weak.free) == "[]"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that needs an ignored build folder marks every place free" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -f build/pass ]; then true; else mkdir -p build; grep -q A a.rs && grep -q B a.rs && grep -q C a.rs && : > build/pass; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str("build/\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert std.json.encode(weak.free) == "[]"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "deleting the first lines of a file is reported at line one" {
+    let diff = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +0,0 @@\n-a\n-b\n-c\n"
+    let hs = hunks(diff, ["a.rs"])
+    assert hs.len() == 1 && std.json.encode(hs[0].hole) == "{\"file\":\"a.rs\",\"line\":1}"
+}
+
+test "a hunk of a renamed file can be taken back on its own" { provide { std.sys.Host } {
+    let diff = "diff --git a/old.rs b/new.rs\nsimilarity index 80%\nrename from old.rs\nrename to new.rs\n--- a/old.rs\n+++ b/new.rs\n@@ -5 +5 @@\n-one\n+ONE\n"
+    let hs = hunks(diff, ["new.rs"])
+    assert hs.len() == 1 && hs[0].hole == core.Hole { file: "new.rs", line: 5 }
+    let at = ran("/tmp", ["mktemp", "-d"]) ?? ""
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let _ = git(at, ["init", "-q", "-b", "main"])?
+    std.sys.Fs.write("$at/new.rs", std.bytes.of_str("a\nb\nc\nd\nONE\n"))?
+    let _ = git(at, ["add", "-A"])?
+    let _ = git(at, ["commit", "-qm", "start"])?
+    std.sys.Fs.write("$at/one.patch", std.bytes.of_str(hs[0].patch.clone()))?
+    let _ = git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])?
+    assert std.json.encode(std.sys.Fs.read_text("$at/new.rs") ?? "") == "\"a\\nb\\nc\\nd\\none\\n\""
+} }
+
+test "a hunk of a new file can be taken back on its own" { provide { std.sys.Host } {
+    let diff = "diff --git a/new.rs b/new.rs\nnew file mode 100644\n--- /dev/null\n+++ b/new.rs\n@@ -0,0 +1,2 @@\n+one\n+two\n"
+    let hs = hunks(diff, ["new.rs"])
+    assert hs.len() == 1 && hs[0].hole == core.Hole { file: "new.rs", line: 1 }
+    let at = ran("/tmp", ["mktemp", "-d"]) ?? ""
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let _ = git(at, ["init", "-q", "-b", "main"])?
+    std.sys.Fs.write("$at/new.rs", std.bytes.of_str("one\ntwo\n"))?
+    let _ = git(at, ["add", "-A"])?
+    let _ = git(at, ["commit", "-qm", "start"])?
+    std.sys.Fs.write("$at/one.patch", std.bytes.of_str(hs[0].patch.clone()))?
+    let _ = try git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])
+    assert !(std.sys.Fs.exists("$at/new.rs") ?? false)
+} }
+
+test "a hunk with a file name that starts with a dash is taken back" { provide { std.sys.Host } {
+    let diff = "diff --git a/-x.rs b/-x.rs\n--- a/-x.rs\n+++ b/-x.rs\n@@ -1 +1 @@\n-a\n+A\n"
+    let hs = hunks(diff, ["-x.rs"])
+    assert hs.len() == 1 && hs[0].hole == core.Hole { file: "-x.rs", line: 1 }
+    let at = ran("/tmp", ["mktemp", "-d"]) ?? ""
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let _ = git(at, ["init", "-q", "-b", "main"])?
+    std.sys.Fs.write("$at/-x.rs", std.bytes.of_str("A\n"))?
+    let _ = git(at, ["add", "-A"])?
+    let _ = git(at, ["commit", "-qm", "start"])?
+    std.sys.Fs.write("$at/one.patch", std.bytes.of_str(hs[0].patch.clone()))?
+    let _ = git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])?
+    assert std.json.encode(std.sys.Fs.read_text("$at/-x.rs") ?? "") == "\"a\\n\""
+} }
+
+test "a check that is red on its own names no place free" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("false", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a README-only change is not judged weak" {
+    provide { std.sys.Host } {
+        try {
+            let (repo, house, at) = case("true", "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let job = WeakJob { ask: 0, check: "true", commit: git(repo, ["rev-parse", "HEAD"])?, files: ["README.md"] }
+            std.sys.Fs.write("$house/weak-job", std.bytes.of_str(std.json.encode(job)))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
