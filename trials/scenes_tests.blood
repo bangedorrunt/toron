@@ -168,7 +168,7 @@ test "a captain's own crew comes when there is work for it, knows its words, and
     let ada = h.seat("ada")
     let _ = h.ask(.Some(1), "goal")?
     assert ada.start()?.contains("No new files") && h.world()?.seats.len() == 2
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"false\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"false\",\"stays\":true}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(20_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     for name in crew_of(h.world()?, 1) { let one = h.seat(name); let told = one.start()?; assert told.contains("No new files") && told.contains(" is ten") }
     // Who is at it stays when there are to be none, and goes with the captain.
@@ -188,7 +188,7 @@ test "a crew of two kinds, one of which does not start: the other does its work"
     let ada = h.seat("ada")
     let _ = h.ask(.Some(1), "goal")?
     let _ = ada.start()?
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"false\",\"stays\":true}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(60_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     let w = h.world()?
     assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
@@ -297,7 +297,7 @@ test "a plan: nobody starts before you say so, and what you leave out never does
     let bo = h.join("bo")?
     let _ = h.cmd(["ask", "Queue edits", "--plan"])
     assert ada.start()?.contains("plan")
-    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"false\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"false\",\"stays\":true}]}")
+    let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true},{\"kind\":\"work\",\"text\":\"two is ten\",\"check\":\"true\",\"stays\":true}]}")
     let _ = ada.turn("rest", 1)
     assert h.status().contains("toron go 0") && !until(1_500, { => there("${bo.file}.env0") })
     let _ = h.cmd(["drop", "2"])
@@ -646,7 +646,7 @@ test "somebody from outside leads, looks in when they like, and misses nothing" 
     rest(1_500)
     assert h.status().contains("duet  ") && h.pids("toron chair").len() > 0
     assert h.cmd(["as", "duet", "news", "10"]).said.contains("a door for the cat")
-    assert h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut the hole\",\"check\":\"false\",\"stays\":true}]}"]).ok && h.status().contains("cut the hole")
+    assert h.cmd(["as", "duet", "ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"cut the hole\",\"check\":\"true\",\"stays\":true}]}"]).ok && h.status().contains("cut the hole")
     // It waits, toron dies under it, and what came meanwhile is there afterwards, once.
     assert h.cmd(["drop", "1"]).ok || h.cmd(["as", "duet", "drop", "{\"ask\":1,\"why\":\"no saw\"}"]).ok
     h.kill()
