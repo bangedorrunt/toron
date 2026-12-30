@@ -320,6 +320,7 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     s.b.waits("$part.innerText.includes('And then I am done.')")?
     assert s.b.is("window.stood.isConnected")?
     assert s.b.is("$part.querySelectorAll('li').length === 2")?
-    assert s.b.is("document.querySelector('.chat').innerText.split('First I look').length === 2")?
+    let report = s.b.js("const chat = document.querySelector('.chat'), parts = []; const walk = n => { const own = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.data).join(''); if (own.includes('First I look')) { const css = getComputedStyle(n); parts.push(n.tagName + '.' + n.className + ' ' + css.visibility + '/' + css.display) }; for (const c of n.children) walk(c) }; walk(chat); return chat.innerText + '\\nELEMENTS: ' + parts.join(' | ')")?
+    assert if report.split("First I look").len() == 2 { "ok" } else { "First I look in chat: $report" } == "ok"
     assert s.b.complaints()?.is_empty()
 } }
