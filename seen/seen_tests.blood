@@ -118,7 +118,7 @@ test "command output follows its end, stays where you scrolled while more comes,
     b.waits("document.querySelector('.act.many, button.fold, .fold')")?
     b.press("document.querySelector('.act.many, button.fold, .fold')")?
     b.waits("[...document.querySelectorAll('.gave')].some(n => n.scrollHeight > n.clientHeight + 40)")?
-    let script = "const pre = [...document.querySelectorAll('.gave')].find(n => n.scrollHeight > n.clientHeight + 40); const lines = n => Array.from({length: n}, (_, i) => 'more output ' + i + '\\n').join(''); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? '', pre.isConnected].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll: ' + info(); pre.textContent += lines(20); await new Promise(r => setTimeout(r, 450)); if (pre.scrollTop !== 0) return 'did not stay put: ' + info(); pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again: ' + info(); pre.textContent += lines(20); await new Promise(r => setTimeout(r, 450)); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
+    let script = "const pre = [...document.querySelectorAll('.gave')].find(n => n.scrollHeight > n.clientHeight + 40); const lines = n => Array.from({length: n}, (_, i) => 'more output ' + i + '\\n').join(''); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? '', pre.isConnected].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll: ' + info(); pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put: ' + info(); pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again: ' + info(); pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
     assert b.js(script)? == "yes"
 } }
 
@@ -290,49 +290,64 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.press(named("Show the list"))?
 } }
 
+/// Read `n` rounded numbers from a script's comma-separated answer; stop if any cannot be read.
+priv fn rounds(said: str, n: u64) -> Vec<i64> needs { std.sys.Stdio } fails { Broken } {
+    let parts = said.split(",")
+    if parts.len() != n { fail broken("wanted $n readings, got: $said") }
+    let out: Vec<i64> = []
+    for p in parts {
+        let at = std.text.find(p, ".") ?? p.len()
+        let whole = p[..at]
+        if !std.bytes.of_str(whole).all({ c => c >= '0' && c <= '9' }) { fail broken("not a number: $said") }
+        out.push(std.text.parse_i64(whole) catch { _ => fail broken("not a number: $said") })
+    }
+    out
+}
+
 test "PageUp and PageDown take one page on a tap, keep going when held, and leave other parts their keys" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Notes from the offline work")?
     // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
-    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
+    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
-    let before = std.text.parse_i64(setup_got[0]) ?? 0
-    let max = std.text.parse_i64(setup_got[1]) ?? 1
-    let page = std.text.parse_i64(setup_got[2]) ?? 1
+    let nums = rounds(std.text.join(setup_got, ","), 3)?
+    let before = nums[0]
+    let max = nums[1]
+    let page = nums[2]
     assert if setup_got[3] == "true" && max > page * 12 && before > page * 4 && max - before > page * 6 { "ok" } else { "setup: before $before, max $max, page $page, focus ${setup_got[3]}" } == "ok"
-    let measure = "return [document.querySelector('.chat').scrollTop, window.took.join(), window.took.every(x => x === true)].join()"
+    let measure = "return [Math.round(document.querySelector('.chat').scrollTop), window.took.join(), window.took.every(x => x === true)].join()"
     // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(700))
     let got = b.js(measure)?.split(",")
-    let one = std.text.parse_i64(got[0]) ?? 0
+    let one = rounds(got[0], 1)?[0]
     assert if (one - before - page).abs() <= 2 && got[2] == "true" { "ok" } else { "tap ${before} -> $one, page $page, took ${got[1]} (${got[2]})" } == "ok"
     // Two taps 100 ms apart take two pages.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(20))
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(700))
-    let taps = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let taps = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     assert if (taps - one - page * 2).abs() <= 2 { "ok" } else { "two taps $one -> $taps, page $page" } == "ok"
     // A tap of 200 ms is still one page, not more.
     b.key_for("\u{E00F}", 200)?
     std.time.sleep(std.time.millis(700))
-    let two = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let two = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
     // A hold of 700 ms goes further, and stands still 100 ms after the release.
     b.key_for("\u{E00F}", 700)?
     std.time.sleep(std.time.millis(100))
-    let held = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let held = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     std.time.sleep(std.time.millis(100))
-    let still = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let still = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     assert if held > two + page && still == held { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
     std.time.sleep(std.time.millis(250))
-    let switched = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let switched = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     std.time.sleep(std.time.millis(450))
-    let settled = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
+    let settled = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     let took = b.js("return window.took.join()")?
     assert if switched < still - 2 && still - switched <= page + 4 && settled == switched { "ok" } else { "switch from $still to $switched, settled $settled, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
@@ -477,7 +492,7 @@ test "what you sent comes back from an empty field, and the arrows go through lo
     b.types("\u{E015}\u{E015}")?
     b.waits("${FIELD}.value === ''")?
     // The field grows with what you write.
-    let small = b.js("return parseFloat(${FIELD}.style.height) || 0")?
+    let small = std.num.parse_f64(b.js("return parseFloat(${FIELD}.style.height)")?)?
     b.types("$long")?
     b.waits("parseFloat(${FIELD}.style.height) > $small + 40")?
 } }
@@ -572,12 +587,13 @@ test "a short message of yours stands on one line and a long one fits the thread
         b.press("document.querySelector('.comp textarea')")?
         b.types("Four short words")?
         b.press("document.querySelector('.comp .go')")?
+        b.waits("[...document.querySelectorAll('.say .bubble')].some(n => n.innerText.includes('Four short words'))")?
         let script = "const all = [...document.querySelectorAll('.say .bubble')], short = all.find(n => n.innerText.includes('Four short words')); const line = parseFloat(getComputedStyle(short).lineHeight); const col = document.querySelector('.chat .col'), css = getComputedStyle(col); const content = col.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); const long = all.sort((a, b) => b.innerText.length - a.innerText.length)[0]; return [short.getBoundingClientRect().height, line, long.getBoundingClientRect().width, content].join()"
         let got = b.js(script)?.split(",")
-        let h = std.num.parse_f64(got[0]) ?? 999.0
-        let line = std.num.parse_f64(got[1]) ?? 1.0
-        let wide = std.num.parse_f64(got[2]) ?? 999.0
-        let content = std.num.parse_f64(got[3]) ?? 1.0
+        let h = std.num.parse_f64(got[0])?
+        let line = std.num.parse_f64(got[1])?
+        let wide = std.num.parse_f64(got[2])?
+        let content = std.num.parse_f64(got[3])?
         assert if h <= line + 24.0 && wide <= content * most + 2.0 { "ok" } else { "phone=$phone height=$h line=$line long=$wide content=$content" } == "ok"
     }
 } }
@@ -689,14 +705,18 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.waits("document.querySelector('.chat')")?
     b.looks("pictured", mut wrong)?
     // F6 goes through the list, the thread and the field, and round.
+    let was = b.js("return document.activeElement.className + document.activeElement.tagName")?
     b.types("\u{E036}")?
+    b.waits("document.activeElement.className + document.activeElement.tagName !== ${std.json.encode(was)}")?
     let first = b.js("return document.activeElement.className + document.activeElement.tagName + ' of ' + [...document.querySelectorAll('.side .find button, .page .chat, .page .comp textarea, .beside .tab.on')].map(n => n.className + n.tagName).join('|')")?
+    was = first.split(" of ")[0].clone()
     b.types("\u{E036}")?
+    b.waits("document.activeElement.className + document.activeElement.tagName !== ${std.json.encode(was)}")?
     let second = b.js("return document.activeElement.className + document.activeElement.tagName")?
     b.types("\u{E036}")?
-    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea')")?
+    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea') && document.activeElement.className + document.activeElement.tagName !== ${std.json.encode(second)}")?
     let third = b.js("return document.activeElement.className + document.activeElement.tagName")?
-    assert if first != second && second != third && third != first { "ok" } else { "F6: $first -> $second -> $third" } == "ok"
+    assert if first.split(" of ")[0] != second && second != third && third != first.split(" of ")[0] { "ok" } else { "F6: $first -> $second -> $third" } == "ok"
     // Work that needs you is heard, once, where you chose a sound.
     let _ = b.js("window.heard = 0; const A = AudioContext; window.AudioContext = class extends A { createOscillator() { heard++; return super.createOscillator() } }; return ''")?
     b.holds(CONTROL, ",", 1)?
