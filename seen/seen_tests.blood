@@ -1011,7 +1011,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(BACK)?
     p.press(BACK)?
     p.opens("Queue edits made offline")?
-    p.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    p.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
     assert p.js(aligned)? == "true"
     p.looks("limits-box", mut wrong)?
     p.press(named("Put this away"))?
