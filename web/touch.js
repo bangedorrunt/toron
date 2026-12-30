@@ -71,7 +71,10 @@ export function moves(root, app) {
     slides()
     trail()
     fades()
-    for (const pre of $$('.gave')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
+    for (const pre of $$('.gave')) {
+      if (pre.dataset.top === undefined) pre.dataset.top = String(pre.scrollTop)
+      if (pre.dataset.follow !== 'no') { pre.scrollTop = pre.scrollHeight; pre.dataset.top = String(pre.scrollTop) }
+    }
     for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
   // Only a hand going up lets go of the end: new output makes scrollHeight grow, not scrollTop shrink.
