@@ -183,11 +183,12 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
         "titled" => [d.some(["title=", "Title=", "filename=", "file=", "\"", "\"", "'", " ", " ", "a.ts", "src/", "b b.rs", ".env", ".github/x.yml", "./", "../", "~/", "/", "[id]", "[[...a]]", "(app)", "+1.5", "$$9.99", "1.0", ".NET", "Dockerfile", "é.md", "-", "@", "x", ".", "{1,3}", "\u{4e2d}.txt"], 7)]
         "found" => {
             // Only one text in ten has a letter that is two UTF-16 halves or grows when folded.
-            let letters: Vec<str> = if d.one(10) { ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"].to_vec() } else { ["a", "b", "c", "à", "ß", "漢", "1", "2", " ", "\n"].to_vec() }
+            let letters = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"]
             let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
             let plain = ["a", "b", "c", "1", ".", "*", "[", "(", "$", "à", "ß", "漢"]
             let pat = ""
-            for _ in 0..1 + d.to(3) { pat.push(if d.one(2) { d.of(plain) } else { d.of(atoms) }) }
+            let plain_case = d.one(2)
+            for _ in 0..1 + d.to(3) { pat.push(if plain_case { d.of(plain) } else { d.of(atoms) }) }
             let text = ""
             for _ in 0..d.to(300) { text.push(d.of(letters)) }
             [text, pat, if d.one(2) { "yes" } else { "no" }, if d.one(2) { "yes" } else { "no" }, "yes"]

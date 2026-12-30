@@ -70,6 +70,8 @@ const pieces = {
       const flags = (exact === 'yes' ? '' : 'i') + (pattern === 'yes' ? 'm' : '')
       try { if (pattern === 'yes') new RegExp(pat, flags) } catch { return 'refused|refused' }
       const opts = { text: pat, regex: pattern === 'yes', wholeWord: word === 'yes', caseSensitive: exact === 'yes' }
+      const fold = s => [...s].map(c => { const n = c.codePointAt(0); return n > 0xffff ? '\uE000' : n === 0x130 ? '\uE001' : c }).join('')
+      const patOpts = { ...opts, text: fold(pat) }
       const lines = text.split('\n'), starts = []
       let at = 0
       for (const l of lines) { starts.push(at); at += l.length + 1 }
@@ -78,7 +80,7 @@ const pieces = {
       let small = '', map = [], orig = 0
       for (const ch of text) {
         const c = ch.codePointAt(0)
-        const one = c > 0xffff || c === 0x130 ? '\uE000' : ch
+        const one = c > 0xffff ? '\uE000' : c === 0x130 ? '\uE001' : ch
         for (let k = 0; k < one.length; k++) map.push(orig)
         small += one
         orig += Buffer.byteLength(ch, 'utf8')
@@ -87,7 +89,7 @@ const pieces = {
       const ls = small.split('\n'), st = []
       at = 0
       for (const l of ls) { st.push(at); at += l.length + 1 }
-      const u = searchDocument(doc(small, ls, st), opts)
+      const u = searchDocument(doc(small, ls, st), patOpts)
         .map(([a, b]) => { const from = map[a] ?? 0; const to = map[Math.min(b, map.length - 1)] ?? from; return `${from}+${to - from}` })
         .join(' ')
       return `${plain}|${u}`
