@@ -29,8 +29,7 @@ function run([app, out]) {
   const find = text => words.find(w => w[0].includes(text))
   const sees = (name, ...texts) => { until(() => { look(name); n--; return texts.every(find) }, 15); n++; for (const t of texts) need(`${name}: "${t}" is on the screen`, find(t), words.map(w => w[0]).join(' | ')) }
   const hand = (kind, x, y) => { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, { x, y }, $.kCGMouseButtonLeft)); delay(0.1) }
-  const push = (x, y) => { for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, x, y) }
-  const press = text => { const w = find(text); if (w) push(w[1], w[2]) }
+  const press = text => { const w = find(text); if (w) for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) hand(kind, w[1], w[2]) }
   // When a press does not show what it should: the hands, a small picture as base64, and a second press.
   const shot = what => {
     const png = `${out}/${++n}-${what}.png`, jpg = `${out}/${n}.jpg`
@@ -101,11 +100,10 @@ done
     need('its words are marked and copied', /^Lamp \d is lit\.$/.test(run_('pbpaste')), run_('pbpaste'))
   }
   const title = find('lantern /')
-  look('before-title')
-  const stands = find('lantern /')
+  press('lantern /')
+  let stands = null
+  until(() => { look('title'); n--; if (!stands) stands = find('lantern /'); return find('Rename') }, 15); n++
   console.log(`title: pressed at ${title ? `${title[1]},${title[2]}` : 'none'}; stands at ${stands ? `${stands[1]},${stands[2]}` : 'none'}`)
-  if (title) push(title[1], title[2])
-  until(() => { look('title'); n--; return find('Rename') }, 15); n++
   need('title', find('Rename') ? true : tells('title'), words.map(w => w[0]).join(' | '))
   events.keyCode(53); delay(0.5)
   press('What next'); delay(0.5)
