@@ -62,7 +62,7 @@ pub fn door_serve() -> u8 needs { std.sys.Host } {
         let shared = http.ServerHandle.share(handle)
         defer shared.release()
         handle.release()
-        provide { Gate(w, c, key, cap, shared), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+        provide { SeatAlive = SeatAlive.Live, Gate(w, c, key, cap, shared), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
             server.run_on_signals(signals)?
         }
         0
@@ -79,6 +79,15 @@ priv fn still_seat(c: Caller) -> bool needs { std.sys.Net } {
     true
 }
 
+/// What `Gate` asks of the daemon to know whether the seat is still the one it started for.
+pub service SeatAlive default SeatAlive.Live {
+    fn ok(c: Caller) -> bool;
+}
+
+pub layer SeatAlive.Live: SeatAlive needs { std.sys.Net } {
+    fn ok(c: Caller) -> bool { still_seat(c) }
+}
+
 /// The door's port, once the door that had it before has let it go.
 priv fn door_bind(port: u16) -> Option<(http.BoundServer, http.ServerHandle)> needs { std.sys.Host } {
     for i in 0..40u64 {
@@ -90,7 +99,7 @@ priv fn door_bind(port: u16) -> Option<(http.BoundServer, http.ServerHandle)> ne
 }
 
 /// The door's own side of the wire: one route, a key, and the turn the bot is in.
-priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHandle): http.Exchange needs { std.sys.Host } {
+priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHandle): http.Exchange needs { std.sys.Host, SeatAlive } {
     let state: std.sync.Mutex<DoorState> = std.sync.Mutex.new(DoorState {})
     let waiting: std.sync.Mutex<Vec<Waiting>> = std.sync.Mutex.new([])
 
@@ -99,8 +108,9 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHand
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
         if !std.crypto.ct_eq(std.bytes.of_str(req.bearer() ?? ""), std.bytes.of_str(key)) { return .Reply(http.Response.text(401, "who are you?")) }
-        // A door whose seat has gone on to another launch has no voice.
-        if !still_seat(c) { return .Reply(http.Response.text(401, "another session has taken this seat")) }
+        // Be it already ending or just told its seat is gone: the bot with the right key hears that
+        // the seat starts anew, not that another session took it.
+        if handle.is_stopping() || !SeatAlive.ok(c) { return .Reply(http.Response.text(503, DOOR_ENDING.clone())) }
         let text = std.text.from_utf8_lossy(req.body_bytes())
         match mcp_want(text) {
             .Nothing => .Reply(http.Response.status(202))

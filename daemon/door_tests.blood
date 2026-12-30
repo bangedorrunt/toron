@@ -23,3 +23,49 @@ test "the door's tools are toron's own and the two it adds" {
         assert all[0].inputSchema.encode().contains("\"object\"")
     }
 }
+
+test "a right key at an ending door hears that the seat starts anew, and a wrong key still gets 401" {
+    provide { std.sys.Host } {
+        let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+        defer server.close()
+        defer handle.release()
+        let shared = http.ServerHandle.share(handle)
+        let w = Works { repo: "/repo", house: "/house", name: "duet" }
+        let c = Caller { port: 0, key: "seat-key" }
+        provide { SeatAlive = SeatAlive.Live, Gate(w, c, "bot-key", 100, shared) } {
+            defer shared.release()
+            http.ServerHandle.shutdown(handle)
+            let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"
+            let bad = http.call_exchange(http.TestReq.post("/mcp").bearer("wrong").body_text(body))
+            assert bad.status == 401 && bad.body_text()? == "who are you?"
+            let good = http.call_exchange(http.TestReq.post("/mcp").bearer("bot-key").body_text(body))
+            assert good.status == 503 && good.body_text()? == DOOR_ENDING
+        }
+    }
+}
+
+/// A made-up daemon answer for the moment before SIGTERM: the seat has its new launch, so the old
+/// door's token gets 401 from `/tools`, while the door has not been told to end yet.
+priv layer GoneSeat: SeatAlive needs { std.sys.Net } {
+    fn ok(c: Caller) -> bool { false }
+}
+
+test "a right key before the door is told to end, when its seat has gone on, hears that it starts anew" {
+    provide { std.sys.Host } {
+        let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+        defer server.close()
+        defer handle.release()
+        let shared = http.ServerHandle.share(handle)
+        defer shared.release()
+        let w = Works { repo: "/repo", house: "/house", name: "duet" }
+        let c = Caller { port: 0, key: "seat-key" }
+        provide { SeatAlive = GoneSeat, Gate(w, c, "bot-key", 100, shared) } {
+            assert !handle.is_stopping()
+            let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"
+            let bad = http.call_exchange(http.TestReq.post("/mcp").bearer("wrong").body_text(body))
+            assert bad.status == 401 && bad.body_text()? == "who are you?"
+            let good = http.call_exchange(http.TestReq.post("/mcp").bearer("bot-key").body_text(body))
+            assert good.status == 503 && good.body_text()? == DOOR_ENDING
+        }
+    }
+}

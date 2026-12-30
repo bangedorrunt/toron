@@ -107,10 +107,16 @@ test "a door told to end while turns wait answers each one on its own stream" { 
     let h = House.new()?
     defer h.end()
     assert h.cmd(["captain", "duet", "outside"]).ok
+    let epoch = h.world()?.seats[1].epoch
     let port = free_port()?
     assert h.cmd(["door", "duet", "$port", "10"]).ok
     let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
-    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    // Wait for the settled door, once the seat stands at its new epoch.
+    assert until(15_000, { =>
+        let w = h.world() catch { _ => return false }
+        w.seats[1].epoch > epoch && h.pids("toron door").len() == 1
+        && door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200
+    })
     let doors = h.pids("toron door")
     assert doors.len() == 1
     let killer = std.sys.argv_command(["sh", "-c", "sleep 1.0; kill -TERM \"$1\"", "sh", "${doors[0]}"])
