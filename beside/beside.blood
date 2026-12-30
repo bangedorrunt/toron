@@ -2,6 +2,7 @@
 /// is told in its smallest form. It runs t3code's own code, as it lies in a folder with its packages installed.
 ///
 ///     beside T3CODE [PIECE] [CASES] [SEED]
+///     beside T3CODE follow [FROM [TO]]
 ///
 /// It ends with 0 when nothing differs but what is a difference on purpose.
 namespace beside
@@ -422,6 +423,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let a: Vec<str> = []
     for x in std.os.args() { a.push(x.clone()) }
     if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.len() > 1 && a[1] == "follow" { return follow(a[0], if a.len() > 2 { a[2] } else { "" }, if a.len() > 3 { a[3] } else { "HEAD" }) }
     let ok = true
     for (name, _) in PIECES {
         if a.len() > 1 && a[1] != "all" && a[1] != name { continue }
