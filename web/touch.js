@@ -70,6 +70,7 @@ export function moves(root, app) {
     for (const f of $$('.comp textarea')) tall(f)
     slides()
     trail()
+    fades()
     for (const pre of $$('.gave')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
     for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
@@ -81,8 +82,8 @@ export function moves(root, app) {
     if (now < was - 1) p.dataset.follow = 'no'
     else if (p.scrollHeight - p.clientHeight - now <= 8) p.dataset.follow = ''
   }, true)
-  const fades = () => { for (const n of $$('.tool-calls')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
-  root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls')) fades() }, true)
+  const fades = () => { for (const n of $$('.tool-calls, .list')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
+  root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls, .list')) fades() }, true)
   addEventListener('resize', () => { slides(); fades() })
 
   // ---- the row under the mouse says more about itself after a moment
