@@ -549,11 +549,11 @@ priv fn Room.takes(mut r: Room, w: core.World, move times: core.Times, at: i64) 
 /// What was asked with `a`, and what was answered, as HTML. The answer of work is its program, and not in here.
 fn Room.text_of(r: Room, a: u64) -> str {
     let text = r.world.asks[a].text
-    if a < r.laid.len() && r.laid[a].of == told_by(text) { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files) }
+    if a < r.laid.len() && r.laid[a].of == told_by(text) { r.laid[a].text.clone() } else { html_of(text, r.base(), r.files, "", 3) }
 }
 fn Room.end_of(r: Room, a: u64) -> str {
     match r.world.asks[a].end {
-        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == told_by(said) { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a") }
+        .Paid { said } if !(r.world.asks[a].kind is .Work { .. }) => if a < r.laid.len() && r.laid[a].ends == told_by(said) { r.laid[a].end.clone() } else { html_of(said, r.base(), r.files, "${r.base()}/shown/$a", 3) }
         _ => ""
     }
 }
