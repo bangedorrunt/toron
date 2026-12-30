@@ -2,7 +2,7 @@
 /// and that toron keeps to itself what it is given.
 namespace trials
 
-fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Net } {
+fn App.signs(a: App, to: str) -> core.Signing needs { std.sys.Stdio, std.sys.Net } {
     let none = core.Signing { to: to.clone(), step: "" }
     let (s, _) = a.feed() catch { _ => return none }
     for x in s.signs { if x.to == to { return x.clone() } }
