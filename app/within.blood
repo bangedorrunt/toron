@@ -10,7 +10,14 @@ struct Within {
     from: str = ""
     /// It looks in the changes beside the thread, and not in what was said.
     beside: bool = false
+    exact: bool = false
+    word: bool = false
+    pattern: bool = false
+    /// One file of the changes, or all of them when empty.
+    file: str = ""
 }
+
+fn Within.sought_q(s: Within) -> core.Sought { core.Sought { text: s.text.clone(), exact: s.exact, word: s.word, pattern: s.pattern } }
 
 /// The texts in HTML with the place of each byte in it, blocks apart from each other.
 struct Bare { text: str, from: Vec<u64>, to: Vec<u64> }
@@ -102,18 +109,79 @@ fn mark_all(mut rows: Vec<Node>, what: str, at: u64) -> Vec<u64> {
     ends
 }
 
-/// How many there are in the thread on the page, and the first one from where you were on.
+/// The same in all of `rows`, with case, whole word, pattern and one-file scope.
+fn mark_sought(mut rows: Vec<Node>, q: core.Sought, file: str, at: u64) -> Vec<u64> {
+    let seen = 0u64
+    let ends: Vec<u64> = []
+    for i in 0..rows.len() {
+        rows[i] = mark_found(q, file, rows[i], mut seen, at)
+        ends.push(seen)
+    }
+    ends
+}
+
+priv fn mark_found(q: core.Sought, file: str, n: Node, mut seen: u64, at: u64) -> Node {
+    let .El(e) = n else { return n.clone() }
+    if file != "" && e.attr("data-name") is .Some(_) && e.attr("data-name") != .Some("file $file") { return n.clone() }
+    let out = e.clone()
+    if e.attr("html") is .Some(inner) {
+        if e.tag != "code" && !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
+        let l = Bare.of(inner)
+        let (marked, now) = marked_found(inner, l, found_at(l.text, q), mut seen, at)
+        seen = now
+        for i in 0..out.attrs.len() { if out.attrs[i].0 == "html" { out.attrs[i].1 = marked.clone() } }
+        return .El(out)
+    }
+    for i in 0..out.kids.len() { out.kids[i] = mark_found(q, file, out.kids[i], mut seen, at) }
+    .El(out)
+}
+
+/// `html` with each found place marked, the one numbered `at` differently, and the new count.
+priv fn marked_found(html: str, l: Bare, found: Vec<(u64, u64)>, mut seen: u64, at: u64) -> (str, u64) {
+    let out = ""
+    let done = 0u64
+    for (from, to) in found {
+        let mark = if seen == at { "<mark class=on>" } else { "<mark>" }
+        seen += 1
+        let i = from
+        while i < to {
+            if l.from[i] == NOWHERE { i += 1; continue }
+            let end = i
+            while end + 1 < to && l.from[end + 1] != NOWHERE && (l.from[end + 1] == l.to[end] || l.from[end + 1] == l.from[end]) { end += 1 }
+            out.push(html[done..l.from[i]])
+            out.push(mark)
+            out.push(html[l.from[i]..l.to[end]])
+            out.push("</mark>")
+            done = l.to[end]
+            i = end + 1
+        }
+    }
+    out.push(html[done..])
+    (out, seen)
+}
+
+/// How many there are in the thread or the changes on the page, and the first one from where you were on.
 fn Model.counted(m: Model) -> (u64, u64) {
     let .Some(s) = m.within else { return (0, 0) }
+    m.with_counted(s)
+}
+
+fn Model.with_counted(m: Model, s: Within) -> (u64, u64) {
     let .Thread { room, ask } = m.at else { return (0, 0) }
     if s.text.trim() == "" { return (0, 0) }
     let r = m.room_of(room)
     let t = r.thread(ask) ?? return (0, 0)
-    let rows = if s.beside { all_changes(m, r, t) } else { m.said_rows(r, t) }
-    let ends = mark_all(mut rows, s.text, 0)
+    let ends = if s.beside {
+        mark_sought(mut all_changes(m, r, t), s.sought_q(), s.file.clone(), 0)
+    } else {
+        mark_all(mut m.said_rows(r, t), s.text, 0)
+    }
     let all = if ends.is_empty() { 0 } else { ends[ends.len() - 1] }
     let first: u64 = 0
-    for i in 0..rows.len() { if s.from != "" && rows[i].named(s.from) { first = if i == 0 { 0 } else { ends[i - 1] } } }
+    if !s.beside {
+        let rows = m.said_rows(r, t)
+        for i in 0..rows.len() { if s.from != "" && rows[i].named(s.from) { first = if i == 0 { 0 } else { ends[i - 1] } } }
+    }
     (all, if first < all { first } else { 0 })
 }
 
@@ -147,9 +215,17 @@ fn within_bar(m: Model) -> Node {
         attrs: [("autofocus", ""), ("autocomplete", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("placeholder", "Find in this thread"), ("aria-label", "Find in this thread"), ("value", s.text.clone())]
         on: [("input", .Within("")), ("Enter", .Along(1)), ("shift+Enter", .Along(-1)), ("ArrowDown", .Along(1)), ("ArrowUp", .Along(-1)), ("Escape", .Hunt), ("place", .Stood(""))]
     }
+    let ways: Vec<Node> = []
+    if s.beside {
+        for (how, picture, name, on) in [("exact", "case-sensitive", "Large and small letters differ", s.exact), ("word", "whole-word", "Whole words", s.word), ("pattern", "regex", "It is a pattern", s.pattern)] {
+            ways.push(tool(picture, name, .WithinHow(how.clone()), if on { "on" } else { "" }).with("aria-pressed", if on { "true" } else { "false" }))
+        }
+        ways.push(tool("file-diff", if s.file == "" { "Only one file" } else { "All changes" }, .WithinScope))
+    }
     el("div", "within g thick", [
         icon("search", "mute"), .El(field)
         words("span", if s.text.trim() != "" && all == 0 { "num bad" } else { "num mute" }, if s.text.trim() == "" { "" } else if all == 0 { "0/0" } else { "${s.at + 1}/$all" }).with("role", "status")
+        el("span", "ways", ways)
         tool("chevron-up", "The one before", .Along(-1)), tool("chevron-down", "The next one", .Along(1)), tool("x", "Close", .Hunt)
     ]).with("role", "search").keyed("within")
 }

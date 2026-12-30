@@ -91,6 +91,8 @@ pub enum Msg {
     /// Those before the first that is drawn.
     Earlier
     Within { text: str }
+    WithinHow { how: str }
+    WithinScope
     Along { by: i64 }
     /// What stood at the top when you began to look.
     Stood { name: str }
@@ -654,9 +656,22 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         // What was said about lines stands in the changes.
         .See(name) => if name.starts_with("file ") { m.on(.Change(name["file ".len()..].clone())) } else { m.back_to(name); m.hands("see $name") }
         .Earlier => m.more_back()
-        .Change(file) => { m.chose(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
+        .Change(file) => { m.chose(); m.chose_change = file.clone(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
         .Hunt => if m.within is .Some(s) { if !s.beside { m.back_to("ask 0") }; m.within = .None } else if m.at is .Thread { .. } { m.menu = .None; m.within = .Some(Within { beside: m.aside && m.panel && m.tab == .Changes }); m.hands("place") }
         .Within(text) => m.sought(text)
+        .WithinHow(how) => if m.within is .Some(s) && s.beside {
+            let q = Within { exact: s.exact, word: s.word, pattern: s.pattern, ..s.clone() }
+            if how == "exact" { q.exact = !q.exact } else if how == "word" { q.word = !q.word } else if how == "pattern" { q.pattern = !q.pattern }
+            let (_, at) = m.with_counted(q.clone())
+            m.within = .Some(Within { at, ..q })
+            m.hands("see mark")
+        }
+        .WithinScope => if m.within is .Some(s) && s.beside {
+            let file = if s.file == "" { m.chose_change.clone() } else { "" }
+            let (_, at) = m.with_counted(Within { file: file.clone(), ..s.clone() })
+            m.within = .Some(Within { at, file, ..s.clone() })
+            m.hands("see mark")
+        }
         .Along(by) => m.along(by)
         .Stood(name) => if m.within.clone() is .Some(s) { m.within = .Some(Within { from: name, ..s }) }
         .Aloud { of, does } => m.aloud(of, does)

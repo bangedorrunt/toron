@@ -436,3 +436,35 @@ test "the files of a change carry git status marks for added, gone, moved and mo
     for e in view(m).all_of("status") { marks.push("${e.attr("title") ?? ""} ${e.attr("class") ?? ""}") }
     assert marks.contains("Added status A") && marks.contains("Deleted status D") && marks.contains("Moved status R") && marks.contains("Modified status M")
 }
+
+test "find in changes honours match case, whole word, a pattern and one-file scope" {
+    let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-Color color colorado\n+Color color colorado\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-Color\n+Color\n"
+    let m = altered(patch)?
+    let q = core.Sought { text: "color" }
+    assert found_at("Color color colorado", q).len() == 3
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true }) .len() == 2
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true, word: true }).len() == 1
+    assert found_at("one 42 two", core.Sought { text: "\\d+", pattern: true }).len() == 1
+    assert found_at("Color color", core.Sought { text: "Color", exact: true }).len() == 1
+    m.panel = true
+    m.aside = true
+    m.on(.Hunt)
+    assert m.within is .Some(s) && s.beside
+    m.on(.Within("color"))
+    assert m.within is .Some(s) && s.at < 10 && m.counted().0 >= 6
+    let cur = m.within ?? Within {}
+    let rows = all_changes(m, m.room_of("1"), m.room_of("1").thread(0) ?? [])
+    let _ = mark_sought(mut rows, cur.sought_q(), "", cur.at)
+    assert read_all(el("div", "", rows)).contains("<mark")
+    m.on(.WithinHow("exact"))
+    assert m.within is .Some(s) && s.exact
+    m.chose_change = "src/a.rs"
+    m.on(.WithinScope)
+    assert m.within is .Some(s) && s.file == "src/a.rs"
+    m.on(.Along(1))
+    assert m.within is .Some(s) && s.at >= 0
+    m.on(.WithinScope)
+    assert m.within is .Some(s) && s.file == ""
+    m.on(.WithinHow("pattern"))
+    assert m.within is .Some(s) && s.pattern
+}

@@ -157,6 +157,8 @@ priv const SEEN: i64 = 700
 pub struct Model {
     pub hubs: Vec<Hub> = [Hub { label: "" }]
     pub rooms: Vec<Room> = []
+    /// The file last opened in the changes panel, for find in one file.
+    chose_change: str = ""
     /// What stands in for a project that is not there yet, or no more.
     nowhere: Room = Room { who: "", hub: "", id: 0, name: "", path: "", stand: .Coming }
     /// The build of toron that this page is from, where it was told.

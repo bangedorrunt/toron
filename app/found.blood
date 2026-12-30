@@ -1,0 +1,163 @@
+/// Where a found phrase stands in one piece of text: literal, match case, whole word, or a pattern.
+namespace app
+
+/// Whether a byte belongs to a word, as in the daemon's search.
+priv fn word_byte(b: u8) -> bool { b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+priv fn lower_char(c: u32) -> u32 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// The letters of `s` as scalars, with the byte where each begins and ends.
+priv struct Letter { c: u32, from: u64, to: u64 }
+priv fn letters(s: str) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    for ch in s.chars() {
+        let c: u32 = ch
+        out.push(Letter { c, from: out.len(), to: 0 })
+    }
+    let at = 0u64
+    for i in 0..out.len() {
+        let n = size_in(s, at)
+        out[i].from = at
+        out[i].to = at + n
+        at += n
+    }
+    out
+}
+priv fn size_in(s: str, at: u64) -> u64 {
+    let b = s.byte(at)
+    if b < 0x80 { return 1 }
+    if b < 0xc0 { return 1 }
+    if b < 0xe0 { return 2 }
+    if b < 0xf0 { return 3 }
+    4
+}
+
+/// One token of a small pattern: a kind and the letters it may match.
+priv struct Pat { kind: str, one: u32 = 0, set: Vec<u32> = [], neg: bool = false }
+
+/// Compiles the pattern the field holds; an unknown escape is a literal letter.
+priv fn pieces(pat: str) -> Vec<Pat> {
+    let cs = letters(pat)
+    let out: Vec<Pat> = []
+    let i = 0u64
+    while i < cs.len() {
+        let c = cs[i].c
+        if c == '\\' && i + 1 < cs.len() {
+            let next = cs[i + 1].c
+            let kind = if next == 'w' { "word" } else if next == 'd' { "digit" } else if next == 's' { "space" } else if next == 'W' || next == 'D' || next == 'S' { "not" } else { "one" }
+            if kind == "not" {
+                let k = if next == 'W' { "notword" } else if next == 'D' { "notdigit" } else { "notspace" }
+                out.push(Pat { kind: k, one: 0 })
+            } else { out.push(Pat { kind, one: next }) }
+            i += 2
+            continue
+        }
+        if c == '.' { out.push(Pat { kind: "any" }); i += 1; continue }
+        if c == '^' { out.push(Pat { kind: "begin" }); i += 1; continue }
+        if c == '$' { out.push(Pat { kind: "end" }); i += 1; continue }
+        if c == '[' {
+            let set: Vec<u32> = []
+            let neg = i + 1 < cs.len() && cs[i + 1].c == '^'
+            let j = i + if neg { 2 } else { 1 }
+            let k = j
+            while k < cs.len() && cs[k].c != ']' {
+                if cs[k].c == '\\' && k + 1 < cs.len() { set.push(cs[k + 1].c); k += 2 } else { set.push(cs[k].c); k += 1 }
+            }
+            out.push(Pat { kind: "set", set, neg })
+            i = if k < cs.len() { k + 1 } else { k }
+            continue
+        }
+        if c == '*' || c == '+' || c == '?' {
+            if !out.is_empty() { out[out.len() - 1].kind = if c == '*' { "${out[out.len() - 1].kind}*" } else if c == '+' { "${out[out.len() - 1].kind}+" } else { "${out[out.len() - 1].kind}?" } }
+            i += 1
+            continue
+        }
+        out.push(Pat { kind: "one", one: c })
+        i += 1
+    }
+    out
+}
+
+priv fn fits(p: Pat, c: u32, exact: bool) -> bool {
+    let low = if exact { c } else { lower_char(c) }
+    let one = if exact { p.one } else { lower_char(p.one) }
+    let kind = if p.kind.ends_with("*") || p.kind.ends_with("+") || p.kind.ends_with("?") { p.kind[..p.kind.len() - 1] } else { p.kind }
+    let yes = match kind {
+        "any" => true
+        "word" => low >= 'a' && low <= 'z' || low >= '0' && low <= '9' || low == '_'
+        "digit" => low >= '0' && low <= '9'
+        "space" => low == ' ' || low == '\t' || low == '\n'
+        "notword" => !(low >= 'a' && low <= 'z' || low >= '0' && low <= '9' || low == '_')
+        "notdigit" => !(low >= '0' && low <= '9')
+        "notspace" => !(low == ' ' || low == '\t' || low == '\n')
+        "set" => if p.neg { !p.set.any({ x => x == low || x == c }) } else { p.set.any({ x => x == low || x == c }) }
+        _ => low == one
+    }
+    yes
+}
+
+/// Whether `pat` matches from letter `at` in `all`, and the letter after the match.
+fn pat_rest(pat: Vec<Pat>, all: Vec<Letter>, mut k: u64, mut j: u64, exact: bool) -> Option<u64> {
+    while k < pat.len() {
+        let p = pat[k]
+        if p.kind == "begin" { if j != 0 { return .None }; k += 1; continue }
+        if p.kind == "end" { if j != all.len() { return .None }; return .Some(j) }
+        let repeat = if p.kind.ends_with("*") { "*" } else if p.kind.ends_with("+") { "+" } else if p.kind.ends_with("?") { "?" } else { "" }
+        if repeat != "" {
+            let min = if repeat == "+" { 1u64 } else { 0u64 }
+            let max = if repeat == "?" { 1u64 } else { 1000u64 }
+            let n = 0u64
+            while n < max && j + n < all.len() && fits(p, all[j + n].c, exact) { n += 1 }
+            if n < min { return .None }
+            let back = n
+            while true {
+                if pat_rest(pat, all, mut k + 1, mut j + back, exact) is .Some(end) { return .Some(end) }
+                if back <= min { break }
+                back -= 1
+            }
+            return .None
+        }
+        if j >= all.len() || !fits(p, all[j].c, exact) { return .None }
+        j += 1
+        k += 1
+    }
+    .Some(j)
+}
+
+fn pat_from(pat: Vec<Pat>, all: Vec<Letter>, mut at: u64, exact: bool) -> Option<u64> {
+    pat_rest(pat, all, mut 0, mut at, exact)
+}
+
+/// Where `q` stands in `text`, as byte spans; case, whole word and simple patterns are honoured.
+pub fn found_at(text: str, q: core.Sought) -> Vec<(u64, u64)> {
+    if q.text.trim() == "" { return [] }
+    let all = letters(text)
+    let out: Vec<(u64, u64)> = []
+    if q.pattern {
+        let pat = pieces(q.text)
+        let i = 0u64
+        while i <= all.len() {
+            if pat_from(pat, all, mut i, q.exact) is .Some(end) && end > i && (!q.word || (i == 0 || !word_byte(text.byte(all[i - 1].from))) && (end == all.len() || !word_byte(text.byte(all[end].from)))) {
+                out.push((all[i].from, all[end - 1].to))
+                i = end
+            } else { i += 1 }
+        }
+        return out
+    }
+    if q.exact {
+        let low = if q.exact { text.clone() } else { std.text.lower(text) }
+        let needle = if q.exact { q.text.clone() } else { std.text.lower(q.text) }
+        let i = 0u64
+        while true {
+            let at = std.text.find_from(low, needle, i) catch { std.NotFound { .. } => break }
+            let end = at + needle.len()
+            if !q.word || (at == 0 || !word_byte(text.byte(at - 1))) && (end == text.len() || !word_byte(text.byte(end))) { out.push((at, end)) }
+            i = end
+        }
+        return out
+    }
+    // The page's own gentle finder when no flags are set.
+    let f = Finder.new()
+    for (a, b) in f.find(text, q.text) { out.push((a, b)) }
+    out
+}

@@ -12,7 +12,7 @@ fn panel(m: Model) -> Node {
     }
     let body = match m.tab {
         .Crew => if m.one is .Some(a) && a < r.world.asks.len() { one_piece(m, r, a) } else { crew(r, t) }
-        .Changes => { let all = all_changes(m, r, t); if m.within is .Some(s) && s.beside && s.text.trim() != "" { let _ = mark_all(mut all, s.text, s.at) }; all }
+        .Changes => { let all = all_changes(m, r, t); if m.within is .Some(s) && s.beside && s.text.trim() != "" { let _ = mark_sought(mut all, s.sought_q(), s.file.clone(), s.at) }; all }
         .Files => files_beside(m, r)
         .Mail => mail(r, t)
         .Panes => panes(m, r, t)
