@@ -427,7 +427,7 @@ priv fn Caller.follow_log(c: Caller) -> str needs { std.sys.Host } fails { WireE
         for line in text.split("\n") {
             let e = std.json.decode<core.Entry>(line) ?? continue
             let _ = w.steps(e.all())
-            for x in e.all() { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${std.time.format_rfc3339(std.time.Timestamp { ns: e.at * 1_000_000 })[11..19]}  ${w.says(x)}\n")) }
+            for x in e.all() { let said = w.says(x); if said == "" { continue }; let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${std.time.format_rfc3339(std.time.Timestamp { ns: e.at * 1_000_000 })[11..19]}  $said\n")) }
         }
     }
 }

@@ -175,3 +175,9 @@ test "the story of an ask tells what came of it" {
     w.asks[0].end = .Paid("it is fast now")
     assert (w.story(0) ?? "").contains("settled, ask 1: drop the loop -> on main in abc") && (w.story(0) ?? "").ends_with("Answer: it is fast now")
 }
+
+test "a weak decision with no places tried says nothing" {
+    let w = base()
+    assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 0, free: [] } }))) == ""
+    assert w.says(.Routine(.Decided(.Weak { weak: Weak { ask: 0, tried: 2, free: [Hole { file: "a.rs", line: 1 }] } }))).contains("passes without 1 of the 2 places tried")
+}

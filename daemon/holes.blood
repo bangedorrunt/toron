@@ -6,7 +6,10 @@ pub struct Hunk { pub hole: core.Hole, pub size: u64, pub patch: str }
 
 /// Up to `core.PLACES` largest hunks of code in `diff`, largest first, limited to files in `only`
 /// when that is not empty. Tests, docs, locks and made files are left out.
-pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> {
+pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> { hunks_upto(diff, only, core.PLACES) }
+
+/// The same, up to `most` hunks.
+pub fn hunks_upto(diff: str, only: Vec<str>, most: u64) -> Vec<Hunk> {
     let t = flow.Tests.new()
     let out: Vec<Hunk> = []
     let lines = diff.split("\n")
@@ -55,7 +58,7 @@ pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> {
     }
     if on { out = add_hunk(t, only, move out, head, at, body) }
     out.sort_by_key() { h => 0.0 - h.size.to_f64() }
-    out.truncate(core.PLACES)
+    out.truncate(most)
     out
 }
 
@@ -90,10 +93,10 @@ priv fn of(head: Vec<str>, at: str, body: Vec<str>) -> Option<Hunk> {
     for l in body { if l.starts_with("+") || l.starts_with("-") { size += 1 } }
     if size == 0 { return .None }
     // A new file has no line to open but its first; a file that was removed has none at all.
-    let line = if new_file { 1 } else if new > 0 { new } else { old + 1 }
-    let patch = head.clone()
-    patch.push(at.clone())
-    let text = "${std.text.join(patch, "\n")}\n${std.text.join(body, "\n")}\n"
+    let line = if new_file { 1 } else if new > 0 { new } else { old }
+    // One place is taken out on its own: no rename, mode or index lines.
+    let patch = if new_file { ["diff --git a/$file b/$file", "--- /dev/null", "+++ b/$file", at.clone()] } else { ["diff --git a/$file b/$file", "--- a/$file", "+++ b/$file", at.clone()] }
+    let text = "${std.text.join(patch.to_vec(), "\n")}\n${std.text.join(body, "\n")}\n"
     .Some(Hunk { hole: core.Hole { file, line }, size, patch: text })
 }
 
