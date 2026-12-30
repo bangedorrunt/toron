@@ -55,7 +55,7 @@ pub fn World.says(w: World, x: In) -> str {
         .Off { seat, why, .. } => "${w.seat_name(seat)} is off: ${short_line(why)}"
         .Dismiss { seat, how: .Good, .. } => "${w.seat_name(seat)} leaves"
         .Dismiss { seat, how, by, .. } => "${if by is .Some(c) { w.seat_name(c.seat) } else { "you" }} ${if how is .Back { "call" } else { "send" }}${if by is .None { "" } else { "s" }} ${w.seat_name(seat)} ${if how is .Back { "back" } else { "away" }}"
-        .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
+        .Cap { seat, why, .. } => "${w.seat_name(seat)} ${if w.seats[seat].at is .Capped { .. } { "stands still" } else { "goes on with ${w.seats[seat].stand}" }}: ${short_line(why)}"
         .Uncap(seat) => "${w.seat_name(seat)} can go on"
         .Go(ask) => "you let the plan for $ask start"
         .Behind { program, of } => "program $program waits for program $of"
@@ -148,7 +148,7 @@ pub fn World.stands(w: World, seat: u64) -> str {
     let one = w.seats[seat]
     if w.held(seat) { return "stopped by you" }
     let is = w.is(seat)
-    if one.at is .Capped | .Off && one.why != "" { return "$is: ${one.why}" }
+    if one.at is .Capped { .. } | .Off && one.why != "" { return "$is: ${one.why}" }
     if !w.changes(seat) { return is }
     "$is; from the end of this turn on ${w.next_model(seat)}${if one.shown == one.panes { "" } else { " in ${if one.panes == "" { "the usual panes" } else { one.panes }}" }}"
 }
@@ -156,5 +156,5 @@ pub fn World.stands(w: World, seat: u64) -> str {
 /// How `seat` is, in a word. Online is who has a process, whether it does something or not.
 pub fn World.is(w: World, seat: u64) -> str {
     let s = w.seats[seat]
-    match s.at { .Busy => "working", .Called => "starting", .Capped => if s.away && w.duties(seat).is_empty() { "offline" } else { "waits" }, .Idle => "online", .Off => if s.away { "offline" } else { "restoring" }, .Gone => "gone" }
+    match s.at { .Busy => "working", .Called => "starting", .Capped { .. } => if s.away && w.duties(seat).is_empty() { "offline" } else { "waits" }, .Idle => "online", .Off => if s.away { "offline" } else { "restoring" }, .Gone => "gone" }
 }

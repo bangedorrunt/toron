@@ -47,7 +47,6 @@ pub fn World.broken(w: World) -> Option<str> {
         if w.open(a) && w.asks[a].kind is .Work { .. } && w.asks[a].to is .Some(s) && w.seats[s].role is .Adviser | .Verifier { return .Some("who advises or tries things out builds nothing") }
         if w.asks[a].kind is .Trial && !(w.asks[a].parent is .Some(p) && w.asks[p].parent is .None && w.asks[..a].any({ b => b.kind is .Work { .. } && b.end is .Paid { .. } })) { return .Some("what is tried is something you asked for, with work on main") }
     }
-    for s in 1..w.seats.len() { if !(w.seats[s].at is .Capped) && w.seats[s].reset != 0 { return .Some("only a seat at a limit remembers when it opened") } }
     for s in w.seats { if s.away && s.at is .Called | .Busy | .Idle { return .Some("nobody who was sent away has a process") } }
     for i in 0..w.asks.len() {
         let a = w.asks[i]
@@ -164,11 +163,11 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if was.seats[s].at is .Gone && !(now.seats[s].at is .Gone) { return .Some("who left does not come back") }
         if was.held(s) && !now.held(s) && !(now.seats[s].at is .Gone) && !(x is .Uncap(u) && u == s) { return .Some("who was stopped stays that way until you say so") }
     }
-    if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
+    if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped { .. } && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
     if x is .Called(s) {
         // A ring always brings news: something the seat could do, and it was not busy. Or a process comes for
         // whoever is to be there.
-        if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
+        if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped { .. } | .Gone { return .Some("no false ring") }
     }
     if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.tried_by(ask, by) is .Some(_) && !now.open(ask) { return .Some("nobody hears that it is done before it was tried") }
     if x is .Answer { ask, ok, .. } && was.asks[ask].kind is .Trial && was.asks[ask].parent is .Some(p) && (now.open(p) == ok && !(ok && was.asks[p].below > 1) || !ok && now.asks[p].told) { return .Some("a verdict ends it or brings it back") }

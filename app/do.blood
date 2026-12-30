@@ -632,7 +632,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Stop { room, seats } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()
-            for s in seats { if !(r.world.seats[s].at is .Capped | .Gone) || r.world.seats[s].until != core.HELD { m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until: core.HELD, why: "you stopped it" }) } }
+            for s in seats { if !(r.world.seats[s].at is .Capped { .. } | .Gone) || r.world.seats[s].until != core.HELD { m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until: core.HELD, why: "you stopped it" }) } }
         }
         .Resume { room, seats } => {
             m.menu = .None
@@ -646,7 +646,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.menu = .None
             let r = m.room_of(room).to_owned()
             for s in seats {
-                if !(r.world.seats[s].at is .Capped) && !r.world.seats[s].stood && !r.world.seats[s].away { continue }
+                if !(r.world.seats[s].at is .Capped { .. }) && !r.world.seats[s].stood && !r.world.seats[s].away { continue }
                 // Two quick presses of Resume now send one wake-up.
                 let pending = m.out.any({ o => o.path == "${r.base()}/tell" && (o.body ?? "").contains("\"Uncap\"") })
                 if pending { continue }
@@ -658,7 +658,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.menu = .None
             let r = m.room_of(room).to_owned()
             for s in seats {
-                if !(r.world.seats[s].at is .Capped) { continue }
+                if !(r.world.seats[s].at is .Capped { .. }) { continue }
                 m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until, why: why.clone() })
             }
         }

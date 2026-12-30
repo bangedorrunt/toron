@@ -462,7 +462,7 @@ priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) 
 }
 
 /// Whether nobody goes on with it because its captain is at a limit.
-fn Room.capped(r: Room, t: Vec<u64>) -> bool { r.captain_of(t) is .Some(s) && r.world.seats[s].at is .Capped && r.world.seats[s].until != core.HELD }
+fn Room.capped(r: Room, t: Vec<u64>) -> bool { r.captain_of(t) is .Some(s) && r.world.seats[s].at is .Capped { .. } && r.world.seats[s].until != core.HELD }
 
 /// How a thread stands, in a word with its picture.
 fn status(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
