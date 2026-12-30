@@ -3,14 +3,14 @@ namespace trials
 
 /// One JSON-RPC call to the door at `port`, with `key`: the status and the body.
 priv fn door_call(port: u16, key: str, body: str, id: u64) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("call $id: the door does not answer") }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "call $id: the door does not answer" } }
     defer { let _ = try std.sys.Net.close(move fd) }
     let text = "POST /mcp HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
-    std.sys.Net.send(fd, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail broken("call $id: the door does not take it") }
+    std.sys.Net.send(fd, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => fail Broken { why: "call $id: the door does not take it" } }
     let all = std.bytes.Bytes.new()
-    loop { if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail broken("call $id: the door went away") }) == 0 { break } }
+    loop { if (std.sys.Net.recv_upto(fd, mut all, 65536) catch { std.sys.IoError { .. } => fail Broken { why: "call $id: the door went away" } }) == 0 { break } }
     let said = std.text.from_utf8_lossy(all.view_of())
-    let at = std.text.find(said, "\r\n\r\n") ?? fail broken("call $id: the door said nothing")
+    let at = std.text.find(said, "\r\n\r\n") ?? fail Broken { why: "call $id: the door said nothing" }
     let code = std.text.parse_u64(said[9..12]) ?? 0
     (code, said[at + 4..].clone())
 }
@@ -25,11 +25,25 @@ priv fn door_tool(port: u16, key: str, id: u64, name: str, args: str) -> (u64, s
     door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}", id)?
 }
 
+/// One call; a connection the port refuses or resets before it speaks is tried again once a second
+/// for at most 10 s. An empty or a wrong answer is never waited on, it fails right away.
+priv fn door_asked(port: u16, key: str, body: str, id: u64) -> (u64, str) needs { std.sys.Stdio, std.sys.Net, std.sys.Clock } fails { Broken } {
+    for k in 0..10u64 {
+        if k > 0 { rest(1000) }
+        match (try door_call(port, key, body.clone(), id)) {
+            .Ok(answer) => return answer,
+            .Err(e) => if !(e.why.contains("the door does not answer") || e.why.contains("the door went away")) || k == 9 { fail e },
+        }
+    }
+    fail broken("call $id: no answer")
+}
+
 /// One `turn` call; when the door says it is starting anew, call again, at most three times.
 /// A 200 with nothing behind it is always a failure, right away.
-priv fn door_turn(port: u16, key: str, mut id: u64) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+priv fn door_turn(port: u16, key: str, mut id: u64) -> (u64, str) needs { std.sys.Stdio, std.sys.Net, std.sys.Clock } fails { Broken } {
     for _try in 0..3u64 {
-        let (code, said) = door_tool(port, key, id, "turn", "{}")?
+        let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"turn\",\"arguments\":{}}}"
+        let (code, said) = door_asked(port, key.clone(), body, id)?
         if code == 200 && said == "" { fail broken("at first it hears: $code $said") }
         if !said.contains("call turn again") { return (code, said) }
         id += 1
@@ -145,4 +159,48 @@ test "a turn that finds nothing waiting still answers with words" { provide { st
     write("${h.repo}/.toron/seats/duet/whose", "there\n")?
     let (code, said) = door_tool(port, key, 2, "turn", "{}")?
     assert code == 200 && !said.contains("\"text\":\"\"") && said.contains("Nothing waits for you")
+} }
+
+/// Calls the door without pause through twenty seat restarts; the first bad answer, or nothing.
+priv fn bot_through(port: u16, key: str, calls: u64) -> str needs { std.sys.Stdio, std.sys.Net, std.sys.Clock } {
+    let id = 10u64
+    let live = 0u64
+    let ending = 0u64
+    for _ in 0..calls {
+        let (code, said) = door_asked(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/list\"}", id) catch { e => return "call $id: ${e.why}" }
+        if code == 200 {
+            if said == "" || !said.contains("\"turn\"") { return "call $id: empty or wrong answer: $said" }
+            live += 1
+        } else if code == 503 && said.contains("call turn again") {
+            ending += 1
+        } else {
+            return "call $id: $code $said"
+        }
+        id += 1
+    }
+    if live == 0 { return "no live answer" }
+    ""
+}
+
+/// A seat starting anew twenty times while a bot calls without pause: no refused port, no empty
+/// answer, and no word from a door that is ending after a live door has spoken.
+test "a door that starts anew twenty times while a bot calls without pause never shuts the port" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port", "1000"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    // Twenty seat restarts, without waiting for the bot.
+    let restart = std.sys.argv_command(["sh", "-c", "i=0; while [ $$i -lt 20 ]; do \"$$TORON\" stop duet >/dev/null 2>&1; \"$$TORON\" go duet >/dev/null 2>&1; sleep 0.05; i=$$((i + 1)); done"])
+    let mutvars = h.vars.clone()
+    mutvars.push("TORON=${h.top}/bin/toron")
+    restart.env = .Some(mutvars)
+    restart.cwd = h.repo.clone()
+    let child = std.sys.spawn_io(restart, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+    let problem = bot_through(port, key.clone(), 400)
+    let _ = try std.sys.IoChild.wait(move child)
+    if problem != "" { fail broken(problem) }
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":999,\"method\":\"tools/list\"}").0 == 200 })
 } }

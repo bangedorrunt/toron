@@ -10,7 +10,7 @@ pub const DOOR_CAP: u64 = 100
 /// What the door says when nothing is waiting.
 priv const DOOR_NOTHING: str = "Nothing waits for you."
 /// What a turn hears when the door is ending so that the seat can start anew.
-priv const DOOR_ENDING: str = "toron starts this seat anew; call turn again."
+priv const DOOR_ENDING: str = "toron starts this seat anew; call turn again. If nobody answers at this address yet, try again after a second or two."
 /// What the door says when the bot rests.
 priv const RESTING: str = "You are woken when there is news."
 
@@ -22,7 +22,7 @@ struct Waiting { request: u64, id: str, until: i64 }
 
 /// The tools the door adds to toron's own.
 priv const DOOR_TOOLS: str = r#"
-[{"name":"turn","description":"What waits for you: what you owe, what others said, and what is settled around it. Call it when you check in; it waits a little for news to come.","inputSchema":{"type":"object","properties":{}}},
+[{"name":"turn","description":"What waits for you: what you owe, what others said, and what is settled around it. Call it when you check in; it waits a little for news to come. If the seat starts anew, call turn again; if the address does not answer yet, try again after a second or two.","inputSchema":{"type":"object","properties":{}}},
 {"name":"rest","description":"End your turn. You are woken when there is news; call turn when you come back.","inputSchema":{"type":"object","properties":{}}}]
 "#
 
