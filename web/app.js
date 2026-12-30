@@ -229,16 +229,12 @@ export function listen(root, app) {
     if (ev.repeat && held === ev.key) return ev.preventDefault()
     // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
     const aside = document.querySelector('.menu.aside')
-    if (aside) {
-      const k = named(ev)
-      if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k)) {
-        if (app.event('key', null, k)) {
-          held = ev.key
-          ev.preventDefault()
-          if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
-          return
-        }
-      }
+    const k = aside && named(ev)
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && app.event('key', null, k)) {
+      if (k === 'Enter' || k === 'mod+Backspace') held = ev.key
+      ev.preventDefault()
+      if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
+      return
     }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.

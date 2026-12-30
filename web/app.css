@@ -343,3 +343,5 @@ body.still *,body.still *::before{transition:none!important}
 .new-one { display:flex; align-items:center; gap:8px; margin:4px 8px 6px; padding:7px 10px; border-radius:10px; font-size:12.5px; text-align:left; color:var(--accent); background:color-mix(in oklab, var(--accent) 11%, transparent); transition:background .15s }
 .new-one:hover { background:color-mix(in oklab, var(--accent) 18%, transparent) }
 .new-one svg { width:15px; height:15px; flex:none }
+
+.took-limits .row.limits-bar .meter{width:100%;margin-top:7px}.took-limits>.btn{margin:14px 0 4px}
