@@ -177,15 +177,14 @@ test "each machine says how far its usage is, totals warn while scanning, and yo
     up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
     assert m.feed("0 ${std.json.encode(up)}")
     m.on(.Menu(.Machines))
-    assert m.says("Ready") && m.says("Scanning") || m.says("Ready")
+    assert m.says("Ready")
     // Leave one out: its numbers are gone; tick it again: they are back.
     m.on(.TookHub { label: "attic", on: false })
     assert m.says("$$6.00") && !m.says("$$9.00")
     m.on(.TookHub { label: "attic", on: true })
     assert m.says("$$9.00")
     // Two pins, both kept on top.
-    m.on(.TookPin { label: "attic" })
-    m.on(.TookPin { label: "den" })
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "attic,den" })
     // A machine that is off says Unavailable and the totals are partial.
     let id = m.next
     m.asked.push((id, .Spent { room: "attic/1" }))
@@ -201,5 +200,43 @@ test "each machine says how far its usage is, totals warn while scanning, and yo
     // The window and the metric are kept.
     m.sets("took/days", "7")
     m.sets("took/by", "tokens")
-    assert m.says("7 days") && m.says("Tokens")
+    assert m.says("7 days") && m.says("Tokens") && m.says("1.0M")
+}
+
+test "All machines unticks every machine and ticks them all again, keeping the menu open" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    m.on(.Menu(.Machines))
+    assert m.says("All machines") && m.menu == .Some(.Machines)
+    m.on(.TookAll)
+    assert m.took_hubs().is_empty() && m.menu == .Some(.Machines)
+    m.on(.TookAll)
+    assert m.took_hubs().len() == m.took_machines().len() && m.menu == .Some(.Machines)
+}
+
+test "the machine pin is set through Put like the other settings" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "attic" })
+    assert m.own("machine_pin") == .Some("attic") && m.machine_pins() == ["attic"]
+    assert m.out.any({ o => o.path == "mark" && (o.body ?? "").contains("machine_pin") })
+}
+
+test "the machines page keeps pinned ones on top and offers No longer on top" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    let up = m.hubs[0].state.clone() ?? return
+    up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(up)}")
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "den" })
+    m.on(.Go(.Settings { tab: "machines" }))
+    let page = read_all(view(m))
+    let unpins = [t.attr("aria-label") ?? "" for t in view(m).all_of("tool") if (t.attr("aria-label") ?? "").contains("No longer on top")]
+    assert unpins.len() == 1
+    let den = (try std.text.find(page, "den")).ok() ?? 999999
+    let attic = (try std.text.find(page, "attic")).ok() ?? 999999
+    assert page.contains("attic") && page.contains("den") && den < attic
 }

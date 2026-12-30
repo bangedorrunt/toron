@@ -69,7 +69,7 @@ pub fn machines_menu(m: Model) -> Node {
     let all = m.took_machines()
     let on = m.took_hubs()
     let pins = m.machine_pins()
-    let rows: Vec<Node> = [pick("All machines", "", on.len() == all.len(), .Menu(.Machines))]
+    let rows: Vec<Node> = [pick("All machines", "", on.len() == all.len(), .TookAll)]
     let (pinned, rest) = ([h.clone() for h in all if pins.contains(h.clone())], [h.clone() for h in all if !pins.contains(h.clone())])
     for (k, group) in [(0u64, pinned.clone()), (1, rest)] {
         if k == 1 && !pinned.is_empty() { rows.push(el("hr", "", [])) }
@@ -77,8 +77,7 @@ pub fn machines_menu(m: Model) -> Node {
             let status = m.hub_status(label.clone())
             let kids: Vec<Node> = [text(m.machine(label.clone())), words("small", if status == "Unavailable" { "bad" } else { "mute" }, status)]
             if on.contains(label.clone()) { kids.push(icon("check")) }
-            kids.push(tool("pin", if pins.contains(label.clone()) { "No longer on top" } else { "Keep this machine on top" }, .TookPin { label: label.clone() }, if pins.contains(label.clone()) { "on" } else { "" }))
-            rows.push(el("button", "pick", kids).when("click", .TookHub { label: label.clone(), on: !on.contains(label.clone()) }))
+            rows.push(el("div", "pick", [el("button", "grow", [text(m.machine(label.clone())), words("small", if status == "Unavailable" { "bad" } else { "mute" }, status), if on.contains(label.clone()) { icon("check") } else { text("") }]).when("click", .TookHub { label: label.clone(), on: !on.contains(label.clone()) }), tool("pin", if pins.contains(label.clone()) { "No longer on top" } else { "Keep this machine on top" }, .Put { spot: .Every, key: "machine_pin", value: std.text.join(if pins.contains(label.clone()) { [x.clone() for x in pins if x != label.clone()] } else { let a = pins.clone(); a.push(label.clone()); a }, ",") }, if pins.contains(label.clone()) { "on" } else { "" })]))
         }
     }
     el("div", "menu", rows).with("role", "menu")

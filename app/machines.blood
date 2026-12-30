@@ -24,15 +24,20 @@ priv fn stands(m: Model, x: core.Reached) -> (str, str, str, str) {
 priv fn state_of(m: Model, x: core.Reached) -> Node { let (class, picture, word, _) = stands(m, x); el("span", "st $class", [if class == "run" { icon(picture, "spin") } else { icon(picture) }, text(word)]) }
 
 /// The machines kept on top, the same here and on the usage page.
-pub fn Model.machine_pins(m: Model) -> Vec<str> { let raw = m.own("machine_pin") ?? ""; let val = std.text.strip_prefix(raw, "=") ?? raw; [x.clone() for x in val.split(",") if x != ""] }
+pub fn Model.machine_pins(m: Model) -> Vec<str> { [x.clone() for x in (m.own("machine_pin") ?? "").split(",") if x != ""] }
 
 /// The machine this page comes from, then the others.
 fn machines_page(m: Model) -> Vec<Node> {
-    let kids: Vec<Node> = [el("div", "set", [icon("laptop"), el("span", "grow", [text(m.machine("")), words("small", "", "This machine")]), stood("ok", "circle-check", "Here")])]
+    let pins = m.machine_pins()
+    let kids: Vec<Node> = [el("div", "set", [icon("laptop"), el("span", "grow", [text(m.machine("")), words("small", "", "This machine")]), tool("pin", if pins.contains("") { "No longer on top" } else { "Keep this machine on top" }, .Put { spot: .Every, key: "machine_pin", value: std.text.join(if pins.contains("") { [x.clone() for x in pins if x != ""] } else { let a = pins.clone(); a.push(""); a }, ",") }, if pins.contains("") { "on" } else { "" }), stood("ok", "circle-check", "Here")])]
     let all = if m.hubs[0].state is .Some(s) { s.machines.clone() } else { [] }
-    for x in all {
+    let ordered = [x.clone() for x in all if pins.contains(x.label.clone())]
+    for x in all { if !pins.contains(x.label.clone()) { ordered.push(x.clone()) } }
+    for x in ordered {
         let (_, _, _, about) = stands(m, x)
-        kids.push(el("button", "set row-like", [icon("server"), el("span", "grow", [text(m.machine(x.label)), words("small", "", about)]), tool("pin", "Keep this machine on top", .TookPin { label: x.label.clone() }), state_of(m, x), icon("chevron-right", "faint")]).when("click", .Go(.Settings { tab: "machine", room: x.label.clone() })).keyed("m${x.label}"))
+        let on = pins.contains(x.label.clone())
+        let next = if on { std.text.join([y.clone() for y in pins if y != x.label.clone()], ",") } else { let a = pins.clone(); a.push(x.label.clone()); std.text.join(a, ",") }
+        kids.push(el("div", "set row-like", [el("button", "grow", [icon("server"), el("span", "grow", [text(m.machine(x.label)), words("small", "", about)]), state_of(m, x), icon("chevron-right", "faint")]).when("click", .Go(.Settings { tab: "machine", room: x.label.clone() })), tool("pin", if on { "No longer on top" } else { "Keep this machine on top" }, .Put { spot: .Every, key: "machine_pin", value: next }, if on { "on" } else { "" })]).keyed("m${x.label}"))
     }
     kids.push(el("div", "btns more", [btn("Add a machine", "main", .Ask { kind: .Machine, hub: "", back: false })]))
     kids.push(words("p", "faint", "toron, the code and the agents of a project live on its machine. When the link drops, work there goes on, and this page catches up when it is back."))
