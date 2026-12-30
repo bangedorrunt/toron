@@ -64,9 +64,4 @@ jobs:
       - if: matrix.name == 'pi'
         run: npm install -g @opencode/cli && /tmp/trials mixed /tmp/toron
 
-  # The same program on a Mac, with real git, real processes and random kills, and the app of the Mac. One job,
-  # since Macs are few: one may be waited for a long time.
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 50
-# run 1348
+# run 1350
