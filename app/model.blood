@@ -634,12 +634,14 @@ pub fn Model.hear(mut m: Model, path: str, move s: core.Said) {
     for i in 0..m.streams.len() {
         if m.streams[i].path != path { continue }
         if s.kind == "for" { m.streams[i].root = std.text.parse_u64(s.id) ?? 0; return }
+        let (base, files) = (path[..std.text.rfind(path, "/said/") ?? 0].clone(), m.room_of(m.streams[i].room).files.clone())
+        if m.streams[i].writes(s, base, files) { return }
         if s.id != "" {
             let k = m.streams[i].acts.len()
             while k > 0 { k -= 1; if m.streams[i].acts[k].said.id == s.id { m.streams[i].acts[k].more(s); return } }
         }
         let root = m.streams[i].root
-        m.streams[i].acts.push(Act.of(s, root, path[..std.text.rfind(path, "/said/") ?? 0], m.room_of(m.streams[i].room).files))
+        m.streams[i].acts.push(Act.of(s, root, base, files))
         return
     }
 }
@@ -947,6 +949,7 @@ pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "2
 
 /// What a page has to know before it is drawn: which keys do what is on it, and what changed since the last time.
 pub fn Model.readies(mut m: Model) {
+    m.settles()
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
     m.calls()

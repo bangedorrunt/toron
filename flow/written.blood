@@ -1,0 +1,113 @@
+/// How much shows of an answer that is still being written: whole paragraphs, items and pieces of code, and a heading only
+/// with what stands under it. As t3code has it (apps/server/src/orchestration-v2/assistantStreaming.ts).
+namespace flow
+
+/// A piece of code that began and has not ended: its sign, how far in it stands, and, where it began in an item of a list,
+/// how far in a line has to stand to belong to it.
+@derive(Copy)
+priv struct Fence { sign: u8, len: u64, indent: u64, least: u64 = 0 }
+
+/// Where in `text` that ends.
+pub fn written(text: str) -> u64 {
+    let t = std.bytes.of_str(text)
+    let (start, end): (u64, u64) = (0, 0)
+    let fence: Option<Fence> = .None
+    // The last line was a heading, which waits for what comes under it.
+    let titled = false
+    loop {
+        let stop = start
+        while stop < t.len() && t[stop] != '\n' && t[stop] != '\r' { stop += 1 }
+        if stop >= t.len() { break }
+        let next = if t[stop] == '\r' && stop + 1 < t.len() && t[stop + 1] == '\n' { stop + 2 } else { stop + 1 }
+        let to = stop
+        while to > start && thin(t[to - 1]) { to -= 1 }
+        let line = t[start..to]
+        if fence is .Some(x) && x.least > 0 && line.len() > 0 && inset(line, 0, 0).1 < x.least { fence = .None }
+        if fence is .None && start > 0 && !titled && item(line) is .Some(n) && n < line.len() && thin(line[n]) { end = start }
+        if fenced(line, inset(line, 0, 0)) is .Some(f) {
+            match fence {
+                .None => { fence = .Some(f); titled = false }
+                .Some(x) => if f.sign == x.sign && f.len >= x.len && f.indent <= x.indent + 3 && line.len() == inset(line, 0, 0).0 + f.len { fence = .None; end = next }
+            }
+        } else if fence is .None {
+            if fenced_item(line) is .Some(f) { fence = .Some(f); titled = false }
+            else if line.len() == 0 && start > 0 { if !titled { end = next } }
+            else {
+                if start > 0 && !titled && heading(line) { end = start }
+                titled = title(line)
+            }
+        }
+        start = next
+    }
+    // An item that has begun ends what was before it.
+    if fence is .None && start > 0 && !titled {
+        let last = t[start..]
+        if item(last) is .Some(n) && n < last.len() && (last[n] == ' ' || last[n] == '\t') && last[n..].any({ b => !thin(b) }) { return start }
+    }
+    end
+}
+
+priv fn thin(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+/// Past the gap at `i`, and in which column that is; a tab goes on to the next fourth.
+priv fn inset(line: [u8], i: u64, col: u64) -> (u64, u64) {
+    let (i, col) = (i, col)
+    while i < line.len() && (line[i] == ' ' || line[i] == '\t') { col += if line[i] == '\t' { 4 - col % 4 } else { 1 }; i += 1 }
+    (i, col)
+}
+
+/// Behind the sign of an item that begins at `i`: `-`, `*`, `+`, or a number with a dot or a bracket.
+priv fn sign(line: [u8], i: u64) -> Option<u64> {
+    if i >= line.len() { return .None }
+    if line[i] == '-' || line[i] == '*' || line[i] == '+' { return .Some(i + 1) }
+    let k = i
+    while k < line.len() && k < i + 9 && line[k] >= '0' && line[k] <= '9' { k += 1 }
+    if k > i && k < line.len() && (line[k] == '.' || line[k] == ')') { .Some(k + 1) } else { .None }
+}
+priv fn item(line: [u8]) -> Option<u64> { sign(line, inset(line, 0, 0).0) }
+
+/// The code that begins at `at`, or what ends it.
+priv fn fenced(line: [u8], at: (u64, u64)) -> Option<Fence> {
+    let (i, indent) = at
+    let k = i
+    while k < line.len() && line[k] == line[i] { k += 1 }
+    if k - i < 3 || line[i] != '`' && line[i] != '~' || line[i] == '`' && line[k..].any({ b => b == '`' }) { return .None }
+    .Some(Fence { sign: line[i], len: k - i, indent })
+}
+
+/// The same behind the signs of items: `- ` and three backticks.
+priv fn fenced_item(line: [u8]) -> Option<Fence> {
+    let (i, col) = inset(line, 0, 0)
+    let some = false
+    while sign(line, i) is .Some(k) {
+        let after = col + k - i
+        let (n, c) = inset(line, k, after)
+        if c == after || c - after > 4 { return .None }
+        i = n
+        col = c
+        some = true
+    }
+    if !some { return .None }
+    let f = fenced(line, (i, col)) ?? return .None
+    .Some(Fence { least: col, ..f })
+}
+
+priv fn heading(line: [u8]) -> bool {
+    let n: u64 = 0
+    while n < line.len() && line[n] == '#' { n += 1 }
+    n >= 1 && n <= 6 && (n == line.len() || line[n] == ' ' || line[n] == '\t')
+}
+
+/// A heading, or a line that is bold from one end to the other.
+priv fn title(line: [u8]) -> bool {
+    let i: u64 = 0
+    while i < line.len() && i < 3 && line[i] == ' ' { i += 1 }
+    let rest = line[i..]
+    if heading(rest) { return true }
+    let to = if rest.len() > 0 && rest[rest.len() - 1] == ':' { rest.len() - 1 } else { rest.len() }
+    if to < 5 || rest[0] != '*' || rest[1] != '*' { return false }
+    // The first two stars after those that open it are the ones at its end.
+    let k: u64 = 2
+    while k + 1 < to && !(rest[k] == '*' && rest[k + 1] == '*') { k += 1 }
+    k > 2 && k + 2 == to
+}

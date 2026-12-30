@@ -52,6 +52,15 @@ const pieces = {
     }
   },
   async tests() { const { isTestChangedFile: f } = await of('packages/shared/src/changedFileKind.ts'); return path => f(path) ? 'test' : '' },
+  // Each part as it comes, with time enough in between that nothing is held back for coming too soon.
+  async written() {
+    const { makeAssistantStreamingFilter: f } = await of('apps/server/src/orchestration-v2/assistantStreaming.ts')
+    return (...parts) => {
+      const some = f('paragraph', 1e9)
+      let text = '', shown = '', at = 0
+      return parts.map(p => { text += p; const x = some.filter({ type: 'message.updated', message: { id: 'm', role: 'assistant', text, streaming: true } }, at += 1000); if (x) shown = x.message.text; return shown }).join('|')
+    }
+  },
   async way() { const { textDirection: f } = await of('packages/shared/src/textDirection.ts'); return text => f(text) ?? '' },
   async copied() { const { serializeRenderedMarkdownFragment: f } = await page(); return (...parts) => { const box = document.createElement('div'); box.innerHTML = parts.join('\n'); return f(box) } },
   async tables() { const c = await page(); return (how, html) => { const box = document.createElement('div'); box.innerHTML = html; const t = box.firstChild; return how === 'markdown' ? c.serializeTableElementToMarkdown(t) : how === 'csv' ? c.serializeTableElementToCsv(t) : c.serializeTableElementForChat(t).text } },

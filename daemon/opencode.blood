@@ -14,7 +14,9 @@ const start = () => new Promise((done) => execFile(process.env.TORON_ME, ["turn"
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 // A word that toron must not miss: said again until it hears it, since it may just be starting again.
 const tell = async (path, body) => { for (;;) try { return await say("POST", path, body); } catch (e) { if (typeof e === "number") throw e; await pause(1000); } };
-const show = (id, line) => say("POST", "/said", JSON.stringify({ id, ...line })).catch(() => {});
+// One after the other, since what it wrote comes in parts.
+let last = Promise.resolve();
+const show = (id, line) => last = last.then(() => say("POST", "/said", JSON.stringify({ id, ...line })).catch(() => {}));
 const clip = (s, n) => { s = typeof s === "string" ? s : JSON.stringify(s ?? ""); return s.length > n ? s.slice(0, n) + " ..." : s; };
 const words = (content) => typeof content === "string" ? content : (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
 // What it reads with OpenCode's own tools, so that it hears when others change that.
@@ -54,8 +56,10 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
       await pause(1000);
     }
   };
+  const writes = writer((id, text) => show(id, { at: Date.now(), kind: "more", text }));
   const on = {
-    "session.text.ended": (d) => show(`${d.assistantMessageID} ${d.ordinal}`, { kind: "text", text: d.text }),
+    "session.text.delta": (d) => writes.more(`${d.assistantMessageID} ${d.ordinal}`, d.delta),
+    "session.text.ended": (d) => writes.whole(`${d.assistantMessageID} ${d.ordinal}`) ?? show(`${d.assistantMessageID} ${d.ordinal}`, { kind: "text", text: d.text }),
     "session.reasoning.ended": (d) => d.text && show(`${d.assistantMessageID} think ${d.ordinal}`, { kind: "think", text: d.text }),
     "session.tool.input.started": (d) => calls.set(d.id, { name: d.name }),
     "session.tool.called": (d, at) => {
@@ -134,7 +138,7 @@ pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, eff
     let made = "{\"id\":${std.json.encode(session)},\"location\":{\"directory\":${std.json.encode(view)}}}"
     let first: Vec<str> = if rests && !known { ["opencode", "--standalone", "api", "POST", "/api/session", "--data", made] } else { [] }
     Launch { argv, env, cwd: view.clone(), first, files: [
-        File { path: "$dir/plugin/index.js", text: PLUGIN }
+        File { path: "$dir/plugin/index.js", text: "$PLUGIN$WRITING" }
         File { path: "$dir/rules.md", text: rules.clone() }
     ] }
 }

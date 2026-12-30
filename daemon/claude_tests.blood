@@ -25,3 +25,18 @@ test "a tool of Claude Code that failed says so" {
         assert one.len() == 1 && one[0].id == "t1" && one[0].text == "no such file" && one[0].bad == bad
     }
 }
+
+test "an older Claude Code is not told of the moment that it does not know, and a newer one hands over what it writes" {
+    let all = claude_settings("/toron", true)
+    assert all.contains("\"MessageDisplay\":[{\"hooks\"") && all.contains("hook claude more")
+    for v in ["2.1.152 (Claude Code)", "2.1.358 (Claude Code)", "2.2.0", "3.0.1 (Claude Code)"] { assert settings_for(all, v) == all }
+    // Also when it does not say which it is.
+    for v in ["2.1.151 (Claude Code)", "2.0.999", "1.9.200", "", "not found"] {
+        let old = settings_for(all, v)
+        assert !old.contains("MessageDisplay") && !old.contains("claude more") && !old.contains(",,") && (try std.json.decode<std.json.Value>(old)).is_ok()
+        for (word, moment) in [("start", "UserPromptSubmit"), ("tool", "PostToolUse"), ("rest", "Stop"), ("fail", "StopFailure"), ("wait", "SessionStart")] {
+            assert old.contains("\"$moment\":[{") && old.contains("hook claude $word\"")
+        }
+    }
+    assert settings_for("{}", "1.0.0") == "{}"
+}

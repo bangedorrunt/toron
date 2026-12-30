@@ -18,8 +18,9 @@ test "an agent that you stop ends with all it started, also when it does not lis
     assert h.cmd(["go", "ada"]).ok && until(10_000, { => h.came().len() == 2 }) && !h.world()?.held(1)
 } }
 
-/// Whether something keeps the machine awake for this house.
-priv fn House.wakes(h: House) -> bool needs { std.sys.Host } { there("${h.top}/awake") || !h.pids("caffeinate").is_empty() }
+/// Whether something keeps the machine awake. On a Mac that says of no house whose it is, so there is one at a time.
+priv fn House.wakes(h: House) -> bool needs { std.sys.Host } { there("${h.top}/awake") || runs("/", [], ["ps", "-Awwo", "command="]).said.contains("caffeinate -i -t 90") }
+priv fn House.works(h: House) -> bool needs { std.sys.Host } { (h.now_at().world() catch { _ => return false }).seats[1].at is .Busy }
 /// One with a captain, who gets something to do when `works`, on a machine that is kept awake when `want`.
 priv fn awake(want: bool) -> House needs { std.sys.Host } fails { Broken } {
     let h = House.bare(toron()?)?
@@ -32,16 +33,21 @@ priv fn awake(want: bool) -> House needs { std.sys.Host } fails { Broken } {
 }
 
 test "the machine stays awake while somebody works, when you want that, and only then" { provide { std.sys.Host } {
-    let (yes, no) = (awake(true)?, awake(false)?)
-    defer { yes.end(); no.end() }
+    {
+        let no = awake(false)?
+        defer no.end()
+        let _ = no.now_at().ask(.Some(1), "Go")?
+        assert until(15_000, { => no.works() })
+        rest(2500)
+        assert !no.wakes()
+    }
+    let yes = awake(true)?
+    defer yes.end()
     // Nobody works yet.
     rest(2500)
-    assert !yes.wakes() && !no.wakes()
+    assert !yes.wakes()
     let _ = yes.now_at().ask(.Some(1), "Go")?
-    let _ = no.now_at().ask(.Some(1), "Go")?
     assert until(15_000, { => yes.wakes() })
-    rest(2500)
-    assert !no.wakes()
 } }
 
 test "toron doctor says what a machine lacks" { provide { std.sys.Host } {

@@ -191,9 +191,9 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
                 if x.said.kind == "tool" { steps += 1; if x.said.bad { bad += 1 } }
                 if x.said.kind == "you" { owes = true }
                 let after = !open && x.said.at > to
-                if x.said.kind == "text" && (open && !only || owes) {
+                if x.said.kind == "text" && m.sees(x) && (open && !only || owes) {
                     if !after { owes = false }
-                    out.push(Bit { at: x.said.at, node: el("div", "msg", [who_line(name, "captain"), flowing(m, x.said.at, html("div", "md", x.html))]).keyed("w$i") })
+                    out.push(Bit { at: x.said.at, node: el("div", "msg", [who_line(name, "captain"), flowing(m, std.num.max(x.said.at, x.came), html("div", "md", x.html))]).keyed("w$i") })
                 }
             }
         }

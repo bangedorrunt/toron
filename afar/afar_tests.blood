@@ -136,8 +136,8 @@ test "a page that breaks says so and opens again, and what broke is written down
     s.b.press("document.querySelector('.broke .main')")?
     s.b.waits("!document.querySelector('.broke') && document.querySelector('.comp textarea')?.value.startsWith('Half a thought')")?
     // Twice within a minute: then it can be opened without what may be why.
-    let _ = s.b.js("window.breaks = true")?
     s.b.press("document.querySelector('.comp textarea')")?
+    let _ = s.b.js("window.breaks = true")?
     s.b.types("?")?
     s.b.waits("document.querySelector('.broke [data-afresh]')")?
     s.b.press("document.querySelector('.broke [data-afresh]')")?
@@ -200,7 +200,8 @@ test "of two windows of one browser each keeps what you type there, and both kno
     trials.rest(500)
     assert s.b.js("return $field.value")? == "typed here${std.text.repeat(" and here", 4)}"
     let _ = s.b.turns(second)?
-    assert s.b.js("return $field.value")? == "typed there${std.text.repeat(" and there", 4)}"
+    let there = s.b.js("return $field.value")?
+    if there != "typed there${std.text.repeat(" and there", 4)}" { fail trials.Broken { why: "there it says '$there', of ${s.b.js("return JSON.stringify({ kept: {...localStorage}, hidden: document.hidden, opened: Math.round(performance.now()), text: document.body.innerText.slice(0, 900), last: $field.value })")?}" } }
     // What is sent in one is gone from both, and a page that opens anew has the rest.
     let _ = s.b.turns(first)?
     s.b.press("document.querySelector('.comp .go')")?
@@ -228,4 +229,29 @@ test "a page that nobody sees calls you all the same, and what is done there is 
     assert !trials.read("${s.h.top}/home/.toron/projects").contains("seen")
     let _ = s.b.js("delete document.hidden; window.requestAnimationFrame = draws; document.dispatchEvent(new Event('visibilitychange'))")?
     assert trials.until(10_000, { => trials.read("${s.h.top}/home/.toron/projects").contains("seen") })
+} }
+
+/// What ada writes, or all of what she wrote.
+priv fn Scene.writes(s: Scene, key: str, kind: str, text: str) needs { std.sys.Host } fails { trials.Lost } {
+    let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: kind.clone(), text: text.clone() })), key)?
+}
+
+test "what an agent writes shows while it writes it, a paragraph at a time, and what stands there stays as it is" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let part = "[...document.querySelectorAll('.chat .md')].find(x => x.innerText.includes('First I look'))"
+    s.writes(ada.key(), "more", "First I look at what is **there**.\n\n- one")?
+    s.b.waits("$part?.querySelector('strong')?.innerText === 'there'")?
+    // The line that it is still at does not show yet.
+    assert !s.b.is("$part.innerText.includes('one')")?
+    let _ = s.b.js("window.stood = $part.querySelector('strong')")?
+    s.writes(ada.key(), "more", " thing\n- two things\n\nAnd then")?
+    s.b.waits("$part.querySelectorAll('li').length === 2")?
+    s.b.picture("writing")?
+    s.writes(ada.key(), "text", "First I look at what is **there**.\n\n- one thing\n- two things\n\nAnd then I am done.")?
+    s.b.waits("$part.innerText.includes('And then I am done.')")?
+    assert s.b.is("window.stood.isConnected && $part.querySelectorAll('li').length === 2 && document.querySelector('.chat').innerText.split('First I look').length === 2")?
+    assert s.b.complaints()?.is_empty()
 } }

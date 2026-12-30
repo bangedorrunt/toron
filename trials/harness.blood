@@ -354,6 +354,9 @@ priv fn Bench.offers(b: Bench) -> Vec<str> needs { std.sys.Fs } {
 }
 priv fn field(json: str, key: str) -> str { word(std.json.Value.parse(json) ?? std.json.Value.Null, key) }
 
+/// Without its spaces and lines: a harness may take the empty end off, or say an empty line with the next one.
+priv fn unspaced(text: str) -> str { std.text.join(text.split_whitespace(), "") }
+
 /// What the log has.
 pub fn House.past(h: House) -> Vec<core.Entry> needs { std.sys.Fs } {
     let out: Vec<core.Entry> = []

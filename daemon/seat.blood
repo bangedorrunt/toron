@@ -10,7 +10,8 @@ pub fn sit(c: Caller, record: str) -> u8 needs { std.sys.Host } {
         _ => return failed("toron: no daemon on port ${c.port}")
     }
     for f in launch.files {
-        try { std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? ".")?; std.sys.Fs.write_atomic(f.path, std.bytes.of_str(f.text))? } catch {
+        let text = if f.text.contains(WRITES) { settings_for(f.text, says([launch.argv[0].clone(), "--version"]) ?? "") } else { f.text.clone() }
+        try { std.sys.Fs.make_dir_all(std.path.parent(f.path) ?? ".")?; std.sys.Fs.write_atomic(f.path, std.bytes.of_str(text))? } catch {
             std.sys.IoError { .. } => return failed("toron: cannot write ${f.path}")
         }
     }

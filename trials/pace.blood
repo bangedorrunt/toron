@@ -90,7 +90,9 @@ priv fn so_many_words(n: u64) -> Vec<str> { ["${if i == 0 { "" } else { " " }}wo
 /// What it does next: `made` is the work whose file stands and that it has not sent.
 priv fn next_of(tail: str, all: str, tools: Vec<str>, mut made: Vec<u64>) -> Reply {
     let answer = ending(tools, "answer") ?? return if tail.contains("IN PARTS") { Reply { words: in_parts(), gap: 50, step: "parts" } } else { Reply { words: so_many_words(40), step: "aside" } }
-    let asks = asks_in(tail)
+    let asks: Vec<u64> = []
+    let parts = tail.split("Ask ")
+    for i in 1..parts.len() { if { let n: Option<u64> = try std.text.parse_u64(parts[i].split(", ")[0].clone()); n } is .Some(n) { asks.push(n) } }
     if !asks.is_empty() {
         let n = asks[asks.len() - 1]
         if tail.contains("Ask $n, work ") && ending(tools, "change") is .Some(change) {

@@ -1,0 +1,81 @@
+/// What an agent writes, seen while it does.
+namespace app
+
+priv fn busy() -> Model fails { std.json.Bad } {
+    let m = started("Build a log")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m
+}
+priv fn Model.writes_on(mut m: Model, id: str, text: str) { m.now += 10; m.hear("p/1/said/1", core.Said { at: m.now, id: id.clone(), kind: "more", text: text.clone() }); m.readies() }
+priv fn Model.ends_with_all(mut m: Model, text: str, id: str = "") { m.now += 10; m.hear("p/1/said/1", core.Said { at: m.now, id: id.clone(), kind: "text", text: text.clone() }); m.readies() }
+priv fn Model.all_written(m: Model) -> Vec<str> { [a.said.text.clone() for a in m.streams[1].acts if a.said.kind == "text"] }
+
+test "an agent's words show while it writes them, each paragraph once it is whole" {
+    let m = busy()?
+    m.writes_on("m1", "The first one.\n")
+    assert !m.says("The first one")
+    m.writes_on("m1", "\nThe second")
+    assert m.says("The first one") && !m.says("The second")
+    // Nothing follows for a moment: then half a paragraph shows as well.
+    m.now += 700
+    m.readies()
+    assert !m.says("The second") && !m.waits_out(m.now) && m.waits_out(m.now + 200)
+    m.now += 200
+    m.readies()
+    assert m.says("The second") && !m.waits_out(m.now)
+    // The whole of it takes the place of its parts, and stands there once.
+    m.writes_on("m1", " one.")
+    m.ends_with_all("The first one.\n\nThe second one.\n")
+    assert m.says("The second one") && m.all_written() == ["The first one.\n\nThe second one.\n"] && !m.waits_out(m.now + 10_000)
+}
+
+test "who likes it better sees what an agent wrote when that is whole" {
+    let m = busy()?
+    m.on(.Put { spot: .Here, key: "writes", value: "whole" })
+    m.writes_on("m1", "One.\n\nTwo.\n\n")
+    m.now += 5000
+    m.readies()
+    assert !m.says("One.")
+    m.ends_with_all("One.\n\nTwo.")
+    assert m.says("One.") && m.says("Two.")
+}
+
+test "what was cut off in the middle stays as far as it came, and what is written later is another one" {
+    let m = busy()?
+    m.writes_on("m1", "I look into\n\nit")
+    m.hear("p/1/said/1", core.Said { at: m.now, id: "t1", kind: "tool", name: "bash", given: "ls" })
+    m.writes_on("m2", "I look into\n\nsomething else")
+    m.ends_with_all("I look into\n\nsomething else")
+    assert m.all_written() == ["I look into\n\nit", "I look into\n\nsomething else"]
+}
+
+test "however an agent's words are cut into parts, in the end each stands there once and whole" {
+    verify.property(name: "parts", trials: 600) { mut t =>
+        let m = busy() catch { _ => return false }
+        let all: Vec<str> = []
+        // The whole of one may be told when the next is on its way, but they keep their order.
+        let late: Vec<(str, str)> = []
+        let named = t.pick(2) == 0
+        for n in 0..1 + t.pick(5) {
+            let text = ""
+            for _ in 0..1 + t.pick(6) { text.push(["one ", "two\n", "\n\n", "- a\n", "```\nx\n```\n", "é", "# Name\n", "Done."][t.pick(8)]) }
+            if text.trim() == "" { continue }
+            let i: u64 = 0
+            while i < text.len() { let k = std.text.floor_char_boundary(text, std.num.min(i + 2 + t.pick(9), text.len())); m.writes_on("m$n", text[i..k]); i = k }
+            // One harness names what it writes and the other does not; one takes the end off.
+            let told = if t.pick(2) == 0 { text.clone() } else { text.trim_end() }
+            late.push((told.clone(), if named { "m$n" } else { "" }))
+            all.push(told)
+            while late.len() > t.pick(3) { let (x, id) = late.remove(0) ?? return false; m.ends_with_all(x, id) }
+            if t.pick(2) == 0 { m.hear("p/1/said/1", core.Said { at: m.now, id: "t$n", kind: "tool", name: "bash", given: "ls" }) }
+        }
+        for (x, id) in late { m.ends_with_all(x, id) }
+        let were = m.all_written()
+        were.sort()
+        all.sort()
+        were == all && !m.streams[1].acts.any({ a => a.writes })
+    }
+}

@@ -12,15 +12,26 @@ function shows(f) {
   f.style.height = (tall.get(f.dataset.page) ?? 220) + 'px'
   if (typeof framed === 'function') f.srcdoc = framed(at); else f.src = at
 }
-/// Fills what was laid out as words: pictures on buttons, and what you turned before stays turned.
+/// Fills what was laid out as words: pictures on buttons, and what you turned before stays turned. An answer that is still
+/// being written grows at its end: what stands above that stays, with what you marked in it. Says what came in new.
 export function laid(el, html) {
-  const was = [...el.querySelectorAll('.code')].map(c => ['other-way', 'raw-too'].filter(k => c.classList.contains(k)))
-  el.innerHTML = html
-  for (const i of el.querySelectorAll('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
-  el.querySelectorAll('iframe[data-page]').forEach(shows)
+  const box = document.createElement('div')
+  box.innerHTML = html
+  const now = [...box.childNodes].map(n => n.outerHTML ?? n.data), was = el.childNodes.length === el.laid?.length ? el.laid : []
+  const turned = [...el.querySelectorAll('.code')].map(c => ['other-way', 'raw-too'].filter(k => c.classList.contains(k)))
+  let same = 0
+  while (same < was.length && was[same] === now[same]) same++
+  el.laid = now
+  const fresh = [...box.childNodes].slice(same)
+  while (el.childNodes.length > same) el.lastChild.remove()
+  el.append(...fresh)
+  const all = what => fresh.flatMap(n => n.querySelectorAll ? [...n.matches(what) ? [n] : [], ...n.querySelectorAll(what)] : [])
+  for (const i of all('i[icon]')) i.innerHTML = drawn(i.getAttribute('icon'))
+  all('iframe[data-page]').forEach(shows)
   // The example has its files with it.
-  if (typeof framed === 'function') for (const x of el.querySelectorAll('[src^="p/"]')) x.src = 'data:image/svg+xml,' + encodeURIComponent(framed(x.getAttribute('src')))
-  el.querySelectorAll('.code').forEach((c, i) => was[i]?.length && c.classList.add(...was[i]))
+  if (typeof framed === 'function') for (const x of all('[src^="p/"]')) x.src = 'data:image/svg+xml,' + encodeURIComponent(framed(x.getAttribute('src')))
+  el.querySelectorAll('.code').forEach((c, i) => turned[i]?.length && c.classList.add(...turned[i]))
+  return same ? fresh : []
 }
 
 /// What of it is marked, as it was written, and as what other programs take with its looks; nothing when none of it is.

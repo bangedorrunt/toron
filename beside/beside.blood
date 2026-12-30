@@ -7,7 +7,8 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 18] = [
+priv const PIECES: [(str, str); 19] = [
+    ("written", "how much of an answer shows while it is still being written")
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
     ("keys", "a pasted key is one, and what it is called")
@@ -34,6 +35,8 @@ fn Dice.one(mut d: Dice, n: u64) -> bool { d.r.below(n) == 0 }
 fn Dice.of(mut d: Dice, all: [str]) -> str { all[d.to(all.len())].clone() }
 fn Dice.some(mut d: Dice, all: [str], most: u64) -> str { let s = ""; for _ in 0..d.to(most + 1) { s.push(d.of(all)) }; s }
 
+/// No lone colon: a message that may become the sign of OpenAI's Computer Use plugin is held back there, and toron has no such agent.
+const WRITTEN: [str; 52] = ["\n", "\n", "\n", "\n", "\n\n", "\n\n", "\r\n", "\r", " ", " ", "  ", "   ", "    ", "\t", "word", "word", "word ", "more words", "é", "- ", "- ", "* ", "+ ", "1. ", "2) ", "12. ", "1234567890. ", "-", "#", "# ", "## ", "###### x", "####### x", "**", "**", "**bold**", "**bold**:", "**a*b**", "***", "```", "```", "```ts", "````", "~~~", "~~~", "~~~~ x", "`a`", "`", "a:", "> ", "- ```", "| a |"]
 const LETTERS: [str; 47] = ["a", "e", "i", "k", "s", "b", "I", "E", "K", "\u{130}", "\u{131}", "\u{212a}", "é", "É", "e\u{301}", "ế", "ê", "ê\u{301}", "I\u{307}", "ς", "σ", "Σ", "'", "’", "‘", "\"", "“", "”", " ", " ", "  ", "\u{a0}", "\n", "\t", "하", "\u{1112}\u{1161}", "한", "が", "か\u{3099}", "か", "ß", "😀", ".", "*", "(", "x", "Ф"]
 const TALK: [str; 34] = ["test", "Test", "tests", "JSON", "JSONSchema", "schema", "v2", "café", "cafe", "’s", "'s", "de", "fade", "a1b2c3d", "7cafe52", "the", "of", "é", "in", " ", " ", " ", " ", " ", "\n", "\n\n", "# ", "- ", "```\n", ".", ", ", "“", "\"", "-"]
 const MARKS: [str; 62] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
@@ -126,6 +129,14 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             let text = ""
             for _ in 0..d.to(14) { text.push(d.of(["a", "word ", " ", "  ", "\n", "\r\n", "\r", "\t", "\u{200B}", "\u{200D}", "\u{202E}", "\u{2028}", "\u{FEFF}", "\u{AD}", "\u{1F468}", "\u{1F469}\u{200D}\u{1F467}", "\u{2764}\u{FE0F}\u{200D}\u{1F525}", "\u{E0041}", "\u{FE00}", "\u{3164}", "é", "\u{85}", "\u{A0}", "- x"])) }
             [text]
+        }
+        "written" => {
+            let text = ""
+            for _ in 0..1 + d.to(26) { text.push(d.of(WRITTEN)) }
+            let out: Vec<str> = []
+            let i: u64 = 0
+            while i < text.len() { let n = std.text.floor_char_boundary(text, std.num.min(i + 2 + d.to(if d.one(2) { 6 } else { 60 }), text.len())); out.push(text[i..n].clone()); i = n }
+            out
         }
         "history" => {
             let out: Vec<str> = [d.some(["b", "b", "b", "b", "f", "f", "f", "t", "c", "s"], 14)]
@@ -271,6 +282,12 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: app.Tests, zones: Vec<(str
         "way" => app.direction(c[0])
         "copied" => app.written_as(std.text.join(c, "\n"))
         "tables" => app.table_of(c[1], c[0])
+        "written" => {
+            let (all, shown): (str, str) = ("", "")
+            let out: Vec<str> = []
+            for x in c { all.push(x); let n = flow.written(all); if n > shown.len() { shown = all[..n].clone() }; out.push(shown.clone()) }
+            std.text.join(out, "|")
+        }
         "history" => {
             let all: Vec<str> = []
             for s in c[1..] { if all.is_empty() || all[all.len() - 1] != s { all.push(s.clone()) } }

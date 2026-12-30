@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Your editor opens a project on another machine, by SSH.
 - A page that breaks says so and opens again. What toron did and what went wrong is in `diary`, of a bounded size.
 - Colors, fonts and keys of your own, others at night, themes of VS Code, 12 or 24 hours, and a sound if you want one.
+- What an agent writes shows while it writes it, each paragraph once it is whole, or only when all of it is there.
 
 ### Fixed
 - A page whose line to toron broke goes on where it was, and is no longer sent the whole history of each project again.

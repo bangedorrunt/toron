@@ -84,7 +84,7 @@ priv layer Model(dir: str): http.Exchange needs { std.sys.Host } {
         let next = past.with({ mut p => plan(tail, text, tools, mut p) })
         let w = Wire { openai, stream: body.get_view("stream") is .Some(.Bool(true)), nth: n }
         // One that is to sum up what was said is held to the headings it was given.
-        let last = if tail.contains("<template>") { SUMMED.clone() } else { "Nothing left." }
+        let last = if tail.contains("<template>") { SUMMED.clone() } else { "Nothing left.\n\nI wait." }
         .Reply(if openai { w.chat(next, last) } else { w.message(next, last) })
     }
 }

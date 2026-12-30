@@ -28,7 +28,7 @@ test "what somebody wished for before toron began anew does not come as the answ
     let again = h.dies()?
     // Whoever looks into a folder is shown that folder, each time.
     let wrong: Vec<str> = []
-    for i in 0..30 { let (_, said) = again.says("/wish", .Some(std.json.encode(core.Wish.Look { at: "/etc" }))); if !said.contains("\"at\":\"/etc\"") { wrong.push("$i: ${said[..std.num.min(said.len(), 60)]}") } }
+    for i in 0..30 { let (_, said) = again.says("/wish", .Some(std.json.encode(core.Wish.Look { at: "/usr" }))); if !said.contains("\"at\":\"/usr\"") { wrong.push("$i: ${said[..std.num.min(said.len(), 60)]}") } }
     assert std.text.join(wrong, " | ") == ""
 } }
 

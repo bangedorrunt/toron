@@ -72,7 +72,8 @@ pub fn House.new() -> House needs { std.sys.Host } fails { Broken } {
 
 /// The same with nothing in it yet, and not up, in a folder with `word` in its name.
 pub fn House.bare(toron: str, word: str = "") -> House needs { std.sys.Host } fails { Broken } {
-    let top = runs("/", [], ["mktemp", "-d", "/tmp/toron-trial-${word}XXXXXX"]).said.trim()
+    // As the machine itself names it: on a Mac /tmp is another folder's second name.
+    let top = runs("/", [], ["sh", "-c", "cd \"$$(mktemp -d \"/tmp/toron-trial-$$0XXXXXX\")\" && pwd -P", word.clone()]).said.trim()
     if top == "" { fail Broken { why: "no folder to work in" } }
     let h = House { top: top.clone(), repo: "$top/repo", port: free_port()?, vars: ["TORON_PATH=1", "PATH=$top/bin:${std.sys.Env.var("PATH") ?? ""}", "HOME=$top/home", "XDG_CONFIG_HOME=$top/home/.config", "XDG_STATE_HOME=$top/home/.local/state", "XDG_DATA_HOME=$top/home/.local/share", "XDG_CACHE_HOME=$top/home/.cache"] }
     let _ = runs("/", [], ["mkdir", "-p", "$top/bin", "$top/home", h.repo.clone()])
@@ -121,8 +122,9 @@ pub fn slay(pid: u64) needs { std.sys.Process } { if pid > 1 { let _ = try std.s
 pub fn House.end(h: House) needs { std.sys.Host } {
     let _ = h.cmd(["down"])
     for p in h.pids("") { slay(p) }
-    if h.top.starts_with("/tmp/toron-trial-") { slay(h.rex()) }
-    if h.top.starts_with("/tmp/toron-trial-") { let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()]) }
+    if !h.top.starts_with("/tmp/toron-trial-") && !h.top.starts_with("/private/tmp/toron-trial-") { return }
+    slay(h.rex())
+    let _ = runs("/", [], ["rm", "-r", "-f", "--", h.top.clone()])
 }
 
 /// The processes that were started here and have `word` in their line.

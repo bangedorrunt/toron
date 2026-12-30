@@ -14,10 +14,22 @@ pub fn claude_settings(me: str, rests: bool) -> str {
         hook(me, "PostToolUse", "tool", ""),
         hook(me, "Stop", "rest", ",\"asyncRewake\":true,\"timeout\":86400"),
         hook(me, "StopFailure", "fail", ""),
+        hook(me, WRITES, "more", ""),
     ]
     // Not again when its memory was shortened: then it holds the line already, or is at work.
     if rests { all.push(hook(me, "SessionStart", "wait", ",\"asyncRewake\":true,\"timeout\":86400", "\"matcher\":\"startup|resume\",")) }
     "{\"hooks\":{${std.text.join(all, ",")}}}"
+}
+
+/// The moment at which Claude Code hands over each paragraph as it writes it, and the first version that has it. One that
+/// does not know a moment stops and asks what to do about it, so an older one is not told of this.
+const WRITES: str = "MessageDisplay"
+priv const SINCE: (u64, u64, u64) = (2, 1, 152)
+pub fn settings_for(settings: str, says: str) -> str {
+    let v = [std.text.parse_u64(x) ?? 0 for x in version_of(says).split(".")]
+    let from = std.text.find(settings, ",\"$WRITES\"") ?? return settings.clone()
+    if v.len() > 2 && (v[0], v[1], v[2]) >= SINCE { return settings.clone() }
+    "${settings[..from]}${settings[from + (std.text.find(settings[from..], "]}]") ?? 0) + 3..]}"
 }
 
 priv fn hook(me: str, event: str, word: str, extra: str, only: str = "") -> str {
@@ -26,12 +38,16 @@ priv fn hook(me: str, event: str, word: str, extra: str, only: str = "") -> str 
 
 /// What Claude Code says of the moment, as far as toron needs it.
 @derive(std.Json)
-priv struct Told { session_id: Option<str> = .None, error: Option<str> = .None, error_details: Option<str> = .None, last_assistant_message: Option<str> = .None, transcript_path: Option<str> = .None }
+priv struct Told { session_id: Option<str> = .None, error: Option<str> = .None, error_details: Option<str> = .None, last_assistant_message: Option<str> = .None, transcript_path: Option<str> = .None, message_id: Option<str> = .None, delta: Option<str> = .None }
 
 /// `toron hook claude WORD`: the answer in the form Claude Code takes from a hook.
 pub fn hook_claude(c: Caller, word: str) -> u8 needs { std.sys.Host } {
     let input = (try std.sys.Stdio.read_all_bytes(4_000_000)).ok() ?? std.bytes.Bytes.new()
     let input = std.json.decode_bytes<Told>(input.view_of()) ?? Told {}
+    if word == "more" {
+        if input.delta is .Some(text) { let _ = try c.call("POST", "/said", std.json.encode(core.Said { at: std.time.wall_ns() / 1_000_000, id: input.message_id ?? "", kind: "more", text })) }
+        return 0
+    }
     if input.transcript_path is .Some(path) { c.mirror(path) }
     match word {
         "start" => {

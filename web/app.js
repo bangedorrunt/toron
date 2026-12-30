@@ -30,7 +30,7 @@ const OURS = ['down', 'held', 'snap', 'out', 'slid', 'here', 'up', 'near', 'drop
 
 function set(el, name, value) {
   if (name === 'value' && el.tagName !== 'OPTION') { if (el.value !== value) el.value = value ?? '' }
-  else if (name === 'html') { laid(el, value ?? ''); el.whole = true }
+  else if (name === 'html') { const more = laid(el, value ?? ''); el.whole = true; if (more.length && el.hasAttribute('flow')) flow({ childNodes: more }) }
   else if (name === 'icon') { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[value] ?? ''}</svg>`; el.whole = true; el.setAttribute(name, value) }
   // A moment by the clocks here, and the places whose clocks there are.
   else if (name === 'moment') { el.dataset.at = value ?? ''; el.textContent = moment(+value); el.whole = true }
@@ -54,9 +54,8 @@ function flow(el) {
   const walk = at => {
     for (const kid of [...at.childNodes]) {
       if (kid.nodeType === 1) { if (!kid.matches('pre, table, svg, math, .cap')) walk(kid); continue }
-      const parts = kid.data.split(/(\s+)/)
-      if (n > 400 || parts.length < 2 && !kid.data.trim()) continue
-      kid.replaceWith(...parts.map(p => p.trim() ? Object.assign(document.createElement('span'), { className: 'w', textContent: p, style: `--n:${n++}` }) : p))
+      if (n > 400 || !kid.data.trim()) continue
+      kid.replaceWith(...kid.data.split(/(\s+)/).map(p => p.trim() ? Object.assign(document.createElement('span'), { className: 'w', textContent: p, style: `--n:${n++}` }) : p))
     }
   }
   if (!move.calm()) walk(el)
@@ -309,6 +308,7 @@ async function follow(app, tell, there, gone) {
 // Follows what the agents on screen do, for as long as they are.
 function follows(app) {
   const all = new Map()
+  let idle
   return paths => {
     for (const [path, stop] of all) if (!paths.includes(path)) { stop.abort(); all.delete(path) }
     for (const path of paths) {
@@ -321,6 +321,8 @@ function follows(app) {
             if (signal.aborted) return
             next += enc.encode(line).length + 1
             app.hear(path, line)
+            // Half a paragraph that nothing follows shows after a moment.
+            if (line.includes('"kind":"more"')) { clearTimeout(idle); idle = setTimeout(app.clock, 850) }
           }).catch(() => {})
         }
       })()
