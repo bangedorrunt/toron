@@ -104,3 +104,10 @@ test "an agent asks for a key and for an automation, and you say yes or no on a 
     m.on(.Say { room: "1", ask: 2, text: yes.clone() })
     assert (m.out[0].body ?? "").contains("Monday mail") && (m.out[0].body ?? "").contains("Answer")
 }
+
+test "headings in nested Markdown say their level to a screen reader, never past six" {
+    let h = html_of("# One\n## Two\n###### Six")
+    assert if h.contains("<h1 aria-level=\"4\">") && h.contains("<h2 aria-level=\"5\">") && h.contains("<h6 aria-level=\"6\">") { "ok" } else { h } == "ok"
+    let alone = html_of("# One", "", [], "", 0)
+    assert alone.contains("<h1>") && !alone.contains("aria-level")
+}
