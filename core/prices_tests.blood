@@ -49,7 +49,6 @@ test "a folded name twice, an alias and a null tier key keep t3code's price" {
 struct PriceCase { doc: str, own: str, model: str, fresh: u64, kept: u64, put: u64, hour: u64, wrote: u64, paid: str, pace: str, want: str }
 
 /// Twenty price lists with t3code's own answers, printed once by `beside prices`.
-/// Twenty price lists with t3code's own answers, printed once by `beside prices`.
 const PRICE_CASES: str = """
 ["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"cache_read_input_token_cost\\": 5e-7, \\"cache_creation_input_token_cost\\": 6e-6}}","","claude-opus-4","1000","500","200","0","400","","","12450000 5000000 250000 1200000 6000000 2250000"]
 ["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"input_cost_per_token_above_200k_tokens\\": 1e-5}}","","claude-opus-4","150000","60000","0","0","2000","","","2130000000 1500000000 600000000 0 30000000 -"]
