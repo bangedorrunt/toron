@@ -47,6 +47,19 @@ test "many steps in a row are one line that says what they came to, and opens" {
     assert view(m).all_of("many").len() == 1
 }
 
+test "an opened step group is a bounded, named, focusable Tool calls region" {
+    let m = at_work([step("a", "bash", "{}", "one"), step("b", "bash", "{}", "two"), step("c", "bash", "{}", "three"), step("d", "bash", "{}", "four")])?
+    m.on(.Fold("did 1/0"))
+    assert view(m).all_of("tool-calls").is_empty()
+    let many = view(m).all_of("many")
+    assert many.len() == 1
+    m.on(many[0].on[0].1.clone())
+    let group = view(m).all_of("tool-calls")
+    assert group.len() == 1 && group[0].attr("role") == .Some("region") && group[0].attr("tabindex") == .Some("0") && group[0].attr("aria-label") == .Some("Tool calls")
+    m.on(view(m).all_of("many")[0].on[0].1.clone())
+    assert view(m).all_of("tool-calls").is_empty()
+}
+
 test "what steps came to names the two kinds that matter most, and counts a file once" {
     let edits = "{\"edits\":[{\"file\":\"a\"},{\"file\":\"b\"},{\"file\":\"a\"}]}"
     assert summed([step("a", "toron_change", edits), step("b", "Edit", "{\"file_path\":\"a\"}")]) == "Changed 2 files"

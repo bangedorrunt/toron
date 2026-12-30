@@ -126,7 +126,7 @@ fn Model.doings(m: Model, room: str, seat: u64, root: Option<u64>, from: i64, to
             for k in shown[i..end] { if s.acts[k].said.kind == "tool" { steps.push(s.acts[k].said.clone()) } }
             let open = m.open.any({ k => k == key })
             rows.push(many(steps, key, open).keyed("some${shown[i]}"))
-            if open { let inside: Vec<Node> = []; for k in shown[i..end] { inside.push(m.step(r, s.acts[k], if s.acts[k].said.id == runs { far.clone() } else { "" }).keyed("act$k")) }; rows.push(el("div", "inside", inside).keyed("in${shown[i]}")) }
+            if open { let inside: Vec<Node> = []; for k in shown[i..end] { inside.push(m.step(r, s.acts[k], if s.acts[k].said.id == runs { far.clone() } else { "" }).keyed("act$k")) }; rows.push(el("div", "inside tool-calls", inside).with("role", "region").with("tabindex", "0").with("aria-label", "Tool calls").keyed("in${shown[i]}")) }
             i = end
             continue
         }
