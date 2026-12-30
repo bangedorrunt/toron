@@ -312,6 +312,8 @@ pub struct Model {
     /// What is left of the owner's subscriptions, read from the daemon's memory, never from the log.
     pub limits: Vec<core.SubLimits> = []
     pub limits_shut: Vec<LimitsShut> = []
+    /// Which line of the Put by menu the keys stand on.
+    pub by: u64 = 0
     pub out: Vec<Out> = []
     asked: Vec<(u64, About)> = []
     next: u64 = 1

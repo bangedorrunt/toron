@@ -260,7 +260,7 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
     }
     let shown: Vec<Node> = []
     for n in move rows { shown.push(m.hint(n)) }
-    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", "menu g thick", shown).when("click", .Stay)]).keyed("menu")
+    el("div", "float", [el("div", "shade", []).when("click", .Shut), el("div", if what is .Aside { "menu g thick aside" } else { "menu g thick" }, shown).when("click", .Stay)]).keyed("menu")
 }
 
 /// What a project has to run by a press, as its settings say: a name and a command to a line.

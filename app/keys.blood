@@ -176,6 +176,14 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         if key == "mod+shift+ArrowDown" || key == "mod+shift+ArrowUp" { let i: u64 = 0; for k in 0..offered.len() { if offered[k] == m.rail_of(slot) { i = k } }; return if offered.is_empty() { .None } else { .Some(.Rail(offered[(i + (if key.ends_with("Down") { 1 } else { offered.len() - 1 })) % offered.len()].clone())) } }
         for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
     }
+    // Keys move along the Put by list, restore one, or let it go.
+    if m.menu == .Some(.Aside) {
+        let most = std.num.max(1, m.kept.aside.len())
+        if key == "ArrowDown" { return .Some(.StashPick((m.by + 1) % most)) }
+        if key == "ArrowUp" { return .Some(.StashPick((m.by + most - 1) % most)) }
+        if key == "Enter" { return if m.by < m.kept.aside.len() { .Some(.Unstash { to: m.aside_to(), i: m.by }) } else { .None } }
+        if key == "mod+Backspace" { return if m.by < m.kept.aside.len() { .Some(.Unput(m.by)) } else { .None } }
+    }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
         let r = m.room_of(room)
