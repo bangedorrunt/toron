@@ -337,6 +337,15 @@ test "what git was asked once is not asked again, however many others have chang
     assert most.0 <= 11 && most.1 <= 21 && most.2 <= 9
 } }
 
+/// The paths of the worktrees git knows about, without their prefix.
+priv fn git_paths(repo: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let out: Vec<str> = []
+    for line in git(repo, ["worktree", "list", "--porcelain"])?.split("\n") {
+        if line.starts_with("worktree ") { out.push(line["worktree ".len()..].clone()) }
+    }
+    out
+}
+
 test "laying out a bench does not prune an owner's worktree that is away" {
     provide { std.sys.Host } {
         try {
@@ -354,13 +363,14 @@ test "laying out a bench does not prune an owner's worktree that is away" {
             let _ = try ran("/tmp", ["mv", "$at/owner-tree", "$at/away"])
             let commit = git(repo, ["rev-parse", "main"])?
             lay_out(repo, "$house/bench0", commit)?
-            let list = git(repo, ["worktree", "list", "--porcelain"])?
-            assert list.contains("worktree $at/owner-tree") && list.contains("worktree $house/bench0")
+            // Git prints the real path (/private/var/… on a Mac), so compare the end of it.
+            let paths = git_paths(repo)?
+            assert paths.len() == 3 && paths.any({ p => p.ends_with("/repo") }) && paths.any({ p => p.ends_with("/owner-tree") }) && paths.any({ p => p.ends_with("/bench0") })
             // A bench of ours whose folder was taken away is made good again, without touching theirs.
             std.sys.Fs.remove_tree("$house/bench0")?
             lay_out(repo, "$house/bench0", commit)?
-            let list = git(repo, ["worktree", "list", "--porcelain"])?
-            assert list.contains("worktree $at/owner-tree") && list.contains("worktree $house/bench0")
+            let paths = git_paths(repo)?
+            assert paths.len() == 3 && paths.any({ p => p.ends_with("/repo") }) && paths.any({ p => p.ends_with("/owner-tree") }) && paths.any({ p => p.ends_with("/bench0") })
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }

@@ -9,6 +9,8 @@ priv const TURN_MS: i64 = 20_000
 pub const DOOR_CAP: u64 = 100
 /// What the door says when nothing is waiting.
 priv const DOOR_NOTHING: str = "Nothing waits for you."
+/// What a turn hears when the door is ending so that the seat can start anew.
+priv const DOOR_ENDING: str = "toron starts this seat anew; call turn again."
 /// What the door says when the bot rests.
 priv const RESTING: str = "You are woken when there is news."
 
@@ -57,8 +59,10 @@ pub fn door_serve() -> u8 needs { std.sys.Host } {
     defer { let _ = try std.sys.Signals.close(move signals) }
     try {
         let (server, handle) = door_bind(port.to_u16()) ?? return failed("toron: the door cannot listen on port $port")
+        let shared = http.ServerHandle.share(handle)
+        defer shared.release()
         handle.release()
-        provide { Gate(w, c, key, cap), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+        provide { Gate(w, c, key, cap, shared), http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
             server.run_on_signals(signals)?
         }
         0
@@ -86,7 +90,7 @@ priv fn door_bind(port: u16) -> Option<(http.BoundServer, http.ServerHandle)> ne
 }
 
 /// The door's own side of the wire: one route, a key, and the turn the bot is in.
-priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { std.sys.Host } {
+priv layer Gate(w: Works, c: Caller, key: str, cap: u64, handle: http.ServerHandle): http.Exchange needs { std.sys.Host } {
     let state: std.sync.Mutex<DoorState> = std.sync.Mutex.new(DoorState {})
     let waiting: std.sync.Mutex<Vec<Waiting>> = std.sync.Mutex.new([])
 
@@ -102,7 +106,7 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { 
             .Nothing => .Reply(http.Response.status(202))
             .Say(answer) => .Reply(json(200, answer))
             .List { id } => .Reply(json(200, mcp_result(id, mcp_tools(door_tools()))))
-            .Call { id, name, args } => door_call_tool(w, c, id, name, args, cap, state, waiting, meta)
+            .Call { id, name, args } => door_call_tool(w, c, id, name, args, cap, state, waiting, meta, handle)
         }
     }
 
@@ -112,6 +116,12 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { 
             for i in 0..all.len() {
                 if all[i].request != flight.raw() { continue }
                 let id = all[i].id.clone()
+                // The door was told to end (its seat starts anew): answer this turn before it goes.
+                if handle.is_stopping() {
+                    out.push_str(mcp_result(id, mcp_said([mcp_text(DOOR_ENDING)], true)))
+                    all.retain({ o => o.request != flight.raw() })
+                    return http.PullStep.Done
+                }
                 if w.stand() == "there" {
                     w.stands("turn")
                     let text = c.start() catch {
@@ -140,8 +150,8 @@ priv layer Gate(w: Works, c: Caller, key: str, cap: u64): http.Exchange needs { 
 }
 
 /// What the bot asked for, as the seat.
-priv fn door_call_tool(w: Works, c: Caller, id: str, name: str, args: str, cap: u64, state: std.sync.Mutex<DoorState>, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta) -> http.Outcome needs { std.sys.Host } {
-    if name == "turn" { return turn(w, c, id, waiting, meta) }
+priv fn door_call_tool(w: Works, c: Caller, id: str, name: str, args: str, cap: u64, state: std.sync.Mutex<DoorState>, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta, handle: http.ServerHandle) -> http.Outcome needs { std.sys.Host } {
+    if name == "turn" { return turn(w, c, id, waiting, meta, handle) }
     if name == "rest" { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(rest(w, c))], false)))) }
     if !lent(name) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("There is no tool called $name.")], true)))) }
     if !state.with({ mut s => allowed_today(mut s, w, cap) }) { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text("That is all for today: the door allows $cap calls a day. Come back tomorrow.")], true)))) }
@@ -159,7 +169,8 @@ priv fn door_call_tool(w: Works, c: Caller, id: str, name: str, args: str, cap: 
 }
 
 /// `turn`: what waits for the bot, or a little while for it to come.
-priv fn turn(w: Works, c: Caller, id: str, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta) -> http.Outcome needs { std.sys.Host } {
+priv fn turn(w: Works, c: Caller, id: str, waiting: std.sync.Mutex<Vec<Waiting>>, meta: http.RequestMeta, handle: http.ServerHandle) -> http.Outcome needs { std.sys.Host } {
+    if handle.is_stopping() { return .Reply(json(200, mcp_result(id, mcp_said([mcp_text(DOOR_ENDING)], true)))) }
     let was = w.stand()
     if was == "turn" || was == "there" {
         if was == "there" { w.stands("turn") }

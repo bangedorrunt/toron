@@ -82,3 +82,49 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     assert until(15_000, { => h.cmd(["as", "duet", "news", "1"]).said.contains("Nothing for you yet") })
     assert door_try(port, key, "{}").0 == 0
 } }
+
+/// Sends one `turn` call in the background and writes the whole reply to `out`.
+priv fn turn_bg(port: u16, key: str, id: u64, move out: str) -> std.sys.IoChild needs { std.sys.Host } fails { std.sys.IoError } {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"turn\",\"arguments\":{}}}"
+    let req = "POST /mcp HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    let cmd = std.sys.argv_command(["sh", "-c", "(printf '%s' \"$1\"; sleep 2) | nc 127.0.0.1 \"$2\" > \"$3\"", "sh", req, "${port}", out])
+    std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+}
+
+test "a door told to end while turns wait answers each one on its own stream" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port", "10"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    let doors = h.pids("toron door")
+    assert doors.len() == 1
+    let killer = std.sys.argv_command(["sh", "-c", "sleep 1.0; kill -TERM \"$1\"", "sh", "${doors[0]}"])
+    let child = std.sys.spawn_io(killer, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { _ => fail broken("no killer") }
+    let one = turn_bg(port, key, 2, "${h.top}/turn-2") catch { _ => { let _ = std.sys.IoChild.abort(move child); fail broken("no first turn") } }
+    let two = turn_bg(port, key, 3, "${h.top}/turn-3") catch { _ => { let _ = std.sys.IoChild.abort(move one); let _ = std.sys.IoChild.abort(move child); fail broken("no second turn") } }
+    let _ = try std.sys.IoChild.wait(move child)
+    let _ = try std.sys.IoChild.wait(move one)
+    let _ = try std.sys.IoChild.wait(move two)
+    for f in ["${h.top}/turn-2", "${h.top}/turn-3"] {
+        let said = read(f)
+        if !said.contains("200") || !said.contains("call turn again") || said.contains("}{\"jsonrpc\"") { fail broken("door said $said\n1=${read("${h.top}/turn-2")}\n2=${read("${h.top}/turn-3")}") }
+    }
+} }
+
+test "a turn that finds nothing waiting still answers with words" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    assert h.cmd(["captain", "duet", "outside"]).ok
+    let port = free_port()?
+    assert h.cmd(["door", "duet", "$port", "4"]).ok
+    let key = read("${h.repo}/.toron/seats/duet/door.key").trim()
+    assert until(15_000, { => door_try(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").0 == 200 })
+    // The chair has just said there is news, but by the time the bot calls turn nothing is waiting.
+    for p in h.pids("toron chair") { slay(p) }
+    write("${h.repo}/.toron/seats/duet/whose", "there\n")?
+    let (code, said) = door_tool(port, key, 2, "turn", "{}") catch { _ => fail broken("the door does not answer") }
+    assert code == 200 && !said.contains("\"text\":\"\"") && said.contains("Nothing waits for you")
+} }
