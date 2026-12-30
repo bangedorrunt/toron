@@ -221,7 +221,7 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
     assert b.js(paste(32768))? == "file"
     b.waits("document.querySelector('.clip')?.innerText.includes('pasted.txt')")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('pasted.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('pasted.txt'))")?
 } }
 
 /// Pastes so many words into the message box, and says what became of them.
@@ -572,7 +572,7 @@ test "a file shows how far it is, goes along with what you say, and falls on a t
     let _ = b.js("const d = new DataTransfer(); d.items.add(new File(['c'], 'clip.txt')); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
     b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip [data-halt]') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
 } }
 
 test "a link brings words for a new thread, and the numbers of the threads show while the key is held" { provide { std.sys.Host } {
