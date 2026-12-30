@@ -66,6 +66,33 @@ fn Model.press(mut m: Model, label: str) -> bool fails { std.json.Bad } {
     } else { false }
 }
 
+test "a queue longer than three folds behind Show all N queued, and each waiting message says its place" {
+    let m = started("Say hello")?
+    m.on(.Go(ASKED))
+    let _ = m.wakes(1)
+    let to = To.Thread { room: "1", ask: 0 }
+    for (i, text) in [(0i64, "First wait"), (1, "Second wait"), (2, "Third wait"), (3, "Fourth wait")] {
+        m.on(.Draft { to: to.clone(), text: text.clone() })
+        m.out = []
+        m.on(.Other(to.clone()))
+        m.sent(5000 + i * 1000)?
+    }
+    assert m.says("Show all 4 queued") && m.says("4 queued")
+    assert stands_there(view(m), { e => e.attr("data-name") == .Some("ask 1") }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("data-name") == .Some("ask 2") }) is .Some(_)
+    assert !(stands_there(view(m), { e => e.attr("data-name") == .Some("ask 3") }) is .Some(_))
+    assert !(stands_there(view(m), { e => e.attr("data-name") == .Some("ask 4") }) is .Some(_))
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 1 of 4, not sent") && e.attr("aria-posinset") == .Some("1") && e.attr("aria-setsize") == .Some("4") }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "4 queued" }) is .Some(_)
+    assert m.press("Show all 4 queued")?
+    assert stands_there(view(m), { e => e.attr("data-name") == .Some("ask 3") }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("data-name") == .Some("ask 4") }) is .Some(_)
+    assert m.says("Show fewer")
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Queued message 4 of 4, not sent") }) is .Some(_)
+    assert m.press("Show fewer")?
+    assert !(stands_there(view(m), { e => e.attr("data-name") == .Some("ask 3") }) is .Some(_)) && m.says("Show all 4 queued")
+}
+
 test "a limit banner holds only this seat, puts the thread off until the reset, and wakes it once" {
     let m = started("Make it fast")?
     let epoch = m.wakes(1)
