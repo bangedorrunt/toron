@@ -716,7 +716,7 @@ priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
     if path == "/limits" || path == "/limits/look" {
-        if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
+        if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all; m.open.retain({ k => k != "limits banner" }) }
         return
     }
     if path.ends_with("/world?seal") {
@@ -903,7 +903,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         }
         .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
-        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
+        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all; m.open.retain({ k => k != "limits banner" }) }
         .Any => {}
     }
 }
