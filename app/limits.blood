@@ -78,24 +78,25 @@ pub fn limits_banner(m: Model, at: core.Runs) -> Node {
     if m.from != "" || at.harness == "" { return text("") }
     let show_used = m.pref("used_limits") == "yes"
     let words_out: Vec<str> = []
-    let keys: Vec<str> = []
+    let shut: Vec<LimitsShut> = []
     let name = if at.account == "" { harness_name(at.harness) } else { "${harness_name(at.harness)} · ${at.account}" }
     for one in m.limits {
         if !of_runs(one, at) { continue }
         for w in one.windows {
             if !core.window_holds(w, m.now, one.at) { continue }
             if w.used < 80 && !w.capped { continue }
+            let step = limit_step(w)
+            // The end of the same window can move by a second or two between readings.
+            if m.limits_shut.any({ s => s.harness == one.harness && s.account == one.account && s.name == w.name && s.step == step && (s.until - w.resets_at).abs() < 300_000 }) { continue }
             words_out.push("${name} · ${core.window_words(w, m.now, one.at, show_used)}")
-            keys.push("limits banner ${one.harness} ${one.account} ${w.name} ${limit_step(w)} ${w.resets_at}")
+            shut.push(LimitsShut { harness: one.harness.clone(), account: one.account.clone(), name: w.name.clone(), step, until: w.resets_at })
         }
     }
     if words_out.is_empty() { return text("") }
-    let key = std.text.join(keys, "|")
-    if m.open.any({ k => k == key }) { return text("") }
     el("div", "compose-banner", [
         icon("gauge"),
         words("span", "grow", std.text.join(words_out, " · ")),
         btn("Look again", "sm", .LookAgain),
-        el("button", "banner-shut", [icon("x")]).with("aria-label", "Put this away").with("title", "Put this away until the next step or window").when("click", .Fold(key))
+        el("button", "banner-shut", [icon("x")]).with("aria-label", "Put this away").with("title", "Put this away until the next step or window").when("click", .HushLimits(shut))
     ]).keyed("limits-banner")
 }

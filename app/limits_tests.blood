@@ -152,13 +152,19 @@ test "what stands at the box and beside the thread belongs to the harnesses that
     // A captain of Claude Code brings its own 91% to the box.
     m.rooms[0].world.seats[1].model = "claude:opus".clone()
     assert read_all(view(m)).contains("Claude Code · Weekly: 9% left") && view(m).all_of("compose-banner").len() == 1
-    // The x puts the line away until the next reading.
+    // The x puts the line away until the next step or window.
     let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
     let msg: Option<Msg> = .None
     for (_, one) in shut.on { msg = .Some(one.clone()) }
     m.on(msg ?? .Stay)
     assert view(m).all_of("compose-banner").is_empty()
-    // Readings at the same step (91, 93 %) keep it away; a new step brings it back.
+    // The end of the same window moves by milliseconds or seconds: still put away.
+    for end in [1_499_940i64, 1_503_000] {
+        m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: end, lasts: 604_800_000 }] }]
+        m.polled("/limits", std.json.encode(m.limits.clone()))
+        assert view(m).all_of("compose-banner").is_empty()
+    }
+    // Readings at the same step (93 %) keep it away; a new step brings it back.
     m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 93, resets_at: 1_500_000, lasts: 604_800_000 }] }]
     m.polled("/limits", std.json.encode(m.limits.clone()))
     assert view(m).all_of("compose-banner").is_empty()
@@ -170,6 +176,12 @@ test "what stands at the box and beside the thread belongs to the harnesses that
     for (_, one) in shut.on { m.on(one.clone()) }
     assert view(m).all_of("compose-banner").is_empty()
     m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").len() == 1
+    // A window that ends hours later is a new one, even at 91 %.
+    let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
+    for (_, one) in shut.on { m.on(one.clone()) }
+    m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000 + 3 * 3_600_000, lasts: 604_800_000 }] }]
     m.polled("/limits", std.json.encode(m.limits.clone()))
     assert view(m).all_of("compose-banner").len() == 1
 }

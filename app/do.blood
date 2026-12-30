@@ -14,6 +14,8 @@ pub enum Msg {
     Draft { to: To, text: str }
     /// Look again at what is left of your subscriptions.
     LookAgain
+    /// Put these subscription lines away until their step changes or the window ends anew.
+    HushLimits(Vec<LimitsShut>)
     /// The key that opens a thread by its number is held: the numbers show.
     Hold
     /// Puts what you sent back into the field, one step back or forth.
@@ -750,6 +752,10 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Recent(by) => m.switches(by)
         .Lifted => { m.numbers = []; m.switched() }
         .LookAgain => { m.send("/limits/look", .None, .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
+        .HushLimits(all) => for x in all {
+            m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
+            m.limits_shut.push(x.clone())
+        }
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
