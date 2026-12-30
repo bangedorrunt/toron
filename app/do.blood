@@ -16,7 +16,7 @@ pub enum Msg {
     FileFind { text: str }
     FileAlong { by: i64 }
     Shut
-    Draft { to: To, text: str, at: u64 = 0 }
+    Draft { to: To, text: str }
     /// Look again at what is left of your subscriptions.
     LookAgain
     /// Put these subscription lines away until their step changes or the window ends anew.
@@ -216,18 +216,10 @@ pub enum Msg {
     /// Back or forth through what you looked at, and through the threads among it, which open once you let go.
     Walk { by: i64 }
     Recent { by: i64 }
-    /// The modifier is still down after the delay: draw the list.
-    RecentShow
-    /// Ctrl let go: open the chosen thread, shown or not.
-    RecentCommit
-    /// The window lost the focus or a pointer pressed before the list showed.
-    RecentCancel
     Lifted
     /// Lets the words of a new thread go.
     Discard
     /// To the clipboard; and what a link of this app leads to.
-    /// Copies a link that opens toron with the drafted words in a new thread.
-    PromptLink { to: To }
     Copy { text: str }
     /// To a file of the reader's own, by name.
     Download { text: str }
@@ -264,13 +256,9 @@ pub enum Msg {
     Find
     Seek { text: str }
     /// An `@` was typed: whatever is picked next is named there.
-    Mention { to: To, at: u64 = 0 }
+    Mention { to: To }
     /// A `/` in an empty field: what can be done from there.
     Slash { to: To }
-    /// `$` in the field offers the skills and commands written for agents.
-    Dollar { to: To, at: u64 = 0, q: str = "" }
-    /// `:name` in the field expands a local skill into the prompt.
-    Skill { to: To, name: str, at: u64 = 0 }
     Pick { by: i64 }
     Take
     TakeThis { place: Place }
@@ -367,16 +355,6 @@ fn Model.rebase(mut m: Model) {
 const TORN: str = "These words were changed elsewhere while you had them open. Saving puts yours in their place."
 
 /// `msg` with what was typed in it, when it wants that.
-/// Passes the caret's byte place to the few messages that replace a token in the field.
-fn Msg.with_caret(move msg: Msg, at: u64) -> Msg {
-    match msg {
-        .Mention { to, .. } => .Mention { to, at }
-        .Dollar { to, q, .. } => .Dollar { to, q, at }
-        .Skill { to, name, .. } => .Skill { to, name, at }
-        other => other
-    }
-}
-
 pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
     match move msg {
         .Draft { to, .. } => .Draft { to, text: value.clone() }
@@ -426,8 +404,7 @@ fn Model.go(mut m: Model, move place: Place) {
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
     m.row = .None
-    m.recent_at = .None
-    m.recent_shown = false
+    m.switcher = .None
     m.unchooses()
     m.kept.at = if m.at is .Thread { .. } { .Some(m.at.clone()) } else { .None }
     m.inside = true
@@ -818,7 +795,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         // Begun from a row's menu, a press on another takes that one too: a finger has no other key to hold.
         .Choose { place, range } => { if m.row is .Some(_) { m.choosing = true }; m.menu = .None; m.row = .None; m.rest = .None; m.chooses(place, range) }
         .Choosing => { m.menu = .None; m.choosing = true }
-        .Unchoose => { m.recent_at = .None; m.recent_shown = false; m.unchooses() }
+        .Unchoose => { m.switcher = .None; m.unchooses() }
         .Many(does) if does is .Away(true) && m.yes("sure_away") && !m.sure => m.ask(.Sure { title: "Put ${count(m.several.len(), "thread", "threads")} away?", about: "They go under Put away in the list, where you can bring them back.", yes: "Put away", does: .Many(does) }, "", false)
         .Many(does) => m.does_all(does)
         .Drag { place, by } => m.drags(place, by)
@@ -830,11 +807,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Urgent => if m.next_need() is .Some(p) { m.go(p) }
         .Walk(by) => m.walks(by)
-        .Recent(by) => m.recent_step(by)
-        .Lifted => { m.numbers = [] }
-        .RecentShow => m.recent_show()
-        .RecentCommit => m.recent_commit()
-        .RecentCancel => m.recent_cancel()
+        .Recent(by) => m.switches(by)
+        .Lifted => { m.numbers = []; m.switched() }
         .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
             m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
@@ -842,18 +816,6 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
-        .PromptLink { to } => {
-            let text = m.whole(to).trim()
-            if text != "" {
-                let (room, _) = m.about()
-                let ask = ""
-                let _ = std.url.encode_component(mut ask, text.clone())
-                let where = ""
-                let _ = std.url.encode_component(mut where, m.room_of(room).name.clone())
-                m.copies = "#ask=$ask&in=$where"
-                m.did(Undone { what: "Copied prompt link", until: 0 })
-            }
-        }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
         .Download { text } => m.hands("download $text")
         .Ref(said) => {
@@ -870,16 +832,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.slot = .Some(slot)
             m.sift = ""
             m.rail = ""
-            for h in m.offered(hub) {
-                m.list(hub, h.clone())
-                // Ask for a fresh catalog, but keep what we had until the new answer comes.
-                m.wish(hub.clone(), .Models(h.clone()))
-            }
+            for h in m.offered(hub) { m.list(hub, h) }
         }
         .Took { slot, on } => {
             // Whoever has levels to choose from stays open for that.
             let (hub, _, _) = m.slot(slot)
-            if on != "" { m.call = "Model: ${m.model_words(hub, core.bare(on.clone()))}" }
             if m.efforts(hub, on).is_empty() || m.menu != .Some(.Runs) { m.menu = .None; m.slot = .None }
             m.sift = ""
             if part_in(slot.field()) is .Some(_) { m.puts(slot, on); return }
@@ -893,7 +850,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 .Put { spot, key } => if on == "" { m.on(.Unset { spot, key }) } else { m.on(.Put { spot, key, value: on }) }
             }
         }
-        .Rail(harness) => { m.rail = harness.clone(); m.sift = ""; m.call = harness_name(harness) }
+        .Rail(harness) => { m.rail = harness; m.sift = "" }
         .Sift(text) => m.sift = text
         .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }
         .Heard(key) => {
@@ -1015,22 +972,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Way(open) => m.wish("", .Way(.Some(open)))
         .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
         .Seek(text) => m.seek(text)
-        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); next.at = at; m.find = .Some(next) }
+        .Mention(to) => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); m.find = .Some(next) }
         .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
-        .Dollar { to, at, q } => { m.files_of(); m.find = .Some(Find.skills(m, to, q, at)) }
-        .Skill { to, name, at } => {
-            let r = m.room_of(m.goes(to.clone()))
-            let all = r.files.clone()
-            for f in all { if told_of(f.clone()) is .Some((what, n)) && what == "skill" && n == name {
-                let draft = m.draft(to.clone())
-                let to_at = std.text.floor_char_boundary(draft, std.num.min(at, draft.len()))
-                if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
-                let token = to_at - name.len() - 1
-                if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
-                m.set_draft(to.clone(), "${draft[..token]}Use the skill $name. ${draft[to_at..]}")
-                return
-            } }
-        }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
             if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }
@@ -1239,23 +1182,10 @@ fn Model.seek(mut m: Model, text: str) {
 priv fn Model.take(mut m: Model, f: Find, h: Hit) {
     m.find = .None
     if f.from.clone() is .Some(to) { m.set_draft(to, "") }
-    let .Some(to) = f.into.clone() else {
-        if h.act is .Some(.Draft { to: into, text, at: put_at }) && put_at > 0 {
-            let draft = m.draft(into.clone())
-            let to_at = std.text.floor_char_boundary(draft, std.num.min(f.at, draft.len()))
-            let from = std.text.rfind(draft[..to_at], "$") ?? to_at
-            m.set_draft(into.clone(), "${draft[..from]}${text}${draft[to_at..]}")
-        } else if h.act is .Some(act) { m.on(act.clone()) } else {
-            m.go(h.place.clone())
-            // A message-match result opens the thread with its words already in that thread's find.
-            if h.seeks != "" && m.at is .Thread { .. } { m.on(.Hunt); m.on(.Within(h.seeks.clone())) }
-        }
-        return
-    }
+    let .Some(to) = f.into.clone() else { if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place.clone()) }; return }
     let text = m.draft(to)
-    let to_at = std.text.floor_char_boundary(text, std.num.min(f.at, text.len()))
-    let from = if f.at > 0 { std.text.rfind(text[..to_at], "@") ?? to_at } else { std.text.rfind(text, "@") ?? text.len() }
-    m.set_draft(to, "${text[..from]}${h.called()} ${if f.at > 0 { text[to_at..].clone() } else if from < text.len() { text[from + 1..].clone() } else { "" }}")
+    let at = std.text.rfind(text, "@") ?? text.len()
+    m.set_draft(to, "${text[..at]}${h.called()} ${if at < text.len() { text[at + 1..].clone() } else { "" }}")
 }
 
 // Keys

@@ -571,18 +571,18 @@ test "an @ names what is picked and leaves you where you were" {
     let m = started("Make it fast")?
     m.on(.New)
     m.on(.Draft { to: .New, text: "Look at @" })
-    m.on(.Mention { to: .New })
+    m.on(.Mention(.New))
     m.reply(m.out[m.out.len() - 1].id, true, "src/a.rs\nsrc/main.rs")
     m.on(.Seek("a.rs"))
     m.on(.Take)
     assert m.draft(.New) == "Look at src/a.rs " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
     m.on(.Draft { to: .New, text: "After @" })
-    m.on(.Mention { to: .New })
+    m.on(.Mention(.New))
     m.on(.TakeThis(ASKED))
     assert m.draft(.New) == "After ask 0 "
     // An agent is named by its own name, not by a thread number.
     m.on(.Draft { to: .New, text: "Tell @" })
-    m.on(.Mention { to: .New })
+    m.on(.Mention(.New))
     m.on(.Seek("bo"))
     m.on(.Take)
     assert m.draft(.New) == "Tell bo " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
@@ -780,10 +780,10 @@ test "a level is offered only where the harness names one, and goes along to the
     m.hubs[0].lists = []
     m.on(.Go(.Fresh { room: "1" }))
     m.reply(m.out[m.out.len() - 1].id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude"], panes: ["rex"], github: true }))
-    let slot = Slot.Form("model")
-    m.on(.Runs(slot.clone()))
     let asks = m.out.clone()
     for o in asks { if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "", name: "", efforts: ["low", "high"] }, core.Model { id: "opus", name: "Opus 9", efforts: ["low", "high", "xhigh"] }, core.Model { id: "sonnet", name: "Sonnet 9", efforts: ["low", "high"] }, core.Model { id: "haiku", name: "Haiku 9" }] })) } }
+    let slot = Slot.Form("model")
+    m.on(.Runs(slot.clone()))
     assert m.says("Opus 9") && m.says("Haiku 9")
     m.on(.Took { slot: slot.clone(), on: "claude:opus" })
     assert m.menu == .Some(.Runs) && m.says("Extra high")
@@ -1146,7 +1146,7 @@ test "words are found inside threads, and a slash offers what can be done from t
     let f = m.find.clone() ?? Find { text: "", hits: [] }
     assert f.hits.len() == 1 && f.hits[0].what == "lantern · It was the barometer that held everything up, on every reading."
     m.on(.Take)
-    assert m.at == .Thread { room: "1", ask: 0 } && m.within is .Some(w) && w.text == "barometer"
+    assert m.at == .Thread { room: "1", ask: 0 }
     let f = Finder.new()
     // As it is typed, and not as it was written.
     assert !f.find("I don’t know yet", "don't").is_empty() && !f.find("Fix the first\n  second line", "first second").is_empty() && !f.find("Cafe\u{301} opens", "café").is_empty() && f.find("Cafe\u{301}", "cafe").is_empty()
@@ -1161,30 +1161,6 @@ test "words are found inside threads, and a slash offers what can be done from t
     m.on(.Seek("diag"))
     m.on(.Take)
     assert m.draft(.New) == "Use the skill diagrams. " && m.find is .None
-    // A prompt link carries the drafted words and the project name for whoever opens it.
-    m.on(.Draft { to: .New, text: "Ship the queue & wait" })
-    m.on(.Slash(.New))
-    assert m.says("Copy prompt link")
-    m.on(.PromptLink { to: .New })
-    assert m.copies.starts_with("#ask=") && m.copies.contains("%26") && m.copies.contains("&in=lantern")
-    // `$` offers the skills and commands written for agents; `:name` expands a local skill.
-    m.on(.Draft { to: .New, text: "" })
-    m.on(.Dollar { to: .New, at: 0, q: "" })
-    assert m.find is .Some(f) && f.hits.len() == 1 && f.hits[0].name == "Use diagrams"
-    m.on(.Shut)
-    // Only the token at the caret is replaced; words before and behind stand.
-    m.on(.Draft { to: .New, text: "Fix the login with $ and then test" })
-    m.on(.Dollar { to: .New, at: 20, q: "d" })
-    let .Some(dollar) = m.find.clone() else { assert false }
-    assert dollar.text == "d" && dollar.hits.len() == 1
-    m.on(.Take)
-    assert m.draft(.New) == "Fix the login with Use the skill diagrams.  and then test"
-    m.on(.Draft { to: .New, text: "Please :diagrams now" })
-    m.on(.Skill { to: .New, name: "diagrams", at: 16 })
-    assert m.draft(.New) == "Please Use the skill diagrams.  now"
-    m.on(.Draft { to: .New, text: "Cost is $5, time 10:30" })
-    m.on(.Skill { to: .New, name: "nope", at: 22 })
-    assert m.draft(.New) == "Cost is $5, time 10:30"
     m.on(.Draft { to: .New, text: "/" })
     m.on(.Slash(.New))
     m.on(.Take)
@@ -1248,18 +1224,6 @@ test "a harness with more than one account shows them where a model is chosen" {
     assert m.says("Opus 9")
     assert !m.says("Haiku 9")
     assert m.says("my-model")
-    // Opening again asks for a fresh catalog without losing the old one, and says what was taken aloud.
-    m.on(.Runs(slot.clone()))
-    assert m.says("Opus 9") && m.out.any({ o => (o.body ?? "").contains("Models") })
-    assert stands_there(view(m), { e => e.attr("role") == .Some("dialog".clone()) && e.attr("aria-label") == .Some("Runs on".clone()) }) is .Some(_)
-    let .Some(shift) = m.key("mod+shift+ArrowDown") else { assert false }
-    m.on(shift)
-    assert m.sift == "" && m.call == harness_name(m.rail)
-    m.on(.Runs(slot.clone()))
-    let .Some(msg) = m.key("mod+1") else { assert false }
-    m.on(msg)
-    assert m.call.starts_with("Model:")
-    m.on(.Runs(slot.clone()))
     m.on(.Sift("son"))
     let shown = m.runs_shown(slot.clone())
     assert m.says("Sonnet 9") && shown.any({ x => x.contains("sonnet") }) && !shown.any({ x => x.contains("opus") })
@@ -1639,42 +1603,4 @@ test "a thread that was put off, and is open while something new in it comes, do
     m.log("1", 9500, .Answer { by: core.YOU, epoch: 0, ask: 1, ok: true, text: "Big" })
     let off = !m.out.any({ o => o.path == "mark" })
     assert !(off && m.is_later(m.rooms[0], [0]))
-}
-
-test "a skill pick replaces only the token at the caret, for any words around it" {
-    let m = started("Say hello")?
-    m.rooms[0].files = [".agents/skills/diagrams/SKILL.md"]
-    for (before, after) in [("Fix ", " then"), ("", ""), ("A long line: ", " and more"), ("日本語 ", " 終わり")] {
-        let text = "${before}:diagrams${after}"
-        let at = before.len() + ":diagrams".len()
-        m.on(.Draft { to: .New, text: text.clone() })
-        m.on(.Skill { to: .New, name: "diagrams", at })
-        assert m.draft(.New) == "${before}Use the skill diagrams. ${after}"
-    }
-    // A colon inside a word is no skill.
-    m.on(.Draft { to: .New, text: "10:diagrams" })
-    m.on(.Skill { to: .New, name: "diagrams", at: 11 })
-    assert m.draft(.New) == "10:diagrams"
-}
-
-test "a skill pick never traps on a text with letters of any width" {
-    let m = started("Say hello")?
-    m.rooms[0].files = [".agents/skills/diagrams/SKILL.md"]
-    let letters: Vec<str> = ["é", "語", "🙂", " ", ":", "$", "\n", "a"]
-    for i in 0..40u64 {
-        let before = letters[(i * 7 + 1) % letters.len()].clone()
-        let mid = letters[(i * 3 + 2) % letters.len()].clone()
-        let after = letters[(i * 5 + 3) % letters.len()].clone()
-        let text = "$before$mid:diagrams$after"
-        let cut = before.len() + mid.len()
-        let at = (i * 11 + 3) % (text.len() + 1)
-        m.on(.Draft { to: .New, text: text.clone() })
-        m.on(.Skill { to: .New, name: "diagrams", at })
-        let to_at = std.text.floor_char_boundary(text, std.num.min(at, text.len()))
-        let expected = if to_at >= cut + ":diagrams".len() && text[..to_at].ends_with(":diagrams")
-            && (cut == 0 || text.byte(cut - 1) == ' ' || text.byte(cut - 1) == '\n') {
-            "${text[..cut]}Use the skill diagrams. ${text[to_at..]}"
-        } else { text.clone() }
-        assert m.draft(.New) == expected
-    }
 }

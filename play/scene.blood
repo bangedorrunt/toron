@@ -84,7 +84,6 @@ priv fn all_files() -> Vec<(str, str)> {
         ("README.md", "# The example\n\nNothing here is real, but the app is.\n\n- `src/` holds what runs\n- `docs/callers.csv` who called how often\n")
         ("docs/callers.csv", "Caller,Calls,Turned away\nAnybody,\"1,204\",31\nSigned in,860,0\n")
         ("docs/look.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 120\" width=\"240\" height=\"120\"><rect width=\"240\" height=\"120\" rx=\"16\" fill=\"#0b3954\"/><circle cx=\"60\" cy=\"60\" r=\"30\" fill=\"#f2c14e\"/><path d=\"M110 80l30-40 30 40z\" fill=\"#5fad56\"/></svg>\n")
-        (".claude/skills/diagrams/SKILL.md", "# Diagrams\n\nMake a diagram of what is asked.\n")
     ]
     for t in stories() { for one in t.pieces {
         let text = ""

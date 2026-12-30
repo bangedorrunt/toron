@@ -11,11 +11,6 @@ priv fn all_tests() -> Vec<str> needs { std.sys.Host } {
             for l in read("$d/$name").split("\n") { if l.starts_with("test \"") { let rest = l["test \"".len()..].clone(); out.push(rest.split("\" {")[0].clone()) } }
         }
     }
-    for one in std.sys.Fs.list("web/tests") ?? [] {
-        let name = one.name.clone()
-        if !name.ends_with(".mjs") { continue }
-        for l in read("web/tests/$name").split("\n") { if l.starts_with("test('") { let rest = l["test('".len()..].clone(); out.push(rest.split("',")[0].clone()) } }
-    }
     out
 }
 

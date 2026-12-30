@@ -348,30 +348,22 @@ test "back and forth go through what you looked at, past what is gone" {
     assert m.at is .Settings { .. }
 }
 
-test "a shortcut chooses the last thread, its list steps and takes, and letting go commits" {
+test "a key held down leads through the last threads, and letting go opens the one" {
     let m = some_threads(["One", "Two", "Three"])?
     for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
-    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
     m.on(m.key("mod+e") ?? .Stay)
-    assert m.recent_at is .Some(_) && !m.recent_shown
-    m.on(.RecentCommit)
+    m.on(m.key("lift") ?? .Stay)
     assert m.at == at(1)
-    // The list shows after the delay, steps with Tab and Shift+Tab, and Enter takes the choice.
     m.on(.Recent(1))
-    m.on(.RecentShow)
-    assert m.recent_shown && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
-    assert m.key("mod+e") == .Some(.Recent(1)) && m.key("mod+shift+e") == .Some(.Recent(-1))
-    assert m.key("Tab") == .Some(.Recent(1)) && m.key("shift+Tab") == .Some(.Recent(-1)) && m.key("Enter") == .Some(.RecentCommit)
-    m.on(m.key("Tab") ?? .Stay)
-    let chosen = m.recent_at.clone()
-    m.on(m.key("Enter") ?? .Stay)
-    assert !m.recent_shown && m.recent_at is .None && m.at == (chosen ?? at(0))
-    // Escape cancels without switching.
-    let before = m.at.clone()
     m.on(.Recent(1))
-    assert m.key("Escape") == .Some(.RecentCancel)
-    m.on(m.key("Escape") ?? .Stay)
-    assert m.at == before && m.recent_at is .None
+    m.on(.Lifted)
+    assert m.at == at(0)
+    // Escape stays where you are, and one thread alone has nowhere to go.
+    m.on(.Recent(1))
+    assert m.key("Escape") == .Some(.Unchoose)
+    m.on(.Unchoose)
+    m.on(m.key("lift") ?? .Stay)
+    assert m.at == at(0)
 }
 
 test "the finder has everything that the menus and the settings do" {
@@ -483,10 +475,6 @@ test "messages are found by all of the words in them, whole ones first, and in q
         ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
         // A phrase starts only where no letter stands right before it, even when its first word is punctuation.
         (" ’s- ofde’s```\n- de```\n.JSON.schemain", "- ofde’s```", WHOLE)
-        // Signs and CJK punctuation are word gaps; signs below U+2600 are not, and full-width letters fold.
-        ("。test", "test", WHOLE), ("「test」", "test", WHOLE), ("©test", "tes", BEGINS_WORD)
-        ("⌘test", "tes", BEGINS_WORD), ("Ａ Tes", "Tes a", WHOLE), ("# ⌘te👍#", "👍 ⌘te #", WHOLE)
-        ("7cafe2Ａ", "caf", BEGINS_WORD)
     ] {
         let got = 0u64
         if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }

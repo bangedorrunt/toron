@@ -9,7 +9,7 @@ enum Sort { Other, Symbol, Small, Big, Digit, Letter }
 
 /// One letter of a text without its accents, as it stands there with them, and the bytes that it takes.
 @derive(Copy)
-struct Rune { c: u32, full: u32, sort: Sort, from: u64, to: u64, unit: u64 }
+struct Rune { c: u32, full: u32, sort: Sort, from: u64, to: u64 }
 
 /// What you look for: its words, the longest-lived first, and whether they have to stand together.
 struct Sought { words: Vec<Vec<Rune>>, exact: bool }
@@ -28,23 +28,10 @@ const NEAR_BY: u64 = 60
 /// The most room between two words that stand together.
 const GAP: u64 = 16
 
-
-/// Unicode category So (Symbol, other), as exact ranges from UnicodeData.
-priv const SO: [(u32, u32); 185] = [(0xa6u32, 0xa6u32), (0xa9u32, 0xa9u32), (0xaeu32, 0xaeu32), (0xb0u32, 0xb0u32), (0x482u32, 0x482u32), (0x58du32, 0x58eu32), (0x60eu32, 0x60fu32), (0x6deu32, 0x6deu32), (0x6e9u32, 0x6e9u32), (0x6fdu32, 0x6feu32), (0x7f6u32, 0x7f6u32), (0x9fau32, 0x9fau32), (0xb70u32, 0xb70u32), (0xbf3u32, 0xbf8u32), (0xbfau32, 0xbfau32), (0xc7fu32, 0xc7fu32), (0xd4fu32, 0xd4fu32), (0xd79u32, 0xd79u32), (0xf01u32, 0xf03u32), (0xf13u32, 0xf13u32), (0xf15u32, 0xf17u32), (0xf1au32, 0xf1fu32), (0xf34u32, 0xf34u32), (0xf36u32, 0xf36u32), (0xf38u32, 0xf38u32), (0xfbeu32, 0xfc5u32), (0xfc7u32, 0xfccu32), (0xfceu32, 0xfcfu32), (0xfd5u32, 0xfd8u32), (0x109eu32, 0x109fu32), (0x1390u32, 0x1399u32), (0x166du32, 0x166du32), (0x1940u32, 0x1940u32), (0x19deu32, 0x19ffu32), (0x1b61u32, 0x1b6au32), (0x1b74u32, 0x1b7cu32), (0x2100u32, 0x2101u32), (0x2103u32, 0x2106u32), (0x2108u32, 0x2109u32), (0x2114u32, 0x2114u32), (0x2116u32, 0x2117u32), (0x211eu32, 0x2123u32), (0x2125u32, 0x2125u32), (0x2127u32, 0x2127u32), (0x2129u32, 0x2129u32), (0x212eu32, 0x212eu32), (0x213au32, 0x213bu32), (0x214au32, 0x214au32), (0x214cu32, 0x214du32), (0x214fu32, 0x214fu32), (0x218au32, 0x218bu32), (0x2195u32, 0x2199u32), (0x219cu32, 0x219fu32), (0x21a1u32, 0x21a2u32), (0x21a4u32, 0x21a5u32), (0x21a7u32, 0x21adu32), (0x21afu32, 0x21cdu32), (0x21d0u32, 0x21d1u32), (0x21d3u32, 0x21d3u32), (0x21d5u32, 0x21f3u32), (0x2300u32, 0x2307u32), (0x230cu32, 0x231fu32), (0x2322u32, 0x2328u32), (0x232bu32, 0x237bu32), (0x237du32, 0x239au32), (0x23b4u32, 0x23dbu32), (0x23e2u32, 0x2426u32), (0x2440u32, 0x244au32), (0x249cu32, 0x24e9u32), (0x2500u32, 0x25b6u32), (0x25b8u32, 0x25c0u32), (0x25c2u32, 0x25f7u32), (0x2600u32, 0x266eu32), (0x2670u32, 0x2767u32), (0x2794u32, 0x27bfu32), (0x2800u32, 0x28ffu32), (0x2b00u32, 0x2b2fu32), (0x2b45u32, 0x2b46u32), (0x2b4du32, 0x2b73u32), (0x2b76u32, 0x2b95u32), (0x2b97u32, 0x2bffu32), (0x2ce5u32, 0x2ceau32), (0x2e50u32, 0x2e51u32), (0x2e80u32, 0x2e99u32), (0x2e9bu32, 0x2ef3u32), (0x2f00u32, 0x2fd5u32), (0x2ff0u32, 0x2fffu32), (0x3004u32, 0x3004u32), (0x3012u32, 0x3013u32), (0x3020u32, 0x3020u32), (0x3036u32, 0x3037u32), (0x303eu32, 0x303fu32), (0x3190u32, 0x3191u32), (0x3196u32, 0x319fu32), (0x31c0u32, 0x31e3u32), (0x31efu32, 0x31efu32), (0x3200u32, 0x321eu32), (0x322au32, 0x3247u32), (0x3250u32, 0x3250u32), (0x3260u32, 0x327fu32), (0x328au32, 0x32b0u32), (0x32c0u32, 0x33ffu32), (0x4dc0u32, 0x4dffu32), (0xa490u32, 0xa4c6u32), (0xa828u32, 0xa82bu32), (0xa836u32, 0xa837u32), (0xa839u32, 0xa839u32), (0xaa77u32, 0xaa79u32), (0xfd40u32, 0xfd4fu32), (0xfdcfu32, 0xfdcfu32), (0xfdfdu32, 0xfdffu32), (0xffe4u32, 0xffe4u32), (0xffe8u32, 0xffe8u32), (0xffedu32, 0xffeeu32), (0xfffcu32, 0xfffdu32), (0x10137u32, 0x1013fu32), (0x10179u32, 0x10189u32), (0x1018cu32, 0x1018eu32), (0x10190u32, 0x1019cu32), (0x101a0u32, 0x101a0u32), (0x101d0u32, 0x101fcu32), (0x10877u32, 0x10878u32), (0x10ac8u32, 0x10ac8u32), (0x1173fu32, 0x1173fu32), (0x11fd5u32, 0x11fdcu32), (0x11fe1u32, 0x11ff1u32), (0x16b3cu32, 0x16b3fu32), (0x16b45u32, 0x16b45u32), (0x1bc9cu32, 0x1bc9cu32), (0x1cf50u32, 0x1cfc3u32), (0x1d000u32, 0x1d0f5u32), (0x1d100u32, 0x1d126u32), (0x1d129u32, 0x1d164u32), (0x1d16au32, 0x1d16cu32), (0x1d183u32, 0x1d184u32), (0x1d18cu32, 0x1d1a9u32), (0x1d1aeu32, 0x1d1eau32), (0x1d200u32, 0x1d241u32), (0x1d245u32, 0x1d245u32), (0x1d300u32, 0x1d356u32), (0x1d800u32, 0x1d9ffu32), (0x1da37u32, 0x1da3au32), (0x1da6du32, 0x1da74u32), (0x1da76u32, 0x1da83u32), (0x1da85u32, 0x1da86u32), (0x1e14fu32, 0x1e14fu32), (0x1ecacu32, 0x1ecacu32), (0x1ed2eu32, 0x1ed2eu32), (0x1f000u32, 0x1f02bu32), (0x1f030u32, 0x1f093u32), (0x1f0a0u32, 0x1f0aeu32), (0x1f0b1u32, 0x1f0bfu32), (0x1f0c1u32, 0x1f0cfu32), (0x1f0d1u32, 0x1f0f5u32), (0x1f10du32, 0x1f1adu32), (0x1f1e6u32, 0x1f202u32), (0x1f210u32, 0x1f23bu32), (0x1f240u32, 0x1f248u32), (0x1f250u32, 0x1f251u32), (0x1f260u32, 0x1f265u32), (0x1f300u32, 0x1f3fau32), (0x1f400u32, 0x1f6d7u32), (0x1f6dcu32, 0x1f6ecu32), (0x1f6f0u32, 0x1f6fcu32), (0x1f700u32, 0x1f776u32), (0x1f77bu32, 0x1f7d9u32), (0x1f7e0u32, 0x1f7ebu32), (0x1f7f0u32, 0x1f7f0u32), (0x1f800u32, 0x1f80bu32), (0x1f810u32, 0x1f847u32), (0x1f850u32, 0x1f859u32), (0x1f860u32, 0x1f887u32), (0x1f890u32, 0x1f8adu32), (0x1f8b0u32, 0x1f8b1u32), (0x1f900u32, 0x1fa53u32), (0x1fa60u32, 0x1fa6du32), (0x1fa70u32, 0x1fa7cu32), (0x1fa80u32, 0x1fa88u32), (0x1fa90u32, 0x1fabdu32), (0x1fabfu32, 0x1fac5u32), (0x1faceu32, 0x1fadbu32), (0x1fae0u32, 0x1fae8u32), (0x1faf0u32, 0x1faf8u32), (0x1fb00u32, 0x1fb92u32), (0x1fb94u32, 0x1fbcau32)]
-priv fn is_symbol(ch: u32) -> bool {
-    if ch < 0xa6u32 { return false }
-    for (from, to) in SO {
-        if from > ch { return false }
-        if ch <= to { return true }
-    }
-    false
-}
-
 fn sort_of(ch: u32) -> Sort {
     let c = std.text.Char(ch)
     if ch >= '0' && ch <= '9' { return .Digit }
-    // A sign on a supplementary plane is two UTF-16 halves, neither a letter nor \p{So} in t3code.
-    if !std.text.is_alphabetic(c) { return if ch < 0x10000 && is_symbol(ch) { .Symbol } else { .Other } }
+    if !std.text.is_alphabetic(c) { return if ch >= 0x2600 { .Symbol } else { .Other } }
     if std.text.lower_char(c) != c { .Big } else if std.text.upper_char(c) != c { .Small } else { .Letter }
 }
 
@@ -52,26 +39,16 @@ fn sort_of(ch: u32) -> Sort {
 fn Finder.runes(f: Finder, s: str) -> Vec<Rune> {
     let out: Vec<Rune> = []
     let at: u64 = 0
-    let unit: u64 = 0
     for ch in s.chars() {
         let c: u32 = ch
         let size = size_of(c)
         // An accent belongs to the letter before it.
         if mark(c) && !out.is_empty() && out[out.len() - 1].sort != .Other { let n = out.len() - 1; out[n].to = at + size; out[n].full = out[n].full.wrapping_mul(31).wrapping_add(c); at += size; continue }
-        let lower: u32 = match c {
-            0x130 => 0x69, 0x3c2 => 0x3c3, 0x2018 | 0x2019 => 0x27,
-            _ => { let l: u32 = std.text.lower_char(ch); l }
-        }
-        let full = if c == 0x2018 || c == 0x2019 { c } else { lower }
-        let low: u32 = match lower {
-            _ if lower >= 0xff21 && lower <= 0xff3a => lower - 0xfec0,
-            _ if lower >= 0xff01 && lower <= 0xff5e => lower - 0xfee0,
-            _ => lower
-        }
+        let low: u32 = match c { 0x130 => 0x69, 0x3c2 => 0x3c3, 0x2018 | 0x2019 => 0x27, _ => { let l: u32 = std.text.lower_char(ch); l } }
+        let full = if c == 0x2018 || c == 0x2019 { c } else { low }
         if f.apart.get_cloned(low) is .Some(cs) && !cs.is_empty() && cs[1..].all({ x => mark(x) }) { low = cs[0] }
-        out.push(Rune { c: low, full, sort: sort_of(c), from: at, to: at + size, unit })
+        out.push(Rune { c: low, full, sort: sort_of(c), from: at, to: at + size })
         at += size
-        unit += if c > 0xffff { 2 } else { 1 }
     }
     out
 }
@@ -88,7 +65,7 @@ fn begins_word(t: Vec<Rune>, i: u64) -> bool {
     let was = t[i - 1]
     // “Julius’s” is one word, even with a curly apostrophe.
     if was.c == 0x27 && i > 1 && word_char(t[i - 2].sort) { return false }
-    if !word_char(was.sort) { return true }
+    if was.sort == .Other { return true }
     if far_east(t[i].c) { return true }
     was.sort == .Small && here == .Big
         || was.sort == .Big && here == .Big && i + 1 < t.len() && t[i + 1].sort == .Small
@@ -168,30 +145,21 @@ fn Sought.together(s: Sought, t: Vec<Rune>) -> Option<u64> {
     .None
 }
 
-/// The shortest stretch that has one place of each: where it begins in bytes, and how many UTF-16 units wide it is.
-fn shortest(t: Vec<Rune>, places: Vec<Vec<u64>>) -> (u64, u64) {
-    if places.all({ w => w.len() == 1 }) {
-        let first = places[0][0]
-        let last = first
-        for w in places {
-            if w[0] < first { first = w[0] }
-            if w[0] > last { last = w[0] }
-        }
-        return (t[first].from, t[last].unit - t[first].unit)
-    }
-    let all: Vec<(u64, u64, u64)> = []
-    for w in 0..places.len() { for at in places[w] { all.push((t[at].unit, t[at].from, w)) } }
+/// The shortest stretch that has one place of each: where it begins, and how long it is.
+fn shortest(places: Vec<Vec<u64>>) -> (u64, u64) {
+    let all: Vec<(u64, u64)> = []
+    for w in 0..places.len() { for at in places[w] { all.push((at, w)) } }
     all.sort()
     let count = [0u64 for _ in 0..places.len()]
     let have: u64 = 0
     let left: u64 = 0
-    let best = (all[0].1, 0xffff_ffff_ffffu64)
-    for (at, byte, w) in all {
+    let best = (all[0].0, 0xffff_ffff_ffffu64)
+    for (at, w) in all {
         if count[w] == 0 { have += 1 }
         count[w] += 1
         while have == places.len() {
-            let (first, first_byte, v) = all[left]
-            if at - first < best.1 { best = (first_byte, at - first) }
+            let (first, v) = all[left]
+            if at - first < best.1 { best = (first, at - first) }
             count[v] -= 1
             if count[v] == 0 { have -= 1 }
             left += 1
@@ -237,13 +205,13 @@ pub fn Finder.fits(f: Finder, text: str, s: Sought) -> Option<Fit> {
     }
     if s.together(t) is .Some(i) { return .Some(Fit { quality: quality + TOGETHER, at: t[i].from }) }
     if s.exact && (s.words.len() > 1 || quality < WHOLE) { return .None }
-    let (near_at, _) = shortest(t, long)
+    let (near_at, _) = shortest(long)
     let several = long.len() > 1
     let some_short = !short.is_empty()
     let all = long
     for x in move short { all.push(x) }
-    let (at, wide) = shortest(t, all)
+    let (at, wide) = shortest(all)
     let near_bonus = several && wide <= NEAR_BY
     let use_near = some_short && several && wide > NEAR_BY
-    .Some(Fit { quality: if near_bonus { quality + NEAR } else { quality }, at: if use_near { near_at } else { at } })
+    .Some(Fit { quality: if near_bonus { quality + NEAR } else { quality }, at: t[if use_near { near_at } else { at }].from })
 }
