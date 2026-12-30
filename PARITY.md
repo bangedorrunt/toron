@@ -12,7 +12,7 @@ when all are answered, and 2 when it could not look. `PARITY-core.md` beside thi
 code (`core`, `rows` or `left out` with the reason); `PARITY-core-answers.md` holds one answer by full commit id (`ask`, `ours` or
 `left out`, with the reason). Add `--answered` to see the answered ones too.
 
-Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
+Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 53.
 
 ## The list of threads, and the finder
 
@@ -206,7 +206,7 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | A project's name, color and place | there | t3code picks an icon from a library; in toron a project shows its own initials in a color you choose or one of its own, or a small PNG you made of what you chose, and its place is its folder | ProjectIconPickerDialog | “a project shows its picture, and only one that toron made of what you chose”<br>“a project's name, color and place are its letters, dye and folder, with no icon library” |
 | Things to run by a press | there |  | ProjectActionsSettings | “a button for each thing to run, which runs it in a pane beside the thread” |
 | Keys kept for a project | there, its own way | blanked out where a command prints them | SecretsSettings | “something like a key stays out: of what is sent, of this browser, and by name in the words”<br>“a kept key is there for commands, and blanked out where one prints it” |
-| What is wrong, and how much is stored | there |  | DiagnosticsSettings | “how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press” |
+| What is wrong, and how much is stored | there | toron’s health page: what is wrong on top, what each agent takes, and what is stored; not t3code’s diagnostics tree | DiagnosticsSettings | “how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press” |
 | A newer toron, seen and taken from the app | there |  | UpdateEverythingDialog | “a newer toron is looked for, got and taken back from the page, which shows how far it is” |
 
 ## Usage
@@ -237,7 +237,7 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | Automations: days, intervals, once, cron, places, one thread or new, plan first, made up for, history | there | the same times as t3code on 240,000 random days, but for the hour that clocks leave out in spring | ScheduledTasksSettings | “an automation is made, started by hand, paused, changed and deleted”<br>“through a whole year every day has its run, and no time has two”<br>“no more in a day than you want, and what was missed only if you want it” |
 | Started from outside by an address | left out | needs a public address; toron asks GitHub itself | webhooks |  |
 | A run that found nothing puts itself away | there, its own way | it leaves its thread as it was instead of putting it away; and one that keeps failing stops and asks you | Quiet runs | “an automation that found nothing is out of the way at once, and leaves what it told you before as it was”<br>“an automation that found nothing is no news, and one that failed, landed something or asked you is”<br>“an automation that keeps failing stops and asks you once, and goes on when you say so” |
-| Workflows | there, its own way | in Markdown, with your yes and waits | workflows | “a workflow is written, run and followed in its thread”<br>“a workflow: a word of its captain, a script, your say, and what each came to goes on to the next” |
+| Workflows | there, its own way | a recipe in Markdown that the captain and scripts go through, not t3code’s TypeScript engine: no pools and no child runs, because everything goes into one log under one set of rules, and the recipe is model-checked | workflows | “a workflow is written, run and followed in its thread”<br>“a workflow: a word of its captain, a script, your say, and what each came to goes on to the next” |
 | A terminal of your own, a browser, phones to try on | left out | Rex is your terminal; browser and phones were left out on December 23 | ThreadTerminalDrawer, preview, device |  |
 | Sends its makers how it is used | left out | toron sends nothing anywhere | TelemetrySettings |  |
 | Pages for pull requests and issues | left out | later, if you want them | components/pullRequest, issue |  |
@@ -315,12 +315,13 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | One program for one home, also when two start at once | there |  | loopbackClaim, serverOwnership | “two that bring toron up at once leave one app, and both find it”<br>“SC-25 one toron for a repository, from a folder in it and from a linked worktree” |
 | Starts when you sign in, and again when it dies | there |  | bootService | “what a sign-in starts is what was asked for, whatever the folder is called” |
 | Keeps the machine awake while somebody works | there | off until you want it | KeepAwake | “the machine stays awake while somebody works, when you want that, and only then” |
-| Whether all it needs is there | there |  | t3 doctor | “toron doctor says what a machine lacks” |
+| Whether all it needs is there | there | tells what a machine lacks (git, panes, harnesses, versions); t3code's command also tidies its database, toron has no database to tidy | t3 doctor | “toron doctor says what a machine lacks” |
 | What it does and what went wrong is written down | there |  | serverLogger, trace file | “what toron did and what it turned away is written down, for the app and for each project”<br>“what toron writes down about itself has a line each, and never takes more than two files” |
 | How busy the machine is, and what each agent's programs take | there |  | ProcessDiagnostics, HostResources | “how a machine is is read from what its own programs print, on Linux and on a Mac”<br>“what an agent takes is what all its programs take together, and nobody else's” |
 | How much is stored, and what of it can go | there |  | getDatabaseStorage, DatabaseMaintenance | “how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press” |
+| A process tree with Kill, CPU history, and traces | left out | the agents’ programs are in their panes, seen and ended there; traces are t3code’s own debugging | DiagnosticsSettings, processViewer, traceExport |  |
 | Letting go of what agents did, but not of what was said | left out | what an agent did goes with its session, and the record itself stays | tool call cleanup |  |
-| A newer toron is found, fetched, tried, and taken back when it does not come up | there |  | selfUpdate, serviceLauncher | “a newer toron is fetched, tried, and there from then on, with your projects, and goes back when you say so”<br>“a newer toron that came damaged, does not run, can't read your projects or does not come up changes nothing” |
+| A newer toron is found, fetched, tried, and taken back when it does not come up | there | you press Look for a newer one; unlike t3code nothing is fetched by the hour | selfUpdate, serviceLauncher | “a newer toron is fetched, tried, and there from then on, with your projects, and goes back when you say so”<br>“a newer toron that came damaged, does not run, can't read your projects or does not come up changes nothing” |
 | Sends traces and counts elsewhere | left out | toron sends nothing anywhere | OTLP, AnalyticsService |  |
 | Settings as a file that you edit by hand | left out | one place to set a thing, so that no two can differ | settings.json, keybindings.json |  |
 | What an administrator sets for many people | left out | for one person | ManagedPolicy |  |
@@ -351,16 +352,16 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | Times by the clocks of a place, also when those change | there |  | Schedule, HostTimeZone | “the hour on the wall stays, whatever the clocks do”<br>“a time that comes twice counts the first time, unless it is for every hour”<br>“a routine is due by the clocks it was given, and one that is changed keeps its turn” |
 | One made up for after sleep, never two at once | there |  | ScheduledTaskService | “a routine asks when its time has come, one at a time, and no time twice”<br>“SC-24 what comes back by the clock and was missed comes once” |
 | A script decides whether there is anything to do before an agent is woken | there, its own way | a script that can't even be started is a failure that you hear of, and not a silent no | gate script | “an automation whose script says that there is nothing to do wakes nobody, and without its word nobody is woken either”<br>“the script of an automation is asked in the project's folder at its time, with its keys, and what it says goes”<br>“a script that was cut off with toron is asked again” |
-| Workflows that go on where they were | there |  | workflows.* | “whatever happens to a run in whatever order, no step is done twice and none gets lost”<br>“scripts hand on what they say and leave, and a toron that dies beside one finds it done once” |
-| Something on GitHub starts one | there |  | webhooks | “GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts” |
+| Workflows that go on where they were | there | a recipe in Markdown with no pools or child runs: each step is an ask in the one log, so a restarted toron finds what it did once and goes on; not t3code’s TypeScript engine | workflows.* | “whatever happens to a run in whatever order, no step is done twice and none gets lost”<br>“scripts hand on what they say and leave, and a toron that dies beside one finds it done once” |
+| Something on GitHub starts one | there | toron asks GitHub with your own sign-in, so no public address is needed; t3code's receiver needs one | webhooks | “GitHub: a word of ours starts the captain, a stranger's comes to you first, and nothing from before counts” |
 | Threads put themselves away | there |  | ThreadSettlementService | “a finished thread goes out of the way after as long as you said, unless you brought it back” |
-| An agent sets an automation for you, or changes one | there | a captain proposes it, and it is set at your yes | MCP schedule_task | “an agent asks for a key and for an automation, and you say yes or no on a card”<br>“an agent asks for a key and gets it past the conversation, and an automation it proposes is set when you say so” |
+| An agent sets an automation for you, or changes one | there | only a proposal on a card that you say yes to; t3code sets it at once. On purpose: nothing changes your routines without your word | MCP schedule_task | “an agent asks for a key and for an automation, and you say yes or no on a card”<br>“an agent asks for a key and gets it past the conversation, and an automation it proposes is set when you say so” |
 
 ## Harnesses and their tools
 
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
-| Which are there, which version, signed in or not, without starting anything | there |  | ProviderRegistry, passive probes | “a version is found however a program puts it” |
+| Which are there, which version, signed in or not, without starting anything | there | t3code’s probe starts agent sessions; toron asks `--version` and the harness’s own status, and starts no session | ProviderRegistry, passive probes | “a version is found however a program puts it”<br>“looking for a harness asks its version and status without starting a session” |
 | Their models, as they name them, with what each can | there |  | model catalogs | “each harness's own list is read as it writes it” |
 | Signing in to one from the app | there | Claude Code, in its three ways. OpenCode and Pi ask in their pane | provider.auth.* | “you sign in to Claude Code from the app: its own page is shown, and what that gives you goes back to it”<br>“somebody signs in from the page: its address, its code, a field for what comes back, and then it goes on” |
 | Puts them on your machine, or updates them | left out | it changes your machine; versions show | provider.install, updateProvider |  |
@@ -370,7 +371,7 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | Tools of toron for its agents: ask, answer, read, change, send | there |  | OrchestratorMcpService | “every tool is on offer, with what it takes” |
 | Tools to drive a browser, a phone or widgets on a home screen | left out | Rex and your own servers do that | preview, device, homeWidgets |  |
 | An agent shows a page or a chart that it made | there, its own way | in its answer, where every harness can write it, and not by a tool of toron | HTML toolkit | “a small page in an answer comes behind a wall, and only to you” |
-| From a terminal: all that the app can | there |  | t3 cli | “the terminal inbox shows what needs you, and a key answers it” |
+| From a terminal: the inbox | there | read, answer and decide what needs you from a terminal, not all that the app can do | t3 cli | “the terminal inbox shows what needs you, and a key answers it” |
 
 ## Only in toron
 
