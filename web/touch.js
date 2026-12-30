@@ -64,12 +64,12 @@ export function moves(root, app) {
   // One measured height for the box at the bottom, so the arrow, "aloud", the fade and the room at
   // the end all stay clear of it whether there is a line above the field or a long one in it.
   const box_h = () => {
-    const box = document.querySelector('.compose')
+    const box = document.querySelector?.('.compose')
     if (box) document.documentElement.style.setProperty('--compose-h', Math.round(box.getBoundingClientRect().height) + 'px')
   }
   let box_seen = null, box_watch = null
   const watch_box = () => {
-    const box = document.querySelector('.compose')
+    const box = document.querySelector?.('.compose')
     if (box === box_seen) return
     box_seen = box
     box_watch?.disconnect()
