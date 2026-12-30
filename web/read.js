@@ -17,24 +17,41 @@ export function reads(root, app, move) {
     if (go) { go.focus({ preventScroll: true }); ev.preventDefault() }
     else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
   }, true)
-  // Held PageUp/PageDown scroll the timeline a page at a time, then keep going while held.
+  // PageUp/PageDown take one eased page of the timeline, then keep going evenly while held.
   let paging = null
   addEventListener('keydown', ev => {
-    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.isComposing) return
-    const chat = $('.chat')
-    if (!chat || chat.scrollHeight <= chat.clientHeight) return
-    const comp = $('.comp textarea'), by = ev.key === 'PageDown' ? 1 : -1
-    const step = Math.max(40, chat.clientHeight - 36 - (comp?.offsetHeight ?? 0))
-    paging = { by, step, from: chat.scrollTop, at: Date.now() }
-    const go = () => {
-      if (!paging || !chat.isConnected) return
-      const held = Date.now() - paging.at
-      chat.scrollTop = paging.from + paging.by * paging.step * Math.min(3, 1 + held / 200)
-      if (held < 400 && (paging.by > 0 ? chat.scrollTop < chat.scrollHeight - chat.clientHeight : chat.scrollTop > 0)) requestAnimationFrame(go)
+    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.repeat || ev.isComposing || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+    const chat = $('.chat'), box = $('.comp textarea')
+    if (!chat || $('.dlg, .veil, .menu')) return
+    const active = document.activeElement
+    if (active && active !== document.body && !active.closest?.('.chat') && !(active === box && box.value === '')) return
+    if (box && box.value !== '' && box.scrollHeight > box.clientHeight) return
+    const by = ev.key === 'PageDown' ? 1 : -1, max = chat.scrollHeight - chat.clientHeight
+    if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
+    ev.preventDefault()
+    if (paging?.key === ev.key) return
+    paging = { key: ev.key, raf: 0 }
+    const dist = Math.max(0, chat.clientHeight - 36 - (box?.offsetHeight ?? 0)), start = chat.scrollTop
+    const began = performance.now(), calm = move.calm()
+    let last = began
+    const step = now => {
+      if (!paging || paging.key !== ev.key) return
+      const elapsed = now - began
+      if (elapsed < 150) {
+        const p = Math.min(1, elapsed / 150), eased = calm ? 1 : p * p * (3 - 2 * p)
+        chat.scrollTop = start + by * dist * eased
+      } else {
+        const mult = 1 + Math.min(1, (elapsed - 150) / 400)
+        chat.scrollTop += by * (dist / 150) * mult * Math.min(16, now - last)
+      }
+      last = now
+      if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) paging.raf = requestAnimationFrame(step)
+      else paging = null
     }
-    go(); ev.preventDefault()
+    paging.raf = requestAnimationFrame(step)
   })
   addEventListener('keyup', ev => { if (ev.key === 'PageUp' || ev.key === 'PageDown') paging = null })
+  addEventListener('blur', () => { paging = null })
   addEventListener('blur', () => { paging = null })
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)

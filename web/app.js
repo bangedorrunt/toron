@@ -250,7 +250,7 @@ export function listen(root, app) {
       if (next !== undefined && app.event('wide', e, String(next))) return ev.preventDefault()
     }
     // Page keys and Home reach the timeline when the composer is empty, not the caret in a field.
-    if (!mod && !ev.altKey && !ev.shiftKey && ['PageUp', 'PageDown', 'Home'].includes(ev.key) && (!typing || box && box.value === '') && app.event('key', null, ev.key)) return ev.preventDefault()
+    if (ev.key === 'Home' && !mod && !ev.altKey && !ev.shiftKey && (!typing || box && box.value === '') && app.event('key', null, 'Home')) return ev.preventDefault()
     // Selected words in a message start find with those words; without them the key is recent threads.
     if (key === 'mod+e' && !typing && !ev.shiftKey && !ev.altKey) {
       const s = getSelection(), picked = s?.toString().replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
