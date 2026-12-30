@@ -491,3 +491,47 @@ test "all eight mixes of match case, whole word and pattern find the same words 
     let (one, _) = app.found_at("màu", core.Sought { text: "mà", word: true })
     assert one.is_empty()
 }
+
+test "a large file falls back to pages, with next and earlier through the log" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Look { path: "big.txt", line: 0 })
+    let first = m.asked[m.asked.len() - 1].0
+    m.reply(first, false, "big.txt is too big to show")
+    let ask = m.last().body ?? ""
+    assert m.last().path == "p/1/code" && ask.contains("\"path\":\"big.txt\"") && ask.contains("\"from\":0")
+    let second = m.asked[m.asked.len() - 1].0
+    let page = std.json.encode(FilePage { path: "big.txt", from: 0, total: 1200, text: "one\ntwo\n", more: true })
+    m.reply(second, true, page)
+    assert m.file_page is .Some(p) && p.total == 1200 && p.more
+    let body = read_all(el("div", "", file_body(m, m.room_of("1"), "big.txt", 0)))
+    assert body.contains("1200 lines") && body.contains("Next") && body.contains("one") && body.contains("two")
+    m.on(.Page(1))
+    assert (m.last().body ?? "").contains("\"from\":500")
+}
+
+test "find in a rendered Markdown file shows the count and steps through highlighted ranges" {
+    let m = some_said([("Do it", "Done")])?
+    m.at = .File { room: "1", path: "README.md", line: 0 }
+    m.body = .Some(("README.md", "# Hello word
+A word again"))
+    m.on(.FileFind("word"))
+    let shown = read_all(el("div", "", file_body(m, m.room_of("1"), "README.md", 0)))
+    let first = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("md")
+    assert shown.contains("1/2") && (first[0].attr("html") ?? "").contains("<mark class=on>")
+    m.on(.FileAlong(1))
+    let shown2 = read_all(el("div", "", file_body(m, m.room_of("1"), "README.md", 0)))
+    let second = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("md")
+    assert shown2.contains("2/2") && (second[0].attr("html") ?? "").contains("<mark class=on>")
+    m.on(.FileFind(""))
+    let gone = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("within")
+    assert gone.is_empty()
+}
+
+test "closing the panel marks the collapsed side inert and signals focus back" {
+    let m = some_said([("Do it", "Done")])?
+    m.panel = true
+    m.on(.Panel)
+    assert !m.panel && m.hand == "closed panel"
+    let side = view(m).all_of("beside")
+    assert side.len() == 1 && side[0].attr("inert") == .Some("")
+}

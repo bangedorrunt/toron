@@ -224,3 +224,73 @@ pub fn kept(house: str, path: str) -> Option<str> {
     let name = path[house.len() + 7..].clone()
     if name == "" || name.contains("/") { .None } else { .Some(name) }
 }
+
+@derive(std.Json)
+struct CodeAsk { path: str, from: u64 = 0, count: u64 = 500 }
+
+/// One page of lines from a text file, read from a blob streamed to disk so even 200 MB never sits in memory.
+@derive(std.Json)
+pub struct CodePage { pub path: str, pub from: u64, pub total: u64, pub text: str, pub more: bool = false }
+
+/// The most lines in one page, and the most bytes of one line.
+priv const PAGE_LINES: u64 = 500
+priv const LINE_BYTES: u64 = LINE_MOST
+
+pub fn code_page(repo: str, house: str, path: str, from: u64, count: u64) -> CodePage needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    let rev = tip_of(repo, house)
+    let what = if path.len() > 41 && path[40..].starts_with(":") && is_commit(path[..40].clone()) { path.clone() } else { "$rev:$path" }
+    let size = std.text.parse_u64(git(repo, ["cat-file", "-s", what.clone()])?) ?? 0
+    if size > 200_000_000 { fail Refused { why: "$path is too big to show" } }
+    let _ = try std.sys.Fs.make_dir_all("$house/run")
+    let at = "$house/run/code-$rev"
+    let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", what.clone()])
+    cmd.stdout = .File { path: at.clone() }
+    let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let fd = std.sys.Fs.open(at.clone(), .Read) catch { _ => fail Refused { why: "git does not give $path" } }
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let lines = from + std.num.min(count, PAGE_LINES)
+    let seen = 0u64
+    let total = 0u64
+    let text = ""
+    let line: Vec<u8> = []
+    let offset = 0u64
+    let eof = false
+    let cut = false
+    while !eof && seen < lines {
+        let got = std.sys.Fs.read_at(fd, offset, buf.cap(), mut buf) catch { _ => 0 }
+        if got == 0 { eof = true; break }
+        let i = 0u64
+        while i < got {
+            let b = buf.view_of()[i]
+            if b == '\n' {
+                total += 1
+                if seen >= from && seen < lines {
+                    let shown = line[..std.num.min(line.len(), LINE_BYTES)]
+                    text.push(std.text.from_utf8_lossy(shown))
+                    text.push("\n")
+                }
+                if seen >= from && line.len() > LINE_BYTES { cut = true }
+                line = []
+                seen += 1
+                if seen >= lines { break }
+            } else if line.len() <= LINE_BYTES { line.push(b) }
+            else if seen >= from { cut = true }
+            i += 1
+        }
+        buf.clear()
+        offset += got
+    }
+    // Count remaining lines without keeping them, so the viewer knows how many there are.
+    while !eof {
+        let got = std.sys.Fs.read_at(fd, offset, buf.cap(), mut buf) catch { _ => 0 }
+        if got == 0 { break }
+        let i = 0u64
+        while i < got { if buf.view_of()[i] == '\n' { total += 1 }; i += 1 }
+        buf.clear()
+        offset += got
+    }
+    let _ = std.sys.Fs.close_quiet(move fd)
+    let _ = try std.sys.Fs.remove(at)
+    if made is .None { fail Refused { why: "git does not give $path" } }
+    CodePage { path: path.clone(), from, total, text, more: from + std.num.min(count, PAGE_LINES) < total || cut }
+}

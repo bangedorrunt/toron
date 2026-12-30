@@ -255,6 +255,10 @@ pub struct Model {
     line: Option<Lines> = .None
     /// What is in the file on the screen, or what the commit there says and changes.
     body: Option<(str, str)> = .None
+    /// One page of a file too large to hold whole.
+    file_page: Option<FilePage> = .None
+    /// Find in a rendered Markdown file preview.
+    file_find: Option<Within> = .None
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []
@@ -326,6 +330,7 @@ priv enum About {
     Wish { hub: str, wish: core.Wish }
     Files { room: str }
     Code { room: str, path: str }
+    CodePage { room: str, path: str, from: u64 }
     /// A file as it was, for the lines between two changes.
     Then { what: str }
     Hunted { room: str, q: core.Sought }
@@ -870,7 +875,16 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Minded { name, how, busy } => if ok { m.did(Undone { what: if how == "fresh" { "$name begins afresh" } else if busy { "$name shortens its memory once this turn ends" } else { "$name shortens its memory" }, until: 0 }) }
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
-        .Code { room, path } => if ok && m.seen_file() is .Some((x, y, line)) && x == room && y == path { m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
+        .Code { room, path } => if m.seen_file() is .Some((x, y, line)) && x == room && y == path {
+            if ok && text.starts_with("{") && (try std.json.decode<FilePage>(text)) is .Ok(p) { m.file_page = .Some(p); m.body = .None }
+            else if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
+            else if text.contains("too big to show") { m.load_page(room, path, 0) }
+        }
+        .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, _)) && x == room && y == path {
+            let p = std.json.decode<FilePage>(text) catch { std.json.Bad { .. } => return }
+            m.file_page = .Some(p)
+            m.body = .None
+        }
         .Then(what) => if ok { m.texts.retain({ t => t.0 != what }); if m.texts.len() > 20 { let _ = try m.texts.remove(0) }; m.texts.push((what, text.clone())) } else { let path = if what.len() > 41 && what[40..].starts_with(":") { what[41..].clone() } else { what.clone() }; m.open.retain({ k => !(k.starts_with("gap ") && k.ends_with(" $path")) }) }
         .Hunted { room, q } => m.hunted(room, q, ok, text)
         .Landings { room, skip } => m.landed(room, skip, ok, text)

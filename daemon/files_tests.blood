@@ -106,3 +106,18 @@ test "a file at a named commit is read for the picture at a diff row" { provide 
     let missing = raw_of_at(at.clone(), "$at/house", "$head:no-such.png") catch { Refused { .. } => [] }
     assert (try std.text.from_utf8_slice(new)) == .Ok("new bytes") && (try std.text.from_utf8_slice(before)) == .Ok("old bytes") && missing.is_empty()
 } }
+
+test "a text file over two MB is read in pages from a blob streamed to disk" { provide { std.sys.Host } {
+    let at = a_repo([("big.txt", "one\ntwo\nthree\n")])?
+    defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+    let big = std.text.repeat("a", 2_100_000)
+    big.push("\nlast\n")
+    let _ = std.sys.Fs.write_atomic("$at/big.txt", std.bytes.of_str(big))?
+    let _ = git(at.clone(), ["add", "-A"])?
+    let _ = git(at.clone(), ["commit", "-qm", "a large file"])?
+    assert (try code_of(at.clone(), "$at/house", "big.txt")) is .Err(_)
+    let page = code_page(at.clone(), "$at/house", "big.txt", 0, 500)?
+    assert page.total == 2 && page.more && page.text.len() == 406
+    let last = code_page(at.clone(), "$at/house", "big.txt", 1, 500)?
+    assert !last.more && last.text == "last\n"
+} }

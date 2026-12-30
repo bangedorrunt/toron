@@ -10,6 +10,11 @@ pub enum Msg {
     New
     /// A press that is taken and does nothing.
     Stay
+    /// Next or earlier page of a large file.
+    Page { by: i64 }
+    /// Find inside a rendered Markdown file preview.
+    FileFind { text: str }
+    FileAlong { by: i64 }
     Shut
     Draft { to: To, text: str }
     /// The key that opens a thread by its number is held: the numbers show.
@@ -640,7 +645,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let t = r.thread(ask) ?? return
             m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
         }
-        .Panel => { m.chose(); m.panel = !m.panel; m.full = false }
+        .Panel => { m.chose(); m.panel = !m.panel; m.full = false; m.hands(if m.panel { "opened panel" } else { "closed panel" }) }
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }
         .One(ask) => { m.chose(); m.one = ask; m.tab = .Crew; m.panel = true }
         .Full => m.full = !m.full
@@ -657,6 +662,27 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .See(name) => if name.starts_with("file ") { m.on(.Change(name["file ".len()..].clone())) } else { m.back_to(name); m.hands("see $name") }
         .Earlier => m.more_back()
         .Change(file) => { m.chose(); m.chose_change = file.clone(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
+        .Page(by) => if m.file_page is .Some(p) {
+            let from = if by < 0 && p.from >= LINES { p.from - LINES } else if by > 0 { p.from + LINES } else { 0 }
+            let (room, _) = m.about()
+            m.load_page(room, p.path.clone(), from)
+        }
+        .FileFind(text) => {
+            let q = m.file_find.clone() ?? Within {}
+            let all = m.file_count(q.text.clone())
+            let at = if all == 0 { 0 } else { (q.at.to_i64() + (if text == "" { 0 } else { 1 })) % all.to_i64() }
+            if all == 0 || text == "" { m.file_find = if text == "" { .None } else { .Some(Within { text: text.clone(), at: 0 }) } }
+            else { m.file_find = .Some(Within { text: text.clone(), at: at.to_u64() }) }
+            m.hands("see mark")
+        }
+        .FileAlong(by) => if m.file_find is .Some(q) {
+            let all = m.file_count(q.text.clone())
+            if all > 0 {
+                let at = ((q.at.to_i64() + by) % all.to_i64() + all.to_i64()) % all.to_i64()
+                m.file_find = .Some(Within { at: at.to_u64(), ..q.clone() })
+                m.hands("see mark")
+            }
+        }
         .Hunt => if m.within is .Some(s) { if !s.beside { m.back_to("ask 0") }; m.within = .None } else if m.at is .Thread { .. } { m.menu = .None; m.within = .Some(Within { beside: m.aside && m.panel && m.tab == .Changes }); m.hands("place") }
         .Within(text) => m.sought(text)
         .WithinHow(how) => if m.within is .Some(s) && s.beside {

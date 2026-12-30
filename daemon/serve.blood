@@ -162,9 +162,15 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
             }
             CODE if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
-                let path = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                let said = code_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
-                .Reply(http.Response.text(200, if path == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
+                let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                // A paged request is JSON; a plain path keeps the whole file when it is small.
+                if body.starts_with("{") {
+                    let ask = std.json.decode<CodeAsk>(body) catch { std.json.Bad { .. } => return .Reply(http.Response.text(400, "that is no page")) }
+                    let page = code_page(repo, dir, ask.path.clone(), ask.from, ask.count) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                    return .Reply(http.Response.text(200, std.json.encode(page)))
+                }
+                let said = code_of(repo, dir, body) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
+                .Reply(http.Response.text(200, if body == "." { "${said.trim_end()}\n${std.text.join(own_notes(std.sys.Env.var("HOME") ?? ""), "\n")}" } else { said }))
             }
             GREP if seat == core.YOU && epoch == 0 => {
                 let (repo, dir) = h.with_mutex({ mut h => (h.repo.clone(), h.dir.clone()) })
