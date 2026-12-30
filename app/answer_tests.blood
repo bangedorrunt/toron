@@ -132,9 +132,9 @@ test "a hidden markdown preview is found and copied once" {
     assert Bare.of(h).text.split("hello").len() == 2 && written_as(h).split("hello").len() == 2
 }
 
-test "a file chip carries its resolved path, and opens the diff or the chosen editor" {
+test "a file chip offers its menu, and opens the diff or the chosen editor" {
     let h = html_of("See `src/a.rs:7` and [README.md](/x/.toron/files/README.md)", "p/1", THERE.to_vec())
-    assert if h.contains("data-full=\"p/1/files/README.md\"") { "ok" } else { h[std.text.find(h, "README.md") ?? 0..] } == "ok"
+    assert h.contains("data-file=\"src/a.rs:7\"") && h.contains("aria-haspopup=\"menu\"") && h.contains("data-file=\"README.md\"")
     let m = some_said([("Do", "Done")])?
     m.on(.Put { spot: .Here, key: "editor", value: "zed" })
     m.on(.Edit("src/a.rs:7"))

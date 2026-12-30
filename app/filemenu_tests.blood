@@ -35,24 +35,31 @@ test "each item of a file chip's menu does its thing" {
     assert view(m).all_of("pick").len() == 6
     let .Some(go) = menu_pick(m, "Copy relative path") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.copies == "src/a.rs:7"
     m.on(open.clone())
     let .Some(go) = menu_pick(m, "Copy full path") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.copies == "/src/lantern/src/a.rs:7"
     m.on(open.clone())
     let .Some(go) = menu_pick(m, "Download") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.hand == "keep p/1/raw?at=src%2Fa.rs&keep"
     m.on(open.clone())
     let .Some(go) = menu_pick(m, "Copy file") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.hand == "copyfile p/1/raw?at=src%2Fa.rs"
     m.on(open.clone())
     let .Some(go) = menu_pick(m, "Open diff") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.panel && m.tab == .Changes
+    m.on(open.clone())
     let .Some(go) = menu_pick(m, "Open in Zed") else { assert false }
     m.on(go)
+    assert m.menu is .None
     assert m.hand == "go zed://file/src/lantern/src/a.rs:7" && m.menu is .None
 }

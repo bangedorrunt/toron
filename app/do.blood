@@ -749,7 +749,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         // What was said about lines stands in the changes.
         .See(name) => if name.starts_with("file ") { m.on(.Change(name["file ".len()..].clone())) } else { m.back_to(name); m.hands("see $name") }
         .Earlier => m.more_back()
-        .Change(file) => { m.chose(); m.chose_change = file.clone(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
+        .Change(file) => { m.chose(); m.menu = .None; m.chose_change = file.clone(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
         .Page(by) => if m.file_page is .Some(p) {
             let from = if by < 0 && p.from >= LINES { p.from - LINES } else if by > 0 { p.from + LINES } else { 0 }
             let (room, _) = m.about()
