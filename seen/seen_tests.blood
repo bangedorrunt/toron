@@ -238,9 +238,9 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
         if phone {
-            assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return near > r.top - 10 && near < r.bottom + 10")? == "true"
+            assert b.measured("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return near > r.top - 10 && near < r.bottom + 10")? == "true"
         } else {
-            assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return m.left >= r.left - 1 && m.left <= r.right + 1 && ((m.top > r.top - 10 && m.top < r.bottom + 10) || (m.bottom > r.top - 10 && m.bottom < r.bottom + 10))")? == "true"
+            assert b.measured("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return m.left >= r.left - 1 && m.left <= r.right + 1 && ((m.top > r.top - 10 && m.top < r.bottom + 10) || (m.bottom > r.top - 10 && m.bottom < r.bottom + 10))")? == "true"
         }
         assert b.js("return document.title.startsWith('(') && document.title.endsWith(') toron') && Number(document.title.slice(1).split(')')[0]) > 0")? == "true"
         b.picture("menu-row")?
@@ -477,7 +477,7 @@ test "the arrow to the end and the last line stay clear of the line above the bo
         // At the end, the thread's last words finish above the box rather than behind it.
         b.press("document.querySelector('.tail')")?
         b.waits("!document.querySelector('.tail.up')")?
-        assert b.js("const last = [...document.querySelectorAll('.chat .say')].pop()?.getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); return !last || last.bottom <= c.top + 1")? == "true"
+        assert b.measured("const last = [...document.querySelectorAll('.chat .say')].pop()?.getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); return !last || last.bottom <= c.top + 1")? == "true"
         // Six lines in the field grow it: the arrow stays free above the whole box.
         let _ = b.js("const f = document.querySelector('.comp textarea'); f.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix'; f.dispatchEvent(new Event('input', { bubbles: true }))")?
         b.waits("parseFloat(document.querySelector('.comp textarea').style.height) > 100")?
@@ -792,9 +792,9 @@ test "what it took is read by day and by hour, what a machine keeps is cleared, 
     b.waits("document.querySelectorAll('.cols .tcol').length === 30")?
     b.looks("took-days", mut wrong)?
     // Every column lies on the same line, and the highest fills its place.
-    assert b.js("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
+    assert b.measured("const a = [...document.querySelectorAll('.cols .tcol')].map(e => e.getBoundingClientRect()); const low = Math.round(a[0].bottom); return a.every(r => Math.round(r.bottom) === low)")? == "true"
     // And no column goes over the line that says how high they go.
-    assert b.js("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
+    assert b.measured("const top = document.querySelector('.took-most').getBoundingClientRect().bottom; return Math.min(...[...document.querySelectorAll('.cols .tcol i')].map(e => e.getBoundingClientRect().top)) >= top - 1")? == "true"
     b.press("[...document.querySelectorAll('.cols .tcol')].findLast(e => e.querySelector('i')?.getBoundingClientRect().height > 4)")?
     b.looks("took-one-day", mut wrong)?
     b.types("t")?
@@ -1026,12 +1026,12 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
     b.press(named("What it took"))?
     b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
-    assert b.js(tick)? == "true"
-    assert b.js(bar)? == "true"
+    assert b.measured(tick)? == "true"
+    assert b.measured(bar)? == "true"
     b.looks("limits-usage", mut wrong)?
     b.opens("Queue edits made offline")?
     b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used') && document.querySelector('.det')?.innerText.includes('Weekly: 92% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
-    assert b.js(aligned)? == "true"
+    assert b.measured(aligned)? == "true"
     b.looks("limits-box", mut wrong)?
     b.press(named("Put this away"))?
     b.waits("!document.querySelector('.compose-banner')")?
@@ -1050,7 +1050,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(BACK)?
     p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'What it took')")?
     p.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Go session: 12% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
-    assert p.js(tick)? == "true"
+    assert p.measured(tick)? == "true"
     p.press(named("Look again"))?
     p.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used')")?
     p.looks("limits-usage", mut wrong)?
@@ -1058,7 +1058,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(BACK)?
     p.opens("Queue edits made offline")?
     p.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
-    assert p.js(aligned)? == "true"
+    assert p.measured(aligned)? == "true"
     p.looks("limits-box", mut wrong)?
     p.press(named("Put this away"))?
     p.waits("!document.querySelector('.compose-banner')")?
