@@ -287,8 +287,9 @@ test "a quick tap switches to the last thread, and a held overlay steps and take
     m.on(.Go(.Thread { room: "1", ask: 1 }))
     let was = m.at.clone()
     assert m.recent.len() >= 2 && was is .Thread { .. }
-    // Lift with nothing open is a quick tap: switch at once.
-    assert m.key("lift") is .Some(.Lifted)
+    // A quick tap of the modifier steps once and takes it at once.
+    assert m.key("lift") is .None && m.key("recent") is .Some(.Recent(1))
+    m.on(m.key("recent") ?? .Stay)
     m.on(m.key("lift") ?? .Stay)
     assert m.at is .Thread { .. } && m.at != was
     // A held overlay cycles with Tab and Shift+Tab, says what is chosen, and Enter takes it.

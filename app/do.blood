@@ -774,10 +774,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Urgent => if m.next_need() is .Some(p) { m.go(p) }
         .Walk(by) => m.walks(by)
         .Recent(by) => m.switches(by)
-        .Lifted => {
-            if m.switcher is .Some(_) || !m.numbers.is_empty() { m.numbers = []; m.switched() }
-            else if m.latest().len() > 1 { m.switches(1); m.switched() }
-        }
+        .Lifted => { m.numbers = []; m.switched() }
         .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
             m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })

@@ -249,7 +249,7 @@ export function listen(root, app) {
     const box = ev.target.matches?.('.comp textarea'), key = named(ev)
     // The numbers of the threads show while that key is held.
     clearTimeout(holds)
-    if (/^(Control|Meta)$/.test(ev.key)) holds = setTimeout(() => app.event('key', null, 'hold'), 200)
+    if (/^(Control|Meta)$/.test(ev.key)) { tapped = true; holds = setTimeout(() => { tapped = false; app.event('key', null, 'hold') }, 200) }
     if (typing && ev.key === 'Enter' && ev.shiftKey && !mod && app.event('shift+Enter', ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Enter' && mod) { if (app.event(key, ev.target) || app.event('key', null, key)) ev.preventDefault(); return }
     // Up and down go through the words first.
@@ -277,8 +277,8 @@ export function listen(root, app) {
     if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0, held = ''
-  const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
+  let holds = 0, tapped = false, held = ''
+  const lift = () => { clearTimeout(holds); if (tapped && !app.event('key', null, 'recent')) return; tapped = false; app.event('key', null, 'lift') }
   addEventListener('keyup', ev => { if (ev.key === held) held = ''; if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
   addEventListener('blur', lift)
 }
