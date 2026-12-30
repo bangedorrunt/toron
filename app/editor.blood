@@ -89,3 +89,15 @@ fn opens_in(m: Model, r: Room, path: str, line: u64 = 0) -> Node {
     let says = if m.seen_from(r) is .By { host, .. } { "Open in your editor, on $host" } else { "Open in your editor" }
     el("a", "tool wide", [icon("code-xml")]).with("href", at).with("aria-label", says).with("title", says)
 }
+
+/// The name of the editor the person chose, as in its setting.
+pub fn editor_name(editor: str) -> str {
+    match editor {
+        "vscode" => "VS Code"
+        "cursor" => "Cursor"
+        "windsurf" => "Windsurf"
+        "zed" => "Zed"
+        "idea" => "IntelliJ IDEA"
+        _ => editor.clone()
+    }
+}

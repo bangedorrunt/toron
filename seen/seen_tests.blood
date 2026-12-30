@@ -1175,3 +1175,21 @@ test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the lis
     b.key(false, CONTROL)?
     b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(back_before)} && !document.querySelector('.switcher')")?
 } }
+
+test "a file chip's own menu copies by key, and Escape gives the focus back to the chip" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js(KEEPS)?
+    b.opens("Limit public search")?
+    let chip = "document.querySelector('.md a[data-file=\'src/http.rs:3\']')"
+    b.waits("$chip")?
+    b.asks(chip)?
+    b.waits("document.querySelectorAll('.menu .pick').length >= 4 && document.activeElement?.matches?.('.menu .pick')")?
+    b.types("\u{E015}")?
+    b.types(ENTER)?
+    b.waits("window.kept.at(-1)?.startsWith('/') && window.kept.at(-1).endsWith('src/http.rs:3') && !document.querySelector('.float')")?
+    b.asks(chip)?
+    b.waits("document.querySelector('.float')")?
+    b.types("\u{E00C}")?
+    b.waits("!document.querySelector('.float') && document.activeElement?.getAttribute?.('data-file') === 'src/http.rs:3'")?
+} }

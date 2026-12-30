@@ -285,7 +285,7 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
                 let z = closes(html, "code", end)
                 let words = html[end..z].clone()
                 let known = if a >= link { file_in(unescaped(words), files) } else { "" }
-                out.push(if known == "" { "<code>$words</code>" } else { "<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\" data-full=\"${escaped(full_file(known, base))}\" data-base=\"${escaped(base)}\"><code>$words</code></a>" })
+                out.push(if known == "" { "<code>$words</code>" } else { "<a class=\"ref\" role=\"link\" tabindex=\"0\" aria-haspopup=\"menu\" data-file=\"${escaped(known)}\" data-full=\"${escaped(full_file(known, base))}\" data-base=\"${escaped(base)}\"><code>$words</code></a>" })
                 i = std.num.min(html.len(), z + 7)
             }
             "a" => {
@@ -295,7 +295,7 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -
                 if { let k: Option<u64> = try std.text.find(to, "#thread="); k } is .Some(k) { out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-thread=\"${escaped(to[k + 8..].clone())}\">") }
                 else if known != "" {
                     let full = if to.contains("/files/") { with_file(to, base) } else { full_file(known, base) }
-                    out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" data-file=\"${escaped(known)}\" data-full=\"${escaped(full)}\" data-base=\"${escaped(base)}\">")
+                    out.push("<a class=\"ref\" role=\"link\" tabindex=\"0\" aria-haspopup=\"menu\" data-file=\"${escaped(known)}\" data-full=\"${escaped(full)}\" data-base=\"${escaped(base)}\">")
                 }
                 else { out.push(if to.contains("/files/") { tag_to(with_file(to, base)) } else { "<$tag>" }) }
             }

@@ -62,7 +62,7 @@ priv fn page(m: Model) -> Vec<Node> {
 /// The glass bar over a page: the way back on a phone, what it is, and what can be done with it.
 fn top(m: Model, move name: Vec<Node>, move acts: Vec<Node>, menu: Option<Menu> = .None) -> Node {
     let title = el(if menu is .Some(_) { "button" } else { "div" }, "g lit name", name)
-    if menu is .Some(what) { title = title.when("click", .Menu(what)) }
+    if menu is .Some(what) { title = title.when("click", .Menu(what.clone())) }
     let kids: Vec<Node> = [el("div", "g lit back", [tool("chevron-left", "Back", .Back)])]
     if m.yes("bare") {
         let all: Vec<Node> = [tool("panel-left", "Show the list", .Put { spot: .Here, key: "bare", value: "no" })]
@@ -257,6 +257,21 @@ priv fn menu_of(m: Model, what: Menu) -> Node {
             rows.push(pick("Change this list", "", false, .Go(.Settings { tab: "project", room: room.clone() })))
         }
         .Thread => if m.subject() is .Some(p) { for d in m.deeds(p) { rows.push(pick(d.name, d.about, false, d.msg.clone(), d.hint)) } }
+        .File { room, path } => {
+            let at = if room == "" { m.about().0 } else { room.clone() }
+            let r = m.room_of(at.clone()).to_owned()
+            let i = { let k: Option<u64> = try std.text.find(path, ":"); k } ?? path.len()
+            let clean = path[..i].clone()
+            let tail = path[i..].clone()
+            let full = "${r.path}/$clean$tail"
+            rows.push(pick("Copy relative path", path.clone(), false, .Copy(path.clone())))
+            rows.push(pick("Copy full path", full.clone(), false, .Copy(full)))
+            rows.push(pick("Download", clean.clone(), false, .DownloadFile { room: at.clone(), path: clean.clone() }))
+            rows.push(pick("Copy file", clean.clone(), false, .CopyFile { room: at.clone(), path: clean.clone() }))
+            if m.changed_file(at.clone(), clean.clone()) { rows.push(pick("Open diff", clean.clone(), false, .Change(clean.clone()))) }
+            let editor = m.pref("editor")
+            if editor != "" && editor != "none" { rows.push(pick("Open in ${editor_name(editor.clone())}", clean.clone(), false, .Edit(path.clone()))) }
+        }
     }
     let shown: Vec<Node> = []
     for n in move rows { shown.push(m.hint(n)) }

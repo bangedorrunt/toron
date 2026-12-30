@@ -1,0 +1,58 @@
+/// The file chip's own menu, from the app's own menus.
+namespace app
+
+priv fn menu_pick(m: Model, label: str) -> Option<Msg> {
+    for e in view(m).all_of("pick") {
+        if read_all(.El(e.clone())).trim().starts_with(label) && !e.on.is_empty() { return .Some(e.on[0].1.clone()) }
+    }
+    .None
+}
+
+priv fn changed_file(move m: Model) -> Model {
+    let i = 0u64
+    m.rooms[i].world.programs.push(core.Program { asks: [0], patch: "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n" })
+    m.rooms[i].see(m.now)
+    m
+}
+
+test "a file chip's menu offers only what can be done" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Menu(.File { room: "1", path: "src/a.rs:7" }))
+    for item in ["Copy relative path", "Copy full path", "Download", "Copy file"] { assert m.says(item) }
+    assert !m.says("Open diff") && !m.says("Open in Zed")
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    assert m.says("Open in Zed") && !m.says("Open diff")
+    let m = changed_file(move m)
+    assert m.says("Open diff")
+}
+
+test "each item of a file chip's menu does its thing" {
+    let m = some_said([("Do", "Done")])?
+    let m = changed_file(move m)
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    let open: Msg = .Menu(.File { room: "1", path: "src/a.rs:7" })
+    m.on(open.clone())
+    assert view(m).all_of("pick").len() == 6
+    let .Some(go) = menu_pick(m, "Copy relative path") else { assert false }
+    m.on(go)
+    assert m.copies == "src/a.rs:7"
+    m.on(open.clone())
+    let .Some(go) = menu_pick(m, "Copy full path") else { assert false }
+    m.on(go)
+    assert m.copies == "/src/lantern/src/a.rs:7"
+    m.on(open.clone())
+    let .Some(go) = menu_pick(m, "Download") else { assert false }
+    m.on(go)
+    assert m.hand == "keep p/1/raw?at=src%2Fa.rs&keep"
+    m.on(open.clone())
+    let .Some(go) = menu_pick(m, "Copy file") else { assert false }
+    m.on(go)
+    assert m.hand == "copyfile p/1/raw?at=src%2Fa.rs"
+    m.on(open.clone())
+    let .Some(go) = menu_pick(m, "Open diff") else { assert false }
+    m.on(go)
+    assert m.panel && m.tab == .Changes
+    let .Some(go) = menu_pick(m, "Open in Zed") else { assert false }
+    m.on(go)
+    assert m.hand == "go zed://file/src/lantern/src/a.rs:7" && m.menu is .None
+}

@@ -20,6 +20,7 @@ function box() {
   }
   let click = null
   const root = {
+    dataset: {}, querySelector: () => null,
     addEventListener(k, f) { if (k === 'click') click = f },
     querySelector: () => null,
   }

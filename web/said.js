@@ -2,6 +2,7 @@
 // what they are made of, and how it is written as Markdown, the app knows.
 
 import { ICONS } from './icons.js'
+import { move } from './touch.js'
 
 const drawn = name => `<svg viewBox="0 0 24 24">${ICONS[name] ?? ''}</svg>`
 
@@ -77,37 +78,6 @@ function pictured(table) {
 }
 
 /// The file chip's own menu, by right click, ContextMenu or Shift+F10.
-export function file_menu(root, app, b, x, y) {
-  root.querySelector('.menu.fmenu')?.remove()
-  const path = b.dataset.file, full = b.dataset.full || path, base = b.dataset.base || ''
-  const rel = full.replace(/^.*\/files\//, '').replace(/:\d+$/, '')
-  const raw = `${base}/raw?at=${encodeURIComponent(rel)}&keep`
-  const download = () => { const a = Object.assign(document.createElement('a'), { href: raw, download: rel.split('/').pop() }); document.body.append(a); a.click(); a.remove() }
-  const copy_file = () => fetch(raw).then(r => r.blob()).then(blob => navigator.clipboard?.write?.([new ClipboardItem({ [blob.type || 'application/octet-stream']: blob })])).catch(() => {})
-  const items = [
-    ['Copy relative path', () => navigator.clipboard?.writeText(path)],
-    ['Copy full path', () => navigator.clipboard?.writeText(full)],
-    ['Download', download],
-    ['Copy file', copy_file],
-    ['Open diff', () => app.event('diff', null, path)],
-    ['Open in editor', () => app.event('edit', null, path)],
-  ]
-  const menu = document.createElement('div')
-  menu.className = 'menu fmenu'; menu.setAttribute('role', 'menu')
-  menu.style.left = `${x}px`; menu.style.top = `${y}px`
-  for (const [label, go] of items) {
-    const item = document.createElement('button')
-    item.className = 'row'; item.setAttribute('role', 'menuitem'); item.textContent = label
-    item.addEventListener('click', () => { menu.remove(); go() })
-    menu.append(item)
-  }
-  root.append(menu)
-  const shut = ev => { if (!menu.contains(ev.target)) { menu.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('keydown', key, true) } }
-  const key = ev => { if (ev.key === 'Escape') shut({ target: null }) }
-  addEventListener('pointerdown', shut, true); addEventListener('keydown', key, true)
-  return menu
-}
-
 export function says(root, app) {
   const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
   const does = {
@@ -132,17 +102,17 @@ export function says(root, app) {
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
     else app.event('open', null, '#thread=' + b.dataset.thread)
   }, true)
+  const file_menu = b => { move.pressed(b); app.event('menu', b, b.dataset.file) }
   root.addEventListener('contextmenu', ev => {
     const b = ev.target.closest?.('.md .ref[data-file]')
     if (!b) return
     ev.preventDefault(); ev.stopImmediatePropagation()
-    const r = b.getBoundingClientRect()
-    file_menu(root, app, b, ev.clientX || r.left, ev.clientY || r.bottom)
+    file_menu(b)
   }, true)
   root.addEventListener('keydown', ev => {
     if (ev.key === 'ContextMenu' || ev.shiftKey && ev.key === 'F10') {
       const b = ev.target.closest?.('.md .ref[data-file]')
-      if (b) { ev.preventDefault(); ev.stopImmediatePropagation(); const r = b.getBoundingClientRect(); file_menu(root, app, b, r.left, r.bottom); return }
+      if (b) { ev.preventDefault(); ev.stopImmediatePropagation(); file_menu(b); return }
     }
     if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() }
   }, true)
@@ -157,9 +127,23 @@ export function says(root, app) {
 
   // A thread that is named shows what it is called and how it stands, as long as it is there.
   const was = app.drawn
-  let look = dark()
+  let look = dark(), hand_did = root.dataset.hand ?? '', menu_was = null, had_menu = false
   app.drawn = () => {
     was?.()
+    const menu = root.querySelector('.float')
+    if (menu && !had_menu) menu_was = document.activeElement
+    else if (!menu && had_menu) {
+      if (menu_was?.isConnected && !document.activeElement?.closest?.('.menu')) menu_was.focus({ preventScroll: true })
+      menu_was = null
+    }
+    had_menu = !!menu
+    const hand = root.dataset.hand ?? ''
+    if (hand !== hand_did) {
+      hand_did = hand
+      const [, what, ...rest] = hand.split(' '), at = rest.join(' ')
+      if (what === 'copyfile') fetch(at).then(r => r.blob()).then(blob => navigator.clipboard?.write?.([new ClipboardItem({ [blob.type || 'application/octet-stream']: blob })])).catch(() => app.event('word', null, 'That file cannot be copied here.'))
+      else if (what === 'keep') { const a = Object.assign(document.createElement('a'), { href: at, download: at.split('/').pop().split('?')[0] }); document.body.append(a); a.click(); a.remove() }
+    }
     if (look !== dark()) { look = dark(); for (const f of document.querySelectorAll('iframe[data-page]')) f.contentWindow?.postMessage({ look: look ? 'dark' : 'light' }, '*') }
     for (const a of root.querySelectorAll('.md a[data-thread]')) {
       const [name, stands] = app.known('#thread=' + a.dataset.thread)

@@ -246,6 +246,12 @@ pub enum Msg {
     Ref { said: str }
     /// Open a file named in an answer in the editor the person chose.
     Edit { path: str }
+    /// Put the bytes of a file of the project on the clipboard, in this browser.
+    CopyFile { room: str, path: str }
+    /// Save a file of the project to the device.
+    DownloadFile { room: str, path: str }
+    /// A polite line when something the browser cannot do was asked of it.
+    SayWord { text: str }
     Remove { room: str }
     Forget { hub: str }
     /// About another machine, and by which addresses it is reached.
@@ -278,8 +284,8 @@ pub enum Msg {
     TakeThis { place: Place }
 }
 
-@derive(Eq, Copy)
-pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside }
+@derive(Eq)
+pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside, File { room: str, path: str } }
 
 /// What a dialog is about.
 @derive(Eq)
@@ -815,7 +821,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what.clone()) { .None } else { .Some(what.clone()) } }
         .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
@@ -860,12 +866,16 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
         .Download { text } => m.hands("download $text")
+        .CopyFile { room, path } => { let at = m.room_of(room).raw(path); m.menu = .None; m.hands("copyfile $at") }
+        .DownloadFile { room, path } => { let at = m.room_of(room).raw(path); m.menu = .None; m.hands("keep $at&keep") }
+        .SayWord(text) => m.word = text.clone()
         .Edit(path) => {
             let (room, _) = m.about()
             let i = { let k: Option<u64> = try std.text.find(path, ":"); k } ?? path.len()
             let clean = path[..i].clone()
             let line = if i < path.len() { std.text.parse_u64(path[i + 1..]) ?? 0 } else { 0 }
             let at = m.editor_at(m.room_of(room), clean, line)
+            m.menu = .None
             if at != "" { m.hands("go $at") }
         }
         .Ref(said) => {
@@ -1308,6 +1318,17 @@ fn Model.gives_back(mut m: Model, room: str, name: str, key: str) {
     for d in m.kept.drafts.clone() { if m.goes(d.to) == room { m.set_draft(d.to, d.text.replace(called, key)) } }
     for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i].clone(); if m.goes(q.to) == room { m.kept.quotes[i] = Quote { text: q.text.replace(called, key), remark: q.remark.replace(called, key), ..q } } }
     m.word = "The key did not get to toron, and is not kept. ${if m.word == "" { "Try again in a moment." } else { m.word.clone() }}"
+}
+
+/// Whether this thread's work changed `path`, so its diff can be opened from a file chip.
+fn Model.changed_file(m: Model, room: str, path: str) -> bool {
+    let r = m.room_of(room)
+    let .Thread { ask, .. } = m.at.clone() else { return false }
+    let .Some(t) = r.thread(ask) else { return false }
+    for p in r.programs(t) {
+        for sum in r.changed[p] { if sum.path == path { return true } }
+    }
+    false
 }
 
 /// What a key in `text` is called.

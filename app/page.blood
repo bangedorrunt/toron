@@ -151,9 +151,9 @@ pub fn event(handle: u64, name: [u8], place: [u8], value: [u8], at: u32 = 0) -> 
     let value = std.text.from_utf8_slice(value) ?? return false
     let place = std.json.decode_bytes<Vec<u64>>(place) ?? return false
     if name == "input" { p.shown = std.mem.replace(mut p.shown, Node.Text("")).typed(place.view_of(), value) }
-    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "recent" => { let k = p.model.key(value) ?? return false; if !(k is .Recent(_)) { return false }; k }, "open" => .Open(""), "sends" => .Sends, "unrest" => .Over(.None), "marked" => .Within(""), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "diff" => .Change(value.clone()), "edit" => .Edit(value.clone()), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
+    let msg = p.shown.meant(place.view_of(), name) ?? match name { "key" => p.model.key(value) ?? return false, "recent" => { let k = p.model.key(value) ?? return false; if !(k is .Recent(_)) { return false }; k }, "open" => .Open(""), "sends" => .Sends, "unrest" => .Over(.None), "marked" => .Within(""), "file" => .File { to: .New, said: "" }, "ref" => .Ref(""), "diff" => .Change(value.clone()), "edit" => .Edit(value.clone()), "run" => .RunLine(""), "linked" => .Linked { text: "", project: "" }, "side" => .Side(.Changes), "aside" => .Aside(""), "spoken" => .Aloud { of: "", does: "over" }, "menu" => if value == "" { return false } else { .Menu(.File { room: "", path: value.clone() }) }, "word" => .SayWord(""), "walk" => .Walk(if value == "back" { -1 } else { 1 }), _ => return false }
     let msg = msg.with_caret(at.to_u64())
-    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "marked", "file", "linked", "ref", "run", "aside", "diff", "edit", "dollar", "skill"].any({ x => x == name }) { msg.saying(value) } else { msg })
+    p.model.on(if ["input", "change", "drop", "wide", "open", "quote", "place", "marked", "file", "linked", "ref", "run", "aside", "diff", "edit", "dollar", "skill", "word"].any({ x => x == name }) { msg.saying(value) } else { msg })
     true
 }
 

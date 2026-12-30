@@ -3,53 +3,69 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 const source = fs.readFileSync(new URL('../said.js', import.meta.url), 'utf8')
-const { file_menu } = new Function(source.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { file_menu }')()
+const { says } = new Function(source.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nreturn { says }')()
 
 function scene() {
-  const events = [], copied = [], downloads = [], global_keys = {}
+  const events = [], pressed = [], listeners = {}, anchors = []
   globalThis.ICONS = {}
-  globalThis.addEventListener = (k, f) => { (global_keys[k] ??= []).push(f) }
-  globalThis.removeEventListener = () => {}
-  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: t => copied.push(t) } }, configurable: true })
+  globalThis.move = { pressed: el => pressed.push(el) }
+  globalThis.addEventListener = () => {}
+  globalThis.matchMedia = () => ({ matches: false, addEventListener() {} })
+  globalThis.setTimeout = () => 0
+  globalThis.fetch = () => Promise.resolve({ blob: () => Promise.resolve({ type: 'text/plain' }) })
+  globalThis.ClipboardItem = class {}
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { write: () => Promise.reject(new Error('no')) } }, configurable: true,
+  })
   globalThis.document = {
-    body: { append(a) { downloads.push(a) } },
+    activeElement: null,
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
     createElement(tag) {
       return {
-        tag, className: '', dataset: {}, attrs: {}, style: {}, textContent: '', kids: [],
-        setAttribute(k, v) { this.attrs[k] = v },
-        append(...xs) { this.kids.push(...xs) },
-        addEventListener(k, f) { (this.handlers ??= {})[k] = f },
-        remove() { this.gone = true },
-        contains(x) { return this.kids.includes(x) },
-        click() {},
+        tag, setAttribute() {}, append() {}, remove() {}, click() { anchors.push(this) },
+        href: '', download: '',
       }
     },
+    body: { append() {} },
   }
-  const root = { kids: [], querySelector: () => null, append(x) { this.kids.push(x) } }
-  const app = { event(name, target, value) { events.push([name, value]); return true } }
-  const chip = { dataset: { file: 'src/a.rs:7', full: 'p/1/files/src/a.rs:7', base: 'p/1' } }
-  const menu = file_menu(root, app, chip, 12, 34)
-  return { menu, events, copied, downloads, root }
+  const root = {
+    dataset: {},
+    addEventListener(k, f) { (listeners[k] ??= []).push(f) },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  }
+  const app = { drawn: null, event(name, target, value) { events.push([name, value]); return true } }
+  const drawn = app.drawn
+  says(root, app)
+  drawn?.()
+  const chip = {
+    dataset: { file: 'src/a.rs:7' },
+    closest: s => s === '.md .ref[data-file]' ? chip : null,
+    matches: () => false,
+    getBoundingClientRect: () => ({ left: 10, bottom: 40 }),
+  }
+  return { root, app, chip, events, pressed, listeners, anchors }
 }
 
-test('a file chip menu copies, downloads, opens the diff and the chosen editor', () => {
+test('right click and ContextMenu give the chip to the app menu', () => {
   const w = scene()
-  assert.equal(w.menu.attrs.role, 'menu')
-  assert.deepEqual(w.menu.kids.map(k => k.textContent), [
-    'Copy relative path', 'Copy full path', 'Download', 'Copy file', 'Open diff', 'Open in editor',
-  ])
-  w.menu.kids[0].handlers.click()
-  w.menu.kids[1].handlers.click()
-  assert.deepEqual(w.copied, ['src/a.rs:7', 'p/1/files/src/a.rs:7'])
-  w.menu.kids[4].handlers.click()
-  w.menu.kids[5].handlers.click()
-  assert.deepEqual(w.events, [['diff', 'src/a.rs:7'], ['edit', 'src/a.rs:7']])
+  const ev = { target: { closest: () => w.chip }, preventDefault() {}, stopImmediatePropagation() {} }
+  w.listeners.contextmenu[0](ev)
+  w.listeners.keydown[0]({ key: 'ContextMenu', target: w.chip, preventDefault() {}, stopImmediatePropagation() {} })
+  assert.deepEqual(w.pressed, [w.chip, w.chip])
+  assert.deepEqual(w.events, [['menu', 'src/a.rs:7'], ['menu', 'src/a.rs:7']])
 })
 
-test('Download asks for the raw file at its path', () => {
+test('a failed Copy file says so politely, and Download asks for the raw file', async () => {
   const w = scene()
-  w.menu.kids[2].handlers.click()
-  assert.equal(w.downloads.length, 1)
-  assert.equal(w.downloads[0].href, 'p/1/raw?at=src%2Fa.rs&keep')
-  assert.equal(w.downloads[0].download, 'a.rs')
+  w.root.dataset.hand = '1 copyfile p/1/raw?at=src%2Fa.rs'
+  w.app.drawn()
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+  assert.deepEqual(w.events, [['word', 'That file cannot be copied here.']])
+  w.root.dataset.hand = '2 keep p/1/raw?at=src%2Fa.rs&keep'
+  w.app.drawn()
+  assert.equal(w.anchors.length, 1)
+  assert.equal(w.anchors[0].href, 'p/1/raw?at=src%2Fa.rs&keep')
 })
