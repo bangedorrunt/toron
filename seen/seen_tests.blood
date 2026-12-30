@@ -247,7 +247,7 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
         assert b.is("!document.querySelector('.chat')")?
-        b.types("\u{E00B}")?
+        b.types("\u{E00C}")?
         // A change in what needs you sets the badge again, down and back up.
         b.asks(thread("Queue edits made offline"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
