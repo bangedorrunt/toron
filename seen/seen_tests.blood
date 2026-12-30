@@ -962,7 +962,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     let wrong: Vec<str> = []
     let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
     let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
-    let tick = "const p = document.querySelector('.took-limits .meter .pace')?.getBoundingClientRect(); return !!p && p.width >= 1 && p.height >= 3"
+    let tick = "const n = document.querySelector('.took-limits .meter .pace'), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!p && p.width >= 1 && p.height >= 3 && at?.classList.contains('pace')"
 
     // On a desk the bars stand beside the thread, and "Look again" stands there too.
     let b = Browser.filled(DESK.0, DESK.1, false)?
