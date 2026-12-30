@@ -193,13 +193,12 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         if key == "shift+Tab" { return .Some(.Recent(-1)) }
         if key == "Enter" { return .Some(.RecentCommit) }
     }
-    // The same recent shortcut with Shift steps back while its list is up.
-    for c in m.keyed_things() { if c.id == "recent" {
-        let bound = m.bound(c)
-        if bound != "" && key == bound.replace("mod+", "mod+shift+") {
-            return if m.recent_at is .Some(_) { .Some(.Recent(-1)) } else { .Some(.RecentOpen) }
-        }
-    } }
+    // The same recent shortcut with Shift goes one back; while it is up it wins, otherwise only when nothing else has that key.
+    let shift_recent = ""
+    for c in m.keyed_things() { if c.id == "recent" { shift_recent = m.bound(c).replace("mod+", "mod+shift+") } }
+    if shift_recent != "" && key == shift_recent && (m.recent_at is .Some(_) || !m.keyed_things().any({ c => m.bound(c) == key })) {
+        return .Some(.Recent(-1))
+    }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {
         let r = m.room_of(room)

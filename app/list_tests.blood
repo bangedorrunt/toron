@@ -351,7 +351,7 @@ test "back and forth go through what you looked at, past what is gone" {
 test "a shortcut chooses the last thread, its list steps and takes, and letting go commits" {
     let m = some_threads(["One", "Two", "Three"])?
     for a in [0u64, 1, 2] { m.on(.Go(at(a))) }
-    assert m.key("mod+e") == .Some(.RecentOpen)
+    assert m.key("mod+e") == .Some(.RecentOpen) && m.key("mod+shift+e") == .Some(.Recent(-1))
     m.on(m.key("mod+e") ?? .Stay)
     assert m.recent_at is .Some(_) && !m.recent_shown
     m.on(.RecentCommit)
