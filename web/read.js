@@ -12,6 +12,7 @@ export function reads(root, app, move) {
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
+  let page_bar = null // The small page the bar is for, and where its top stood when the bar was put.
 
   // ---- what the app asks for
   let did = root.dataset.hand ?? '', want = null
@@ -97,7 +98,11 @@ export function reads(root, app, move) {
   root.addEventListener('scroll', ev => {
     const chat = ev.target
     if (!chat.matches?.('.chat')) return
-    hide()
+    if (page_bar) {
+      const box = page_bar.frame?.getBoundingClientRect()
+      if (!box || box.bottom < 0 || box.top > innerHeight) hide()
+      else bar.style.top = Math.max(10, Math.min(bar.put + box.top - page_bar.top, innerHeight - bar.offsetHeight - 10)) + 'px'
+    } else hide()
     if (chat.scrollTop < 300 && $('.earlier')) earlier()
     const n = first()
     if (below(chat) < 90 || !n) places.delete(chat.dataset.of)
@@ -125,8 +130,9 @@ export function reads(root, app, move) {
   bar.addEventListener('pointerdown', ev => { ev.preventDefault(); pressing = true })
   bar.addEventListener('click', () => { pressing = false })
   addEventListener('pointerup', () => { setTimeout(() => { pressing = false }, 120) }, true)
-  function hide() { if (bar.isConnected) bar.remove() }
-  function show(text, at, r, lines, change, page, range = null) {
+  function hide() { page_bar = null; if (bar.isConnected) bar.remove() }
+  function show(text, at, r, lines, change, page, range = null, frame = null) {
+    page_bar = page ? { frame, top: frame?.getBoundingClientRect().top ?? 0 } : null
     said = { at, text, range, lines }
     about.hidden = !lines.length; quote.hidden = change
     from.hidden = change || page || root.dataset.aloud !== 'yes' || !globalThis.speechSynthesis
@@ -134,10 +140,11 @@ export function reads(root, app, move) {
     bar.classList.toggle('over', !!document.querySelector('.big.whole'))
     const under = r.top < 70 || matchMedia('(hover: none)').matches
     bar.style.left = Math.max(10, Math.min(r.left + r.width / 2 - bar.offsetWidth / 2, innerWidth - bar.offsetWidth - 10)) + 'px'
-    bar.style.top = Math.max(10, Math.min(under ? r.bottom + 12 : r.top - bar.offsetHeight - 8, innerHeight - bar.offsetHeight - 10)) + 'px'
+    bar.put = Math.max(10, Math.min(under ? r.bottom + 12 : r.top - bar.offsetHeight - 8, innerHeight - bar.offsetHeight - 10))
+    bar.style.top = bar.put + 'px'
   }
   function marks() {
-    if (pressing) return
+    if (pressing || page_bar && !String(getSelection() ?? '').trim()) return
     const s = getSelection(), text = String(s ?? '').trim(), node = s?.anchorNode
     const near = q => (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(q), at = near('[data-quotes]') ?? near('.beside .diff')
     if (!text || !at || !root.contains(at) || !at.contains(s.focusNode)) return hide()
@@ -148,7 +155,8 @@ export function reads(root, app, move) {
   }
   app.marked = (frame, data) => {
     const text = data.marked.trim()
-    if (!text) { if (!pressing && !bar.contains(document.activeElement)) hide(); return }
+    // Losing focus does not unmark the words: the bar may still be pressed.
+    if (!text) { if (data.why !== 'blur' && !pressing && !bar.contains(document.activeElement)) hide(); return }
     // The frame in the large view is a copy: what is quoted belongs to the one in the thread.
     const f = frame.closest('.big') ? [...document.querySelectorAll('iframe[data-page]')].find(f => !f.closest('.big') && f.dataset.page === frame.dataset.page) : frame
     const at = f?.closest('[data-quotes]')
@@ -156,10 +164,10 @@ export function reads(root, app, move) {
     const num = k => typeof data[k] === 'number' && Number.isFinite(data[k]) ? data[k] : 0
     const box = frame.getBoundingClientRect()
     const left = box.left + num('left'), right = box.left + num('right'), top = box.top + num('top'), bottom = box.top + num('bottom')
-    show(text, at, { left, right, top, bottom, width: right - left }, [], false, true)
+    show(text, at, { left, right, top, bottom, width: right - left }, [], false, true, null, frame)
   }
   let soon = 0
-  document.addEventListener('selectionchange', () => { clearTimeout(soon); if (!String(getSelection() ?? '').trim()) return hide(); soon = setTimeout(() => { if (!down) marks() }, 250) })
+  document.addEventListener('selectionchange', () => { clearTimeout(soon); if (!String(getSelection() ?? '').trim()) { if (!page_bar) hide(); return }; soon = setTimeout(() => { if (!down) marks() }, 250) })
   let down = false
   addEventListener('pointerdown', ev => { down = true; if (!bar.contains(ev.target)) hide() }, true)
   addEventListener('pointerup', () => { down = false; clearTimeout(soon); soon = setTimeout(marks, 30) }, true)
