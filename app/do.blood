@@ -805,6 +805,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Took { slot, on } => {
             // Whoever has levels to choose from stays open for that.
             let (hub, _, _) = m.slot(slot)
+            if on != "" { m.call = "Model: ${m.model_words(hub, core.bare(on.clone()))}" }
             if m.efforts(hub, on).is_empty() || m.menu != .Some(.Runs) { m.menu = .None; m.slot = .None }
             m.sift = ""
             if part_in(slot.field()) is .Some(_) { m.puts(slot, on); return }
@@ -818,7 +819,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 .Put { spot, key } => if on == "" { m.on(.Unset { spot, key }) } else { m.on(.Put { spot, key, value: on }) }
             }
         }
-        .Rail(harness) => { m.rail = harness; m.sift = "" }
+        .Rail(harness) => { m.rail = harness.clone(); m.sift = ""; m.call = harness_name(harness) }
         .Sift(text) => m.sift = text
         .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }
         .Heard(key) => {
@@ -1170,7 +1171,11 @@ priv fn Model.take(mut m: Model, f: Find, h: Hit) {
             let to_at = std.text.floor_char_boundary(draft, std.num.min(f.at, draft.len()))
             let from = std.text.rfind(draft[..to_at], "$") ?? to_at
             m.set_draft(into.clone(), "${draft[..from]}${text}${draft[to_at..]}")
-        } else if h.act is .Some(act) { m.on(act.clone()) } else { m.go(h.place.clone()) }
+        } else if h.act is .Some(act) { m.on(act.clone()) } else {
+            m.go(h.place.clone())
+            // A message-match result opens the thread with its words already in that thread's find.
+            if h.seeks != "" && m.at is .Thread { .. } { m.on(.Hunt); m.on(.Within(h.seeks.clone())) }
+        }
         return
     }
     let text = m.draft(to)
