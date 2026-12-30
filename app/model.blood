@@ -625,6 +625,18 @@ fn Model.look_limits(mut m: Model) {
     if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { m.send("/limits", .None, .Limits { look: false }) }
 }
 
+/// Keeps the newer reading of each harness and account; an older answer never replaces it.
+fn Model.limits_put(mut m: Model, all: Vec<core.SubLimits>) {
+    let had = m.limits.clone()
+    for one in all {
+        let key = core.limit_key(one.clone())
+        let i: u64 = 0
+        while i < had.len() && core.limit_key(had[i].clone()) != key { i += 1 }
+        if i < had.len() { if one.at > had[i].at { m.limits[i] = one.clone() } }
+        else { m.limits.push(one.clone()) }
+    }
+}
+
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
 fn Model.mark(m: Model, r: Room, t: Vec<u64>) -> str {
     if m.hubs[m.hub(r.hub)].state is .None { return "" }
@@ -723,7 +735,7 @@ priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
     if path == "/limits" || path == "/limits/look" {
-        if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
+        if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits_put(all) }
         return
     }
     if path.ends_with("/world?seal") {
@@ -910,7 +922,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         }
         .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
-        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
+        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits_put(all) }
         .Any => {}
     }
 }
