@@ -14,6 +14,10 @@ pub enum Msg {
     Page { by: i64 }
     /// Find inside a rendered Markdown file preview.
     FileFind { text: str }
+    /// Include or leave out one machine's usage for now.
+    TookHub { label: str, on: bool }
+    /// Keep one machine on top, everywhere.
+    TookPin { label: str }
     FileAlong { by: i64 }
     Shut
     Draft { to: To, text: str }
@@ -263,7 +267,7 @@ pub enum Msg {
 }
 
 @derive(Eq, Copy)
-pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside }
+pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside, Machines }
 
 /// What a dialog is about.
 @derive(Eq)
@@ -692,6 +696,18 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let t = r.thread(ask) ?? return
             m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
             if on { m.after_park(room.clone(), ask) }
+        }
+        .TookHub { label, on } => {
+            m.took_off.retain({ x => x != label.clone() })
+            if !on { m.took_off.push(label.clone()) }
+        }
+        .TookPin { label } => {
+            let all = m.machine_pins()
+            let next = if all.contains(label.clone()) { [x.clone() for x in all if x != label.clone()] } else { let a = all.clone(); a.push(label.clone()); a }
+            let text = std.text.join(next.clone(), ",")
+            m.put("", 0, "machine_pin", .Some(text.clone()), .Repriced)
+            m.kept.set.retain({ x => x.key != "machine_pin" })
+            m.kept.set.push(core.Mark { key: "machine_pin", value: "=$text" })
         }
         .Panel => { m.chose(); m.panel = !m.panel; m.full = false; m.hands(if m.panel { "opened panel" } else { "closed panel" }) }
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }

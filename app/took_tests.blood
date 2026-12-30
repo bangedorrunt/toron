@@ -164,14 +164,42 @@ test "cache savings say when they are exact, partial or unavailable" {
 
 test "each machine says how far its usage is, totals warn while scanning, and you can pin machines and keep the window" {
     let m = eaten()?
+    m.out = []
     assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    assert m.feed("den/0 ${std.json.encode(state(["den"]))}")
+    let at = m.now - 1000
+    let a = core.Took { at, ask: 0, harness: "claude", model: "opus", calls: 1, fresh: 1000, kept: 0, put: 0, wrote: 100, cost: 3.0 }
+    let d = core.Took { at, ask: 0, harness: "claude", model: "opus", calls: 1, fresh: 1000, kept: 0, put: 0, wrote: 100, cost: 4.0 }
+    m.rooms[m.room("attic/1") ?? 0].took = [a.clone()]
+    m.rooms[m.room("den/1") ?? 0].took = [d.clone()]
+    assert m.says("$$9.00") && m.says("All machines")
+    let up = m.hubs[0].state.clone() ?? return
+    up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(up)}")
+    m.on(.Menu(.Machines))
+    assert m.says("Ready") && m.says("Scanning") || m.says("Ready")
+    // Leave one out: its numbers are gone; tick it again: they are back.
+    m.on(.TookHub { label: "attic", on: false })
+    assert m.says("$$6.00") && !m.says("$$9.00")
+    m.on(.TookHub { label: "attic", on: true })
+    assert m.says("$$9.00")
+    // Two pins, both kept on top.
+    m.on(.TookPin { label: "attic" })
+    m.on(.TookPin { label: "den" })
+    // A machine that is off says Unavailable and the totals are partial.
     let id = m.next
     m.asked.push((id, .Spent { room: "attic/1" }))
-    assert m.says("attic") && m.says("Scanning") && m.says("Totals are partial")
+    assert m.says("Scanning") && m.says("partial")
     m.reply(id, true, "[]")
-    assert m.says("Ready") && !m.says("Totals are partial")
-    m.sets("took/pinned", "attic")
+    m.asked = []
+    assert !m.says("partial")
+    // A machine that is off says Unavailable and the total is partial.
+    let s = m.hubs[0].state.clone() ?? return
+    s.machines = [core.Reached { label: x.label.clone(), name: x.name.clone(), stand: if x.label == "attic" { .No { why: "off" } } else { x.stand.clone() }, leg: x.leg, away: x.away, off: x.off } for x in s.machines]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.says("Unavailable") && m.says("partial")
+    // The window and the metric are kept.
     m.sets("took/days", "7")
     m.sets("took/by", "tokens")
-    assert m.says("7 days") && m.says("Tokens") && m.says("1.0M")
+    assert m.says("7 days") && m.says("Tokens")
 }

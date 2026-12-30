@@ -47,17 +47,41 @@ priv fn Model.hub_pending(m: Model, label: str) -> bool {
 
 /// What this machine's usage is doing now.
 priv fn Model.hub_status(m: Model, label: str) -> str {
-    if m.hubs[m.hub(label)].state is .None { "Unavailable" } else if m.hub_pending(label) { "Scanning…" } else { "Ready" }
+    let reached = if label == "" { true } else if m.hubs[0].state is .Some(s) { s.machines.any({ x => x.label == label.clone() && !x.off && !(x.stand is .No { .. }) }) } else { true }
+    if !reached || m.hubs[m.hub(label)].state is .None && !(m.hubs[0].state is .Some(s) && s.machines.any({ x => x.label == label.clone() })) { "Unavailable" }
+    else if m.hub_pending(label) { "Scanning…" } else { "Ready" }
 }
 
-/// The machines whose usage counts, pinned ones first.
-fn Model.took_hubs(m: Model) -> Vec<str> {
-    let picked = [x.clone() for x in (m.own("took/hubs") ?? "").split(",") if x != ""]
-    let pinned = [x.clone() for x in (m.own("took/pinned") ?? "").split(",") if x != ""]
+/// Every machine, pinned ones first, and whose usage counts now.
+fn Model.took_machines(m: Model) -> Vec<str> {
+    let pins = m.machine_pins()
     let out: Vec<str> = []
-    for h in pinned { if out.len() == 0 && (m.hubs[m.hub(h)].state is .Some(_)) && (picked.is_empty() || picked.contains(h.clone())) { out.push(h.clone()) } }
-    for h in m.hubs { let label = h.label.clone(); if !out.contains(label.clone()) && (picked.is_empty() || picked.contains(label.clone())) { out.push(label) } }
+    for h in pins { if m.hubs[m.hub(h.clone())].state is .Some(_) && !out.contains(h.clone()) && h != "" { out.push(h.clone()) } }
+    for h in m.hubs { if !out.contains(h.label.clone()) { out.push(h.label.clone()) } }
+    if out.is_empty() { out.push("") }
     out
+}
+
+fn Model.took_hubs(m: Model) -> Vec<str> { [h.clone() for h in m.took_machines() if !m.took_off.contains(h.clone())] }
+
+/// The menu under the machine button: all machines, then every one with a tick and its state.
+pub fn machines_menu(m: Model) -> Node {
+    let all = m.took_machines()
+    let on = m.took_hubs()
+    let pins = m.machine_pins()
+    let rows: Vec<Node> = [pick("All machines", "", on.len() == all.len(), .Menu(.Machines))]
+    let (pinned, rest) = ([h.clone() for h in all if pins.contains(h.clone())], [h.clone() for h in all if !pins.contains(h.clone())])
+    for (k, group) in [(0u64, pinned.clone()), (1, rest)] {
+        if k == 1 && !pinned.is_empty() { rows.push(el("hr", "", [])) }
+        for label in group {
+            let status = m.hub_status(label.clone())
+            let kids: Vec<Node> = [text(m.machine(label.clone())), words("small", if status == "Unavailable" { "bad" } else { "mute" }, status)]
+            if on.contains(label.clone()) { kids.push(icon("check")) }
+            kids.push(tool("pin", if pins.contains(label.clone()) { "No longer on top" } else { "Keep this machine on top" }, .TookPin { label: label.clone() }, if pins.contains(label.clone()) { "on" } else { "" }))
+            rows.push(el("button", "pick", kids).when("click", .TookHub { label: label.clone(), on: !on.contains(label.clone()) }))
+        }
+    }
+    el("div", "menu", rows).with("role", "menu")
 }
 
 /// All that shows now, with whose it is.
@@ -118,23 +142,13 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         tool("rotate-cw", "Look again", .Go(.Settings { tab: "usage" }))
     ])]
     kids.push(limits_page(m.clone()))
-    // Each machine says how far its usage is; pin one, or leave it out of the totals.
+    // One button for all machines, one name, or how many; its menu holds each machine's state.
     if m.hubs.len() > 1 {
-        let picked = m.took_hubs()
-        let pinned = [x.clone() for x in (m.own("took/pinned") ?? "").split(",") if x != ""]
-        let chips: Vec<Node> = []
-        for label in picked {
-            let rest = [x.clone() for x in picked if x != label.clone()]
-            let on = !pinned.contains(label.clone())
-            let next_pin = if on { let all = pinned.clone(); all.push(label.clone()); std.text.join(all, ",") } else { std.text.join([x.clone() for x in pinned if x != label.clone()], ",") }
-            let next_hubs = std.text.join(rest, ",")
-            chips.push(el("div", "set took-row", [
-                words("b", "", "${m.machine(label.clone())} · ${m.hub_status(label.clone())}")
-                tool("pin", if on { "Pin $label" } else { "Unpin $label" }, .Put { spot: .Here, key: "took/pinned", value: next_pin })
-                btn(if picked.len() == 1 { "Keep" } else { "Leave out" }, "sm", .Put { spot: .Here, key: "took/hubs", value: next_hubs })
-            ]))
-        }
-        kids.push(el("div", "chips", chips))
+        let all = m.took_machines()
+        let on = m.took_hubs()
+        let label = if on.len() == all.len() { "All machines" } else if on.len() == 1 { m.machine(on[0].clone()) } else { "${on.len()} machines" }
+        let bad = on.any({ h => m.hub_status(h.clone()) == "Unavailable" })
+        kids.push(el("div", "btns", [el("button", "tab", [text(label), if bad { icon("circle-alert", "bad") } else { icon("chevron-down", "faint") }]).with("aria-haspopup", "menu").when("click", .Menu(.Machines))]))
     }
     // Which harnesses count, where there is more than one.
     let kinds: Vec<str> = []
@@ -180,7 +194,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
             el("span", "ends", side)
         } else { text("") }
     ]))
-    if m.took_hubs().any({ h => m.hub_pending(h.clone()) }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
+    if m.took_hubs().any({ h => m.hub_status(h.clone()) != "Ready" }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
     kids.push(m.columns(all, first, last, only, inks))
     if sum.calls > 0 {
         let read = sum.fresh + sum.kept + sum.put
