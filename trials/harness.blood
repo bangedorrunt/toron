@@ -150,7 +150,7 @@ fn Bench.new(name: str, toron: str, word: str) -> Bench needs { std.sys.Host } f
 }
 
 /// This project names the server `line`, and another project another one.
-fn Bench.names(b: Bench, line: str) needs { std.sys.Fs } fails { Broken } {
+fn Bench.names(b: Bench, line: str) needs { std.sys.Stdio, std.sys.Fs } fails { Broken } {
     let other = "=other: '${b.h.top}/bin/trials' notes '${b.h.top}/other-ran'"
     write("${b.home}/.toron/projects", "{\"next\":3,\"projects\":[{\"id\":1,\"path\":${std.json.encode(b.h.repo)},\"name\":\"a\"},{\"id\":2,\"path\":${std.json.encode("${b.h.top}/other")},\"name\":\"b\"}],\"marks\":[{\"key\":\"1/set/servers\",\"value\":${std.json.encode("=$line")}},{\"key\":\"2/set/servers\",\"value\":${std.json.encode(other)}}]}")?
 }
@@ -297,7 +297,7 @@ priv fn Bench.recalls(b: Bench, new: str, old: str) -> bool needs { std.sys.Fs }
 }
 
 /// The captain is to run on `model` from now on, in `panes`.
-priv fn Bench.leads(b: Bench, model: str, panes: str) needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+priv fn Bench.leads(b: Bench, model: str, panes: str) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let s = b.h.world()?.seats[1]
     b.h.tell(.Lead { seat: .Some(1), post: core.Post { name: s.name, words: s.words, crew: s.crew, panes: panes.clone(), stand: s.stand, first: s.first, model: model.clone() } })?
 }
@@ -324,7 +324,7 @@ priv fn Bench.rests(b: Bench) needs { std.sys.Host } fails { Broken } {
 priv fn Bench.keys(b: Bench, keys: Vec<str>) needs { std.sys.Process } { let argv: Vec<str> = ["tmux", "send-keys", "-t", "repo:ada"]; for k in keys { argv.push(k.clone()) }; let _ = b.h.run(argv) }
 priv fn Bench.types(b: Bench, text: str) needs { std.sys.Process, std.sys.Clock } { b.keys([text.clone()]); rest(500); b.keys(["Enter"]) }
 /// What the model does from now on instead of answering; empty for nothing.
-fn Bench.limit(b: Bench, how: str) needs { std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
+fn Bench.limit(b: Bench, how: str) needs { std.sys.Stdio, std.sys.Fs } fails { Broken } { if how == "" { let _ = try std.sys.Fs.remove("${b.h.top}/limit") } else { write("${b.h.top}/limit", how)? } }
 
 /// The number of the last request that the model has answered. Those it refused have left no file.
 fn Bench.heard(b: Bench) -> u64 needs { std.sys.Fs } {

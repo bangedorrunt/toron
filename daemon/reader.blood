@@ -110,7 +110,7 @@ priv fn Reading.known(l: Reading) -> str {
 
 /// What `commit` says of itself and changes, as much of it as a small model keeps in view; empty when that
 /// is only tests and the like.
-fn change_of(repo: str, commit: str) -> str needs { std.sys.Process } fails { Refused } {
+fn change_of(repo: str, commit: str) -> str needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { Refused } {
     let one: Vec<str> = ["show", "--format=", commit.clone(), "--", "."]
     for x in ["*.lock", "*lock.json", "*_test*", "*.test.*", "test/*", "tests/*", "*/test/*", "*/tests/*"] { one.push(":(exclude)$x") }
     let diff = git(repo, one)?

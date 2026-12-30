@@ -150,7 +150,7 @@ fn enter(p: core.Pack) -> core.Done needs { std.sys.Host } fails { Refused } {
         let _ = ran(open, ["mv", work, path.clone()])?
     } else {
         // Your own checkout there goes along with main, unless there is something of yours in the way.
-        let _ = ran(path, ["git", "fetch", "-q", "--no-write-fetch-head", "$open/refs", "+refs/toron/*:refs/toron/*", "+refs/heads/*:refs/toron-came/*"])?
+        let _ = git(path, ["fetch", "-q", "--no-write-fetch-head", "$open/refs", "+refs/toron/*:refs/toron/*", "+refs/heads/*:refs/toron-came/*"])?
         for b in lines(git(path, ["for-each-ref", "--format=%(refname:strip=2)", "refs/toron-came/"])?) {
             let at = open_in(path, "refs/heads/$b")?
             if at == "" { let _ = git(path, ["update-ref", "refs/heads/$b", "refs/toron-came/$b"])? } else if (try git(at, ["merge", "-q", "--ff-only", "refs/toron-came/$b"])) is .Err(Refused { why }) { fail Refused { why: "$at has work of yours on $b that is in the way: $why" } }

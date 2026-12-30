@@ -111,7 +111,7 @@ test "a device that was put out keeps nothing of what it saw" { provide { std.sy
     s.b.forgets()?
     let down = s.h.cmd(["app", "down"])
     let up = s.h.cmd(["up"])
-    if !down.ok || !up.ok { fail trials.Broken { why: "app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}" } }
+    if !down.ok || !up.ok { fail trials.broken("app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}") }
     s.b.waits("document.querySelector('.lock')")?
     s.b.waits("!$kept")?
 } }
@@ -130,7 +130,7 @@ test "toron up right after app down leaves an app that answers" { provide { std.
         let up = h.cmd(["up"])
         let hall = h.hall()?
         if !down.ok || !up.ok || hall.house.port != first || hall.says("/ready").0 != 200 {
-            fail trials.Broken { why: "app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}; port: ${hall.house.port} (was $first); diary: ${trials.read("${h.top}/home/.toron/diary")}" }
+            fail trials.broken("app down: ${down.said}${down.complained}; up: ${up.said}${up.complained}; port: ${hall.house.port} (was $first); diary: ${trials.read("${h.top}/home/.toron/diary")}")
         }
     }
 } }
@@ -222,7 +222,7 @@ test "of two windows of one browser each keeps what you type there, and both kno
     assert s.b.js("return $field.value")? == "typed here${std.text.repeat(" and here", 4)}"
     let _ = s.b.turns(second)?
     let there = s.b.js("return $field.value")?
-    if there != "typed there${std.text.repeat(" and there", 4)}" { fail trials.Broken { why: "there it says '$there', of ${s.b.js("return JSON.stringify({ kept: {...localStorage}, hidden: document.hidden, opened: Math.round(performance.now()), text: document.body.innerText.slice(0, 900), last: $field.value })")?}" } }
+    if there != "typed there${std.text.repeat(" and there", 4)}" { fail trials.broken("there it says '$there', of ${s.b.js("return JSON.stringify({ kept: {...localStorage}, hidden: document.hidden, opened: Math.round(performance.now()), text: document.body.innerText.slice(0, 900), last: $field.value })")?}") }
     // What is sent in one is gone from both, and a page that opens anew has the rest.
     let _ = s.b.turns(first)?
     s.b.press("document.querySelector('.comp .go')")?

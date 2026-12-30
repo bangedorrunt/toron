@@ -46,19 +46,22 @@ pub fn rest(ms: i64) needs { std.sys.Clock } { std.time.sleep(std.time.millis(ms
 
 pub fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
-pub fn write(path: str, text: str) needs { std.sys.Fs } fails { Broken } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail broken("$path: $e") } }
+pub fn write(path: str, text: str) needs { std.sys.Stdio, std.sys.Fs } fails { Broken } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail broken("$path: $e") } }
 /// A program of the shell, or one that `text` names in its first line.
-pub fn program(path: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { Broken } { write(path, text)?; let _ = runs("/", [], ["chmod", "755", path.clone()]) }
+pub fn program(path: str, text: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { Broken } { write(path, text)?; let _ = runs("/", [], ["chmod", "755", path.clone()]) }
 /// Why a trial cannot go on. Always made through `broken`, which says why on the error output.
 pub struct Broken { pub why: str }
 
-pub fn broken(why: str) -> Broken { dbg(why.clone()); Broken { why: why.clone() } }
+pub fn broken(why: str) -> Broken needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.eprintln("it cannot go on: $why")
+    Broken { why: why.clone() }
+}
 
 /// The program that is tried.
-pub fn toron() -> str needs { std.sys.Env } fails { Broken } { std.sys.Env.var("TORON") ?? fail broken("TORON has to name the toron to try, as in TORON=$$PWD/toron") }
+pub fn toron() -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } { std.sys.Env.var("TORON") ?? fail broken("TORON has to name the toron to try, as in TORON=$$PWD/toron") }
 
 /// A port that nobody has.
-pub fn free_port() -> u16 needs { std.sys.Net } fails { Broken } {
+pub fn free_port() -> u16 needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{}) catch { e => fail broken("no port: $e") }
     let port = std.sys.Net.local_port(fd) ?? 0
     let _ = try std.sys.Net.close(move fd)
@@ -178,30 +181,30 @@ pub fn House.whole(h: House, path: str, body: Option<str> = .None, key: str = ""
     std.text.from_utf8_lossy(all.view_of())
 }
 
-pub fn House.world(h: House) -> core.World needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+pub fn House.world(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let said = h.call("/world") catch { _ => fail broken("toron does not answer") }
     std.json.decode<core.World>(said) catch { std.json.Bad { .. } => fail broken("what it says of the world makes no sense") }
 }
 
 /// Says `x` to it, which it must take.
-pub fn House.tell(h: House, x: core.In) needs { std.sys.Net, std.sys.Fs } fails { Broken } { let _ = h.call("/tell", .Some(std.json.encode(x))) catch { Lost.Away => fail broken("toron does not answer"), Lost.Refused { text, .. } => fail broken("refused: $text") } }
+pub fn House.tell(h: House, x: core.In) needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let _ = h.call("/tell", .Some(std.json.encode(x))) catch { Lost.Away => fail broken("toron does not answer"), Lost.Refused { text, .. } => fail broken("refused: $text") } }
 
 /// Asks `to`, or nobody by name, and answers the number of the ask.
-pub fn House.ask(h: House, to: Option<u64>, text: str, kind: core.Kind = .Reply { choices: [] }) -> u64 needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+pub fn House.ask(h: House, to: Option<u64>, text: str, kind: core.Kind = .Reply { choices: [] }) -> u64 needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to, kind: kind.clone(), text: text.clone(), after: [] })?
     h.world()?.asks.len() - 1
 }
 pub fn work(check: str, review: bool = false) -> core.Kind { .Work { check: check.clone(), review } }
 
-pub fn House.paid(h: House, a: u64) -> bool needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; a < w.asks.len() && w.asks[a].end is .Paid { .. } }
+pub fn House.paid(h: House, a: u64) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; a < w.asks.len() && w.asks[a].end is .Paid { .. } }
 /// What waits for you.
-pub fn House.mine(h: House) -> Vec<u64> needs { std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; [a for a in 0..w.asks.len() if w.asks[a].to == .Some(core.YOU) && w.open(a)] }
+pub fn House.mine(h: House) -> Vec<u64> needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } { let w = h.world()?; [a for a in 0..w.asks.len() if w.asks[a].to == .Some(core.YOU) && w.open(a)] }
 
 // Agents that this process speaks for
 
 pub struct Seat { pub house: House, pub file: str, pub number: u64, pub vars: Vec<str> = [] }
 
-pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "") -> Seat needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "") -> Seat needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let s = h.seat(name)
     h.tell(.Join { name: name.clone(), role, model: if model != "" { model.clone() } else { "sh:me '${s.file}'" } })?
     s
@@ -210,7 +213,7 @@ pub fn House.join(h: House, name: str, role: core.Role = .Crew, model: str = "")
 pub fn House.seat(h: House, name: str) -> Seat { Seat { house: h.clone(), file: "${h.top}/$name", number: 0 } }
 
 /// Its next process, and what that was handed.
-pub fn Seat.start(mut s: Seat) -> str needs { std.sys.Fs, std.sys.Clock } fails { Broken } {
+pub fn Seat.start(mut s: Seat) -> str needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let env = "${s.file}.env${s.number}"
     if !until(20_000, { => there(env) }) { fail broken("no process came for ${s.file}") }
     s.vars = s.house.vars.clone()
@@ -297,7 +300,7 @@ pub fn House.quit(h: House, kind: str, how: u64) needs { std.sys.Host } {
 }
 
 /// The world as whoever follows the log makes it, which is how the app has it.
-pub fn House.told(h: House) -> core.World needs { std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
+pub fn House.told(h: House) -> core.World needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
     let w = core.World.new()
     let door = read("${h.repo}/.toron/door").trim().split(" ")
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("toron does not answer") }

@@ -2,15 +2,15 @@
 namespace trials
 
 /// Wishes something and hangs up before the answer is there, as a page does that is closed or loaded anew.
-priv fn App.leaves_after(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
+priv fn App.leaves_after(a: App, w: core.Wish) needs { std.sys.Stdio, std.sys.Net, std.sys.Clock } fails { Broken } {
     let text = std.json.encode(w)
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("POST /wish HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\nContent-Length: ${text.len()}\r\n\r\n$text"))
     rest(300)
     let _ = try std.sys.Net.close(move fd)
 }
-priv fn App.state(a: App) -> core.State needs { std.sys.Net } fails { Broken } { let (s, _) = a.feed()?; s }
-priv fn App.lists(a: App, path: str) -> bool needs { std.sys.Net } { for p in (a.state() catch { _ => return false }).projects { if p.path == path { return true } }; false }
+priv fn App.state(a: App) -> core.State needs { std.sys.Stdio, std.sys.Net } fails { Broken } { let (s, _) = a.feed()?; s }
+priv fn App.lists(a: App, path: str) -> bool needs { std.sys.Stdio, std.sys.Net } { for p in (a.state() catch { _ => return false }).projects { if p.path == path { return true } }; false }
 /// The app dies with all that it started, as when the machine loses its power, and comes up again.
 priv fn House.dies(h: House) -> App needs { std.sys.Host } fails { Broken } {
     h.dark()
@@ -142,7 +142,7 @@ test "words that are too long for toron are refused, with a word on why" { provi
 } }
 
 /// Lets a device in with a code, and answers what it shows from then on.
-priv fn App.lets_in(a: App, name: str) -> str needs { std.sys.Net, std.sys.Fs } fails { Broken } {
+priv fn App.lets_in(a: App, name: str) -> str needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { Broken } {
     let code = (std.json.decode<core.Invited>(a.says("/pair", .Some("")).1) catch { std.json.Bad { .. } => fail broken("no code") }).code
     let body = "{\"code\":${std.json.encode(code)},\"name\":${std.json.encode(name)}}"
     let said = a.house.whole("/enter", .Some(body), "nobody") catch { _ => fail broken("no way in") }

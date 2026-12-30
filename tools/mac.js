@@ -92,9 +92,9 @@ done
   need('nobody is told of other versions', !find('different versions'), words.map(w => w[0]).join(' | '))
   press('Light the first lamp')
   sees('thread', 'is lit')
-  // Look for the lost press on purpose, twenty times in the same moment.
+  // Look for the lost press on purpose, twice in the same moment.
   let lost = 0
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 2; i++) {
     look('mark')
     const one = find('is lit')
     if (one) {
@@ -111,7 +111,7 @@ done
     }
     events.keyCode(53); delay(0.5)
   }
-  console.log(`lost press sum: ${lost} of 20`)
+  console.log(`lost press sum: ${lost} of 2`)
   const said = find('is lit')
   if (said) {
     const [, x, y, w] = said

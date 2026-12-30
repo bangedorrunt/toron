@@ -2,7 +2,7 @@
 namespace trials
 
 /// One JSON-RPC call to the door at `port`, with `key`: the status and the body.
-priv fn door_call(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Net } fails { Broken } {
+priv fn door_call(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("the door does not answer") }
     defer { let _ = try std.sys.Net.close(move fd) }
     let text = "POST /mcp HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
@@ -16,16 +16,16 @@ priv fn door_call(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.
 }
 
 /// The same, and nothing when nobody answers.
-priv fn door_try(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Net } {
+priv fn door_try(port: u16, key: str, body: str) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } {
     door_call(port, key, body) catch { _ => (0u64, "") }
 }
 
 /// One tool call, as the bot.
-priv fn door_tool(port: u16, key: str, id: u64, name: str, args: str) -> (u64, str) needs { std.sys.Net } fails { Broken } {
+priv fn door_tool(port: u16, key: str, id: u64, name: str, args: str) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
     door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}")?
 }
 
-priv fn door_paid(h: House, a: u64) -> bool needs { std.sys.Net, std.sys.Fs } { h.paid(a) catch { _ => false } }
+priv fn door_paid(h: House, a: u64) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } { h.paid(a) catch { _ => false } }
 
 test "a bot elsewhere leads a captain through the door, and the door keeps to its key and its cap" { provide { std.sys.Host } {
     let h = House.new()?
