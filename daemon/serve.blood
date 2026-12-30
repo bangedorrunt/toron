@@ -459,13 +459,13 @@ priv fn trees(x: core.In) -> bool { x is .Gate(_) | .Ungate | .Behind { .. } | .
 priv fn House.rung(h: House, seat: u64) -> str { if h.world.seats[seat].at is .Called { "go" } else { "no" } }
 
 /// What only you may say, and only as yourself. Everything else in the log is what toron saw.
-priv fn yours(x: core.In) -> bool {
+pub fn yours(x: core.In) -> bool {
     match x {
         .Ask { by, .. } | .Answer { by, .. } | .Drop { by, .. } => by == core.YOU
         .Dismiss { by, .. } => by is .None
         .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
-        .Cap { until, .. } => until == core.HELD
+        .Cap { .. } => true
         // Whatever it is at: what you chose since counts at once.
         .Off { .. } => true
         _ => false

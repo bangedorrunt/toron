@@ -1207,3 +1207,20 @@ test "what waits its turn is said in other words, and what is taken back lets no
     does(mut w, .Answer { by: 1, epoch: 1, ask: 0, ok: true, text: "done" })
     assert w.may_start(2) && !w.may_start(3)
 }
+
+test "a seat held past its limit still knows when the limit opened" {
+    let w = World.new()
+    does(mut w, .Lead { seat: .None, post: Post { name: "ada", model: "a:big" } })
+    does(mut w, .Called(1))
+    let epoch = w.seats[1].epoch
+    does(mut w, .Cap { seat: 1, epoch, until: 9000, why: "limit" })
+    assert w.seats[1].reset == 9000 && w.seats[1].until == 9000
+    does(mut w, .Cap { seat: 1, epoch, until: HELD, why: "waits for your word" })
+    assert w.seats[1].until == HELD && w.seats[1].reset == 9000
+    // Only its own reset may be given back; another time is refused.
+    assert w.step(.Cap { seat: 1, epoch, until: 8000, why: "limit" }) == .Some(.NotNow)
+    does(mut w, .Cap { seat: 1, epoch, until: 9000, why: "its limit is open again" })
+    assert w.seats[1].until == 9000 && w.seats[1].reset == 9000
+    does(mut w, .Uncap(1))
+    assert w.seats[1].reset == 0
+}

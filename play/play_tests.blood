@@ -101,6 +101,35 @@ test "the example has its files, words in them, and what landed" {
     // As the app asks for it, with how many it has already.
     assert s.ask(1, ["landed?skip=0"], "").text == "[]" && s.ask(1, ["raw?at=docs%2Flook.svg"], "").text.starts_with("<svg") && !s.ask(1, ["raw?at=no"], "").ok
 }
+
+test "the page may hold one seat past its limit here and on another machine" {
+    let p = begun(ADA)
+    p.tells(.Called(1))
+    let epoch = p.w().seats[1].epoch
+    p.tells(.TurnStart { seat: 1, epoch })
+    p.tells(.Cap { seat: 1, epoch, until: 900_000, why: "limit" })
+    let hold = core.In.Cap { seat: 1, epoch, until: core.HELD, why: "its limit waits for your word" }
+    assert p.ask("p/1/tell", std.json.encode(hold)).ok
+    assert p.w().seats[1].until == core.HELD && p.w().seats[1].reset == 900_000
+    assert p.ask("p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch, until: 900_000, why: "its limit is open again" })).ok
+    assert p.w().seats[1].until == 900_000 && p.w().seats[1].reset == 900_000
+    assert p.ask("p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch, until: core.HELD, why: "its limit waits for your word" })).ok
+    // The same press on a project of another machine goes to that machine's world.
+    assert p.ask("reach/studio", "").ok
+    for now in [2_000i64, 5_500, 7_000] { p.tick(now) }
+    assert p.ask("m/studio/wish", "{\"Folder\":{\"path\":\"~/code/tidepool\"}}").ok
+    p.tick(7_500)
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Lead { seat: .None, post: ADA })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Called(1))).ok
+    let far_epoch = p.machines[1].scenes[0].world.seats[1].epoch
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.TurnStart { seat: 1, epoch: far_epoch })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: 700_000, why: "limit" })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: core.HELD, why: "its limit waits for your word" })).ok
+    assert p.machines[1].scenes[0].world.seats[1].until == core.HELD && p.machines[1].scenes[0].world.seats[1].reset == 700_000
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: 700_000, why: "its limit is open again" })).ok
+    assert p.machines[1].scenes[0].world.seats[1].until == 700_000
+}
+
 /// Whether the drawn tree has an element with this aria-label.
 priv fn has_named(n: app.Node, name: str) -> bool {
     match n {

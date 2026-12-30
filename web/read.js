@@ -33,13 +33,14 @@ export function reads(root, app, move) {
     else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
   }, true)
   // PageUp/PageDown take one eased page of 150 ms, then hold evenly after a pause of their own.
-  let paging = null
+  let paging = null, slide = null // `slide` remembers the destination of a tap still gliding, even after keyup.
   function stopPaging(cancelAnimation) {
     if (!paging) return
     if (paging.timer) clearTimeout(paging.timer)
     if (cancelAnimation) {
       paging.stopped = true
       if (paging.raf) cancelAnimationFrame(paging.raf)
+      slide = null
     }
     paging = null
   }
@@ -63,22 +64,27 @@ export function reads(root, app, move) {
     const by = ev.key === 'PageDown' ? 1 : -1, max = chat.scrollHeight - chat.clientHeight
     if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
     ev.preventDefault()
-    if (ev.repeat || paging?.key === ev.key) return
+    if (ev.repeat || paging?.key === ev.key && paging.holding) return
+    // A second tap while a page is still sliding goes on from where the first was going.
+    const start = slide && slide.key === ev.key ? slide.to : chat.scrollTop
     stopPaging(true)
     // Like t3code: the 36 px alignment offset, and the whole composer that overlays the timeline.
     const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - ($('.comp')?.getBoundingClientRect().height ?? 0))
-    const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
+    const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start, calm: move.calm() }
     paging = state
+    slide = { key: ev.key, to: start + by * dist }
     const animate = now => {
       if (state.stopped) return
       const p = Math.min(1, (now - state.began) / 150)
       chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
       if (p < 1) state.raf = requestAnimationFrame(animate)
+      else if (slide?.key === state.key) slide = null
     }
     state.raf = requestAnimationFrame(animate)
     state.timer = setTimeout(() => {
       if (paging !== state) return
       state.holding = true
+      slide = null
       let last = performance.now(), holdBegan = last
       const hold = now => {
         if (state.stopped) return
@@ -111,7 +117,7 @@ export function reads(root, app, move) {
       const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'
       const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
       const a = Object.assign(document.createElement('a'), { href: url, download: plan_name(title) })
-      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 0)
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
     },
     turn(by) {
       const chat = $('.chat')

@@ -90,6 +90,8 @@ pub struct Seat {
     pub ear: bool = false
     /// While it is out of allowance: until when.
     pub until: i64 = 0
+    /// When its limit opens, even if you held it past that: 0 when none was told.
+    pub reset: i64 = 0
     /// Why it is not at work: what the provider said, or what was in the way of its process.
     pub why: str = ""
     /// What it is to keep in mind all the time, in your words.
@@ -1103,8 +1105,9 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
             // You stopped it, and what its process still says on its way out changes nothing about that.
-            if w.held(seat) { return .Some(.NotNow) }
+            // You may also give this seat back its own reset, so the daemon wakes it without your page.
             let one = w.seats[seat].clone()
+            if w.held(seat) && (until == HELD || one.reset <= 0 || until != one.reset) { return .Some(.NotNow) }
             // What stood in may be spent after its own opened again: then its own goes on.
             let own = until != HELD && one.stand != "" && !one.stood
             w.seats[seat].at = if own { .Off } else { .Capped }
@@ -1112,6 +1115,8 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if own && one.runs != one.stand { w.seats[seat].stood = true }
             // With both spent, whichever opens first.
             if !own || one.runs != one.stand { w.seats[seat].until = if one.stood && until != HELD { std.num.min(until, one.until) } else { until } }
+            // A held seat still remembers when its limit opens, so the page need not hide a time in its reason.
+            if until != HELD { w.seats[seat].reset = until }
             w.seats[seat].why = why.clone()
             w.seats[seat].ear = false
         }
@@ -1120,6 +1125,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped) && !w.seats[seat].stood { return .Some(.NotNow) }
             w.seats[seat].stood = false
             w.seats[seat].why = ""
+            w.seats[seat].reset = 0
             // What it is at now it ends on what stands in.
             if !(w.seats[seat].at is .Capped) { return .None }
             w.seats[seat].at = .Off

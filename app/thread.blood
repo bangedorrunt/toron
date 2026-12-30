@@ -174,7 +174,17 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
     // A run says what it is by its steps; what one of them asked of you is a question.
     if r.job([a]) is .Some(j) { out.push(Bit { at: from, node: run_card(m, r, j).keyed("q$a") }); return }
     if w.asks[a].to == .Some(core.YOU) && w.asks[a].kind is .Reply { choices } { out.push(Bit { at: from, node: question(m, r, a, choices).keyed("q$a") }); return }
-    out.push(Bit { at: from, node: (if r.step_of(a) is .Some(step) { asked_by_step(r, a, step) } else if w.asks[a].from is .Some(s) { el("div", "msg", [who_line(w.seats[s].name, "in another project"), html("div", "md", r.text_of(a))]) } else { said_by_you(m, r, a) }).keyed("q$a") })
+    let waits = r.waiting(t)
+    let pos = 0
+    for i in 0..waits.len() { if waits[i] == a { pos = i + 1 } }
+    let queue_shown = m.open.any({ k => k == "queue ${t[0]}" })
+    let queue_hidden = waits.len() > 3 && !queue_shown
+    if pos > 0 && queue_hidden && pos > 2 { return }
+    out.push(Bit { at: from, node: (if r.step_of(a) is .Some(step) { asked_by_step(r, a, step) } else if w.asks[a].from is .Some(s) { el("div", "msg", [who_line(w.seats[s].name, "in another project"), html("div", "md", r.text_of(a))]) } else { said_by_you(m, r, a, pos, waits.len()) }).keyed("q$a") })
+    if a == t[0] && waits.len() > 3 {
+        let key = "queue ${t[0]}"
+        out.push(Bit { at: END, node: el("div", "queue-more", [btn(if queue_shown { "Show fewer" } else { "Show all ${waits.len()} queued" }, "sm ghost", .Fold(key))]).with("aria-expanded", if queue_shown { "true" } else { "false" }).keyed("queue${t[0]}") })
+    }
     let work: Vec<u64> = []
     for b in r.work(t) { if w.root(b) == a { work.push(b) } }
     // What went to other projects and came from there.
@@ -233,7 +243,7 @@ priv fn turn(m: Model, r: Room, t: Vec<u64>, a: u64, mut out: Vec<Bit>) {
         let one = w.asks[b]
         if b == a || w.root(b) != a { continue }
         if one.yours {
-            out.push(Bit { at: r.times.raised[b], node: said_by_you(m, r, b).keyed("q$b") })
+            out.push(Bit { at: r.times.raised[b], node: said_by_you(m, r, b, 0, 0).keyed("q$b") })
             if one.end is .Paid { .. } { out.push(Bit { at: r.times.ended[b], node: el("div", "msg", [who_line(r.name_of(one.to), "captain"), flowing(m, r.times.ended[b], html("div", "md", r.end_of(b)))]).marks(r, t, "end $b").keyed("r$b") }) }
         } else if one.to == .Some(core.YOU) && one.kind is .Reply { choices } {
             out.push(Bit { at: r.times.raised[b], node: question(m, r, b, choices).keyed("a$b") })
@@ -262,10 +272,22 @@ fn ticks(m: Model, from: i64) -> Node { words("time", "num", span(std.num.max(m.
 /// Words that have just come in come in one after the other.
 priv fn flowing(m: Model, at: i64, move n: Node) -> Node { if m.now - at < 4000 { n.with("flow", "") } else { n } }
 
-priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
+/// Messages of yours that wait their turn in this thread, in the order they were sent.
+fn Room.waiting(r: Room, t: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in t {
+        let x = r.world.asks[a]
+        if x.parent is .None && !x.after.is_empty() && r.world.open(a) && r.world.open(x.after[0]) { out.push(a) }
+    }
+    out
+}
+
+priv fn said_by_you(m: Model, r: Room, a: u64, pos: u64, total: u64) -> Node {
     let w = r.world
     if w.open(a) && w.asks[a].parent is .None && !w.asks[a].after.is_empty() && w.open(w.asks[a].after[0]) {
-        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a))]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+        let live = el("span", "aloud-only", [words("span", "", "$total queued")]).with("role", "status").with("aria-live", "polite")
+        return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a)), if pos == 1 { live } else { text("") }]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
+            .with("data-name", "ask $a").with("role", "listitem").with("aria-posinset", "$pos").with("aria-setsize", "$total").with("aria-label", "Queued message $pos of $total, not sent")
     }
     let said = w.asks[a].text
     let folded = m.within is .None && said.len() > 1200 && !m.open.any({ k => k == "ask $a" })
@@ -465,26 +487,32 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
     let out: Vec<Node> = []
     if !r.world.open(a) { return out }
     let told: Vec<str> = []
+    let notes = m.notes(r, t[0])
+    let snoozed = notes.later > 0 && m.woke(r, t) is .None
     for s in r.seats_of(t) {
         let one = r.world.seats[s]
-        if one.until == core.HELD || !(one.at is .Capped) && !one.stood { continue }
+        if !(one.at is .Capped) && !one.stood { continue }
+        let held = one.until == core.HELD
+        if held && one.reset == 0 { continue }
         if told.any({ x => x == one.model }) { continue }
         told.push(one.model.clone())
         let what = m.on_words(r, one.model)
-        let resumes = m.ours(r, "resume") == "yes"
-        let passed = one.until <= m.now
-        let snooze_key = "limit/${r.who}/$s"
-        let snoozed = !passed && one.at is .Capped && m.own(snooze_key) == .Some("${one.until}")
-        let acts: Vec<Node> = if one.at is .Capped && one.until != core.HELD {
+        let waits = m.ours(r, "resume") == "no"
+        // The reset is a number on the seat, kept when a held seat waits for your word.
+        let at = if held { one.reset } else { one.until }
+        let passed = at == 0 || at <= m.now
+        let acts: Vec<Node> = if one.at is .Capped {
             let out: Vec<Node> = []
-            if passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
-            else if resumes { out.push(btn("Cancel auto-resume", "sm", .Put { spot: .Project(r.who.clone()), key: "resume", value: "no" })) }
-            else { out.push(btn("Resume at reset", "sm", .Put { spot: .Project(r.who.clone()), key: "resume", value: "yes" })) }
-            if snoozed { out.push(btn("Wake now", "sm", .Wake { room: r.who.clone(), seat: s })) }
-            else if !passed { out.push(btn("Snooze until reset", "sm", .Snooze { room: r.who.clone(), seat: s, until: one.until })) }
+            if held || passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
+            if !waits && !passed {
+                if held { out.push(btn("Resume at reset", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: at, why: "its limit is open again" })) }
+                else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: "its limit waits for your word" })) }
+            }
+            if !snoozed && at > m.now { out.push(btn("Snooze until reset", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: m.until_then(at, r.who.clone(), t[0]) })) }
             out
         } else { [] }
-        let line = if snoozed { "${one.name} is snoozed until ${opens(m.now, one.until)}." } else if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else { "${one.name} goes on by itself ${opens(m.now, one.until)}. ${if one.of is .Some(c) && r.world.seats[c].crew.len() > 1 { "The others in the crew take over what it had." } else if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" }
+        if snoozed { acts.push(btn("Wake now", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: "" })) }
+        let line = if snoozed { "Put off: back ${opens(m.now, notes.later)}." } else if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else if held && passed { "${one.name} waits for your word. Its limit is open now." } else if held || waits { "${one.name} waits for your word. Its limit opens ${opens(m.now, at)}." } else if passed { "${one.name}’s limit is open now." } else { "${one.name} goes on by itself ${opens(m.now, at)}. ${if one.of is .Some(c) && r.world.seats[c].crew.len() > 1 { "The others in the crew take over what it had." } else if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" }
         out.push(el("div", "ask small msg", [
             el("p", "", [words("b", "", "$what gives nothing just now. "), text(line)]),
             words("p", "mute small", first_line(one.why)),

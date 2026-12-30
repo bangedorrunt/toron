@@ -1216,6 +1216,7 @@ pub fn Model.shown(mut m: Model) {
     if top != m.top { m.top = top; m.top_at = m.now }
     // One that you put off and that is back has been seen now, and stays.
     if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && m.woke(r, t) is .Some(_) { let (hub, key) = (r.hub.clone(), "${r.id}/${t[0]}/later"); m.remember(hub, key, "") } }
+
 }
 
 /// Has the app of `hub` keep a note, which counts here from now on.
