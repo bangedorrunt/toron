@@ -960,7 +960,28 @@ priv fn World.ungate(mut w: World) {
 }
 
 /// Changes the world by one thing that happened, or refuses it and changes nothing.
+/// The seat an input can take out of a limit, if any.
+priv fn In.seat(x: In) -> Option<u64> {
+    match x {
+        .Called(s) | .TurnStart { seat: s, .. } | .TurnEnd { seat: s, .. } | .ToolEnd { seat: s, .. }
+        | .Listen { seat: s, .. } | .Exit { seat: s, .. } | .Off { seat: s, .. }
+        | .Dismiss { seat: s, .. } | .Cap { seat: s, .. } | .Uncap(s) | .Release(s)
+        | .Hire { of: s, .. } | .Lead { seat: .Some(s), .. } => .Some(s)
+        _ => .None
+    }
+}
+
 pub fn World.step(mut w: World, x: In) -> Option<No> {
+    let seat = x.seat()
+    let no = w.step_one(x)
+    // A seat that is at no limit has no reset to remember, whatever ended its limit.
+    if no is .None {
+        if seat is .Some(s) && s < w.seats.len() && !(w.seats[s].at is .Capped) { w.seats[s].reset = 0 }
+    }
+    no
+}
+
+priv fn World.step_one(mut w: World, x: In) -> Option<No> {
     match x {
         .Join { name, role, model } => {
             if !w.free_name(name, .None) || (role is .Neighbour) != name.contains("@") { return .Some(.BadName) }
