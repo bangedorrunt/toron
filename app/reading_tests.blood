@@ -85,6 +85,19 @@ test "an opened step's output has a separator you can drag, resize with keys and
     assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("320") && !view(m).all_of("gave").any({ e => e.attr("style") is .Some(_) })
 }
 
+test "command output colors ANSI spans and keeps no escape bytes" {
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", "${"\u{1b}"}[1;31mred${"\u{1b}"}[0m plain ${"\u{1b}"}[38;2;1;2;3mrgb${"\u{1b}"}[0m")])?
+    m.on(.Fold("did 1/0"))
+    let one = view(m).all_of("a1")
+    assert one.len() == 1 && one[0].words() == "red" && " ${one[0].attr("class") ?? ""} ".contains(" ab ")
+    let rgb = view(m).each("style").any({ s => s.contains("color:rgb(1,2,3)") })
+    assert rgb && !read_all(view(m)).contains("\u{1b}")
+    // A non-colour escape is dropped rather than eating the output after it.
+    let m = at_work([step("b", "bash", "{}", "${"\u{1b}"}[2Kstill here")])?
+    m.on(.Fold("did 1/0"))
+    assert m.says("still here")
+}
+
 test "you choose which steps show: all, those that failed, none, or nothing but your words and the answers" {
     let m = at_work([step("a", "bash", "{\"command\":\"make one\"}"), step("b", "bash", "{\"command\":\"make two\"}", "broke", true), core.Said { at: 5500, kind: "text", text: "Half way there." }])?
     m.on(.Fold("did 1/0"))

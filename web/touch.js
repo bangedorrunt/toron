@@ -70,7 +70,9 @@ export function moves(root, app) {
     for (const f of $$('.comp textarea')) tall(f)
     slides()
     trail()
+    for (const pre of $$('.gave:not(.far)')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
   }
+  root.addEventListener('scroll', ev => { const p = ev.target.closest?.('.gave:not(.far)'); if (p) p.dataset.follow = p.scrollHeight - p.clientHeight - p.scrollTop <= 8 ? '' : 'no' }, true)
   addEventListener('resize', () => slides())
 
   // ---- the row under the mouse says more about itself after a moment

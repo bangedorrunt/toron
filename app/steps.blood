@@ -172,15 +172,94 @@ priv fn Model.step(m: Model, r: Room, a: Act, far: str) -> Node {
     let kids: Vec<Node> = [el("summary", "", [icon(if s.bad { "x" } else { picture_of(s.name) }, if s.bad { "bad" } else { "" }), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]
     if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
     // What it changed is one press away, once it is there to be seen.
-    if !runs && !s.bad { for f in edited(s.given) { if r.has_change(f) { kids.push(el("button", "row to", [icon("file-diff"), words("span", "grow cut", "What changed in $f")]).when("click", .Change(f.clone()))) } } }
     let out: Option<str> = if s.text != "" { .Some(s.text.clone()) } else if runs && far != "" { .Some(far.clone()) } else { .None }
     if out is .Some(body) {
         let h = gave_height(m, s.id)
-        let pre = words("pre", if s.bad { "gave wrong" } else if runs { "gave far" } else { "gave" }, body)
+        let pre = el("pre", if s.bad { "gave wrong" } else if runs { "gave far" } else { "gave" }, ansi(body))
         kids.push(if m.own("gave/${s.id}") is .Some(_) { pre.with("style", "height:${h}px;max-height:none") } else { pre })
         kids.push(gave_edge(m, s.id, h))
     }
     el("details", if s.bad { "act failed" } else { "act" }, kids)
+}
+
+/// Command output as coloured words: SGR escapes become spans, never HTML.
+priv fn ansi(s: str) -> Vec<Node> {
+    let parts = s.split("\u{1b}[")
+    let out: Vec<Node> = []
+    if parts.is_empty() { return out }
+    out.push(text(parts[0].clone()))
+    let cls = ""
+    let ink = ""
+    for p in parts[1..] {
+        let .Ok(end) = try std.text.find(p, "m") else { out.push(text("\u{1b}[$p")); continue }
+        let (c, k, ok) = ansi_pen(p[..end].clone(), cls.clone(), ink.clone())
+        if !ok { out.push(text("\u{1b}[$p")); continue }
+        cls = c; ink = k
+        let body = p[end + 1..].clone()
+        if body != "" && out.len() < 2000 {
+            out.push(if cls != "" || ink != "" { let n = el("span", cls, [text(body)]); if ink != "" { n.with("style", ink) } else { n } } else { text(body) })
+        }
+    }
+    out
+}
+
+/// The pen of one SGR sequence: 16 colors, 256-color and rgb, and the usual styles.
+priv fn ansi_pen(codes: str, cls: str, ink: str) -> (str, str, bool) {
+    for ch in codes.chars() { if !(ch >= '0' && ch <= '9' || ch == ';' || ch == ':') { return (cls.clone(), ink.clone(), false) } }
+    let cls = cls.clone()
+    let ink = ink.clone()
+    let nums: Vec<u64> = []
+    let part = ""
+    for c in "$codes;".chars() {
+        if c >= '0' && c <= '9' { std.text.push_char(mut part, c) }
+        else { if part != "" { nums.push(std.text.parse_u64(part) ?? 0); part = "" } }
+    }
+    let i: u64 = 0
+    while i < nums.len() {
+        let n = nums[i]
+        if n == 0 { cls = ""; ink = "" }
+        else if n == 1 { cls = "$cls ab" }
+        else if n == 2 { cls = "$cls ad" }
+        else if n == 3 { cls = "$cls ai" }
+        else if n == 4 { cls = "$cls au" }
+        else if n == 22 { cls = ansi_without(cls, "ab").replace(" ad", "") }
+        else if n == 23 { cls = ansi_without(cls, "ai") }
+        else if n == 24 { cls = ansi_without(cls, "au") }
+        else if n >= 30 && n <= 37 { cls = "${ansi_fg(cls)} a${n - 30}"; ink = "" }
+        else if n >= 90 && n <= 97 { cls = "${ansi_fg(cls)} a${n - 90 + 8}"; ink = "" }
+        else if n == 39 { cls = ansi_fg(cls); ink = "" }
+        else if n == 38 && i + 2 < nums.len() && nums[i + 1] == 5 { ink = "color:${ansi_256(nums[i + 2])}" }
+        else if n == 38 && i + 4 < nums.len() && nums[i + 1] == 2 { ink = "color:rgb(${nums[i + 2]},${nums[i + 3]},${nums[i + 4]})" }
+        else if n == 49 { ink = "" }
+        if n == 38 && i + 2 < nums.len() && nums[i + 1] == 5 { i += 2 }
+        else if n == 38 && i + 4 < nums.len() && nums[i + 1] == 2 { i += 4 }
+        i += 1
+    }
+    (cls.trim(), ink, true)
+}
+
+priv fn ansi_fg(cls: str) -> str {
+    let out = ""
+    for w in cls.split(" ") { if w.len() != 2 || w[..1] != "a" || w.byte(1) < '0' || w.byte(1) > '9' { if w != "" { out.push(" ${w}") } } }
+    out.trim()
+}
+
+priv fn ansi_without(cls: str, what: str) -> str {
+    let out = ""
+    for w in cls.split(" ") { if w != what && w != "" { out.push(" ${w}") } }
+    out.trim()
+}
+
+/// The xterm 256-color cube and gray ramp as rgb, for escapes that name a color by number.
+priv fn ansi_256(n: u64) -> str {
+    let cube = ["0", "95", "135", "175", "215", "255"]
+    if n < 16 { let base = ["#3b4048", "#f47067", "#57ab5a", "#c69026", "#539bf5", "#b083f0", "#39c5cf", "#adbac7", "#768390", "#ff938a", "#6bc46d", "#daaa3f", "#6cb6ff", "#dcbdfb", "#56d4dd", "#cdd9e5"]; return base[n].clone() }
+    if n < 232 {
+        let x = n - 16
+        return "rgb(${cube[x / 36]},${cube[(x / 6) % 6]},${cube[x % 6]})"
+    }
+    let g = "${8 + (n - 232) * 10}"
+    "rgb($g,$g,$g)"
 }
 
 /// The height of one step's output, kept by the reader between drawings.
