@@ -47,9 +47,9 @@ test "the usage page shows each window as a bar, its cap mark and when it starts
     assert side.contains("work: Session: 58% left")
     m.on(.Go(.Settings { tab: "usage" }))
     let page = read_all(view(m))
-    assert page.contains("work: Session: 58% left") && page.contains("starts anew in 11m at") && page.contains("even spending is at its end")
+    assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)} at")
     assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
-    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("cap") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") }) is .Some(_)
 }
 
 test "an old reading says how old it is, and a manual look sends nothing to the log" {

@@ -83,46 +83,13 @@ test "a hanging claude is ended after its limit, with no process left behind" {
     }
 }
 
-test "the plugin asks OpenCode's own server and hands only known numbers to /limits/put" {
-    provide { std.sys.Host } {
-        let td = std.r#test.TempDir.with_prefix("toron-plugin-limits")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let dir = std.r#test.TempDir.path(td)
-        let src = std.sys.Fs.read_text("opencode.blood") ?? ""
-        let from = std.text.find(src, "priv const PLUGIN: str = r#\"") ?? return
-        let start = from + "priv const PLUGIN: str = r#\"".len()
-        let to = std.text.find(src[start..], "\"#") ?? return
-        let plugin = src[start..start + to]
-        let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
-        let driver = "import http from 'node:http'; import { writeFileSync } from 'node:fs';\n"
-        driver.push("const oc = http.createServer((q, r) => { r.setHeader('content-type','application/json'); r.end(JSON.stringify({location:{directory:'$poison'},data:{workspace:{id:'$poison',usageURL:'$poison'},go:{rolling:{percent:63,limited:false,resetsAt:'2026-12-30T10:00:00Z'},weekly:{percent:100,limited:true,resetsAt:'2026-12-31T10:00:00Z'}}}})); });\n")
-        driver.push("let kept = ''; const toron = http.createServer((q, r) => { let b=''; q.on('data', c => b += c); q.on('end', () => { kept = b; r.end('ok'); }); });\n")
-        driver.push("await new Promise(done => oc.listen(0, '127.0.0.1', done)); await new Promise(done => toron.listen(0, '127.0.0.1', done));\n")
-        driver.push("process.env.OPENCODE_SERVER_PORT = oc.address().port; process.env.TORON_PORT = toron.address().port; process.env.TORON_KEY = 'seat-key'; process.env.TORON_SESSION = 's';\n")
-        driver.push("writeFileSync('$dir/plugin.mjs', ${std.json.encode(plugin)});\n")
-        driver.push("const mod = (await import('$dir/plugin.mjs')).default;\n")
-        driver.push("const stop = await mod.setup({ client: {}, event: { subscribe: async function* () {} }, mcp: { transform: async () => {} }, session: { hook: async () => {} }, tool: { hook: async () => {} } });\n")
-        driver.push("for (let i = 0; i < 40 && !kept; i++) await new Promise(done => setTimeout(done, 50));\n")
-        driver.push("writeFileSync('$dir/put.json', kept); stop?.(); oc.close(); toron.close();\n")
-        let file = std.r#test.TempDir.join(td, "driver.mjs")?
-        std.sys.Fs.write(file, std.bytes.of_str(driver))?
-        let out = std.sys.Process.run(std.sys.argv_command(["node", file])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
-        if out.status is .Code { code } { assert code == 0u8 } else { assert false }
-        let kept = std.sys.Fs.read_text("$dir/put.json") ?? ""
-        assert kept.contains("\"name\":\"Go session\"") && kept.contains("\"used\":63") && kept.contains("\"capped\":true")
-        assert !kept.contains("sk-demo") && !kept.contains("example.com") && !kept.contains("@") && !kept.contains("workspace")
-    }
-}
-
-test "the made-up opencode answer keeps only Go windows, and a harness that hangs says so" {
-    let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
-    let body = "{\"location\":{\"directory\":\"$poison\"},\"data\":{\"workspace\":{\"id\":\"$poison\",\"usageURL\":\"$poison\"},\"go\":{\"rolling\":{\"percent\":62.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":101,\"limited\":true,\"resetsAt\":1798357200000}},\"error\":\"$poison\"}}"
-    let got = opencode_from_plugin("{\"status\":\"ok\",\"windows\":[{\"name\":\"Go session\",\"used\":63,\"resets_at\":1797752400000,\"lasts\":18000000},{\"name\":\"Go weekly\",\"used\":100,\"resets_at\":1798357200000,\"capped\":true}]}", 1_797_752_400_000)
+test "OpenCode's own server answers Go windows with numeric reset milliseconds" {
+    let body = "{\"location\":{\"directory\":\"/work\"},\"data\":{\"workspace\":{\"id\":\"w\",\"usageURL\":\"https://example.com\"},\"go\":{\"rolling\":{\"percent\":62.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":101,\"limited\":true,\"resetsAt\":1798357200000}}}}"
+    let got = opencode_answer(body, 1_797_752_400_000)
     assert got.harness == "opencode" && got.status == "ok" && got.windows.len() == 2
-    assert got.windows[0].name == "Go session" && got.windows[0].used == 63
-    assert got.windows[1].name == "Go weekly" && got.windows[1].used == 100 && got.windows[1].capped
-    let said = "${std.json.encode(got)} ${[core.window_words(w, got.at, got.at, true) for w in got.windows]}"
-    assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
-    assert opencode_from_plugin("{\"status\":\"unsupported\"}", 0).status == "unsupported"
-    assert opencode_from_plugin("not json at all", 0).status == "probe_failed"
+    assert got.windows[0].name == "Go session" && got.windows[0].used == 63 && got.windows[0].resets_at == 1797752400000 && got.windows[0].lasts == 18000000
+    assert got.windows[1].name == "Go weekly" && got.windows[1].used == 100 && got.windows[1].capped && got.windows[1].lasts == 604800000
+    assert !std.json.encode(got).contains("example.com")
+    assert opencode_answer("{\"data\":null}", 0).status == "unsupported"
+    assert opencode_answer("not json", 0).status == "probe_failed"
 }

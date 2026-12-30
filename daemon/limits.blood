@@ -126,15 +126,69 @@ priv fn finish_claude(out: Vec<core.SubWindow>, now: i64) -> Option<core.SubLimi
     .Some(core.SubLimits { harness: "claude", at: now, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } })
 }
 
-/// OpenCode's plugin asks its own server and hands over only known numbers via `/limits/put`.
-/// No daemon probe runs against a guessed port.
+/// OpenCode's own server address and password are printed by the pane toron started; toron asks
+/// `/api/experimental/usage/limits` with its own client, as t3code does, never opening auth.json.
+pub fn probe_opencode_dir(move dir: str, at: i64) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
+    let seats = std.sys.Fs.list("$dir/seats") ?? []
+    for s in seats {
+        let log = std.sys.Fs.read_text("$dir/seats/${s.name}/oc-server") ?? continue
+        let password = (std.sys.Fs.read_text("$dir/seats/${s.name}/oc-pass") ?? "").trim()
+        let port = opencode_port(log)
+        if port == 0 || password == "" { continue }
+        let req = http.ClientRequest.new(.Get, "http://127.0.0.1:$port/api/experimental/usage/limits")
+        req.headers.set("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)}") catch { _ => continue }
+        req.timeout = http.ClientTimeout { connect_ms: 2000, headers_ms: core.LIMITS_PROBE_MS.to_u64(), total_ms: core.LIMITS_PROBE_MS.to_u64(), idle_ms: 2000 }
+        let body = http.get_text(req, http.StreamConfig.default()) catch {
+            http.ClientError.Response { status, .. } => return core.SubLimits { harness: "opencode", at, windows: [], status: if status == 404 || status == 405 { "unsupported" } else { "probe_failed" } }
+            _ => return core.SubLimits { harness: "opencode", at, windows: [], status: "probe_failed" }
+        }
+        return opencode_answer(body, at)
+    }
+    core.SubLimits { harness: "opencode", at, windows: [], status: "unsupported" }
+}
+
+pub fn probe_opencode(h: view std.sync.Shared<std.sync.Mutex<House>>, at: i64) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
+    probe_opencode_dir(h.with_mutex({ mut c: House => c.dir.clone() }), at)
+}
+
+/// The port the real server printed: `server listening on http://127.0.0.1:PORT`.
+priv fn opencode_port(log: str) -> u16 {
+    for line in log.split("\n") {
+        let at = std.text.find(line, "server listening on http://127.0.0.1:") ?? continue
+        let rest = line[at + "server listening on http://127.0.0.1:".len()..].trim()
+        let end = std.text.find(rest, " ") ?? rest.len()
+        return (std.text.parse_u64(rest[..end]) ?? 0).to_u16()
+    }
+    0
+}
+
+/// The body of `GET /api/experimental/usage/limits`, cut down to the known Go windows.
+pub fn opencode_answer(body: str, at: i64) -> core.SubLimits {
+    let v = std.json.Value.parse(body) catch { _ => return core.SubLimits { harness: "opencode", at, windows: [], status: "probe_failed" } }
+    let data = (try v.get("data")).ok() ?? return core.SubLimits { harness: "opencode", at, windows: [], status: "unsupported" }
+    if data.is_null() { return core.SubLimits { harness: "opencode", at, windows: [], status: "unsupported" } }
+    let .Some(go) = (try data.get("go")).ok() else { return core.SubLimits { harness: "opencode", at, windows: [], status: "none" } }
+    let out: Vec<core.SubWindow> = []
+    for (key, name, lasting) in [("rolling", "Go session", 300 * 60_000i64), ("weekly", "Go weekly", 7 * 24 * 60 * 60_000i64), ("monthly", "Go monthly", 0i64)] {
+        let .Some(one) = (try go.get(key)).ok() else { continue }
+        let pct = (try one.get("percent")).ok().and_then({ move x => x.as_f64() }) ?? 0.0
+        let limited = (try one.get("limited")).ok().and_then({ move x => x.as_bool() }) ?? false
+        let resets_at = (try one.get("resetsAt")).ok().and_then({ move x => x.as_i64() }) ?? 0
+        out.push(core.SubWindow { name: name.clone(), used: if limited { 100 } else { core.limit_percent(pct.round().to_i64()) }, resets_at, lasts: lasting, capped: limited })
+    }
+    core.SubLimits { harness: "opencode", at, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } }
+}
+
 pub fn opencode_from_plugin(body: str, at: i64) -> core.SubLimits { core.SubLimits.read(body, "opencode", at) }
 
 /// `toron limits ask NAME`: asked in a process of its own so the daemon's reactor never waits.
-pub fn limits_ask_word(harness: str) -> u8 needs { std.sys.Host } {
-    let one = limits_probe(harness.clone(), std.time.wall_ns() / 1_000_000)
-    say("${std.json.encode(one)}\n")
-    0
+pub fn limits_ask_word(harness: str, house: str) -> u8 needs { std.sys.Host } {
+    provide { http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let now = std.time.wall_ns() / 1_000_000
+        let one = if harness == "opencode" && house != "" { probe_opencode_dir(house.clone(), now) } else { limits_probe(harness.clone(), now) }
+        say("${std.json.encode(one)}\n")
+        0
+    }
 }
 
 /// Starts one probe on its own process; the file is read and taken away when it is done.
@@ -144,15 +198,19 @@ pub fn limits_start(
     harness: str,
     force: bool,
     at: i64,
+    req_id: u64,
 ) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs } {
     let book = limits.with({ mut b => b.clone() })
     if !core.book_due_when(book.clone(), harness.clone(), harness_used(h, harness.clone()), true, at, force) { return "" }
-    limits.with({ mut b => { b.busy = harness.clone(); b.clone() } })
+    limits.with({ mut b => { b.busy = harness.clone(); b.busy_request = req_id; b.clone() } })
     let file = "${app_home()}/limits-${std.sys.Process.pid()}-$harness-$at.json"
     let _ = try std.sys.Fs.remove(file.clone())
+    let _ = try std.sys.Fs.make_dir_all(app_home())
     let me = std.sys.Process.self_path() ?? "toron"
     let repo = h.with_mutex({ mut c: House => c.repo.clone() })
-    goes_on(repo, [me, "limits", "ask", harness.clone(), file.clone()], file.clone()) catch { _ => {
+    let ask: Vec<str> = if harness == "opencode" { [me, "limits", "ask", harness.clone(), "--house", repo.clone()].to_vec() } else { [me, "limits", "ask", harness.clone()].to_vec() }
+    goes_on(repo, ask, file.clone()) catch { Refused { why } => {
+        std.sys.Stdio.eprintln("limits: cannot start $harness: $why")
         let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
         return ""
     } }
@@ -162,8 +220,9 @@ pub fn limits_start(
 /// Takes the answer of one probe out of its file, into memory; nothing stays on disk.
 pub fn limits_take(limits: std.sync.Mutex<core.LimitBook>, file: str) -> bool needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(file.clone()) ?? return false
-    let _ = try std.sys.Fs.remove(file)
     let line = text.split("\n")[0].trim()
+    if line == "" { return false }
+    let _ = try std.sys.Fs.remove(file)
     let .Ok(one) = (try std.json.decode<core.SubLimits>(line)) else {
         let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
         return true
@@ -177,11 +236,12 @@ pub fn limits_due_all(h: view std.sync.Shared<std.sync.Mutex<House>>, b: core.Li
     let out: Vec<str> = []
     for harness in ["claude", "opencode", "pi"] {
         let base = harness.clone()
+        let used = harness_used(h, base.clone())
         let named: Vec<str> = ["".clone()]
         for a in core.accounts_in(setting_here("$base/accounts")) { named.push(a.clone()) }
         for account in named {
             let key = if account == "" { base.clone() } else { "$base/$account" }
-            if core.book_due_when(b.clone(), key.clone(), harness_used(h, base.clone()), true, now, force) { out.push(key) }
+            if core.book_due_when(b.clone(), key.clone(), used, true, now, force) { out.push(key) }
         }
     }
     out
@@ -197,7 +257,7 @@ pub fn harness_used(h: view std.sync.Shared<std.sync.Mutex<House>>, harness: str
     h.with_mutex(|mut c: House| -> bool {
         for s in 1..c.world.seats.len() {
             let one = c.world.seats[s]
-            if core.runs_of(one.model).harness == harness && one.at is .Called | .Busy | .Idle { return true }
+            if core.runs_of(one.model).harness == harness && !(one.at is .Gone) { return true }
         }
         false
     })
@@ -216,6 +276,7 @@ priv fn limits_probe(move key: str, at: i64) -> core.SubLimits needs { std.sys.H
             let extra: Vec<str> = if account == "" { [] } else { account_env(setting_here("claude/accounts"), account.clone(), std.sys.Env.var("HOME") ?? "") ?? [] }
             probe_claude(executable, at, extra)
         }
+        "opencode" => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
         "pi" => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
         _ => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
     }

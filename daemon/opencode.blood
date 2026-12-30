@@ -36,26 +36,8 @@ const seen = (tool, { path, offset = 1, limit = 2000 }, said) => {
 // It is loaded again whenever a setting changes, and goes on where it was.
 const now = globalThis.toron ??= { ours: [process.env.TORON_OURS], begun: false, set: false, resting: false };
 
-export default { id: "toron", setup: async ({ client, event, mcp, session, tool }) => {
+export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
   const gone = new AbortController(), calls = new Map();
-  // Ask OpenCode's own server with its own client, and give toron only the known window numbers.
-  const usage = async () => {
-    try {
-      const own = process.env.OPENCODE_SERVER_PORT ? `http://127.0.0.1:${process.env.OPENCODE_SERVER_PORT}` : "";
-      const r = own ? await fetch(`${own}/api/experimental/usage/limits`) : await client?.get?.("/api/experimental/usage/limits");
-      if (!r || !r.ok) return;
-      const body = await r.json();
-      const go = body?.data?.go;
-      if (!go) return;
-      const windows = [["Go session", go.rolling, 18000000], ["Go weekly", go.weekly, 1008000000], ["Go monthly", go.monthly, 0]].filter(([, m]) => m && typeof m.percent === "number").map(([name, m, lasts]) => ({
-        name, used: m.limited ? 100 : Math.round(Math.min(100, Math.max(0, m.percent))),
-        resets_at: Date.parse(m.resetsAt) || 0, lasts, capped: !!m.limited
-      }));
-      if (windows.length) await say("POST", "/limits/put", JSON.stringify({ status: "ok", windows }));
-    } catch {}
-  };
-  usage();
-  const usageEvery = setInterval(usage, 5 * 60_000);
   const wake = (text) => { now.ours.push(text); return session.prompt({ sessionID: root, text }).catch(async () => {
     // Its session is not there any more: the next process begins another.
     rmSync(process.env.TORON_SESSION_FILE, { force: true });
@@ -134,13 +116,13 @@ export default { id: "toron", setup: async ({ client, event, mcp, session, tool 
   await session.hook("retry", (i) => { if (i.sessionID === root && (i.error.retryAfterMs ?? 0) > 60000) i.decision = { retry: false }; });
   if (!now.begun) { now.begun = true; if (again) setTimeout(() => wake(again), 0); else if (process.env.TORON_RESTS) ring(); }
   else if (now.resting) ring();
-  return () => { gone.abort(); clearInterval(usageEvery); };
+  return () => gone.abort();
 } };
 "#
 
 /// `model` as OpenCode names it, `provider/model`, and `effort` as it names what that model has: a
 /// variant, which goes with a model that is named. `known` says that `session` is there to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch needs { std.sys.Net } {
+pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch needs { std.sys.Net, std.sys.Random } {
     let runs = if model == "" { "" } else { "\"model\":${std.json.encode(if effort == "" { model } else { "$model#$effort" })}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with OpenCode's own tools, and changes and runs things with toron's.
@@ -151,17 +133,17 @@ pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, eff
     // and the environment that one was started with.
     let argv: Vec<str> = ["opencode", "--standalone", "--session", session.clone()]
     if !known && !rests { argv.push("--prompt"); argv.push(START.clone()) }
-    let listened = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})? }
-    let own_port = match listened {
-        .Ok(fd) => { let p = std.sys.Net.local_port(fd) ?? 0; let _ = try std.sys.Net.close(move fd); p }
-        .Err(_) => 0
-    }
-    let env: Vec<str> = ["OPENCODE_SERVER_PORT=$own_port", "OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known && !rests { GO_ON } else { "" }}"]
+    let password = core.hex(std.sys.Random.bytes(16) catch { _ => Vec.new<u8>() })
+    let env: Vec<str> = ["OPENCODE_SERVER_PASSWORD=$password", "TORON_OC_SERVER=$dir/oc-server", "TORON_OC_PASSWORD=$password", "OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known && !rests { GO_ON } else { "" }}"]
     // It makes the session with the first prompt, and one that waits for a ring has none to say that in.
     let made = "{\"id\":${std.json.encode(session)},\"location\":{\"directory\":${std.json.encode(view)}}}"
     let first: Vec<str> = if rests && !known { ["opencode", "--standalone", "api", "POST", "/api/session", "--data", made] } else { [] }
+    let wrapped: Vec<str> = ["sh", "-c", "\"$@\" 2>&1 | tee \"$0\"", "$dir/oc-server"]
+    for a in argv { wrapped.push(a.clone()) }
+    let argv = wrapped
     Launch { argv, env, cwd: view.clone(), first, files: [
         File { path: "$dir/plugin/index.js", text: "$PLUGIN$WRITING" }
+        File { path: "$dir/oc-pass", text: password.clone() }
         File { path: "$dir/rules.md", text: rules.clone() }
     ] }
 }

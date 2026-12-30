@@ -1,0 +1,48 @@
+/// A real toron answered by made-up harnesses: what is left of subscriptions reaches the page.
+namespace trials
+
+priv fn limits_answer(percent: u64, resets: i64) -> str {
+    "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":$percent,\"resets_at\":\"$resets\"}}}}}"
+}
+
+test "what is left of your subscriptions reaches the page from a made-up claude, end to end" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let clock = now()
+    let answer = limits_answer(54, clock + 3_600_000)
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> \"${h.top}/calls\"\nread -r l\nsleep 0.4\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    // The page looking gets the numbers with no press, and the daemon's own routes stay quick.
+    let before = now()
+    let said = h.call("/limits") catch { _ => fail broken("no answer from /limits") }
+    assert now() - before < 10_000 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
+    assert (h.call("/now"))? == ""
+    let a = h.ask(.None, "A question while the probe is done")?
+    assert a < h.world()?.asks.len()
+    // Two pages looking together start only one short claude per ask: look again gives newer numbers.
+    let newer = limits_answer(77, clock + 7_200_000)
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> \"${h.top}/calls\"\nread -r l\nprintf '%s\\n' '$newer'\nsleep 60\n")?
+    let again = h.call("/limits/look", .Some("claude")) catch { _ => fail broken("no answer from /limits/look") }
+    assert again.contains("\"used\":77")
+} }
+
+test "a hanging claude does not hold up the page, a hook or an ask" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let key = (read("${h.repo}/.toron/door").trim().split(" "))[1].clone()
+    let req = "GET /limits HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\n\r\n"
+    let cmd = std.sys.argv_command(["sh", "-c", "printf '%s' \"$1\" | nc -w 2 127.0.0.1 \"$2\" > /dev/null & p=$$!; sleep 1; kill $$p 2>/dev/null", "sh", req, "${h.port}"])
+    let _ = std.sys.Process.run(cmd) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+    rest(500)
+    let before = now()
+    let world = h.world()?
+    assert now() - before < 3000 && world.seats.len() >= 2
+    let a = h.ask(.None, "Still quick")?
+    assert now() - before < 3000 && a < h.world()?.asks.len()
+    // The cancelled /limits left `busy` held: the next look frees it and works.
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":12,\"resets_at\":\"2027-01-01T00:00:00Z\"}}}}}'\n")?
+    let next = h.call("/limits/look", .Some("claude")) catch { _ => fail broken("the next look did not work") }
+    if !next.contains("\"used\":12") { fail broken("next look said $next") }
+} }

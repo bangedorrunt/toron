@@ -152,6 +152,8 @@ pub const LIMITS_PROBE_MS: i64 = 5_000
 pub struct LimitBook {
     /// The harness a probe is at now, or empty when none is.
     pub busy: str = ""
+    /// The request that started that probe, so a cancelled look frees it.
+    pub busy_request: u64 = 0
     /// The last time any harness was asked.
     pub last_at: i64 = 0
     /// The last time each harness was asked.
@@ -174,21 +176,27 @@ pub fn book_due_when(b: LimitBook, harness: str, used: bool, looked: bool, now: 
     now - at >= LIMITS_EVERY_MS
 }
 
-/// The answer of one harness, or nothing when it has not been asked.
-pub fn book_of(b: LimitBook, harness: str) -> Option<SubLimits> {
-    for one in b.by { if one.harness == harness { return .Some(one.clone()) } }
+/// One key for a harness and the account the owner named, everywhere.
+pub fn limit_key(one: SubLimits) -> str {
+    if one.account == "" { one.harness.clone() } else { "${one.harness}/${one.account}" }
+}
+
+/// The answer of one harness and account, or nothing when it has not been asked.
+pub fn book_of(b: LimitBook, key: str) -> Option<SubLimits> {
+    for one in b.by { if limit_key(one.clone()) == key { return .Some(one.clone()) } }
     .None
 }
 
-/// Keeps only the last answer of each harness, with the time it was read.
+/// Keeps only the last answer of each harness and account, with the time it was read.
 pub fn book_put(mut b: LimitBook, one: SubLimits) -> LimitBook {
-    let busy = if b.busy == one.harness { "" } else { b.busy.clone() }
-    let at = std.num.max(b.last_at, one.at)
-    let by: Vec<SubLimits> = [x.clone() for x in b.by if x.harness != one.harness]
-    let out = by
-    out.push(one.clone())
-    let times: Vec<(str, i64)> = [x.clone() for x in b.by_at if x.0 != one.harness]
-    let times2 = times
-    times2.push((one.harness.clone(), at))
-    LimitBook { busy, last_at: at, by_at: times2, by: out }
+    let key = "${limit_key(one.clone())}"
+    if b.busy == key { b.busy = ""; b.busy_request = 0 }
+    b.last_at = std.num.max(b.last_at, one.at)
+    let kept = [x.clone() for x in b.by if limit_key(x.clone()) != key]
+    b.by = kept
+    b.by.push(one.clone())
+    let times = [x.clone() for x in b.by_at if x.0 != key]
+    b.by_at = times
+    b.by_at.push((key, one.at))
+    LimitBook { busy: b.busy.clone(), last_at: b.last_at, by_at: b.by_at.clone(), by: b.by.clone() }
 }
