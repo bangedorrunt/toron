@@ -179,6 +179,15 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         let more = now.asks.len() - was.asks.len()
         if more != (if does is .Turn(_) { 1u64 } else { 0 }) { return .Some("only what you turn round asks for something, and once") }
         if does is .Turn(id) && !(was.decision(id) is .Some(d) && now.asks[was.asks.len()].text == d.turned() && !(d.fate is .Read)) { return .Some("what you turn round is what you were shown") }
+        if does is .Weak(weak) {
+            let a = weak.ask
+            if a >= was.asks.len() { return .Some("only work that landed has its check tried") }
+            let commit = match was.asks[a].end { .Paid(said) => said, _ => return .Some("only work that landed has its check tried") }
+            let check = match was.asks[a].kind { .Work { check, .. } => check, _ => return .Some("only work with a check of its own is tried") }
+            if commit == "" || check == "" { return .Some("only landed work with a check of its own is tried") }
+            if was.weak_of(a) is .Some(_) || now.decisions.weak.len() != was.decisions.weak.len() + 1 || !now.decisions.weak.any({ x => x == weak }) { return .Some("each ask is tried once, and what came of it is written down") }
+            if weak.tried > PLACES || weak.free.len() > weak.tried || weak.tried == 0 && !weak.free.is_empty() || weak.free.any({ h => h.file.trim() == "" || h.line == 0 }) { return .Some("nothing holds more than five places, or a place that is not there") }
+        }
     } else if now.decisions != was.decisions { return .Some("nothing else touches what was settled without you") }
     if now.decisions.cut != was.decisions.cut && was.decisions.cut > 0 && now.decisions.cut < was.decisions.cut + DAY_APART { return .Some("a day comes once a day") }
     for d in was.decisions.all {

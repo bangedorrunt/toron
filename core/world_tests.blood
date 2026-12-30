@@ -37,6 +37,7 @@ pub fn In.word(x: In) -> str {
         .Routine(.Decided(.Stuck(_))) => "stuck"
         .Routine(.Decided(.Fine(_))) => "fine"
         .Routine(.Decided(.Turn(_))) => "turn round"
+        .Routine(.Decided(.Weak(_))) => "weak"
         .Late(_) => "late"
         .Send { .. } => "send"
         .Back { .. } => "back"
@@ -97,6 +98,8 @@ priv struct Small {
     cook: bool = false
     /// Whether a day of what was settled without you comes, and you say something about it.
     page: bool = false
+    /// Whether a check is tried on places taken out of landed work.
+    weak: bool = false
     /// Whether there is a second captain, and both are changed and hire their own crew.
     lead: bool = false
     /// Whether such a captain sends its crew away and calls it back.
@@ -236,6 +239,18 @@ priv fn Small.moves(m: Small, w: World) -> Vec<In> {
         for id in [0u64, d.next] { out.push(.Routine(.Decided(.Show { at: d.cut + DAY_APART, ids: [id] }))) }
         out.push(.Dismiss { seat: CAPTAIN, how: .Good })
     }
+    if m.weak {
+        if w.decisions.weak.is_empty() {
+            for a in 0..w.asks.len() {
+                if !(w.asks[a].end is .Paid { .. }) { continue }
+                let check = match w.asks[a].kind { .Work { check, .. } => check, _ => "" }
+                if check == "" { continue }
+                for n in [0u64, 1] { out.push(.Routine(.Decided(.Weak { weak: Weak { ask: a, tried: n, free: [Hole { file: "f", line: 1 } for _ in 0..n] } }))) }
+                break
+            }
+        }
+        out.push(.Dismiss { seat: CAPTAIN, how: .Good })
+    }
     if m.halts { out.push(.Halt("stuck")) }
     if m.talk {
         for a in 0..w.asks.len() {
@@ -275,6 +290,12 @@ impl verify.Model<World, Act> for Small {
         let no: Option<No> = .None
         for x in if m.lead { two() } else if m.again { daily() } else if m.cook { cooks() } else if m.door { doors() } else if m.tries { judged() } else if m.talk || m.stand { shy(m) } else { start() } { no = w.step(x) }
         assert no is .None
+        if m.weak {
+            let a = w.add(Ask { parent: .None, to: .Some(CAPTAIN), kind: .Work { check: "true", review: false }, text: "landed", after: [] })
+            w.asks[a].end = .Paid("c")
+            w.programs.push(Program { asks: [a], patch: "", stage: .Landed })
+            w.count()
+        }
         out.push(move w)
     }
     fn actions(m: Self, s: World, mut out: Vec<Act>) {
@@ -426,6 +447,7 @@ test "worlds where something comes back" { provide { std.sys.Host } { walk("agai
 test "worlds where a workflow runs" { provide { std.sys.Host } { walk("cook", Small { asks: 5, epochs: 1, programs: 0, faults: false, cook: true }, 700_000) } }
 test "worlds with strangers at the door" { provide { std.sys.Host } { walk("door", Small { asks: 3, epochs: 1, programs: 0, faults: false, door: true }, 700_000) } }
 test "worlds where you are shown what was settled without you" { provide { std.sys.Host } { walk("page", Small { asks: 2, epochs: 0, programs: 0, faults: false, page: true }, 700_000) } }
+test "worlds where a check is tried on places taken out of landed work" { provide { std.sys.Host } { walk("weak", Small { asks: 3, epochs: 1, programs: 0, faults: false, weak: true }, 700_000) } }
 test "worlds with a line open" { provide { std.sys.Host } { walk("ears", Small { asks: 2, epochs: 2, programs: 1, ears: true }, 700_000) } }
 test "worlds where a check was wrong" { provide { std.sys.Host } { walk("mends", Small { asks: 3, epochs: 1, programs: 2, mends: true, faults: false }, 700_000) } }
 test "worlds where a crew splits its work" { provide { std.sys.Host } { walk("split", Small { asks: 3, epochs: 1, programs: 1, split: true, faults: false }, 700_000) } }

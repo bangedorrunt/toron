@@ -1,0 +1,114 @@
+/// Picks the places of a landed change that are worth taking out one at a time to see what its check holds.
+namespace toron
+
+/// One changed place of a diff, with the single-hunk patch that takes it back.
+pub struct Hunk { pub hole: core.Hole, pub size: u64, pub patch: str }
+
+/// Up to `core.PLACES` largest hunks of code in `diff`, largest first, limited to files in `only`
+/// when that is not empty. Tests, docs, locks and made files are left out.
+pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> {
+    let t = flow.Tests.new()
+    let out: Vec<Hunk> = []
+    let lines = diff.split("\n")
+    let head: Vec<str> = []
+    let at = ""
+    let body: Vec<str> = []
+    let old_want: u64 = 0
+    let new_want: u64 = 0
+    let old_got: u64 = 0
+    let new_got: u64 = 0
+    let on = false
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = lines[i]
+        if l.starts_with("diff --git ") {
+            if on { out = add_hunk(t, only, move out, head, at, body) }
+            head = [l.clone()]
+            at = ""
+            body = []
+            old_want = 0
+            new_want = 0
+            old_got = 0
+            new_got = 0
+            on = false
+        } else if l.starts_with("@@ ") {
+            if on { out = add_hunk(t, only, move out, head, at, body) }
+            at = l.clone()
+            body = []
+            let counts: (u64, u64, u64, u64) = range(at.clone()) ?? (0, 0, 0, 0)
+            let (_, o, _, n) = counts
+            old_want = o
+            new_want = n
+            old_got = 0
+            new_got = 0
+            on = true
+        } else if on {
+            // The counts in `@@` say how many lines come out and go in; a line may itself begin
+            // with `--` or `++`, so its first mark cannot be taken for a header.
+            if l.starts_with("\\") { body.push(l.clone()) }
+            else if old_got < old_want && (new_got >= new_want || l.starts_with("-")) { body.push(l.clone()); old_got += 1 }
+            else if new_got < new_want { body.push(l.clone()); new_got += 1 }
+        } else if !head.is_empty() {
+            head.push(l.clone())
+        }
+        i += 1
+    }
+    if on { out = add_hunk(t, only, move out, head, at, body) }
+    out.sort_by_key() { h => 0.0 - h.size.to_f64() }
+    out.truncate(core.PLACES)
+    out
+}
+
+priv fn add_hunk(t: flow.Tests, only: Vec<str>, move out: Vec<Hunk>, head: Vec<str>, at: str, body: Vec<str>) -> Vec<Hunk> {
+    if !body.is_empty() && at != "" {
+        match of(head, at, body) {
+            .Some(h) => if tryable(t, h.clone(), only) { out.push(h) }
+            .None => {}
+        }
+    }
+    out
+}
+
+priv fn tryable(t: flow.Tests, h: Hunk, only: Vec<str>) -> bool {
+    let path = h.hole.file
+    if t.has(path) || t.doc(path) || t.made(path) { return false }
+    if !only.is_empty() && !only.contains(path) { return false }
+    true
+}
+
+/// The hunk of `head`, `at` and `body` as a patch `git apply -R --unidiff-zero` can lay on its own.
+priv fn of(head: Vec<str>, at: str, body: Vec<str>) -> Option<Hunk> {
+    let (old, _, new, _) = range(at.clone()) ?? return .None
+    let file = ""
+    let new_file = false
+    for l in head {
+        if l.starts_with("+++ b/") { file = l["+++ b/".len()..].clone() }
+        else if l.starts_with("--- /dev/null") { new_file = true }
+    }
+    if file == "" { return .None }
+    let size: u64 = 0
+    for l in body { if l.starts_with("+") || l.starts_with("-") { size += 1 } }
+    if size == 0 { return .None }
+    // A new file has no line to open but its first; a file that was removed has none at all.
+    let line = if new_file { 1 } else if new > 0 { new } else { old + 1 }
+    let patch = head.clone()
+    patch.push(at.clone())
+    let text = "${std.text.join(patch, "\n")}\n${std.text.join(body, "\n")}\n"
+    .Some(Hunk { hole: core.Hole { file, line }, size, patch: text })
+}
+
+/// The old and new first lines and counts of `@@ -a,b +c,d @@`.
+priv fn range(s: str) -> Option<(u64, u64, u64, u64)> {
+    let i = std.text.find(s, " -") ?? return .None
+    let j = std.text.find_from(s, " +", i + 2) ?? return .None
+    let (old, o) = counts(s[i + 2..j].clone()) ?? return .None
+    let (new, n) = counts(s[j + 2..].clone()) ?? return .None
+    .Some((old, o, new, n))
+}
+
+priv fn counts(s: str) -> Option<(u64, u64)> {
+    let parts = s.split(" ")[0].split(",")
+    let from = std.text.parse_u64(parts[0]) ?? return .None
+    let many = if parts.len() > 1 { std.text.parse_u64(parts[1]) ?? return .None } else { 1 }
+    .Some((from, many))
+}

@@ -551,7 +551,7 @@ fn Room.see(mut r: Room, at: i64) {
     r.here = true
     r.times.see(r.world, at)
     if r.changed.len() == r.world.programs.len() { return }
-    let tests = Tests.new()
+    let tests = flow.Tests.new()
     while r.changed.len() < r.world.programs.len() {
         let sums: Vec<Sum> = []
         for f in files_of(r.world.programs[r.changed.len()].patch) { sums.push(Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: tests.has(f.path) }) }

@@ -245,7 +245,7 @@ fn narrow(s: str, n: u64) -> u64 { let i: u64 = 0; while i < s.len() && wide(s, 
 fn fine(x: f64) -> str { "${(x * 1_000_000_000.0 + 0.5).floor().to_i64()}" }
 
 /// What toron makes of it.
-fn ours(what: str, c: Vec<str>, f: app.Finder, tests: app.Tests, zones: Vec<(str, flow.Zone)>) -> str {
+fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(str, flow.Zone)>) -> str {
     let zone = flow.Zone.utc()
     for z in zones { if z.0 == c[0] { zone = z.1.clone() } }
     let now = if c.len() > 1 { std.text.parse_i64(c[1]) ?? 0 } else { 0 }
@@ -394,7 +394,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
     let zones: Vec<(str, flow.Zone)> = []
     for p in PLACES { let b = std.sys.Fs.read("/usr/share/zoneinfo/$p") catch { _ => continue }; if flow.Zone.of(b.view_of()) is .Some(z) { zones.push((p.clone(), z.clone())) } }
     let d = Dice { r: std.rand.seeded(seed) }
-    let (f, tests) = (app.Finder.new(), app.Tests.new())
+    let (f, tests) = (app.Finder.new(), flow.Tests.new())
     let cases = [d.case(what, zones) for _ in 0..count]
     let said = theirs(root, what, cases)?
     let wrong: Vec<u64> = []

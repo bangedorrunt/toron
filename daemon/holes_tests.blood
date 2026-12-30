@@ -1,0 +1,162 @@
+/// Picking the places of a diff that a check might not hold.
+namespace toron
+
+priv const DIFF: str = "diff --git a/src/a.rs b/src/a.rs
+index 111..222 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,0 +2,1 @@
++one
+diff --git a/src/b.rs b/src/b.rs
+index 111..222 100644
+--- a/src/b.rs
++++ b/src/b.rs
+@@ -5,0 +6,3 @@
++two
++three
++four
+diff --git a/src/a_test.rs b/src/a_test.rs
+index 111..222 100644
+--- a/src/a_test.rs
++++ b/src/a_test.rs
+@@ -1,0 +2,5 @@
++a
++b
++c
++d
++e
+diff --git a/package-lock.json b/package-lock.json
+index 111..222 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,0 +2,4 @@
++a
++b
++c
++d
+diff --git a/README.md b/README.md
+index 111..222 100644
+--- a/README.md
++++ b/README.md
+@@ -1,0 +2,4 @@
++a
++b
++c
++d
+diff --git a/src/generated/x.rs b/src/generated/x.rs
+index 111..222 100644
+--- a/src/generated/x.rs
++++ b/src/generated/x.rs
+@@ -1,0 +2,4 @@
++a
++b
++c
++d
+";
+
+test "the largest code hunks come first, and tests, docs, locks and made files are left out" {
+    let all = hunks(DIFF, [])
+    assert [h.hole.file.clone() for h in all] == ["src/b.rs", "src/a.rs"]
+    assert [h.hole.line for h in all] == [6, 2] && [h.size for h in all] == [3, 1]
+    assert [h.hole.file.clone() for h in hunks(DIFF, ["src/a.rs"])] == ["src/a.rs"]
+}
+
+test "at most five places are picked" {
+    let d = ""
+    for i in 0..8 {
+        d.push("diff --git a/src/f$i.rs b/src/f$i.rs
+--- a/src/f$i.rs
++++ b/src/f$i.rs
+@@ -1,0 +2,$i @@
+")
+        for j in 0..i { d.push("+x\n") }
+    }
+    let all = hunks(d, [])
+    assert all.len() == core.PLACES
+    assert [h.size for h in all] == [7, 6, 5, 4, 3]
+}
+
+test "one hunk is a patch git can lay back on its own" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let _ = git(at, ["init", "-q"])?
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str("one\n"))?
+            std.sys.Fs.write("$at/b.rs", std.bytes.of_str("keep\n"))?
+            let _ = git(at, ["add", "-A"])?
+            let _ = git(at, ["commit", "-qm", "start"])?
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str("one\ntwo\n"))?
+            std.sys.Fs.write("$at/b.rs", std.bytes.of_str("keep\nmore\n"))?
+            let all = hunks(git(at, ["diff", "-U0"])?, [])
+            assert all.len() == 2 && all[0].hole.file == "a.rs" && all[1].hole.file == "b.rs"
+            std.sys.Fs.write("$at/one.patch", std.bytes.of_str(all[0].patch.clone()))?
+            let _ = git(at, ["apply", "-R", "$at/one.patch"])?
+            assert (std.sys.Fs.read_text("$at/a.rs") ?? "") == "one\n" && (std.sys.Fs.read_text("$at/b.rs") ?? "") == "keep\nmore\n"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "three hunks in one file are laid back one at a time" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let _ = git(at, ["init", "-q"])?
+            let original = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n"
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str(original))?
+            let _ = git(at, ["add", "-A"])?
+            let _ = git(at, ["commit", "-qm", "start"])?
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str("a\nB1\nB2\nc\nd\ne\nF1\nF2\nF3\ng\nh\ni\nJ1\nk\nl\n"))?
+            let all = hunks(git(at, ["diff", "-U0"])?, [])
+            assert all.len() == 3 && [h.size for h in all] == [4, 3, 2]
+            assert all.any({ h => h.patch.contains("@@ -2") }) && all.any({ h => h.patch.contains("@@ -6") }) && all.any({ h => h.patch.contains("@@ -10") })
+            for i in 0..all.len() {
+                std.sys.Fs.write("$at/one.patch", std.bytes.of_str(all[i].patch.clone()))?
+                let _ = git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])?
+            }
+            assert (std.sys.Fs.read_text("$at/a.rs") ?? "") == original
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "lines that look like a header are counted, not guessed" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let _ = git(at, ["init", "-q"])?
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str("-- old\nkeep\n"))?
+            let _ = git(at, ["add", "-A"])?
+            let _ = git(at, ["commit", "-qm", "start"])?
+            std.sys.Fs.write("$at/a.rs", std.bytes.of_str("++ new\nkeep\n"))?
+            let all = hunks(git(at, ["diff", "-U0"])?, [])
+            assert all.len() == 1 && all[0].size == 2 && all[0].hole.line == 1
+            assert all[0].patch.contains("\n--- old\n") && all[0].patch.contains("\n+++ new\n")
+            std.sys.Fs.write("$at/one.patch", std.bytes.of_str(all[0].patch.clone()))?
+            let _ = git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])?
+            assert (std.sys.Fs.read_text("$at/a.rs") ?? "") == "-- old\nkeep\n"
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a new file is one place at line 1, and a removed file is none" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let _ = git(at, ["init", "-q"])?
+            std.sys.Fs.write("$at/old.rs", std.bytes.of_str("gone\n"))?
+            let _ = git(at, ["add", "-A"])?
+            let _ = git(at, ["commit", "-qm", "start"])?
+            let _ = git(at, ["rm", "-q", "old.rs"])?
+            std.sys.Fs.write("$at/new.rs", std.bytes.of_str("one\ntwo\n"))?
+            let _ = git(at, ["add", "-A"])?
+            let all = hunks(git(at, ["diff", "-U0", "HEAD"])?, [])
+            assert all.len() == 1 && all[0].hole == core.Hole { file: "new.rs", line: 1 } && all[0].size == 2
+            std.sys.Fs.write("$at/one.patch", std.bytes.of_str(all[0].patch.clone()))?
+            let _ = git(at, ["apply", "-R", "--unidiff-zero", "$at/one.patch"])?
+            assert !(std.sys.Fs.exists("$at/new.rs") ?? true)
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}

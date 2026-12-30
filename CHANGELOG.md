@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Work whose check also passes with places taken out is named in the thread, with those places as links to the file and line.
 - A thread that you put off comes back when something new in it needs you, and not only at its time.
 - A phone set to it rings when what you asked for is done, or could not be.
 - An agent that has said nothing in its turn for five minutes shows as silent.

@@ -66,7 +66,7 @@ priv fn one_landing(m: Model, r: Room, id: str) -> Vec<Node> {
         let rest = about[title.len()..].trim().clone()
         if rest != "" { kids.push(html("div", "md", html_of(rest))) }
         let files = files_of(patch)
-        let tests = Tests.new()
+        let tests = flow.Tests.new()
         let out: Vec<str> = [f.path.clone() for f in files if tests.has(f.path)]
         if patch.trim() == "" { kids.push(words("p", "mute", "It changes more than can be shown, or nothing.")) }
         if files.len() > 1 { kids.push(listed_files(m, [Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: out.contains(f.path) } for f in files])) }

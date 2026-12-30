@@ -1,0 +1,39 @@
+/// The checks of landed work itself tried in a real toron, with real checks and a real log.
+namespace trials
+
+test "what a check does not hold is named once, also after a restart" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    write("${h.repo}/words.rs", "one = 1\n\n\n\n\ntwo = 2\n\n\n\n\nthree = 3\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "three lines"])
+    // Work whose number is below this mark landed before this feature came, and is left alone.
+    write("${h.repo}/.toron/weak-from", "1")?
+    let bo = h.join("bo")?
+    let old = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.rs"))?
+    assert old == 0
+    let _ = bo.start()?
+    let _ = bo.tool("change", "{\"edits\":[{\"file\":\"words.rs\",\"find\":\"one = 1\",\"replace\":\"one = 10\"}],\"why\":\"one number\"}")
+    let _ = bo.tool("send", "{\"asks\":[$old],\"readers\":[]}")
+    assert until(30_000, { => h.paid(old) ?? false })
+    // The old ask still has its own check and its patch, so only `weak-from` leaves it alone.
+    rest(1000)
+    assert h.world()?.decisions.weak.is_empty()
+    let a = h.ask(.Some(1), "two is twenty", work("grep -q 'two = 20' words.rs"))?
+    assert a == 1
+    let _ = bo.tool("change", "{\"edits\":[{\"file\":\"words.rs\",\"find\":\"one = 10\",\"replace\":\"one = 100\"},{\"file\":\"words.rs\",\"find\":\"two = 2\",\"replace\":\"two = 20\"},{\"file\":\"words.rs\",\"find\":\"three = 3\",\"replace\":\"three = 30\"}],\"why\":\"three numbers\"}")
+    let _ = bo.turn("tool", 20)
+    let _ = bo.tool("send", "{\"asks\":[$a],\"readers\":[]}")
+    assert until(60_000, { => (h.paid(a) ?? false) && (h.world() ?? core.World.new()).decisions.weak.len() == 1 })
+    let weak = h.world()?.decisions.weak[0]
+    let lines = [x.line for x in weak.free]
+    assert weak.ask == a && weak.tried == 3 && lines.len() == 2 && lines.contains(1) && lines.contains(11)
+    // Nothing more is started for either ask.
+    rest(1500)
+    assert h.world()?.decisions.weak.len() == 1 && read("${h.repo}/.toron/weak-said").contains("\"ask\":$a")
+    // The same holds after a restart.
+    h.kill()
+    let _ = h.up()?
+    rest(1500)
+    assert h.world()?.decisions.weak.len() == 1 && h.world()?.decisions.weak[0] == weak && !there("${h.repo}/.toron/weak-off")
+} }

@@ -47,16 +47,30 @@ pub struct Decisions {
     pub shown: u64 = 0
     pub turned: u64 = 0
     pub fine: u64 = 0
+    /// What came of taking changed places out of landed work, once for each ask.
+    pub weak: Vec<Weak> = []
 }
 
 /// What was settled, in the reader's words.
 @derive(Eq, Hash, std.Json)
 pub struct Settled { pub said: str, pub other: str, pub likely: u64 = 0 }
 
+/// A place of `file` at `line` that a check did not hold when it was taken out.
+@derive(Eq, Hash, std.Json)
+pub struct Hole { pub file: str, pub line: u64 }
+
+/// What came of taking places out of `ask`'s landed work: `tried` places could be taken out and
+/// `free` of them still passed both checks. `tried` is 0 when the checks did not pass with nothing
+/// taken out, so no place could be judged.
+@derive(Eq, Hash, std.Json)
+pub struct Weak { pub ask: u64, pub tried: u64, pub free: Vec<Hole> = [] }
+
 /// The most of a day, of one change, and of what you have seen and said nothing against or called fine
 /// that is kept.
 pub const A_DAY: u64 = 5
 pub const A_CHANGE: u64 = 3
+/// The most changed places of one landed ask that are taken out to see what its check holds.
+pub const PLACES: u64 = 5
 const SEEN_KEPT: u64 = 30
 /// No day comes sooner than this after the one before.
 pub const DAY_APART: i64 = 43_200_000
@@ -73,6 +87,14 @@ pub enum Decide {
     Fine { id: u64 }
     /// You want it the other way.
     Turn { id: u64 }
+    /// `weak` is what taking places out of one landed ask's change did to its checks.
+    Weak { weak: Weak }
+}
+
+/// What taking places out of `ask`'s landed work came to, once it is in the log.
+pub fn World.weak_of(w: World, ask: u64) -> Option<Weak> {
+    for x in w.decisions.weak { if x.ask == ask { return .Some(x.clone()) } }
+    .None
 }
 
 fn World.decide(mut w: World, does: Decide) -> Option<No> {
@@ -118,6 +140,14 @@ fn World.decide(mut w: World, does: Decide) -> Option<No> {
             if d.fate is .Fine { w.decisions.fine -= std.num.min(w.decisions.fine, 1) }
             w.decisions.turned += 1
             w.decisions.all[i].fate = .Turned { ask: w.add(Ask { parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: d.turned() }) }
+        }
+        .Weak(weak) => {
+            if weak.ask >= w.asks.len() { return .Some(.NotNow) }
+            let commit = match w.asks[weak.ask].end { .Paid(said) => said, _ => return .Some(.NotNow) }
+            let check = match w.asks[weak.ask].kind { .Work { check, .. } => check, _ => return .Some(.NotNow) }
+            if commit == "" || check == "" || w.weak_of(weak.ask) is .Some(_) { return .Some(.NotNow) }
+            if weak.tried > PLACES || weak.free.len() > weak.tried || weak.tried == 0 && !weak.free.is_empty() || weak.free.any({ h => h.file.trim() == "" || h.line == 0 }) { return .Some(.NotNow) }
+            w.decisions.weak.push(weak.clone())
         }
     }
     .None

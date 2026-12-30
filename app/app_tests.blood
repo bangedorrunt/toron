@@ -1166,6 +1166,40 @@ test "what was settled without you: a handful to leave, to call fine or to turn 
     assert m.says("Blue") && m.says("They are kept")
 }
 
+test "where a check proves little, the thread says so and opens the file there" {
+    let m = started()?
+    let w = core.World.new()
+    for i in 0..2 {
+        let a = w.add(core.Ask { parent: .None, to: .None, kind: .Work { check: "true", review: false }, text: "work $i" })
+        w.asks[a].end = .Paid("abcdef1234")
+        w.programs.push(core.Program { asks: [a], patch: "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+A\n", stage: .Landed })
+    }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: w })}")
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    // All places held, or none tried: nothing to show.
+    m.log("1", 2500, .Routine(.Decided(.Weak { weak: core.Weak { ask: 1, tried: 0, free: [] } })))
+    assert !m.says("Its check also passes")
+    m.log("1", 3000, .Routine(.Decided(.Weak { weak: core.Weak { ask: 0, tried: 5, free: [core.Hole { file: "src/a.rs", line: 4 }] } })))
+    assert m.at == .Thread { room: "1", ask: 0 } && m.says("work 0")
+    assert m.says("Its check also passes without 1 of the 5 places tried") && m.says("src/a.rs:4")
+    m.on(.Look { path: "src/a.rs", line: 4 })
+    assert m.panel && m.tab == .Files && m.sight.path == "src/a.rs" && m.sight.line == 4
+}
+
+test "a project can turn off looking for what its check does not hold" {
+    let m = started()?
+    let r = m.rooms[0].clone()
+    assert m.ours(r, "proof") == "yes"
+    m.on(.Go(.Settled { room: "" }))
+    assert m.says("What the check holds") && m.says("Runs the project's checks some more times")
+    m.on(.Put { spot: .Project("1"), key: "proof", value: "no" })
+    assert m.marks()? == core.Mark { key: "1/set/proof", value: "=no" }
+    let s = state(["lantern"])
+    s.marks = [core.Mark { key: "1/set/proof", value: "=no" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.ours(m.rooms[0], "proof") == "no"
+}
+
 test "what was put on main past toron is named where you read what was settled without you" {
     let m = started()?
     m.now = 10_000_000
