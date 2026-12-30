@@ -1153,3 +1153,15 @@ test "a dollar with a letter offers skills without losing words, and $$5 stays w
     b.waits("$field.value === 'Please Use the skill diagrams.  now'")?
 } }
 
+
+test "a quick Ctrl+C leaves this thread, and a tap of the recent shortcut switches without the list" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let name = "document.querySelector('.page .top .name').innerText"
+    let before = b.js("return $name")?
+    b.holds(CONTROL, "c", 1)?
+    assert b.js("return $name")? == before
+    let _ = b.js("const send = (type, key, ctrl) => document.dispatchEvent(new KeyboardEvent(type, { key, ctrlKey: ctrl, bubbles: true, cancelable: true })); send('keydown', 'Control', true); send('keydown', 'Tab', true); send('keyup', 'Control', false)")?
+    b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(before)} && !document.querySelector('.switcher')")?
+} }

@@ -301,6 +301,8 @@ pub struct Model {
     /// The threads you looked at, the last one first, and which of them is about to be opened.
     recent: Vec<Place> = []
     switcher: Option<u64> = .None
+    /// The thread itself that the recent shortcut chose, so a thread that went away is not opened.
+    switcher_at: Option<Place> = .None
     /// The threads that a number opens, while its key is held.
     numbers: Vec<Place> = []
     /// The row under the mouse, and the row that the menu was opened from.

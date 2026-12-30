@@ -229,6 +229,18 @@ export function listen(root, app) {
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })
   addEventListener('keydown', ev => {
     if (ev.isComposing) return
+    if (ev.key === 'Control') ctrl_down = true
+    // The recent-threads shortcut chooses at once, draws after a delay while Ctrl is held, and commits on its release.
+    if (ev.key === 'Tab' && (ev.ctrlKey || ev.metaKey || ev.altKey)) {
+      ev.preventDefault()
+      if (document.querySelector('.veil, .dlg, .menu, .float')) return
+      if (!ev.ctrlKey) { app.event('key', null, 'recent_open'); app.event('key', null, 'recent_commit'); return }
+      if (recent_pending) return
+      recent_pending = true
+      app.event('key', null, 'recent_open')
+      recent_show = setTimeout(() => { if (ctrl_down) { app.event('key', null, 'recent_show'); recent_pending = false } }, 200)
+      return
+    }
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
     // A held key that took a line from Put by does nothing more until it is let go.
@@ -249,7 +261,7 @@ export function listen(root, app) {
     const box = ev.target.matches?.('.comp textarea'), key = named(ev)
     // The numbers of the threads show while that key is held.
     clearTimeout(holds)
-    if (/^(Control|Meta)$/.test(ev.key)) { tapped = true; holds = setTimeout(() => { tapped = false; app.event('key', null, 'hold') }, 200) }
+    if (/^(Control|Meta)$/.test(ev.key)) holds = setTimeout(() => app.event('key', null, 'hold'), 200)
     if (typing && ev.key === 'Enter' && ev.shiftKey && !mod && app.event('shift+Enter', ev.target)) return ev.preventDefault()
     if (typing && ev.key === 'Enter' && mod) { if (app.event(key, ev.target) || app.event('key', null, key)) ev.preventDefault(); return }
     // Up and down go through the words first.
@@ -277,10 +289,19 @@ export function listen(root, app) {
     if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0, tapped = false, held = ''
-  const lift = () => { clearTimeout(holds); if (tapped && !app.event('key', null, 'recent')) return; tapped = false; app.event('key', null, 'lift') }
-  addEventListener('keyup', ev => { if (ev.key === held) held = ''; if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
-  addEventListener('blur', lift)
+  let holds = 0, held = '', ctrl_down = false, recent_pending = false, recent_show = 0
+  const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
+  addEventListener('keyup', ev => {
+    if (ev.key === held) held = ''
+    if (ev.key === 'Control') {
+      ctrl_down = false
+      clearTimeout(recent_show)
+      if (recent_pending) { recent_pending = false; app.event('key', null, 'recent_commit') }
+    }
+    if (/^(Control|Meta|Alt)$/.test(ev.key)) lift()
+  })
+  addEventListener('blur', () => { ctrl_down = false; recent_pending = false; clearTimeout(recent_show); app.event('key', null, 'recent_cancel'); lift() })
+  addEventListener('pointerdown', () => { if (recent_pending && !document.querySelector('.switcher')) { recent_pending = false; clearTimeout(recent_show); app.event('key', null, 'recent_cancel') } })
 }
 
 // ---- the daemons --------------------------------------------------------------------------------

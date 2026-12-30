@@ -251,27 +251,64 @@ fn Model.stands_yet(m: Model, p: Place) -> bool {
 /// The threads you looked at, the last one first.
 fn Model.latest(m: Model) -> Vec<Place> { [p.clone() for p in m.recent if m.stands_yet(p)] }
 
+/// Says in words which thread is chosen by the recent switcher.
+fn Model.says_switcher(mut m: Model, at: Place) {
+    if at is .Thread { room, ask } {
+        let r = m.room_of(room)
+        if r.thread(ask) is .Some(t) { m.call = m.title(r, t) }
+    }
+}
+
+/// The shortcut chooses the thread before this one, without drawing the list yet.
+fn Model.recent_open(mut m: Model) {
+    let all = m.latest()
+    if all.is_empty() { return }
+    let chosen = if all.len() > 1 && m.at == all[0] { all[1].clone() } else { all[0].clone() }
+    m.switcher_at = .Some(chosen.clone())
+    m.says_switcher(chosen)
+}
+
+/// Ctrl is still held after the delay: show the list around the chosen thread.
+fn Model.recent_show(mut m: Model) {
+    let .Some(at) = m.switcher_at.clone() else { return }
+    let all = m.latest()
+    let k: u64 = 0
+    while k < all.len() && all[k] != at { k += 1 }
+    if k < all.len() { m.switcher = .Some(k) }
+}
+
+/// Ctrl let go: open the chosen thread if it still stands, whether the list was shown or not.
+fn Model.recent_commit(mut m: Model) {
+    let .Some(at) = m.switcher_at.clone() else { return }
+    m.switcher = .None
+    m.switcher_at = .None
+    if m.stands_yet(at.clone()) { m.go(at) }
+}
+
 /// One further in the list of those; it opens with the one before this.
 fn Model.switches(mut m: Model, by: i64) {
     let all = m.latest()
     let first: i64 = if m.at is .Thread { .. } { 0 } else { -1 }
     if all.is_empty() || all.len() == 1 && first == 0 { return }
     let n = all.len().to_i64()
-    let now = if m.switcher is .Some(k) { k.to_i64() } else { first }
-    m.switcher = .Some(((now + by + n) % n).to_u64())
-    let k = m.switcher ?? return
-    let all = m.latest()
-    if k < all.len() && all[k] is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) { m.call = m.title(r, t) } }
+    let now: i64 = if m.switcher_at.clone() is .Some(at) {
+        let k: i64 = 0
+        while k < n && all[k.to_u64()] != at { k += 1 }
+        k
+    } else { first }
+    let next = ((now + by + n) % n).to_u64()
+    m.switcher = .Some(next)
+    m.switcher_at = .Some(all[next].clone())
+    m.says_switcher(all[next].clone())
 }
 fn Model.switched(mut m: Model) {
     let k = m.switcher ?? return
     m.switcher = .None
     let all = m.latest()
     if k < all.len() {
-        m.go(all[k].clone())
-        let .Thread { room, ask } = all[k].clone() else { return }
-        let r = m.room_of(room)
-        if r.thread(ask) is .Some(t) { m.call = m.title(r, t) }
+        let at = all[k].clone()
+        m.switcher_at = .None
+        if m.stands_yet(at.clone()) { m.go(at.clone()); m.says_switcher(at) }
     }
 }
 

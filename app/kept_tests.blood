@@ -279,26 +279,50 @@ test "a page that opened with what it had asks anew for what nobody answered it"
     assert again.out.any({ o => (o.body ?? "").contains("Models") })
 }
 
-test "a quick tap switches to the last thread, and a held overlay steps and takes by key" {
+test "the recent shortcut chooses at once, shows after a delay, and cancels on blur" {
     let m = started("First")?
-    m.on(.New)
+    m.types(.New, "Second")
+    m.sent(3000)?
+    let was = m.at.clone()
+    assert m.recent.len() >= 2 && was is .Thread { .. }
+    // A quick tap chooses and commits without the list ever being shown.
+    m.call = ""
+    m.on(.RecentOpen)
+    assert m.switcher is .None && m.switcher_at is .Some(_) && m.call != ""
+    m.on(.RecentCommit)
+    assert m.at is .Thread { .. } && m.at != was && m.switcher_at is .None
+    // A held shortcut shows the list, steps with Tab, and takes with Enter.
+    let before = m.at.clone()
+    m.on(.RecentOpen)
+    m.on(.RecentShow)
+    assert m.switcher is .Some(_) && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.Lifted)
+    m.on(m.key("Tab") ?? .Stay)
+    let chosen = m.switcher_at.clone()
+    m.on(m.key("Enter") ?? .Stay)
+    assert m.switcher is .None && m.at == (chosen ?? before)
+    // Blur cancels without switching.
+    let before = m.at.clone()
+    m.on(.RecentOpen)
+    m.on(.RecentCancel)
+    assert m.switcher is .None && m.switcher_at is .None && m.at == before
+}
+
+test "a thread that went away while the list was open is not opened" {
+    let m = started("First")?
     m.types(.New, "Second")
     m.sent(3000)?
     m.on(.Go(.Thread { room: "1", ask: 1 }))
-    let was = m.at.clone()
-    assert m.recent.len() >= 2 && was is .Thread { .. }
-    // A quick tap of the modifier steps once and takes it at once.
-    assert m.key("lift") is .None && m.key("recent") is .Some(.Recent(1))
-    m.on(m.key("recent") ?? .Stay)
-    m.on(m.key("lift") ?? .Stay)
-    assert m.at is .Thread { .. } && m.at != was
-    // A held overlay cycles with Tab and Shift+Tab, says what is chosen, and Enter takes it.
-    m.on(.Recent(1))
-    assert m.switcher is .Some(_) && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
-    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.Lifted)
-    m.call = ""
-    m.on(m.key("Tab") ?? .Stay)
-    assert m.call != ""
-    m.on(m.key("Enter") ?? .Stay)
-    assert m.switcher is .None
+    m.on(.RecentOpen)
+    let .Some(at) = m.switcher_at.clone() else { assert false }
+    let .Thread { room, ask } = at.clone() else { assert false }
+    // The thread is gone from the world before Ctrl comes up.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    assert !m.stands_yet(at)
+    let before = m.at.clone()
+    m.on(.RecentCommit)
+    assert m.at == before
 }
+
