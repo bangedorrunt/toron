@@ -181,7 +181,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let clips = m.clips(to, base)
     if !clips.is_empty() { kids.push(el("div", "clips", clips).keyed("clips")) }
     let bare = m.blank(to)
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention { to: to.clone() }), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
     if m.pref("enter") == "enter" || m.pref("enter") == "multiline" && !m.draft(to).contains("\n") { on.push(("Enter", .Send(to.clone()))) }
     on.push(("file", .File { to: to.clone(), said: "" }))
     for (key, by) in [("ArrowUp", -1i64), ("ArrowDown", 1)] { if m.may_leaf(to, by) { on.push((key.clone(), .Leaf { to: to.clone(), by })) } }

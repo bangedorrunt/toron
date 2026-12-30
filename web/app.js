@@ -181,11 +181,11 @@ export async function open(wasm, root, out, broke) {
     spot: () => read(e.page_spot(app)),
     polls: () => read(e.page_polls(app)).split('\n').filter(Boolean),
     call: () => { const said = read(e.page_call(app)); return said ? JSON.parse(said) : null },
-    event(name, target, value = '') {
+    event(name, target, value = '', caret = 0) {
       e.page_clock(app, Date.now())
       const at = target && place(root, target)
       if (target && !at) return false
-      const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a))
+      const took = !!lend([name, JSON.stringify(at ?? []), value], (p, n, q, m) => e.page_event(app, p, n, q, m, caret))
       if (took) { const words = read(e.page_copies(app)); if (words) page.copy?.(words); flush(); soon() }
       return took
     },
@@ -215,13 +215,15 @@ export function listen(root, app) {
   root.addEventListener('input', ev => {
     const el = ev.target
     app.event('input', el, el.value)
-    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
+    const before = el.value.slice(0, el.selectionStart), caret = new TextEncoder().encode(before).length
+    if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(before)) app.event('mention', el, '', caret)
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
-    const before = el.value.slice(0, el.selectionStart)
-    if (el.tagName === 'TEXTAREA' && ev.data === '$' && /(^|\s)\$$/.test(before) && !/^\d/.test(el.value.slice(el.selectionStart))) app.event('dollar', el)
+    // `$` followed by a letter offers skills; money like `$5` stays words.
+    const dollar = el.tagName === 'TEXTAREA' && ev.data === '$' && /(^|\s)\$$/.test(before) && /^[a-zA-Z]/.test(el.value.slice(el.selectionStart))
+    if (dollar) app.event('dollar', el, el.value.slice(el.selectionStart, el.selectionStart + 1), caret)
     const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before)
-    if (skill && app.event('skill', el, skill[1])) ev.preventDefault()
+    if (skill && app.event('skill', el, skill[1], caret)) ev.preventDefault()
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })

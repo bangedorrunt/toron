@@ -81,7 +81,7 @@ export function writes(root, app, tell) {
       if (!got.file) {
         under.delete(id)
         app.event('file', null, `${id} gone`)
-        tell('${called} cannot be read by agents: save the photo as JPEG first.')
+        tell(`${called} could not be read as an image. Save the photo as JPEG first.`)
         continue
       }
       const file = got.file

@@ -1092,7 +1092,7 @@ test "a large PNG is scaled, the switch turns it off, a GIF goes byte for byte, 
     assert b.js("return window.got.size === window.sent_blob.size && window.got.name === 'pic.gif'")? == "true"
     // An HEIC photo that the browser cannot read is not sent, and says why.
     let _ = b.js("window.got = null; const d = new DataTransfer(); d.items.add(new File(['not a photo'], 'photo.heic', { type: 'image/heic' })); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
-    b.waits("document.body.innerText.includes('save the photo as JPEG first')")?
+    b.waits("document.body.innerText.includes('photo.heic could not be read as an image. Save the photo as JPEG first.')")?
     assert b.js("return window.got === null")? == "true"
 } }
 
@@ -1110,8 +1110,8 @@ test "a dollar with a letter offers skills without losing words, and $$5 stays w
     let _ = b.js("$field.value = ''; $field.focus()")?
     b.types("Cost is $$5")?
     assert b.js("return !document.querySelector('.veil input') && $field.value === 'Cost is $$5'")? == "true"
-    // `:name` replaces only the token at the caret, with words on both sides.
-    let _ = b.js("$field.value = 'Please :5 now'; $field.focus(); $field.setSelectionRange(11, 11)")?
-    b.types(" ")?
-    assert b.js("return $field.value === 'Please  now' || $field.value === 'Please :5 now'")? == "true"
+    // `$` followed by a digit stays words even with a letter after it.
+    let _ = b.js("$field.value = ''; $field.focus()")?
+    b.types("Pay $$5a today")?
+    assert b.js("return !document.querySelector('.veil input') && $field.value === 'Pay $$5a today'")? == "true"
 } }
