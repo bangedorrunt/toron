@@ -6,6 +6,12 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
+`beside /tmp/w/t3 follow 1366d26f0a248ee5e8a76fa2f77b53739b2a828f HEAD` names every change of t3code's core, and every change in a folder
+nobody has judged yet, whether or not its title begins with `feat` or any row names it; it ends with 1 while one of them has no answer, 0
+when all are answered, and 2 when it could not look. `PARITY-core.md` beside this file holds the judgement of every folder of t3code's
+code (`core`, `rows` or `left out` with the reason); `PARITY-core-answers.md` holds one answer by full commit id (`ask`, `ours` or
+`left out`, with the reason). Add `--answered` to see the answered ones too.
+
 Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 
 ## The list of threads, and the finder
