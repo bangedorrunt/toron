@@ -45,9 +45,6 @@ priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 priv const LIMITS: u32 = 47
 priv const LIMITS_LOOK: u32 = 48
-priv const ALERTS: u32 = 49
-priv const BROKE: u32 = 50
-priv const NEED: u32 = 51
 
 /// A reply that goes on for as long as the other side listens.
 priv struct Open { request: u64, what: What }
@@ -102,10 +99,6 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Get, "/now", NOW)?
         b.add(.Get, "/limits", LIMITS)?
         b.add(.Post, "/limits/look", LIMITS_LOOK)?
-        b.add(.Get, "/alerts", ALERTS)?
-        b.add(.Post, "/alerts", ALERTS)?
-        b.add(.Post, "/broke", BROKE)?
-        b.add(.Get, "/need", NEED)?
         b.add(.Get, "/past", PAST)?
         b.add(.Get, "/pane/{seat}", PANE)?
         b.add(.Post, "/act", ACT)?
@@ -391,7 +384,6 @@ try {
                     .Reply(http.Response.json(200, std.json.encode(limits.with({ mut b => b.by.clone() }))))
                 }
             }
-            ALERTS | BROKE | NEED => .Reply(http.Response.text(200, ""))
             _ => .Reply(http.Response.status(404))
         }
     }
