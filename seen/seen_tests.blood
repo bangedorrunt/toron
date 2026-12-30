@@ -304,6 +304,17 @@ priv fn rounds(said: str, n: u64) -> Vec<i64> needs { std.sys.Stdio } fails { Br
     out
 }
 
+test "rounds reads a decimal and stops on what is not a number" { provide { std.sys.Host } {
+    assert rounds("7557.5", 1)? == [7557]
+    assert rounds("5000,9000,704", 3)? == [5000, 9000, 704]
+    for bad in ["-3", "", "abc", "NaN", "5000,9000"] {
+        let bad_read = false
+        let none: Vec<i64> = []
+        let _ = rounds(bad, 1) catch { Broken { .. } => { bad_read = true; none.clone() } }
+        assert bad_read
+    }
+} }
+
 test "PageUp and PageDown take one page on a tap, keep going when held, and leave other parts their keys" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
@@ -311,7 +322,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
     let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
-    let nums = rounds(std.text.join(setup_got, ","), 3)?
+    let nums = rounds(std.text.join(setup_got[..3].to_vec(), ","), 3)?
     let before = nums[0]
     let max = nums[1]
     let page = nums[2]
@@ -492,7 +503,7 @@ test "what you sent comes back from an empty field, and the arrows go through lo
     b.types("\u{E015}\u{E015}")?
     b.waits("${FIELD}.value === ''")?
     // The field grows with what you write.
-    let small = std.num.parse_f64(b.js("return parseFloat(${FIELD}.style.height)")?)?
+    let small = std.num.parse_f64(b.js("return parseFloat(${FIELD}.style.height) || ${FIELD}.clientHeight")?)?
     b.types("$long")?
     b.waits("parseFloat(${FIELD}.style.height) > $small + 40")?
 } }

@@ -107,6 +107,10 @@ pub enum Place {
 @derive(Eq, Copy)
 pub enum Tab { Crew, Changes, Files, Mail, Panes }
 
+/// One subscription line put away by its owner, until its step changes or the window ends anew.
+@derive(Eq, std.Json)
+pub struct LimitsShut { pub harness: str, pub account: str, pub name: str, pub step: u64, pub until: i64 }
+
 /// Where words you type go.
 @derive(Eq, std.Json)
 pub enum To {
@@ -307,6 +311,7 @@ pub struct Model {
     coming_thread: Option<(str, str)> = .None
     /// What is left of the owner's subscriptions, read from the daemon's memory, never from the log.
     pub limits: Vec<core.SubLimits> = []
+    pub limits_shut: Vec<LimitsShut> = []
     pub out: Vec<Out> = []
     asked: Vec<(u64, About)> = []
     next: u64 = 1
