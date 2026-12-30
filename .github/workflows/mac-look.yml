@@ -16,7 +16,11 @@ jobs:
           sh install.sh --version 0.0.19 && rm install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood build daemon -o /tmp/toron
+      - run: brew install llvm lld
+      - name: Build toron with its page
+        run: |
+          export BLOOD_CC="$(brew --prefix llvm)/bin/clang" BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
+          tools/build.sh /tmp/toron
       - run: blood test daemon code --release --trials 3 --timeout 600
       # The same, but calling itself a later one: the plays have toron get it.
       - run: |
@@ -53,7 +57,6 @@ jobs:
       # toron as an app of the Mac: built, signed for no one, drawn into pictures, and used as you would.
       - run: blood test desk --timeout 300
         if: ${{ !cancelled() }}
-      - run: brew install llvm lld
         if: ${{ !cancelled() }}
       - run: tools/mac.sh /tmp/toron.app
         if: ${{ !cancelled() }}
