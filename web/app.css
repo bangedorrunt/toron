@@ -349,3 +349,5 @@ body.still *,body.still *::before{transition:none!important}
 .status{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:3px;font-size:10px;font-weight:700;color:var(--main);background:color-mix(in srgb,var(--main) 15%,transparent)}
 .status.D{color:var(--bad, #e06c75)}
 .status.R{color:var(--ok, #98c379)}
+
+.took-limits .row.limits-bar .meter{width:100%;margin-top:7px}.took-limits>.btn{margin:14px 0 4px}

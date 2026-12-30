@@ -69,12 +69,12 @@ pub fn limits_page(m: Model) -> Node {
             any = true
             let name = if one.account == "" { "${harness_name(one.harness)} · ${w.name}" } else { "${harness_name(one.harness)} · ${one.account}: ${w.name}" }
             let amount = if show_used { "${core.limit_percent(w.used)}% used" } else { "${core.window_left(w)}% left" }
-            let starts = if w.resets_at > m.now { "starts anew ${opens(m.now, w.resets_at)} at " } else { "" }
-            kids.push(el("div", "row", [
-                words("span", "grow", "$name: $amount"),
-                limit_bar(w, m.now, show_used),
-                if starts == "" { text("") } else { el("span", "mute small", [text(starts), moment(w.resets_at)]) }
-            ]))
+            let starts = if w.resets_at > m.now { el("div", "small mute", [text("starts anew ${opens(m.now, w.resets_at)} "), moment(w.resets_at)]) } else { text("") }
+            kids.push(el("div", "row limits-bar", [el("div", "grow", [
+                words("div", "", "$name: $amount"),
+                starts,
+                limit_bar(w, m.now, show_used)
+            ])]))
         }
         if !any && core.limits_trouble(one.status) != "" {
             kids.push(words("div", "row faint small", "${harness_name(one.harness)}: ${core.limits_trouble(one.status)}"))

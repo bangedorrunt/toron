@@ -97,6 +97,25 @@ test "what you put by is kept in a list, with its files, and comes back under wh
     assert m.draft(TALK) == "By now\n\nFirst idea" && m.files_to(TALK) == ["[a.txt](</h/files/1-a.txt>)"] && m.kept.aside.len() == 1 && m.menu is .None
     m.on(.Unput(0))
     assert m.kept.aside.is_empty() && !m.button("Put by: 1")
+    // Keys step along the Put by list, restore one, delete one, and Escape shuts it.
+    for words in ["Third", "Fourth"] { m.on(.Draft { to: TALK, text: words.clone() }); m.on(.Stash(TALK)) }
+    m.on(.Stash(TALK))
+    assert m.menu is .Some(.Aside) && m.by == 0 && view(m).all_of("pick two on").len() == 1
+    m.on(m.key("ArrowDown") ?? .Stay)
+    assert m.by == 1
+    m.on(m.key("ArrowUp") ?? .Stay)
+    assert m.by == 0
+    m.on(.Draft { to: TALK, text: "Here" })
+    m.on(m.key("Enter") ?? .Stay)
+    assert m.draft(TALK) == "Here\n\nFourth" && m.menu is .None
+    m.on(.Draft { to: TALK, text: "Fifth" })
+    m.on(.Stash(TALK))
+    m.on(.Stash(TALK))
+    assert m.kept.aside.len() == 2 && m.key("mod+Backspace") is .Some(.Unput(0))
+    m.on(m.key("mod+Backspace") ?? .Stay)
+    assert m.kept.aside.len() == 1 && m.key("Escape") is .Some(.Shut)
+    m.on(m.key("Escape") ?? .Stay)
+    assert m.menu is .None
     for n in 0..130u64 { m.on(.Draft { to: TALK, text: "idea $n" }); m.on(.Stash(TALK)) }
     assert m.kept.aside.len() == 100 && m.kept.aside[0].text == "idea 129"
 }

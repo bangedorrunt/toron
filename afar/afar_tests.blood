@@ -324,3 +324,21 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     assert if report.split("First I look").len() == 2 { "ok" } else { "First I look in chat: $report" } == "ok"
     assert std.text.join(s.b.complaints()?, "\n") == ""
 } }
+
+test "the app's own page shows what is left of a harness in the panel and above the box" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer h.end()
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let answer = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"2027-01-01T00:00:00Z\"},\"seven_day\":{\"utilization\":91,\"resets_at\":\"2027-01-08T00:00:00Z\"}}}}}"
+    let _ = trials.program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '$answer'\n")?
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain, "claude:opus")?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let b = seen.Browser.at(address(app, true), 1440, 900, false)?
+    defer b.close()
+    b.waits("document.querySelector('.card')")?
+    b.press("document.querySelector('.card')")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('Session: 46% left') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 9% left')")?
+} }

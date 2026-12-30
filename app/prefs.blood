@@ -87,7 +87,7 @@ fn prefs() -> Vec<Pref> {
         a("look", .Here, "code_font", "Font for code", "One that is installed here", .Words { hint: "JetBrains Mono" })
         a("look", .Here, "effort", "How hard a model thinks", "How it shows beside the model", .Pick { all: [("both", "Word and bars"), ("word", "Word"), ("bars", "Bars"), ("off", "Not at all")] })
 
-        a("write", .Here, "enter", "Send with", "The other one makes a new line. A touch keyboard always makes a new line", .Pick { all: [("enter", "Enter"), ("mod", "Cmd or Ctrl and Enter")] })
+        a("write", .Here, "enter", "Send with", "The other one makes a new line. A touch keyboard always makes a new line", .Pick { all: [("enter", "Enter"), ("mod", "Cmd or Ctrl and Enter"), ("multiline", "Enter for one line")] })
         a("write", .Here, "busy", "What you send while a captain works", "Cmd or Ctrl and Enter does the other one", .Pick { all: [("now", "Reaches it at once"), ("next", "Waits its turn")] })
         a("write", .Here, "plan", "Plan first", "A new thread starts with a plan that waits for your yes, unless you switch it off there", .Switch)
         a("write", .Here, "preview", "Show how it will read", "While you write lists, code or links", .Switch)

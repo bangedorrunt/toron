@@ -132,6 +132,8 @@ pub enum Msg {
     Seeks { text: str, how: str }
     /// Whether what you do is in what stands beside the thread.
     Aside { on: str }
+    /// Move along the lines of the Put by menu.
+    StashPick(u64)
     /// What stands beside the thread as large as it goes, or not.
     Full
     /// Those that landed before the last that is shown.
@@ -556,7 +558,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .File { to, said } => m.file_comes(to, said)
         .Unclip { to, i } => m.without(to, i)
         .Unstash { to, i } => m.unstashes(to, i)
-        .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; if m.kept.aside.is_empty() { m.menu = .None } }
+        .StashPick(i) => m.by = if m.kept.aside.is_empty() { 0 } else { i % m.kept.aside.len() }
+        .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; m.by = m.by % std.num.max(1, m.kept.aside.len()); if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
         .Asis => {
             if m.edits.clone() is .Some((room, ask)) {
@@ -785,7 +788,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
         .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
@@ -806,7 +809,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Walk(by) => m.walks(by)
         .Recent(by) => m.switches(by)
         .Lifted => { m.numbers = []; m.switched() }
-        .LookAgain => { m.send("/limits/look", .None, .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
+        .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
             m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
             m.limits_shut.push(x.clone())

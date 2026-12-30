@@ -238,7 +238,11 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.asks(thread("Limit public search"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
-        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return Math.abs(m.left - r.left) < 80 && near > r.top - 10 && near < r.bottom + 10")? == "true"
+        if phone {
+            assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); const near = Math.abs(m.top - r.top) < Math.abs(m.bottom - r.top) ? m.top : m.bottom; return near > r.top - 10 && near < r.bottom + 10")? == "true"
+        } else {
+            assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return m.left >= r.left - 1 && m.left <= r.right + 1 && (Math.abs(m.top - r.top) < 10 || Math.abs(m.bottom - r.bottom) < 10)")? == "true"
+        }
         assert b.js("return document.title.startsWith('(') && document.title.endsWith(') toron') && Number(document.title.slice(1).split(')')[0]) > 0")? == "true"
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
@@ -995,6 +999,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
     let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
     let tick = "const n = document.querySelector('.took-limits .meter .pace'), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!p && p.width >= 1 && p.height >= 3 && at?.classList.contains('pace')"
+    let bar = "const m = document.querySelector('.took-limits .limits-bar .meter'), f = m?.querySelector('.track i'), t = document.querySelector('.took-limits .limits-bar .grow div')?.innerText ?? ''; const pct = +(t.match(/(\\d+)% (used|left)/)?.[1] ?? 0); const left = t.includes('% used') ? 100 - pct : pct; return !!m && m.getBoundingClientRect().width >= 60 && Math.abs(f.getBoundingClientRect().width - m.getBoundingClientRect().width * left / 100) <= 2"
 
     // On a desk the bars stand beside the thread, and "Look again" stands there too.
     let b = Browser.filled(DESK.0, DESK.1, false)?
@@ -1014,6 +1019,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     b.press(named("What it took"))?
     b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
     assert b.js(tick)? == "true"
+    assert b.js(bar)? == "true"
     b.looks("limits-usage", mut wrong)?
     b.opens("Queue edits made offline")?
     b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used') && document.querySelector('.det')?.innerText.includes('Weekly: 92% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
@@ -1052,3 +1058,38 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
+
+test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    let putby = "document.querySelector('[aria-label^=\"Put by\"]')"
+    for words in ["First thing", "Second thing"] {
+        let _ = b.js("$field.focus()")?
+        b.types("$words")?
+        b.press(putby)?
+        b.waits("$field.value === ''")?
+    }
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Typing and plain Backspace belong to the field, not the list.
+    let _ = b.js("$field.focus()")?
+    b.types("ab")?
+    b.types("\u{E003}")?
+    b.waits("$field.value === 'a' && document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Words in the field before Enter: a held Enter brings back one line and sends nothing.
+    let before = b.js("return document.querySelectorAll('.chat .say').length")?
+    let _ = b.js("$field.focus()")?
+    b.types("a")?
+    b.key_for(ENTER, 600)?
+    b.waits("!document.querySelector('.menu.aside')")?
+    assert b.js("return document.querySelectorAll('.chat .say').length")? == before
+    assert b.js("return $field.value.includes('a') && $field.value.includes('Second thing') && !$field.value.includes('First thing')")? == "true"
+    // Cmd or Ctrl and Backspace lets one put-by line go.
+    b.press(putby)?
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
+    b.holds(CONTROL, "\u{E003}", 1)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 1")?
+} }
