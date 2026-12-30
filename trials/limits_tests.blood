@@ -67,7 +67,9 @@ test "an OpenCode agent keeps its terminal, and its short server gives the page 
     let h = House.new()?
     defer h.end()
     let body = "{\"data\":{\"go\":{\"rolling\":{\"percent\":42,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":90,\"limited\":false,\"resetsAt\":1798357200000}}}}"
-    let script = "#!/bin/sh\ncase \"$$1\" in serve) port=\"$${3#--port=}\"; printf \'server listening on http://127.0.0.1:%s\\n\' \"$$port\"; RESP='$body' exec node -e \'const http=require(\"http\");http.createServer((q,r)=>{r.setHeader(\"content-type\",\"application/json\");r.end(process.env.RESP)}).listen(+process.argv[1],\"127.0.0.1\")\' \"$$port\" ;; *) exec sleep 60 ;; esac\n"
+    let node = "const http=require('http');const s=http.createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(process.env.RESP)});s.listen(0,'127.0.0.1',()=>console.log('server listening on http://127.0.0.1:'+s.address().port))"
+    let _ = program("${h.top}/oc-server.cjs", node)?
+    let script = "#!/bin/sh\ncase \"$$1\" in serve) RESP='$body' exec node \"${h.top}/oc-server.cjs\" ;; *) exec sleep 60 ;; esac\n"
     let _ = program("${h.top}/bin/opencode", script)?
     assert h.cmd(["captain", "ada", "opencode:x"]).ok
     let said = h.call("/limits") catch { _ => fail broken("no answer from /limits") }

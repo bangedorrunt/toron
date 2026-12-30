@@ -609,7 +609,12 @@ fn Model.look(mut m: Model) {
 }
 
 /// The page comes into sight, or goes out of it.
-pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; m.look() }
+pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; if on { m.look_limits() }; m.look() }
+
+/// Asks once every five minutes, only when somebody looks, on the owner's own device.
+fn Model.look_limits(mut m: Model) {
+    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { m.send("/limits", .None, .Any) }
+}
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
 fn Model.mark(m: Model, r: Room, t: Vec<u64>) -> str {
@@ -677,8 +682,6 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
 /// What this page wants to look at every now and then.
 pub fn Model.polls(mut m: Model) -> Vec<str> {
     let out: Vec<str> = [ "${r.base()}/world?at" for r in m.rooms if r.torn ]
-    // Only the owner's own machine asks for what is left of its subscriptions.
-    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { out.push("/limits") }
     // What was worked out here is held against what the daemon has, so that no page goes on with a world of its own.
     for r in m.rooms { if r.here && !r.odd && r.at != r.sealed && m.due("${r.base()}/world?seal") { out.push("${r.base()}/world?seal") } }
     // Everything else at work is asked for now and then: the list says who has gone silent.
@@ -695,7 +698,11 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
 }
 
 /// What is over in room `i` since the last line.
-priv fn Model.overs(mut m: Model, i: u64) { for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) } }
+priv fn Model.overs(mut m: Model, i: u64) {
+    let had = m.dones.len()
+    for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) }
+    if m.dones.len() > had { m.look_limits() }
+}
 
 /// Whether `path` was not asked for in a while; it is now.
 priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {

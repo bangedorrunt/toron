@@ -133,12 +133,6 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     let scratch = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/toron-oc-limits-${std.sys.Process.pid()}"
     let _ = try std.sys.Fs.make_dir_all(scratch)
     defer { let _ = try std.sys.Fs.remove_tree(scratch) }
-    let listened = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})? }
-    let port = match listened {
-        .Ok(fd) => { let p = std.sys.Net.local_port(fd) ?? 0; let _ = try std.sys.Net.close(move fd); p }
-        .Err(_) => 0
-    }
-    if port == 0 { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
     let password = core.hex(std.sys.Random.bytes(16) catch { _ => Vec.new<u8>() })
     let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"plugins\":[],\"mcp\":{\"servers\":{}}}"
     let env: Vec<str> = []
@@ -146,7 +140,7 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     for line in extra { env.push(line.clone()) }
     env.push("OPENCODE_SERVER_PASSWORD=$password")
     env.push("OPENCODE_CONFIG_CONTENT=$config")
-    let cmd = std.sys.argv_command([executable, "serve", "--hostname=127.0.0.1", "--port=$port"])
+    let cmd = std.sys.argv_command([executable, "serve", "--hostname=127.0.0.1", "--port=0"])
     cmd.cwd = scratch.clone()
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
@@ -164,9 +158,10 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
         if n == 0 { break }
         all.push(std.text.from_utf8_lossy(got.view_of()))
         got.clear()
-        if all.contains("server listening on http://127.0.0.1:$port") { ready = true }
+        if all.contains("server listening on ") { ready = true }
     }
-    if !ready { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
+    let port = printed_port(all)
+    if port == 0 { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
     let req = http.ClientRequest.new(.Get, "http://127.0.0.1:$port/api/experimental/usage/limits")
     req.headers.set("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)}") catch {
         _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" }
@@ -184,6 +179,20 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     }
     if !got { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
     opencode_answer(body, now)
+}
+
+/// Only `http://127.0.0.1:NUMBER` from the printed line: never ask any other machine.
+priv fn printed_port(all: str) -> u16 {
+    for line in all.split("\n") {
+        let at = std.text.find(line, "server listening on ") ?? continue
+        let tail = line[at + "server listening on ".len()..].trim()
+        let head = "http://127.0.0.1:"
+        if !tail.starts_with(head) { return 0 }
+        let num = tail[head.len()..].trim()
+        if num == "" || !std.bytes.of_str(num).all({ b => b >= '0' && b <= '9' }) { return 0 }
+        return (std.text.parse_u64(num) ?? 0).to_u16()
+    }
+    0
 }
 
 /// The body of `GET /api/experimental/usage/limits`, cut down to the known Go windows.

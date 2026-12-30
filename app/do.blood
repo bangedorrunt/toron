@@ -520,7 +520,7 @@ fn Room.heir(r: Room, t: Vec<u64>) -> Option<u64> {
 pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
         .Stay => {}
-        .Go(place) => m.go(place)
+        .Go(place) => { let thread = place.clone() is .Thread { .. }; m.go(place); if thread { m.look_limits() } }
         // On a phone a page of the settings lies over the list of them.
         .Back if m.at is .Settings { tab, .. } && tab != "" => { let up = if m.at is .Settings { tab: "project", .. } { "projects" } else { "" }; m.go(.Settings { tab: up }) }
         .Back => { m.inside = false; m.panel = false; if m.list == "settings" { m.list = "threads" } }

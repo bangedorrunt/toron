@@ -69,9 +69,28 @@ test "a reached machine's page does not ask for or show the owner's subscription
     assert !m.polls().contains("/limits")
     m.from = ""
     m.limits = []
-    assert m.polls().contains("/limits")
+    m.out = []
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
+    m.now += 300_001
+    m.out = []
+    Model.sight(mut m, true)
+    assert !m.out.any({ o => o.path == "/limits" })
     m.hidden = true
-    assert !m.polls().contains("/limits")
     m.polled("/limits", "[{\"harness\":\"claude\",\"at\":1000000,\"windows\":[{\"name\":\"Session\",\"used\":25}],\"status\":\"ok\"}]")
     assert m.limits.len() == 1 && m.limits[0].windows[0].used == 25
+}
+
+test "a page that lies open for an hour with nothing going on asks once" {
+    let m = with_limits(1_100_000)?
+    assert m.out.any({ o => o.path == "/limits" })
+    m.out = []
+    let before = m.now
+    m.now += 3_600_000
+    // Lying open for an hour on its own asks nothing: no clock polls /limits.
+    assert !m.polls().contains("/limits")
+    m.out = []
+    m.now = before + 300_001
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
 }
