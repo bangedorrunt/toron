@@ -70,8 +70,13 @@ export function moves(root, app) {
     for (const f of $$('.comp textarea')) tall(f)
     slides()
     trail()
+    for (const pre of $$('.gave:not(.far)')) if (pre.dataset.follow !== 'no') pre.scrollTop = pre.scrollHeight
+    for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
-  addEventListener('resize', () => slides())
+  root.addEventListener('scroll', ev => { const p = ev.target.closest?.('.gave:not(.far)'); if (p) p.dataset.follow = p.scrollHeight - p.clientHeight - p.scrollTop <= 8 ? '' : 'no' }, true)
+  const fades = () => { for (const n of $$('.tool-calls')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
+  root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls')) fades() }, true)
+  addEventListener('resize', () => { slides(); fades() })
 
   // ---- the row under the mouse says more about itself after a moment
   let over = null, soon = 0
@@ -134,7 +139,18 @@ export function moves(root, app) {
     const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty(name)) }
     e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
   })
-  root.addEventListener('dblclick', ev => { const e = ev.target.closest?.('.edge'); if (e) app.event('wide', e, e.matches('.left') ? '' : '288') })
+  root.addEventListener('dblclick', ev => { const e = ev.target.closest?.('.edge'); if (e) app.event('wide', e, e.matches('.left') ? '' : '288'); else if (ev.target.closest?.('.gave-edge')) app.event('wide', ev.target, '') })
+  // ---- the separator under a step's output
+  root.addEventListener('pointerdown', ev => {
+    const e = ev.target.closest?.('.gave-edge'), box = e?.previousElementSibling
+    if (!e || ev.button || !box) return
+    ev.preventDefault(); e.setPointerCapture(ev.pointerId)
+    const offset = ev.clientY - box.offsetHeight, most = Math.min(640, Math.floor(innerHeight * 0.6))
+    let h = 0
+    const go = m => { h = Math.round(Math.max(16, Math.min(most, m.clientY - offset))); box.style.height = h + 'px'; box.style.maxHeight = 'none'; e.setAttribute('aria-valuenow', String(h)) }
+    const end = () => { e.removeEventListener('pointermove', go); if (h) app.event('wide', e, String(h)) }
+    e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
+  })
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {

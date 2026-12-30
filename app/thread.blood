@@ -95,9 +95,17 @@ fn strokes(r: Room, t: Vec<u64>) -> Node {
     for a in t {
         if r.job([a]) is .Some(_) || r.world.asks[a].from is .Some(_) || r.step_of(a) is .Some(_) { continue }
         let said = first_line(r.world.asks[a].text)
-        rows.push(el("button", "stroke", [el("i", "", []), el("span", "g thick tip", [words("b", "cut", said), words("span", "cut mute", if r.world.asks[a].end is .Paid { said } { first_line(said) } else if r.world.open(a) { "at work" } else { "taken back" })])]).with("aria-label", "To: $said").with("data-to", "ask $a").when("click", .See("ask $a")))
+        let answer = if r.world.asks[a].end is .Paid { said } { first_line(said) } else { "" }
+        let preview = if answer.len() > 120 { "${answer[..std.text.floor_char_boundary(answer, 120)]}…" } else { answer.clone() }
+        rows.push(el("button", "stroke", [el("i", "", []), el("span", "g thick tip", [words("b", "cut", said), words("span", "cut mute", if preview != "" { preview } else if r.world.open(a) { "at work" } else { "taken back" })])]).with("aria-label", "To: $said").with("data-to", "ask $a").when("click", .See("ask $a")))
     }
-    if rows.len() < 2 { text("") } else { el("nav", "strokes wide", rows).with("aria-label", "Your messages in this thread").keyed("map") }
+    if rows.len() < 2 { return text("") }
+    let top = el("button", "starrow", [icon("chevron-up")]).with("aria-label", "Previous turn").when("click", .Turn(-1))
+    let bottom = el("button", "starrow", [icon("chevron-down")]).with("aria-label", "Next turn").when("click", .Turn(1))
+    let all: Vec<Node> = [top]
+    for n in move rows { all.push(n) }
+    all.push(bottom)
+    el("nav", "strokes wide", all).with("aria-label", "Your messages in this thread").keyed("map")
 }
 
 /// What there is to know of a thread at a glance, beside it on a wide screen.
@@ -114,7 +122,7 @@ priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     if m.shows("panes", "facts") { kids.push(el("button", "row", [icon("square-terminal"), words("span", "grow", "Panes")]).when("click", .Side(.Panes))) }
     let now = r.running(m)
     if m.shows("servers", "facts") { for p in now.ports { kids.push(el("div", "row still", [icon("globe"), server(r, p), tool("square", "End ${now.name}", .Act { room: r.who.clone(), name: "" })])) } }
-    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 > most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
+    if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 >= most * 9 { "high" } else if n * 10 >= most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
     if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
     if kids.is_empty() { text("") } else { el("div", "det", kids).keyed("facts") }
@@ -260,8 +268,28 @@ priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
         return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a))]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
     }
     let said = w.asks[a].text
+    let folded = m.within is .None && said.len() > 1200 && !m.open.any({ k => k == "ask $a" })
     let when: Vec<Node> = [when_said(m, r.times.raised[a]), tool("copy", "Copy what you said", .Copy(said.clone()))]
-    el("div", "msg", [el("div", "say", [your_words(r, a)]), el("div", "when", when)]).with("data-name", "ask $a")
+    if m.within is .None && said.len() > 1200 { when.push(btn(if m.open.any({ k => k == "ask $a" }) { "Show less" } else { "Show all of it" }, "sm ghost", .Fold("ask $a"))) }
+    if w.asks[a].yours && w.open(a) { when.push(words("span", if w.asks[a].told { "mute" } else { "warn" }, if w.asks[a].told { "Steer" } else { "Steer · waiting to be read" })) }
+    let chips = said_files(said, r.base())
+    let say = el("div", if folded { "fold" } else { "" }, [your_words(r, a), el("div", "atts", chips)])
+    el("div", "msg", [el("div", "say", [say]), el("div", "when", when)]).with("data-name", "ask $a")
+}
+
+/// Files that went with what you said, as chips with a picture and a download press.
+priv fn said_files(said: str, base: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for line in said.split("\n") {
+        if !line.contains("/files/") { continue }
+        let (name, at) = spoken(line.trim())
+        if at == "" || !at.contains("/files/") { continue }
+        let href = with_file(at.clone(), base)
+        let kept = at.split("/")
+        let look = if line.trim().starts_with("!") { el("img", "", []).with("src", "$base/files/${kept[kept.len() - 1]}").with("alt", "") } else { icon("file") }
+        out.push(el("a", "att", [look, words("span", "cut", name), icon("download")]).with("href", href).with("download", name).with("aria-label", "Download $name"))
+    }
+    out
 }
 
 /// When something was said: how long ago, and the time itself for whoever looks closer.
@@ -272,10 +300,22 @@ priv fn asked_by_step(r: Room, a: u64, step: str) -> Node { el("div", "msg", [st
 
 priv fn step_line(step: str) -> Node { el("div", "who", [icon("list-checks"), words("b", "", step)]) }
 
+/// The questions in this thread that are still waiting for you.
+fn Room.open_questions(r: Room, t: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in r.needs(t) {
+        if r.world.open(a) && r.world.asks[a].to == .Some(core.YOU) && r.world.asks[a].kind is .Reply { choices } { out.push(a) }
+    }
+    out
+}
+
 /// Something only you can settle.
 priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
     let w = r.world
     let who = if r.step_of(a) is .Some(step) { step_line(step) } else { who_line(r.name_of(w.asker(a)), if w.asker(a) is .Some(s) { core.role_word(w.seats[s].role) } else { "toron" }) }
+    let count = ""
+    let open = r.open_questions(r.thread(r.world.root(a)) ?? [])
+    if open.len() > 1 { for i in 0..open.len() { if open[i] == a { count = "${i + 1} of ${open.len()}" } } }
     if w.asks[a].end is .Paid { said } { return el("div", "msg", [who, html("div", "md", r.text_of(a)), el("p", "md mute", [text("You said: "), words("b", "", first_line(said))])]) }
     if !w.open(a) { return el("div", "msg", [who, html("div", "md mute", r.text_of(a)), words("p", "mute", "That is settled without you.")]) }
     if w.plea(a) is .Some(want) { return el("div", "msg", [who, wanted(m, r, a, want)]) }
@@ -289,6 +329,7 @@ priv fn question(m: Model, r: Room, a: u64, choices: Vec<str>) -> Node {
     }
     if w.asks[a].parent is .Some(p) && !choices.is_empty() && choices[0] == core.AGAIN { rows.push(el("button", "opt", [words("span", "grow", "Drop that piece of work")]).when("click", .Drop { room: r.who.clone(), ask: p })) }
     let kids: Vec<Node> = [flowing(m, r.times.raised[a], html("div", "md q", r.text_of(a)))]
+    if count != "" { kids.push(words("span", "mute num", count)) }
     if w.asks[a].parent is .Some(p) && w.asks[p].kind is .Work { .. } { kids.push(words("p", "mute", "It is about: ${title_of(w.asks[p].text)}")) }
     if !rows.is_empty() { kids.push(el("div", "opts", rows)) }
     el("div", "msg", [who, el("div", "ask", kids)])
@@ -389,7 +430,8 @@ priv fn crew_box(m: Model, r: Room, work: Vec<u64>) -> Node {
 priv fn plan_box(m: Model, r: Room, a: u64, work: Vec<u64>) -> Node {
     let w = r.world
     let ready = w.planned(a)
-    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts"))])]
+    let md = plan_md(r, a, work)
+    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts")), tool("copy", "Copy plan as Markdown", .Copy(md.clone())), tool("download", "Download plan as Markdown", .Download { text: md })])]
     for i in 0..work.len() {
         let one = w.asks[work[i]]
         let about = ""
@@ -403,6 +445,19 @@ priv fn plan_box(m: Model, r: Room, a: u64, work: Vec<u64>) -> Node {
     let kids: Vec<Node> = [el("div", "box", rows)]
     if ready { kids.push(el("div", "btns", [btn("Start it", "main", .Start { room: r.who.clone(), ask: a }), words("span", "mute", "Nobody has started. To change it, say so below.")])) } else { kids.push(words("p", "mute", "Still being drawn up; nobody has started.")) }
     el("div", "msg", kids)
+}
+
+/// The plan as Markdown, whole parts in order, with their checks.
+priv fn plan_md(r: Room, a: u64, work: Vec<u64>) -> str {
+    let w = r.world
+    let out = "Plan: ${title_of(w.asks[a].text)}\n"
+    for i in 0..work.len() {
+        let one = w.asks[work[i]]
+        out.push("${i + 1}. ${one.text}\n")
+        for b in one.after { for k in 0..work.len() { if work[k] == b { out.push("   after ${k + 1}\n") } } }
+        if one.kind is .Work { check, .. } && check != "" { out.push("   done when this passes: $check\n") }
+    }
+    "${out.trim()}\n"
 }
 
 /// Who cannot go on because of a limit, and what happens meanwhile.

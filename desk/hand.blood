@@ -304,12 +304,24 @@ fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, st
     if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(name); return }
     if d.marks is .Some(_) && !(d.typing is .Some(t) && t.from != t.at) {
         if name == "mod+c" { if d.marked() != "" { let _ = ui.engine.host_clipboard_write(d.window, d.marked()) }; return }
+        if name == "mod+e" && d.marked() != "" { d.model.on(.Within(d.marked())); d.stale = true; return }
         if key is .Escape { d.marks = .None; d.stale = true; return }
     }
     if d.choice is .Some(_) && key is .Escape { d.choice = .None; d.stale = true; return }
     // In a list a line goes in or out; anywhere else it is on to the next.
     if key is .Tab && !mod && !mods.opt && d.typing.clone() is .Some(t) && t.tall { let (a, z) = t.span(); if flow.move_items(t.text, a, z, !mods.shift) is .Some(e) { t.edit(e); d.typed(t); return } }
     if key is .Tab { d.next(mods.shift); return }
+    // On the edge map of your messages, the arrows, Home and End move between strokes.
+    if d.typing is .None && d.page.ring is .Some(k) && d.page.bits[k.to_u64()].has("stroke") {
+        let picks: Vec<u32> = []
+        for i in 0..d.page.bits.len() { if d.page.bits[i].has("stroke") { picks.push(i.to_u32()) } }
+        if !picks.is_empty() {
+            let at = (picks.find({ x => x == k }) ?? 0u32).to_u64()
+            let n: Option<u64> = if key is .Down { .Some(std.num.min(at + 1, picks.len() - 1)) } else if key is .Up { .Some(std.num.max(at - 1, 0u64)) } else if name == "Home" { .Some(0) } else if name == "End" { .Some(picks.len() - 1) } else { .None }
+            if n is .Some(j) { d.leave(); d.page.ring = .Some(picks[j]); d.see(picks[j]); return }
+            if key is .Escape { d.page.ring = .None; return }
+        }
+    }
     // Through a menu with the arrows.
     if (key is .Up | .Down) && d.page.first("menu") is .Some(m) {
         let picks: Vec<u32> = []

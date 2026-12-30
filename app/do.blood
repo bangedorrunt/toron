@@ -97,6 +97,8 @@ pub enum Msg {
     /// To your message before or after what you look at, and to the end.
     Turn { by: i64 }
     End
+    /// To the oldest turn of the thread.
+    Oldest
     /// Quotes a message, or what you marked in it; what you say to a quote, and without it after all.
     Quote { to: To, of: str, text: str }
     Remark { i: u64, text: str }
@@ -202,6 +204,8 @@ pub enum Msg {
     Discard
     /// To the clipboard; and what a link of this app leads to.
     Copy { text: str }
+    /// To a file of the reader's own, by name.
+    Download { text: str }
     Open { text: str }
     /// One part of the time you pick there, and of a row of the menu for that.
     Pause { field: str, value: str }
@@ -662,6 +666,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Aloud { of, does } => m.aloud(of, does)
         .Turn(by) => m.hands("turn $by")
         .End => m.hands("end")
+        .Oldest => { m.back_to("ask 0"); m.hands("oldest") }
         .Quote { to, of, text } => m.quotes(to, of, text)
         .Remark { i, text } => { let n = i; if n < m.kept.quotes.len() { m.kept.quotes[n].remark = text } }
         .Unquote(i) => if i < m.kept.quotes.len() { let _ = try m.kept.quotes.remove(i) }
@@ -706,6 +711,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
+        .Download { text } => m.hands("download $text")
         .Ref(said) => {
             let (room, _) = m.about()
             let i = if { let i: Option<u64> = try std.text.rfind(said, ":"); i } is .Some(i) { i } else { said.len() }
@@ -747,7 +753,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if key != "Escape" { m.on(.Put { spot: .Here, key: "key/$id", value: key }) }
         }
         .Put { spot, key, value } => match spot {
-            .Here => { m.kept.set.retain({ s => s.key != key }); if key == "plan" { m.plan = value == "yes" }; m.kept.set.push(core.Mark { key, value }) }
+            .Here => {
+                m.kept.set.retain({ s => s.key != key })
+                if key == "plan" { m.plan = value == "yes" }
+                if !(key.starts_with("gave/") && value == "") { let v = if key.starts_with("gave/") { "${std.num.min(std.num.max(std.text.parse_u64(value) ?? 320u64, 16u64), 640u64)}" } else { value.clone() }; m.kept.set.push(core.Mark { key, value: v }) }
+            }
             // A key is kept by one project, and no other has it.
             .Every => if key == "servers" && secret_in(value) is .Some(_) { m.word = "Keys belong to a project. Keep this one in its settings, and name it here with a dollar sign in front." } else { for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) } }
             .Hub(hub) => { m.put(hub, 0, key, if value == "" { .None } else { .Some(value) }); if key.ends_with("/path") { m.wish(hub, .Have) } }

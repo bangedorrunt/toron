@@ -260,3 +260,13 @@ pub fn Browser.complaints(b: Browser) -> Vec<str> needs { std.sys.Stdio, std.sys
     if v is .List { items } { for i in 0..items.len() { if items[i].get_view("level") is .Some(l) && l.as_str() == .Some("SEVERE") && items[i].get_view("message") is .Some(m) { out.push((m.as_str() ?? "").clone()) } } }
     out
 }
+
+/// Presses one key for `ms` milliseconds with real key down and up.
+pub fn Browser.key_for(b: Browser, key: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$key},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyUp\",\"value\":$key}]}]}")?
+}
+
+/// Holds `held` for `ms`, presses `other` while it is still down, then lets both go.
+pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$held},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$other},{\"type\":\"pause\",\"duration\":230},{\"type\":\"keyUp\",\"value\":$other},{\"type\":\"keyUp\",\"value\":$held}]}]}")?
+}

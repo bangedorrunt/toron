@@ -39,9 +39,12 @@ fn commands() -> Vec<Command> {
         ("down", "This thread further down", "alt+shift+ArrowDown")
         ("link", "Copy a link to this thread", "mod+shift+c")
         ("within", "Find in this thread", "mod+f")
+        ("within_next", "The next one of the words", "mod+g")
+        ("within_prev", "The one before of the words", "mod+shift+g")
         ("mine_up", "To your message before this", "mod+alt+ArrowUp")
         ("mine_down", "To your message after this", "mod+alt+ArrowDown")
         ("end", "To the end of this thread", "mod+ArrowDown")
+        ("oldest", "To the oldest in this thread", "Home")
         ("stop", "Stop everybody in this thread", "mod+.")
         ("quote", "Quote what you marked", "mod+shift+'")
         ("unread", "As if you had not seen this thread", "alt+u")
@@ -144,9 +147,12 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
                 "pin" => .Some(.Note { room: room.clone(), ask: t[0], key: "pin", value: if m.notes(r, t[0]).pin { "" } else { "yes" } })
                 "link" => .Some(.Copy("#thread=$room/${t[0]}"))
                 "within" => .Some(.Hunt)
+                "within_next" => if m.within is .Some(_) { .Some(.Along(1)) } else { .None }
+                "within_prev" => if m.within is .Some(_) { .Some(.Along(-1)) } else { .None }
                 "mine_up" => .Some(.Turn(-1))
                 "mine_down" => .Some(.Turn(1))
                 "end" => .Some(.End)
+                "oldest" => .Some(.Oldest)
                 "up" => .Some(.Shift(-1))
                 "down" => .Some(.Shift(1))
                 "first" => if r.lined(t).is_empty() { .None } else { .Some(.First) }

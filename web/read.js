@@ -9,9 +9,92 @@ const lasted = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 
 
 export function reads(root, app, move) {
   const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
+  // The edge map of your messages takes arrow keys, Home, End and Escape.
+  root.addEventListener('keydown', ev => {
+    if (!ev.target.closest?.('.strokes')) return
+    const all = [...$$('.strokes .stroke')], at = all.indexOf(document.activeElement)
+    const go = ev.key === 'ArrowDown' ? all[Math.min(at + 1, all.length - 1)] : ev.key === 'ArrowUp' ? all[Math.max(at - 1, 0)] : ev.key === 'Home' ? all[0] : ev.key === 'End' ? all[all.length - 1] : null
+    if (go) { go.focus({ preventScroll: true }); ev.preventDefault() }
+    else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
+  }, true)
+  // PageUp/PageDown take one eased page of 150 ms, then hold evenly after a pause of their own.
+  let paging = null
+  function stopPaging(cancelAnimation) {
+    if (!paging) return
+    if (paging.timer) clearTimeout(paging.timer)
+    if (cancelAnimation) {
+      paging.stopped = true
+      if (paging.raf) cancelAnimationFrame(paging.raf)
+    }
+    paging = null
+  }
+  function easeInOut(p) {
+    const ax = 3 * 0.42 - 3 * 0.58 + 1, bx = 3 * (0.58 - 2 * 0.42), cx = 3 * 0.42
+    let v = p
+    for (let i = 0; i < 5; i++) {
+      const d = ((ax * v + bx) * v + cx) * v - p, deriv = (3 * ax * v + 2 * bx) * v + cx
+      if (Math.abs(d) < 1e-4 || deriv === 0) break
+      v = Math.min(1, Math.max(0, v - d / deriv))
+    }
+    return (-2 * v + 3) * v * v
+  }
+  addEventListener('keydown', ev => {
+    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.isComposing || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+    const chat = $('.chat'), box = $('.comp textarea')
+    if (!chat || $('.dlg, .veil, .menu')) return
+    const active = document.activeElement
+    if (active && active !== document.body && !active.closest?.('.chat') && !(active === box && box.value === '')) return
+    if (box && box.value !== '' && box.scrollHeight > box.clientHeight) return
+    const by = ev.key === 'PageDown' ? 1 : -1, max = chat.scrollHeight - chat.clientHeight
+    if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
+    ev.preventDefault()
+    if (ev.repeat || paging?.key === ev.key) return
+    stopPaging(true)
+    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - (box?.offsetHeight ?? 0))
+    const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
+    paging = state
+    const animate = now => {
+      if (state.stopped) return
+      const p = Math.min(1, (now - state.began) / 150)
+      chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
+      if (p < 1) state.raf = requestAnimationFrame(animate)
+    }
+    state.raf = requestAnimationFrame(animate)
+    state.timer = setTimeout(() => {
+      if (paging !== state) return
+      state.holding = true
+      let last = performance.now(), holdBegan = last
+      const hold = now => {
+        if (state.stopped) return
+        const mult = 1 + Math.min(1, (now - holdBegan) / 400)
+        chat.scrollTop += state.by * (state.dist / 150) * mult * Math.min(16, now - last)
+        last = now
+        if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) state.raf = requestAnimationFrame(hold)
+        else stopPaging(true)
+      }
+      state.raf = requestAnimationFrame(hold)
+    }, 300)
+  })
+  addEventListener('keyup', ev => { if (paging && paging.key === ev.key) stopPaging(paging.holding) })
+  addEventListener('blur', () => stopPaging(true))
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
+
+// A safe Markdown file name from a plan's first words, folding Latin accents and keeping every script.
+const LATIN_FOLDS = { đ: 'd', Đ: 'D', ø: 'o', Ø: 'O', ß: 'ss', ł: 'l', Ł: 'L', ŋ: 'n', Ŋ: 'N', ŧ: 't', Ŧ: 'T', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE', ð: 'd', Ð: 'D', þ: 'th', Þ: 'TH' }
+const foldLatin = s => s.toLowerCase().normalize('NFC').replace(/\p{Script=Latin}\p{M}*/gu, l => l.replace(/[^\x00-\x7f]/g, c => LATIN_FOLDS[c] ?? c).normalize('NFKD').replace(/[\u0300-\u036f]/g, ''))
+export const plan_name = title => {
+  const slug = foldLatin(title || 'plan')
+    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-+/, '')
+  let bytes = 0, end = 0
+  for (const ch of slug) { const n = new TextEncoder().encode(ch).length; if (bytes + n > 240) break; bytes += n; end += ch.length }
+  const clean = slug.slice(0, end).replace(/-+$/, '')
+  const safe = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(clean) ? clean + '-plan' : clean || 'plan'
+  return safe + '.md'
+}
   let page_bar = null // The small page the bar is for, and where its top stood when the bar was put.
 
   // ---- what the app asks for
@@ -21,6 +104,13 @@ export function reads(root, app, move) {
     into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
     // What changed comes up beside a thread only where there is room for both.
     side() { if (innerWidth > 1000) app.event('side', null) },
+    oldest() { const chat = $('.chat'); if (chat) chat.scrollTop = 0 },
+    download(text) {
+      const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
+      const a = Object.assign(document.createElement('a'), { href: url, download: plan_name(title) })
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 0)
+    },
     turn(by) {
       const chat = $('.chat')
       if (!chat) return
@@ -72,6 +162,16 @@ export function reads(root, app, move) {
     held()
     const now = root.dataset.hand ?? ''
     if (now !== did) { did = now; const [, what, ...rest] = now.split(' '); does[what]?.(rest.join(' ')) }
+    const chat = $('.chat')
+    if (chat) {
+      const top = chat.getBoundingClientRect().top + OVER, all = [...chat.querySelectorAll('[data-name^="ask "]')]
+      const prev = all.some(n => n.getBoundingClientRect().top < top - 8) || !!$('.earlier')
+      const next = all.some(n => n.getBoundingClientRect().top > top + 8)
+      for (const b of $$('.starrow')) {
+        if (b.getAttribute('aria-label') === 'Previous turn') prev ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')
+        else next ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')
+      }
+    }
     look(); ends()
   }
 

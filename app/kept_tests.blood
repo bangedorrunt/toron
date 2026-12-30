@@ -143,6 +143,19 @@ test "what an agent thinks shows where you want it, and how full its memory is" 
     assert !m.says("Where is it slow?") && !m.says("Keeps 50")
 }
 
+test "the memory bar turns amber at 80 percent and red at 90 percent" {
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    let _ = m.wants()
+    m.hubs[0].lists = [app.List { harness: "claude", models: [core.Model { id: "opus", name: "Opus", efforts: [], free: false, room: 1000 }] }]
+    for (read, cls) in [(799u64, ""), (800, "full"), (899, "full"), (900, "high"), (1200, "high")] {
+        m.hear("p/1/said/1", core.Said { at: 3200, id: "b", kind: "use", read: read, wrote: 0 })
+        let i = view(m).all_of("meter")[0].kids[0]
+        let .El(bar) = i else { assert false; return }
+        assert "${read} ${bar.attr("class") ?? ""}" == "$read $cls"
+    }
+}
+
 test "code in a change and in a file is colored by its language" {
     let all = colored("rs", ["fn main() { let x = \"a\" } // done"])
     assert all[0].contains("fn") && all[0].contains("class=") && colored("unknown", ["words"]) == ["words"]

@@ -47,6 +47,36 @@ test "many steps in a row are one line that says what they came to, and opens" {
     assert view(m).all_of("many").len() == 1
 }
 
+test "a tall own message folds, its files show as download chips, and a steer waiting to be read is marked" {
+    let m = started("Make it fast")?
+    let big = "${std.text.repeat("long words here. ", 100)}\n\n[shot.png](</h/files/1-shot.png>)"
+    m.rooms[0].world.asks[0].text = big
+    m.rooms[0].world.asks[0].yours = true
+    m.rooms[0].world.asks[0].told = false
+    m.on(.Go(ASKED))
+    assert m.says("Show all of it") && m.says("Steer · waiting to be read")
+    let att = view(m).all_of("att")
+    assert att.len() == 1 && att[0].attr("aria-label") == .Some("Download shot.png") && att[0].attr("download") == .Some("shot.png") && (att[0].attr("href") ?? "").contains("/files/1-shot.png")
+    m.on(.Fold("ask 0"))
+    assert m.says("Show less") && !m.says("Show all of it")
+    m.on(.Hunt)
+    m.on(.Within("needle"))
+    assert !m.says("Show all of it")
+}
+
+test "an opened step group is a bounded, named, focusable Tool calls region" {
+    let m = at_work([step("a", "bash", "{}", "one"), step("b", "bash", "{}", "two"), step("c", "bash", "{}", "three"), step("d", "bash", "{}", "four")])?
+    m.on(.Fold("did 1/0"))
+    assert view(m).all_of("tool-calls").is_empty()
+    let many = view(m).all_of("many")
+    assert many.len() == 1
+    m.on(many[0].on[0].1.clone())
+    let group = view(m).all_of("tool-calls")
+    assert group.len() == 1 && group[0].attr("role") == .Some("region") && group[0].attr("tabindex") == .Some("0") && group[0].attr("aria-label") == .Some("Tool calls")
+    m.on(view(m).all_of("many")[0].on[0].1.clone())
+    assert view(m).all_of("tool-calls").is_empty()
+}
+
 test "what steps came to names the two kinds that matter most, and counts a file once" {
     let edits = "{\"edits\":[{\"file\":\"a\"},{\"file\":\"b\"},{\"file\":\"a\"}]}"
     assert summed([step("a", "toron_change", edits), step("b", "Edit", "{\"file_path\":\"a\"}")]) == "Changed 2 files"
@@ -62,6 +92,132 @@ test "a step that runs says what it said so far, and one that failed says so" {
     // Once it is over it says how it went, not how far it was.
     m.hear("p/1/said/1", core.Said { at: 9000, id: "a", kind: "tool", text: "error: no such file", bad: true })
     assert view(m).all_of("far").is_empty() && m.says("error: no such file") && m.says("failed") && !m.says("compiling")
+}
+
+test "an opened step's output has a separator you can drag, resize with keys and reset" {
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", std.text.repeat("line\n", 20))])?
+    m.on(.Fold("did 1/0"))
+    let edge = view(m).all_of("gave-edge")
+    assert edge.len() == 1 && edge[0].attr("role") == .Some("separator") && edge[0].attr("aria-orientation") == .Some("horizontal")
+    assert edge[0].attr("aria-label") == .Some("Resize command output") && edge[0].attr("tabindex") == .Some("0")
+    assert edge[0].attr("aria-valuemin") == .Some("16") && edge[0].attr("aria-valuemax") == .Some("640") && edge[0].attr("aria-valuenow") == .Some("320")
+    m.on(.Put { spot: .Here, key: "gave/a", value: "200" })
+    let edge = view(m).all_of("gave-edge")[0]
+    assert edge.attr("aria-valuenow") == .Some("200") && view(m).all_of("gave").any({ e => e.attr("style") == .Some("height:200px;max-height:none") })
+    for (ev, want) in [("ArrowUp", "184"), ("ArrowDown", "200"), ("Home", "16"), ("End", "640"), ("Enter", "320")] {
+        let .Some(go) = view(m).all_of("gave-edge")[0].on.find({ x => x.0 == ev }) else { assert false; return }
+        m.on(go.1)
+        assert "'$ev' ${view(m).all_of("gave-edge")[0].attr("aria-valuenow") ?? ""}" == "'$ev' $want"
+    }
+    m.on(.Put { spot: .Here, key: "gave/a", value: "9999" })
+    assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("640")
+    m.on(.Put { spot: .Here, key: "gave/a", value: "" })
+    assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("320") && !view(m).all_of("gave").any({ e => e.attr("style") is .Some(_) })
+}
+
+/// The words of a coloured output, without the marks that colour them.
+priv fn ansi_words(s: str) -> str {
+    let out = ""
+    for k in ansi(s) {
+        match k {
+            .Text(t) => out.push(t)
+            .El(e) => for q in e.kids { match q { .Text(t) => out.push(t), _ => {} } }
+        }
+    }
+    out
+}
+
+/// A second reader of escapes: cut each escape out of the whole string, then fold returns.
+priv fn nearer(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if a is .Some(x) && b is .Some(y) { .Some(std.num.min(x, y)) } else if a is .Some(_) { a } else { b }
+}
+
+/// How much of a CSI (starting at `[`) to cut, and where to carry on from.
+priv fn csi_cut(s: str) -> u64 {
+    let i = 1
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 0x40 && b <= 0x7e { return i + 1 }
+        if b >= 0x20 && b <= 0x3f { i += 1; continue }
+        return i
+    }
+    s.len()
+}
+
+/// How much of an OSC (starting at `]`) to cut: up to BEL, ESC\, the end of its line, or the next ESC.
+priv fn osc_cut(s: str) -> u64 {
+    let at = nearer(nearer(try std.text.find(s, "\u{7}"), try std.text.find(s, "\u{1b}")), try std.text.find(s, "\n"))
+    if at is .Some(i) {
+        if s[i..].starts_with("\u{1b}\\") { return i + 2 }
+        if s[i..].starts_with("\u{7}") { return i + 1 }
+        return i
+    }
+    s.len()
+}
+
+priv fn stripped(s: str) -> str {
+    let out = ""
+    let i = 0
+    while i < s.len() {
+        let .Ok(at) = try std.text.find(s[i..].clone(), "\u{1b}") else { out.push(s[i..].clone()); break }
+        out.push(s[i..i + at].clone())
+        let start = i + at
+        let rest = s[std.num.min(start + 1, s.len())..].clone()
+        let skip = if rest.starts_with("[") { csi_cut(rest) }
+            else if rest.starts_with("]") { osc_cut(rest) }
+            else if rest.len() > 0 && rest.byte(0) >= 0x20 && rest.byte(0) <= 0x2f {
+                let j = 0
+                while j < rest.len() && rest.byte(j) >= 0x20 && rest.byte(j) <= 0x2f { j += 1 }
+                if j < rest.len() && rest.byte(j) >= 0x30 && rest.byte(j) <= 0x7e { j + 1 } else { j }
+            } else { 1u64 }
+        i = start + 1 + skip
+    }
+    let folded = ""
+    for line in out.split("\n") {
+        let cur: Vec<std.text.Char> = []
+        for part in line.split("\r") {
+            let at: u64 = 0
+            for c in part.chars() { if at < cur.len() { cur[at] = c } else { cur.push(c) }; at += 1 }
+        }
+        for c in cur { std.text.push_char(mut folded, c) }
+        folded.push("\n")
+    }
+    folded[..std.num.max(folded.len() - 1, 0)].clone()
+}
+
+test "command output colors ANSI spans and keeps no escape bytes" {
+    let esc = "\u{1b}"
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", "$esc[1;31mred$esc[m plain $esc[;32mgreen$esc[0m $esc[38;2;1;2;3mrgb$esc[0m")])?
+    m.on(.Fold("did 1/0"))
+    let one = view(m).all_of("ab")
+    assert one.len() == 1 && one[0].words() == "red" && (one[0].attr("style") ?? "").contains("color:var(--a1)")
+    assert view(m).each("style").any({ x => x.contains("color:var(--a2)") })
+    assert view(m).each("style").any({ x => x.contains("color:rgb(1,2,3)") })
+    assert !read_all(view(m)).contains(esc)
+    assert ansi_words("$esc[1;31mred$esc[m plain") == "red plain"
+    assert ansi_words("$esc[;31mred$esc[39m plain") == "red plain"
+    // More than two thousand spans: all the words stay, as one plain remainder.
+    let many = "${std.text.repeat("$esc[31mred$esc[0m ", 2100)}end"
+    assert ansi_words(many) == "${std.text.repeat("red ", 2100)}end"
+    // Other escapes: CSI, OSC ending with BEL or ESC\\, an unfinished OSC, and a lone ESC.
+    let mess = "$esc[2Kstill $esc]0;a title\u{7}here$esc]8;;https://a.b/c$esc\\ $esc]8;;$esc\\red$esc(B$esc= fine"
+    assert ansi_words(mess) == "still here red fine"
+    // An OSC with no end stops at its line; what comes after the line is not lost.
+    assert ansi_words("$esc]0;never ended\nnext line") == "\nnext line"
+    // A CSI cut off at the end of the string is dropped.
+    assert ansi_words("some$esc[31") == "some"
+    // A return writes over its own line.
+    assert ansi_words("10%\r50%\r100%\n") == "100%\n"
+}
+
+test "for any escapes and words, the words read out are the string with its escapes taken out" {
+    verify.property(name: "ansi", trials: 400) { mut t =>
+        let esc = "\u{1b}"
+        let bits = ["one", "two", "$esc[31m", "$esc[0m", "$esc[m", "$esc[;32m", "$esc[2K", "$esc[38;5;196m", "$esc[38;2;1;2;3m", "$esc]0;title\u{7}", "$esc]8;;https://a.b/c$esc\\", "$esc]8;;$esc\\", "$esc]0;no end", "$esc[31", "$esc(B", "$esc=", "${esc}X", "\r", "\n", " "]
+        let raw = ""
+        for _ in 0..1 + t.pick(12) { raw.push(bits[t.pick(20)]) }
+        ansi_words(raw) == stripped(raw)
+    }
 }
 
 test "you choose which steps show: all, those that failed, none, or nothing but your words and the answers" {
@@ -85,6 +241,22 @@ test "from a step that changed a file it is one press to what changed in it" {
     assert m.says("What changed in a.txt") && !m.says("What changed in other")
     m.on(.Change("a.txt"))
     assert m.panel && m.tab == .Changes && m.hand == "see file a.txt"
+}
+
+test "selected words start find and mod+g steps matches from anywhere" {
+    let m = some_said([("Where is the **lamp**?", "The lamp is in the shop"), ("And the other", "Two lamps")])?
+    m.on(.Hunt)
+    assert m.key("mod+e") == .Some(.Recent(1))
+    // The hand's "marked" event carries selected words into .Within.
+    m.on(Msg.Within("lamp").saying("lamp"))
+    assert m.within is .Some(s) && s.text == "lamp" && m.says("1/3")
+    assert m.key("mod+g") == .Some(.Along(1)) && m.key("mod+shift+g") == .Some(.Along(-1))
+    m.on(m.key("mod+g") ?? .Hush)
+    assert m.within is .Some(s) && s.at == 1 && m.says("2/3") && m.hand == "see mark"
+    m.on(m.key("mod+shift+g") ?? .Hush)
+    assert m.within is .Some(s) && s.at == 0 && m.says("1/3")
+    m.on(.Hunt)
+    assert m.key("mod+g") is .None && m.key("mod+e") == .Some(.Recent(1))
 }
 
 test "words are found in a thread where they stand, and you go from one to the next and round" {
@@ -190,6 +362,30 @@ test "a quote can be taken out again, stays in this browser, and a key in it sta
     assert m.out.is_empty()
     m.on(.KeepKey(here.clone()))
     assert !m.kept.quotes[0].text.contains("AKIA") && m.kept.quotes[0].text.contains("$$")
+}
+
+test "the edge map has previous and next turn buttons and shows what came of each turn" {
+    let m = some_said([("First thing", "The lamp is in the shop"), ("Second thing", "Two lamps"), ("Third thing", "All done")])?
+    let arrows = view(m).all_of("starrow")
+    assert arrows.len() == 2 && arrows[0].attr("aria-label") == .Some("Previous turn") && arrows[1].attr("aria-label") == .Some("Next turn")
+    assert arrows[0].on[0].1 == .Turn(-1) && arrows[1].on[0].1 == .Turn(1)
+    assert arrows[0].attr("disabled") is .None && arrows[1].attr("disabled") is .None
+    let tip = view(m).all_of("tip")[0]
+    assert tip.words().contains("First thing") && tip.words().contains("The lamp is in the shop")
+    let marks = some_said([("if a < b and c > d, stop", "Yes"), ("Second", "No")])?
+    assert view(marks).all_of("tip")[0].words().contains("if a < b and c > d, stop")
+    m.on(m.key("mod+alt+ArrowUp") ?? .Hush)
+    assert m.hand == "turn -1"
+}
+
+test "Home reaches the oldest of the thread" {
+    let all: Vec<(str, str)> = []
+    for n in 0..45i64 { all.push(("Thing $n", "Yes")) }
+    let m = some_said(all)?
+    assert m.says("Show earlier")
+    assert m.key("Home") == .Some(.Oldest)
+    m.on(m.key("Home") ?? .Hush)
+    assert m.hand == "oldest" && !m.says("Show earlier") && m.says("Thing 0")
 }
 
 test "each of your messages has a stroke at the edge that leads there, and every message its time" {
