@@ -101,3 +101,27 @@ test "a lock on the owner's checkout is named once, and landing goes on when it 
     let _ = runs("/", [], ["rm", lock.clone()])
     assert until(30_000, { => (h.world() ?? core.World.new()).halt == "" && h.main_at(origin) == h.git(["rev-parse", "main"]) })
 } }
+
+test "own changes in the way of a landing wait without running the check again" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    h.puppet()?
+    let counter = "${h.top}/checks"
+    write("${h.repo}/words.txt", "one\n")?
+    write("${h.repo}/.toron-check", "echo x >> '$counter'; grep -qx 'two' words.txt\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    h.up()?
+    let _ = h.cmd(["captain", "ada", "sh:me '${h.top}/ada'"])
+    let a = h.ask(.Some(1), "Write words", work("grep -qx 'two' words.txt"))?
+    let ada = h.seat("ada")
+    let _ = ada.start()?
+    write("${h.repo}/words.txt", "dirty\n")?
+    let _ = ada.land(a, "one\n", "two\n")
+    assert until(20_000, { => (h.world() ?? core.World.new()).halt.contains("main cannot move under your changes") })
+    let runs = read(counter).split("\n").len()
+    rest(7000)
+    assert read(counter).split("\n").len() == runs && !(h.paid(a) ?? false)
+    let _ = h.git(["checkout", "-q", "--", "words.txt"])
+    assert until(30_000, { => (h.paid(a) ?? false) && h.git(["show", "main:words.txt"]) == "two" && (h.world() ?? core.World.new()).halt == "" })
+} }

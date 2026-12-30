@@ -111,7 +111,13 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
         let theirs = if is_new { "" } else { git(t.repo, ["rev-parse", there.clone()])? }
         if theirs == base { return "" }
         let both = if is_new { "" } else { (try git(t.repo, ["merge-base", base.clone(), theirs.clone()])).ok() ?? return "main here and on $remote have nothing in common" }
-        if both == base && !is_new { return t.moves(base, theirs)? }
+        if both == base && !is_new {
+            match t.move_main(base, theirs)? {
+                .Moved => return ""
+                .Elsewhere => return "main moved meanwhile"
+                .Held(why) => return held_word(why)
+            }
+        }
         let mine = base.clone()
         if both != theirs {
             // Both went on. The two together have to be green like everything else.
@@ -130,8 +136,11 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
             if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
             let _ = git(t.dir, ["commit", "-qa", "--amend", "--allow-empty", "--no-verify", "--no-edit"])?
             mine = git(t.dir, ["rev-parse", "HEAD"])?
-            let moved = t.moves(base, mine)?
-            if moved != "" { return moved }
+            match t.move_main(base, mine)? {
+                .Moved => {}
+                .Elsewhere => return "main moved meanwhile"
+                .Held(why) => return held_word(why)
+            }
         }
         if (try as_you(t.repo, ["push", "-q", remote.clone(), "$mine:${t.main}"])) is .Err(Refused { why }) {
             let path = own_lock(why)
@@ -177,7 +186,9 @@ fn own_lock(why: str) -> str {
         let rest = l[i + prefix.len()..].clone()
         let end = std.text.find(rest, "'") ?? continue
         let path = rest[..end].clone()
-        if ["/packed-refs.lock", "/index.lock", "/refs/heads/main.lock"].any({ x => path.ends_with(x) }) { return path }
+        // Toron's own refs are cleared when they are old; any other lock is the owner's.
+        if path.contains("/refs/toron/") { continue }
+        if path.ends_with(".lock") { return path }
     }
     ""
 }
@@ -185,16 +196,10 @@ fn own_lock(why: str) -> str {
 /// Plain words for a lock on the owner's own git, said once until the file is gone.
 fn cut_lock(path: str) -> str { "Another git left a lock behind: $path. If no git is at work, take the file away and landing goes on." }
 
-/// Moves main from `base` to `commit`, or gives plain words when a lock on the owner's git is in the way.
-fn Tree.moves(t: Tree, base: str, commit: str) -> str needs { std.sys.Process } fails { Refused } {
-    let moved = try { t.move_main(base, commit)? } catch {
-        Refused { why } => {
-            let path = own_lock(why)
-            if path == "" { fail Refused { why } }
-            return cut_lock(path)
-        }
-    }
-    if moved { "" } else { "main moved meanwhile" }
+/// Plain words when the owner's git is held by a lock, or git's own words when it is held otherwise.
+fn held_word(why: str) -> str {
+    let path = own_lock(why)
+    if path != "" { cut_lock(path) } else { why }
 }
 
 /// The remote that main is kept one with, empty for none.
@@ -266,12 +271,15 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
             let _ = git(t.dir, ["add", "-u"])?
             let commit = t.seal(r.house, number, v.done)?
             loop {
-                let moved = t.moves(base, commit)?
-                if moved == "" { break }
-                if moved == "main moved meanwhile" { t.tell(.Ungate)?; return }
-                // It is green: it only waits for you.
-                t.halt(moved)?
-                std.time.sleep(std.time.seconds(2))
+                match t.move_main(base, commit)? {
+                    .Moved => break
+                    .Elsewhere => { t.tell(.Ungate)?; return }
+                    .Held(why) => {
+                        // It is green: it only waits for you.
+                        t.halt(held_word(why))?
+                        std.time.sleep(std.time.seconds(2))
+                    }
+                }
             }
             t.tell(.Landed { commit, done: v.done })?
             return
@@ -411,17 +419,22 @@ fn began(repo: str, house: str) -> str needs { std.sys.Fs, std.sys.Process } {
     at
 }
 
-/// Moves main from `base` to `commit`, with the checkout that has it open, if any. False when main
-/// moved meanwhile: then the group is tried again on top of that.
-priv fn Tree.move_main(t: Tree, base: str, commit: str) -> bool needs { std.sys.Process } fails { Refused } {
-    if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
+/// What came of trying to move main.
+pub enum Moved { Moved, Elsewhere, Held(str) }
+
+/// Moves main from `base` to `commit`, with the checkout that has it open, if any. `Elsewhere` when
+/// main moved meanwhile: then the group is tried again on top of that. `Held` with the words when it
+/// cannot move yet, whether by a lock or by the owner's own unsaved work.
+priv fn Tree.move_main(t: Tree, base: str, commit: str) -> Moved needs { std.sys.Process } fails { Refused } {
+    if git(t.repo, ["rev-parse", t.main.clone()])? != base { return .Elsewhere }
     let at = open_in(t.repo, t.main)?
-    if (try { if at == "" { git(t.repo, ["update-ref", t.main.clone(), commit.clone(), base.clone()])? } else { git(at, ["merge", "-q", "--ff-only", commit.clone()])? } }) is .Err(Refused { why }) {
-        if git(t.repo, ["rev-parse", t.main.clone()])? != base { return false }
-        fail Refused { why: "main cannot move under your changes in ${if at == "" { t.repo } else { at }}: $why" }
+    let got = try { if at == "" { git(t.repo, ["update-ref", t.main.clone(), commit.clone(), base.clone()])? } else { git(at, ["merge", "-q", "--ff-only", commit.clone()])? } }
+    if got is .Err(Refused { why }) {
+        if git(t.repo, ["rev-parse", t.main.clone()])? != base { return .Elsewhere }
+        return .Held("main cannot move under your changes in ${if at == "" { t.repo } else { at }}: $why")
     }
     // Another branch may have been opened there at this very moment.
-    git(t.repo, ["rev-parse", t.main.clone()])? == commit
+    if git(t.repo, ["rev-parse", t.main.clone()])? == commit { .Moved } else { .Elsewhere }
 }
 
 /// The checkout that has `branch` open, if there is one.
