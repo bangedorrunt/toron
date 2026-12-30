@@ -542,6 +542,7 @@ test "a short message of yours stands on one line and a long one fits the thread
         b.press("document.querySelector('.comp textarea')")?
         b.types("Four short words")?
         b.press("document.querySelector('.comp .go')")?
+        b.waits("[...document.querySelectorAll('.say .bubble')].some(n => n.innerText.includes('Four short words'))")?
         let script = "const all = [...document.querySelectorAll('.say .bubble')], short = all.find(n => n.innerText.includes('Four short words')); const line = parseFloat(getComputedStyle(short).lineHeight); const col = document.querySelector('.chat .col'), css = getComputedStyle(col); const content = col.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight); const long = all.sort((a, b) => b.innerText.length - a.innerText.length)[0]; return [short.getBoundingClientRect().height, line, long.getBoundingClientRect().width, content].join()"
         let got = b.js(script)?.split(",")
         let h = std.num.parse_f64(got[0]) ?? 999.0
@@ -660,13 +661,16 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.looks("pictured", mut wrong)?
     // F6 goes through the list, the thread and the field, and round.
     b.types("\u{E036}")?
+    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea')")?
     let first = b.js("return document.activeElement.className + document.activeElement.tagName + ' of ' + [...document.querySelectorAll('.side .find button, .page .chat, .page .comp textarea, .beside .tab.on')].map(n => n.className + n.tagName).join('|')")?
+    let head = first.split(" of ")[0]
     b.types("\u{E036}")?
+    b.waits("document.activeElement.className + document.activeElement.tagName !== '$head'")?
     let second = b.js("return document.activeElement.className + document.activeElement.tagName")?
     b.types("\u{E036}")?
-    b.waits("document.activeElement.matches('.side button, .chat, .comp textarea')")?
+    b.waits("document.activeElement.className + document.activeElement.tagName !== '$second'")?
     let third = b.js("return document.activeElement.className + document.activeElement.tagName")?
-    assert if first != second && second != third && third != first { "ok" } else { "F6: $first -> $second -> $third" } == "ok"
+    assert if first.split(" of ")[0] != second && second != third && third != first.split(" of ")[0] { "ok" } else { "F6: $first -> $second -> $third" } == "ok"
     // Work that needs you is heard, once, where you chose a sound.
     let _ = b.js("window.heard = 0; const A = AudioContext; window.AudioContext = class extends A { createOscillator() { heard++; return super.createOscillator() } }; return ''")?
     b.holds(CONTROL, ",", 1)?
