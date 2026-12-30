@@ -90,10 +90,10 @@ priv fn of(head: Vec<str>, at: str, body: Vec<str>) -> Option<Hunk> {
     for l in body { if l.starts_with("+") || l.starts_with("-") { size += 1 } }
     if size == 0 { return .None }
     // A new file has no line to open but its first; a file that was removed has none at all.
-    let line = if new_file { 1 } else if new > 0 { new } else { old + 1 }
-    let patch = head.clone()
-    patch.push(at.clone())
-    let text = "${std.text.join(patch, "\n")}\n${std.text.join(body, "\n")}\n"
+    let line = if new_file { 1 } else if new > 0 { new } else { old }
+    // One place is taken out on its own: no rename, mode or index lines.
+    let patch = if new_file { ["diff --git a/$file b/$file", "--- /dev/null", "+++ b/$file", at.clone()] } else { ["diff --git a/$file b/$file", "--- a/$file", "+++ b/$file", at.clone()] }
+    let text = "${std.text.join(patch.to_vec(), "\n")}\n${std.text.join(body, "\n")}\n"
     .Some(Hunk { hole: core.Hole { file, line }, size, patch: text })
 }
 

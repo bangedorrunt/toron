@@ -4,8 +4,8 @@
 namespace toron
 
 /// How long one check may run at most, how long to wait for a try that went missing (longer than
-/// the longest try: a baseline and five places, each up to two minutes), and how many landed asks
-/// back to look.
+/// the longest try: a baseline, the whole change out, five places and their second runs, each up to
+/// two minutes), and how many landed asks back to look.
 priv const WEAK_MAX_MS: i64 = 120_000
 priv const WEAK_GIVEN_UP_MS: i64 = 1_800_000
 priv const WEAK_BACK: u64 = 20
@@ -131,7 +131,7 @@ pub fn weak_word(repo: str, house: str, ask: u64) -> u8 needs { std.sys.Host } {
     let project = suite_of(app_home(), repo, dir.clone(), ".toron-check", "check")
     // First, with nothing taken out: if the checks do not pass there, no place can be judged.
     let start = std.time.wall_ns()
-    let first = first_run(dir.clone(), own.clone(), project.clone(), off, nice)
+    let first = check_run(dir.clone(), own.clone(), project.clone(), WEAK_MAX_MS, off, nice)
     match first {
         .GaveWay => return weak_gave_way(said)
         .Slow | .Went(Ran { ok: false, .. }) => return leave_weak(said, core.Weak { ask, tried: 0, free: [] })
@@ -139,29 +139,49 @@ pub fn weak_word(repo: str, house: str, ask: u64) -> u8 needs { std.sys.Host } {
     }
     let limit = std.num.min(WEAK_MAX_MS, 5 * (std.time.wall_ns() - start) / 1_000_000 + 5_000)
     let diff = git(repo, ["diff", "-U0", "${job.commit}^", job.commit.clone()]) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    // Ask the bench a question whose answer is known: with the whole change taken out, the check has to be red.
+    // A kept cache or build folder can make it green, and then this bench proves nothing.
+    let whole = "$house/weak-all.patch"
+    std.sys.Fs.write(whole, std.bytes.of_str("${diff}\n")) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried: 0, free: [] }) }
+    if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", whole.clone()])) is .Ok(_) {
+        match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
+            .GaveWay => return weak_gave_way(said)
+            .Slow => {}
+            .Went(Ran { ok: true, .. }) => return leave_weak(said, core.Weak { ask, tried: 0, free: [] })
+            .Went(Ran { ok: false, .. }) => {}
+        }
+    }
     let places = hunks(diff, job.files)
     let one = "$house/weak-one.patch"
     let tried: u64 = 0
-    let free: Vec<core.Hole> = []
+    let green: Vec<Hunk> = []
     for place in places {
         if std.sys.Fs.exists(off) ?? false { return weak_gave_way(said) }
         std.sys.Fs.write(one, std.bytes.of_str(place.patch.clone())) catch { _ => continue }
         // Lay the bench out anew: a check may have written files of its own.
-        lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried, free }) }
+        lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => return leave_weak(said, core.Weak { ask, tried, free: [] }) }
         if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", one.clone()])) is .Err(_) { continue }
-        let held = match weak_run(dir.clone(), own.clone(), limit, off, nice) {
+        let held = match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
             .GaveWay => return weak_gave_way(said)
             .Slow => continue
-            .Went(r) => if r.ok && project != "" {
-                match weak_run(dir.clone(), project.clone(), limit, off, nice) {
-                    .GaveWay => return weak_gave_way(said)
-                    .Slow => continue
-                    .Went(p) => !p.ok
-                }
-            } else { !r.ok }
+            .Went(r) => !r.ok
         }
         tried += 1
-        if !held { free.push(place.hole.clone()) }
+        if !held { green.push(place.clone()) }
+    }
+    // A place counts as free only when a second run, laid out anew, is green as well.
+    let free: Vec<core.Hole> = []
+    for place in green {
+        if std.sys.Fs.exists(off) ?? false { return weak_gave_way(said) }
+        std.sys.Fs.write(one, std.bytes.of_str(place.patch.clone())) catch { _ => continue }
+        lay_out(repo, dir.clone(), job.commit.clone()) catch { _ => continue }
+        if (try git(dir.clone(), ["apply", "-R", "--unidiff-zero", one.clone()])) is .Err(_) { continue }
+        match check_run(dir.clone(), own.clone(), project.clone(), limit, off, nice) {
+            .GaveWay => return weak_gave_way(said)
+            .Slow => continue
+            .Went(r) => if r.ok { free.push(place.hole.clone()) }
+        }
     }
     leave_weak(said, core.Weak { ask, tried, free })
 }
@@ -197,9 +217,10 @@ priv fn weak_gave_way(said: str) -> u8 needs { std.sys.Fs } {
 }
 
 /// Runs the ask's own check, and the project's `.toron-check` only when the own one passed.
-priv fn first_run(dir: str, own: str, project: str, off: str, nice: bool) -> Tried needs { std.sys.Host } {
-    match weak_run(dir, own, WEAK_MAX_MS, off, nice) {
-        .Went(r) => if r.ok && project != "" { weak_run(dir, project, WEAK_MAX_MS, off, nice) } else { .Went(r) }
+/// `.Went(Ran { ok: true })` means both are green.
+priv fn check_run(dir: str, own: str, project: str, limit: i64, off: str, nice: bool) -> Tried needs { std.sys.Host } {
+    match weak_run(dir, own, limit, off, nice) {
+        .Went(r) => if r.ok && project != "" { weak_run(dir, project, limit, off, nice) } else { .Went(r) }
         other => other
     }
 }

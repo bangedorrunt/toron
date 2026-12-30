@@ -60,8 +60,8 @@ pub struct Settled { pub said: str, pub other: str, pub likely: u64 = 0 }
 pub struct Hole { pub file: str, pub line: u64 }
 
 /// What came of taking places out of `ask`'s landed work: `tried` places could be taken out and
-/// `free` of them still passed both checks. `tried` is 0 when the checks did not pass with nothing
-/// taken out, so no place could be judged.
+/// `free` of them passed both checks twice. `tried` is 0 when the checks did not pass with nothing
+/// taken out or passed with the whole change taken out, so no place could be judged.
 @derive(Eq, Hash, std.Json)
 pub struct Weak { pub ask: u64, pub tried: u64, pub free: Vec<Hole> = [] }
 

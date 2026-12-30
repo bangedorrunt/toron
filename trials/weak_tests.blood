@@ -37,3 +37,22 @@ test "what a check does not hold is named once, also after a restart" { provide 
     rest(1500)
     assert h.world()?.decisions.weak.len() == 1 && h.world()?.decisions.weak[0] == weak && !there("${h.repo}/.toron/weak-off")
 } }
+
+test "a check that keeps a cache names no place" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    write("${h.repo}/words.rs", "one = 1\n\n\n\n\ntwo = 2\n")?
+    write("${h.repo}/.git/info/exclude", ".cache\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "start"])
+    let bo = h.join("bo")?
+    let check = "if [ -f .cache ]; then true; else : > .cache; grep -qx 'one = 10' words.rs; fi"
+    let a = h.ask(.Some(1), "one is ten", work(check))?
+    let _ = bo.start()?
+    let _ = bo.tool("change", "{\"edits\":[{\"file\":\"words.rs\",\"find\":\"one = 1\",\"replace\":\"one = 10\"}],\"why\":\"one number\"}")
+    let _ = bo.tool("send", "{\"asks\":[$a],\"readers\":[]}")
+    assert until(30_000, { => h.paid(a) ?? false })
+    assert until(20_000, { => (h.world() ?? core.World.new()).decisions.weak.len() == 1 })
+    let weak = h.world()?.decisions.weak[0]
+    assert std.json.encode(weak) == "{\"ask\":$a,\"tried\":0,\"free\":[]}"
+} }
