@@ -183,6 +183,27 @@ priv const SPOT: str = "async function spot(find) {
   return why
 }"
 
+/// Waits until what `find` gives has kept its scrollTop for 300 ms and three drawn frames.
+priv const CALM: str = "async function calm(find) {
+  let was = null, still = 0, why = 'never calm'
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 100))])
+    const n = find()
+    if (!n) { was = null; still = 0; why = 'never there'; continue }
+    const now = Math.round(n.scrollTop)
+    if (now === was) { still += 1 } else { was = now; still = 0 }
+    if (still >= 3) return String(now)
+  }
+  return why + ' at ' + was
+}"
+
+/// Gives the resting scrollTop of `find` after a glide, 15 s at most.
+pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let said = b.js("$CALM return await calm(() => $find)")?
+    if said.starts_with("never") { b.stops("$said: $find")? }
+    std.text.parse_i64(said) ?? 0
+}
+
 /// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
 /// When the page slides under the still pointer, look for the place anew, 15 s in all.
 pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
