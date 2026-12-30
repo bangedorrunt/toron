@@ -22,6 +22,25 @@ export const plan_name = title => {
   return safe + '.md'
 }
 
+// Pure key reckoning for PageUp/PageDown, so the order of taps and holds can be tested without a browser.
+export function paging_keys(state, ev, env) {
+  const s = state ?? { key: null, holding: false, slide: null }
+  if (ev.type === 'blur') return { state: null, take: false, stop: true }
+  if (ev.type === 'end') return { state: s.slide && s.key === ev.key ? { ...s, slide: null } : s, take: false, stop: false }
+  if (ev.type === 'hold') return !state || state.stopped ? { state, take: false, stop: false } : { state: { ...state, holding: true, slide: null }, take: false, stop: false }
+  if (ev.type === 'up') {
+    if (s.key !== ev.key) return { state, take: false, stop: false }
+    return { state: { ...s, holding: false }, take: false, stop: s.holding }
+  }
+  if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.repeat || s.key === ev.key && s.holding) return { state, take: false, stop: false }
+  const by = ev.key === 'PageDown' ? 1 : -1
+  if (!(by > 0 ? env.top < env.max - 1 : env.top > 1)) return { state, take: false, stop: false }
+  const start = s.slide && s.slide.key === ev.key ? s.slide.to : env.top
+  const dist = Math.max(0, env.dist)
+  const to = Math.max(0, Math.min(Math.max(0, env.max), start + by * dist))
+  return { state: { key: ev.key, by, start, dist, holding: false, stopped: false, slide: { key: ev.key, to } }, take: true, stop: true }
+}
+
 export function reads(root, app, move) {
   const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
   // The edge map of your messages takes arrow keys, Home, End and Escape.
@@ -33,18 +52,12 @@ export function reads(root, app, move) {
     else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
   }, true)
   // PageUp/PageDown take one eased page of 150 ms, then hold evenly after a pause of their own.
-  let paging = null, slide = null // `slide` remembers the destination of a tap still gliding, even after keyup.
-  function stopPaging(cancelAnimation) {
-    if (!paging) return
-    if (paging.timer) clearTimeout(paging.timer)
-    if (cancelAnimation) {
-      paging.stopped = true
-      if (paging.raf) cancelAnimationFrame(paging.raf)
-      slide = null
-    }
-    paging = null
+  let paging = null
+  const paging_env = () => {
+    const chat = $('.chat')
+    return { top: chat.scrollTop, max: chat.scrollHeight - chat.clientHeight, dist: Math.max(0, chat.getBoundingClientRect().height - 36 - ($('.comp')?.getBoundingClientRect().height ?? 0)) }
   }
-  function easeInOut(p) {
+  const easeInOut = p => {
     const ax = 3 * 0.42 - 3 * 0.58 + 1, bx = 3 * (0.58 - 2 * 0.42), cx = 3 * 0.42
     let v = p
     for (let i = 0; i < 5; i++) {
@@ -54,6 +67,40 @@ export function reads(root, app, move) {
     }
     return (-2 * v + 3) * v * v
   }
+  const paging_apply = r => {
+    const old = paging
+    if (r.stop && old) { old.stopped = true; if (old.raf) cancelAnimationFrame(old.raf); if (old.timer) clearTimeout(old.timer) }
+    if (r.take) {
+      const state = Object.assign(r.state, { raf: 0, timer: 0, began: performance.now(), calm: move.calm() }), chat = $('.chat')
+      paging = state
+      const animate = now => {
+        if (state.stopped) return
+        const p = Math.min(1, (now - state.began) / 150)
+        chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
+        if (p < 1) state.raf = requestAnimationFrame(animate)
+        else paging_apply(paging_keys(state, { type: 'end', key: state.key }, paging_env()))
+      }
+      state.raf = requestAnimationFrame(animate)
+      state.timer = setTimeout(() => {
+        if (paging !== state || state.stopped) return
+        paging_apply(paging_keys(state, { type: 'hold' }, paging_env()))
+        let last = performance.now(), holdBegan = last
+        const hold = now => {
+          if (state.stopped) return
+          const mult = 1 + Math.min(1, (now - holdBegan) / 400)
+          chat.scrollTop += state.by * (state.dist / 150) * mult * Math.min(16, now - last)
+          last = now
+          if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) state.raf = requestAnimationFrame(hold)
+          else paging_apply(paging_keys(state, { type: 'end', key: state.key }, paging_env()))
+        }
+        state.raf = requestAnimationFrame(hold)
+      }, 300)
+    } else {
+      if (r.state && old) { old.holding = r.state.holding; old.slide = r.state.slide }
+      paging = r.state
+    }
+    return r
+  }
   addEventListener('keydown', ev => {
     if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.isComposing || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
     const chat = $('.chat'), box = $('.comp textarea')
@@ -61,44 +108,15 @@ export function reads(root, app, move) {
     const active = document.activeElement
     if (active && active !== document.body && !active.closest?.('.chat') && !(active === box && box.value === '')) return
     if (box && box.value !== '' && box.scrollHeight > box.clientHeight) return
-    const by = ev.key === 'PageDown' ? 1 : -1, max = chat.scrollHeight - chat.clientHeight
-    if (!(by > 0 ? chat.scrollTop < max - 1 : chat.scrollTop > 1)) return
+    const r = paging_keys(paging, { type: 'down', key: ev.key, repeat: ev.repeat }, paging_env())
+    if (!r.take) return
     ev.preventDefault()
-    if (ev.repeat || paging?.key === ev.key && paging.holding) return
-    // A second tap while a page is still sliding goes on from where the first was going.
-    const start = slide && slide.key === ev.key ? slide.to : chat.scrollTop
-    stopPaging(true)
-    // Like t3code: the 36 px alignment offset, and the whole composer that overlays the timeline.
-    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - ($('.comp')?.getBoundingClientRect().height ?? 0))
-    const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start, calm: move.calm() }
-    paging = state
-    slide = { key: ev.key, to: start + by * dist }
-    const animate = now => {
-      if (state.stopped) return
-      const p = Math.min(1, (now - state.began) / 150)
-      chat.scrollTop = state.start + state.by * state.dist * (state.calm ? 1 : easeInOut(p))
-      if (p < 1) state.raf = requestAnimationFrame(animate)
-      else if (slide?.key === state.key) slide = null
-    }
-    state.raf = requestAnimationFrame(animate)
-    state.timer = setTimeout(() => {
-      if (paging !== state) return
-      state.holding = true
-      slide = null
-      let last = performance.now(), holdBegan = last
-      const hold = now => {
-        if (state.stopped) return
-        const mult = 1 + Math.min(1, (now - holdBegan) / 400)
-        chat.scrollTop += state.by * (state.dist / 150) * mult * Math.min(16, now - last)
-        last = now
-        if (chat.scrollTop > 0 && chat.scrollTop < chat.scrollHeight - chat.clientHeight) state.raf = requestAnimationFrame(hold)
-        else stopPaging(true)
-      }
-      state.raf = requestAnimationFrame(hold)
-    }, 300)
+    paging_apply(r)
   })
-  addEventListener('keyup', ev => { if (paging && paging.key === ev.key) stopPaging(paging.holding) })
-  addEventListener('blur', () => stopPaging(true))
+  addEventListener('keyup', ev => {
+    if (paging && paging.key === ev.key) { if (paging.timer) clearTimeout(paging.timer); paging_apply(paging_keys(paging, { type: 'up', key: ev.key }, paging_env())) }
+  })
+  addEventListener('blur', () => paging_apply(paging_keys(paging, { type: 'blur' }, paging_env())))
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
