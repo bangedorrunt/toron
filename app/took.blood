@@ -86,6 +86,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         one_of("took/days", SPANS, "${m.span()}", "How far back"), one_of("took/by", [("cost", "Cost"), ("tokens", "Tokens")], if dollars { "cost" } else { "tokens" }, "What to count")
         tool("rotate-cw", "Look again", .Go(.Settings { tab: "usage" }))
     ])]
+    kids.push(limits_page(m.clone()))
     // Which harnesses count, where there is more than one.
     let kinds: Vec<str> = []
     for r in m.rooms { for t in r.took { if !kinds.contains(t.harness) { kinds.push(t.harness.clone()) } } }

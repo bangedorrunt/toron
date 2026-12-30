@@ -160,7 +160,8 @@ priv const SPOT: str = "async function spot(find) {
     if (now !== was) { was = now; still = 0 }
     if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
-    if (over && (n.contains(over) || over.contains(n))) return x + ' ' + y
+    // Only a descendant of the thing may lie under the pointer: an ancestor means it is cut off by a scrolling edge.
+    if (over && n.contains(over)) return x + ' ' + y
     why = 'never free, but under ' + (over?.className || over?.tagName)
     n.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
@@ -259,4 +260,16 @@ pub fn Browser.complaints(b: Browser) -> Vec<str> needs { std.sys.Stdio, std.sys
     let out: Vec<str> = []
     if v is .List { items } { for i in 0..items.len() { if items[i].get_view("level") is .Some(l) && l.as_str() == .Some("SEVERE") && items[i].get_view("message") is .Some(m) { out.push((m.as_str() ?? "").clone()) } } }
     out
+}
+
+/// Presses one key for `ms` milliseconds with real key down and up.
+pub fn Browser.key_for(b: Browser, key: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let k = std.json.encode(key)
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$k},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyUp\",\"value\":$k}]}]}")?
+}
+
+/// Holds `held` for `ms`, presses `other` while it is still down, then lets both go.
+pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let (h, o) = (std.json.encode(held), std.json.encode(other))
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":80},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
 }

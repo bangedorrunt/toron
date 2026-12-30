@@ -1,0 +1,204 @@
+/// What is left of a harness's subscription, cut down to the few numbers it may tell us. No sign-in,
+/// account, workspace, address or text of a foreign error is ever kept here.
+namespace core
+
+/// One window of a subscription: a name, how much of it was used, and when it starts anew.
+@derive(std.Json, Eq)
+pub struct SubWindow {
+    pub name: str
+    /// Percent used, always 0 to 100.
+    pub used: i64
+    /// When it starts anew, in milliseconds since the epoch; 0 when not known.
+    pub resets_at: i64 = 0
+    /// How long it lasts, in milliseconds; 0 when not known.
+    pub lasts: i64 = 0
+    /// Whether even paying for more is at its end.
+    pub capped: bool = false
+}
+
+/// What one harness said when it was asked, with the time it was read.
+@derive(std.Json, Eq)
+pub struct SubLimits {
+    pub harness: str
+    /// The name the owner gave this account, or empty for the one on the usual path.
+    pub account: str = ""
+    /// When these were read, in milliseconds since the epoch.
+    pub at: i64
+    pub windows: Vec<SubWindow>
+    /// One of "ok", "probe_failed", "unsupported", "none", "too_old".
+    pub status: str = "ok"
+}
+
+/// How old a reading may be before it says how old it is, and before it stops standing for now.
+pub const LIMITS_OLD_MS: i64 = 6 * 3_600_000
+pub const LIMITS_STALE_MS: i64 = 24 * 3_600_000
+
+/// A percent, always 0 to 100 whatever the harness wrote.
+pub fn limit_percent(n: i64) -> i64 {
+    if n < 0 { 0 } else if n > 100 { 100 } else { n }
+}
+
+/// Only the fields we own, from any bytes at all; never stops, never keeps a foreign word.
+pub fn SubLimits.read(raw: str, move harness: str, at: i64) -> SubLimits {
+    let v = std.json.Value.parse(raw) catch { _ => return SubLimits { harness, at, windows: [], status: "probe_failed" } }
+    let word = (try v.get("status")).ok().and_then({ move x => x.as_str() }) ?? ""
+    let status = match word {
+        "ok" | "probe_failed" | "unsupported" | "none" => word.clone()
+        _ => "probe_failed"
+    }
+    let out: Vec<SubWindow> = []
+    let .Some(list) = (try v.get("windows")).ok() else { return SubLimits { harness, at, windows: out, status } }
+    if !list.is_array() { return SubLimits { harness, at, windows: out, status } }
+    for i in 0..std.num.min(list.len(), 16u64) {
+        let .Some(one) = (try list.at(i)).ok() else { continue }
+        let name = word_of(one, "name")
+        if name == "" { continue }
+        let used = limit_percent(number_of(one, "used"))
+        let resets_at = std.num.max(0i64, number_of(one, "resets_at"))
+        let lasts = std.num.max(0i64, number_of(one, "lasts"))
+        let capped = (try one.get("capped")).ok().and_then({ move x => x.as_bool() }) ?? false
+        out.push(SubWindow { name: limit_word(name, 40), used, resets_at, lasts, capped })
+    }
+    SubLimits { harness: limit_word(harness, 24), account: limit_word(word_of(v, "account"), 32), at: std.num.max(0i64, at), windows: out, status: if out.is_empty() && status == "ok" { "none" } else { status } }
+}
+
+priv fn word_of(v: std.json.Value, key: str) -> str {
+    (try v.get(key)).ok().and_then({ move x => x.as_str() }) ?? ""
+}
+priv fn number_of(v: std.json.Value, key: str) -> i64 {
+    let x = (try v.get(key)).ok() ?? return 0
+    x.as_i64() ?? (x.as_f64() ?? 0.0).to_i64()
+}
+/// A name stays a name, not a line of someone else's prose or an address.
+priv fn limit_word(s: str, most: u64) -> str {
+    let out = s.trim()
+    if out.len() <= most && !out.contains("@") && !out.contains("://") && !out.contains("\n") && !out.contains("\"") { out.clone() } else { "" }
+}
+
+/// How much is left, always 0 to 100.
+pub fn window_left(w: SubWindow) -> i64 { 100 - limit_percent(w.used) }
+
+/// Milliseconds until this window starts anew; 0 when it is past or not known.
+pub fn window_resets_in(w: SubWindow, at: i64) -> i64 {
+    if w.resets_at <= at { 0 } else { w.resets_at - at }
+}
+
+/// Whether a window still holds: not past its own reset, and not too long after it was read.
+pub fn window_holds(w: SubWindow, at: i64, read_at: i64) -> bool {
+    if w.resets_at > 0 && at >= w.resets_at { return false }
+    at - read_at <= LIMITS_STALE_MS
+}
+
+/// Used against how much of the window has gone by: ahead, on or under pace. Empty when not known.
+pub fn window_pace(w: SubWindow, at: i64) -> str {
+    if w.lasts <= 0 || w.resets_at <= at || w.resets_at - at > w.lasts { return "" }
+    let elapsed = 100 * (w.lasts - (w.resets_at - at)) / w.lasts
+    let diff = limit_percent(w.used) - elapsed
+    if diff > 10 { "ahead" } else if diff < -10 { "under" } else { "on" }
+}
+
+/// Plain words for one window, with how old the reading is when it is not fresh.
+pub fn window_words(w: SubWindow, at: i64, read_at: i64, show_used: bool) -> str {
+    let amount = if show_used { "${limit_percent(w.used)}% used" } else { "${window_left(w)}% left" }
+    let age = std.num.max(0i64, at - read_at)
+    let old = if age >= 120_000 { ", read ${limit_duration(age)} ago" } else { "" }
+    let reset = if w.resets_at > at { ", resets in ${limit_duration(w.resets_at - at)}" } else { "" }
+    let pace = match window_pace(w, at) {
+        "ahead" => ", ahead of pace"
+        "under" => ", under pace"
+        _ => ""
+    }
+    "${w.name}: $amount$pace$reset$old"
+
+}
+
+/// Plain words for the whole harness, or why it cannot be known. Never a foreign error text.
+pub fn limits_trouble(status: str) -> str {
+    match status {
+        "probe_failed" => "Could not read limits."
+        "unsupported" => "This harness has no subscription limits here."
+        "none" => "No limits reported."
+        "too_old" => "These limits are too old to show."
+        _ => ""
+    }
+}
+
+/// A duration in hours and minutes, or minutes when under an hour.
+/// Seconds since the epoch for a calendar date and time in UTC.
+pub fn epoch_seconds(year: i64, month: i64, day: i64, hour: i64, min: i64, sec: i64) -> i64 {
+    let y = year - 1
+    let lengths: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    let exact = 0i64
+    for m in 1..month { exact += lengths[(m - 1).to_u64()] }
+    let leap = if month > 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 1 } else { 0 }
+    let total = y * 365 + y / 4 - y / 100 + y / 400 + exact + leap + day - 1
+    total * 86_400 + hour * 3_600 + min * 60 + sec
+}
+
+pub fn limit_duration(ms: i64) -> str {
+    let mins = std.num.max(0i64, ms) / 60_000
+    let days = mins / 1_440
+    let hours = mins % 1_440 / 60
+    let rest = mins % 60
+    if days > 0 { "${days}d ${hours}h" } else if hours > 0 { "${hours}h ${rest}m" } else { "${std.num.max(1i64, mins)}m" }
+}
+
+/// How often a harness may be asked on its own, no faster than t3code asks.
+pub const LIMITS_EVERY_MS: i64 = 5 * 60_000
+/// How long one probe may take before it is ended.
+pub const LIMITS_PROBE_MS: i64 = 5_000
+/// t3code gives the short OpenCode server start 30 seconds.
+pub const LIMITS_OC_START_MS: i64 = 30_000
+
+/// What the daemon remembers of its probes: in memory only, gone when it ends.
+pub struct LimitBook {
+    /// The harness a probe is at now, or empty when none is.
+    pub busy: str = ""
+    /// The request that started that probe, so a cancelled look frees it.
+    pub busy_request: u64 = 0
+    /// The last time any harness was asked.
+    pub last_at: i64 = 0
+    /// The last time each harness was asked.
+    pub by_at: Vec<(str, i64)> = []
+    /// The last answer of each harness.
+    pub by: Vec<SubLimits> = []
+}
+
+/// Whether this harness may be asked now: off when no agent of it is used here and nobody looks,
+/// no faster than once every five minutes, and never two at once. A hand looking again asks now.
+pub fn book_due(b: LimitBook, harness: str, used: bool, looked: bool, now: i64) -> bool {
+    book_due_when(b, harness, used, looked, now, false)
+}
+
+pub fn book_due_when(b: LimitBook, harness: str, used: bool, looked: bool, now: i64, force: bool) -> bool {
+    if harness == "" || b.busy != "" || (!used && !looked) { return false }
+    if force { return true }
+    let at = 0i64
+    for (name, when) in b.by_at { if name == harness { at = when } }
+    now - at >= LIMITS_EVERY_MS
+}
+
+/// One key for a harness and the account the owner named, everywhere.
+pub fn limit_key(one: SubLimits) -> str {
+    if one.account == "" { one.harness.clone() } else { "${one.harness}/${one.account}" }
+}
+
+/// The answer of one harness and account, or nothing when it has not been asked.
+pub fn book_of(b: LimitBook, key: str) -> Option<SubLimits> {
+    for one in b.by { if limit_key(one.clone()) == key { return .Some(one.clone()) } }
+    .None
+}
+
+/// Keeps only the last answer of each harness and account, with the time it was read.
+pub fn book_put(mut b: LimitBook, one: SubLimits) -> LimitBook {
+    let key = "${limit_key(one.clone())}"
+    if b.busy == key { b.busy = ""; b.busy_request = 0 }
+    b.last_at = std.num.max(b.last_at, one.at)
+    let kept = [x.clone() for x in b.by if limit_key(x.clone()) != key]
+    b.by = kept
+    b.by.push(one.clone())
+    let times = [x.clone() for x in b.by_at if x.0 != key]
+    b.by_at = times
+    b.by_at.push((key, one.at))
+    LimitBook { busy: b.busy.clone(), last_at: b.last_at, by_at: b.by_at.clone(), by: b.by.clone() }
+}

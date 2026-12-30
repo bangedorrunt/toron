@@ -1,0 +1,96 @@
+namespace app
+
+priv fn with_limits(now: i64) -> Model fails { std.json.Bad } {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.out = []
+    assert m.feed("1 @0")
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Hello", after: [] })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    m.now = now
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m
+}
+
+test "what is left of the owner's subscriptions shows beside a thread, without the harness's other words" {
+    let m = with_limits(1_100_000)?
+    let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"workspace\":\"$poison\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000},{\"name\":\"Opus\",\"used\":95,\"resets_at\":1800000,\"lasts\":3600000,\"junk\":\"$poison\"}]}", "claude", 1_000_000)]
+    let page = read_all(view(m))
+    assert page.contains("Session: 58% left, under pace, resets in 11m") && page.contains("Opus: 5% left")
+    assert !page.contains("sk-demo") && !page.contains("example.com") && !page.contains("@")
+    // The setting turns it to how much was used, and "look again" sends nothing to the log or another machine.
+    m.on(.Put { spot: .Here, key: "used_limits", value: "yes" })
+    assert read_all(view(m)).contains("Session: 42% used, under pace")
+    m.out = []
+    m.on(.LookAgain)
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look"
+}
+
+test "what the message box says near its end, and a window that has passed or is too old does not stand" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":95,\"resets_at\":1800000},{\"name\":\"Weekly\",\"used\":10,\"resets_at\":1000000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("Session: 5% left, resets in 11m") && !read_all(view(m)).contains("Weekly:")
+    assert read_all(view(m)).contains("Could not read limits") == false
+    m.limits = [core.SubLimits { harness: "claude", at: 1_000_000, windows: [], status: "probe_failed" }]
+    assert read_all(view(m)).contains("Could not read limits.")
+    m.limits = [core.SubLimits { harness: "pi", at: 1_000_000, windows: [], status: "unsupported" }]
+    assert read_all(view(m)).contains("This harness has no subscription limits here.")
+}
+
+test "the usage page shows each window as a bar, its cap mark and when it starts anew" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"account\":\"work\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000,\"capped\":true}]}", "claude", 1_000_000)]
+    let side = read_all(view(m))
+    assert side.contains("work: Session: 58% left")
+    m.on(.Go(.Settings { tab: "usage" }))
+    let page = read_all(view(m))
+    assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)} at")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") }) is .Some(_)
+}
+
+test "an old reading says how old it is, and a manual look sends nothing to the log" {
+    let m = with_limits(1_100_000 + 180_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("read 4m ago")
+    m.out = []
+    m.on(.LookAgain)
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body is .None
+}
+
+test "a reached machine's page does not ask for or show the owner's subscriptions" {
+    let m = with_limits(1_100_000)?
+    m.from = "far"
+    m.limits = [core.SubLimits { harness: "claude", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 42 }] }]
+    assert !read_all(view(m)).contains("Session: 58% left")
+    assert !m.polls().contains("/limits")
+    m.from = ""
+    m.limits = []
+    m.now += 300_001
+    m.out = []
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
+    m.out = []
+    Model.sight(mut m, true)
+    assert !m.out.any({ o => o.path == "/limits" })
+    m.hidden = true
+    m.polled("/limits", "[{\"harness\":\"claude\",\"at\":1000000,\"windows\":[{\"name\":\"Session\",\"used\":25}],\"status\":\"ok\"}]")
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 25
+}
+
+test "a page that lies open for an hour with nothing going on asks once" {
+    let m = with_limits(1_100_000)?
+    assert m.out.any({ o => o.path == "/limits" })
+    m.out = []
+    let before = m.now
+    m.now += 3_600_000
+    // Lying open for an hour on its own asks nothing: no clock polls /limits.
+    assert !m.polls().contains("/limits")
+    m.out = []
+    m.now = before + 300_001
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
+}

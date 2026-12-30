@@ -69,28 +69,3 @@ fn touches(c: Change, rows: Vec<Row>) -> Vec<u64> {
     for f in c.files { let way = f.split("/"); stems.push(bare_name(way[way.len() - 1])) }
     [i for i in 0..rows.len() if rows[i].names.any({ n => stems.contains(n) || c.names.contains(n) })]
 }
-
-/// Tells of each change from `from` to `to` in the folder `t3code` what it may touch here.
-fn follow(t3code: str, from: str, to: str) -> u8 needs { std.sys.Host } {
-    let list = std.sys.Fs.read_text("PARITY.md") ?? ""
-    let rows = rows_of(list)
-    // The commit that the list is held at stands between the first two marks of code in it.
-    let since = if from != "" { from.clone() } else { list.split("`")[1].clone() }
-    let cmd = std.sys.argv_command(["git", "-C", t3code.clone(), "log", "--reverse", "--no-merges", "--format=%x01%x01%h%x02%s", "-p", "-U0", "--no-ext-diff", "--no-textconv", "$since..$to", "--", ":(exclude)*.test.ts", ":(exclude)*.test.tsx", ":(exclude,glob)**/translations/**"])
-    cmd.stdout = .Capture
-    let said = std.sys.Process.run(cmd) catch { _ => { say("git does not tell what came after $since"); return 1 } }
-    let (kept, left, new, other): (u64, u64, Vec<str>, u64) = (0, 0, [], 0)
-    for c in changes_of(said.stdout) {
-        let hit = touches(c, rows)
-        let here = [i for i in hit if !rows[i].state.starts_with("left out")]
-        if !here.is_empty() {
-            kept += 1
-            say("${c.id} ${c.title}")
-            for i in here { say("    ${rows[i].it}") }
-        } else if !hit.is_empty() { left += 1 } else if c.title.starts_with("feat") { new.push("${c.id} ${c.title}") } else { other += 1 }
-    }
-    if !new.is_empty() { say("\nNew there, and in no row:"); for n in new { say("${n}") } }
-    say("\n$kept may touch what is here, $left only what is left out, ${new.len()} are new, and $other touch nothing on the list.")
-    say("beside $t3code all    says whether the parts still do the same")
-    0
-}

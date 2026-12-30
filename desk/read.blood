@@ -60,6 +60,7 @@ fn Desk.by_hand(mut d: Desk, asked: str) needs { std.sys.Clock } {
         match words[1] {
             "see" => { d.want = rest; d.wants = 40 }
             "end" => if d.page.first("chat") is .Some(c) { d.roll(c, d.page.bits[c.to_u64()].full) }
+            "oldest" => if d.page.first("chat") is .Some(c) { d.roll(c, 0.0) }
             "turn" => d.turns(rest == "-1")
             "place" => if d.first_seen() is .Some(name) { d.model.on(.Stood(name)) }
             "quoted" => { let last: Option<u32> = .None; for i in 0..d.page.bits.len() { if d.page.bits[i].kind is .Field && d.page.near(i.to_u32(), { b => b.has("cite") }) is .Some(_) { last = .Some(i.to_u32()) } }; if last is .Some(i) { d.enter(i) } }

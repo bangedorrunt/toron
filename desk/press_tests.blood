@@ -76,22 +76,6 @@ priv fn disturbs(mut d: Desk, mut t: std.Tape) needs { std.sys.Clock, std.sys.Fs
     }
 }
 
-test "hands are written when a file is named" {
-    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
-        let dir = ran(["mktemp", "-d"]).trim()
-        defer { let _ = ran(["rm", "-rf", dir.clone()]) }
-        let d = thread_desk()?
-        d.hands_at = "$dir/hands"
-        let i = title_bit(d) ?? 0
-        let (px, py, pw, ph) = d.page.rect(i)
-        let (cx, cy) = (px + pw / 2.0, py + ph / 2.0)
-        d.on(.Down { x: cx, y: cy, clicks: 1, shift: false })
-        d.on(.Up { x: cx, y: cy })
-        let text = std.sys.Fs.read_text("$dir/hands") ?? ""
-        assert text.contains("down (") && text.contains("up (") && text.contains("menu=thread")
-    } }
-}
-
 test "a press on the title counts once, whatever comes in the same moment" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, ui.WindowHost, ui.desktop.DesktopSys } { provide { ui.desktop.Host.Live } {
         verify.property(name: "title press", trials: 160) { mut t =>

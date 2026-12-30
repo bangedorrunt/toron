@@ -422,8 +422,12 @@ fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std
 pub fn main() -> u8 needs { std.sys.Host } {
     let a: Vec<str> = []
     for x in std.os.args() { a.push(x.clone()) }
-    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
-    if a.len() > 1 && a[1] == "follow" { return follow(a[0], if a.len() > 2 { a[2] } else { "" }, if a.len() > 3 { a[3] } else { "HEAD" }) }
+    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); say("beside T3CODE follow [FROM [TO]] [--answered]     names every change in t3code's core or an unjudged folder, and its answer"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.len() > 1 && a[1] == "follow" {
+        let show_answered = a.any({ x => x == "--answered" })
+        let args = a.filter({ x => x != "--answered" })
+        return core_follow(args[0], if args.len() > 2 { args[2] } else { "" }, if args.len() > 3 { args[3] } else { "HEAD" }, show_answered)
+    }
     let ok = true
     for (name, _) in PIECES {
         if a.len() > 1 && a[1] != "all" && a[1] != name { continue }

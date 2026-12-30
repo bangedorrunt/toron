@@ -1,0 +1,67 @@
+# Main's own checks but for the Mac, for a branch, before its work goes on main. Here only while that is wanted.
+name: Linux look
+
+on: { push: { branches: ["claude/**"], paths: [".github/workflows/linux-look.yml"] } }
+
+permissions:
+  contents: read
+
+# Only the newest push is worth a run.
+concurrency:
+  group: linux-look-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood check flow core code app daemon play desk trials seen afar beside
+      - run: blood test flow code app daemon play beside --timeout 300
+      # The models of the rules keep millions of worlds in memory: two at a time is what this machine holds.
+      - run: taskset -c 0,1 blood test core --release --timeout 900
+      - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
+      - run: tools/build.sh /tmp/toron
+        env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
+      # A machine of 2012 runs it as well: no command says how it is used and ends with 1.
+      - if: matrix.os == 'ubuntu-24.04'
+        run: sudo apt-get install -y qemu-user-static && { qemu-x86_64-static -cpu IvyBridge /tmp/toron || test $? = 1; }
+      # For a machine of another kind, before there is a release.
+      - run: mv /tmp/toron /tmp/toron-linux_${{ matrix.os == 'ubuntu-24.04' && 'amd64' || 'arm64' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "toron-${{ matrix.os }}", path: /tmp/toron-linux_*, retention-days: 7 }
+
+  # The harnesses themselves, as people get them today, with a model that follows a script.
+  harness:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: opencode, package: "@opencode/cli" }
+          - { name: claude, package: "@anthropic-ai/claude-code" }
+          - { name: pi, package: "@earendil-works/pi-coding-agent" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: sudo apt-get update && sudo apt-get install -y tmux && npm install -g ${{ matrix.package }}
+      - run: blood pkg fetch && blood build daemon -o /tmp/toron && blood build trials -o /tmp/trials
+      - run: ${{ matrix.name }} --version && /tmp/trials harness ${{ matrix.name }} /tmp/toron
+      # A crew of both, side by side.
+      - if: matrix.name == 'pi'
+        run: npm install -g @opencode/cli && /tmp/trials mixed /tmp/toron
+
+# run 1350
