@@ -1,0 +1,27 @@
+/// The settings search: opened with / or Ctrl/Cmd+F, stepped through by arrows, opened by Enter.
+namespace app
+
+/// The search field in the settings sidebar.
+fn search_in(m: Model) -> El {
+    for n in view(m).all_of("inp") { if n.attr("role") == .Some("combobox") { return n.clone() } }
+    view(m).all_of("inp")[0].clone()
+}
+
+test "settings search opens with a key, has combobox names and steps through matches with arrows and Enter" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "" }))
+    assert m.key("/") == .Some(.SettingsSearch) && m.key("mod+f") == .Some(.SettingsSearch)
+    assert search_in(m).attr("role") == .Some("combobox")
+    assert search_in(m).attr("aria-controls") == .Some("settings-search-results")
+    m.on(.Sift("font"))
+    let opts = view(m).all_of("found-opt")
+    assert opts.len() >= 2 && opts[0].attr("id") == .Some("settings-search-result-0") && opts[0].attr("aria-selected") == .Some("true")
+    assert (search_in(m).attr("aria-activedescendant") ?? "") == "settings-search-result-0"
+    m.on(.SiftAlong(1))
+    assert (search_in(m).attr("aria-activedescendant") ?? "") == "settings-search-result-1"
+    m.on(.SiftAlong(-1))
+    assert (search_in(m).attr("aria-activedescendant") ?? "") == "settings-search-result-0"
+    m.on(.SiftGo)
+    assert m.sift == "" && m.sift_at == 0
+    assert m.at is .Settings { .. }
+}

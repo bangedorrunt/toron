@@ -84,6 +84,8 @@ export function likes(root, app, tell) {
       if (to.matches('.chat, .scroll')) to.tabIndex = -1
       to.focus({ preventScroll: true })
     },
+    'see settings search'() { const f = document.querySelector('.seek input'); f?.focus(); f?.select() },
+    'see settings search result'() { document.querySelector('[aria-selected=true].found-opt')?.scrollIntoView({ block: 'nearest' }) },
     closed(what) {
       if (what !== 'panel' || !panelFocus?.isConnected) return
       panelFocus.focus({ preventScroll: true })

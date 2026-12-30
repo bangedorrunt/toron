@@ -92,7 +92,9 @@ fn settings(m: Model, at: str, room: str) -> Vec<Node> {
     let tab = if at == "machine" && m.far(room) is .None { "machines" } else { at.clone() }
     let q = std.text.lower(m.sift.trim())
     let nav: Vec<Node> = []
-    let find = El { tag: "input", attrs: [("class", "inp"), ("autocomplete", "off"), ("placeholder", "Search the settings"), ("aria-label", "Search the settings"), ("value", m.sift.clone())], on: [("input", .Sift("")), ("Escape", .Sift(""))] }
+    let rows = m.sift_rows()
+    let active = if m.sift_at < rows.len() { m.sift_at } else { 0 }
+    let find = El { tag: "input", attrs: [("class", "inp"), ("autocomplete", "off"), ("placeholder", "Search the settings"), ("aria-label", "Search the settings"), ("role", "combobox"), ("aria-autocomplete", "list"), ("aria-expanded", if rows.is_empty() { "false" } else { "true" }), ("aria-controls", "settings-search-results"), ("aria-activedescendant", if rows.is_empty() { "" } else { "settings-search-result-$active" }), ("value", m.sift.clone())], on: [("input", .Sift("")), ("Escape", .Sift("")), ("ArrowDown", .SiftAlong(1)), ("ArrowUp", .SiftAlong(-1)), ("Enter", .SiftGo)] }
     nav.push(el("div", "seek", [icon("search", "faint"), Node.El(find)]))
     let open = if tab == "" { "general" } else if tab == "project" { "projects" } else if tab == "machine" { "machines" } else { tab.clone() }
     let title = "Settings"
@@ -110,27 +112,57 @@ fn settings(m: Model, at: str, room: str) -> Vec<Node> {
     [bar, el("div", "fade", []).keyed("fade"), el("div", "sets${if tab == "" && q == "" { " menu-of" } else { "" }}", [el("nav", "setnav", nav).keyed("nav"), el("div", "scroll", [el("div", "form", body).keyed("$tab $room")]).keyed("scroll")])]
 }
 
-/// The settings whose words hold `q`, under the pages they are on.
-priv fn found(m: Model, q: str) -> Vec<Node> {
-    let out: Vec<Node> = []
+/// The sections and settings whose words hold `q`, as (tab, name) pairs.
+fn Model.sift_rows(m: Model) -> Vec<(str, str)> {
+    let q = std.text.lower(m.sift.trim())
+    let out: Vec<(str, str)> = []
+    if q == "" { return out }
     for (key, _, name, about, _) in pages() {
-        let rows: Vec<Node> = []
+        let rows: Vec<(str, str)> = []
         for p in prefs() {
             if p.page != key || p.reach is .Only || !m.serves(p.key) { continue }
             let all = "$name ${p.name} ${p.about}"
             if p.kind is .Pick(some) { for (_, what) in some { all.push(" $what") } }
-            if std.text.lower(all).contains(q) { rows.push(pref_row(m, p, if p.reach is .Here { .Here } else { .Every })) }
+            if std.text.lower(all).contains(q.clone()) { rows.push((key.clone(), p.name.clone())) }
         }
-        if key == "keys" { for c in m.keyed_things() { if std.text.lower("${c.name} shortcut key").contains(q) { rows.push(key_row(m, c)) } } }
-        if rows.is_empty() && !std.text.lower("$name $about").contains(q) { continue }
-        out.push(el("button", "lab go-to", [text(name), icon("chevron-right")]).when("click", .Go(.Settings { tab: key.clone() })))
-        for r in move rows { out.push(r) }
+        if key == "keys" { for c in m.keyed_things() { if std.text.lower("${c.name} shortcut key").contains(q.clone()) { rows.push((key.clone(), c.name.clone())) } } }
+        if rows.is_empty() && !std.text.lower("$name $about").contains(q.clone()) { continue }
+        out.push((key.clone(), name.clone()))
+        for r in rows { out.push(r.clone()) }
     }
-    if out.is_empty() { out.push(words("p", "mute", "Nothing here is about that.")) }
     out
 }
 
-priv fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
+/// The settings whose words hold `q`, under the pages they are on, with their place in the list.
+priv fn found(m: Model, q: str) -> Vec<Node> {
+    let all = m.sift_rows()
+    let active = if m.sift_at < all.len() { m.sift_at } else { 0 }
+    let out: Vec<Node> = []
+    for i in 0..all.len() {
+        let (key, name) = all[i].clone()
+        let section = pages().any({ p => p.0 == key && p.2 == name })
+        let row = if section {
+            el("button", "lab go-to found-opt", [text(name), icon("chevron-right")]).when("click", .SiftAt(i))
+        } else { pref_line(m, key.clone(), name.clone(), i) }
+        let cls = match row { .El(e) => e.attr("class") ?? "", .Text(_) => "" }
+        out.push(row.with("id", "settings-search-result-$i").with("class", "$cls found-opt").with("role", "option").with("aria-selected", if i == active { "true" } else { "false" }).when("pointerover", .SiftAt(i)))
+    }
+    if out.is_empty() { out.push(words("p", "mute", "Nothing here is about that.")) }
+    [el("div", "", out).with("id", "settings-search-results").with("role", "listbox")]
+}
+
+/// One line of settings search: what it is and where to set it.
+priv fn pref_line(m: Model, key: str, name: str, at: u64) -> Node {
+    for p in prefs() {
+        if p.page != key || p.name != name { continue }
+        let spot: Spot = if p.reach is .Here { .Here } else { .Every }
+        return el("div", "set found-opt", [el("button", "grow", [text(name)]).when("click", .SiftAt(at)), pref_row(m, p, spot)])
+    }
+    for c in m.keyed_things() { if c.name == name { return key_row(m, c) } }
+    text("")
+}
+
+fn page_of(m: Model, open: str, tab: str, room: str) -> Vec<Node> {
     let kids: Vec<Node> = []
     if tab == "project" { return project_page(m, m.room_of(room)) }
     if tab == "machine" { return machine_page(m, room) }

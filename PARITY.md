@@ -178,7 +178,7 @@ Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 
 | It | State | More | In t3code | What stands for it |
 | --- | --- | --- | --- | --- |
-| Pages with a search over all of them | there |  | SettingsSidebarNav | “words on every page of the settings stay inside what cuts them off, and lines do not lie on each other” |
+| Pages with a search over all of them | there |  | SettingsSidebarNav | “words on every page of the settings stay inside what cuts them off, and lines do not lie on each other”<br>“settings search opens with a key, has combobox names and steps through matches with arrows and Enter” |
 | A project's own over all projects, and back again | there | what is set differently on your machines says so, and one press makes it the same | SettingInheritance | “a project's own setting comes before the one for all, and nothing is something to be set to”<br>“what is set differently on one of your machines says so, and is made the same by a press” |
 | Light, dark, or as the machine | there |  | colorScheme | “how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes” |
 | Colors | there | five sets, others at night, your own, a theme of VS Code as a file, a picture behind | ThemeSettings | “one set of colors by day and another at night, and your own only where you chose them”<br>“a theme that you bring becomes your night or your day, and what is none says why”<br>“a theme of VS Code gives its colors, with remarks and commas as such files have them”<br>“your colors are kept as you chose them, the rest is made from them, and it says which are hard to read” |

@@ -265,6 +265,8 @@ pub struct Model {
     file_find: Option<Within> = .None
     /// Machines left out of usage for now, not kept.
     pub took_off: Vec<str> = []
+    /// The match you are at in the settings search.
+    sift_at: u64 = 0
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []
