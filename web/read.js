@@ -119,7 +119,7 @@ export function reads(root, app, move) {
   let said = null, pressing = false
   // Lines of a change that are marked are taken like those you press.
   const about = button('message-square-plus', 'Say something about it', () => { const [a, z] = said?.lines ?? []; hide(); getSelection()?.removeAllRanges(); if (a) { app.event('click', a); if (z !== a) app.event('shift+click', z) } })
-  const quote = button('text-quote', 'Quote', () => { const s = said; hide(); if (s) app.event('quote', s.at, s.text) })
+  const quote = button('text-quote', 'Quote', () => { const s = said, over = document.querySelector('.big.whole [aria-label=Close]'); hide(); over?.click(); if (s) app.event('quote', s.at, s.text) })
   button('copy', 'Copy', () => { navigator.clipboard?.writeText(chosen(app)?.text ?? said?.text ?? '').catch(() => {}); hide() })
   const from = button('volume-2', 'Read from here', () => { const s = said; hide(); if (s) { start = s.range; app.event('aloud', s.at) } })
   bar.addEventListener('pointerdown', ev => { ev.preventDefault(); pressing = true })

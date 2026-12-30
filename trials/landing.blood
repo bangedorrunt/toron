@@ -59,7 +59,7 @@ pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
                 let _ = h.git(["add", "own"])
                 let _ = h.git(["commit", "-qm", "my own"])
                 over = true
-            } else { write("${h.repo}/table.txt", MINE)? }
+            } else { own_changes(h.clone())? }
         }
         let w = h.world()?
         if began && !over {
@@ -115,6 +115,17 @@ pub fn landing(toron: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { 
 }
 
 fn House.main_at(h: House, origin: str) -> str needs { std.sys.Process } { h.run(["git", "-C", origin.clone(), "rev-parse", "main"]).said.trim() }
+
+/// Puts your own words in the working copy, waiting out any landing that was already fast-forwarding it.
+pub fn own_changes(h: House) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Broken } {
+    let stood = false
+    for _ in 0..20 {
+        write("${h.repo}/table.txt", MINE)?
+        rest(100)
+        if read("${h.repo}/table.txt") == MINE { stood = true; break }
+    }
+    if !stood { fail Broken { why: "your own words cannot stand in the checkout" } }
+}
 
 /// Whether nothing is asked that has not ended.
 pub fn at_rest(w: core.World) -> bool { for a in 0..w.asks.len() { if w.open(a) { return false } }; true }

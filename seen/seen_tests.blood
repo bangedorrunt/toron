@@ -252,6 +252,7 @@ priv const MARKS: str = "const p = [...document.querySelectorAll('.chat [data-qu
 
 /// Marking the first words of the paragraph in a small page, and saying them.
 priv const MARK_PAGE: str = "const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 12); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())"
+priv const MARK_PAGE_SHORT: str = "const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())"
 
 test "words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, 640, false)?
@@ -643,16 +644,23 @@ test "words marked in a small page of an answer are quoted" { provide { std.sys.
         b.waits("document.activeElement?.closest('.cite')")?
         b.picture("quoted-page")?
         // The same in its large view, where the frame is a copy of the one in the thread.
+        let _ = b.js(KEEPS)?
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big.whole iframe')")?
         b.frame("document.querySelector('.big.whole iframe')")?
-        let more = b.js("const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())")?
+        let more = b.js(MARK_PAGE_SHORT)?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        // Copy leaves the large view open.
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Copy'))")?
+        b.waits("document.querySelector('.big.whole') && !document.querySelector('.marks') && kept.length === 1 && kept[0] === ${std.json.encode(more.trim())}")?
+        // Quote closes it, and puts the words in the composer.
+        b.frame("document.querySelector('.big.whole iframe')")?
+        let _ = b.js(MARK_PAGE_SHORT)?
         b.frame_out()?
         b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
         b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
-        b.waits("[...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())})")?
-        b.types("\u{E00C}")?
-        b.waits("!document.querySelector('.big.whole')")?
+        b.waits("!document.querySelector('.big.whole') && [...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())}) && document.activeElement?.closest('.cite')")?
     }
 } }
 
