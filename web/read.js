@@ -7,6 +7,21 @@ import { chosen } from './said.js'
 
 const lasted = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : `${Math.floor(s / 86400)} days` }
 
+// A safe Markdown file name from a plan's first words, folding Latin accents and keeping every script.
+const LATIN_FOLDS = { đ: 'd', Đ: 'D', ø: 'o', Ø: 'O', ß: 'ss', ł: 'l', Ł: 'L', ŋ: 'n', Ŋ: 'N', ŧ: 't', Ŧ: 'T', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE', ð: 'd', Ð: 'D', þ: 'th', Þ: 'TH' }
+const foldLatin = s => s.toLowerCase().normalize('NFC').replace(/\p{Script=Latin}\p{M}*/gu, l => l.replace(/[^\x00-\x7f]/g, c => LATIN_FOLDS[c] ?? c).normalize('NFKD').replace(/[\u0300-\u036f]/g, ''))
+export const plan_name = title => {
+  const slug = foldLatin(title || 'plan')
+    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-+/, '')
+  let bytes = 0, end = 0
+  for (const ch of slug) { const n = new TextEncoder().encode(ch).length; if (bytes + n > 240) break; bytes += n; end += ch.length }
+  const clean = slug.slice(0, end).replace(/-+$/, '')
+  const safe = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(clean) ? clean + '-plan' : clean || 'plan'
+  return safe + '.md'
+}
+
 export function reads(root, app, move) {
   const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
   // The edge map of your messages takes arrow keys, Home, End and Escape.
@@ -81,20 +96,6 @@ export function reads(root, app, move) {
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
 
-// A safe Markdown file name from a plan's first words, folding Latin accents and keeping every script.
-const LATIN_FOLDS = { đ: 'd', Đ: 'D', ø: 'o', Ø: 'O', ß: 'ss', ł: 'l', Ł: 'L', ŋ: 'n', Ŋ: 'N', ŧ: 't', Ŧ: 'T', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE', ð: 'd', Ð: 'D', þ: 'th', Þ: 'TH' }
-const foldLatin = s => s.toLowerCase().normalize('NFC').replace(/\p{Script=Latin}\p{M}*/gu, l => l.replace(/[^\x00-\x7f]/g, c => LATIN_FOLDS[c] ?? c).normalize('NFKD').replace(/[\u0300-\u036f]/g, ''))
-export const plan_name = title => {
-  const slug = foldLatin(title || 'plan')
-    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, '')
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
-    .replace(/^-+/, '')
-  let bytes = 0, end = 0
-  for (const ch of slug) { const n = new TextEncoder().encode(ch).length; if (bytes + n > 240) break; bytes += n; end += ch.length }
-  const clean = slug.slice(0, end).replace(/-+$/, '')
-  const safe = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(clean) ? clean + '-plan' : clean || 'plan'
-  return safe + '.md'
-}
   let page_bar = null // The small page the bar is for, and where its top stood when the bar was put.
 
   // ---- what the app asks for
