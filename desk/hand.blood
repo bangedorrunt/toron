@@ -20,49 +20,6 @@ fn Desk.key_means(mut d: Desk, name: str) -> bool needs { std.sys.Clock } {
     true
 }
 
-/// What was under the pointer, by class and first words: 40 letters at most, and never a field's text.
-priv fn hit_word(p: Page, x: f32, y: f32) -> str {
-    let .Some(k) = p.hit(x, y) else { return "" }
-    let b = p.bits[k.to_u64()]
-    let text = if b.kind is .Field { "" } else if b.kind is .Words { b.text.clone() } else {
-        let first = b.label.clone()
-        if first != "" { first } else {
-            let found = ""
-            for kid in b.kids { if found == "" && p.bits[kid.to_u64()].kind is .Words { found = p.bits[kid.to_u64()].text.clone() } }
-            found
-        }
-    }
-    let all = "${b.class.trim()} ${text.trim()}"
-    if all.len() <= 40 { all.clone() } else { all[..std.text.floor_char_boundary(all, 40)].clone() }
-}
-
-pub fn menu_word(m: app.Model) -> str {
-    match m.menu {
-        .None => "none", .Some(.Thread) => "thread", .Some(.List) => "list", .Some(.Who) => "who"
-        .Some(.Runs) => "runs", .Some(.Effort) => "effort", .Some(.Crew) => "crew"
-        .Some(.Later) => "later", .Some(.Acts) => "acts", .Some(.Aside) => "aside"
-    }
-}
-
-/// Remembers one line about a hand, when `TORON_HANDS` names a file.
-pub fn Desk.note_hand(mut d: Desk, line: str) needs { std.sys.Clock } {
-    if d.hands_at == "" { return }
-    let at = std.time.wall_ns() / 1_000_000
-    d.hands_lines.push("$at $line")
-}
-
-/// Writes what was remembered to `TORON_HANDS`.
-pub fn Desk.flush_hands(mut d: Desk) needs { std.sys.Fs } {
-    if d.hands_at == "" || d.hands_lines.is_empty() { return }
-    let fd = std.sys.Fs.open(d.hands_at, .CreateNew) catch {
-        std.sys.IoError { .. } => std.sys.Fs.open(d.hands_at, .Append) catch { _ => return }
-    }
-    defer std.sys.Fs.close_quiet(move fd)
-    let all = std.text.join(d.hands_lines, "\n")
-    d.hands_lines = []
-    let _ = try std.sys.Fs.write_all(fd, std.bytes.of_str("$all\n"))
-}
-
 /// The element that a way leads to, and what is around it, from the inside out.
 fn path_to(top: app.Node, way: Vec<u64>) -> Vec<app.El> {
     let out: Vec<app.El> = []
@@ -82,7 +39,6 @@ pub fn Desk.on(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys
     d.meant_by(say)
     // A link to a thread is one that a browser of this machine can open too.
     if d.model.copies != "" { let _ = ui.engine.host_clipboard_write(d.window, if d.model.copies.starts_with("#") { "http://127.0.0.1:${d.line.port}/${d.model.copies}" } else { d.model.copies }); d.model.copies = "" }
-    d.flush_hands()
 }
 priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, ui.WindowHost, ui.desktop.Host } {
     // A hand can be faster than the drawing: what it does is for the page as it has become.
@@ -91,7 +47,6 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
         .Move { x, y } => { d.x = x; d.y = y; d.pull(x, y) }
         .Down { x, y, clicks, shift } => {
             d.x = x; d.y = y; d.put = (x, y); d.takes(x, y, clicks, shift); d.page.pulled = !(d.pulls is .Nothing)
-            d.note_hand("down (${x.to_i64()},${y.to_i64()}) hit=[${hit_word(d.page, x, y)}] down=${d.page.down}")
         }
         .Up { x, y } => {
             d.x = x; d.y = y
@@ -103,7 +58,6 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
             let still = (x - d.put.0).abs() < 4.0 && (y - d.put.1).abs() < 4.0
             let press_at: Option<u32> = if held is .Some(i) && (still || d.page.hit(x, y) is .Some(k) && d.page.chain(k).contains(i)) { .Some(i) } else { .None }
             if press_at is .Some(i) { d.press(i) }
-            d.note_hand("up (${x.to_i64()},${y.to_i64()}) was=$held hit=[${hit_word(d.page, x, y)}] press=$press_at menu=${menu_word(d.model)}")
         }
         .Leave => { d.page.over = [] }
         .Wheel { x, y, dx, dy } => {
@@ -120,12 +74,7 @@ priv fn Desk.meant_by(mut d: Desk, say: Say) needs { std.sys.Clock, std.sys.Fs, 
             let at: Option<u32> = if d.page.hit(x, y) is .Some(k) { d.page.roller(k, dy) } else { .None }
             if at is .Some(i) { d.roll(i, d.page.bits[i.to_u64()].rolled + dy); d.nears() }
         }
-        .Key { key, mods } => {
-            d.key(key, mods)
-            let name = named(key, mods)
-            let told = if mods.cmd || mods.ctrl || ["Escape", "Enter", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].any({ x => x == name }) { name } else { "a letter" }
-            d.note_hand("key $told menu=${menu_word(d.model)}")
-        }
+        .Key { key, mods } => d.key(key, mods)
         .Text { text } => d.letters(text)
         .Mark { text } => { if d.typing is .Some(t) { let t = t.clone(); t.mark = text.clone(); d.typing = .Some(t); d.stale = true } }
         .Beat => {}
