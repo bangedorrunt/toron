@@ -47,9 +47,23 @@ export function writes(root, app, tell) {
   const under = new Map()
   let nth = 0
   // A file goes to the machine at once and shows how far it is; what was sent meanwhile waits for it.
-  function attach(field, files) {
+  // Device-local: pictures are at most 2000 px on their longest edge before they go up.
+  async function shrink(file) {
+    if (!file.type?.startsWith('image/') || document.documentElement.dataset.resizePictures === 'no') return file
+    let pic
+    try { pic = await createImageBitmap(file) } catch { return file }
+    const scale = Math.min(1, 2000 / Math.max(pic.width, pic.height))
+    if (scale === 1) { pic.close?.(); return file }
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.round(pic.width * scale), height: Math.round(pic.height * scale) })
+    canvas.getContext('2d').drawImage(pic, 0, 0, canvas.width, canvas.height)
+    pic.close?.()
+    const blob = await new Promise(r => canvas.toBlob(r, file.type || 'image/png'))
+    return blob ? new File([blob], file.name, { type: blob.type, lastModified: file.lastModified }) : file
+  }
+  async function attach(field, files) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
-    for (const file of files) {
+    for (const given of files) {
+      const file = await shrink(given)
       const id = Date.now().toString(36) + nth++, called = (file.name || 'file').replace(/\s+/g, ' ')
       if (!app.event('file', field, `${id} 0 ${called}`)) continue
       const go = new XMLHttpRequest(), over = (how, why) => { under.delete(id); app.event('file', null, `${id} ${how}`); if (why) tell(why) }

@@ -139,7 +139,7 @@ test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
 
 test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {
     let m = started("Make it fast")?
-    for (key, value) in [("look", "dark"), ("theme", "paper"), ("accent", "green"), ("glass", "solid"), ("contrast", "yes"), ("motion", "less"), ("width", "wide"), ("rows", "small"), ("font", "serif"), ("diff_colors", "blue"), ("diff_wrap", "yes")] {
+    for (key, value) in [("look", "dark"), ("theme", "paper"), ("accent", "green"), ("glass", "solid"), ("contrast", "yes"), ("motion", "less"), ("width", "wide"), ("rows", "small"), ("font", "serif"), ("diff_colors", "blue"), ("diff_wrap", "yes"), ("resize_pictures", "no")] {
         let was = m.root("data-${key.replace("_", "-")}")
         m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() })
         assert was != value && m.root("data-${key.replace("_", "-")}") == value
