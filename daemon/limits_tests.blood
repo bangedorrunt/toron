@@ -161,10 +161,13 @@ test "an OpenCode agent starts opencode itself in its pane" {
     }
 }
 
-test "only harnesses installed on this machine are asked" {
-    provide { std.sys.Host } {
-        let marks: Vec<core.Mark> = []
-        assert limits_due_all(["claude"], marks, core.LimitBook {}, 1_000_000, false) == ["claude"]
-        assert limits_due_all([], marks, core.LimitBook {}, 1_000_000, false).is_empty()
+test "a harness not on the PATH is absent, not a failed probe" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let claude = probe_claude("no-such-claude-on-this-machine-xyz", 1_000_000, [])
+        assert claude.status == "absent" && claude.windows.is_empty()
+        let oc = probe_opencode_cmd("no-such-opencode-on-this-machine-xyz", 1_000_000, [])
+        assert oc.status == "absent" && oc.windows.is_empty()
+        let pi = limits_probe("pi", 1_000_000)
+        assert pi.status == "unsupported" && pi.windows.is_empty()
     }
 }

@@ -24,7 +24,7 @@ pub fn probe_claude(move executable: str, now: i64, move extra: Vec<str>) -> cor
     cmd.cwd = scratch.clone()
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
-        _ => return core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" }
+        _ => return core.SubLimits { harness: "claude", at: now, windows: [], status: "absent" }
     }
     defer std.sys.IoChild.abort(move child)
     let ask = "{\"type\":\"control_request\",\"request_id\":\"toron-limits\",\"request\":{\"subtype\":\"get_usage\"}}\n"
@@ -144,7 +144,7 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     cmd.cwd = scratch.clone()
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
-        _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" }
+        _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "absent" }
     }
     defer std.sys.IoChild.abort(move child)
     let got = std.bytes.Bytes.new()
@@ -230,7 +230,6 @@ pub fn limits_ask_word(harness: str) -> u8 needs { std.sys.Host } {
 
 /// Starts one probe on its own process; the file is read and taken away when it is done.
 pub fn limits_start(
-    installed: Vec<str>,
     home: str,
     limits: std.sync.Mutex<core.LimitBook>,
     harness: str,
@@ -239,10 +238,9 @@ pub fn limits_start(
     req_id: u64,
 ) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs } {
     let book = limits.with({ mut b => b.clone() })
-    if !installed.contains(harness.split("/")[0].clone()) { return "" }
     if !core.book_due_when(book.clone(), harness.clone(), at, force) { return "" }
     limits.with({ mut b => { b.busy = harness.clone(); b.busy_request = req_id; b.clone() } })
-    let file = "$home/limits-${std.sys.Process.pid()}-$harness-$at.json"
+    let file = "$home/limits-${std.sys.Process.pid()}-$req_id.json"
     let _ = try std.sys.Fs.remove(file.clone())
     let _ = try std.sys.Fs.make_dir_all(home.clone())
     let me = std.sys.Process.self_path() ?? "toron"
@@ -269,9 +267,9 @@ pub fn limits_take(limits: std.sync.Mutex<core.LimitBook>, file: str) -> bool ne
 }
 
 /// Every harness due an ask when the page looks, in order, one at a time.
-pub fn limits_due_all(installed: Vec<str>, marks: Vec<core.Mark>, b: core.LimitBook, now: i64, force: bool) -> Vec<str> {
+pub fn limits_due_all(marks: Vec<core.Mark>, b: core.LimitBook, now: i64, force: bool) -> Vec<str> {
     let out: Vec<str> = []
-    for harness in installed {
+    for harness in ["claude", "opencode", "pi"] {
         let base = harness.clone()
         let named: Vec<str> = ["".clone()]
         for a in core.accounts_in(core.set_of(marks, 0, "$base/accounts") ?? "") { named.push(a.clone()) }
@@ -283,8 +281,8 @@ pub fn limits_due_all(installed: Vec<str>, marks: Vec<core.Mark>, b: core.LimitB
     out
 }
 
-pub fn limits_due(installed: Vec<str>, marks: Vec<core.Mark>, b: core.LimitBook, now: i64) -> str {
-    let all = limits_due_all(installed, marks, b, now, false)
+pub fn limits_due(marks: Vec<core.Mark>, b: core.LimitBook, now: i64) -> str {
+    let all = limits_due_all(marks, b, now, false)
     if all.is_empty() { "" } else { all[0].clone() }
 }
 

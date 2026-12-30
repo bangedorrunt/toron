@@ -97,3 +97,39 @@ test "an OpenCode agent keeps its terminal, and its short server gives the app i
     let (code, said) = app.says("/limits")
     assert code == 200 && said.contains("\"name\":\"Go session\"") && said.contains("\"used\":42")
 } }
+
+test "a named account's limits reach the app through its own answer file" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(54, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    let app = h.app()?
+    let (code, _) = app.says("/mark", .Some(std.json.encode(core.Mark { key: "set/claude/accounts", value: "=work: X=1" })))
+    assert code == 200
+    let _ = h.now_at().join("ada", .Captain, "claude@work:opus")?
+    let _ = h.now_at().ask(.Some(1), "A question with the work account")?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"used\":54") && said.contains("\"account\":\"work\"")
+    let before = calls_in(h)
+    assert before >= 1
+    let (code, again) = app.says("/limits/look", .Some("claude/work"))
+    assert code == 200 && again.contains("\"used\":54") && calls_in(h) == before + 1
+} }
+
+test "the app answers at once while a harness is slow to say its version, and starts nothing for a strange name" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(54, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--version*) sleep 5 ;; *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\"; read -r l; printf '%s\\n' '$answer'; sleep 60 ;; esac\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let app = h.app()?
+    let before = now()
+    let (code, _) = app.says("/ready")
+    assert code == 200 && now() - before < 200
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
+    let calls = calls_in(h)
+    assert calls >= 1
+    let (code, _) = app.says("/limits/look", .Some("nobody"))
+    assert code == 200 && calls_in(h) == calls
+} }

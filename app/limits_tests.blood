@@ -67,7 +67,7 @@ test "an old reading says how old it is, and a manual look sends nothing to the 
     assert read_all(view(m)).contains("read 4m ago")
     m.out = []
     m.on(.LookAgain)
-    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body is .None
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body == .Some("")
 }
 
 test "a reached machine's page does not ask for or show the owner's subscriptions" {
@@ -240,7 +240,7 @@ test "an older reading never replaces a newer one for the same harness and accou
     // Another account keeps its own reading.
     let other: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "personal", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 42 }] }]
     m.polled("/limits", std.json.encode(other))
-    assert m.limits.len() == 2 && m.limits[0].windows[0].used == 65 && m.limits[1].windows[0].used == 42
+    assert m.limits.len() == 2 && m.limits.any({ x => core.limit_key(x.clone()) == "claude/work" && x.windows[0].used == 65 }) && m.limits.any({ x => core.limit_key(x.clone()) == "claude/personal" && x.windows[0].used == 42 })
     let out = m.out
     let _ = out
     m.out = []
@@ -248,4 +248,16 @@ test "an older reading never replaces a newer one for the same harness and accou
     let id = m.out[0].id
     m.reply(id, true, std.json.encode(older))
     assert m.limits[0].windows[0].used == 65
+    // A newer reading of one account leaves older accounts of before behind.
+    let fresh: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_300_000, windows: [core.SubWindow { name: "Session", used: 70 }] }]
+    m.polled("/limits", std.json.encode(fresh))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 70
+}
+
+test "an absent harness has no row and no line" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [], status: "absent" }]
+    assert view(m).all_of("compose-banner").is_empty() && !read_all(view(m)).contains("Claude Code")
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert !read_all(view(m)).contains("Claude Code") && !read_all(view(m)).contains("Could not read")
 }

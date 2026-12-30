@@ -759,7 +759,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Walk(by) => m.walks(by)
         .Recent(by) => m.switches(by)
         .Lifted => { m.numbers = []; m.switched() }
-        .LookAgain => { m.send("/limits/look", .None, .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
+        .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
         .HushLimits(all) => for x in all {
             m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
             m.limits_shut.push(x.clone())
