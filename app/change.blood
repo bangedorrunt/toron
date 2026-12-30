@@ -161,11 +161,12 @@ fn patch_rows(m: Model, r: Room, d: Diff) -> Vec<Node> {
             }
         }
         // A binary picture has no lines to show: show the picture itself, before and after when it changed.
-        if (f.word == "not text" || f.word == "gone" || f.word == "new") && look_of(f.path) == "picture" {
+        if (f.word == "not text" || f.word == "gone" || f.word == "new" || f.word == "moved") && look_of(f.path) == "picture" {
             let alt = escaped(f.path)
             if d.at != "" {
                 let base = d.at[..d.at.len() - 1].clone()
-                let before = escaped(r.raw_at("$base^:", f.path.clone()))
+                let before_path = if f.was != "" { f.was.clone() } else { f.path.clone() }
+                let before = escaped(r.raw_at("$base^:", before_path))
                 let after = escaped(r.raw_at("$base:", f.path.clone()))
                 if f.word == "gone" { rows.push(html("div", "diff-pic", "<img src=\"$before\" alt=\"Before: $alt\">")) }
                 else if f.added { rows.push(html("div", "diff-pic", "<img src=\"$after\" alt=\"$alt\">")) }

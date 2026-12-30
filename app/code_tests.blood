@@ -2,8 +2,6 @@
 namespace app
 
 /// A thread with a piece of work in it that changes these.
-priv const LANDED: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-
 priv fn raw_pics(patch: str, at: str) -> str fails { std.json.Bad } {
     let m = some_said([("Do it", "Done")])?
     let html = ""
@@ -362,12 +360,10 @@ test "waiting remarks group by file with range labels, follow moving lines and a
     assert m.kept.quotes.len() == 1 && quote_range(m.kept.quotes[0]) == "L5 to L6" && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
     // An emptied patch, or no project log at all, never throws away what the owner wrote.
     m.rooms[0].world.programs[1].patch = ""
-    m.rooms[0].refiled_at = 0
     m.refile()
     assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is"
     // When no newer program of these asks came, nothing happens and the words stay as they were.
     m.rooms[0].world.programs[0].patch = ""
-    m.rooms[0].refiled_at = 0
     m.refile()
     assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
 }
@@ -421,4 +417,22 @@ test "a picture in a change shows the picture beside the diff row, before and af
     assert raw_pics(changed, d_at)?.contains("Before:") && raw_pics(changed, d_at)?.contains("After:")
     assert raw_pics(gone, d_at)?.contains("Before:") && !raw_pics(gone, d_at)?.contains("After:")
     assert !raw_pics(gone, "")?.contains("<img")
+    let moved = "diff --git a/old.png b/new.png
+similarity index 80%
+rename from old.png
+rename to new.png
+GIT binary patch
+literal 4
+LcmZQ0000000000
+"
+    let moved_html = raw_pics(moved, d_at)?
+    assert moved_html.contains("old.png") && moved_html.contains("new.png") && moved_html.contains("Before:")
+}
+
+test "the files of a change carry git status marks for added, gone, moved and modified" {
+    let patch = "diff --git a/src/new.rs b/src/new.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/new.rs\n@@ -0,0 +1 @@\n+one\ndiff --git a/src/go.rs b/src/go.rs\ndeleted file mode 100644\n--- a/src/go.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-two\ndiff --git a/src/old.rs b/src/moved.rs\nsimilarity index 100%\nrename from src/old.rs\nrename to src/moved.rs\ndiff --git a/src/same.rs b/src/same.rs\n--- a/src/same.rs\n+++ b/src/same.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    let m = altered(patch)?
+    let marks: Vec<str> = []
+    for e in view(m).all_of("status") { marks.push("${e.attr("title") ?? ""} ${e.attr("class") ?? ""}") }
+    assert marks.contains("Added status A") && marks.contains("Deleted status D") && marks.contains("Moved status R") && marks.contains("Modified status M")
 }
