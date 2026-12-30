@@ -3,6 +3,8 @@ namespace app
 
 pub struct Find {
     pub text: str
+    /// Where the token began, in bytes, when the finder came up from `$` or `@`.
+    pub at: u64 = 0
     pub hits: Vec<Hit>
     pub pick: u64 = 0
     /// Where the name goes that is picked, in place of the `@` typed there, instead of going there.
@@ -129,6 +131,24 @@ fn told_of(path: str) -> Option<(str, str)> {
     .None
 }
 
+/// The skills and commands written for agents, offered by `$` in the field.
+pub fn Find.skills(m: Model, to: To, query: str, at: u64 = 0) -> Find {
+    let room = m.goes(to)
+    let r = m.room_of(room)
+    let told: Vec<str> = []
+    let hits: Vec<Hit> = []
+    for (some, whose) in [(r.files.clone(), "this project"), (r.own.clone(), "yours")] {
+        for f in some {
+            let .Some((what, name)) = told_of(f) else { continue }
+            if told.contains("$what $name") { continue }
+            told.push("$what $name")
+            if query != "" && !std.text.lower(name).contains(std.text.lower(query)) { continue }
+            hits.push(m.deed("Use $name", if whose == "yours" { "${if what == "skill" { "Skill" } else { "Command" }} of yours" } else { "${if what == "skill" { "Skill" } else { "Command" }} of $whose" }, if what == "skill" { "sparkles" } else { "terminal" }, .Draft { to: to.clone(), text: if what == "skill" { "Use the skill $name. " } else { "Do what $f says. " }, at }))
+        }
+    }
+    Find { text: query.clone(), hits, at }
+}
+
 /// What a `/` offers in the field for `to`, as far as `text` fits.
 pub fn Find.doing(m: Model, to: To, text: str) -> Find {
     let room = m.goes(to)
@@ -159,6 +179,7 @@ pub fn Find.doing(m: Model, to: To, text: str) -> Find {
         all.push(m.deed("Settings of ${r.world.seats[seat].name}", "Its model, its words, its crew", "user-round", .Go(.Captain { room: room.clone(), seat })))
     }
     for i in 0..m.kept.aside.len() { all.push(m.deed("Bring back what you put by", first_line(m.kept.aside[i].text), "bookmark", .Unstash { to: to.clone(), i })) }
+    if m.whole(to.clone()).trim() != "" { all.push(m.deed("Copy prompt link", "A link that opens toron with these words in a new thread", "link", .PromptLink { to: to.clone() })) }
     if !(to is .New) { all.push(m.deed("New thread", "", "square-pen", .New)) }
     let hits: Vec<Hit> = []
     if text.trim() == "" { for h in all { hits.push(h.clone()) } } else {

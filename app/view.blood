@@ -20,7 +20,7 @@ pub fn view(m: Model) -> Node {
     if m.word != "" { kids.push(el("button", "word g thick", [icon("info"), words("span", "", m.word)]).with("role", "alert").keyed("word").when("click", .Hush)) }
     let all = el("div", class, kids).with("data-vars", vars(m)).with("data-deep", "${m.deep}").with("data-forth", "${m.forth.len()}").with("data-ahead", "${m.ahead}").with("data-hand", if m.hand_at == 0 { "" } else { "${m.hand_at} ${m.hand}" })
     all = all.with("data-night", if m.pref("night") == "" { m.pref("theme") } else { m.pref("night") }).with("data-ring", m.ring)
-    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
+    for key in ["behind", "sound", "look", "theme", "glass", "contrast", "motion", "width", "rows", "effort", "font", "accent", "diff_colors", "diff_wrap", "code_wrap", "math", "land", "enter", "tell", "order", "aloud", "speed", "resize_pictures"] { all = all.with("data-${key.replace("_", "-")}", m.pref(key)) }
     all
 }
 
@@ -181,7 +181,7 @@ fn composer(m: Model, to: To, hint: str, big: bool) -> Node {
     let clips = m.clips(to, base)
     if !clips.is_empty() { kids.push(el("div", "clips", clips).keyed("clips")) }
     let bare = m.blank(to)
-    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention(to.clone())), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
+    let on: Vec<(str, Msg)> = [("input", .Draft { to: to.clone(), text: "" }), ("mention", .Mention { to: to.clone() }), ("slash", .Slash(to.clone())), ("mod+Enter", m.with_mod(to))]
     if m.pref("enter") == "enter" || m.pref("enter") == "multiline" && !m.draft(to).contains("\n") { on.push(("Enter", .Send(to.clone()))) }
     on.push(("file", .File { to: to.clone(), said: "" }))
     for (key, by) in [("ArrowUp", -1i64), ("ArrowDown", 1)] { if m.may_leaf(to, by) { on.push((key.clone(), .Leaf { to: to.clone(), by })) } }

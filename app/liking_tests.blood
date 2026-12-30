@@ -37,6 +37,14 @@ test "keys do what they say: another look, what it took, the parts of the page, 
     assert m.at is .Settings { .. }
 }
 
+test "the shifted recent shortcut yields to another command until the recent list is up" {
+    let m = some_threads(["One", "Two"])?
+    m.sets("key/usage", "mod+shift+e")
+    assert m.key("mod+shift+e") == .Some(.Go(.Settings { tab: "usage" }))
+    m.on(.Recent(1))
+    assert m.key("mod+shift+e") == .Some(.Recent(-1))
+}
+
 test "a key goes to the first command that has something to do there, and what a project has to run can have one" {
     let m = some_said([("Do", "Done")])?
     m.hubs[0].holds(core.State { name: "here", projects: [], machines: [], marks: [core.Mark { key: core.set_key(1, "acts"), value: "=Start: npm run dev\nTry it: npm test" }] })

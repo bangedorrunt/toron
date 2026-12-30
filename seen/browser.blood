@@ -260,6 +260,12 @@ pub fn Browser.acts(b: Browser, steps: Vec<str>) needs { std.sys.Net, std.sys.En
     std.time.sleep(std.time.millis(150))
 }
 
+/// Holds a key down or lets it go, to try a long press.
+pub fn Browser.key(b: Browser, down: bool, key: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let step = "{\"type\":\"key${if down { "Down" } else { "Up" }}\",\"value\":${std.json.encode(key)}}"
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[$step]}]}")?
+}
+
 /// Presses keys one after the other; the names of those without a letter are in <https://www.w3.org/TR/webdriver2/#keyboard-actions>.
 pub fn Browser.types(b: Browser, text: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let steps: Vec<str> = []
