@@ -398,6 +398,8 @@ pub fn Msg.saying(move msg: Msg, value: str) -> Msg {
         .Offer { i, field, .. } => .Offer { i, field, value: value.clone() }
         .Plot { field, .. } => .Plot { field, value: value.clone() }
         .Dish { field, .. } => .Dish { field, value: value.clone() }
+        .Dollar { to, at, .. } => .Dollar { to, q: value.clone(), at }
+        .Skill { to, at, .. } => .Skill { to, name: value.clone(), at }
         .Set { field, .. } => .Set { field, value: value.clone() }
         .Put { spot, key, .. } => .Put { spot, key, value: value.clone() }
         .Toggle { hub, key, .. } => .Toggle { hub, key, one: value.clone() }
