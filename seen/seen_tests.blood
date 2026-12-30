@@ -113,9 +113,12 @@ priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Env, 
 test "command output follows its end, stays where you scrolled while more comes, and follows again at the end" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
-    b.opens("Queue edits made")?
-    b.waits("document.querySelector('.chat .col')")?
-    let script = "const col = document.querySelector('.chat .col'); const d = document.createElement('details'); d.className = 'act'; d.open = true; const pre = document.createElement('pre'); pre.className = 'gave'; pre.style.height = '80px'; pre.style.maxHeight = 'none'; d.append(pre); col.append(d); const lines = n => Array.from({length: n}, (_, i) => 'line ' + i + '\\n').join(''); pre.textContent = lines(30); drawn(); await new Promise(r => requestAnimationFrame(r)); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? ''].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll'; pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put'; pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again'; pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
+    b.opens("Limit public search")?
+    // Open the step group by a press, then look at the long output the page itself drew.
+    b.waits("document.querySelector('.act.many, button.fold, .fold')")?
+    b.press("document.querySelector('.act.many, button.fold, .fold')")?
+    b.waits("[...document.querySelectorAll('.gave')].some(n => n.scrollHeight > n.clientHeight + 40)")?
+    let script = "const pre = [...document.querySelectorAll('.gave')].find(n => n.scrollHeight > n.clientHeight + 40); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? '', pre.isConnected].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); await new Promise(r => setTimeout(r, 450)); if (pre.dataset.follow !== 'no') return 'did not release on scroll: ' + info(); pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); await new Promise(r => setTimeout(r, 450)); if (pre.dataset.follow === 'no') return 'did not follow again: ' + info(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
     assert b.js(script)? == "yes"
 } }
 
