@@ -1,4 +1,4 @@
-/// A real toron answered by made-up harnesses: what is left of subscriptions reaches the page.
+/// A real app answered by made-up harnesses: what is left of subscriptions reaches the page.
 namespace trials
 
 priv fn limits_answer(percent: u64, stamp: str) -> str {
@@ -12,58 +12,79 @@ priv fn calls_in(h: House) -> u64 needs { std.sys.Fs } {
     n
 }
 
-test "what is left of your subscriptions reaches the page from a made-up claude, end to end" { provide { std.sys.Host } {
+test "what is left of your subscriptions reaches the app from a made-up claude, end to end" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()
     let answer = limits_answer(54, "2027-01-01T00:00:00Z")
     let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nsleep 0.4\nprintf '%s\\n' '$answer'\nsleep 60\n")?
     assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let app = h.app()?
+    let h = h.now_at()
     // The page looking gets the numbers with no press; two looks start only one short claude.
     let before = now()
-    let said = h.call("/limits") catch { _ => fail broken("no answer from /limits") }
-    assert now() - before < 20_000 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
+    let (code, said) = app.says("/limits")
+    assert code == 200 && now() - before < 20_000 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
     assert calls_in(h) == 1
     let _ = h.call("/now") catch { _ => "" }
     let a = h.ask(.None, "A question while the probe is done")?
     assert a < h.world()?.asks.len()
-    let cached = h.call("/limits") catch { _ => fail broken("the second look failed") }
-    assert cached.contains("\"used\":54") && calls_in(h) == 1
+    let (code, cached) = app.says("/limits")
+    assert code == 200 && cached.contains("\"used\":54") && calls_in(h) == 1
     // Look again by hand gets newer numbers.
     let newer = limits_answer(77, "2027-01-02T00:00:00Z")
     let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$newer'\nsleep 60\n")?
-    let again = h.call("/limits/look", .Some("claude")) catch { _ => fail broken("no answer from /limits/look") }
-    assert again.contains("\"used\":77") && calls_in(h) == 2
+    let (code, again) = app.says("/limits/look", .Some("claude"))
+    assert code == 200 && again.contains("\"used\":77") && calls_in(h) == 2
 } }
 
-priv fn cancel_and_check(h: House, key: str) needs { std.sys.Host } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail broken("no door") }
+test "two projects on Claude Code are one ask for this machine" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(46, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let dir = "${h.top}/quay"
+    let _ = h.run(["mkdir", "-p", dir.clone()])
+    let _ = runs(dir, h.vars, ["git", "init", "-qb", "main"])
+    let _ = runs(dir, h.vars, ["git", "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "start"])
+    assert h.cmd(["do", std.json.encode(core.Wish.Folder { path: dir.clone() })]).ok
+    assert h.cmd(["captain", "june", "claude:opus"]).ok
+    let app = h.app()?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"used\":46") && calls_in(h) == 1
+} }
+
+priv fn cancel_and_check(a: App, key: str) needs { std.sys.Host } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail broken("no door") }
     let req = "GET /limits HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\n\r\n"
     let _ = try std.sys.Net.send(fd, std.bytes.of_str(req))
     rest(500)
     let before = now()
+    let h = a.house.now_at()
     let world = h.world() catch { _ => core.World.new() }
     let hook = h.call("/tool/may", .Some("true")) catch { _ => "" }
-    let a = h.ask(.None, "Still quick") catch { _ => 0 }
+    let ask = h.ask(.None, "Still quick") catch { _ => 0 }
     let later = h.world() catch { _ => core.World.new() }
     let elapsed = now() - before
     let _ = try std.sys.Net.close(move fd)
-    assert elapsed < 3000 && world.seats.len() >= 2 && hook != "" && a < later.asks.len()
+    assert elapsed < 3000 && world.seats.len() >= 2 && hook != "" && ask < later.asks.len()
 }
 
-test "a hanging claude does not hold up the page, a hook or an ask" { provide { std.sys.Host } {
+test "a hanging claude does not hold up the app, a hook or an ask" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()
     let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nsleep 60\n")?
     assert h.cmd(["captain", "ada", "claude:opus"]).ok
-    let key = (read("${h.repo}/.toron/door").trim().split(" "))[1].clone()
-    cancel_and_check(h, key)?
+    let app = h.app()?
+    let h = h.now_at()
+    cancel_and_check(app, app.key)?
     // The cancelled /limits freed `busy`: the next look works.
     let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":12,\"resets_at\":\"2027-01-01T00:00:00Z\"}}}}}'\n")?
-    let next = h.call("/limits/look", .Some("claude")) catch { _ => fail broken("the next look did not work") }
-    if !next.contains("\"used\":12") { fail broken("next look said $next") }
+    let (code, next) = app.says("/limits/look", .Some("claude"))
+    if code != 200 || !next.contains("\"used\":12") { fail broken("next look said $code $next") }
 } }
 
-test "an OpenCode agent keeps its terminal, and its short server gives the page its limits" { provide { std.sys.Host } {
+test "an OpenCode agent keeps its terminal, and its short server gives the app its limits" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()
     let body = "{\"data\":{\"go\":{\"rolling\":{\"percent\":42,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":90,\"limited\":false,\"resetsAt\":1798357200000}}}}"
@@ -72,6 +93,7 @@ test "an OpenCode agent keeps its terminal, and its short server gives the page 
     let script = "#!/bin/sh\ncase \"$$1\" in serve) RESP='$body' exec node \"${h.top}/oc-server.cjs\" ;; *) exec sleep 60 ;; esac\n"
     let _ = program("${h.top}/bin/opencode", script)?
     assert h.cmd(["captain", "ada", "opencode:x"]).ok
-    let said = h.call("/limits") catch { _ => fail broken("no answer from /limits") }
-    assert said.contains("\"name\":\"Go session\"") && said.contains("\"used\":42")
+    let app = h.app()?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"name\":\"Go session\"") && said.contains("\"used\":42")
 } }
