@@ -1040,10 +1040,18 @@ test "the Put by list leaves letters and plain Backspace to the field, and ignor
     b.types("ab")?
     b.types("\u{E003}")?
     b.waits("$field.value === 'a' && document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Words in the field before Enter: a held Enter brings back one line and sends nothing.
+    let before = b.js("return document.querySelectorAll('.chat .say').length")?
+    let _ = b.js("$field.focus()")?
+    b.types("a")?
+    b.hold_key(ENTER, 600)?
+    b.waits("!document.querySelector('.menu.aside')")?
+    assert b.js("return document.querySelectorAll('.chat .say').length")? == before
+    assert b.js("return $field.value.includes('a') && $field.value.includes('Second thing') && !$field.value.includes('First thing')")? == "true"
     // Cmd or Ctrl and Backspace lets one put-by line go.
+    b.press(putby)?
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
     b.holds(CONTROL, "\u{E003}", 1)?
     b.waits("document.querySelectorAll('.menu.aside .pick').length === 1")?
-    // Repeats of a held Enter bring back only one line.
-    let _ = b.js("const f = $field; f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); for (let i = 0; i < 5; i++) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))")?
-    b.waits("!document.querySelector('.menu.aside') && $field.value.includes('Second thing') && !$field.value.includes('First thing')")?
 } }

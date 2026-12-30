@@ -225,6 +225,21 @@ export function listen(root, app) {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
+    // A held key that took a line from Put by does nothing more until it is let go.
+    if (ev.repeat && held === ev.key) return ev.preventDefault()
+    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
+    const aside = document.querySelector('.menu.aside')
+    if (aside) {
+      const k = named(ev)
+      if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k)) {
+        if (app.event('key', null, k)) {
+          held = ev.key
+          ev.preventDefault()
+          if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
+          return
+        }
+      }
+    }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
@@ -241,14 +256,6 @@ export function listen(root, app) {
     if (box && !mod && !ev.altKey && (ev.key === 'Enter' && edits(ev.target, app, 'on') || ev.key === 'Tab' && edits(ev.target, app, ev.shiftKey ? 'out' : 'in'))) return ev.preventDefault()
     const mark = box && ev.target.selectionStart !== ev.target.selectionEnd && { 'mod+b': '**', 'mod+i': '*', 'mod+e': '`' }[key]
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
-    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
-    const aside = document.querySelector('.menu.aside')
-    if (aside) {
-      const k = named(ev)
-      if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && !(ev.repeat && (k === 'Enter' || k === 'mod+Backspace'))) {
-        if (app.event('key', null, k)) { ev.preventDefault(); if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true }); return }
-      }
-    }
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
     // The separator under a step's output resizes with keys, to the same limit as a drag.
@@ -268,9 +275,9 @@ export function listen(root, app) {
     if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0
+  let holds = 0, held = ''
   const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
+  addEventListener('keyup', ev => { if (ev.key === held) held = ''; if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
   addEventListener('blur', lift)
 }
 
