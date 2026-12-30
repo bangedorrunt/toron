@@ -1,163 +1,380 @@
-/// Where a found phrase stands in one piece of text: literal, match case, whole word, or a pattern.
+/// Where a found phrase stands in one piece of text: literal, match case, whole word, or an honest pattern.
+/// Patterns are read with a small Thompson-style walk over AST states with memoisation, so no pattern
+/// backtracks without end, and the order of alternatives and repetitions matches JavaScript RegExp.
+/// The thread finder (`Finder` in words_in.blood) stays for gentle accent and space folding; this one
+/// handles match case, whole word and patterns in the changes, where the judge is JavaScript RegExp.
 namespace app
 
-/// Whether a byte belongs to a word, as in the daemon's search.
-priv fn word_byte(b: u8) -> bool { b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+struct ClsItem { from: u32 = 0, to: u32 = 0, name: str = "" }
+struct Letter { c: u32, low: u32, from: u64, to: u64 }
+struct PatNode { kind: str, c: u32 = 0, items: Vec<ClsItem> = [], neg: bool = false, name: str = "", kids: Vec<u64> = [] }
 
-priv fn lower_char(c: u32) -> u32 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+priv fn as_u32(c: std.text.Char) -> u32 { let n: u32 = c; n }
 
-/// The letters of `s` as scalars, with the byte where each begins and ends.
-priv struct Letter { c: u32, from: u64, to: u64 }
-priv fn letters(s: str) -> Vec<Letter> {
+fn scalars_of(s: str) -> Vec<Letter> {
     let out: Vec<Letter> = []
-    for ch in s.chars() {
-        let c: u32 = ch
-        out.push(Letter { c, from: out.len(), to: 0 })
-    }
     let at = 0u64
-    for i in 0..out.len() {
-        let n = size_in(s, at)
-        out[i].from = at
-        out[i].to = at + n
+    while at < s.len() {
+        let c = std.text.scalar_at(s, at)
+        let low = as_u32(std.text.lower_char(std.text.Char(c)))
+        let n = size_at(s, at)
+        out.push(Letter { c, low, from: at, to: at + n })
         at += n
     }
     out
 }
-priv fn size_in(s: str, at: u64) -> u64 {
+priv fn size_at(s: str, at: u64) -> u64 {
     let b = s.byte(at)
-    if b < 0x80 { return 1 }
-    if b < 0xc0 { return 1 }
-    if b < 0xe0 { return 2 }
-    if b < 0xf0 { return 3 }
-    4
+    if b < 0x80 { 1 } else if b < 0xc0 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
 }
 
-/// One token of a small pattern: a kind and the letters it may match.
-priv struct Pat { kind: str, one: u32 = 0, set: Vec<u32> = [], neg: bool = false }
+/// JS RegExp word characters are ASCII letters, digits and underscore; page whole words include others.
+priv fn word_ascii(c: u32) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+priv fn word_letter(c: u32) -> bool {
+    word_ascii(c) || c >= 0xc0 && c <= 0x2fff || c >= 0x3040 && c <= 0x9fff || c >= 0xac00 && c <= 0xd7ff
+}
+priv fn space_scalar(c: u32) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c || c == 0x0b || c == 0xa0 || c == 0x2028 || c == 0x2029 }
 
-/// Compiles the pattern the field holds; an unknown escape is a literal letter.
-priv fn pieces(pat: str) -> Vec<Pat> {
-    let cs = letters(pat)
-    let out: Vec<Pat> = []
+/// Parses `pat` into an AST, or no answer for look-around, back references or an open group or bracket.
+pub fn parse_pat(pat: str) -> Option<(u64, Vec<PatNode>)> {
+    let cs = scalars_of(pat)
+    let nodes: Vec<PatNode> = []
     let i = 0u64
-    while i < cs.len() {
+    let (root, after, done) = read_alt(cs, mut i, nodes) ?? return .None
+    if after != cs.len() { return .None }
+    .Some((root, done))
+}
+
+fn add(nodes: Vec<PatNode>, node: PatNode) -> (u64, Vec<PatNode>) {
+    let at = nodes.len()
+    let out = nodes.clone()
+    out.push(node.clone())
+    (at, out)
+}
+
+priv fn read_alt(cs: Vec<Letter>, mut i: u64, nodes: Vec<PatNode>) -> Option<(u64, u64, Vec<PatNode>)> {
+    let (first, at, nd) = read_seq(cs, mut i, nodes)?
+    i = at
+    let branches: Vec<u64> = [first]
+    while i < cs.len() && cs[i].c == '|' {
+        i += 1
+        let (one, at, next) = read_seq(cs, mut i, nd)?
+        branches.push(one)
+        nd = next
+        i = at
+    }
+    if branches.len() == 1 { return .Some((first, i, nd.clone())) }
+    let (root, nd) = add(nd, PatNode { kind: "alt", kids: branches })
+    .Some((root, i, nd.clone()))
+}
+
+priv fn read_seq(cs: Vec<Letter>, mut i: u64, nodes: Vec<PatNode>) -> Option<(u64, u64, Vec<PatNode>)> {
+    let items: Vec<u64> = []
+    let nd = nodes.clone()
+    while i < cs.len() && cs[i].c != '|' && cs[i].c != ')' {
+        let (atom, at, next) = read_atom(cs, mut i, nd)?
+        nd = next
+        i = at
+        let (min, max, greedy, at) = read_quant(cs, mut i)?
+        i = at
+        // Unroll bounded repetitions into the sequence, lazy ones choosing empty first.
+        let n = 0u64
+        while n < min { items.push(atom); n += 1 }
+        let (empty, next) = add(nd, PatNode { kind: "empty" })
+        nd = next
+        let opts: Vec<u64> = if greedy { [atom, empty] } else { [empty, atom] }
+        let (opt, next) = add(nd, PatNode { kind: "alt", kids: opts })
+        nd = next
+        let k = min
+        while k < max { items.push(opt); k += 1 }
+    }
+    if items.len() == 1 { return .Some((items[0].clone(), i, nd.clone())) }
+    let (root, nd) = add(nd, PatNode { kind: "seq", kids: items })
+    .Some((root, i, nd.clone()))
+}
+
+priv fn read_quant(cs: Vec<Letter>, mut i: u64) -> Option<(u64, u64, bool, u64)> {
+    if i >= cs.len() { return .Some((1, 1, true, i)) }
+    let c = cs[i].c
+    if c == '{' { return read_braces(cs, mut i) }
+    if c != '*' && c != '+' && c != '?' { return .Some((1, 1, true, i)) }
+    i += 1
+    let lazy = i < cs.len() && cs[i].c == '?'
+    if lazy { i += 1 }
+    let (min, max): (u64, u64) = if c == '*' { (0, 12) } else if c == '+' { (1, 12) } else { (0, 1) }
+    .Some((min, max, !lazy, i))
+}
+
+priv fn read_braces(cs: Vec<Letter>, mut i: u64) -> Option<(u64, u64, bool, u64)> {
+    i += 1
+    let (lo, at) = read_digits(cs, mut i)?
+    i = at
+    let hi = if i < cs.len() && cs[i].c == ',' {
+        i += 1
+        if i < cs.len() && cs[i].c >= '0' && cs[i].c <= '9' { let (n, at) = read_digits(cs, mut i)?; i = at; n } else { 12u64 }
+    } else { lo }
+    if i >= cs.len() || cs[i].c != '}' || lo > 12u64 || hi > 12u64 || hi < lo { return .None }
+    i += 1
+    let lazy = i < cs.len() && cs[i].c == '?'
+    if lazy { i += 1 }
+    .Some((lo, hi, !lazy, i))
+}
+
+priv fn read_digits(cs: Vec<Letter>, mut i: u64) -> Option<(u64, u64)> {
+    let n = 0u64
+    let had = false
+    while i < cs.len() && cs[i].c >= '0' && cs[i].c <= '9' { n = n * 10 + (cs[i].c - '0').to_u64(); had = true; i += 1 }
+    if !had { return .None }
+    .Some((n, i))
+}
+
+priv fn read_atom(cs: Vec<Letter>, mut i: u64, nodes: Vec<PatNode>) -> Option<(u64, u64, Vec<PatNode>)> {
+    if i >= cs.len() { return .None }
+    let c = cs[i].c
+    if c == '*' || c == '+' || c == '?' || c == ')' || c == ']' || c == '{' { return .None }
+    if c == '(' {
+        i += 1
+        if i + 1 < cs.len() && cs[i].c == '?' && cs[i + 1].c == ':' { i += 2 }
+        else if i < cs.len() && cs[i].c == '?' { return .None }
+        let (inner, at, nd) = read_alt(cs, mut i, nodes)?
+        if at >= cs.len() || cs[at].c != ')' { return .None }
+        return .Some((inner, at + 1, nd))
+    }
+    if c == '[' {
+        let (items, neg, at) = read_set(cs, mut i)?
+        let (root, nd) = add(nodes, PatNode { kind: "set", items, neg })
+        return .Some((root, at, nd.clone()))
+    }
+    if c == '\\' {
+        i += 1
+        if i >= cs.len() { return .None }
+        let e = cs[i].c
+        let name = if e == 'w' { "word" } else if e == 'W' { "notword" } else if e == 'd' { "digit" } else if e == 'D' { "notdigit" } else if e == 's' { "space" } else if e == 'S' { "notspace" } else if e == 'b' { "boundary" } else if e == 'B' { "notboundary" } else { "" }
+        if e >= '1' && e <= '9' { return .None }
+        if name != "" {
+            let node = if name == "boundary" || name == "notboundary" { PatNode { kind: "assert", name: name.clone() } } else { PatNode { kind: "set", items: [ClsItem { name: name.clone() }] } }
+            let (root, nd) = add(nodes, node)
+            return .Some((root, i + 1, nd.clone()))
+        }
+        let ch = if e == 'n' { '\n' } else if e == 't' { '\t' } else if e == 'r' { '\r' } else { e }
+        let (root, nd) = add(nodes, PatNode { kind: "lit", c: ch })
+        return .Some((root, i + 1, nd.clone()))
+    }
+    if c == '.' { let (root, nd) = add(nodes, PatNode { kind: "any" }); return .Some((root, i + 1, nd.clone())) }
+    if c == '^' { let (root, nd) = add(nodes, PatNode { kind: "assert", name: "begin" }); return .Some((root, i + 1, nd.clone())) }
+    if c == '$' { let (root, nd) = add(nodes, PatNode { kind: "assert", name: "end" }); return .Some((root, i + 1, nd.clone())) }
+    let (root, nd) = add(nodes, PatNode { kind: "lit", c })
+    .Some((root, i + 1, nd.clone()))
+}
+
+priv fn read_set(cs: Vec<Letter>, mut i: u64) -> Option<(Vec<ClsItem>, bool, u64)> {
+    i += 1
+    let neg = i < cs.len() && cs[i].c == '^'
+    if neg { i += 1 }
+    let items: Vec<ClsItem> = []
+    let closed = false
+    while i < cs.len() && !closed {
         let c = cs[i].c
+        if c == ']' && !items.is_empty() { closed = true; i += 1; break }
         if c == '\\' && i + 1 < cs.len() {
-            let next = cs[i + 1].c
-            let kind = if next == 'w' { "word" } else if next == 'd' { "digit" } else if next == 's' { "space" } else if next == 'W' || next == 'D' || next == 'S' { "not" } else { "one" }
-            if kind == "not" {
-                let k = if next == 'W' { "notword" } else if next == 'D' { "notdigit" } else { "notspace" }
-                out.push(Pat { kind: k, one: 0 })
-            } else { out.push(Pat { kind, one: next }) }
+            let e = cs[i + 1].c
+            let name = if e == 'w' { "word" } else if e == 'd' { "digit" } else if e == 's' { "space" } else { "" }
+            if name != "" { items.push(ClsItem { name: name.clone() }) }
+            else { let ch = if e == 'n' { '\n' } else if e == 't' { '\t' } else { e }; items.push(ClsItem { from: ch, to: ch }) }
             i += 2
             continue
         }
-        if c == '.' { out.push(Pat { kind: "any" }); i += 1; continue }
-        if c == '^' { out.push(Pat { kind: "begin" }); i += 1; continue }
-        if c == '$' { out.push(Pat { kind: "end" }); i += 1; continue }
-        if c == '[' {
-            let set: Vec<u32> = []
-            let neg = i + 1 < cs.len() && cs[i + 1].c == '^'
-            let j = i + if neg { 2 } else { 1 }
-            let k = j
-            while k < cs.len() && cs[k].c != ']' {
-                if cs[k].c == '\\' && k + 1 < cs.len() { set.push(cs[k + 1].c); k += 2 } else { set.push(cs[k].c); k += 1 }
-            }
-            out.push(Pat { kind: "set", set, neg })
-            i = if k < cs.len() { k + 1 } else { k }
+        if i + 2 < cs.len() && cs[i + 1].c == '-' && cs[i + 2].c != ']' {
+            let a = c
+            let b = cs[i + 2].c
+            if b < a { return .None }
+            items.push(ClsItem { from: a, to: b })
+            i += 3
             continue
         }
-        if c == '*' || c == '+' || c == '?' {
-            if !out.is_empty() { out[out.len() - 1].kind = if c == '*' { "${out[out.len() - 1].kind}*" } else if c == '+' { "${out[out.len() - 1].kind}+" } else { "${out[out.len() - 1].kind}?" } }
-            i += 1
-            continue
-        }
-        out.push(Pat { kind: "one", one: c })
+        items.push(ClsItem { from: c, to: c })
         i += 1
     }
-    out
+    if !closed || items.is_empty() { return .None }
+    .Some((items, neg, i))
 }
 
-priv fn fits(p: Pat, c: u32, exact: bool) -> bool {
-    let low = if exact { c } else { lower_char(c) }
-    let one = if exact { p.one } else { lower_char(p.one) }
-    let kind = if p.kind.ends_with("*") || p.kind.ends_with("+") || p.kind.ends_with("?") { p.kind[..p.kind.len() - 1] } else { p.kind }
-    let yes = match kind {
-        "any" => true
-        "word" => low >= 'a' && low <= 'z' || low >= '0' && low <= '9' || low == '_'
-        "digit" => low >= '0' && low <= '9'
-        "space" => low == ' ' || low == '\t' || low == '\n'
-        "notword" => !(low >= 'a' && low <= 'z' || low >= '0' && low <= '9' || low == '_')
-        "notdigit" => !(low >= '0' && low <= '9')
-        "notspace" => !(low == ' ' || low == '\t' || low == '\n')
-        "set" => if p.neg { !p.set.any({ x => x == low || x == c }) } else { p.set.any({ x => x == low || x == c }) }
-        _ => low == one
-    }
-    yes
-}
-
-/// Whether `pat` matches from letter `at` in `all`, and the letter after the match.
-fn pat_rest(pat: Vec<Pat>, all: Vec<Letter>, mut k: u64, mut j: u64, exact: bool) -> Option<u64> {
-    while k < pat.len() {
-        let p = pat[k]
-        if p.kind == "begin" { if j != 0 { return .None }; k += 1; continue }
-        if p.kind == "end" { if j != all.len() { return .None }; return .Some(j) }
-        let repeat = if p.kind.ends_with("*") { "*" } else if p.kind.ends_with("+") { "+" } else if p.kind.ends_with("?") { "?" } else { "" }
-        if repeat != "" {
-            let min = if repeat == "+" { 1u64 } else { 0u64 }
-            let max = if repeat == "?" { 1u64 } else { 1000u64 }
-            let n = 0u64
-            while n < max && j + n < all.len() && fits(p, all[j + n].c, exact) { n += 1 }
-            if n < min { return .None }
-            let back = n
-            while true {
-                if pat_rest(pat, all, mut k + 1, mut j + back, exact) is .Some(end) { return .Some(end) }
-                if back <= min { break }
-                back -= 1
+priv fn fits_class(items: Vec<ClsItem>, neg: bool, c: u32, exact: bool) -> bool {
+    let yes = false
+    for it in items {
+        if it.name != "" {
+            let hit = match it.name {
+                "word" => word_ascii(c)
+                "notword" => !word_ascii(c)
+                "digit" => c >= '0' && c <= '9'
+                "notdigit" => !(c >= '0' && c <= '9')
+                "space" => space_scalar(c)
+                "notspace" => !space_scalar(c)
+                _ => false
             }
-            return .None
+            if hit { yes = true; break }
+        } else {
+            let val = if exact { c } else { as_u32(std.text.lower_char(std.text.Char(c))) }
+            let a = if exact { it.from } else { as_u32(std.text.lower_char(std.text.Char(it.from))) }
+            let b = if exact { it.to } else { as_u32(std.text.lower_char(std.text.Char(it.to))) }
+            if val >= a && val <= b { yes = true; break }
         }
-        if j >= all.len() || !fits(p, all[j].c, exact) { return .None }
-        j += 1
-        k += 1
     }
-    .Some(j)
+    if neg { !yes } else { yes }
 }
 
-fn pat_from(pat: Vec<Pat>, all: Vec<Letter>, mut at: u64, exact: bool) -> Option<u64> {
-    pat_rest(pat, all, mut 0, mut at, exact)
-}
+/// One instruction of the pattern machine, laid out with known jump targets.
+struct PatStep { at: u64, pos: u64 }
+struct Inst { kind: str, c: u32 = 0, a: u64 = 0, b: u64 = 0, items: Vec<ClsItem> = [], neg: bool = false, name: str = "", next: u64 = 0 }
 
-/// Where `q` stands in `text`, as byte spans; case, whole word and simple patterns are honoured.
-pub fn found_at(text: str, q: core.Sought) -> Vec<(u64, u64)> {
-    if q.text.trim() == "" { return [] }
-    let all = letters(text)
-    let out: Vec<(u64, u64)> = []
-    if q.pattern {
-        let pat = pieces(q.text)
-        let i = 0u64
-        while i <= all.len() {
-            if pat_from(pat, all, mut i, q.exact) is .Some(end) && end > i && (!q.word || (i == 0 || !word_byte(text.byte(all[i - 1].from))) && (end == all.len() || !word_byte(text.byte(all[end].from)))) {
-                out.push((all[i].from, all[end - 1].to))
-                i = end
-            } else { i += 1 }
+/// Lays out `at` so that finishing it goes to `next`; instructions are appended in execution order.
+priv fn emit(at: u64, nodes: Vec<PatNode>, next: u64, code: Vec<Inst>) -> (u64, Vec<Inst>) {
+    let n = nodes[at]
+    let out = code.clone()
+    let here = out.len()
+    match n.kind {
+        "lit" => { out.push(Inst { kind: "char", c: n.c, next }); (here, out) }
+        "any" => { out.push(Inst { kind: "any", next }); (here, out) }
+        "set" => { out.push(Inst { kind: "set", items: n.items.clone(), neg: n.neg, next }); (here, out) }
+        "assert" => { out.push(Inst { kind: "assert", name: n.name.clone(), next }); (here, out) }
+        "empty" => { out.push(Inst { kind: "next", next }); (here, out) }
+        "seq" => {
+            let cur = out
+            let cont = next
+            let first = 0u64
+            let k = n.kids.len()
+            while k > 0 {
+                let (e, c) = emit(n.kids[k - 1], nodes.clone(), cont, cur)
+                first = e
+                cur = c
+                cont = e
+                k -= 1
+            }
+            (first, cur)
         }
-        return out
+        "alt" => {
+            let entries: Vec<u64> = []
+            let cur = out
+            let k = 0u64
+            while k < n.kids.len() {
+                let (e, c) = emit(n.kids[k], nodes.clone(), next, cur)
+                entries.push(e)
+                cur = c
+                k += 1
+            }
+            let first = cur.len()
+            let j = 1
+            while j < entries.len() {
+                let b = if j + 1 < entries.len() { first + j } else { entries[j].clone() }
+                cur.push(Inst { kind: "split", a: entries[j - 1].clone(), b })
+                j += 1
+            }
+            (first, cur)
+        }
+        _ => (here, out)
+    }
+}
+
+priv fn fits(inst: Inst, all: Vec<Letter>, j: u64, exact: bool) -> bool {
+    if j >= all.len() { return false }
+    let c = all[j].c
+    match inst.kind {
+        "char" => (if exact { c } else { all[j].low }) == (if exact { inst.c } else { as_u32(std.text.lower_char(std.text.Char(inst.c))) })
+        "any" => c != '\n' && c != '\r'
+        "set" => fits_class(inst.items, inst.neg, c, exact)
+        "assert" => match inst.name {
+            "begin" => j == 0
+            "end" => j == all.len()
+            "boundary" => word_ascii(if j > 0 { all[j - 1].c } else { 0 }) != word_ascii(c)
+            "notboundary" => word_ascii(if j > 0 { all[j - 1].c } else { 0 }) == word_ascii(c)
+            _ => true
+        }
+        _ => false
+    }
+}
+
+priv fn fits_assert(inst: Inst, all: Vec<Letter>, j: u64) -> bool {
+    match inst.name {
+        "begin" => j == 0
+        "end" => j == all.len()
+        "boundary" => word_ascii(if j > 0 { all[j - 1].c } else { 0 }) != word_ascii(if j < all.len() { all[j].c } else { 0 })
+        "notboundary" => word_ascii(if j > 0 { all[j - 1].c } else { 0 }) == word_ascii(if j < all.len() { all[j].c } else { 0 })
+        _ => true
+    }
+}
+
+/// Priority walk over (instruction, letter position) states, each visited once.
+/// No pattern can backtrack without end, and the first accepting path wins as in JavaScript RegExp.
+priv fn run_from(code: Vec<Inst>, entry: u64, all: Vec<Letter>, mut at: u64, exact: bool, word: bool) -> Option<u64> {
+    if word && (at > 0 && word_letter(all[at - 1].c)) { return .None }
+
+    let stack: Vec<PatStep> = [PatStep { at: entry, pos: at }]
+    let seen: Vec<str> = []
+    while !stack.is_empty() {
+        let i = stack.len() - 1
+        let s = stack[i]
+        let _ = try stack.remove(i)
+        let key = "${s.at}:${s.pos}"
+        if seen.contains(key.clone()) { continue }
+        seen.push(key)
+        let inst = code[s.at]
+        if inst.kind == "match" {
+            if !word || s.pos == all.len() || !word_letter(all[s.pos].c) { return .Some(s.pos) }
+            continue
+        }
+        if inst.kind == "split" {
+            stack.push(PatStep { at: inst.b, pos: s.pos })
+            stack.push(PatStep { at: inst.a, pos: s.pos })
+        } else if inst.kind == "next" {
+            stack.push(PatStep { at: inst.next, pos: s.pos })
+        } else if inst.kind == "assert" {
+            if fits_assert(inst, all, s.pos) { stack.push(PatStep { at: inst.next, pos: s.pos }) }
+        } else if fits(inst, all, s.pos, exact) {
+            stack.push(PatStep { at: inst.next, pos: s.pos + 1 })
+        }
+    }
+    .None
+}
+
+/// Where `q` stands in `text`, as byte spans. Returns the reason when a pattern is refused.
+pub fn found_at(text: str, q: core.Sought) -> (Vec<(u64, u64)>, str) {
+    if q.text.trim() == "" { return ([], "") }
+    let all = scalars_of(text)
+    if q.pattern {
+        let (root, nodes) = parse_pat(q.text) ?? return ([], "That is no pattern, so it is looked for as it stands.")
+        let code: Vec<Inst> = [Inst { kind: "match", next: 0 }]
+        let (entry, code) = emit(root, nodes, 0, code)
+        let out: Vec<(u64, u64)> = []
+        let li = 0u64
+        while li <= all.len() {
+            if run_from(code.clone(), entry, all, mut li, q.exact, q.word) is .Some(end) && end > li {
+                let from = if li < all.len() { all[li].from } else { text.len() }
+                out.push((from, all[end - 1].to))
+                li = end
+            } else { li += 1 }
+        }
+        return (out, "")
     }
     if q.exact {
+        let out: Vec<(u64, u64)> = []
         let low = if q.exact { text.clone() } else { std.text.lower(text) }
         let needle = if q.exact { q.text.clone() } else { std.text.lower(q.text) }
         let i = 0u64
         while true {
             let at = std.text.find_from(low, needle, i) catch { std.NotFound { .. } => break }
             let end = at + needle.len()
-            if !q.word || (at == 0 || !word_byte(text.byte(at - 1))) && (end == text.len() || !word_byte(text.byte(end))) { out.push((at, end)) }
+            if !q.word || (at == 0 || !word_letter(std.text.scalar_at(text, std.text.char_start_before(text, at)))) && (end == text.len() || !word_letter(std.text.scalar_at(text, end))) { out.push((at, end)) }
             i = end
         }
-        return out
+        return (out, "")
     }
-    // The page's own gentle finder when no flags are set.
+    // The page's gentle finder: accent and spacing folding, whole letters when asked.
     let f = Finder.new()
-    for (a, b) in f.find(text, q.text) { out.push((a, b)) }
-    out
+    let out: Vec<(u64, u64)> = []
+    for (a, b) in f.find(text, q.text) {
+        if !q.word || (a == 0 || !word_letter(std.text.scalar_at(text, std.text.char_start_before(text, a)))) && (b == text.len() || !word_letter(std.text.scalar_at(text, b))) { out.push((a, b)) }
+    }
+    (out, "")
 }
+
+

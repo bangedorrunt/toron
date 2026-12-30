@@ -441,11 +441,11 @@ test "find in changes honours match case, whole word, a pattern and one-file sco
     let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-Color color colorado\n+Color color colorado\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-Color\n+Color\n"
     let m = altered(patch)?
     let q = core.Sought { text: "color" }
-    assert found_at("Color color colorado", q).len() == 3
-    assert found_at("Color color colorado", core.Sought { text: "color", exact: true }) .len() == 2
-    assert found_at("Color color colorado", core.Sought { text: "color", exact: true, word: true }).len() == 1
-    assert found_at("one 42 two", core.Sought { text: "\\d+", pattern: true }).len() == 1
-    assert found_at("Color color", core.Sought { text: "Color", exact: true }).len() == 1
+    assert found_at("Color color colorado", q).0.len() == 3
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true }).0.len() == 2
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true, word: true }).0.len() == 1
+    assert found_at("one 42 two", core.Sought { text: "\\d+", pattern: true }).0.len() == 1
+    assert found_at("Color color", core.Sought { text: "Color", exact: true }).0.len() == 1
     m.panel = true
     m.aside = true
     m.on(.Hunt)
@@ -467,4 +467,27 @@ test "find in changes honours match case, whole word, a pattern and one-file sco
     assert m.within is .Some(s) && s.file == ""
     m.on(.WithinHow("pattern"))
     assert m.within is .Some(s) && s.pattern
+}
+
+test "all eight mixes of match case, whole word and pattern find the same words as JavaScript" {
+    let text = "Màu màu mà màu àb a b"
+    let expected: Vec<(bool, bool, bool, str, Vec<(u64, u64)>)> = [
+        (false, false, false, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, false, false, "màu", [(5, 9), (14, 18)]),
+        (false, true, false, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, true, false, "màu", [(5, 9), (14, 18)]),
+        (false, false, true, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, false, true, "màu", [(5, 9), (14, 18)]),
+        (false, true, true, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, true, true, "màu", [(5, 9), (14, 18)])
+    ]
+    for (exact, word, pattern, pat, want) in expected {
+        let (got, why) = app.found_at(text, core.Sought { text: pat.clone(), exact, word, pattern })
+        let ok = why == "" && (if exact || word || pattern { got == want } else { got.len() == want.len() })
+        if !ok { std.test.fail_msg("mix=$exact $word $pattern got=$got want=$want why=$why") }
+        assert ok
+    }
+    // A literal whole word in another script is not part of a longer word.
+    let (one, _) = app.found_at("màu", core.Sought { text: "mà", word: true })
+    assert one.is_empty()
 }
