@@ -35,6 +35,16 @@ priv fn linked(a: House, b: House) -> bool needs { std.sys.Host } fails { Broken
     })
 }
 
+test "a house's programs do not see the terminal that the plays run in" { provide { std.sys.Host } {
+    let h = House.bare(toron()?)?
+    defer h.end()
+    // As the surroundings of a play started inside somebody's Rex, tmux or Herdr-Core.
+    for word in ["REX_SERVER=/outer", "REX_BLOCK=block:outer", "REX_BIN_DIR=/outer/bin", "TMUX=/outer,1,0", "HC_TERMINAL_ID=outer"] { h.vars.push(word.clone()) }
+    let said = h.run(["env"]).said
+    assert said.contains("TORON_PATH=1")
+    for k in ["REX_SERVER", "REX_BLOCK", "REX_BIN_DIR", "TMUX", "HC_TERMINAL_ID"] { assert !said.contains("$k=") }
+} }
+
 test "words that another machine refuses are not lost without a word" { provide { std.sys.Host } {
     let a = House.new()?
     defer a.end()

@@ -20,9 +20,14 @@ pub enum Lost {
     Refused { code: u64, text: str }
 }
 
+/// Names that terminals set in the panes of the plays' own runner. A house must open its own
+/// terminal instead of speaking to the one around the plays.
+priv const OUTSIDE: [str; 12] = ["REX_SERVER", "REX_BLOCK", "REX_BIN_DIR", "REX_SESSION", "REX_CLIENT", "REX_CONFIG", "REX_HOME", "REX_RUNTIME_DIR", "TMUX", "TMUX_PANE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"]
+
 pub fn runs(dir: str, vars: Vec<str>, argv: Vec<str>, seconds: u64 = 0) -> Ended needs { std.sys.Process } {
     let all: Vec<str> = ["env"]
-    for x in vars { all.push(x.clone()) }
+    for k in OUTSIDE { all.push("-u"); all.push(k.clone()) }
+    for x in vars { if !OUTSIDE.any({ k => x.starts_with("$k=") }) { all.push(x.clone()) } }
     for x in argv { all.push(x.clone()) }
     let cmd = std.sys.argv_command(all)
     cmd.stdout = .Capture
