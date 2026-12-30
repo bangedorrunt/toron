@@ -39,14 +39,36 @@ priv fn Model.stretch_name(m: Model, slot: i64, hours: bool, whole: bool) -> str
 priv struct Share { name: str, harness: str = "", sum: core.Took }
 priv fn none() -> core.Took { core.Took { at: 0, ask: 0, harness: "", model: "" } }
 
+/// Whether a machine still has a `/took` answer on its way.
+priv fn Model.hub_pending(m: Model, label: str) -> bool {
+    for a in m.asked { if a.1 is .Spent(room) && m.room(room) is .Some(i) && m.rooms[i].hub == label { return true } }
+    false
+}
+
+/// What this machine's usage is doing now.
+priv fn Model.hub_status(m: Model, label: str) -> str {
+    if m.hubs[m.hub(label)].state is .None { "Unavailable" } else if m.hub_pending(label) { "Scanning…" } else { "Ready" }
+}
+
+/// The machines whose usage counts, pinned ones first.
+fn Model.took_hubs(m: Model) -> Vec<str> {
+    let picked = [x.clone() for x in (m.own("took/hubs") ?? "").split(",") if x != ""]
+    let pinned = [x.clone() for x in (m.own("took/pinned") ?? "").split(",") if x != ""]
+    let out: Vec<str> = []
+    for h in pinned { if out.len() == 0 && (m.hubs[m.hub(h)].state is .Some(_)) && (picked.is_empty() || picked.contains(h.clone())) { out.push(h.clone()) } }
+    for h in m.hubs { let label = h.label.clone(); if !out.contains(label.clone()) && (picked.is_empty() || picked.contains(label.clone())) { out.push(label) } }
+    out
+}
+
 /// All that shows now, with whose it is.
 priv fn Model.taken(m: Model) -> Vec<(u64, core.Took)> {
     let hours = m.span() == 1
     let last = m.stretch(m.now, hours)
     let first = last - (if hours { 24 } else { m.span() }) + 1
     let off = m.unseen()
+    let hubs = m.took_hubs()
     let out: Vec<(u64, core.Took)> = []
-    for i in 0..m.rooms.len() { for t in m.rooms[i].took { if t.at == 0 || off.contains(t.harness) { continue }; let s = m.stretch(t.at, hours); if s >= first && s <= last { out.push((i, t.clone())) } } }
+    for i in 0..m.rooms.len() { if !hubs.contains(m.rooms[i].hub.clone()) { continue }; for t in m.rooms[i].took { if t.at == 0 || off.contains(t.harness) { continue }; let s = m.stretch(t.at, hours); if s >= first && s <= last { out.push((i, t.clone())) } } }
     out
 }
 
@@ -96,6 +118,24 @@ fn Model.took_page(m: Model) -> Vec<Node> {
         tool("rotate-cw", "Look again", .Go(.Settings { tab: "usage" }))
     ])]
     kids.push(limits_page(m.clone()))
+    // Each machine says how far its usage is; pin one, or leave it out of the totals.
+    if m.hubs.len() > 1 {
+        let picked = m.took_hubs()
+        let pinned = [x.clone() for x in (m.own("took/pinned") ?? "").split(",") if x != ""]
+        let chips: Vec<Node> = []
+        for label in picked {
+            let rest = [x.clone() for x in picked if x != label.clone()]
+            let on = !pinned.contains(label.clone())
+            let next_pin = if on { let all = pinned.clone(); all.push(label.clone()); std.text.join(all, ",") } else { std.text.join([x.clone() for x in pinned if x != label.clone()], ",") }
+            let next_hubs = std.text.join(rest, ",")
+            chips.push(el("div", "set took-row", [
+                words("b", "", "${m.machine(label.clone())} · ${m.hub_status(label.clone())}")
+                tool("pin", if on { "Pin $label" } else { "Unpin $label" }, .Put { spot: .Here, key: "took/pinned", value: next_pin })
+                btn(if picked.len() == 1 { "Keep" } else { "Leave out" }, "sm", .Put { spot: .Here, key: "took/hubs", value: next_hubs })
+            ]))
+        }
+        kids.push(el("div", "chips", chips))
+    }
     // Which harnesses count, where there is more than one.
     let kinds: Vec<str> = []
     for r in m.rooms { for t in r.took { if !kinds.contains(t.harness) { kinds.push(t.harness.clone()) } } }
@@ -140,6 +180,7 @@ fn Model.took_page(m: Model) -> Vec<Node> {
             el("span", "ends", side)
         } else { text("") }
     ]))
+    if m.took_hubs().any({ h => m.hub_pending(h.clone()) }) { kids.push(words("p", "warn", "Totals are partial while machines scan.")) }
     kids.push(m.columns(all, first, last, only, inks))
     if sum.calls > 0 {
         let read = sum.fresh + sum.kept + sum.put

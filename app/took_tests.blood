@@ -161,3 +161,17 @@ test "cache savings say when they are exact, partial or unavailable" {
     m.took(std.json.encode([none.clone()].to_vec()))
     assert m.says("Unavailable") && !m.says("(partial)")
 }
+
+test "each machine says how far its usage is, totals warn while scanning, and you can pin machines and keep the window" {
+    let m = eaten()?
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    let id = m.next
+    m.asked.push((id, .Spent { room: "attic/1" }))
+    assert m.says("attic") && m.says("Scanning") && m.says("Totals are partial")
+    m.reply(id, true, "[]")
+    assert m.says("Ready") && !m.says("Totals are partial")
+    m.sets("took/pinned", "attic")
+    m.sets("took/days", "7")
+    m.sets("took/by", "tokens")
+    assert m.says("7 days") && m.says("Tokens") && m.says("1.0M")
+}
