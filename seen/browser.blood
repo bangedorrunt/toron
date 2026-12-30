@@ -15,7 +15,7 @@ fn env(name: str) -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } {
 
 /// Notes put in every page a test opens, so that a failure says what the hand and the page did:
 /// also when the focus leaves a field, or the page begins anew.
-pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; window.hit = null; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; if (t === 'pointerdown') window.hit = e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; if (t === 'pointerdown') { const g = window.goal; if (g?.isConnected && !g.contains(e.target)) window.missed = 'the press on ' + (g.getAttribute?.('aria-label') || String(g.innerText || g.className || g.nodeName).slice(0, 40)) + ' fell on ' + (e.target.getAttribute?.('aria-label') || String(e.target.innerText || e.target.className || e.target.nodeName).slice(0, 40)); window.goal = null; } did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
 addEventListener('pageshow', () => did.push('pageshow ' + Math.round(performance.now())));
 let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
 addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
@@ -164,7 +164,7 @@ priv const SPOT: str = "async function spot(find) {
     if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
     // Only a descendant of the thing may lie under the pointer: an ancestor means it is cut off by a scrolling edge.
-    if (over && n.contains(over)) return x + ' ' + y
+    if (over && n.contains(over)) { window.goal = n; window.missed = ''; return x + ' ' + y }
     why = 'never free, but under ' + (over?.className || over?.tagName)
     n.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
@@ -178,14 +178,11 @@ pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
     loop {
         let (x, y) = b.spot(find)?
         b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"])?
-        if b.phone {
-            let _ = b.js("window.goal = ($find); window.hit = null")?
-            return (x, y)
-        }
+        if b.phone { return (x, y) }
         let said = ""
         for _ in 0..10 {
             said = b.js("const n = ($find), over = document.elementFromPoint($x, $y); return n && over && n.contains(over) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName)")?
-            if said == "yes" { let _ = b.js("window.goal = ($find); window.hit = null")?; return (x, y) }
+            if said == "yes" { return (x, y) }
             std.time.sleep(std.time.millis(100))
         }
         if std.time.wall_ns() - from > 15_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
@@ -201,9 +198,8 @@ pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, st
 
 /// Says at once when the last pointerdown fell outside the thing we aimed at.
 pub fn Browser.check_hit(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    if b.js("return !window.goal || window.goal.contains(window.hit)")? == "true" { return }
-    let on = b.js("return window.hit ? (window.hit.getAttribute?.('aria-label') || String(window.hit.innerText || window.hit.className || window.hit.nodeName).slice(0, 40)) : 'nothing'")?
-    b.stops("the press on $find fell on $on")?
+    let missed = b.js("return window.missed || ''")?
+    if missed != "" { b.stops("$missed ($find)")? }
 }
 
 /// Presses where nothing but the shade behind a menu lies.
