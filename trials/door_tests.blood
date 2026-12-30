@@ -25,6 +25,18 @@ priv fn door_tool(port: u16, key: str, id: u64, name: str, args: str) -> (u64, s
     door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}")?
 }
 
+/// One `turn` call; when the door says it is starting anew, call again, at most three times.
+/// A 200 with nothing behind it is always a failure, right away.
+priv fn door_turn(port: u16, key: str, mut id: u64) -> (u64, str) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    for _try in 0..3u64 {
+        let (code, said) = door_tool(port, key, id, "turn", "{}")?
+        if code == 200 && said == "" { fail broken("at first it hears: $code $said") }
+        if !said.contains("call turn again") { return (code, said) }
+        id += 1
+    }
+    fail broken("the door keeps starting anew")
+}
+
 priv fn door_paid(h: House, a: u64) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } { h.paid(a) catch { _ => false } }
 
 test "a bot elsewhere leads a captain through the door, and the door keeps to its key and its cap" { provide { std.sys.Host } {
@@ -43,7 +55,7 @@ test "a bot elsewhere leads a captain through the door, and the door keeps to it
     // The bot's first look: what it can do, and that nothing waits yet.
     let (code, list) = door_call(port, key, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}") catch { _ => fail broken("the door does not answer") }
     assert code == 200 && list.contains("\"turn\"") && list.contains("\"rest\"") && list.contains("\"ask\"") && list.contains("\"answer\"")
-    let (tcode, nothing) = door_tool(port, key, 2, "turn", "{}") catch { _ => fail broken("the door does not answer") }
+    let (tcode, nothing) = door_turn(port, key, mut 2)?
     if !nothing.contains("Nothing waits for you") { fail broken("at first it hears: $tcode $nothing") }
     // You ask the captain something; the bot hears of it on its next turn.
     let ask = h.ask(.Some(1), "a door for the cat")?
