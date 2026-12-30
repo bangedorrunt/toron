@@ -307,6 +307,17 @@ test "a quote can be taken out again, stays in this browser, and a key in it sta
     assert !m.kept.quotes[0].text.contains("AKIA") && m.kept.quotes[0].text.contains("$$")
 }
 
+test "the edge map has previous and next turn buttons and shows what came of each turn" {
+    let m = some_said([("First thing", "The lamp is in the shop"), ("Second thing", "Two lamps"), ("Third thing", "All done")])?
+    let arrows = view(m).all_of("starrow")
+    assert arrows.len() == 2 && arrows[0].attr("aria-label") == .Some("Previous turn") && arrows[1].attr("aria-label") == .Some("Next turn")
+    assert arrows[0].attr("disabled") == .Some("") && arrows[1].on[0].1 == .See("ask 1")
+    let tip = view(m).all_of("tip")[0]
+    assert tip.words().contains("First thing") && tip.words().contains("The lamp is in the shop")
+    m.on(m.key("mod+alt+ArrowUp") ?? .Hush)
+    assert m.hand == "turn -1"
+}
+
 test "each of your messages has a stroke at the edge that leads there, and every message its time" {
     let m = some_said([("First thing", "Yes"), ("Second thing", "No")])?
     let all = view(m).all_of("stroke")

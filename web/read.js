@@ -9,6 +9,14 @@ const lasted = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 
 
 export function reads(root, app, move) {
   const $ = s => root.querySelector(s), $$ = s => root.querySelectorAll(s)
+  // The edge map of your messages takes arrow keys, Home, End and Escape.
+  root.addEventListener('keydown', ev => {
+    if (!ev.target.closest?.('.strokes')) return
+    const all = [...$$('.strokes .stroke')], at = all.indexOf(document.activeElement)
+    const go = ev.key === 'ArrowDown' ? all[Math.min(at + 1, all.length - 1)] : ev.key === 'ArrowUp' ? all[Math.max(at - 1, 0)] : ev.key === 'Home' ? all[0] : ev.key === 'End' ? all[all.length - 1] : null
+    if (go) { go.focus({ preventScroll: true }); ev.preventDefault() }
+    else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
+  }, true)
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
