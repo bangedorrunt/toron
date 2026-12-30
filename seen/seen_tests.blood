@@ -762,3 +762,35 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
     b.waits("document.querySelector('.pane') && document.body.innerText.includes('$$ cargo test limit')")?
     b.picture("run")?
 } }
+
+test "closing the panel gives the focus back to where it came from" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let button = named("Crew, changes, mail")
+    let tab = "document.querySelector('.beside .tabs button')"
+    b.opens("Limit public search")?
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(tab)?
+    b.waits("document.activeElement === $tab")?
+    // Close with the x: focus goes back to the button that opened it.
+    b.press("document.querySelector('.beside [aria-label=Close]')")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $button")?
+    // Open again, step into a tab, close with Escape: focus goes back to the button.
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(tab)?
+    b.types("\u{E00C}")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $button")?
+    // Closing while you write in the box leaves the focus in the box.
+    let box = "document.querySelector('.comp textarea')"
+    b.press(box)?
+    b.types("a word")?
+    b.waits("document.activeElement === $box")?
+    b.press(button)?
+    b.waits("document.querySelector('.beside .tabs')")?
+    b.press(box)?
+    b.types(" more")?
+    b.press("document.querySelector('.beside [aria-label=Close]')")?
+    b.waits("!document.querySelector('.beside .tabs') && document.activeElement === $box")?
+} }
