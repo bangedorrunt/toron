@@ -564,19 +564,17 @@ priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {
     let (plus, minus) = r.size(t)
     let unsent = m.unsent(r, t)
     let sample = RowSample {
-        badge: badge_of(m, r.hub.clone(), r.id, r.name.clone())
-        project: r.name.clone()
+        hub: r.hub.clone(), id: r.id, project: r.name.clone()
         captain: if seat is .Some(s) { r.world.seats[s].name.clone() } else { "" }
         model: if seat is .Some(s) { m.model_words(r.hub, core.bare(r.world.seats[s].model)) } else { "" }
-        changes: if plus + minus > 0 { lines_of(plus, minus) } else { text("") }
+        plus, minus
         machine: if r.hub != "" { m.machine(r.hub) } else { "" }
         age: if row_has(l.clone(), "age") && !(how is .Done && mark != "") { ago(m.now, r.moved(t)) } else { "" }
         title: m.title(r, t)
         pin: note.pin
-        stand
-        unsent: if unsent != "" { el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)]) } else { text("") }
     }
-    let kids = row_body(m, l, sample)
+    let unsent_node = if unsent != "" { el("div", "unsent", [icon("pencil"), words("span", "grow cut", unsent)]) } else { text("") }
+    let kids = row_body(m, l, sample, stand, unsent_node)
     let on: Vec<(str, Msg)> = [
         ("click", if m.choosing { .Choose { place: place.clone(), range: false } } else { .Go(place.clone()) })
         ("mod+click", .Choose { place: place.clone(), range: false })

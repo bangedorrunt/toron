@@ -244,6 +244,8 @@ export function listen(root, app) {
       if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
       return
     }
+    // Space on a focused part of a thread row lifts or drops it, whether or not it was clicked first.
+    if (ev.key === ' ' && ev.target.closest?.('[data-row-chip]') && app.event('rowspace', ev.target)) return ev.preventDefault()
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()

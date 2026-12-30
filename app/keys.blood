@@ -180,9 +180,6 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
     }
     if m.at is .Settings { .. } && m.sift == "" {
-        if (key == " " || key == "Space") && m.row_at != "" {
-            return if m.row_lift == "" { .Some(.RowLift) } else { .Some(.RowLet) }
-        }
         if m.row_lift != "" {
             let item = m.row_lift.clone()
             let l = m.row_layout()

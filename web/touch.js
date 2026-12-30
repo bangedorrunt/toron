@@ -403,12 +403,16 @@ export function moves(root, app) {
       }
       to.querySelector('.row-lane-chips')?.insertBefore(mark, chips[at] ?? null)
     }
-    const end = () => {
+    const end = (cancelled = false) => {
       removeEventListener('pointermove', move)
+      removeEventListener('keydown', escape, true)
       chip.classList.remove('dragging')
       mark.remove()
-      if (lane) app.event('rowdrop', chip, lane + ':' + at)
+      if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
     }
+    const escape = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(true) } }
     addEventListener('pointermove', move)
-    addEventListener('pointerup', end, { once: true })
+    addEventListener('pointerup', () => end(false), { once: true })
+    addEventListener('pointercancel', () => end(true), { once: true })
+    addEventListener('keydown', escape, true)
   })
