@@ -220,7 +220,11 @@ test "the machine pin is set through Put like the other settings" {
     m.out = []
     assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
     m.on(.Put { spot: .Every, key: "machine_pin", value: "attic" })
-    assert m.own("machine_pin") == .Some("attic") && m.machine_pins() == ["attic"]
+    // What the hub says counts, not a copy held in this browser.
+    let s = m.hubs[0].state.clone() ?? return
+    s.marks = [core.Mark { key: core.set_key(0, "machine_pin"), value: "=den" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.machine_pins() == ["den"]
     assert m.out.any({ o => o.path == "mark" && (o.body ?? "").contains("machine_pin") })
 }
 

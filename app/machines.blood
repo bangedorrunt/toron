@@ -24,7 +24,7 @@ priv fn stands(m: Model, x: core.Reached) -> (str, str, str, str) {
 priv fn state_of(m: Model, x: core.Reached) -> Node { let (class, picture, word, _) = stands(m, x); el("span", "st $class", [if class == "run" { icon(picture, "spin") } else { icon(picture) }, text(word)]) }
 
 /// The machines kept on top, the same here and on the usage page.
-pub fn Model.machine_pins(m: Model) -> Vec<str> { [x.clone() for x in (m.own("machine_pin") ?? "").split(",") if x != ""] }
+pub fn Model.machine_pins(m: Model) -> Vec<str> { [x.clone() for x in (m.there("", 0, "machine_pin") ?? "").split(",") if x != ""] }
 
 /// The machine this page comes from, then the others.
 fn machines_page(m: Model) -> Vec<Node> {

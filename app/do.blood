@@ -186,6 +186,12 @@ pub enum Msg {
     Took { slot: Slot, on: str }
     Rail { harness: str }
     Sift { text: str }
+    /// Open and select the settings search field.
+    SettingsSearch
+    /// Step through the settings search results, or open the one you are at.
+    SiftAlong { by: i64 }
+    SiftAt { at: u64 }
+    SiftGo
     /// Waits for a key for a command, and the key that came.
     Hear { id: str }
     Heard { key: str }
@@ -856,7 +862,23 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             }
         }
         .Rail(harness) => { m.rail = harness; m.sift = "" }
-        .Sift(text) => m.sift = text
+        .SettingsSearch => { m.go(.Settings { tab: "", room: "" }); m.hands("see settings search") }
+        .Sift(text) => { m.sift = text; m.sift_at = 0 }
+        .SiftAlong(by) => {
+            let all = m.sift_rows().len()
+            if all > 0 { m.sift_at = (((m.sift_at.to_i64() + by) % all.to_i64() + all.to_i64()) % all.to_i64()).to_u64(); m.hands("see settings search result") }
+        }
+        .SiftAt(at) => { m.sift_at = at; m.hands("see settings search result") }
+        .SiftGo => {
+            let rows = m.sift_rows()
+            if m.sift_at < rows.len() {
+                let (tab, _) = rows[m.sift_at].clone()
+                m.sift = ""
+                m.sift_at = 0
+                m.go(.Settings { tab: tab.clone(), room: "" })
+                m.hands("see settings search result")
+            }
+        }
         .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }
         .Heard(key) => {
             let id = m.hears.clone() ?? return
@@ -870,11 +892,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 if !(key.starts_with("gave/") && value == "") { let v = if key.starts_with("gave/") { "${std.num.min(std.num.max(std.text.parse_u64(value) ?? 320u64, 16u64), 640u64)}" } else { value.clone() }; m.kept.set.push(core.Mark { key, value: v }) }
             }
             // A key is kept by one project, and no other has it.
-            .Every => if key == "servers" && secret_in(value) is .Some(_) { m.word = "Keys belong to a project. Keep this one in its settings, and name it here with a dollar sign in front." } else {
-                m.kept.set.retain({ s => s.key != key })
-                m.kept.set.push(core.Mark { key: key.clone(), value: value.clone() })
-                for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) }
-            }
+            .Every => if key == "servers" && secret_in(value) is .Some(_) { m.word = "Keys belong to a project. Keep this one in its settings, and name it here with a dollar sign in front." } else { for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) } }
             .Hub(hub) => { m.put(hub, 0, key, if value == "" { .None } else { .Some(value) }); if key.ends_with("/path") { m.wish(hub, .Have) } }
             .Project(room) => {
                 let text = value
