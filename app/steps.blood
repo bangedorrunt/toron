@@ -172,6 +172,7 @@ priv fn Model.step(m: Model, r: Room, a: Act, far: str) -> Node {
     let kids: Vec<Node> = [el("summary", "", [icon(if s.bad { "x" } else { picture_of(s.name) }, if s.bad { "bad" } else { "" }), el("span", "grow cut", [words("b", "", verb(s.name)), text(" ${about(s.given)}")]), took])]
     if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
     // What it changed is one press away, once it is there to be seen.
+    if !runs && !s.bad { for f in edited(s.given) { if r.has_change(f) { kids.push(el("button", "row to", [icon("file-diff"), words("span", "grow cut", "What changed in $f")]).when("click", .Change(f.clone()))) } } }
     let out: Option<str> = if s.text != "" { .Some(s.text.clone()) } else if runs && far != "" { .Some(far.clone()) } else { .None }
     if out is .Some(body) {
         let h = gave_height(m, s.id)
