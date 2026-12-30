@@ -628,13 +628,19 @@ fn Model.look_limits(mut m: Model) {
 /// Keeps the newer reading of each harness and account; an older answer never replaces it.
 fn Model.limits_put(mut m: Model, all: Vec<core.SubLimits>) {
     let had = m.limits.clone()
-    for one in all {
+    let out: Vec<core.SubLimits> = []
+    for one in all.clone() {
         let key = core.limit_key(one.clone())
         let i: u64 = 0
         while i < had.len() && core.limit_key(had[i].clone()) != key { i += 1 }
-        if i < had.len() { if one.at > had[i].at { m.limits[i] = one.clone() } }
-        else { m.limits.push(one.clone()) }
+        if i < had.len() && had[i].at > one.at { out.push(had[i].clone()) } else { out.push(one.clone()) }
     }
+    let newest = 0i64
+    for x in all { if x.at > newest { newest = x.at } }
+    for old in had {
+        if old.at > newest && !out.any({ x => core.limit_key(x.clone()) == core.limit_key(old.clone()) }) { out.push(old.clone()) }
+    }
+    m.limits = out
 }
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
