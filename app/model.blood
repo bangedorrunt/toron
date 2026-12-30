@@ -413,6 +413,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         // What is over by now is no news.
         if s.at >= m.rooms[i].news { let _ = m.rooms[i].told.over(s.world); m.rooms[i].news = s.at }
         m.tidy(s.at)
+        m.refile()
         return true
     }
     if m.rooms[i].odd { m.rooms[i].torn = true; return true }
@@ -724,6 +725,7 @@ pub fn Model.polled(mut m: Model, path: str, text: str) {
             m.rooms[i].takes(w, times, m.now)
             for text in over { m.dones.push(["${m.rooms[i].name}", text.clone()]) }
         }
+        m.refile()
         return
     }
     if path.ends_with("/now") {

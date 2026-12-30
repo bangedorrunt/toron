@@ -3,7 +3,7 @@
 namespace app
 
 @derive(Eq, std.Json)
-pub struct Quote { pub to: To, pub of: str, pub text: str, pub remark: str = "" }
+pub struct Quote { pub to: To, pub of: str, pub text: str, pub remark: str = "", pub path: str = "", pub program: u64 = 0, pub from: u64 = 0, pub to_line: u64 = 0, pub excerpt: str = "" }
 
 /// More than that is no quote.
 priv const QUOTE_MOST: u64 = 4000
@@ -43,20 +43,100 @@ fn Model.whole(m: Model, to: To) -> str {
     std.text.join(parts, "\n\n")
 }
 
-/// The quotes over a field.
+/// The range label of a review quote on lines `from` to `to`.
+fn quote_range(quote: Quote) -> str {
+    if quote.from == 0 { return "" }
+    if quote.from == quote.to_line { "L${quote.from}" } else { "L${quote.from} to L${quote.to_line}" }
+}
+
+/// The quotes over a field, file remarks grouped under their file with range labels and quoted lines.
 fn Model.cites(m: Model, to: To) -> Vec<Node> {
     let out: Vec<Node> = []
+    let last_file = ""
     for i in 0..m.kept.quotes.len() {
         let q = m.kept.quotes[i]
         if q.to != to { continue }
+        if q.path != "" && q.path != last_file {
+            last_file = q.path.clone()
+            out.push(el("div", "cite-file", [words("span", "cut", q.path.clone())]))
+        }
+        let label = quote_range(q.clone())
         let field = El { tag: "input", attrs: [("autocomplete", "off"), ("placeholder", "What about it?"), ("aria-label", "What about it?"), ("value", q.remark.clone())], on: [("input", .Remark { i, text: "" }), ("Enter", .Send(to.clone()))] }
-        out.push(el("div", "cite", [
-            el("button", "said cut", [icon("text-quote"), words("span", "cut", first_line(q.text))]).with("title", "Where it stands").when("click", .See(q.of.clone()))
+        let excerpt: Vec<Node> = []
+        if q.excerpt != "" { excerpt.push(el("pre", "cite-diff", [words("code", "", q.excerpt.clone())])) }
+        let kids: Vec<Node> = [
+            el("button", "said cut", [icon("text-quote"), words("span", "cut", if label != "" { "$label · ${first_line(q.text)}" } else { first_line(q.text) })]).with("title", "Where it stands").when("click", .See(q.of.clone()))
             .El(field)
             tool("x", "Without this quote", .Unquote(i))
-        ]).keyed("cite${q.of} ${q.text.len()}"))
+        ]
+        for n in excerpt { kids.push(n.clone()) }
+        out.push(el("div", "cite", kids).keyed("cite${q.of} ${q.text.len()}"))
     }
     out
+}
+
+/// The quoted lines of a file quote, as rows of `+`, `-` or ` ` with their text.
+fn quote_lines(excerpt: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in excerpt.split("\n") {
+        if l == "" || l.starts_with("@@") || l.starts_with("```") { continue }
+        out.push(l.clone())
+    }
+    out
+}
+
+/// The line number of diff row `row` in `patch`, on the side it belongs to.
+fn quote_line_of(patch: str, row: u64) -> u64 {
+    let at = row
+    for f in files_of(patch) {
+        if at < f.rows.len() { let l = f.rows[at]; return if l.kind == "minus" { l.old } else { l.new } }
+        at -= f.rows.len()
+    }
+    0
+}
+
+/// Whether the rows of `patch` for `path` hold `wanted`, and where its lines stand now.
+fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
+    let rows: Vec<Row> = []
+    let seen = false
+    for f in files_of(patch) {
+        if f.path == path { rows = f.rows.clone(); seen = true; break }
+    }
+    if !seen || wanted.is_empty() { return .None }
+    for i in 0..rows.len() {
+        if i + wanted.len() > rows.len() { break }
+        let same = true
+        for k in 0..wanted.len() {
+            let r = rows[i + k]
+            let want = wanted[k]
+            if r.kind == "gap" || want.len() < 2 || r.text != want[1..] || (if want.starts_with("+") { r.kind != "plus" } else if want.starts_with("-") { r.kind != "minus" } else { r.kind != "same" }) { same = false; break }
+        }
+        if same {
+            let a = rows[i]
+            let z = rows[i + wanted.len() - 1]
+            return .Some((if a.kind == "minus" { a.old } else { a.new }, if z.kind == "minus" { z.old } else { z.new }))
+        }
+    }
+    .None
+}
+
+/// Follows waiting file remarks when a refreshed patch moves their lines, and drops those the patch removed.
+fn Model.refile(mut m: Model) {
+    let kept: Vec<Quote> = []
+    let dropped = 0u64
+    for q in m.kept.quotes {
+        if q.path == "" { kept.push(q.clone()); continue }
+        let .Thread { room, .. } = q.to else { kept.push(q.clone()); continue }
+        let r = m.room_of(room)
+        if q.program >= r.world.programs.len() { dropped += 1; continue }
+        let wanted = quote_lines(q.excerpt.clone())
+        if find_excerpt(r.world.programs[q.program].patch, q.path.clone(), wanted.clone()) is .Some((from, to)) {
+            let range = if from == to { "L$from" } else { "L$from to L$to" }
+            kept.push(Quote { text: "$range\n\n```diff\n${q.excerpt}\n```", from, to_line: to, ..q.clone() })
+        } else { dropped += 1 }
+    }
+    m.kept.quotes = kept
+    if dropped > 0 { m.did(Undone { what: "${if dropped == 1 { "1 waited remark" } else { "$dropped waited remarks" }} on lines that are gone", until: 0 }) }
 }
 
 /// The parts of what you sent: a quote, and what follows it.

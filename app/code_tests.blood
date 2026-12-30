@@ -12,6 +12,8 @@ priv fn altered(patch: str) -> Model fails { std.json.Bad } {
 priv fn Model.last(m: Model) -> Out { m.out[m.out.len() - 1].clone() }
 
 /// What an attribute says anywhere on the page.
+priv fn texts_of(n: Node) -> str { match n { .Text(t) => t.clone(), .El(e) => { let s = ""; for k in e.kids { s.push(texts_of(k)) }; s } } }
+
 priv fn said_by(n: Node, name: str) -> str { match n { .Text(_) => "", .El(e) => { let s = if e.attr(name) is .Some(v) { "$v\n" } else { "" }; for k in e.kids { s.push(said_by(k, name)) }; s } } }
 
 priv const TWO: str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -3,4 +3,5 @@\n three\n-four\n+4\n+4.5\n five\n six\n@@ -20,3 +21,3 @@\n twenty\n-one\n+1\n end\n\\ No newline at end of file\ndiff --git a/tests/a_test.rs b/tests/a_test.rs\nnew file mode 100644\n--- /dev/null\n+++ b/tests/a_test.rs\n@@ -0,0 +1 @@\n+check\n"
@@ -330,3 +332,28 @@ test "what stands beside a thread is as wide as you draw it, or takes the whole 
     assert m.root("class") == "app panel in"
 }
 
+
+test "waiting remarks are grouped by file with range labels, follow moving lines and drop when they are gone" {
+    let m = altered(TWO)?
+    let here = To.Thread { room: "1", ask: 0 }
+    m.on(.Line { program: 0, row: 3, range: false })
+    m.on(.Line { program: 0, row: 4, range: true })
+    m.on(.Draft { to: .Line { room: "1", program: 0, row: 3, last: 4 }, text: "Say what this is" })
+    m.on(.Collect(.Line { room: "1", program: 0, row: 3, last: 4 }))
+    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].path == "src/a.rs"
+    assert quote_range(m.kept.quotes[0]) == "L4 to L5" && m.kept.quotes[0].excerpt == "+4\n+4.5"
+    let cites = m.cites(here)
+    let files: Vec<str> = []
+    for n in cites { let c = said_by(n, "class"); if c.starts_with("cite-file") { files.push(c) } }
+    let texts = ""
+    for n in cites { texts.push(texts_of(n)) }
+    assert files.len() == 1 && texts.contains("src/a.rs") && texts.contains("L4 to L5")
+    // A refreshed patch that inserts a line above shifts the quoted range, keeping the remark.
+    m.rooms[0].world.programs[0].patch = std.text.replace(TWO, " three\n-four\n+4", " three\n-four\n+zero\n+4")
+    m.refile()
+    assert m.kept.quotes.len() == 1 && quote_range(m.kept.quotes[0]) == "L5 to L6" && m.kept.quotes[0].remark == "Say what this is"
+    // A patch that takes the quoted lines away drops the waiting remark.
+    m.rooms[0].world.programs[0].patch = std.text.replace(TWO, "+4\n+4.5", "")
+    m.refile()
+    assert m.kept.quotes.is_empty()
+}
