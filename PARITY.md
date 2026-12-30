@@ -83,7 +83,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | Voices from a service, or from large models on your machine | left out | costs money, or needs a big download | ReadAloudSettingsSection |  |
 | What it changed, file by file with counts | there |  | ChangedFiles | “a patch reads as its files” |
 | What there is to know beside a thread | there |  | ThreadDetailsCard | “beside a thread stands what you chose, and nothing at all when you chose nothing” |
-| How full its memory is | there |  | Context window | “what an agent thinks shows where you want it, and how full its memory is” |
+| How full its memory is | there | the memory bar turns amber at 80 percent and red at 90 percent | Context window | “what an agent thinks shows where you want it, and how full its memory is”<br>“the memory bar turns amber at 80 percent and red at 90 percent” |
 | At a limit: who waits, until when, who takes over | there, its own way | goes on by itself, with a model you named | UsageLimitRecoveryBanner | “a stand-in goes on for a crew that is at its limit, and nobody is stuck”<br>“a stand-in goes on where a limit stopped a model, and only one that you named” |
 | What stands in the way of a project | there |  | ThreadErrorBanner | “when no pane opens, the thread says what is in the way until one does” |
 | How long it has been at it, while it works | there |  | AgentElapsed | “each of your messages has a stroke at the edge that leads there, and every message its time” |
