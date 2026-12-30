@@ -65,7 +65,7 @@ priv fn readable(pat: str) -> Option<str> {
             if j >= pat.len() { return .None }
             let cls = ""
             let k = i + 1
-            while k < j { if pat.byte(k) == '[' && pat.byte(k - 1) != '\\' { cls.push("\\[") } else if pat[k..].starts_with("\\b") { cls.push("\\x08"); k += 2; continue } else { cls.push(pat[k..k + found_scalar(pat.byte(k))].clone()) }; k += found_scalar(pat.byte(k)) }
+            while k < j { if pat.byte(k) == '\\' && k + 1 < j { let one = pat[k..k + 2].clone(); cls.push(if one == "\\b" { "\\x08" } else { one }); k += 2; continue }; if pat.byte(k) == '[' { cls.push("\\[") } else { cls.push(pat[k..k + found_scalar(pat.byte(k))].clone()) }; k += found_scalar(pat.byte(k)) }
             out.push("[$cls]")
             atom = true
             quant = false
