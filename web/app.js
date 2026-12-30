@@ -185,7 +185,7 @@ export async function open(wasm, root, out, broke) {
       e.page_clock(app, Date.now())
       const at = target && place(root, target)
       if (target && !at) return false
-      const took = !!lend([name, JSON.stringify(at ?? []), value], (p, n, q, m) => e.page_event(app, p, n, q, m, caret))
+      const took = !!lend([name, JSON.stringify(at ?? []), value], (...a) => e.page_event(app, ...a, caret))
       if (took) { const words = read(e.page_copies(app)); if (words) page.copy?.(words); flush(); soon() }
       return took
     },
