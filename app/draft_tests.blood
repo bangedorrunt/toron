@@ -184,12 +184,14 @@ test "words of a link stand in a new thread and go nowhere, without what you cou
 
 test "a number opens the thread that shows it while its key is held" {
     let m = started("One")?
-    for n in ["Two", "Three"] { m.on(.New); m.types(.New, n); m.sent(3000)? }
+    for n in ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"] { m.on(.New); m.types(.New, n); m.sent(3000)? }
     let all = m.row_places()
     m.on(m.key("hold") ?? .Hush)
     assert stands_there(view(m), { e => e.tag == "kbd" && read_all(.El(e.clone())).trim() == "2" }) is .Some(_)
     m.on(m.key("mod+2") ?? .Hush)
-    assert m.at == all[1] && m.key("mod+9") is .None
+    assert m.at == all[1] && m.key("mod+9") is .Some(_)
+    m.on(m.key("mod+9") ?? .Hush)
+    assert m.at == all[8]
     m.on(m.key("lift") ?? .Hush)
     assert m.numbers.is_empty() && m.key("lift") is .None
 }

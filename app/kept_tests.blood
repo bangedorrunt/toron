@@ -27,9 +27,24 @@ test "the list has what needs you first, then what is at work, then the newest, 
     assert m.listed() == ["At work", "Newer and done", "Old and done"]
     m.on(.Put { spot: .Here, key: "order", value: "new" })
     assert m.listed() == ["Newer and done", "At work", "Old and done"]
+    // A newer thread of another project leads by time, but not when ordered by project.
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    assert m.feed("2 @0")
+    assert m.feed("2 ${std.json.encode(core.Snapshot { by: "toron", at: 7000, world: core.World.new() })}")
+    m.log("2", 7000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    m.log("2", 7000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "In quay", after: [] })
+    assert m.listed()[0] == "In quay"
+    m.on(.Put { spot: .Here, key: "order", value: "project" })
+    assert m.listed()[0] == "Newer and done" && m.listed()[m.listed().len() - 1] == "In quay"
     // One that you keep on top stays there, whatever the order.
-    m.marked([("1/0/pin", "yes")])
-    assert m.listed()[0] == "Old and done"
+    let s = state(["lantern", "quay"])
+    s.marks = [core.Mark { key: "1/0/pin", value: "yes" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.listed()[0] == "Old and done"
+    // So does pinning a whole project, even when the other one has a newer thread.
+    s.marks = [core.Mark { key: "1/set/pin", value: "=yes" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.listed().contains("In quay")
+    m.on(.Put { spot: .Here, key: "order", value: "new" })
+    assert m.listed()[0] == "Newer and done"
 }
 
 test "a thread gets the name that you give it, and its first words again when you take that back" {
