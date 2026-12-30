@@ -131,3 +131,14 @@ test "a hidden markdown preview is found and copied once" {
     let h = html_of("```md\n# Skill\nhello\n```", "", [], "", 3)
     assert Bare.of(h).text.split("hello").len() == 2 && written_as(h).split("hello").len() == 2
 }
+
+test "a file chip carries its resolved path, and opens the diff or the chosen editor" {
+    let h = html_of("See `src/a.rs:7` and [README.md](/x/.toron/files/README.md)", "p/1", THERE.to_vec())
+    assert if h.contains("data-full=\"p/1/files/README.md\"") { "ok" } else { h[std.text.find(h, "README.md") ?? 0..] } == "ok"
+    let m = some_said([("Do", "Done")])?
+    m.on(.Put { spot: .Here, key: "editor", value: "zed" })
+    m.on(.Edit("src/a.rs:7"))
+    assert m.hand == "go zed://file/src/lantern/src/a.rs:7"
+    m.on(.Change("src/a.rs"))
+    assert m.panel && m.tab == .Changes && m.chose_change == "src/a.rs"
+}

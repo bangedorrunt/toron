@@ -76,6 +76,38 @@ function pictured(table) {
   return new Promise(go => sheet.toBlob(go, 'image/png'))
 }
 
+/// The file chip's own menu, by right click, ContextMenu or Shift+F10.
+export function file_menu(root, app, b, x, y) {
+  root.querySelector('.menu.fmenu')?.remove()
+  const path = b.dataset.file, full = b.dataset.full || path, base = b.dataset.base || ''
+  const rel = full.replace(/^.*\/files\//, '').replace(/:\d+$/, '')
+  const raw = `${base}/raw?at=${encodeURIComponent(rel)}&keep`
+  const download = () => { const a = Object.assign(document.createElement('a'), { href: raw, download: rel.split('/').pop() }); document.body.append(a); a.click(); a.remove() }
+  const copy_file = () => fetch(raw).then(r => r.blob()).then(blob => navigator.clipboard?.write?.([new ClipboardItem({ [blob.type || 'application/octet-stream']: blob })])).catch(() => {})
+  const items = [
+    ['Copy relative path', () => navigator.clipboard?.writeText(path)],
+    ['Copy full path', () => navigator.clipboard?.writeText(full)],
+    ['Download', download],
+    ['Copy file', copy_file],
+    ['Open diff', () => app.event('diff', null, path)],
+    ['Open in editor', () => app.event('edit', null, path)],
+  ]
+  const menu = document.createElement('div')
+  menu.className = 'menu fmenu'; menu.setAttribute('role', 'menu')
+  menu.style.left = `${x}px`; menu.style.top = `${y}px`
+  for (const [label, go] of items) {
+    const item = document.createElement('button')
+    item.className = 'row'; item.setAttribute('role', 'menuitem'); item.textContent = label
+    item.addEventListener('click', () => { menu.remove(); go() })
+    menu.append(item)
+  }
+  root.append(menu)
+  const shut = ev => { if (!menu.contains(ev.target)) { menu.remove(); removeEventListener('pointerdown', shut, true); removeEventListener('keydown', key, true) } }
+  const key = ev => { if (ev.key === 'Escape') shut({ target: null }) }
+  addEventListener('pointerdown', shut, true); addEventListener('keydown', key, true)
+  return menu
+}
+
 export function says(root, app) {
   const done = b => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200) }
   const does = {
@@ -100,7 +132,20 @@ export function says(root, app) {
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
     else app.event('open', null, '#thread=' + b.dataset.thread)
   }, true)
-  root.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() } }, true)
+  root.addEventListener('contextmenu', ev => {
+    const b = ev.target.closest?.('.md .ref[data-file]')
+    if (!b) return
+    ev.preventDefault(); ev.stopImmediatePropagation()
+    const r = b.getBoundingClientRect()
+    file_menu(root, app, b, ev.clientX || r.left, ev.clientY || r.bottom)
+  }, true)
+  root.addEventListener('keydown', ev => {
+    if (ev.key === 'ContextMenu' || ev.shiftKey && ev.key === 'F10') {
+      const b = ev.target.closest?.('.md .ref[data-file]')
+      if (b) { ev.preventDefault(); ev.stopImmediatePropagation(); const r = b.getBoundingClientRect(); file_menu(root, app, b, r.left, r.bottom); return }
+    }
+    if (ev.key === 'Enter' && ev.target.matches?.('[role=link][data-file], [role=link][data-thread]')) { ev.target.click(); ev.preventDefault(); ev.stopPropagation() }
+  }, true)
 
   document.addEventListener('copy', ev => {
     const s = chosen(app)

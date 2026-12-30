@@ -244,6 +244,8 @@ pub enum Msg {
     /// One line that an answer gave, run the same way; and a file that one named.
     RunLine { line: str }
     Ref { said: str }
+    /// Open a file named in an answer in the editor the person chose.
+    Edit { path: str }
     Remove { room: str }
     Forget { hub: str }
     /// About another machine, and by which addresses it is reached.
@@ -856,6 +858,14 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
         .Download { text } => m.hands("download $text")
+        .Edit(path) => {
+            let (room, _) = m.about()
+            let i = { let k: Option<u64> = try std.text.find(path, ":"); k } ?? path.len()
+            let clean = path[..i].clone()
+            let line = if i < path.len() { std.text.parse_u64(path[i + 1..]) ?? 0 } else { 0 }
+            let at = m.editor_at(m.room_of(room), clean, line)
+            if at != "" { m.hands("go $at") }
+        }
         .Ref(said) => {
             let (room, _) = m.about()
             let i = if { let i: Option<u64> = try std.text.rfind(said, ":"); i } is .Some(i) { i } else { said.len() }
