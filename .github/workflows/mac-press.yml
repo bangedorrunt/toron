@@ -4,8 +4,9 @@ on: { push: { branches: ["claude/**"], paths: [".github/workflows/mac-press.yml"
 permissions: { contents: read }
 jobs:
   press:
+    if: false
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood 0.0.19
@@ -17,10 +18,10 @@ jobs:
       - run: brew install llvm lld
       - run: tools/mac.sh /tmp/toron.app
       - run: mkdir /tmp/look; for i in $(seq 1 18); do osascript -l JavaScript tools/mac.js /tmp/toron.app /tmp/look || echo "BAD round $i"; done
-        timeout-minutes: 32
+        timeout-minutes: 40
   door:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood 0.0.19
@@ -30,6 +31,6 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg fetch
       - run: blood build daemon -o /tmp/toron
-      - run: for i in $(seq 1 25); do TORON=/tmp/toron blood test trials --release -k "a bot elsewhere leads a captain through the door" --timeout 300 || echo "BAD door $i"; done
-        timeout-minutes: 32
-# run 5
+      - run: for i in $(seq 1 45); do TORON=/tmp/toron blood test trials --release -k "a bot elsewhere leads a captain through the door" --timeout 300 || echo "BAD door $i"; done
+        timeout-minutes: 40
+# run 6
