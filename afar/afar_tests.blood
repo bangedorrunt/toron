@@ -192,6 +192,7 @@ test "of two windows of one browser each keeps what you type there, and both kno
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press(field)?
     s.b.types("typed there")?
+    s.b.waits("$field.value === 'typed there'")?
     let second = s.b.turns(first)?
     s.b.press(field)?
     s.b.types("typed here")?
@@ -206,9 +207,8 @@ test "of two windows of one browser each keeps what you type there, and both kno
     let _ = s.b.turns(first)?
     s.b.press("document.querySelector('.comp .go')")?
     s.b.waits("$field.value === '' && document.querySelector('.chat').innerText.includes('typed here')")?
+    // It opens where you last went, which was the new thread.
     s.b.goes(address(s.app, false))?
-    s.b.waits("$field?.value === ''")?
-    s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.waits("$field?.value.startsWith('typed there')")?
 } }
 

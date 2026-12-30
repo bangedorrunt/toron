@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Colors, fonts and keys of your own, others at night, themes of VS Code, 12 or 24 hours, and a sound if you want one.
 - What an agent writes shows while it writes it, each paragraph once it is whole, or only when all of it is there.
 
+### Changed
+- toron asks git each thing once, however many agents have changes on the way, so that many at once get more done.
+
 ### Fixed
 - A page whose line to toron broke goes on where it was, and is no longer sent the whole history of each project again.
 - A press in a project with a long past is answered at once: a page copied the whole project for each, several times over.

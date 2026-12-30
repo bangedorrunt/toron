@@ -1,0 +1,313 @@
+/// toron by the measure of t3code's own benchmark (scripts/metrics/server/server-metrics.ts): the same model with the same
+/// words at the same pace (`trials pace`), the real Claude Code, the same moments before a window and the same windows, and
+/// one client that sees it all and asks. What it weighs is what the two servers of toron take, and what the whole machine
+/// does, less what this benchmark and the model take themselves.
+///
+/// One captain stands for one thread of t3code. Its work lands on main, after its check; there each thread has a folder of
+/// its own, and a checkpoint is made of it.
+namespace trials
+
+pub const BENCH: str = "bench TORON OUT [RUNS] [startup,rest,quiet,clients,working] [1,5,10,20]     needs tmux and Claude Code"
+
+/// The seconds that each window waits and takes, and how many captains there are, as in its full profile.
+priv const SETTLES: i64 = 15
+priv const WINDOW: i64 = 30
+priv const WARMS: i64 = 10
+priv const QUIET: [u64; 4] = [0, 5, 10, 20]
+
+/// What was taken in one window: of one processor by toron's servers, their wake-ups and memory; and by all of it, with
+/// what each harness, pane and hook takes.
+@derive(std.Json)
+pub struct Weighed { cpu: f64 = 0.0, wakes: f64 = 0.0, rss: f64 = 0.0, peak: f64 = 0.0, all_cpu: f64 = 0.0, all_memory: f64 = 0.0 }
+@derive(std.Json)
+pub struct Times { n: u64 = 0, median: i64 = 0, p90: i64 = 0 }
+@derive(std.Json)
+pub struct Worked { captains: u64, per_minute: f64, to_model: Times, end: Times, turn: Times, took: Weighed }
+@derive(std.Json)
+pub struct Held { captains: u64, took: Weighed }
+/// Three clients that come at once, and what each was sent until it had all.
+@derive(std.Json)
+pub struct Came { ms: f64 = 0.0, bytes: u64 = 0 }
+@derive(std.Json)
+pub struct Ready { page: f64 = 0.0, project: f64 = 0.0 }
+@derive(std.Json)
+pub struct Bout { ready: Ready = Ready {}, rest: Weighed = Weighed {}, quiet: Vec<Held> = [], clients: Vec<Held> = [], came: Came = Came {}, working: Vec<Worked> = [] }
+
+/// A house of toron with the real Claude Code, whose model is `trials pace`.
+priv struct Yard { h: House, script: u16 }
+
+pub fn bench(toron: str, out: str, args: Vec<str>) -> u8 needs { std.sys.Host } fails { Broken } {
+    let runs = std.text.parse_u64(at(args, 0, "5")) ?? 5
+    let only = at(args, 1, "startup,rest,quiet,clients,working").split(",")
+    let many = [std.text.parse_u64(n) ?? 1 for n in at(args, 2, "1,5,10,20").split(",")]
+    let bouts: Vec<Bout> = []
+    for n in 1..runs + 1 {
+        let b = Bout {}
+        if only.contains("startup") || only.contains("rest") {
+            let y = yard(toron)?
+            defer y.over()
+            b.ready = y.starts()?
+            if only.contains("rest") { rest(SETTLES * 1000); b.rest = y.idles() }
+        }
+        if only.contains("quiet") {
+            let y = yard(toron)?
+            defer y.over()
+            let _ = y.starts()?
+            let open: u64 = 0
+            for k in QUIET { y.greets(open, k)?; open = k; rest(SETTLES * 1000); b.quiet.push(Held { captains: k, took: y.idles() }) }
+        }
+        if only.contains("clients") {
+            let y = yard(toron)?
+            defer y.over()
+            let _ = y.starts()?
+            y.greets(0, QUIET[QUIET.len() - 1])?
+            // toron has one line that says all of it, so what it costs goes by who looks and not by how many threads.
+            let l = line(y.h.hall()?)?
+            rest(SETTLES * 1000)
+            l.hears()
+            b.clients.push(Held { captains: QUIET[QUIET.len() - 1], took: y.idles() })
+            l.hears()
+            l.close()
+            b.came = y.comes()?
+        }
+        if only.contains("working") {
+            let y = yard(toron)?
+            defer y.over()
+            let _ = y.starts()?
+            y.greets(0, many[many.len() - 1])?
+            for k in many { b.working.push(y.works(k)?) }
+        }
+        say("$n: ${std.json.encode(b)}")
+        bouts.push(b)
+        write(out, std.json.encode(bouts))?
+    }
+    0
+}
+
+/// As t3code's has it: one file, one commit. Nothing is up yet.
+priv fn yard(toron: str) -> Yard needs { std.sys.Host } fails { Broken } {
+    let h = House.bare(toron, "bench-")?
+    h.link("pace")?
+    let _ = runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    write("${h.repo}/README.md", "# bench\n")?
+    let _ = h.git(["add", "-A"])
+    let _ = h.git(["commit", "-qm", "init"])
+    h.panes = "tmux"
+    let y = Yard { h: h.clone(), script: free_port()? }
+    let home = "${h.top}/home"
+    let url = "http://127.0.0.1:${y.script}"
+    // In tmux, whose panes have what it was started with; Rex gives its own.
+    let path = std.text.join([p.clone() for p in (std.sys.Env.var("PATH") ?? "").split(":") if !there("$p/rex") && !there("$p/hc")], ":")
+    let env: Vec<str> = ["-i", "TORON_PATH=1", "PATH=${h.top}/bin:$path", "HOME=$home", "TERM=xterm-256color", "LANG=C.UTF-8", "TMUX_TMPDIR=${h.top}", "ANTHROPIC_BASE_URL=$url", "ANTHROPIC_API_KEY=script", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_MAX_RETRIES=0", "NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1"]
+    let _ = runs("/", [], ["mkdir", "-p", "$home/.toron"])
+    write("$home/.claude.json", "{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"customApiKeyResponses\":{\"approved\":[\"script\"],\"rejected\":[]},\"projects\":{${std.json.encode(h.repo)}:{\"hasTrustDialogAccepted\":true,\"hasCompletedProjectOnboarding\":true}}}")?
+    y.h.vars = env
+    let _ = y.h.run(["sh", "-c", "\"$$0\" pace ${y.script} \"$$1\" </dev/null >/dev/null 2>&1 &", "${h.top}/bin/trials", h.top.clone()])
+    y
+}
+priv fn Yard.over(y: Yard) needs { std.sys.Host } {
+    let _ = y.h.cmd(["app", "down"])
+    let _ = y.h.run(["tmux", "kill-server"])
+    y.h.end()
+}
+
+/// From the command until the app gives out its page, and until it has the project too.
+priv fn Yard.starts(y: Yard) -> Ready needs { std.sys.Host } fails { Broken } {
+    let from = std.time.wall_ns()
+    let _ = y.h.run(["sh", "-c", "toron up </dev/null >\"$$0/up\" 2>&1 &", y.h.top.clone()])
+    let page: f64 = 0.0
+    while std.time.wall_ns() - from < 20_000_000_000 {
+        if (try y.h.hall()) is .Ok(a) {
+            if page == 0.0 && a.says("/").0 == 200 { page = (std.time.wall_ns() - from).to_f64() / 1_000_000.0 }
+            if page > 0.0 && a.says("/p/1/world").0 == 200 { return Ready { page, project: (std.time.wall_ns() - from).to_f64() / 1_000_000.0 } }
+        }
+        rest(5)
+    }
+    fail Broken { why: "it never answers: ${read("${y.h.top}/up")}" }
+}
+priv fn House.settled(h: House, asks: Vec<u64>) -> bool needs { std.sys.Net, std.sys.Fs } {
+    let w = h.world() catch { _ => return false }
+    for a in asks { if !(w.asks[a].end is .Paid { .. }) { return false } }
+    !w.seats.any({ s => s.at is .Busy | .Called })
+}
+
+/// Captains `from` to `to`, each of whom has answered once and rests.
+priv fn Yard.greets(y: Yard, from: u64, to: u64) needs { std.sys.Host } fails { Broken } {
+    let asks: Vec<u64> = []
+    let h = y.h.now_at()
+    for i in from..to { h.tell(.Join { name: "c$i", role: .Captain, model: "claude:claude-haiku-4-5" })?; asks.push(h.ask(.Some(i + 1), "Say hello $i.")?) }
+    if !until(240_000, { => h.settled(asks) }) { fail Broken { why: "not all of $to said hello: ${y.h.status()}" } }
+}
+
+// The scale
+
+/// What all has taken until now.
+priv struct Scale { at: i64, ticks: u64, switches: u64, busy: u64, mine: u64, peak: u64 }
+/// The two servers of toron: the one of the app, and the one of its project.
+priv fn Yard.servers(y: Yard) -> Vec<u64> needs { std.sys.Host } { [p for p in y.h.pids("/toron") if !command(p).contains(" seat") && !command(p).contains(" tools") && !command(p).contains(" hook") && command(p).contains("/bin/toron ")] }
+priv fn command(p: u64) -> str needs { std.sys.Fs } { std.text.join((std.sys.Fs.read_text("/proc/$p/cmdline") ?? "").split("\u{0}"), " ") }
+/// Hundredths of a second of a processor that this process took.
+priv fn ticks(p: u64) -> u64 needs { std.sys.Fs } {
+    let said = std.sys.Fs.read_text("/proc/$p/stat") ?? return 0
+    let at = std.text.rfind(said, ") ") ?? return 0
+    let after: str = said[at + 2..].clone()
+    let x = after.split(" ")
+    if x.len() < 13 { 0 } else { (std.text.parse_u64(x[11]) ?? 0) + (std.text.parse_u64(x[12]) ?? 0) }
+}
+/// A line of a file in /proc that begins with `name`, in what it counts.
+priv fn counted(path: str, name: str) -> u64 needs { std.sys.Fs } {
+    for l in (std.sys.Fs.read_text(path) ?? return 0).split("\n") { if l.starts_with(name) { return std.text.parse_u64(l[name.len()..].trim().split(" ")[0]) ?? 0 } }
+    0
+}
+priv fn switched(p: u64) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for t in std.sys.Fs.list("/proc/$p/task") ?? [] { let f = "/proc/$p/task/${t.name}/status"; n += counted(f, "voluntary_ctxt_switches:") + counted(f, "nonvoluntary_ctxt_switches:") }
+    n
+}
+priv fn held(ps: Vec<u64>) -> u64 needs { std.sys.Fs } { let n: u64 = 0; for p in ps { n += counted("/proc/$p/status", "VmRSS:") }; n }
+/// What the whole machine was at, waiting for its disk left out.
+priv fn machine() -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    let x = [w.clone() for w in (std.sys.Fs.read_text("/proc/stat") ?? "").split("\n")[0].split(" ") if w != ""]
+    for i in [1u64, 2, 3, 6, 7] { if i < x.len() { n += std.text.parse_u64(x[i]) ?? 0 } }
+    n
+}
+priv fn Yard.scale(y: Yard) -> Scale needs { std.sys.Host } {
+    let ps = y.servers()
+    let (t, s, m) = (0u64, 0u64, ticks(std.sys.Process.pid().to_u64()))
+    for p in ps { t += ticks(p); s += switched(p) }
+    for p in y.h.pids("trials pace") { m += ticks(p) }
+    Scale { at: std.time.wall_ns(), ticks: t, switches: s, busy: machine(), mine: m, peak: held(ps) }
+}
+priv fn Yard.since(y: Yard, a: Scale) -> Weighed needs { std.sys.Host } {
+    let b = y.scale()
+    let s = (b.at - a.at).to_f64() / 1_000_000_000.0
+    // Everything whose home is this one, less the model.
+    let all: u64 = 0
+    for d in std.sys.Fs.list("/proc") ?? [] {
+        let p = std.text.parse_u64(d.name) catch { _ => continue }
+        if (std.sys.Fs.read_text("/proc/$p/environ") ?? "").contains("HOME=${y.h.top}/home") && !command(p).contains("trials pace") { all += counted("/proc/$p/smaps_rollup", "Pss:") }
+    }
+    Weighed { cpu: (b.ticks - a.ticks).to_f64() / s, wakes: (b.switches - a.switches).to_f64() / s, rss: mb(b.peak), peak: mb(std.num.max(a.peak, b.peak)), all_cpu: ((b.busy - a.busy).to_f64() - (b.mine - a.mine).to_f64()) / s, all_memory: mb(all) }
+}
+priv fn mb(kb: u64) -> f64 { kb.to_f64() * 1024.0 / 1_000_000.0 }
+/// A window in which nobody does anything.
+priv fn Yard.idles(y: Yard) -> Weighed needs { std.sys.Host } {
+    let a = y.scale()
+    for _ in 0..(WINDOW).to_u64() { rest(1000); a.peak = std.num.max(a.peak, held(y.servers())) }
+    y.since(a)
+}
+
+// The client
+
+/// One page's line to the app: it hears all, and has the project as it is by then.
+priv struct Line { fd: i32, world: core.World, got: std.bytes.Bytes, bytes: u64 }
+priv fn line(a: App) -> Line needs { std.sys.Net } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n"))
+    let _ = try std.sys.Net.set_nonblocking(fd, true)
+    Line { fd: std.os.into_raw(move fd), world: core.World.new(), got: std.bytes.Bytes.new(), bytes: 0 }
+}
+priv fn Line.close(l: Line) needs { std.sys.Net } { let _ = try std.sys.Net.close(std.os.from_raw(l.fd)) }
+/// Takes in what has come.
+priv fn Line.hears(mut l: Line) needs { std.sys.Net } {
+    let fd = std.os.from_raw(l.fd)
+    while (try std.sys.Net.recv_upto(fd, mut l.got, 65536)) is .Ok(n) && n > 0 { l.bytes += n }
+    let _ = std.os.into_raw(move fd)
+    let text = std.text.from_utf8_lossy(l.got.view_of())
+    let end = std.text.rfind(text, "\n") ?? return
+    l.got = std.bytes.Bytes.new()
+    l.got.push_str(text[end + 1..])
+    let whole: str = text[..end].clone()
+    for x in whole.split("\n") {
+        let one = x.trim()
+        if one.starts_with("1 ${core.SNAPSHOT_MARK}") { l.world = (std.json.decode<core.Snapshot>(one[2..]) ?? continue).world; l.world.count() }
+        else if one.starts_with("1 {") && (try std.json.decode<core.Entry>(one[2..])) is .Ok(e) { let _ = l.world.steps(e.all()) }
+    }
+}
+/// Three that come at once, as your devices do when your net is back.
+priv fn Yard.comes(y: Yard) -> Came needs { std.sys.Host } fails { Broken } {
+    let a = y.h.hall()?
+    let want = y.h.now_at().world()?.asks.len()
+    let from = std.time.wall_ns()
+    let (one, two, three) = (line(a)?, line(a)?, line(a)?)
+    while [one.world.asks.len(), two.world.asks.len(), three.world.asks.len()].any({ n => n < want }) {
+        one.hears(); two.hears(); three.hears()
+        if std.time.wall_ns() - from > 20_000_000_000 { fail Broken { why: "a line never has all" } }
+    }
+    let ms = (std.time.wall_ns() - from).to_f64() / 1_000_000.0
+    one.close(); two.close(); three.close()
+    Came { ms, bytes: one.bytes }
+}
+
+// At work
+
+priv struct Turn { captain: u64, text: str, sent: i64, ask: Option<u64> = .None, seen: i64 = 0 }
+
+/// So many captains have work all the time: whoever is done is asked for more at once.
+priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fails { Broken } {
+    let a = y.h.hall()?
+    let l = line(a)?
+    if !until(10_000, { => l.hears(); l.world.seats.len() > captains }) { fail Broken { why: "the line has no captains" } }
+    let read_to = l.world.asks.len()
+    let nth: u64 = 0
+    let (open, done): (Vec<Turn>, Vec<Turn>) = ([], [])
+    for i in 0..captains { nth += 1; open.push(a.sends(i, "$captains-$nth")?) }
+    let begun = now()
+    let window: Option<Scale> = .None
+    let (from, to, sampled) = (0i64, 0i64, 0i64)
+    let took = Weighed {}
+    while !open.is_empty() {
+        l.hears()
+        while read_to < l.world.asks.len() {
+            let text = l.world.asks[read_to].text.clone()
+            for i in 0..open.len() { if open[i].text == text { open[i].ask = .Some(read_to) } }
+            read_to += 1
+        }
+        for i in 0..open.len() {
+            if i >= open.len() { break }
+            let k = open[i].ask ?? continue
+            if l.world.open(k) { continue }
+            if !(l.world.asks[k].end is .Paid { .. }) { fail Broken { why: "what ${open[i].text} asked came to nothing" } }
+            done.push(Turn { seen: now(), ..open[i].clone() })
+            let who = open[i].captain
+            if to == 0 { nth += 1; open[i] = a.sends(who, "$captains-$nth")? } else { let _ = try open.remove(i) }
+        }
+        let t = now()
+        if from == 0 && t - begun >= WARMS * 1000 { window = .Some(y.scale()); from = t; sampled = t }
+        if from != 0 && to == 0 && t - sampled >= 1000 { sampled = t; if window.clone() is .Some(w) { window = .Some(Scale { peak: std.num.max(w.peak, held(y.servers())), ..w }) } }
+        if from != 0 && to == 0 && t - from >= WINDOW * 1000 { if window.clone() is .Some(w) { took = y.since(w) }; to = t }
+        for x in open { if t - x.sent > 120_000 { fail Broken { why: "${x.text} never ended: ${y.h.status()}" } } }
+        rest(2)
+    }
+    l.close()
+    // When its model was asked first for each, and when it had said the last word that this needs.
+    let (first, last): (std.Map<u64, i64>, std.Map<u64, i64>) = (std.Map.new(), std.Map.new())
+    for x in read("${y.h.top}/pace.log").split("\n") {
+        let p = std.json.decode<Paced>(x) catch { _ => continue }
+        if p.step == "work" { let _ = first.insert(p.ask, p.at) } else if p.step == "send" { let _ = last.insert(p.ask, p.ended) }
+    }
+    let (reach, end, all): (Vec<i64>, Vec<i64>, Vec<i64>) = ([], [], [])
+    for t in done {
+        if t.seen < from || t.seen > to { continue }
+        let k = t.ask ?? continue
+        reach.push((first.get(k) ?? fail Broken { why: "nobody asked the model about $k" }) - t.sent)
+        end.push(t.seen - (last.get(k) ?? fail Broken { why: "nobody sent $k" }))
+        all.push(t.seen - t.sent)
+    }
+    Worked { captains, per_minute: all.len().to_f64() * 60_000.0 / (to - from).to_f64(), to_model: times(reach), end: times(end), turn: times(all), took }
+}
+priv fn App.sends(a: App, captain: u64, word: str) -> Turn needs { std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Broken } {
+    let text = "Edit a file, bench-$word"
+    let sent = now()
+    let (code, said) = a.says("/p/1/tell", .Some(std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(captain + 1), kind: work("true"), text: text.clone(), after: [] })))
+    if code != 200 { fail Broken { why: "$text was not taken: $said" } }
+    Turn { captain, text, sent }
+}
+priv fn times(all: Vec<i64>) -> Times {
+    if all.is_empty() { return Times {} }
+    let all = all.clone()
+    all.sort()
+    // By nearest rank, as t3code's.
+    Times { n: all.len(), median: all[(all.len() * 50 + 99) / 100 - 1], p90: all[(all.len() * 90 + 99) / 100 - 1] }
+}

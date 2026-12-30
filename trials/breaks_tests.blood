@@ -23,8 +23,6 @@ fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails {
     }
     fail Broken { why: "its feed says: ${std.text.from_utf8_lossy(all.view_of())}" }
 }
-/// Its project as it is at the door it has now.
-fn House.now_at(h: House) -> House needs { std.sys.Fs } { House { port: (std.text.parse_u64(read("${h.repo}/.toron/door").split(" ")[0]) ?? 0).to_u16(), ..h.clone() } }
 priv fn wants(to: u64, text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
 
 /// The app of `a` reaches the one of `b` as the machine `there`: what Rex does otherwise is only a port and a key.

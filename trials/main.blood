@@ -1,6 +1,6 @@
 namespace trials
 
-priv const USAGE: str = "$STORM\n$LANDING\n$LETTERS\n$MOVES\n$BACK\n$LEADS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE"
+priv const USAGE: str = "$STORM\n$LANDING\n$LETTERS\n$MOVES\n$BACK\n$LEADS\n$HARNESS\n$MIXED\n$LASTS\n$MUTANTS\n$PAGE\n$BENCH"
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
@@ -14,6 +14,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             "page" if args.len() == 2 => return page(args[1])?
             "mutants" => return mutants(at(args, 1, ""))?
             "mutant" => return mutant(std.text.parse_u64(at(args, 1, "0")) ?? 0)?
+            "bench" if args.len() > 2 => return bench(std.path.resolve(args[1]) ?? args[1].clone(), args[2], args[3..].to_vec())?
             "pace" => return pace((std.text.parse_u64(at(args, 1, "0")) ?? 0).to_u16(), at(args, 2, "."))
             "model" => return model((std.text.parse_u64(at(args, 1, "0")) ?? 0).to_u16(), at(args, 2, "."))
             "notes" => return notes(at(args, 1, "/dev/null"), (std.text.parse_u64(at(args, 2, "0")) ?? 0).to_u16())

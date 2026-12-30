@@ -653,6 +653,8 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
     defer { b.close() }
     b.opens("Limit public search")?
     b.waits("document.querySelector('.md .code [data-do=run]')")?
+    // Its buttons come when the mouse is over it.
+    b.rests("document.querySelector('.md .code')")?
     b.press("document.querySelector('.md .code [data-do=run]')")?
     b.waits("document.querySelector('.pane') && document.body.innerText.includes('$$ cargo test limit')")?
     b.picture("run")?

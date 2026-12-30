@@ -77,25 +77,51 @@ fn lock_on(file: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
 
 /// The newest tip, brought up to main when that moved.
 pub fn Works.tip(w: Works) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let main = w.base()?
-    let was = (try git(w.repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? ""
-    if was != "" && git(w.repo, ["merge-base", was.clone(), main.clone()])? == main { return was }
-    w.relay([])?
+    let r = w.refs()?
+    if w.stands_on(r) { return r.tip }
+    let s = w.ground()?
+    if s.on { s.tip } else { w.relay([], s)? }
+}
+/// Where main is and the tip, each with its tree, and this agent's open change with what it was made on. What is not
+/// there is empty.
+priv struct Refs { main: str, ground: str, tip: str = "", top: str = "", open: str = "", over: str = "" }
+
+/// All of them by one question.
+priv fn Works.refs(w: Works) -> Refs needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let main = trunk(w.house) ?? "HEAD"
+    let open = open_ref(if w.name == "" { "-" } else { w.name })
+    let x = lines(git(w.repo, ["rev-parse", "--revs-only", main.clone(), "$main^{tree}", TIP, "$TIP^{tree}", TIP, open.clone(), "$open^"])?)
+    if x.len() < 2 { fail Refused { why: "there is no main to build on" } }
+    let r = Refs { main: x[0].clone(), ground: x[1].clone() }
+    // The tip is asked for twice: so many lines are never something else.
+    if x.len() == 5 || x.len() == 7 { r.tip = x[2].clone(); r.top = x[3].clone() }
+    if x.len() == 4 || x.len() == 7 { r.open = x[x.len() - 2].clone(); r.over = x[x.len() - 1].clone() }
+    r
+}
+/// Whether the tip is known to have main under it. What was found of two commits holds for ever; the last two are kept.
+priv fn Works.stands_on(w: Works, r: Refs) -> bool needs { std.sys.Fs } { r.tip != "" && (r.tip == r.main || (std.sys.Fs.read_text("${w.house}/tip") ?? "") == "${r.tip} ${r.main}") }
+priv fn Works.found(w: Works, tip: str, main: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.write_atomic("${w.house}/tip", std.bytes.of_str("$tip $main")) }
+/// The same, with what is on it.
+priv fn Works.tipped(w: Works) -> Ground needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let s = w.ground()?
+    if s.on { return s }
+    let _ = w.relay([], s)?
+    w.ground()?
 }
 
 /// Lays the changes of the tip that have not landed on main again, one by one, without those that
 /// were only for asks in `dead`, unless others rest on them. One that does not fit main as you left
-/// it goes back to its author.
-pub fn Works.relay(w: Works, dead: Vec<u64>) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+/// it goes back to its author. `was` is what there was a moment ago.
+pub fn Works.relay(w: Works, dead: Vec<u64>, was: Ground = Ground { main: "" }) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let lock = w.lock("tip")?
     defer std.sys.Fs.close_quiet(move lock)
-    let main = w.base()?
-    let all = w.unlanded(main)?
+    let s = w.ground(was)?
+    let all = s.all.clone()
     let take: Vec<bool> = []
     for c in all { take.push(!c.gone(dead)) }
-    if take.contains(false) { w.widen(all, mut take)? }
+    w.widen(s, mut take)?
     loop {
-        match w.lay(main, all, mut take)? {
+        match w.lay(s, all, mut take)? {
             .On(on) => { let _ = git(w.repo, ["update-ref", TIP, on.clone()])?; view(w.repo, w.house, on); return on }
             .Stuck(i) => { w.give_back(all[i])?; let _ = try all.remove(i); let _ = try take.remove(i) }
         }
@@ -114,39 +140,46 @@ priv enum Laid { On(str), Stuck(u64) }
 
 /// Lays the taken ones of `all` on `main`, in order, and takes what it finds they need. One that
 /// adds nothing any more falls away.
-priv fn Works.lay(w: Works, main: str, all: Vec<Joined>, mut take: Vec<bool>) -> Laid needs { std.sys.Process } fails { Refused } {
+priv fn Works.lay(w: Works, s: Ground, all: Vec<Joined>, mut take: Vec<bool>) -> Laid needs { std.sys.Process } fails { Refused } {
     loop {
-        let on = main.clone()
+        let (on, there) = (s.main.clone(), s.ground.clone())
         let stuck: Option<u64> = .None
         for i in 0..all.len() {
             if !take[i] { continue }
-            let (tree, clash) = w.merge("${all[i].id}^", on, all[i].id)?
+            // It lies there already.
+            if all[i].over == on { on = all[i].id.clone(); there = all[i].tree.clone(); continue }
+            // On the same code it comes to the same code.
+            let (tree, clash) = if all[i].under == there { (all[i].tree.clone(), false) } else { w.merge(all[i].over, on, all[i].id)? }
             if clash { stuck = .Some(i); break }
-            if tree != git(w.repo, ["rev-parse", "$on^{tree}"])? { on = git(w.repo, ["commit-tree", tree, "-p", on.clone(), "-m", all[i].text.clone()])? }
+            if tree != there { on = git(w.repo, ["commit-tree", tree.clone(), "-p", on.clone(), "-m", all[i].text.clone()])?; there = tree }
         }
         let .Some(i) = stuck else { return .On(on) }
         // It meets one that is left out: the nearest before it in the same files.
-        let files = touched(w.patch(all[i])?)
+        let patches = w.patches(all)?
+        let files = touched(patches[i])
         let more: Option<u64> = .None
-        for j in 0..i { if !take[j] && touched(w.patch(all[j])?).any({ f => files.contains(f) }) { more = .Some(j) } }
+        for j in 0..i { if !take[j] && touched(patches[j]).any({ f => files.contains(f) }) { more = .Some(j) } }
         let .Some(j) = more else { return .Stuck(i) }
         take[j] = true
     }
 }
 
 /// Takes what the taken ones are written on, whoever made that: on the tip it is green.
-priv fn Works.widen(w: Works, all: Vec<Joined>, mut take: Vec<bool>) needs { std.sys.Process } fails { Refused } {
-    let c = code_at(w.repo, git(w.repo, ["rev-parse", TIP])?)?
-    let patches: Vec<str> = []
-    for one in all { patches.push(w.patch(one)?) }
-    for back in 0..all.len() {
-        let i = all.len() - 1 - back
+priv fn Works.widen(w: Works, s: Ground, mut take: Vec<bool>) needs { std.sys.Process } fails { Refused } {
+    if !take.contains(true) || !take.contains(false) { return }
+    let c = code_at(w.repo, s.tip)?
+    let patches = w.patches(s.all)?
+    for back in 0..take.len() {
+        let i = take.len() - 1 - back
         for j in 0..i { if take[i] && !take[j] && c.rests(patches[i], patches[j]) { take[j] = true } }
     }
 }
 
-priv fn Works.patch(w: Works, c: Joined) -> str needs { std.sys.Process } fails { Refused } {
-    git_any(w.repo, ["show", "--format=", "-U0", "--no-textconv", "--no-ext-diff", c.id.clone()])?.said
+/// What each of them changes.
+priv fn Works.patches(w: Works, all: Vec<Joined>) -> Vec<str> needs { std.sys.Process } fails { Refused } {
+    let ask: Vec<str> = ["show", "--format=$PART", "-U0", "--no-textconv", "--no-ext-diff"]
+    for c in all { ask.push(c.id.clone()) }
+    git_any(w.repo, ask)?.said.split(PARTED)[1..].to_vec()
 }
 
 /// Makes `c` its author's open change, with what that author had open before.
@@ -160,9 +193,50 @@ priv fn Works.give_back(w: Works, c: Joined) needs { std.sys.Process } fails { R
     let _ = git(w.repo, ["update-ref", open, give])?
 }
 
-/// A change on the tip that is not on main yet. `change` stays the same however often it is laid
-/// anew, and main's commits name the ones they brought.
-priv struct Joined { id: str, change: str, by: str, asks: Vec<u64>, text: str }
+/// A change on the tip that is not on main yet, and the commit it lies `over`, each with its tree. `change` stays the same
+/// however often it is laid anew, and main's commits name the ones they brought.
+priv struct Joined { id: str, tree: str, over: str, under: str, change: str, by: str, asks: Vec<u64>, text: str }
+
+/// What there is to build on: main, the tip when there is one, whether that has all of main under it, and what is on it
+/// that main does not have.
+priv struct Ground { main: str, ground: str = "", tip: str = "", on: bool = false, all: Vec<Joined> = [] }
+
+/// What parts one answer of git from the next, as it is asked for and as it comes.
+priv const PART: str = "%x01%x01"
+priv const PARTED: str = "\u{1}\u{1}"
+
+/// Git is asked twice for all of that, however much there is, and once when it is as it `was`.
+priv fn Works.ground(w: Works, was: Ground = Ground { main: "" }) -> Ground needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let r = w.refs()?
+    let s = Ground { main: r.main.clone(), ground: r.ground.clone(), tip: r.tip.clone() }
+    if s.tip == "" { return s }
+    if s.main == was.main && s.tip == was.tip { return was.clone() }
+    s.on = true
+    if s.tip == s.main { return s }
+    let landed: Vec<str> = []
+    // The one before, and its tree.
+    let last = ("", "")
+    // What only main has stands on the right, and what only the tip has on the left.
+    for one in git_any(w.repo, ["log", "--reverse", "--left-right", "--format=$PART%m %H %T %P%n%B", "${s.tip}...${s.main}"])?.said.split(PARTED)[1..] {
+        let end = std.text.find(one, "\n") ?? continue
+        let head = one[..end].clone().split(" ")
+        let text = one[end + 1..].trim_end()
+        if head[0] == ">" { s.on = false; for c in trailer(text, TOOK) { landed.push(c.clone()) }; continue }
+        if head.len() < 4 { continue }
+        let (id, tree, over) = (head[1].clone(), head[2].clone(), head[3].clone())
+        let under = if last.0 == over { last.1.clone() } else { "" }
+        last = (id.clone(), tree.clone())
+        let change = std.text.join(trailer(text, "Toron-Change: "), "")
+        // Something that you took off main again is nobody's change.
+        if change == "" { continue }
+        let asks: Vec<u64> = []
+        for a in trailer(text, "Toron-For: ") { asks.push(std.text.parse_u64(a) ?? continue) }
+        s.all.push(Joined { id, tree, over, under, change, by: text.split(":")[0].clone(), asks, text })
+    }
+    s.all.retain({ c => !landed.contains(c.change) })
+    if s.on { w.found(s.tip, s.main) }
+    s
+}
 
 /// Whether it was only for asks in `dead`.
 priv fn Joined.gone(c: Joined, dead: Vec<u64>) -> bool { !c.asks.is_empty() && c.asks.all({ a => dead.contains(a) }) }
@@ -174,22 +248,6 @@ pub const TOOK: str = "Toron-Took: "
 priv fn trailer(text: str, name: str) -> Vec<str> {
     let out: Vec<str> = []
     for l in text.split("\n") { if l.starts_with(name) { for one in l[name.len()..].clone().split(" ") { out.push(one.clone()) } } }
-    out
-}
-
-priv fn Works.unlanded(w: Works, main: str) -> Vec<Joined> needs { std.sys.Process } fails { Refused } {
-    let out: Vec<Joined> = []
-    let tip = (try git(w.repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? return out
-    let from = git(w.repo, ["merge-base", tip.clone(), main.clone()])?
-    let landed = trailer(git_any(w.repo, ["log", "--format=%B", "$from..$main"])?.said, TOOK)
-    for c in lines(git(w.repo, ["rev-list", "--reverse", "--first-parent", "$from..$tip"])?) {
-        let text = git(w.repo, ["log", "-1", "--format=%B", c.clone()])?
-        let change = std.text.join(trailer(text, "Toron-Change: "), "")
-        if landed.contains(change) { continue }
-        let asks: Vec<u64> = []
-        for a in trailer(text, "Toron-For: ") { asks.push(std.text.parse_u64(a) ?? continue) }
-        out.push(Joined { id: c.clone(), change, by: text.split(":")[0].clone(), asks, text })
-    }
     out
 }
 
@@ -210,12 +268,13 @@ priv fn open_ref(name: str) -> str { "refs/toron/open/$name" }
 /// clash; then git's marks stand in it, and the change itself stays as it was made until they are
 /// settled. The three belong together: asked for one by one, main could move in between.
 pub fn Works.mine(w: Works) -> (str, str, bool) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let tip = w.tip()?
-    let open = (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])).ok() ?? return (tip.clone(), tip, false)
+    let r = w.refs()?
+    if !w.stands_on(r) { let _ = w.tip()?; r = w.refs()? }
+    let tip = r.tip.clone()
+    if r.open == "" { return (tip.clone(), tip, false) }
     // An open change is one commit, on the tip it was made on.
-    let base = git(w.repo, ["rev-parse", "$open^"])?
-    if base == tip { return (tip, open, false) }
-    let (tree, clash) = w.merge(base, tip, open)?
+    if r.over == tip { return (tip, r.open, false) }
+    let (tree, clash) = w.merge(r.over, tip, r.open)?
     let rev = if clash { git(w.repo, ["commit-tree", tree, "-p", tip.clone(), "-m", "${w.name}: a clash"])? } else { w.hold(tree, tip)? }
     (tip, rev, clash)
 }
@@ -345,19 +404,26 @@ priv fn short(s: str, most: u64) -> str {
 priv const MOST: u64 = 40_000_000
 priv const FILE_MOST: u64 = 1_000_000
 
-/// Files of code at `rev` that are left out: what no person wrote by hand, and in a repository
-/// with more code than can be read at once the biggest ones.
-priv fn too_much(repo: str, rev: str) -> Vec<str> needs { std.sys.Process } fails { Refused } {
-    let all: Vec<(u64, str)> = []
-    let sum: u64 = 0
+/// Every file at `rev`, and its size.
+priv fn listed(repo: str, rev: str) -> Vec<(u64, str)> needs { std.sys.Process } fails { Refused } {
+    let out: Vec<(u64, str)> = []
     for l in git_any(repo, ["ls-tree", "-r", "-l", rev.clone()])?.said.split("\n") {
         let at = std.text.find(l, "\t") ?? continue
         let words = l[..at].clone().split(" ")
-        let path = l[at + 1..].clone()
+        out.push((std.text.parse_u64(words[words.len() - 1]) ?? 0, l[at + 1..].clone()))
+    }
+    out
+}
+
+/// Files of code that are left out: what no person wrote by hand, and in a repository
+/// with more code than can be read at once the biggest ones.
+priv fn too_much(listed: Vec<(u64, str)>) -> Vec<str> {
+    let all: Vec<(u64, str)> = []
+    let sum: u64 = 0
+    for (size, path) in listed {
         if path.starts_with(".") || !code.reads(path) { continue }
-        let size = std.text.parse_u64(words[words.len() - 1]) ?? continue
         sum += size
-        all.push((size, path))
+        all.push((size, path.clone()))
     }
     let out: Vec<str> = []
     if sum <= FILE_MOST { return out }
@@ -371,12 +437,13 @@ priv fn too_much(repo: str, rev: str) -> Vec<str> needs { std.sys.Process } fail
 }
 
 /// Every line of code at `rev`, read by one git command.
-pub fn code_at(repo: str, rev: str) -> code.Code needs { std.sys.Process } fails { Refused } {
+pub fn code_at(repo: str, rev: str) -> code.Code needs { std.sys.Process } fails { Refused } { lines_of_code(repo, rev, listed(repo, rev)?)? }
+priv fn lines_of_code(repo: str, rev: str, listed: Vec<(u64, str)>) -> code.Code needs { std.sys.Process } fails { Refused } {
     let argv: Vec<str> = ["grep", "-I", "-n", "--heading", "", rev.clone(), "--"]
     for (e, _) in code.ENDINGS { argv.push("*.$e") }
     // Folders with a dot in front hold tools, not the program.
     argv.push(":(exclude,glob).*/**")
-    for path in too_much(repo, rev)? { argv.push(":(exclude,literal)$path") }
+    for path in too_much(listed) { argv.push(":(exclude,literal)$path") }
     let files: Vec<code.File> = []
     let path = ""
     let body: Vec<str> = []
@@ -415,9 +482,11 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     let was = w.mind()
     let same = was.asks.any({ a => asks.contains(a) })
     if !same { let _ = try git(w.repo, ["update-ref", "-d", open_ref(w.name)]) }
-    let tip = w.tip()?
-    if w.unlanded(w.base()?)?.any({ c => c.gone(dead) }) { tip = w.relay(dead)? }
-    let c = code_at(w.repo, tip)?
+    let s = w.tipped()?
+    if s.all.any({ c => c.gone(dead) }) { let _ = w.relay(dead, s)?; s = w.ground()? }
+    let tip = s.tip.clone()
+    let all = listed(w.repo, tip)?
+    let c = lines_of_code(w.repo, tip, all)?
     let m = Mind { asks: asks.clone(), goal: goal.clone(), at: tip.clone(), owed: if same { was.owed.clone() } else { [] } }
     let out = "The code that most likely matters, picked by machine; more is one look away.\n"
     let files: Vec<u64> = []
@@ -428,8 +497,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
     }
     if files.is_empty() {
         // The words of the goal are nowhere in the code: then the agent sees at least what there is.
-        let all = lines(git(w.repo, ["ls-tree", "-r", "--name-only", tip.clone()])?)
-        out = "Nothing in the code speaks of what the goal names. These are its files:\n${std.text.join(all[..std.num.min(all.len(), 100)].to_vec(), "\n")}\n${if all.len() > 100 { "and ${all.len() - 100} more\n" } else { "" }}"
+        out = "Nothing in the code speaks of what the goal names. These are its files:\n${std.text.join([path.clone() for (_, path) in all[..std.num.min(all.len(), 100)]], "\n")}\n${if all.len() > 100 { "and ${all.len() - 100} more\n" } else { "" }}"
     } else { out.push("\nWhat else is in these files:\n") }
     for f in files[..std.num.min(files.len(), 3)] {
         let names: Vec<str> = []
@@ -457,7 +525,7 @@ pub fn Works.begin(w: Works, asks: Vec<u64>, goal: str, dead: Vec<u64>) -> str n
         out.push("\nYour own last change, which is not green yet or not joined. It is in the code that look shows and change changes, not yet in the files:\n${short(git_any(w.repo, ["diff", "-U1", "--no-textconv", "--no-ext-diff", "$open^", open])?.said, 12_000)}\n")
     }
     // Work that changed hands: what was made for it is on the tip, and so is what that reaches.
-    let rest = w.without(asks, tip)?
+    let rest = w.without(asks, s)?
     if rest != "" {
         let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", rest, tip])?.said
         let said: Vec<str> = []
@@ -491,14 +559,11 @@ priv fn only_tells(line: str) -> bool {
 }
 
 /// The tip without what was changed for `asks`, empty when nothing was.
-priv fn Works.without(w: Works, asks: Vec<u64>, tip: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
-    let main = w.base()?
-    let all = w.unlanded(main)?
-    let take: Vec<bool> = []
-    for c in all { take.push(c.asks.any({ a => asks.contains(a) })) }
+priv fn Works.without(w: Works, asks: Vec<u64>, s: Ground) -> str needs { std.sys.Process } fails { Refused } {
+    let take = [c.asks.any({ a => asks.contains(a) }) for c in s.all]
     if !take.contains(true) { return "" }
-    let .On(on) = w.lay(main, all, mut take)? else { return "" }
-    w.merge(on, main, tip)?.0
+    let .On(on) = w.lay(s, s.all, mut take)? else { return "" }
+    w.merge(on, s.main, s.tip)?.0
 }
 
 /// Whether `program` can be run by its name.
@@ -629,7 +694,7 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
     b.leave()
     let c = code_at(w.repo, out.rev)?
     w.own_eyes(c, mut m)
-    if out.runs { w.reach(c, mut m, out.patch, mut out.said) }
+    if out.runs { w.reach(c, mut m, git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", "${out.rev}^", out.rev.clone()])?.said, mut out.said) }
     w.news(c, mut m, mut out.said)?
     let owed: u64 = 0
     for d in m.owed { if d.text == "" { owed += 1 } }
@@ -638,24 +703,23 @@ pub fn Works.change(w: Works, edits: Vec<Edit>, tries: Vec<str>, why: str) -> st
     std.text.join(out.said, "\n\n")
 }
 
-/// What a change came to: the code with it in, its patch over the tip, and what to say.
-priv struct Outcome { rev: str, patch: str, runs: bool, said: Vec<str>, late: bool = false }
+/// What a change came to: the code with it in, one commit over the tip, and what to say.
+priv struct Outcome { rev: str, runs: bool, said: Vec<str>, late: bool = false }
 
 priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, clash: bool, edits: Vec<Edit>, why: str) -> Outcome needs { Machine } fails { Refused } {
     let wrong = put_in(dir, edits)
-    if !wrong.is_empty() { return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed: the edits of one call go in together.", std.text.join(wrong, "\n\n")] } }
+    if !wrong.is_empty() { return Outcome { rev: rev.clone(), runs: false, said: ["Nothing was changed: the edits of one call go in together.", std.text.join(wrong, "\n\n")] } }
     // Edits are text alone; a file that names what runs it is there to be run.
     for e in edits { if e.find == "" && e.replace.starts_with("#!") { let _ = says(["chmod", "+x", "$dir/${e.file}"]) } }
     let fix = suite_of(w.home(), w.repo, dir, ".toron-fix", "fix")
     if fix != "" { let _ = quiet_run(dir, fix) }
     let _ = git(dir, ["add", "-A"])?
     let tree = git(dir, ["write-tree"])?
-    let marked = git_any(dir, ["grep", "--cached", "-l", "^<<<<<<< "])?.said.trim()
-    if clash && marked != "" {
-        return Outcome { rev: rev.clone(), patch: "", runs: false, said: ["Nothing was changed yet: your last change and another agent's met on the same lines, and git's marks (<<<<<<< ||||||| ======= >>>>>>>) stand in ${marked.replace("\n", ", ")}. Look there, and settle all of them in one call, so that both goals hold."] }
+    let marked = if clash { git_any(dir, ["grep", "--cached", "-l", "^<<<<<<< "])?.said.trim() } else { "" }
+    if marked != "" {
+        return Outcome { rev: rev.clone(), runs: false, said: ["Nothing was changed yet: your last change and another agent's met on the same lines, and git's marks (<<<<<<< ||||||| ======= >>>>>>>) stand in ${marked.replace("\n", ", ")}. Look there, and settle all of them in one call, so that both goals hold."] }
     }
     let open = w.hold(tree, tip)?
-    let patch = git_any(w.repo, ["diff", "-U0", "--no-textconv", "--no-ext-diff", tip.clone(), open.clone()])?.said
     let said: Vec<str> = []
     let suite = suite_of(w.home(), w.repo, dir, ".toron-check", "check")
     let ran = if suite == "" { Ran { ok: true, said: "" } } else { quiet_run(dir, suite, teller(w.vars)) }
@@ -676,7 +740,7 @@ priv fn Works.change_at(w: Works, dir: str, mut m: Mind, tip: str, rev: str, cla
         }
     }
     // A build that is broken runs nothing.
-    Outcome { rev: open, patch, runs: ran.ok || !broken(ran.said), said, late }
+    Outcome { rev: open, runs: ran.ok || !broken(ran.said), said, late }
 }
 
 priv fn broken(said: str) -> bool { said.contains("could not compile") || said.contains("SyntaxError") || said.contains("error TS") || said.contains("definition(s) refused") }
@@ -686,6 +750,8 @@ priv fn Works.join(w: Works, mut m: Mind, tree: str, tip: str, why: str) -> bool
     let c = git(w.repo, ["commit-tree", tree.clone(), "-p", tip.clone(), "-m", "${w.name}: ${if why == "" { "a change" } else { why.split("\n")[0].clone() }}\n\nToron-For: ${numbers(m.asks)}\nToron-Change: ${core.short_hash(std.bytes.of_str("$tip $tree"))}"])?
     // Git moves it only from where it was.
     if (try git(w.repo, ["update-ref", TIP, c.clone(), tip.clone()])) is .Err(_) { return false }
+    let main = w.base()?
+    if w.stands_on(Refs { main: main.clone(), ground: "", tip: tip.clone() }) { w.found(c, main) }
     view(w.repo, w.house, c)
     let _ = git(w.repo, ["update-ref", "-d", open_ref(w.name)])?
     // Its own changes are no news to it; what came before them still is.
@@ -888,11 +954,12 @@ priv fn Works.own_eyes(w: Works, c: code.Code, mut m: Mind) needs { std.sys.Fs }
 priv fn Works.news(w: Works, c: code.Code, mut m: Mind, mut said: Vec<str>) needs { std.sys.Process } fails { Refused } {
     let tip = (try git(w.repo, ["rev-parse", "-q", "--verify", TIP])).ok() ?? return
     if m.at != "" && m.at != tip {
-        for g in lines((try git(w.repo, ["rev-list", "--reverse", "--first-parent", "${m.at}..$tip"])).ok() ?? "") {
-            if git(w.repo, ["log", "-1", "--format=%s", g.clone()])?.starts_with("${w.name}: ") { continue }
-            let patch = git_any(w.repo, ["show", "--format=", "-U2", "--no-textconv", "--no-ext-diff", g.clone()])?.said
+        for one in ((try git(w.repo, ["log", "--reverse", "--first-parent", "--format=$PART%s", "-p", "-U2", "--no-textconv", "--no-ext-diff", "${m.at}..$tip"])).ok() ?? "").split(PARTED)[1..] {
+            let end = std.text.find(one, "\n") ?? continue
+            let (name, patch) = (one[..end].clone(), one[end + 1..].trim())
+            if name.starts_with("${w.name}: ") { continue }
             let hit = c.changed(patch).any({ i => text_of(m.seen, key(c, i)) is .Some(_) })
-            if hit { said.push("ANOTHER AGENT CHANGED CODE YOU HAVE SEEN (${git(w.repo, ["log", "-1", "--format=%s", g.clone()])?}):\n${short(patch, 4000)}") }
+            if hit { said.push("ANOTHER AGENT CHANGED CODE YOU HAVE SEEN ($name):\n${short(patch, 4000)}") }
         }
     }
     m.at = tip
@@ -919,20 +986,19 @@ pub fn Works.pack(w: Works, words: Vec<Word>) -> str needs { Machine } fails { R
     if !left.is_empty() { fail Refused { why: "say in readers, for each of these, whether it still does the right thing with what you changed, or mend it first: ${std.text.join(left, ", ")}" } }
     if (try git(w.repo, ["rev-parse", "-q", "--verify", open_ref(w.name)])) is .Ok(_) { fail Refused { why: "your last change is not green yet, or somebody joined in between: change it once more, with no edits if there is nothing to mend" } }
     // The tip has to stand on main as it is now.
-    let _ = w.tip()?
-    let main = w.base()?
-    let all = w.unlanded(main)?
+    let s = w.tipped()?
+    let all = s.all.clone()
     // Work that changed hands goes on where it was: a change is for its asks, whoever made it.
     let take: Vec<bool> = []
     for c in all { take.push(c.asks.any({ a => m.asks.contains(a) })) }
-    w.widen(all, mut take)?
-    let .On(on) = w.lay(main, all, mut take)? else { fail Refused { why: "it does not fit main any more: change it once more, with no edits, and see what the answer says" } }
+    w.widen(s, mut take)?
+    let .On(on) = w.lay(s, all, mut take)? else { fail Refused { why: "it does not fit main any more: change it once more, with no edits, and see what the answer says" } }
     let took: Vec<str> = []
     for i in 0..all.len() { if take[i] { took.push(all[i].change.clone()) } }
     let words = ""
     for d in m.owed { words.push("- ${d.key}: ${d.text.replace("\n", " ")}\n") }
     if words != "" { words = "What reads it, looked at:\n$words" }
-    "$words$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-textconv", "--no-ext-diff", main, on])?.said}"
+    "$words$TOOK${std.text.join(took, " ")}\n${git_any(w.repo, ["diff", "--binary", "--full-index", "--no-textconv", "--no-ext-diff", s.main, on])?.said}"
 }
 
 /// An agent's word on one reader of what it changed.

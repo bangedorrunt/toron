@@ -245,3 +245,33 @@ test "only a command that can do nothing but tell is run unasked" {
 test "what is looked at may stand between quotes" {
     for (said, meant) in [("\"when/cron.blood\"", "when/cron.blood"), ("`Cron::of`", "Cron::of"), ("'\"$ ls\"'", "$ ls"), ("\"a\" b", "\"a\" b"), ("\"", "\"")] { assert bare_of(said) == meant }
 }
+
+test "what git was asked once is not asked again, however many others have changes on the way" { provide { std.sys.Host } {
+    let td = std.r#test.TempDir.with_prefix("toron-asks")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let repo = std.r#test.TempDir.join(td, "repo")?
+    let house = std.r#test.TempDir.join(td, "house")?
+    std.sys.Fs.make_dir_all(repo)?
+    std.sys.Fs.make_dir_all(house)?
+    let _ = git(repo, ["init", "-qb", "main"])?
+    std.sys.Fs.write("$repo/page", std.bytes.of_str("one\n"))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-qm", "start"])?
+    let all = [Works { repo: repo.clone(), house: house.clone(), name: "a$i" } for i in 0..16]
+    let most = (0u64, 0u64, 0u64)
+    for i in 0..16 {
+        let w = all[i]
+        let left = std.sync.Shared.new_mutex<u64>(1_000)
+        defer left.release_mutex()
+        provide { std.sys.Process = Cut(left) } { let _ = w.begin([i], "a page", [])? }
+        let begun = left.with_mutex({ mut n => n })
+        provide { std.sys.Process = Cut(left) } { let _ = w.change([Edit { file: "p$i", find: "", replace: "$i\n" }], [], "x")? }
+        let changed = left.with_mutex({ mut n => n })
+        provide { std.sys.Process = Cut(left) } { let _ = w.pack([])? }
+        let sent = left.with_mutex({ mut n => n })
+        let (begins, changes, sends) = (1_000 - begun, begun - changed, changed - sent)
+        most = (std.num.max(most.0, begins), std.num.max(most.1, changes), std.num.max(most.2, sends))
+    }
+    // To begin, to change and to send. It grew with the others once: 47, 24 and 48 with sixteen of them.
+    assert most.0 <= 11 && most.1 <= 21 && most.2 <= 9
+} }

@@ -35,6 +35,9 @@ and whoever waits for news is killed (`trials leads`): all that is asked is hear
 
 **Lasts** is a real harness in a real Rex or Herdr-Core that is killed under it (`trials lasts`), not as root.
 
+**Bench** weighs toron as t3code's own benchmark weighs t3code (`trials bench`): the real Claude Code, a model that says the same
+words at the same pace (`trials pace`), the same windows, and one client that sees all of it and asks.
+
 **Scenes** are small plays with a real daemon (`scenes_tests.blood`).
 
 ## Panes, windows and terminals
