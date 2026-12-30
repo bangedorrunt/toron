@@ -8,7 +8,7 @@
 namespace beside
 
 /// Each part, and what it is.
-priv const PIECES: [(str, str); 19] = [
+priv const PIECES: [(str, str); 20] = [
     ("written", "how much of an answer shows while it is still being written")
     ("words", "every place of some words inside a thread")
     ("messages", "how well a message has what you look for")
@@ -28,6 +28,7 @@ priv const PIECES: [(str, str); 19] = [
     ("themes", "the colors that a theme of VS Code gives")
     ("opens", "the link that opens a file on another machine in your editor")
     ("prices", "what a call costs by a public list of prices, or by your own")
+    ("found", "what you look for inside a change")
 ]
 
 struct Dice { r: std.rand.Rng }
@@ -180,6 +181,15 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             out
         }
         "titled" => [d.some(["title=", "Title=", "filename=", "file=", "\"", "\"", "'", " ", " ", "a.ts", "src/", "b b.rs", ".env", ".github/x.yml", "./", "../", "~/", "/", "[id]", "[[...a]]", "(app)", "+1.5", "$$9.99", "1.0", ".NET", "Dockerfile", "é.md", "-", "@", "x", ".", "{1,3}", "\u{4e2d}.txt"], 7)]
+        "found" => {
+            let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
+            let letters = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"]
+            let pat = ""
+            for _ in 0..1 + d.to(3) { pat.push(d.of(atoms)) }
+            let text = ""
+            for _ in 0..d.to(300) { text.push(d.of(letters)) }
+            [text, pat, if d.one(2) { "yes" } else { "no" }, if d.one(2) { "yes" } else { "no" }, "yes"]
+        }
         "way" => [d.some(["שלום", "مرحبا", "hello", "React", "a", "1", "12.5", " ", " ", " ", ". ", "! ", "؟ ", "\n", "\n\n", "-", "–", "/", "e.g. ", "i.e. ", "(", ")", "، ", "ab", "\u{200B}", "\u{4e2d}", "é"], 14)]
         "copied" => [d.block(2) for _ in 0..1 + d.to(3)]
         "tables" => { let n = 1 + d.to(3); let row = { let s = ""; s }; let out = row; for k in 0..1 + d.to(3) { let tag = if k == 0 { "th" } else { "td" }; out.push("<tr>"); for _ in 0..n { out.push("<$tag${if k == 0 { d.of(["", "", " align=\"right\"", " align=\"center\"", " align=\"left\""]) } else { "" }}>${d.words(1, true)}</$tag>") }; out.push("</tr>") }; [d.of(["markdown", "csv", "chat"]), "<table>$out</table>"] }
@@ -271,6 +281,11 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
             for k in ["bg", "card", "fg", "main", "k", "s", "c", "n", "t", "f"] { out.push(if t.paint.has(k) is .Some(x) { x.word() } else { "-" }) }
             std.text.join(out, " ")
         }
+        "found" => {
+            let (spans, why) = app.found_at(c[0], core.Sought { text: c[1].clone(), exact: c[2] == "yes", word: c[3] == "yes", pattern: c[4] == "yes" })
+            if why != "" { return "refused" }
+            std.text.join(["${a}+${b - a}" for (a, b) in spans], " ")
+        }
         "prices" => {
             let p = core.Prices.of(c[1])
             p.learn(std.json.decode<std.json.Value>(core.shortened(std.json.decode<std.json.Value>(c[0]) ?? std.json.Value.Null)) ?? std.json.Value.Null)
@@ -332,7 +347,7 @@ struct Broken { why: str }
 /// `c` with one letter less, in every way there is. Only words get smaller this way.
 fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     let out: Vec<Vec<str>> = []
-    if !["words", "messages", "keys", "lists", "linked", "history", "titled", "way", "copied", "tables", "tests"].any({ x => x == what }) { return out }
+    if !["words", "messages", "keys", "lists", "linked", "history", "titled", "way", "copied", "tables", "tests", "found"].any({ x => x == what }) { return out }
     if what == "copied" && c.len() > 1 { for i in 0..c.len() { out.push([c[k].clone() for k in 0..c.len() if k != i]) } }
     // Of HTML an element goes with all that is in it, or without that.
     if what == "copied" || what == "tables" {
@@ -378,6 +393,8 @@ fn smaller(what: str, c: Vec<str>) -> Vec<Vec<str>> {
     out
 }
 
+fn has_wide(s: str) -> bool { for ch in s.chars() { let n: u32 = ch; if n > 0xFFFF { return true } }; false }
+
 /// Whether byte `at` is in something like `&amp;`.
 fn in_code(s: str, at: u64) -> bool { let i = at; while i > 0 && s.byte(i) != '&' { if s.byte(i) == ';' && i != at || !std.text.is_ascii_alpha(s.byte(i)) && s.byte(i) != ';' { return false }; i -= 1 }; s.byte(i) == '&' }
 
@@ -385,6 +402,13 @@ fn in_code(s: str, at: u64) -> bool { let i = at; while i > 0 && s.byte(i) != '&
 fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, flow.Zone)>) -> bool {
     // Words or an accent that a theme says nothing of, or that nobody could see there: t3code makes them up, and toron keeps its own.
     if what == "themes" { let (a, b) = (ours.split(" "), theirs.split(" ")); return a.len() == 11 && b.len() == 11 && ![i for i in 0..11u64].any({ i => a[i] != b[i] && !((i == 3 || i == 4) && ["-", "#ffffff", "#000000"].any({ x => x == a[i] })) }) }
+    // What ours cannot read is said as such, and t3code without `u` reads 🙂 as two UTF-16 halves
+    // where ours keeps the whole letter.
+    if what == "found" {
+        if ours == "refused" && theirs == "" { return true }
+        if ours != theirs && has_wide(c[0]) { return true }
+        return false
+    }
     if what != "due" || c[3] != "" { return false }
     for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }
     false

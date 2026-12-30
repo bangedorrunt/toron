@@ -562,3 +562,10 @@ test "a lost connection does not make a small file fall into pages" {
     m.reply(second, false, "", 413)
     assert m.last().path == "p/1/code?from=0"
 }
+
+test "a long line with a catastrophic pattern stays alive" {
+    let line = std.text.repeat("a", 1_000_000)
+    line.push("b")
+    let (spans, why) = app.found_at(line, core.Sought { text: "(a+)+$", pattern: true, exact: true })
+    assert why == "" && spans.is_empty()
+}
