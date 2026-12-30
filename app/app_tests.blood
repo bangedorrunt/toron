@@ -1161,6 +1161,12 @@ test "words are found inside threads, and a slash offers what can be done from t
     m.on(.Seek("diag"))
     m.on(.Take)
     assert m.draft(.New) == "Use the skill diagrams. " && m.find is .None
+    // A prompt link carries the drafted words and the project name for whoever opens it.
+    m.on(.Draft { to: .New, text: "Ship the queue & wait" })
+    m.on(.Slash(.New))
+    assert m.says("Copy prompt link")
+    m.on(.PromptLink { to: .New })
+    assert m.copies.starts_with("#ask=") && m.copies.contains("%26") && m.copies.contains("&in=lantern")
     // `$` offers the skills and commands written for agents; `:name` expands a local skill.
     m.on(.Draft { to: .New, text: "" })
     m.on(.Dollar { to: .New, at: 0, q: "" })

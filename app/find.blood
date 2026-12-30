@@ -179,6 +179,7 @@ pub fn Find.doing(m: Model, to: To, text: str) -> Find {
         all.push(m.deed("Settings of ${r.world.seats[seat].name}", "Its model, its words, its crew", "user-round", .Go(.Captain { room: room.clone(), seat })))
     }
     for i in 0..m.kept.aside.len() { all.push(m.deed("Bring back what you put by", first_line(m.kept.aside[i].text), "bookmark", .Unstash { to: to.clone(), i })) }
+    if m.whole(to.clone()).trim() != "" { all.push(m.deed("Copy prompt link", "A link that opens toron with these words in a new thread", "link", .PromptLink { to: to.clone() })) }
     if !(to is .New) { all.push(m.deed("New thread", "", "square-pen", .New)) }
     let hits: Vec<Hit> = []
     if text.trim() == "" { for h in all { hits.push(h.clone()) } } else {

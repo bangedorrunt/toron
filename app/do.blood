@@ -213,6 +213,8 @@ pub enum Msg {
     /// Lets the words of a new thread go.
     Discard
     /// To the clipboard; and what a link of this app leads to.
+    /// Copies a link that opens toron with the drafted words in a new thread.
+    PromptLink { to: To }
     Copy { text: str }
     /// To a file of the reader's own, by name.
     Download { text: str }
@@ -780,6 +782,18 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
+        .PromptLink { to } => {
+            let text = m.whole(to).trim()
+            if text != "" {
+                let (room, _) = m.about()
+                let ask = ""
+                let _ = std.url.encode_component(mut ask, text.clone())
+                let where = ""
+                let _ = std.url.encode_component(mut where, m.room_of(room).name.clone())
+                m.copies = "#ask=$ask&in=$where"
+                m.did(Undone { what: "Copied prompt link", until: 0 })
+            }
+        }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
         .Download { text } => m.hands("download $text")
         .Ref(said) => {
