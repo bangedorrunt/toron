@@ -1020,3 +1020,30 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 
+
+test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let field = "document.querySelector('.comp textarea')"
+    let putby = "document.querySelector('[aria-label^=\"Put by\"]')"
+    for words in ["First thing", "Second thing"] {
+        let _ = b.js("$field.focus()")?
+        b.types("$words")?
+        b.press(putby)?
+        b.waits("$field.value === ''")?
+    }
+    b.press(putby)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Typing and plain Backspace belong to the field, not the list.
+    let _ = b.js("$field.focus()")?
+    b.types("ab")?
+    b.types("\u{E003}")?
+    b.waits("$field.value === 'a' && document.querySelectorAll('.menu.aside .pick').length === 2")?
+    // Cmd or Ctrl and Backspace lets one put-by line go.
+    b.holds(CONTROL, "\u{E003}", 1)?
+    b.waits("document.querySelectorAll('.menu.aside .pick').length === 1")?
+    // Repeats of a held Enter bring back only one line.
+    let _ = b.js("const f = $field; f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); for (let i = 0; i < 5; i++) f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))")?
+    b.waits("!document.querySelector('.menu.aside') && $field.value.includes('Second thing') && !$field.value.includes('First thing')")?
+} }

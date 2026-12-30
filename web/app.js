@@ -241,16 +241,12 @@ export function listen(root, app) {
     if (box && !mod && !ev.altKey && (ev.key === 'Enter' && edits(ev.target, app, 'on') || ev.key === 'Tab' && edits(ev.target, app, ev.shiftKey ? 'out' : 'in'))) return ev.preventDefault()
     const mark = box && ev.target.selectionStart !== ev.target.selectionEnd && { 'mod+b': '**', 'mod+i': '*', 'mod+e': '`' }[key]
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
-    // The Put by list takes arrows, Enter, mod+Backspace and gives the field back on Escape.
+    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
     const aside = document.querySelector('.menu.aside')
-    if (aside && (ev.key === 'Escape' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === 'Backspace')) {
-      const k = ev.key === 'Backspace' ? 'mod+Backspace' : named(ev)
-      if (k === 'Escape' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'Enter' || k === 'mod+Backspace') {
-        if (app.event('key', null, k) && (k === 'Escape' || aside)) {
-          ev.preventDefault()
-          if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
-          return
-        }
+    if (aside) {
+      const k = named(ev)
+      if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && !(ev.repeat && (k === 'Enter' || k === 'mod+Backspace'))) {
+        if (app.event('key', null, k)) { ev.preventDefault(); if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true }); return }
       }
     }
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
