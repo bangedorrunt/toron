@@ -234,7 +234,6 @@ test "a row of the list has its menu under the other button of the mouse, or und
     for (size, phone) in [(PHONE, true), (DESK, false)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
-        let _ = b.js("window.badges = []; navigator.setAppBadge = n => { window.badges.push(n); return Promise.resolve() }")?
         b.asks(thread("Limit public search"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
@@ -247,16 +246,22 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
         assert b.is("!document.querySelector('.chat')")?
-        b.types("\u{E00C}")?
-        // A change in what needs you sets the badge again, down and back up.
-        b.asks(thread("Queue edits made offline"))?
-        b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         b.press(named("Put away"))?
-        b.waits("window.badges.length > 0 && document.querySelector('.undone')")?
+        b.waits("!${thread("Limit public search")} && document.querySelector('.undone')")?
         b.picture("undone")?
         b.press(named("Take it back"))?
-        b.waits("window.badges.length > 1 && window.badges.at(-1) > window.badges[0] && !!${thread("Queue edits made offline")}")?
+        b.waits("!!${thread("Limit public search")}")?
     }
+} }
+
+test "the tab title and the app badge count down when you answer something" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    let _ = b.js("window.badges = []; navigator.setAppBadge = n => { window.badges.push(n); return Promise.resolve() }")?
+    let first = b.js("return Number(document.title.slice(1).split(')')[0])")?
+    b.opens("Queue edits made offline")?
+    b.press(named("The newer one"))?
+    b.waits("window.badges.length > 0 && window.badges.at(-1) === Number(document.title.slice(1).split(')')[0]) && Number(document.title.slice(1).split(')')[0]) < $first")?
 } }
 
 test "several rows are chosen with a finger, and put away together" { provide { std.sys.Host } {

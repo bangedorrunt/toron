@@ -210,6 +210,8 @@ test "of two windows of one browser each keeps what you type there, and both kno
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     s.b.waits("$field.value === 'typed there'")?
@@ -239,6 +241,8 @@ test "the field keeps the focus and the cursor while another window's news comes
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     let _ = s.b.js("$field.setSelectionRange(5, 5)")?
