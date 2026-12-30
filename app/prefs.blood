@@ -41,7 +41,7 @@ fn preset(key: str) -> str {
         "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "writes" => "parts", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
-        "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes"
+        "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes", "used_limits" => "no"
         _ => ""
     }
 }
@@ -62,6 +62,7 @@ fn prefs() -> Vec<Pref> {
         a("general", .Here, "sure_away", "Ask before a thread is put away", "", .Switch)
         a("general", .Here, "sure_stop", "Ask before agents are stopped", "", .Switch)
         a("general", .Here, "sure_undo", "Ask before something is undone on main", "", .Switch)
+        a("general", .Here, "used_limits", "What is left of your subscriptions", "Show how much was used instead of how much is left", .Switch)
 
         a("look", .Here, "look", "Light or dark", "", .Pick { all: [("auto", "As this machine"), ("light", "Light"), ("dark", "Dark")] })
         a("look", .Here, "theme", "Colors", "What pages and cards are made of", .Pick { all: [("toron", "toron"), ("graphite", "Graphite"), ("midnight", "Midnight"), ("paper", "Paper"), ("own", "Your own")] })

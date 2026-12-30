@@ -762,3 +762,14 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
     b.waits("document.querySelector('.pane') && document.body.innerText.includes('$$ cargo test limit')")?
     b.picture("run")?
 } }
+
+test "what is left of your subscriptions stands plainly on a desk and a phone" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Limit public search")?
+        // Nothing from a harness's own account, workspace or error text is ever on the page.
+        assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
+        b.looks("limits-${if phone { "phone" } else { "desk" }}", mut [])?
+    }
+} }

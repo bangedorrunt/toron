@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
+Kept: 232. There: 232. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 
 ## The list of threads, and the finder
 
@@ -198,6 +198,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | When two ask you in the same words, and when what you asked for is done | there |  | ThreadNotificationCoordinator | “what began, needs you or ended is said once, and rings only if you want that” |
 | A sound of its own | there | off until you want one | notifications and sound | “what began, needs you or ended is said once, and rings only if you want that” |
 | A project's name, color and place | there | a picture of its own too | ProjectIconPickerDialog | “a project shows its picture, and only one that toron made of what you chose” |
+| How what is left of your subscriptions reads | there, its own way | how much was used instead of how much is left, and look again by hand | usageLimitsShowUsed | “what is left of the owner's subscriptions shows beside a thread, without the harness's other words” |
 | Things to run by a press | there |  | ProjectActionsSettings | “a button for each thing to run, which runs it in a pane beside the thread” |
 | Keys kept for a project | there, its own way | blanked out where a command prints them | SecretsSettings | “something like a key stays out: of what is sent, of this browser, and by name in the words”<br>“a kept key is there for commands, and blanked out where one prints it” |
 | What is wrong, and how much is stored | there |  | DiagnosticsSettings | “how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press” |
@@ -212,7 +213,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | What you did with an agent outside | left out | toron counts what was done with it | usage of local sessions |  |
 | What it would cost at list prices, with your own prices | there | held against t3code by `beside` | Usage cost, Model prices | “what agents took is priced by the public list, by your own price, or by their harness's word, and gathered by the quarter of an hour”<br>“a price of your own is kept for every machine, and what was taken is asked for again once it holds” |
 | What the cache saved | there |  | Cache savings | “what it took shows by day and by hour, by model, project and thread, in dollars and in tokens” |
-| What is left of your subscriptions | missing | reads the sign-ins of your agents, so only with your yes | Usage Limits |  |
+| What is left of your subscriptions | there, its own way | the harness is asked with its own sign-in; toron opens no sign-in file or database, keeps only known numbers in memory, never sends them to another machine, and never spends a reset credit. Claude Code by `get_usage`, OpenCode by its plugin's own client, Pi says it has none | Usage Limits | “what is left of the owner's subscriptions shows beside a thread, without the harness's other words”<br>“what the message box says near its end, and a window that has passed or is too old does not stand”<br>“a reached machine's page does not ask for or show the owner's subscriptions” |
 | Buying back a limit, and a story of your year | left out |  | Reset credits, Wrapped |  |
 
 ## Projects, machines, phone, and work by itself
