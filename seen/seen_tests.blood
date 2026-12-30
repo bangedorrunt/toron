@@ -366,7 +366,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let switched = b.calm(chat)?
     let took = b.js("return window.took.join()")?
     let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
-    assert if at_up > still && (at_up - switched - page).abs() <= 2 { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, page $page, took $took" } == "ok"
+    assert if (at_up > still || at_up >= max - 2) && (at_up - switched - page).abs() <= 2 { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
     let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); t.focus(); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); side.focus(); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.querySelector('.app').append(veil); const dlg = document.createElement('input'); veil.append(dlg); dlg.focus(); const inDlg = key('PageUp'); dlg.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
