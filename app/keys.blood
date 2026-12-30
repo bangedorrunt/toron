@@ -175,6 +175,13 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         let offered = m.offered(m.slot(slot).0)
         if key == "mod+shift+ArrowDown" || key == "mod+shift+ArrowUp" { let i: u64 = 0; for k in 0..offered.len() { if offered[k] == m.rail_of(slot) { i = k } }; return if offered.is_empty() { .None } else { .Some(.Rail(offered[(i + (if key.ends_with("Down") { 1 } else { offered.len() - 1 })) % offered.len()].clone())) } }
         for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
+        // A letter jumps to the first model whose name begins with it.
+        if key.len() == 1 && std.bytes.of_str(key).all({ b => b >= 'a' && b <= 'z' }) {
+            for on in m.runs_shown(slot.clone()) {
+                let one = core.runs_of(on.clone())
+                if one.model != "" && std.text.lower(one.model).starts_with(std.text.lower(key)) { return .Some(.Took { slot: slot.clone(), on: on.clone() }) }
+            }
+        }
     }
     // Keys move along the Put by list, restore one, or let it go.
     if m.menu == .Some(.Aside) {

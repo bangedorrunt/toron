@@ -1242,6 +1242,12 @@ test "a harness with more than one account shows them where a model is chosen" {
     assert m.says("Opus 9")
     assert !m.says("Haiku 9")
     assert m.says("my-model")
+    // A letter jumps to a model, and opening again asks for a fresh catalog without losing the old one.
+    let .Some(.Took { slot: picked, on }) = m.key("s") else { assert false }
+    assert picked == slot && on.contains("sonnet")
+    m.on(.Runs(slot.clone()))
+    assert m.says("Opus 9") && m.out.any({ o => (o.body ?? "").contains("Models") })
+    assert stands_there(view(m), { e => e.attr("role") == .Some("dialog".clone()) && (e.attr("aria-label") ?? "").contains("parts") }) is .Some(_)
     m.on(.Sift("son"))
     let shown = m.runs_shown(slot.clone())
     assert m.says("Sonnet 9") && shown.any({ x => x.contains("sonnet") }) && !shown.any({ x => x.contains("opus") })
@@ -1649,11 +1655,13 @@ test "a skill pick never traps on a text with letters of any width" {
         let after = letters[(i * 5 + 3) % letters.len()].clone()
         let text = "$before$mid:diagrams$after"
         let cut = before.len() + mid.len()
-        let at = cut + ":diagrams".len()
+        let at = (i * 11 + 3) % (text.len() + 1)
         m.on(.Draft { to: .New, text: text.clone() })
         m.on(.Skill { to: .New, name: "diagrams", at })
-        let expected = if cut == 0 || text.byte(cut - 1) == ' ' || text.byte(cut - 1) == '\n' {
-            "${text[..cut]}Use the skill diagrams. $after"
+        let to_at = std.text.floor_char_boundary(text, std.num.min(at, text.len()))
+        let expected = if to_at >= cut + ":diagrams".len() && text[..to_at].ends_with(":diagrams")
+            && (cut == 0 || text.byte(cut - 1) == ' ' || text.byte(cut - 1) == '\n') {
+            "${text[..cut]}Use the skill diagrams. ${text[to_at..]}"
         } else { text.clone() }
         assert m.draft(.New) == expected
     }

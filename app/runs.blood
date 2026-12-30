@@ -202,7 +202,8 @@ fn runs_menu(m: Model, slot: Slot) -> Node {
     let kids: Vec<Node> = [el("div", "grab", []), el("div", "q", [icon("search", "mute"), Node.El(field), words("span", "faint small cut wide", title)]), el("div", "both", [el("div", "rail", side), el("div", "bd", list)])]
     let all = m.efforts(hub, on)
     if !all.is_empty() { kids.push(levels(slot, on, all)) }
-    el("div", "menu runs g thick", kids).with("role", "dialog").with("aria-label", title).when("click", .Stay)
+    let parts = kids.len()
+    el("div", "menu runs g thick", kids).with("role", "dialog").with("aria-label", "$title, ${count(parts, "part", "parts")}").when("click", .Stay)
 }
 
 priv fn model_row(m: Model, slot: Slot, hub: str, h: str, one: core.Model, star: bool, on: bool, next: str, whose: bool) -> Node {

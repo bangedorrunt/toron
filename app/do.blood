@@ -796,7 +796,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.slot = .Some(slot)
             m.sift = ""
             m.rail = ""
-            for h in m.offered(hub) { m.list(hub, h) }
+            for h in m.offered(hub) {
+                m.list(hub, h.clone())
+                // Ask for a fresh catalog, but keep what we had until the new answer comes.
+                m.wish(hub.clone(), .Models(h.clone()))
+            }
         }
         .Took { slot, on } => {
             // Whoever has levels to choose from stays open for that.
@@ -945,9 +949,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             for f in all { if told_of(f.clone()) is .Some((what, n)) && what == "skill" && n == name {
                 let draft = m.draft(to.clone())
                 let to_at = std.text.floor_char_boundary(draft, std.num.min(at, draft.len()))
-                if to_at < name.len() + 1 { return }
+                if to_at < name.len() + 1 || !draft[..to_at].ends_with(":$name") { return }
                 let token = to_at - name.len() - 1
-                if draft[token..to_at] != ":$name" { return }
                 if token > 0 && draft.byte(token - 1) != ' ' && draft.byte(token - 1) != '\n' { return }
                 m.set_draft(to.clone(), "${draft[..token]}Use the skill $name. ${draft[to_at..]}")
                 return
