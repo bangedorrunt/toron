@@ -1246,6 +1246,10 @@ test "a harness with more than one account shows them where a model is chosen" {
     m.on(.Runs(slot.clone()))
     assert m.says("Opus 9") && m.out.any({ o => (o.body ?? "").contains("Models") })
     assert stands_there(view(m), { e => e.attr("role") == .Some("dialog".clone()) && e.attr("aria-label") == .Some("Runs on".clone()) }) is .Some(_)
+    let .Some(shift) = m.key("mod+shift+ArrowDown") else { assert false }
+    m.on(shift)
+    assert m.sift == "" && m.call == harness_name(m.rail)
+    m.on(.Runs(slot.clone()))
     let .Some(msg) = m.key("mod+1") else { assert false }
     m.on(msg)
     assert m.call.starts_with("Model:")
