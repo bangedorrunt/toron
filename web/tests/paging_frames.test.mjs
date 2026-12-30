@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-const src = fs.readFileSync(new URL('../web/read.js', import.meta.url), 'utf8')
+const src = fs.readFileSync(new URL('../read.js', import.meta.url), 'utf8')
 
 function scene() {
   let now = 0, frames = [], timers = [], id = 1

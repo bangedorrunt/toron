@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { paging_keys } from '../web/read.js'
+import { paging_keys } from '../read.js'
 
 const env = { top: 5000, max: 20000, dist: 704 }
 const down = (key, repeat = false) => ({ type: 'down', key, repeat })
