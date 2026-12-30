@@ -319,5 +319,5 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     s.writes(ada.key(), "text", "First I look at what is **there**.\n\n- one thing\n- two things\n\nAnd then I am done.")?
     s.b.waits("$part.innerText.includes('And then I am done.')")?
     assert s.b.is("window.stood.isConnected && $part.querySelectorAll('li').length === 2 && document.querySelector('.chat').innerText.split('First I look').length === 2")?
-    assert s.b.complaints()?.is_empty()
+    assert std.text.join(s.b.complaints()?, "\n") == ""
 } }
