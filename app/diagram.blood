@@ -3,8 +3,6 @@
 /// that are made of them in `boxes.blood`, and charts and talks in `charts.blood`.
 namespace app
 
-const NO: Option<str> = .None
-
 pub fn diagram(text: str) -> Option<str> {
     if text.len() > 50_000 { return .None }
     let (title, lines) = bare_lines(text)
