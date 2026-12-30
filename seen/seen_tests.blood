@@ -250,6 +250,9 @@ test "the browser's own way back goes through what you looked at, and a key held
 /// What can be read of the answer in the thread, and marking its first words as a mouse does.
 priv const MARKS: str = "const p = [...document.querySelectorAll('.chat [data-quotes] p')].pop(), r = document.createRange(), t = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode(); r.setStart(t, 0); r.setEnd(t, Math.min(t.data.length, 24)); getSelection().removeAllRanges(); getSelection().addRange(r); dispatchEvent(new PointerEvent('pointerdown')); dispatchEvent(new PointerEvent('pointerup')); return String(getSelection())"
 
+/// Marking the first words of the paragraph in a small page, and saying them.
+priv const MARK_PAGE: str = "const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 12); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())"
+
 test "words are found in a thread, what is marked is quoted with a remark, and your messages lead to where they stand" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, 640, false)?
     defer { b.close() }
@@ -598,6 +601,58 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         b.picture("diagram")?
         b.types("\u{E00C}")?
         b.waits("!document.querySelector('.big')")?
+    }
+} }
+
+test "words marked in a small page of an answer are quoted" { provide { std.sys.Host } {
+    for (size, phone) in [(DESK, false), (PHONE, true)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        let _ = b.js("location.hash = '#ask=Show%20how%20it%20hangs%20together&in=quay'")?
+        b.waits("document.querySelector('.comp textarea')?.value === 'Show how it hangs together'")?
+        b.press(named("Send"))?
+        b.waits("document.querySelector('.md iframe') && document.querySelector('.md iframe').style.height !== '220px'")?
+        // Mark words in the small page, out of its input.
+        b.frame("document.querySelector('.md iframe')")?
+        let words = b.js(MARK_PAGE)?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        if !phone {
+            // Escape inside the small page takes the bar away.
+            b.frame("document.querySelector('.md iframe')")?
+            b.types("\u{E00C}")?
+            b.frame_out()?
+            b.waits("!document.querySelector('.marks')")?
+            // Mark again; a scroll inside the small page takes it away.
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js(MARK_PAGE)?
+            b.frame_out()?
+            b.waits("document.querySelector('.marks')")?
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js("if (document.documentElement.scrollHeight > innerHeight) scrollTo(0, 40); else document.dispatchEvent(new Event('scroll'))")?
+            b.frame_out()?
+            b.waits("!document.querySelector('.marks')")?
+            // Mark once more, so that it can be quoted.
+            b.frame("document.querySelector('.md iframe')")?
+            let _ = b.js(MARK_PAGE)?
+            b.frame_out()?
+            b.waits("document.querySelector('.marks')")?
+        }
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
+        b.waits("document.querySelector('.cite')?.innerText.includes(${std.json.encode(words.trim())})")?
+        b.waits("document.activeElement?.closest('.cite')")?
+        b.picture("quoted-page")?
+        // The same in its large view, where the frame is a copy of the one in the thread.
+        b.press("document.querySelector('.md .shown [data-do=whole]')")?
+        b.waits("document.querySelector('.big.whole iframe')")?
+        b.frame("document.querySelector('.big.whole iframe')")?
+        let more = b.js("const t = document.querySelector('p').firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 8); getSelection().removeAllRanges(); getSelection().addRange(r); return String(getSelection())")?
+        b.frame_out()?
+        b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
+        b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
+        b.waits("[...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())})")?
+        b.types("\u{E00C}")?
+        b.waits("!document.querySelector('.big.whole')")?
     }
 } }
 

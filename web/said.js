@@ -123,9 +123,13 @@ export function says(root, app) {
   }
 
   addEventListener('message', ev => {
-    const n = ev.data?.tall
-    if (!(n > 0)) return
-    for (const f of document.querySelectorAll('iframe[data-page]')) if (f.contentWindow === ev.source && !f.closest('.big')) { const h = Math.max(60, Math.min(n, 760)); tall.set(f.dataset.page, h); f.style.height = h + 'px' }
+    const data = ev.data
+    if (!data || typeof data !== 'object') return
+    const f = [...document.querySelectorAll('iframe[data-page]')].find(f => f.contentWindow === ev.source)
+    if (!f) return
+    const n = data.tall
+    if (typeof n === 'number' && n > 0 && !f.closest('.big')) { const h = Math.max(60, Math.min(n, 760)); tall.set(f.dataset.page, h); f.style.height = h + 'px' }
+    if (typeof data.marked === 'string' && data.marked.length <= 8000) app.marked?.(f, data)
   })
   function whole(b) {
     const f = b.closest('.code').querySelector('iframe'), now = f.cloneNode(), veil = document.createElement('div')

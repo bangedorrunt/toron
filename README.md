@@ -220,5 +220,8 @@ Blood 0.0.19, and Clang 19 or newer for the app.
     /tmp/trials harness claude ./toron       a real agent program against a scripted model; or opencode, pi
     /tmp/trials mutants                      plants bugs in the rules; the tests must notice each
 
+When t3code has newer changes, run `beside T3CODE follow` with your folder of t3code to see which of them may touch
+which row of `PARITY.md`; go through the rows it names and either bring the part here or say why not.
+
 What the models prove, they prove for small worlds, walked whole. The program is tied to them by being the same source,
 and by the random runs above.

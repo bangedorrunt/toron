@@ -100,6 +100,21 @@ pub fn Browser.js(b: Browser, script: str) -> str needs { std.sys.Net } fails { 
     said.clone()
 }
 
+/// What WebDriver gives back for `script` in the page, as a value: an element for a frame.
+priv fn Browser.raw(b: Browser, script: str) -> std.json.Value needs { std.sys.Net } fails { Broken } {
+    b.does("execute/sync", "{\"script\":${std.json.encode(script)},\"args\":[]}")?
+}
+
+/// Goes into the frame `find` names in the page, so that what comes next runs in it.
+pub fn Browser.frame(b: Browser, find: str) needs { std.sys.Net } fails { Broken } {
+    let v = b.raw("return $find")?
+    let id = (v.get_view("element-6066-11e4-a52e-4f735466cecf") ?? v.get_view("ELEMENT") ?? fail Broken { why: "no frame element" }).as_str() ?? ""
+    let _ = b.does("frame", "{\"id\":{\"element-6066-11e4-a52e-4f735466cecf\":${std.json.encode(id)}}}")?
+}
+
+/// Goes back to the page from the frame.
+pub fn Browser.frame_out(b: Browser) needs { std.sys.Net } fails { Broken } { let _ = b.does("frame", "{\"id\":null}")? }
+
 /// Whether `what` holds in the page.
 pub fn Browser.is(b: Browser, what: str) -> bool needs { std.sys.Net } fails { Broken } { b.js("return ($what) ? 'yes' : 'no'")? == "yes" }
 
