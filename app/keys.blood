@@ -167,7 +167,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
 /// What a key means when nothing under the cursor wants it.
 pub fn Model.key(m: Model, key: str) -> Option<Msg> {
     if m.hears is .Some(_) { return .Some(.Heard(key.clone())) }
-    if key == "lift" { return if m.switcher is .Some(_) || !m.numbers.is_empty() { .Some(.Lifted) } else { .None } }
+    if key == "lift" { return .Some(.Lifted) }
     if key == "hold" { return if m.find is .None && m.dialog is .None { .Some(.Hold) } else { .None } }
     if key == "Escape" { return if m.switcher is .Some(_) || m.menu is .None && m.dialog is .None && m.find is .None && (m.choosing || !m.several.is_empty()) { .Some(.Unchoose) } else if m.find is .Some(_) { .Some(.Find) } else if m.dialog is .Some(_) || m.menu is .Some(_) { .Some(.Shut) } else if m.within is .Some(_) { .Some(.Hunt) } else if m.panel { .Some(.Panel) } else { .None } }
     // The menu of models has numbers for the models it shows, and arrows for whose they are.
@@ -183,6 +183,12 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         if key == "ArrowUp" { return .Some(.StashPick((m.by + most - 1) % most)) }
         if key == "Enter" { return if m.by < m.kept.aside.len() { .Some(.Unstash { to: m.aside_to(), i: m.by }) } else { .None } }
         if key == "mod+Backspace" { return if m.by < m.kept.aside.len() { .Some(.Unput(m.by)) } else { .None } }
+    }
+    // While the recent-threads switcher is open, Tab steps and Enter takes the chosen one.
+    if m.switcher is .Some(_) {
+        if key == "Tab" { return .Some(.Recent(1)) }
+        if key == "shift+Tab" { return .Some(.Recent(-1)) }
+        if key == "Enter" { return .Some(.Lifted) }
     }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {

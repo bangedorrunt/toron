@@ -259,12 +259,20 @@ fn Model.switches(mut m: Model, by: i64) {
     let n = all.len().to_i64()
     let now = if m.switcher is .Some(k) { k.to_i64() } else { first }
     m.switcher = .Some(((now + by + n) % n).to_u64())
+    let k = m.switcher ?? return
+    let all = m.latest()
+    if k < all.len() && all[k] is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) { m.call = m.title(r, t) } }
 }
 fn Model.switched(mut m: Model) {
     let k = m.switcher ?? return
     m.switcher = .None
     let all = m.latest()
-    if k < all.len() { m.go(all[k].clone()) }
+    if k < all.len() {
+        m.go(all[k].clone())
+        let .Thread { room, ask } = all[k].clone() else { return }
+        let r = m.room_of(room)
+        if r.thread(ask) is .Some(t) { m.call = m.title(r, t) }
+    }
 }
 
 priv fn switcher(m: Model) -> Node {

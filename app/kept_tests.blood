@@ -278,3 +278,26 @@ test "a page that opened with what it had asks anew for what nobody answered it"
     again.on(.New)
     assert again.out.any({ o => (o.body ?? "").contains("Models") })
 }
+
+test "a quick tap switches to the last thread, and a held overlay steps and takes by key" {
+    let m = started("First")?
+    m.on(.New)
+    m.types(.New, "Second")
+    m.sent(3000)?
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    let was = m.at.clone()
+    assert m.recent.len() >= 2 && was is .Thread { .. }
+    // Lift with nothing open is a quick tap: switch at once.
+    assert m.key("lift") is .Some(.Lifted)
+    m.on(m.key("lift") ?? .Stay)
+    assert m.at is .Thread { .. } && m.at != was
+    // A held overlay cycles with Tab and Shift+Tab, says what is chosen, and Enter takes it.
+    m.on(.Recent(1))
+    assert m.switcher is .Some(_) && stands_there(view(m), { e => e.attr("class") == .Some("switcher g thick".clone()) }) is .Some(_)
+    assert m.key("Tab") is .Some(.Recent(1)) && m.key("shift+Tab") is .Some(.Recent(-1)) && m.key("Enter") is .Some(.Lifted)
+    m.call = ""
+    m.on(m.key("Tab") ?? .Stay)
+    assert m.call != ""
+    m.on(m.key("Enter") ?? .Stay)
+    assert m.switcher is .None
+}
