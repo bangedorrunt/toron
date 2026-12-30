@@ -162,26 +162,27 @@ priv const SPOT: str = "async function spot(find) {
   return why
 }"
 
-/// Moves the pointer to `x,y` and, on a desk, waits until `find` itself lies under it: buttons
-/// that only show under the mouse need the moment a hand gives them, however busy the machine is.
-pub fn Browser.point_at(b: Browser, x: i64, y: i64, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let there = "{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"
-    if b.phone { b.acts([there])?; return }
-    b.acts([there])?
-    let ready = "const n = ($find), over = document.elementFromPoint($x, $y); return n && over && n.contains(over) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName)"
-    let said = ""
-    for _ in 0..50 {
-        said = b.js(ready)?
-        if said == "yes" { return }
-        std.time.sleep(std.time.millis(100))
+/// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
+/// When the page slides under the still pointer, look for the place anew, 15 s in all.
+pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let from = std.time.wall_ns()
+    loop {
+        let (x, y) = b.spot(find)?
+        b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"])?
+        if b.phone { return (x, y) }
+        let said = ""
+        for _ in 0..10 {
+            said = b.js("const n = ($find), over = document.elementFromPoint($x, $y); return n && over && n.contains(over) ? 'yes' : 'no, ' + (over?.getAttribute?.('aria-label') || over?.innerText || over?.className || over?.nodeName)")?
+            if said == "yes" { return (x, y) }
+            std.time.sleep(std.time.millis(100))
+        }
+        if std.time.wall_ns() - from > 15_000_000_000 { b.stops("$said lies under $x/$y, never $find")? }
     }
-    b.stops("$said lies under $x/$y, never $find")?
 }
 
 /// Presses what `find` gives, the way a hand does: with a finger on a phone, with the mouse on a desk.
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let (x, y) = b.spot(find)?
-    b.point_at(x, y, find)?
+    let (x, y) = b.reach(find)?
     b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
 }
 

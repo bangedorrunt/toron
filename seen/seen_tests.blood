@@ -169,17 +169,16 @@ test "a press holds on to what it went down on when the page moves under it, and
     b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$rx,\"y\":$ry}", DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${rx + 40},\"y\":$ry}", UP])?
     // The same wait `Browser.opens` makes after pressing a row.
     b.waits("document.querySelector('.chat')")?
-    let (x, y) = b.spot(named("Copy the answer"))?
+    b.waits("document.querySelector('.top .name')?.innerText.includes('Limit public search')")?
+    let (x, y) = b.reach(named("Copy the answer"))?
     // The thread shifts under the still pointer between down and up, as a late line or a scroll does.
     let _ = b.js("did.length = 0; addEventListener('pointerdown', () => setTimeout(() => { document.querySelector('.chat').scrollTop += 24 }, 10), { once: true })")?
-    b.point_at(x, y, named("Copy the answer"))?
     b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
     b.waits("kept.length === 1 && kept[0].length > 10")?
     assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
     // Moving the pointer away on purpose still lets go without pressing the button.
-    let (x2, y2) = b.spot(named("Copy the answer"))?
+    let (x2, y2) = b.reach(named("Copy the answer"))?
     let _ = b.js("did.length = 0")?
-    b.point_at(x2, y2, named("Copy the answer"))?
     b.acts([DOWN, "{\"type\":\"pointerMove\",\"duration\":0,\"x\":${x2 + 100},\"y\":$y2}", UP])?
     assert b.js("return did.some(x => x.startsWith('pointerdown Copy the answer'))")? == "true"
     assert b.js("return kept.length")? == "1"
