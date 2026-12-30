@@ -97,36 +97,57 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
     let remote = remote(t.repo)
     if remote == "" { return "" }
     let there = "refs/toron/$remote"
-    let base = git(t.repo, ["rev-parse", t.main.clone()])?
-    let is_new = false
-    if (try as_you(t.repo, ["fetch", "-q", remote.clone(), "+${t.main}:$there"])) is .Err(Refused { why }) {
-        if !why.contains("find remote ref") { return "$remote cannot be reached: $why" }
-        is_new = true
-    }
-    let theirs = if is_new { "" } else { git(t.repo, ["rev-parse", there])? }
-    if theirs == base { return "" }
-    let both = if is_new { "" } else { (try git(t.repo, ["merge-base", base.clone(), theirs.clone()])).ok() ?? return "main here and on $remote have nothing in common" }
-    if both == base && !is_new { return if t.move_main(base, theirs)? { "" } else { "main moved meanwhile" } }
-    let mine = base.clone()
-    if both != theirs {
-        // Both went on. The two together have to be green like everything else.
-        if stuck.key == "$base $theirs" { return stuck.text.clone() }
-        t.reset(base)?
-        if (try git(t.dir, ["merge", "-q", "--no-edit", "--no-verify", "-m", "Merge what is on $remote", theirs.clone()])) is .Err(Refused { why }) {
-            let _ = try git(t.dir, ["merge", "--abort"])
-            stuck = Pair { key: "$base $theirs", text: "main here and on $remote changed the same lines, and only you can say how they go together: $why" }
-            return stuck.text.clone()
+    let tries = 0u64
+    loop {
+        let base = git(t.repo, ["rev-parse", t.main.clone()])?
+        let is_new = false
+        if (try as_you(t.repo, ["fetch", "-q", remote.clone(), "+${t.main}:$there"])) is .Err(Refused { why }) {
+            if !why.contains("find remote ref") { return "$remote cannot be reached: $why" }
+            is_new = true
         }
-        let suite = suite_of(app_home(), t.repo, t.dir, ".toron-check", "check")
-        let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
-        if machine(r.said) is .Some(why) { return why }
-        if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
-        let _ = git(t.dir, ["commit", "-qa", "--amend", "--allow-empty", "--no-verify", "--no-edit"])?
-        mine = git(t.dir, ["rev-parse", "HEAD"])?
-        if !t.move_main(base, mine)? { return "main moved meanwhile" }
+        let theirs = if is_new { "" } else { git(t.repo, ["rev-parse", there.clone()])? }
+        if theirs == base { return "" }
+        let both = if is_new { "" } else { (try git(t.repo, ["merge-base", base.clone(), theirs.clone()])).ok() ?? return "main here and on $remote have nothing in common" }
+        if both == base && !is_new { return if t.move_main(base, theirs)? { "" } else { "main moved meanwhile" } }
+        let mine = base.clone()
+        if both != theirs {
+            // Both went on. The two together have to be green like everything else.
+            if stuck.key == "$base $theirs" { return stuck.text.clone() }
+            t.reset(base)?
+            if (try git(t.dir, ["merge", "-q", "--no-edit", "--no-verify", "-m", "Merge what is on $remote", theirs.clone()])) is .Err(Refused { why }) {
+                let _ = try git(t.dir, ["merge", "--abort"])
+                stuck = Pair { key: "$base $theirs", text: "main here and on $remote changed the same lines, and only you can say how they go together: $why" }
+                return stuck.text.clone()
+            }
+            let suite = suite_of(app_home(), t.repo, t.dir, ".toron-check", "check")
+            let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
+            if machine(r.said) is .Some(why) { return why }
+            if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
+            let _ = git(t.dir, ["commit", "-qa", "--amend", "--allow-empty", "--no-verify", "--no-edit"])?
+            mine = git(t.dir, ["rev-parse", "HEAD"])?
+            if !t.move_main(base, mine)? { return "main moved meanwhile" }
+        }
+        if (try as_you(t.repo, ["push", "-q", remote.clone(), "$mine:${t.main}"])) is .Err(Refused { why }) {
+            // Somebody else pushed while this was on its way: bring what landed on top and push again.
+            // A "cannot lock ref" that is a stale lock file is not that: only the "is at ... but expected" race is.
+            if (["fetch first", "non-fast-forward"].any({ x => why.contains(x) }) || why.contains("cannot lock ref") && why.contains("but expected")) && tries < 2 { tries += 1; continue }
+            return "$remote refuses it: ${push_reason(why)}"
+        }
+        return ""
     }
-    if (try as_you(t.repo, ["push", "-q", remote.clone(), "$mine:${t.main}"])) is .Err(Refused { why }) { return "$remote does not take what landed: $why" }
-    ""
+}
+
+/// Git's answer to a refused push, as one plain sentence.
+fn push_reason(why: str) -> str {
+    let reason = ""
+    for l in why.split("\n") {
+        let one = l.trim().clone()
+        if one == "" || one.starts_with("To ") || one.starts_with("hint:") { continue }
+        if one.starts_with("remote:") { return short(one["remote:".len()..].trim(), 120) }
+        if one.starts_with("error:") { reason = one["error:".len()..].trim().clone(); break }
+        if reason == "" { reason = one.clone() }
+    }
+    short(reason.replace("error: ", ""), 120)
 }
 
 /// The remote that main is kept one with, empty for none.
