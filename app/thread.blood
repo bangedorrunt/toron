@@ -465,26 +465,36 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
     let out: Vec<Node> = []
     if !r.world.open(a) { return out }
     let told: Vec<str> = []
+    let notes = m.notes(r, t[0])
+    let snoozed = notes.later > 0 && m.woke(r, t) is .None
     for s in r.seats_of(t) {
         let one = r.world.seats[s]
-        if one.until == core.HELD || !(one.at is .Capped) && !one.stood { continue }
+        if !(one.at is .Capped) && !one.stood { continue }
+        let held = one.until == core.HELD
+        // A held seat is one of these two limit reasons, or you stopped it by hand.
+        if held && one.why != "its limit is open again, and it waits for your word" && one.why != "its limit waits for your word" { continue }
         if told.any({ x => x == one.model }) { continue }
         told.push(one.model.clone())
         let what = m.on_words(r, one.model)
-        let resumes = m.ours(r, "resume") == "yes"
-        let passed = one.until <= m.now
-        let snooze_key = "limit/${r.who}/$s"
-        let snoozed = !passed && one.at is .Capped && m.own(snooze_key) == .Some("${one.until}")
-        let acts: Vec<Node> = if one.at is .Capped && one.until != core.HELD {
+        let waits = m.ours(r, "resume") == "no"
+        // The reset is a number on the seat, kept when a held seat waits for your word.
+        let at = if held { one.reset } else { one.until }
+        let passed = at == 0 || at <= m.now
+        let acts: Vec<Node> = if one.at is .Capped {
             let out: Vec<Node> = []
-            if passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
-            else if resumes { out.push(btn("Cancel auto-resume", "sm", .Put { spot: .Project(r.who.clone()), key: "resume", value: "no" })) }
-            else { out.push(btn("Resume at reset", "sm", .Put { spot: .Project(r.who.clone()), key: "resume", value: "yes" })) }
-            if snoozed { out.push(btn("Wake now", "sm", .Wake { room: r.who.clone(), seat: s })) }
-            else if !passed { out.push(btn("Snooze until reset", "sm", .Snooze { room: r.who.clone(), seat: s, until: one.until })) }
+            if held || passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
+            if !waits && !passed {
+                if held {
+                    let key = "resume/${r.who}/$s"
+                    if m.own(key) is .Some(_) { out.push(btn("Cancel resume at reset", "sm", .CancelResumeAt { room: r.who.clone(), seat: s })) }
+                    else { out.push(btn("Resume at reset", "sm", .ResumeAt { room: r.who.clone(), seat: s, at })) }
+                } else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: "its limit waits for your word" })) }
+            }
+            if !snoozed && at > m.now { out.push(btn("Snooze until reset", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: m.until_then(at, r.who.clone(), t[0]) })) }
             out
         } else { [] }
-        let line = if snoozed { "${one.name} is snoozed until ${opens(m.now, one.until)}." } else if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else { "${one.name} goes on by itself ${opens(m.now, one.until)}. ${if one.of is .Some(c) && r.world.seats[c].crew.len() > 1 { "The others in the crew take over what it had." } else if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" }
+        if snoozed { acts.push(btn("Wake now", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: "" })) }
+        let line = if snoozed { "Put off: back ${opens(m.now, notes.later)}." } else if one.stood && !(one.at is .Capped) { "${one.name} goes on with ${m.on_words(r, one.stand)}, as you set it, and changes back ${opens(m.now, one.until)}." } else if held && passed { "${one.name} waits for your word. Its limit is open now." } else if held || waits { "${one.name} waits for your word. Its limit opens ${opens(m.now, at)}." } else if passed { "${one.name}’s limit is open now." } else { "${one.name} goes on by itself ${opens(m.now, at)}. ${if one.of is .Some(c) && r.world.seats[c].crew.len() > 1 { "The others in the crew take over what it had." } else if one.stand == "" { "You can name a model to stand in, in its captain’s settings." } else { "What you named to stand in is spent too." }}" }
         out.push(el("div", "ask small msg", [
             el("p", "", [words("b", "", "$what gives nothing just now. "), text(line)]),
             words("p", "mute small", first_line(one.why)),

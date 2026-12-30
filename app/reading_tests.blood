@@ -66,23 +66,55 @@ fn Model.press(mut m: Model, label: str) -> bool fails { std.json.Bad } {
     } else { false }
 }
 
-test "a limit banner counts down and offers to resume, cancel auto-resume, snooze and wake" {
+test "a limit banner holds only this seat, puts the thread off until the reset, and wakes it once" {
     let m = started("Make it fast")?
     let epoch = m.wakes(1)
     m.on(.Go(ASKED))
-    m.log("1", m.now, .Cap { seat: 1, epoch, until: m.now + 300_000, why: "usage limit" })
-    assert m.says("in 5 min") && m.says("Cancel auto-resume") && m.says("Snooze until reset")
+    let until = m.now + 300_000
+    m.log("1", m.now, .Cap { seat: 1, epoch, until, why: "usage limit" })
+    assert m.says("goes on by itself in 5 min") && m.says("Cancel auto-resume") && m.says("Snooze until reset")
     assert !m.says("Resume now") && !m.says("Wake now")
+    // Cancel auto-resume holds this seat alone, with its reset kept as a number.
     assert m.press("Cancel auto-resume")?
-    assert m.ours(m.room_of("1"), "resume") == "no" && m.says("Resume at reset")
-    assert m.press("Snooze until reset")?
-    assert m.says("is snoozed until") && m.says("Wake now")
-    assert m.press("Wake now")?
-    assert !m.says("Wake now") && m.says("Snooze until reset")
-    m.now += 300_000
-    assert m.says("Resume now") && !m.says("Snooze until reset")
-    assert m.press("Resume now")?
     m.sent(m.now)?
+    assert m.w().seats[1].until == core.HELD && m.w().seats[1].reset == until && m.ours(m.room_of("1"), "resume") == "yes"
+    assert m.says("ada waits for your word. Its limit opens in 5 min.") && m.says("Resume now") && m.says("Resume at reset")
+    // Resume at reset goes both ways and wakes this seat once its reset arrives.
+    assert m.press("Resume at reset")?
+    assert m.own("resume/1/1") == .Some("$until") && m.says("Cancel resume at reset")
+    assert m.press("Cancel resume at reset")?
+    assert m.own("resume/1/1") is .None && m.says("Resume at reset")
+    assert m.press("Resume at reset")?
+    // Snooze uses the thread's own "later" note, and Wake now clears it.
+    assert m.press("Snooze until reset")?
+    m.on(.Go(ASKED))
+    assert m.notes(m.rooms[0], 0).later == until && m.says("Put off: back in 5 min.") && m.says("Wake now")
+    assert m.press("Wake now")?
+    assert m.notes(m.rooms[0], 0).later == 0 && !m.says("Wake now")
+    m.on(.Go(ASKED))
+    // At the reset the words change by themselves, and the seat wakes once.
+    m.now = until
+    m.shown()
+    let tells = [o.body.clone() ?? "" for o in m.out if o.path == "p/1/tell"]
+    assert m.says("ada waits for your word. Its limit is open now.") && tells.len() == 1 && tells[0].contains("Uncap")
+    m.sent(m.now + 1000)?
+    assert !(m.w().seats[1].at is .Capped) && m.w().seats[1].reset == 0
+}
+
+test "two quick presses of Resume now send one wake-up" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    let until = m.now + 300_000
+    m.log("1", m.now, .Cap { seat: 1, epoch, until, why: "usage limit" })
+    assert m.press("Cancel auto-resume")?
+    m.sent(m.now)?
+    m.now = until
+    assert m.press("Resume now")?
+    assert m.press("Resume now")?
+    let tells = [o.body.clone() ?? "" for o in m.out if o.path == "p/1/tell"]
+    assert tells.len() == 1 && tells[0].contains("Uncap")
+    m.sent(m.now + 1000)?
     assert !(m.w().seats[1].at is .Capped)
 }
 

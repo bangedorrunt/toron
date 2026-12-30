@@ -72,9 +72,11 @@ pub enum Msg {
     Resume { room: str, seats: Vec<u64> }
     /// Wake an agent that hit a limit, before or after its reset opens.
     Uncap { room: str, seats: Vec<u64> }
-    /// Hush a limit until its reset, or wake it sooner.
-    Snooze { room: str, seat: u64, until: i64 }
-    Wake { room: str, seat: u64 }
+    /// Hold this one seat past its limit, without changing the project's setting.
+    CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
+    /// Let this one held seat go on when its limit opens.
+    ResumeAt { room: str, seat: u64, at: i64 }
+    CancelResumeAt { room: str, seat: u64 }
     /// Sends one away that has nothing to do.
     Dismiss { room: str, seat: u64 }
     /// What an agent has in mind of its conversation is summed up (`less`), or let go (`fresh`).
@@ -629,10 +631,25 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Uncap { room, seats } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()
-            for s in seats { if r.world.seats[s].at is .Capped && !(r.held(s)) { m.tell(room, .Uncap(s)) } else if r.held(s) || r.world.seats[s].away { m.on(.Resume { room: room.clone(), seats: [s] }) } }
+            for s in seats {
+                if !(r.world.seats[s].at is .Capped) && !r.world.seats[s].stood && !r.world.seats[s].away { continue }
+                // Two quick presses of Resume now send one wake-up.
+                let pending = m.out.any({ o => o.path == "${r.base()}/tell" && (o.body ?? "").contains("\"Uncap\"") })
+                if pending { continue }
+                if r.held(s) || r.world.seats[s].away { m.on(.Resume { room: room.clone(), seats: [s] }) }
+                else { m.tell(room, .Uncap(s)) }
+            }
         }
-        .Snooze { room, seat, until } => m.on(.Put { spot: .Here, key: "limit/$room/$seat", value: "$until" })
-        .Wake { room, seat } => m.on(.Unset { spot: .Here, key: "limit/$room/$seat" })
+        .CapSeat { room, seats, until, why } => {
+            m.menu = .None
+            let r = m.room_of(room).to_owned()
+            for s in seats {
+                if !(r.world.seats[s].at is .Capped) { continue }
+                m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until, why: why.clone() })
+            }
+        }
+        .ResumeAt { room, seat, at } => m.on(.Put { spot: .Here, key: "resume/$room/$seat", value: "$at" })
+        .CancelResumeAt { room, seat } => m.on(.Unset { spot: .Here, key: "resume/$room/$seat" })
         .Dismiss { room, seat } => m.tell(room, .Dismiss { seat })
         .Mind { room, seat, how } => {
             let r = m.room_of(room).to_owned()
