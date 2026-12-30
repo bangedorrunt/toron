@@ -244,6 +244,12 @@ export function listen(root, app) {
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
     // The separator under a step's output resizes with keys.
     if (ev.target.matches?.('.gave-edge') && app.event(ev.key, ev.target)) return ev.preventDefault()
+    // Selected words in a message start find with those words; without them the key is recent threads.
+    if (key === 'mod+e' && !typing && !ev.shiftKey && !ev.altKey) {
+      const s = getSelection(), picked = s?.toString().replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
+      const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
+      if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
+    }
     if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.

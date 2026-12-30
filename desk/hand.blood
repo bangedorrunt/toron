@@ -304,6 +304,7 @@ fn Desk.key(mut d: Desk, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Clock, st
     if d.page.first("keycap on") is .Some(_) { let _ = d.key_means(name); return }
     if d.marks is .Some(_) && !(d.typing is .Some(t) && t.from != t.at) {
         if name == "mod+c" { if d.marked() != "" { let _ = ui.engine.host_clipboard_write(d.window, d.marked()) }; return }
+        if name == "mod+e" && d.marked() != "" { d.model.on(.Within(d.marked())); d.stale = true; return }
         if key is .Escape { d.marks = .None; d.stale = true; return }
     }
     if d.choice is .Some(_) && key is .Escape { d.choice = .None; d.stale = true; return }
