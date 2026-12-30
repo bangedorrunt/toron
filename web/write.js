@@ -71,7 +71,7 @@ export function writes(root, app, tell) {
     const text = data.getData('text/plain'), files = [...data.files]
     // A link to a thread of this app says which one it is, in words that an agent understands.
     const known = !files.length && /^\S+#thread=\S+$/.test(text.trim()) && app.called(text.trim())
-    if (known) { ev.preventDefault(); return put_in(field, known) }
+    if (known) { ev.preventDefault(); const before = field.value.slice(0, field.selectionStart); return put_in(field, /[\w]$/.test(before) ? ' ' + known : known) }
     if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
     if (!files.length) return
     ev.preventDefault(); attach(field, files)
