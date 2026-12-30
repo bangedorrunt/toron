@@ -68,7 +68,7 @@ test "a hanging claude is ended after its limit, with no process left behind" {
         defer std.r#test.TempDir.close_quiet(move td)
         let dir = std.r#test.TempDir.path(td)
         let fake = std.r#test.TempDir.join(td, "claude")?
-        let script = "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$$\" > \"$dir/shell.pid\"\nprintf '%s\\n' \"$!\" > \"$dir/child.pid\"\nread -r l\nwait\n"
+        let script = "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$$\" > \"$dir/shell.pid\"\nprintf '%s\\n' \"$$!\" > \"$dir/child.pid\"\nread -r l\nwait\n"
         std.sys.Fs.write(fake, std.bytes.of_str(script))?
         let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
         let before = std.time.wall_ns() / 1_000_000
@@ -92,4 +92,37 @@ test "OpenCode's own server answers Go windows with numeric reset milliseconds" 
     assert !std.json.encode(got).contains("example.com")
     assert opencode_answer("{\"data\":null}", 0).status == "unsupported"
     assert opencode_answer("not json", 0).status == "probe_failed"
+}
+
+test "a made-up opencode serve answers its own limits with the password and leaves no child" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let td = std.r#test.TempDir.with_prefix("toron-oc-limits")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "opencode")?
+        let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+        let body = "{\"location\":{\"directory\":\"$poison\"},\"data\":{\"workspace\":{\"id\":\"$poison\",\"usageURL\":\"$poison\"},\"go\":{\"rolling\":{\"percent\":63.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":100,\"limited\":true,\"resetsAt\":1798357200000}},\"error\":\"$poison\"}}"
+        let script = "#!/bin/sh\nprintf '%s' \"$$OPENCODE_SERVER_PASSWORD\" > \"$dir/pass\"\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Length: ${body.len()}\\r\\n\\r\\n$body' > \"$dir/resp\"\nport=\"$${3#--port=}\"\nsleep 60 &\nprintf '%s\\n' \"$$!\" > \"$dir/child.pid\"\nnc -l \"$$port\" < \"$dir/resp\" >/dev/null &\nsleep 0.2\nprintf 'server listening on http://127.0.0.1:%s\\n' \"$$port\"\nwait\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let got = probe_opencode_cmd(fake, std.time.wall_ns() / 1_000_000, [])
+        assert got.harness == "opencode" && got.status == "ok" && got.windows.len() == 2
+        assert got.windows[0].used == 64 && got.windows[0].resets_at == 1797752400000 && got.windows[0].lasts == 18000000
+        assert got.windows[1].used == 100 && got.windows[1].capped && got.windows[1].lasts == 604800000
+        assert (std.sys.Fs.read_text("$dir/pass") ?? "").len() >= 16
+        let said = std.json.encode(got)
+        assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
+        std.time.sleep(std.time.millis(200))
+        let child = (std.sys.Fs.read_text("$dir/child.pid") ?? "0").trim()
+        let ps = std.sys.Process.run(std.sys.argv_command(["sh", "-c", "ps -p \"$1\" -o pid=", "sh", child])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        assert ps.stdout == ""
+    }
+}
+
+test "an OpenCode agent starts opencode itself in its pane" {
+    provide { std.sys.Host } {
+        let l = launch_opencode("/house/seats/ada", "/repo", "toron", "rules", "opencode:x", "", "ses", false, false)
+        assert l.argv[0] == "opencode" && !l.argv.any({ x => x == "tee" || x == "sh" })
+        assert l.env.any({ x => x.starts_with("OPENCODE_CONFIG_CONTENT=") })
+    }
 }

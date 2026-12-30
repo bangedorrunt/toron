@@ -122,7 +122,7 @@ export default { id: "toron", setup: async ({ event, mcp, session, tool }) => {
 
 /// `model` as OpenCode names it, `provider/model`, and `effort` as it names what that model has: a
 /// variant, which goes with a model that is named. `known` says that `session` is there to go on with.
-pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch needs { std.sys.Net, std.sys.Random } {
+pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, effort: str, session: str, known: bool, rests: bool) -> Launch {
     let runs = if model == "" { "" } else { "\"model\":${std.json.encode(if effort == "" { model } else { "$model#$effort" })}," }
     // Nothing in a pane may wait for a person: what is not allowed is refused, not asked. It reads
     // the tip with OpenCode's own tools, and changes and runs things with toron's.
@@ -133,17 +133,12 @@ pub fn launch_opencode(dir: str, view: str, me: str, rules: str, model: str, eff
     // and the environment that one was started with.
     let argv: Vec<str> = ["opencode", "--standalone", "--session", session.clone()]
     if !known && !rests { argv.push("--prompt"); argv.push(START.clone()) }
-    let password = core.hex(std.sys.Random.bytes(16) catch { _ => Vec.new<u8>() })
-    let env: Vec<str> = ["OPENCODE_SERVER_PASSWORD=$password", "TORON_OC_SERVER=$dir/oc-server", "TORON_OC_PASSWORD=$password", "OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known && !rests { GO_ON } else { "" }}"]
+    let env: Vec<str> = ["OPENCODE_CONFIG_CONTENT=$config", "TORON_SESSION_FILE=$dir/session-opencode", "TORON_SESSION=$session", "TORON_MODEL=$model", "TORON_EFFORT=$effort", "TORON_READ_FILE=$dir/read", "TORON_OURS=$START", "TORON_GO_ON=${if known && !rests { GO_ON } else { "" }}"]
     // It makes the session with the first prompt, and one that waits for a ring has none to say that in.
     let made = "{\"id\":${std.json.encode(session)},\"location\":{\"directory\":${std.json.encode(view)}}}"
     let first: Vec<str> = if rests && !known { ["opencode", "--standalone", "api", "POST", "/api/session", "--data", made] } else { [] }
-    let wrapped: Vec<str> = ["sh", "-c", "\"$@\" 2>&1 | tee \"$0\"", "$dir/oc-server"]
-    for a in argv { wrapped.push(a.clone()) }
-    let argv = wrapped
     Launch { argv, env, cwd: view.clone(), first, files: [
         File { path: "$dir/plugin/index.js", text: "$PLUGIN$WRITING" }
-        File { path: "$dir/oc-pass", text: password.clone() }
         File { path: "$dir/rules.md", text: rules.clone() }
     ] }
 }

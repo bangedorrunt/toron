@@ -16,8 +16,7 @@ pub fn limits_facts(all: Vec<core.SubLimits>, now: i64, show_used: bool, from: v
         }
         if !any && core.limits_trouble(one.status) != "" { kids.push(words("div", "row faint small", core.limits_trouble(one.status))) }
     }
-    if kids.is_empty() { kids.push(words("div", "row faint small", "Not asked yet")) }
-    kids.push(el("button", "row", [icon("refresh-cw"), words("span", "grow", "Look again at what is left")]).when("click", .LookAgain))
+    if !kids.is_empty() { kids.push(el("button", "row", [icon("refresh-cw"), words("span", "grow", "Look again at what is left")]).when("click", .LookAgain)) }
     kids
 }
 
@@ -42,7 +41,7 @@ pub fn limits_page(m: Model) -> Node {
             ]))
         }
     }
-    if kids.is_empty() { return text("") }
+    if kids.is_empty() { kids.push(words("div", "row faint small", "Not asked yet")) }
     let all: Vec<Node> = [words("h3", "", "What is left of your subscriptions")]
     for i in 0..kids.len() { all.push(kids[i].clone()) }
     all.push(btn("Look again", "sm", .LookAgain))

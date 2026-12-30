@@ -101,7 +101,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     if args[0] == "weak" { return weak_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), std.text.parse_u64(flag(args, "--ask", "")) ?? 0) }
     if args[0] == "github" && args.len() >= 2 { return github_word(flag(args, "--repo", "."), flag(args, "--dir", ".toron"), args[1]) }
     if args[0] == "door" && args.len() == 1 { return door_serve() }
-    if args[0] == "limits" && args[1] == "ask" && (args.len() == 3 || args.len() == 5 && args[3] == "--house") { return limits_ask_word(args[2].clone(), if args.len() == 5 { args[4].clone() } else { "" }) }
+    if args[0] == "limits" && args.len() == 3 && args[1] == "ask" { return limits_ask_word(args[2].clone()) }
     if owner(args) is .Some(code) { return code }
     if args[0] == "pane" && args.len() == 3 && args[1] == "end" { end_left(args[2]); return 0 }
     if args[0] == "pane" && args.len() == 4 && args[1] == "name" { if pane_at(args[2]) is .Some(p) { p.call(args[3]) }; return 0 }

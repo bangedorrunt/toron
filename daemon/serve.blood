@@ -45,7 +45,6 @@ priv const AS: u32 = 32
 priv const AS_HEARD: u32 = 33
 priv const LIMITS: u32 = 47
 priv const LIMITS_LOOK: u32 = 48
-priv const LIMITS_PUT: u32 = 49
 
 /// A reply that goes on for as long as the other side listens.
 priv struct Open { request: u64, what: What }
@@ -100,7 +99,6 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
         b.add(.Get, "/now", NOW)?
         b.add(.Get, "/limits", LIMITS)?
         b.add(.Post, "/limits/look", LIMITS_LOOK)?
-        b.add(.Post, "/limits/put", LIMITS_PUT, http.RoutePolicy { max_body: .Some(65_536) })?
         b.add(.Get, "/past", PAST)?
         b.add(.Get, "/pane/{seat}", PANE)?
         b.add(.Post, "/act", ACT)?
@@ -383,21 +381,6 @@ try {
                 } else {
                     .Reply(http.Response.json(200, std.json.encode(limits.with({ mut b => b.by.clone() }))))
                 }
-            }
-            LIMITS_PUT => {
-                // Only the seat's own key may put, and only for its own harness.
-                let who = h.with_mutex({ mut h => h.who(req.bearer() ?? "") })
-                let .Some((seat, epoch)) = who else { return .Reply(http.Response.text(401, "who are you?")) }
-                let harness = h.with_mutex({ mut h => core.runs_of(h.world.seats[seat].model).harness })
-                if harness != "opencode" { return .Reply(http.Response.text(403, "not this harness")) }
-                let epoch_now = h.with_mutex({ mut h => h.world.seats[seat].epoch })
-                if epoch_now != epoch { return .Reply(http.Response.text(401, "another session has taken this seat")) }
-                let at = std.time.wall_ns() / 1_000_000
-                let text = std.text.from_utf8_lossy(req.body_bytes())
-                // The plugin gives toron only known window numbers, cut down again here.
-                let one = opencode_from_plugin(text, at)
-                let next = limits.with({ mut b => core.book_put(mut b, one) })
-                .Reply(http.Response.json(200, std.json.encode(next.by)))
             }
             _ => .Reply(http.Response.status(404))
         }

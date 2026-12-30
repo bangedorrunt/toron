@@ -38,7 +38,7 @@ pub const START: str = "Start with what toron hands you."
 pub const GO_ON: str = "Go on with what toron hands you."
 
 /// How to start or go on with `seat`'s session.
-pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Random } {
+pub fn House.launch(h: House, seat: u64, port: u16, me: str) -> Launch needs { std.sys.Fs, std.sys.Env } {
     let s = h.world.seats[seat]
     let dir = "${h.dir}/seats/${h.world.handle(seat)}"
     let on = h.runs_on(seat)
