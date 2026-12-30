@@ -134,7 +134,18 @@ export function moves(root, app) {
     const end = () => { e.removeEventListener('pointermove', go); root.classList.remove('sizing'); if (wide) app.event('wide', e, String(wide)); requestAnimationFrame(() => root.style.removeProperty(name)) }
     e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
   })
-  root.addEventListener('dblclick', ev => { const e = ev.target.closest?.('.edge'); if (e) app.event('wide', e, e.matches('.left') ? '' : '288') })
+  root.addEventListener('dblclick', ev => { const e = ev.target.closest?.('.edge'); if (e) app.event('wide', e, e.matches('.left') ? '' : '288'); else if (ev.target.closest?.('.gave-edge')) app.event('wide', ev.target, '') })
+  // ---- the separator under a step's output
+  root.addEventListener('pointerdown', ev => {
+    const e = ev.target.closest?.('.gave-edge'), box = e?.previousElementSibling
+    if (!e || ev.button || !box) return
+    ev.preventDefault(); e.setPointerCapture(ev.pointerId)
+    const offset = ev.clientY - box.offsetHeight, most = Math.min(640, Math.floor(innerHeight * 0.6))
+    let h = 0
+    const go = m => { h = Math.round(Math.max(16, Math.min(most, m.clientY - offset))); box.style.height = h + 'px'; box.style.maxHeight = 'none'; e.setAttribute('aria-valuenow', String(h)) }
+    const end = () => { e.removeEventListener('pointermove', go); if (h) app.event('wide', e, String(h)) }
+    e.addEventListener('pointermove', go); e.addEventListener('lostpointercapture', end, { once: true })
+  })
   globalThis.visualViewport?.addEventListener('resize', () => { document.body.style.setProperty('--high', visualViewport.height + 'px'); const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight })
 
   function grow(m) {

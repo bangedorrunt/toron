@@ -242,6 +242,8 @@ export function listen(root, app) {
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
+    // The separator under a step's output resizes with keys.
+    if (ev.target.matches?.('.gave-edge') && app.event(ev.key, ev.target)) return ev.preventDefault()
     if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.

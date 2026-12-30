@@ -173,8 +173,34 @@ priv fn Model.step(m: Model, r: Room, a: Act, far: str) -> Node {
     if s.given != "" { kids.push(words("pre", "gave", laid_out(s.given))) }
     // What it changed is one press away, once it is there to be seen.
     if !runs && !s.bad { for f in edited(s.given) { if r.has_change(f) { kids.push(el("button", "row to", [icon("file-diff"), words("span", "grow cut", "What changed in $f")]).when("click", .Change(f.clone()))) } } }
-    if s.text != "" { kids.push(words("pre", if s.bad { "gave wrong" } else { "gave" }, s.text)) } else if runs && far != "" { kids.push(words("pre", "gave far", far)) }
+    let out: Option<str> = if s.text != "" { .Some(s.text.clone()) } else if runs && far != "" { .Some(far.clone()) } else { .None }
+    if out is .Some(body) {
+        let h = gave_height(m, s.id)
+        let pre = words("pre", if s.bad { "gave wrong" } else if runs { "gave far" } else { "gave" }, body)
+        kids.push(if m.own("gave/${s.id}") is .Some(_) { pre.with("style", "height:${h}px;max-height:none") } else { pre })
+        kids.push(gave_edge(m, s.id, h))
+    }
     el("details", if s.bad { "act failed" } else { "act" }, kids)
+}
+
+/// The height of one step's output, kept by the reader between drawings.
+priv fn gave_height(m: Model, id: str) -> u64 {
+    let h = std.text.parse_u64(m.own("gave/$id") ?? "") ?? 320u64
+    std.num.min(std.num.max(h, 16u64), 640u64)
+}
+
+/// A separator under a step's output: drag it, or use the arrow keys, Home, End and Enter.
+priv fn gave_edge(m: Model, id: str, h: u64) -> Node {
+    let edge = el("div", "gave-edge", [el("span", "bar", [])])
+        .with("role", "separator").with("aria-orientation", "horizontal")
+        .with("aria-label", "Resize command output").with("tabindex", "0")
+        .with("aria-valuemin", "16").with("aria-valuemax", "640").with("aria-valuenow", "$h")
+        .keyed("gaveedge$id")
+    for (ev, value) in [
+        ("ArrowUp", "${std.num.max(h - 16, 16u64)}"), ("ArrowDown", "${std.num.min(h + 16, 640u64)}")
+        ("Home", "16"), ("End", "640"), ("Enter", ""), ("wide", "")
+    ] { edge = edge.when(ev, .Put { spot: .Here, key: "gave/$id", value: value.clone() }) }
+    edge
 }
 
 /// Whether a change of this file is known.

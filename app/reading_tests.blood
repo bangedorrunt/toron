@@ -64,6 +64,27 @@ test "a step that runs says what it said so far, and one that failed says so" {
     assert view(m).all_of("far").is_empty() && m.says("error: no such file") && m.says("failed") && !m.says("compiling")
 }
 
+test "an opened step's output has a separator you can drag, resize with keys and reset" {
+    let m = at_work([step("a", "bash", "{\"command\":\"make\"}", std.text.repeat("line\n", 20))])?
+    m.on(.Fold("did 1/0"))
+    let edge = view(m).all_of("gave-edge")
+    assert edge.len() == 1 && edge[0].attr("role") == .Some("separator") && edge[0].attr("aria-orientation") == .Some("horizontal")
+    assert edge[0].attr("aria-label") == .Some("Resize command output") && edge[0].attr("tabindex") == .Some("0")
+    assert edge[0].attr("aria-valuemin") == .Some("16") && edge[0].attr("aria-valuemax") == .Some("640") && edge[0].attr("aria-valuenow") == .Some("320")
+    m.on(.Put { spot: .Here, key: "gave/a", value: "200" })
+    let edge = view(m).all_of("gave-edge")[0]
+    assert edge.attr("aria-valuenow") == .Some("200") && view(m).all_of("gave").any({ e => e.attr("style") == .Some("height:200px;max-height:none") })
+    for (ev, want) in [("ArrowUp", "184"), ("ArrowDown", "200"), ("Home", "16"), ("End", "640"), ("Enter", "320")] {
+        let .Some(go) = view(m).all_of("gave-edge")[0].on.find({ x => x.0 == ev }) else { assert false; return }
+        m.on(go.1)
+        assert "'$ev' ${view(m).all_of("gave-edge")[0].attr("aria-valuenow") ?? ""}" == "'$ev' $want"
+    }
+    m.on(.Put { spot: .Here, key: "gave/a", value: "9999" })
+    assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("640")
+    m.on(.Put { spot: .Here, key: "gave/a", value: "" })
+    assert view(m).all_of("gave-edge")[0].attr("aria-valuenow") == .Some("320") && !view(m).all_of("gave").any({ e => e.attr("style") is .Some(_) })
+}
+
 test "you choose which steps show: all, those that failed, none, or nothing but your words and the answers" {
     let m = at_work([step("a", "bash", "{\"command\":\"make one\"}"), step("b", "bash", "{\"command\":\"make two\"}", "broke", true), core.Said { at: 5500, kind: "text", text: "Half way there." }])?
     m.on(.Fold("did 1/0"))
