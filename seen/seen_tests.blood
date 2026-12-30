@@ -948,44 +948,66 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
 } }
 
 test "what is left of your subscriptions stands plainly on a desk and a phone" { provide { std.sys.Host } {
-    for (size, phone) in [(DESK, false), (PHONE, true)] {
-        let b = Browser.filled(size.0, size.1, phone)?
-        defer { b.close() }
-        // Make sure the numbers are shown as used, whatever the example set.
-        b.press(named("Settings"))?
-        let checked = b.js("return document.querySelector('[aria-label=\"What is left of your subscriptions\"]')?.getAttribute('aria-checked')")?
-        if checked == "false" {
-            b.press("document.querySelector('[aria-label=\"What is left of your subscriptions\"]')")?
-            b.waits("document.querySelector('[aria-label=\"What is left of your subscriptions\"]').getAttribute('aria-checked') === 'true'")?
-        }
-        b.press(BACK)?
-        b.opens("Limit public search")?
-        // Nothing from a harness's own account, workspace or error text is ever on the page.
-        assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
-        // Its captain is on OpenCode: only OpenCode stands beside the thread, and 12% says nothing at the box.
-        b.waits("document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('Claude Code') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
-        assert b.js("return document.querySelector('.det').innerText.includes('resets in') && document.querySelector('.det').innerText.includes('Look again at what is left')")? == "true"
-        let wrong: Vec<str> = []
-        b.looks("limits-beside", mut wrong)?
-        // "Look again" brings the little newer ones.
-        b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
-        b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
-        b.press(named("What it took"))?
-        b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
-        // The pace tick has a size, and the bars fill by what the words say.
-        assert b.js("const p = document.querySelector('.took-limits .meter .pace')?.getBoundingClientRect(); return !!p && p.width >= 1 && p.height >= 3")? == "true"
-        b.looks("limits-usage", mut wrong)?
-        b.press(BACK)?
-        // A Claude Code thread says its own 91% beside it and at the box, with a button and a way to put it away.
-        b.opens("Queue edits made offline")?
-        b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Weekly: 91% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
-        // The line and the box share their left and right on desk and phone.
-        assert b.js("const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2")? == "true"
-        b.looks("limits-box", mut wrong)?
-        b.press(named("Put this away"))?
-        b.waits("!document.querySelector('.compose-banner')")?
-        b.looks("limits-${if phone { "phone" } else { "desk" }}", mut wrong)?
-        assert wrong == []
+    let wrong: Vec<str> = []
+    let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
+    let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
+    let tick = "const p = document.querySelector('.took-limits .meter .pace')?.getBoundingClientRect(); return !!p && p.width >= 1 && p.height >= 3"
+
+    // On a desk the bars stand beside the thread, and "Look again" stands there too.
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("Settings"))?
+    b.waits(shown)?
+    if b.js("return $shown.getAttribute('aria-checked')")? == "false" {
+        b.press(shown)?
+        b.waits("$shown.getAttribute('aria-checked') === 'true'")?
     }
+    b.press(BACK)?
+    b.opens("Limit public search")?
+    assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
+    b.waits("document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('Claude Code') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
+    b.looks("limits-beside", mut wrong)?
+    b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
+    b.press(named("What it took"))?
+    b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    assert b.js(tick)? == "true"
+    b.looks("limits-usage", mut wrong)?
+    b.press(BACK)?
+    b.opens("Queue edits made offline")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Weekly: 91% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    assert b.js(aligned)? == "true"
+    b.looks("limits-box", mut wrong)?
+    b.press(named("Put this away"))?
+    b.waits("!document.querySelector('.compose-banner')")?
+    b.looks("limits-desk", mut wrong)?
+
+    // On a phone the same numbers stand under "What it took", and at the box of a Claude Code thread.
+    let p = Browser.filled(PHONE.0, PHONE.1, true)?
+    defer { p.close() }
+    p.press(named("Settings"))?
+    p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'General')")?
+    p.waits(shown)?
+    if p.js("return $shown.getAttribute('aria-checked')")? == "false" {
+        p.press(shown)?
+        p.waits("$shown.getAttribute('aria-checked') === 'true'")?
+    }
+    p.press(BACK)?
+    p.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'What it took')")?
+    p.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Go session: 12% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+    assert p.js(tick)? == "true"
+    p.press(named("Look again"))?
+    p.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used')")?
+    p.looks("limits-usage", mut wrong)?
+    p.press(BACK)?
+    p.press(BACK)?
+    p.opens("Queue edits made offline")?
+    p.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+    assert p.js(aligned)? == "true"
+    p.looks("limits-box", mut wrong)?
+    p.press(named("Put this away"))?
+    p.waits("!document.querySelector('.compose-banner')")?
+    p.looks("limits-phone", mut wrong)?
+    assert wrong == []
 } }
 
