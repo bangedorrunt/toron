@@ -39,7 +39,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "two parts of a crew are the same", file: W, has: "|| crew[..i].any({ q => q.on == p.on })", gets: "", crew: true }
         Bug { name: "too many of one kind stay", file: W, has: "w.has(c, i) > w.seats[c].crew[i].most", gets: "false", crew: true }
         Bug { name: "a limit on one kind stops the crew", file: W, has: "(w.seats[s].of ?? c) == c && !w.spent(s) && !w.works(s) { return .None }", gets: "(w.seats[s].of ?? c) == c && !w.works(s) { return .None }", crew: true }
-        Bug { name: "work stays with who is at a limit", file: K, has: "if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped | .Gone) && !w.spent(s) && !w.works(s) && w.suits(s, a) { return true }", gets: "", crew: true }
+        Bug { name: "work stays with who is at a limit", file: K, has: "if s != seat && w.seats[s].role is .Crew && !(w.seats[s].at is .Capped { .. } | .Gone) && !w.spent(s) && !w.works(s) && w.suits(s, a) { return true }", gets: "", crew: true }
         Bug { name: "nobody comes for work at a limit", file: K, has: "if w.leader(a) is .Some(c) && !(w.seats[c].at is .Gone) && w.room(c) is .Some(_) { return true }", gets: "", crew: true }
         Bug { name: "parent ready over an open child", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.in_flight(a) && w.may_start(a)" }
         Bug { name: "work ready while with the tree", file: W, has: "&& !w.has_open_child(a) && !w.in_flight(a) && w.may_start(a)", gets: "&& !w.has_open_child(a) && w.may_start(a)" }
@@ -73,7 +73,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "an idle seat is never rung", file: W, has: "(w.seats[seat].at is .Off | .Idle) && !w", gets: "(w.seats[seat].at is .Off) && !w" }
         Bug { name: "a turn starts without its news", file: W, has: "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false\n            let _ = w.hand(seat)", gets: "w.seats[seat].at = .Busy\n            w.seats[seat].ear = false" }
         Bug { name: "a tool call brings no news", file: W, has: "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n            let _ = w.hand(seat)\n", gets: "            if !(w.seats[seat].at is .Busy) { return .Some(.NotNow) }\n" }
-        Bug { name: "a lifted cap forgets the news", file: W, has: "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Release", gets: "            w.seats[seat].at = .Capped\n        }\n        .Release" }
+        Bug { name: "a lifted cap forgets the news", file: W, has: "            w.seats[seat].at = .Off\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Release", gets: "            w.seats[seat].at = .Capped { opens: 0 }\n        }\n        .Release" }
         Bug { name: "released with the tree still at it", file: W, has: "!(w.asks[a].kind is .Work { .. }) || w.in_flight(a) { continue }", gets: "!(w.asks[a].kind is .Work { .. }) { continue }" }
         Bug { name: "a refused take keeps half", file: W, has: "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n            }\n            for a in asks {\n                w.asks[a].to", gets: "if !(w.asks[a].to is .None) || !w.ready(a) || !w.suits(seat, a) { return .Some(.NotNow) }\n                w.asks[a].to" }
         Bug { name: "a new process keeps the old number", file: W, has: "if w.listens(seat) { w.seats[seat].ear = false }", gets: "if w.seats[seat].at is .Idle { w.seats[seat].ear = false }" }
@@ -154,7 +154,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "anybody says what an asked step came to", file: C, has: "|| !(w.jobs[job].run.recipe.steps[step].does is .Code { .. }) ", gets: "" }
         Bug { name: "a run begins without what it needs", file: C, has: "flow.Run.of(flow.Recipe.of(w.recipes[id].text) ?? return .None, given) ?? return .None", gets: "flow.Run.of(flow.Recipe { needs: [], ..flow.Recipe.of(w.recipes[id].text) ?? return .None }, given) ?? return .None" }
         Bug { name: "who you stopped goes on after a late limit", file: W, has: "            if w.held(seat) { return .Some(.NotNow) }\n", gets: "" }
-        Bug { name: "a new model waits for the limit of the old one", file: W, has: "if was.at is .Capped && was.until != HELD && (fresh", gets: "if false && (fresh" }
+        Bug { name: "a new model waits for the limit of the old one", file: W, has: "if was.at is .Capped { .. } && was.until != HELD && (fresh", gets: "if false && (fresh" }
         Bug { name: "whoever is at work gets more on what you no longer want", file: W, has: "if !w.fits(seat) || !w.hand(seat)", gets: "if !w.hand(seat)" }
         Bug { name: "a closed pane leaves its line open", file: W, has: "            w.seats[seat].at = .Off\n            w.seats[seat].ear = false\n            w.seats[seat].why = why.clone()\n", gets: "            w.seats[seat].at = .Off\n            w.seats[seat].why = why.clone()\n" }
         Bug { name: "what a closed pane was told is not told again", file: W, has: "            w.seats[seat].why = why.clone()\n            for a in w.duties(seat) { w.asks[a].told = false }\n        }\n        .Cap", gets: "            w.seats[seat].why = why.clone()\n        }\n        .Cap" }
@@ -162,7 +162,7 @@ priv fn bugs() -> Vec<Bug> {
         Bug { name: "who rests without a line is waited for", file: K, has: "!w.fits(l.seat) || w.rings(l.seat) && !s.ear", gets: "!w.fits(l.seat)" }
         Bug { name: "who rests on what you no longer want stays", file: K, has: "!w.fits(l.seat) || w.rings(l.seat) && !s.ear", gets: "w.rings(l.seat) && !s.ear" }
         Bug { name: "two processes for one agent", file: K, has: "(w.listens(s) || !lives.any({ l => l.seat == s }))", gets: "true" }
-        Bug { name: "whom you stopped keeps its process", file: K, has: ".Capped => s.until == HELD", gets: ".Capped => false" }
+        Bug { name: "whom you stopped keeps its process", file: K, has: ".Capped { .. } => s.until == HELD", gets: ".Capped { .. } => false" }
         Bug { name: "who is gone keeps its process", file: K, has: ".Gone | .Off => true", gets: ".Gone | .Off => false" }
         Bug { name: "a process of before stays", file: K, has: "    if s.epoch != l.epoch { return true }\n", gets: "" }
         Bug { name: "whoever was lost with nothing to do stays lost", file: K, has: "    for s in 1..w.seats.len() { if !rests.contains(s) && w.misses(s) && !w.spent(s) && !lives.any({ l => l.seat == s }) { return .Some(.Called(s)) } }\n", gets: "" }

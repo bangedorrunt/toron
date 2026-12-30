@@ -104,12 +104,12 @@ test "a limit banner holds only this seat, puts the thread off until the reset, 
     // Cancel auto-resume holds this seat alone, with its reset kept as a number.
     assert m.press("Cancel auto-resume")?
     m.sent(m.now)?
-    assert m.w().seats[1].until == core.HELD && m.w().seats[1].reset == until && m.w().seats[1].why == "usage limit" && m.ours(m.room_of("1"), "resume") == "yes"
+    assert m.w().seats[1].until == core.HELD && m.w().opens(1) == until && m.w().seats[1].why == "usage limit" && m.ours(m.room_of("1"), "resume") == "yes"
     assert m.says("ada waits for your word. Its limit opens in 5 min.") && m.says("Resume now") && m.says("Resume at reset")
     // Resume at reset gives the seat its reset back; the daemon wakes it without this page.
     assert m.press("Resume at reset")?
     m.sent(m.now + 1000)?
-    assert m.w().seats[1].until == until && m.w().seats[1].reset == until && m.w().seats[1].why == "usage limit"
+    assert m.w().seats[1].until == until && m.w().opens(1) == until && m.w().seats[1].why == "usage limit"
     assert m.says("goes on by itself") && m.says("Cancel auto-resume")
     assert m.press("Cancel auto-resume")?
     m.sent(m.now + 2000)?
@@ -128,7 +128,7 @@ test "a limit banner holds only this seat, puts the thread off until the reset, 
     let tells = [o.body.clone() ?? "" for o in m.out if o.path == "p/1/tell"]
     assert tells.len() == 1 && tells[0].contains("Uncap")
     m.sent(m.now + 1000)?
-    assert !(m.w().seats[1].at is .Capped) && m.w().seats[1].reset == 0
+    assert !(m.w().seats[1].at is .Capped { .. }) && m.w().opens(1) == 0
 }
 
 test "two quick presses of Resume now send one wake-up" {
@@ -145,7 +145,7 @@ test "two quick presses of Resume now send one wake-up" {
     let tells = [o.body.clone() ?? "" for o in m.out if o.path == "p/1/tell"]
     assert tells.len() == 1 && tells[0].contains("Uncap")
     m.sent(m.now + 1000)?
-    assert !(m.w().seats[1].at is .Capped)
+    assert !(m.w().seats[1].at is .Capped { .. })
 }
 
 test "a tall own message folds, its files show as download chips, and a steer waiting to be read is marked" {

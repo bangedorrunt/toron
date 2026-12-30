@@ -97,7 +97,7 @@ test "an agent's turn ends while toron is starting again: that is heard, at its 
     assert heard.contains("Say hello")
     h.kill()
     let _ = all { bo.fails("rate limit reset=9000000000000"), h.back(1500) }
-    assert h.world()?.seats[1].at is .Capped
+    assert h.world()?.seats[1].at is .Capped { .. }
 } }
 
 test "SC-12 a burst of 1,000 asks: none lost, none twice" { provide { std.sys.Host } {
@@ -191,7 +191,7 @@ test "a crew of two kinds, one of which does not start: the other does its work"
     let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(60_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     let w = h.world()?
-    assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
+    assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped { .. } && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
     let other = h.seat(w.seats[3].name)
     assert other.start()?.contains("one is ten") && h.status().contains("waits: its program ended")
 } }
@@ -338,7 +338,7 @@ test "a stand-in goes on where a limit stopped a model, and only one that you na
     assert other.start()?.contains("Queue edits")
     rest(1500)
     let w = h.world()?
-    assert w.seats[1].stood && w.seats[2].at is .Capped && !there("${other.file}.env1")
+    assert w.seats[1].stood && w.seats[2].at is .Capped { .. } && !there("${other.file}.env1")
 } }
 
 test "look first: what is green waits for you, goes back with your words, and lands when you say so" { provide { std.sys.Host } {

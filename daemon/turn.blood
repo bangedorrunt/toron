@@ -162,7 +162,7 @@ pub fn House.let_back(mut h: House, now: i64, name: str) -> (str, str) needs { s
 /// has not opened another.
 pub fn House.back(mut h: House, now: i64, seat: u64) -> str needs { std.sys.Fs } fails { HouseError, Refused } {
     let one = h.world.seats[seat].clone()
-    if h.hands.closing || one.away || one.at is .Gone | .Capped { fail Refused { why: "${one.name} is not wanted now" } }
+    if h.hands.closing || one.away || one.at is .Gone | .Capped { .. } { fail Refused { why: "${one.name} is not wanted now" } }
     if h.hands.alive(seat, one.epoch) || h.hands.green.any({ g => g.0 == seat && g.1 == one.epoch }) && !(one.at is .Off) { fail Refused { why: "${one.name} is somewhere else already" } }
     if !(one.at is .Off) { h.tell(now, .Exit { seat, epoch: one.epoch, why: "" })? }
     if h.world.spent(seat) { fail Refused { why: "what ${one.name} runs on gives nothing now" } }
