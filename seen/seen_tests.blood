@@ -691,9 +691,10 @@ test "words marked in a small page of an answer are quoted" { provide { std.sys.
             b.frame_out()?
             b.waits("document.querySelector('.marks')")?
         }
+        let focused = if phone { "document.querySelector('.cite input') && !document.activeElement?.closest('.cite')" } else { "document.activeElement?.closest('.cite')" }
         b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
         b.waits("document.querySelector('.cite')?.innerText.includes(${std.json.encode(words.trim())})")?
-        b.waits("document.activeElement?.closest('.cite')")?
+        b.waits(focused)?
         b.picture("quoted-page")?
         // The same in its large view, where the frame is a copy of the one in the thread.
         let _ = b.js(KEEPS)?
@@ -712,7 +713,7 @@ test "words marked in a small page of an answer are quoted" { provide { std.sys.
         b.frame_out()?
         b.waits("[...document.querySelectorAll('.marks button:not([hidden])')].map(e => e.innerText.trim()).join() === 'Quote,Copy'")?
         b.press("[...document.querySelectorAll('.marks button')].find(e => e.innerText.includes('Quote'))")?
-        b.waits("!document.querySelector('.big.whole') && [...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())}) && document.activeElement?.closest('.cite')")?
+        b.waits("!document.querySelector('.big.whole') && [...document.querySelectorAll('.cite')].pop()?.innerText.includes(${std.json.encode(more.trim())}) && $focused")?
     }
 } }
 
