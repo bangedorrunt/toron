@@ -678,7 +678,7 @@ pub fn Model.wants(mut m: Model) -> Vec<str> {
 pub fn Model.polls(mut m: Model) -> Vec<str> {
     let out: Vec<str> = [ "${r.base()}/world?at" for r in m.rooms if r.torn ]
     // Only the owner's own machine asks for what is left of its subscriptions.
-    if m.from == "" && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { out.push("/limits") }
+    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { out.push("/limits") }
     // What was worked out here is held against what the daemon has, so that no page goes on with a world of its own.
     for r in m.rooms { if r.here && !r.odd && r.at != r.sealed && m.due("${r.base()}/world?seal") { out.push("${r.base()}/world?seal") } }
     // Everything else at work is asked for now and then: the list says who has gone silent.

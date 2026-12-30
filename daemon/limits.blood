@@ -20,7 +20,7 @@ pub fn probe_claude(move executable: str, now: i64, move extra: Vec<str>) -> cor
     for (k, v) in std.sys.Env.vars() { if !k.starts_with("TORON_") { env.push("$k=$v") } }
     for line in extra { env.push(line.clone()) }
     env.push("ENABLE_CLAUDEAI_MCP_SERVERS=false")
-    let cmd = std.sys.argv_command([executable, "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp.clone(), "--settings", settings.clone(), "--setting-sources", "user,project,local", "--no-session-persistence"])
+    let cmd = std.sys.argv_command([executable, "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp.clone(), "--settings", settings.clone(), "--setting-sources", "user,project,local", "--no-session-persistence"])
     cmd.cwd = scratch.clone()
     cmd.env = .Some(env)
     let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
@@ -154,7 +154,7 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     }
     defer std.sys.IoChild.abort(move child)
     let got = std.bytes.Bytes.new()
-    let deadline = now + core.LIMITS_PROBE_MS
+    let deadline = now + core.LIMITS_OC_START_MS
     let all = ""
     let ready = false
     loop {
@@ -171,7 +171,7 @@ pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) 
     req.headers.set("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)}") catch {
         _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" }
     }
-    req.timeout = http.ClientTimeout { connect_ms: 2000, headers_ms: core.LIMITS_PROBE_MS.to_u64(), total_ms: core.LIMITS_PROBE_MS.to_u64(), idle_ms: 2000 }
+    req.timeout = http.ClientTimeout { connect_ms: 2000, headers_ms: core.LIMITS_OC_START_MS.to_u64(), total_ms: core.LIMITS_OC_START_MS.to_u64(), idle_ms: 2000 }
     let body = ""
     let got = false
     for _try in 0..5u64 {

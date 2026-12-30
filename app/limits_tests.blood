@@ -70,6 +70,8 @@ test "a reached machine's page does not ask for or show the owner's subscription
     m.from = ""
     m.limits = []
     assert m.polls().contains("/limits")
+    m.hidden = true
+    assert !m.polls().contains("/limits")
     m.polled("/limits", "[{\"harness\":\"claude\",\"at\":1000000,\"windows\":[{\"name\":\"Session\",\"used\":25}],\"status\":\"ok\"}]")
     assert m.limits.len() == 1 && m.limits[0].windows[0].used == 25
 }

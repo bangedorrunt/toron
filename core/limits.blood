@@ -147,6 +147,8 @@ pub fn limit_duration(ms: i64) -> str {
 pub const LIMITS_EVERY_MS: i64 = 5 * 60_000
 /// How long one probe may take before it is ended.
 pub const LIMITS_PROBE_MS: i64 = 5_000
+/// t3code gives the short OpenCode server start 30 seconds.
+pub const LIMITS_OC_START_MS: i64 = 30_000
 
 /// What the daemon remembers of its probes: in memory only, gone when it ends.
 pub struct LimitBook {
