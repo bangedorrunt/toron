@@ -163,11 +163,11 @@ pub fn step_broken(was: World, x: In, now: World) -> Option<str> {
         if was.seats[s].at is .Gone && !(now.seats[s].at is .Gone) { return .Some("who left does not come back") }
         if was.held(s) && !now.held(s) && !(now.seats[s].at is .Gone) && !(x is .Uncap(u) && u == s) { return .Some("who was stopped stays that way until you say so") }
     }
-    if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
+    if x is .Lead { seat: .Some(s), .. } && bare(was.seats[s].model) != bare(now.seats[s].model) && (now.seats[s].stood || now.seats[s].at is .Capped { .. } && !now.held(s)) { return .Some("the limit of its old model holds nobody back on a new one") }
     if x is .Called(s) {
         // A ring always brings news: something the seat could do, and it was not busy. Or a process comes for
         // whoever is to be there.
-        if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped | .Gone { return .Some("no false ring") }
+        if was.duties(s).is_empty() && !was.misses(s) || was.seats[s].at is .Busy | .Called | .Capped { .. } | .Gone { return .Some("no false ring") }
     }
     if x is .Answer { by, ask, ok: true, .. } && by != YOU && was.tried_by(ask, by) is .Some(_) && !now.open(ask) { return .Some("nobody hears that it is done before it was tried") }
     if x is .Answer { ask, ok, .. } && was.asks[ask].kind is .Trial && was.asks[ask].parent is .Some(p) && (now.open(p) == ok && !(ok && was.asks[p].below > 1) || !ok && now.asks[p].told) { return .Some("a verdict ends it or brings it back") }

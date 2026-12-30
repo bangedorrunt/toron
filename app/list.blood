@@ -88,6 +88,31 @@ fn Model.is_in_list(m: Model, r: Room, t: Vec<u64>, how: How) -> bool {
     m.in_view(r) && (!m.is_folded(r) || how is .Ask || here)
 }
 
+/// After putting away or putting off the thread you are reading, open the next one left in the list,
+/// wrapping round, or begin a new thread in the same project.
+pub fn Model.after_park(mut m: Model, room: str, ask: u64) {
+    let here = m.at == .Thread { room: room.clone(), ask }
+    if !here { return }
+    let one = Place.Thread { room: room.clone(), ask }
+    let all = m.threads()
+    let left = m.row_places()
+    let from: u64 = 0
+    for i in 0..all.len() {
+        let p = Place.Thread { room: m.rooms[all[i].0].who.clone(), ask: all[i].1[0] }
+        if p == one { from = i + 1; break }
+    }
+    let next: Option<Place> = .None
+    for k in 0..all.len() {
+        let at = (from + k) % all.len()
+        let p = Place.Thread { room: m.rooms[all[at].0].who.clone(), ask: all[at].1[0] }
+        if left.contains(p.clone()) { next = .Some(p); break }
+    }
+    if next is .Some(p) { m.go(p) } else {
+        m.go(.Home { room: m.room_of(room).who.clone(), seat: 0 })
+        m.on(.New)
+    }
+}
+
 /// The next thread that needs you, after the one you are in.
 fn Model.next_need(m: Model) -> Option<Place> {
     let all: Vec<Place> = []
@@ -462,7 +487,7 @@ priv fn captain_row(m: Model, i: u64, s: u64, every: Vec<(u64, Vec<u64>, How)>) 
 }
 
 /// Whether nobody goes on with it because its captain is at a limit.
-fn Room.capped(r: Room, t: Vec<u64>) -> bool { r.captain_of(t) is .Some(s) && r.world.seats[s].at is .Capped && r.world.seats[s].until != core.HELD }
+fn Room.capped(r: Room, t: Vec<u64>) -> bool { r.captain_of(t) is .Some(s) && r.world.seats[s].at is .Capped { .. } && r.world.seats[s].until != core.HELD }
 
 /// How a thread stands, in a word with its picture.
 fn status(m: Model, r: Room, t: Vec<u64>, how: How, mark: str) -> Node {

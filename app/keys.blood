@@ -39,9 +39,12 @@ fn commands() -> Vec<Command> {
         ("down", "This thread further down", "alt+shift+ArrowDown")
         ("link", "Copy a link to this thread", "mod+shift+c")
         ("within", "Find in this thread", "mod+f")
+        ("within_next", "The next one of the words", "mod+g")
+        ("within_prev", "The one before of the words", "mod+shift+g")
         ("mine_up", "To your message before this", "mod+alt+ArrowUp")
         ("mine_down", "To your message after this", "mod+alt+ArrowDown")
         ("end", "To the end of this thread", "mod+ArrowDown")
+        ("oldest", "To the oldest in this thread", "Home")
         ("stop", "Stop everybody in this thread", "mod+.")
         ("quote", "Quote what you marked", "mod+shift+'")
         ("unread", "As if you had not seen this thread", "alt+u")
@@ -144,9 +147,12 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
                 "pin" => .Some(.Note { room: room.clone(), ask: t[0], key: "pin", value: if m.notes(r, t[0]).pin { "" } else { "yes" } })
                 "link" => .Some(.Copy("#thread=$room/${t[0]}"))
                 "within" => .Some(.Hunt)
+                "within_next" => if m.within is .Some(_) { .Some(.Along(1)) } else { .None }
+                "within_prev" => if m.within is .Some(_) { .Some(.Along(-1)) } else { .None }
                 "mine_up" => .Some(.Turn(-1))
                 "mine_down" => .Some(.Turn(1))
                 "end" => .Some(.End)
+                "oldest" => .Some(.Oldest)
                 "up" => .Some(.Shift(-1))
                 "down" => .Some(.Shift(1))
                 "first" => if r.lined(t).is_empty() { .None } else { .Some(.First) }
@@ -169,6 +175,14 @@ pub fn Model.key(m: Model, key: str) -> Option<Msg> {
         let offered = m.offered(m.slot(slot).0)
         if key == "mod+shift+ArrowDown" || key == "mod+shift+ArrowUp" { let i: u64 = 0; for k in 0..offered.len() { if offered[k] == m.rail_of(slot) { i = k } }; return if offered.is_empty() { .None } else { .Some(.Rail(offered[(i + (if key.ends_with("Down") { 1 } else { offered.len() - 1 })) % offered.len()].clone())) } }
         for n in 1..10u64 { if key == "mod+$n" { let all = m.runs_shown(slot); return if n <= all.len() { .Some(.Took { slot: slot.clone(), on: all[n - 1].clone() }) } else { .None } } }
+    }
+    // Keys move along the Put by list, restore one, or let it go.
+    if m.menu == .Some(.Aside) {
+        let most = std.num.max(1, m.kept.aside.len())
+        if key == "ArrowDown" { return .Some(.StashPick((m.by + 1) % most)) }
+        if key == "ArrowUp" { return .Some(.StashPick((m.by + most - 1) % most)) }
+        if key == "Enter" { return if m.by < m.kept.aside.len() { .Some(.Unstash { to: m.aside_to(), i: m.by }) } else { .None } }
+        if key == "mod+Backspace" { return if m.by < m.kept.aside.len() { .Some(.Unput(m.by)) } else { .None } }
     }
     if m.find is .Some(_) || m.dialog is .Some(_) { for c in commands() { if c.id == "find" && m.bound(c) == key { return .Some(.Find) } }; return .None }
     if m.top is .Some((room, ask)) && m.now - m.top_at >= SEEN {

@@ -1,0 +1,173 @@
+namespace toron
+
+/// The wire as `claudeUsageLimits.test.ts` shows it: get_usage percents are already 0 to 100.
+priv const SAMPLE: str = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"2026-07-18T14:39:00Z\"},\"seven_day\":{\"utilization\":18.4,\"resets_at\":\"2026-07-24T08:59:00+00:00\"},\"seven_day_opus\":{\"utilization\":3,\"resets_at\":null},\"model_scoped\":[{\"display_name\":\"Fable\",\"utilization\":73,\"resets_at\":\"2026-07-24T08:59:00Z\"},{\"display_name\":\"Ghost\",\"utilization\":null,\"resets_at\":null}],\"extra_usage\":{\"is_enabled\":false,\"monthly_limit\":null,\"used_credits\":null,\"utilization\":null}}}}}"
+
+test "the made-up claude line keeps only its windows and drops the key, mail, workspace and error text" {
+    let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+    let line = SAMPLE.replace("\"subtype\":\"success\"", "\"subtype\":\"success\",\"workspace\":\"$poison\",\"account\":{\"email\":\"$poison\"},\"error\":\"$poison\"")
+    let .Some(got) = claude_answer(line, 1_784_325_600_000) else { assert false }
+    assert got.harness == "claude" && got.status == "ok" && got.windows.len() == 3
+    assert got.windows[0].name == "Session" && got.windows[0].used == 54
+    assert got.windows[0].resets_at == core.epoch_seconds(2026, 7, 18, 14, 39, 0) * 1000
+    assert got.windows[1].name == "Weekly" && got.windows[1].used == 18
+    assert got.windows[1].resets_at == core.epoch_seconds(2026, 7, 24, 8, 59, 0) * 1000
+    assert got.windows[2].name == "Fable" && got.windows[2].used == 73
+    let said = "${std.json.encode(got)} ${[core.window_words(w, got.at, got.at, false) for w in got.windows]}"
+    assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
+    assert claude_answer("{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"error\":\"$poison\"}}", 0) is .None
+    let .Some(unsupported) = claude_answer("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":false,\"error\":\"$poison\"}}}", 0) else { assert false }
+    assert unsupported.status == "unsupported" && unsupported.windows.is_empty()
+}
+
+test "monthly spend comes from the spend objects, the extra_usage fallback, or a zero cap" {
+    let enterprise = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"spend\":{\"enabled\":true,\"used\":{\"amount_minor\":4631,\"currency\":\"USD\",\"exponent\":2},\"limit\":{\"amount_minor\":50000,\"currency\":\"USD\",\"exponent\":2},\"percent\":9},\"extra_usage\":{\"is_enabled\":true,\"used_credits\":4631,\"monthly_limit\":50000,\"utilization\":9.261999999999999,\"currency\":\"USD\",\"decimal_places\":2}}}}}"
+    let .Some(got) = claude_answer(enterprise, 1_784_325_600_000) else { assert false }
+    assert got.windows.len() == 1 && got.windows[0].name == "Monthly spend" && got.windows[0].used == 9 && !got.windows[0].capped
+    let fallback = enterprise.replace("\"spend\":{\"enabled\":true,\"used\":{\"amount_minor\":4631,\"currency\":\"USD\",\"exponent\":2},\"limit\":{\"amount_minor\":50000,\"currency\":\"USD\",\"exponent\":2},\"percent\":9},", "")
+    let .Some(alt) = claude_answer(fallback, 1_784_325_600_000) else { assert false }
+    assert alt.windows.len() == 1 && alt.windows[0].used == 9
+    let zero = enterprise.replace("\"monthly_limit\":50000", "\"monthly_limit\":0")
+    let .Some(cap) = claude_answer(zero, 1_784_325_600_000) else { assert false }
+    assert cap.windows.len() == 1 && cap.windows[0].used == 9 && cap.windows[0].capped
+    let offset = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":\"2026-12-30T10:00:00.123456+00:00\"}}}}}"
+    let .Some(frac) = claude_answer(offset, 1_797_752_400_000) else { assert false }
+    assert frac.windows.len() == 1 && frac.windows[0].used == 2
+    assert frac.windows[0].resets_at == core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    // Z, +00:00, +05:30, -05:00 and no zone all name the same moment.
+    let base = core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    for stamp in ["2026-12-30T10:00:00.123456Z", "2026-12-30T10:00:00.123456+00:00", "2026-12-30T15:30:00.123456+05:30", "2026-12-30T05:00:00.123456-05:00", "2026-12-30T10:00:00.123456"] {
+        let line = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":\"$stamp\"}}}}}"
+        let .Some(one) = claude_answer(line, 1_797_752_400_000) else { assert false }
+        assert one.windows[0].resets_at == base
+    }
+}
+
+test "a small claude of ours speaks the wire without a sign-in or a turn" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-limits")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "claude")?
+        let script = "#!/bin/sh\nprintf '%s\\n' \"$$*\" > \"$dir/argv\"\nwhile IFS= read -r l; do case \"$$l\" in *get_usage*) printf '%s\\n' '$SAMPLE' ;; esac; done\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let now = std.time.wall_ns() / 1_000_000
+        let got = probe_claude(fake, now, [])
+        assert got.harness == "claude" && got.status == "ok" && got.windows.len() == 3 && got.windows[0].used == 54
+        let argv = std.sys.Fs.read_text("$dir/argv") ?? ""
+        assert argv.contains("--input-format stream-json") && argv.contains("--output-format stream-json")
+        assert argv.contains("--setting-sources user,project,local") && argv.contains("--strict-mcp-config") && argv.contains("--no-session-persistence")
+        assert !argv.contains("setup-token") && !argv.contains("auth") && !argv.contains("sk-")
+    }
+}
+
+test "a hanging claude is ended after its limit, with no process left behind" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-limits-hang")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "claude")?
+        let script = "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$$\" > \"$dir/shell.pid\"\nprintf '%s\\n' \"$$!\" > \"$dir/child.pid\"\nread -r l\nwait\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let before = std.time.wall_ns() / 1_000_000
+        let got = probe_claude(fake, before, [])
+        let took = std.time.wall_ns() / 1_000_000 - before
+        assert got.status == "probe_failed" && took <= core.LIMITS_PROBE_MS + 1500
+        let shell_pid = (std.sys.Fs.read_text("$dir/shell.pid") ?? "0").trim()
+        let child_pid = (std.sys.Fs.read_text("$dir/child.pid") ?? "0").trim()
+         std.time.sleep(std.time.millis(200))
+        let ps = std.sys.Process.run(std.sys.argv_command(["sh", "-c", "ps -p \"$1\" -o pid=,stat=,comm=; ps -p \"$2\" -o pid=,stat=,comm=", "sh", shell_pid.clone(), child_pid.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        assert ps.stdout == "" && shell_pid != "" && child_pid != ""
+    }
+}
+
+test "OpenCode's own server answers Go windows with numeric reset milliseconds" {
+    let body = "{\"location\":{\"directory\":\"/work\"},\"data\":{\"workspace\":{\"id\":\"w\",\"usageURL\":\"https://example.com\"},\"go\":{\"rolling\":{\"percent\":62.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":101,\"limited\":true,\"resetsAt\":1798357200000}}}}"
+    let got = opencode_answer(body, 1_797_752_400_000)
+    assert got.harness == "opencode" && got.status == "ok" && got.windows.len() == 2
+    assert got.windows[0].name == "Go session" && got.windows[0].used == 63 && got.windows[0].resets_at == 1797752400000 && got.windows[0].lasts == 18000000
+    assert got.windows[1].name == "Go weekly" && got.windows[1].used == 100 && got.windows[1].capped && got.windows[1].lasts == 604800000
+    assert !std.json.encode(got).contains("example.com")
+    assert opencode_answer("{\"data\":null}", 0).status == "unsupported"
+    assert opencode_answer("not json", 0).status == "probe_failed"
+}
+
+test "a made-up opencode serve answers its own limits with the password and leaves no child" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let td = std.r#test.TempDir.with_prefix("toron-oc-limits")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "opencode")?
+        let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+        let body = "{\"location\":{\"directory\":\"$poison\"},\"data\":{\"workspace\":{\"id\":\"$poison\",\"usageURL\":\"$poison\"},\"go\":{\"rolling\":{\"percent\":63.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":100,\"limited\":true,\"resetsAt\":1798357200000}},\"error\":\"$poison\"}}"
+        let node = "const http=require('http'),cp=require('child_process');require('fs').writeFileSync(process.env.CHILD_FILE,String(cp.spawn('sleep',['60']).pid));const wanted='Basic '+Buffer.from('opencode:'+process.env.OPENCODE_SERVER_PASSWORD).toString('base64');const s=http.createServer((q,r)=>{if(q.headers.authorization!==wanted){r.writeHead(401);r.end();return}r.setHeader('content-type','application/json');r.end(process.env.RESP)});s.listen(0,'127.0.0.1',()=>console.log('server listening on http://127.0.0.1:'+s.address().port))"
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "server.cjs")?, std.bytes.of_str(node))?
+        let script = "#!/bin/sh\nprintf '%s' \"$$OPENCODE_SERVER_PASSWORD\" > \"$dir/pass\"\nRESP='$body' CHILD_FILE=\"$dir/child.pid\" exec node \"$dir/server.cjs\"\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let got = probe_opencode_cmd(fake, std.time.wall_ns() / 1_000_000, [])
+        assert got.harness == "opencode" && got.status == "ok" && got.windows.len() == 2
+        assert got.windows[0].used == 64 && got.windows[0].resets_at == 1797752400000 && got.windows[0].lasts == 18000000
+        assert got.windows[1].used == 100 && got.windows[1].capped && got.windows[1].lasts == 604800000
+        assert (std.sys.Fs.read_text("$dir/pass") ?? "").len() >= 16
+        let said = std.json.encode(got)
+        assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
+        std.time.sleep(std.time.millis(200))
+        let child = (std.sys.Fs.read_text("$dir/child.pid") ?? "0").trim()
+        let ps = std.sys.Process.run(std.sys.argv_command(["sh", "-c", "ps -p \"$1\" -o pid=", "sh", child.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        assert child != "" && child != "0" && ps.stdout == ""
+    }
+}
+
+test "an address printed in two pieces is not half read" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let td = std.r#test.TempDir.with_prefix("toron-oc-split")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "opencode")?
+        let body = "{\"data\":{\"go\":{\"rolling\":{\"percent\":42,\"limited\":false,\"resetsAt\":1797752400000}}}}"
+        let node = "const http=require('http');const s=http.createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(process.env.RESP)});s.listen(0,'127.0.0.1',()=>console.log('server listening on http://127.0.0.1:'+s.address().port))"
+        std.sys.Fs.write(std.r#test.TempDir.join(td, "server.cjs")?, std.bytes.of_str(node))?
+        let script = "#!/bin/sh\nprintf 'server listening on http://127.0.0.'\nsleep 0.3\nRESP='$body' exec node \"$dir/server.cjs\"\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let got = probe_opencode_cmd(fake, std.time.wall_ns() / 1_000_000, [])
+        assert got.status == "ok" && got.windows.len() == 1 && got.windows[0].used == 42
+    }
+}
+
+test "a printed address on another machine is never asked" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let td = std.r#test.TempDir.with_prefix("toron-oc-elsewhere")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "opencode")?
+        let script = "#!/bin/sh\necho 'server listening on http://10.0.0.5:4321'\nnc -l 4321 >/dev/null 2>&1 && echo asked > \"$dir/asked\" & sleep 0.2\nsleep 60\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let got = probe_opencode_cmd(fake, std.time.wall_ns() / 1_000_000, [])
+        assert got.status == "probe_failed" && got.windows.is_empty()
+        assert !(std.sys.Fs.exists("$dir/asked") ?? false)
+    }
+}
+
+test "an OpenCode agent starts opencode itself in its pane" {
+    provide { std.sys.Host } {
+        let l = launch_opencode("/house/seats/ada", "/repo", "toron", "rules", "opencode:x", "", "ses", false, false)
+        assert l.argv[0] == "opencode" && !l.argv.any({ x => x == "tee" || x == "sh" })
+        assert l.env.any({ x => x.starts_with("OPENCODE_CONFIG_CONTENT=") })
+    }
+}
+
+test "a harness not on the PATH is absent, not a failed probe" {
+    provide { std.sys.Host, http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let claude = probe_claude("no-such-claude-on-this-machine-xyz", 1_000_000, [])
+        assert claude.status == "absent" && claude.windows.is_empty()
+        let oc = probe_opencode_cmd("no-such-opencode-on-this-machine-xyz", 1_000_000, [])
+        assert oc.status == "absent" && oc.windows.is_empty()
+        let pi = limits_probe("pi", 1_000_000)
+        assert pi.status == "unsupported" && pi.windows.is_empty()
+    }
+}

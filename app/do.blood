@@ -10,8 +10,17 @@ pub enum Msg {
     New
     /// A press that is taken and does nothing.
     Stay
+    /// Next or earlier page of a large file.
+    Page { by: i64 }
+    /// Find inside a rendered Markdown file preview.
+    FileFind { text: str }
+    FileAlong { by: i64 }
     Shut
     Draft { to: To, text: str }
+    /// Look again at what is left of your subscriptions.
+    LookAgain
+    /// Put these subscription lines away until their step changes or the window ends anew.
+    HushLimits(Vec<LimitsShut>)
     /// The key that opens a thread by its number is held: the numbers show.
     Hold
     /// Puts what you sent back into the field, one step back or forth.
@@ -70,6 +79,10 @@ pub enum Msg {
     Stop { room: str, seats: Vec<u64> }
     /// Lets who was stopped go on, and calls back who was sent away.
     Resume { room: str, seats: Vec<u64> }
+    /// Wake an agent that hit a limit, before or after its reset opens.
+    Uncap { room: str, seats: Vec<u64> }
+    /// Hold this one seat past its limit, without changing the project's setting.
+    CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
     /// Sends one away that has nothing to do.
     Dismiss { room: str, seat: u64 }
     /// What an agent has in mind of its conversation is summed up (`less`), or let go (`fresh`).
@@ -91,12 +104,16 @@ pub enum Msg {
     /// Those before the first that is drawn.
     Earlier
     Within { text: str }
+    WithinHow { how: str }
+    WithinScope
     Along { by: i64 }
     /// What stood at the top when you began to look.
     Stood { name: str }
     /// To your message before or after what you look at, and to the end.
     Turn { by: i64 }
     End
+    /// To the oldest turn of the thread.
+    Oldest
     /// Quotes a message, or what you marked in it; what you say to a quote, and without it after all.
     Quote { to: To, of: str, text: str }
     Remark { i: u64, text: str }
@@ -115,6 +132,8 @@ pub enum Msg {
     Seeks { text: str, how: str }
     /// Whether what you do is in what stands beside the thread.
     Aside { on: str }
+    /// Move along the lines of the Put by menu.
+    StashPick(u64)
     /// What stands beside the thread as large as it goes, or not.
     Full
     /// Those that landed before the last that is shown.
@@ -202,6 +221,8 @@ pub enum Msg {
     Discard
     /// To the clipboard; and what a link of this app leads to.
     Copy { text: str }
+    /// To a file of the reader's own, by name.
+    Download { text: str }
     Open { text: str }
     /// One part of the time you pick there, and of a row of the menu for that.
     Pause { field: str, value: str }
@@ -375,6 +396,10 @@ fn Model.go(mut m: Model, move place: Place) {
     let same = m.at == place
     if !same { m.leaves(m.at.clone()) }
     m.coming = .None
+    // A thread you follow by link or back-history is in view, whatever the saved scope was.
+    if place.clone() is .Thread { room, .. } && !m.in_view(m.room_of(room)) {
+        m.on(.Put { spot: .Here, key: "only", value: "" })
+    }
     m.at = place
     if m.at is .Thread { .. } { m.recent.retain({ p => p != m.at }); let _ = try m.recent.insert(0, m.at.clone()); if m.recent.len() > 9 { let _ = try m.recent.pop() } }
     m.rest = .None
@@ -518,7 +543,7 @@ fn Room.heir(r: Room, t: Vec<u64>) -> Option<u64> {
 pub fn Model.on(mut m: Model, move msg: Msg) {
     match move msg {
         .Stay => {}
-        .Go(place) => m.go(place)
+        .Go(place) => { let thread = place.clone() is .Thread { .. }; m.go(place); if thread { m.look_limits() } }
         // On a phone a page of the settings lies over the list of them.
         .Back if m.at is .Settings { tab, .. } && tab != "" => { let up = if m.at is .Settings { tab: "project", .. } { "projects" } else { "" }; m.go(.Settings { tab: up }) }
         .Back => { m.inside = false; m.panel = false; if m.list == "settings" { m.list = "threads" } }
@@ -533,9 +558,25 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .File { to, said } => m.file_comes(to, said)
         .Unclip { to, i } => m.without(to, i)
         .Unstash { to, i } => m.unstashes(to, i)
-        .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; if m.kept.aside.is_empty() { m.menu = .None } }
+        .StashPick(i) => m.by = if m.kept.aside.is_empty() { 0 } else { i % m.kept.aside.len() }
+        .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; m.by = m.by % std.num.max(1, m.kept.aside.len()); if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
-        .Asis => { if m.edits.clone() is .Some((room, ask)) { m.clears(.Waits { room, ask }) }; m.edits = .None }
+        .Asis => {
+            if m.edits.clone() is .Some((room, ask)) {
+                let was_to = To.Waits { room: room.clone(), ask }
+                let was = m.room_of(room).world.asks[ask].text.clone()
+                let typed = m.whole(was_to.clone())
+                let files = m.files_to(was_to.clone())
+                let quotes = m.kept.quotes.clone()
+                let normal = To.Thread { room: room.clone(), ask: m.room_of(room).threads()[0][0] }
+                m.clears(was_to.clone())
+                if typed != was || !files.is_empty() || quotes.any({ q => q.to == was_to }) {
+                    m.adds(normal.clone(), typed, files)
+                    for q in quotes { if q.to == was_to { m.kept.quotes.push(Quote { to: normal.clone(), ..q.clone() }) } }
+                }
+            }
+            m.edits = .None
+        }
         .First => if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room).to_owned(); if r.thread(ask) is .Some(t) && !r.lined(t).is_empty() { m.on(.Now { room: room.clone(), ask: r.lined(t)[0] }) } }
         .Linked { text, project } => m.linked(text, project)
         .Part(by) => m.hands("part $by")
@@ -607,7 +648,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Stop { room, seats } => {
             m.menu = .None
             let r = m.room_of(room).to_owned()
-            for s in seats { if !(r.world.seats[s].at is .Capped | .Gone) || r.world.seats[s].until != core.HELD { m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until: core.HELD, why: "you stopped it" }) } }
+            for s in seats { if !(r.world.seats[s].at is .Capped { .. } | .Gone) || r.world.seats[s].until != core.HELD { m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until: core.HELD, why: "you stopped it" }) } }
         }
         .Resume { room, seats } => {
             m.menu = .None
@@ -615,6 +656,26 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             for s in seats {
                 if r.held(s) { m.tell(room, .Uncap(s)) }
                 if r.world.seats[s].away { m.tell(room, .Dismiss { seat: s, how: .Back }) }
+            }
+        }
+        .Uncap { room, seats } => {
+            m.menu = .None
+            let r = m.room_of(room).to_owned()
+            for s in seats {
+                if !(r.world.seats[s].at is .Capped { .. }) && !r.world.seats[s].stood && !r.world.seats[s].away { continue }
+                // Two quick presses of Resume now send one wake-up.
+                let pending = m.out.any({ o => o.path == "${r.base()}/tell" && (o.body ?? "").contains("\"Uncap\"") })
+                if pending { continue }
+                if r.held(s) || r.world.seats[s].away { m.on(.Resume { room: room.clone(), seats: [s] }) }
+                else { m.tell(room, .Uncap(s)) }
+            }
+        }
+        .CapSeat { room, seats, until, why } => {
+            m.menu = .None
+            let r = m.room_of(room).to_owned()
+            for s in seats {
+                if !(r.world.seats[s].at is .Capped { .. }) { continue }
+                m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until, why: why.clone() })
             }
         }
         .Dismiss { room, seat } => m.tell(room, .Dismiss { seat })
@@ -637,8 +698,9 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             let t = r.thread(ask) ?? return
             m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
+            if on { m.after_park(room.clone(), ask) }
         }
-        .Panel => { m.chose(); m.panel = !m.panel; m.full = false }
+        .Panel => { m.chose(); m.panel = !m.panel; m.full = false; m.hands(if m.panel { "opened panel" } else { "closed panel" }) }
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }
         .One(ask) => { m.chose(); m.one = ask; m.tab = .Crew; m.panel = true }
         .Full => m.full = !m.full
@@ -654,14 +716,56 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         // What was said about lines stands in the changes.
         .See(name) => if name.starts_with("file ") { m.on(.Change(name["file ".len()..].clone())) } else { m.back_to(name); m.hands("see $name") }
         .Earlier => m.more_back()
-        .Change(file) => { m.chose(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
+        .Change(file) => { m.chose(); m.chose_change = file.clone(); m.tab = .Changes; m.one = .None; m.panel = true; m.hands("see file $file") }
+        .Page(by) => if m.file_page is .Some(p) {
+            let from = if by < 0 && p.from >= LINES { p.from - LINES } else if by > 0 { p.from + LINES } else { 0 }
+            let (room, _) = m.about()
+            m.load_page(room, p.path.clone(), from)
+        }
+        .FileFind(text) => {
+            if text == "" { m.file_find = .None; m.hands("see mark"); return }
+            let found = m.file_found(text.clone())
+            let at = 0u64
+            // New words: count the new words, and stand on the first at or after where you were.
+            if m.file_find is .Some(q) {
+                let old = m.file_found(q.text.clone())
+                if q.at < old.len() && found.len() > 0 {
+                    let from = old[q.at].0
+                    for i in 0..found.len() { if found[i].0 >= from { at = i; break } }
+                }
+            }
+            m.file_find = .Some(Within { text: text.clone(), at })
+            m.hands("see mark")
+        }
+        .FileAlong(by) => if m.file_find is .Some(q) {
+            let all = m.file_found(q.text.clone()).len()
+            if all > 0 {
+                let at = ((q.at.to_i64() + by) % all.to_i64() + all.to_i64()) % all.to_i64()
+                m.file_find = .Some(Within { at: at.to_u64(), ..q.clone() })
+                m.hands("see mark")
+            }
+        }
         .Hunt => if m.within is .Some(s) { if !s.beside { m.back_to("ask 0") }; m.within = .None } else if m.at is .Thread { .. } { m.menu = .None; m.within = .Some(Within { beside: m.aside && m.panel && m.tab == .Changes }); m.hands("place") }
         .Within(text) => m.sought(text)
+        .WithinHow(how) => if m.within is .Some(s) && s.beside {
+            let q = Within { exact: s.exact, word: s.word, pattern: s.pattern, ..s.clone() }
+            if how == "exact" { q.exact = !q.exact } else if how == "word" { q.word = !q.word } else if how == "pattern" { q.pattern = !q.pattern }
+            let (_, at) = m.with_counted(q.clone())
+            m.within = .Some(Within { at, ..q })
+            m.hands("see mark")
+        }
+        .WithinScope => if m.within is .Some(s) && s.beside {
+            let file = if s.file == "" { m.chose_change.clone() } else { "" }
+            let (_, at) = m.with_counted(Within { file: file.clone(), ..s.clone() })
+            m.within = .Some(Within { at, file, ..s.clone() })
+            m.hands("see mark")
+        }
         .Along(by) => m.along(by)
         .Stood(name) => if m.within.clone() is .Some(s) { m.within = .Some(Within { from: name, ..s }) }
         .Aloud { of, does } => m.aloud(of, does)
         .Turn(by) => m.hands("turn $by")
         .End => m.hands("end")
+        .Oldest => { m.back_to("ask 0"); m.hands("oldest") }
         .Quote { to, of, text } => m.quotes(to, of, text)
         .Remark { i, text } => { let n = i; if n < m.kept.quotes.len() { m.kept.quotes[n].remark = text } }
         .Unquote(i) => if i < m.kept.quotes.len() { let _ = try m.kept.quotes.remove(i) }
@@ -677,12 +781,14 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             let (path, lines) = r.rows_of(program, row, last)
             let t = r.thread(ask) ?? return
-            m.kept.quotes.push(Quote { to: .Thread { room, ask: t[0] }, of: "file $path", text: "${r.place_of(program, row, last)}\n\n```diff\n$lines\n```", remark: m.draft(to).trim().clone() })
+            let from = quote_line_of(r.world.programs[program].patch, row)
+            let to_line = if last > row { quote_line_of(r.world.programs[program].patch, last) } else { from }
+            m.kept.quotes.push(Quote { to: .Thread { room, ask: t[0] }, of: "file $path", text: "${r.place_of(program, row, last)}\n\n```diff\n$lines\n```", remark: m.draft(to).trim().clone(), path: path.clone(), program, from, to_line, excerpt: lines.clone(), asks: r.world.programs[program].asks.clone() })
             m.clears(to)
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
         .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
@@ -703,9 +809,15 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Walk(by) => m.walks(by)
         .Recent(by) => m.switches(by)
         .Lifted => { m.numbers = []; m.switched() }
+        .LookAgain => { m.send("/limits/look", .Some(""), .Limits { look: true }); m.asked_at.retain({ x => x.0 != "/limits" }) }
+        .HushLimits(all) => for x in all {
+            m.limits_shut.retain({ s => !(s.harness == x.harness && s.account == x.account && s.name == x.name) })
+            m.limits_shut.push(x.clone())
+        }
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
+        .Download { text } => m.hands("download $text")
         .Ref(said) => {
             let (room, _) = m.about()
             let i = if { let i: Option<u64> = try std.text.rfind(said, ":"); i } is .Some(i) { i } else { said.len() }
@@ -747,7 +859,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             if key != "Escape" { m.on(.Put { spot: .Here, key: "key/$id", value: key }) }
         }
         .Put { spot, key, value } => match spot {
-            .Here => { m.kept.set.retain({ s => s.key != key }); if key == "plan" { m.plan = value == "yes" }; m.kept.set.push(core.Mark { key, value }) }
+            .Here => {
+                m.kept.set.retain({ s => s.key != key })
+                if key == "plan" { m.plan = value == "yes" }
+                if !(key.starts_with("gave/") && value == "") { let v = if key.starts_with("gave/") { "${std.num.min(std.num.max(std.text.parse_u64(value) ?? 320u64, 16u64), 640u64)}" } else { value.clone() }; m.kept.set.push(core.Mark { key, value: v }) }
+            }
             // A key is kept by one project, and no other has it.
             .Every => if key == "servers" && secret_in(value) is .Some(_) { m.word = "Keys belong to a project. Keep this one in its settings, and name it here with a dollar sign in front." } else { for h in m.hubs.clone() { m.put(h.label, 0, key, .Some(value.clone())) } }
             .Hub(hub) => { m.put(hub, 0, key, if value == "" { .None } else { .Some(value) }); if key.ends_with("/path") { m.wish(hub, .Have) } }
@@ -780,7 +896,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             m.notes_it(r.hub, "${r.id}/$ask/$key", value, if key == "later" && value != "" { "Off for later" } else if key == "pin" && value == "" { "No longer on top" } else { "" })
             // What you put off leaves the page too.
-            if key == "later" && value != "" && m.at.clone() is .Thread { room: x, ask: a } && x == room && r.thread(ask) is .Some(t) && t.contains(a) { m.go(.Home { room: "", seat: 0 }) }
+            if key == "later" && value != "" && r.thread(ask) is .Some(t) && t.contains(ask) { m.after_park(room.clone(), ask) }
         }
         .Unread { room, ask } => { m.menu = .None; m.row = .None; let r = m.room_of(room).to_owned(); let here = m.at == .Thread { room: room.clone(), ask }; if here { m.go(.Home { room: "", seat: 0 }) }; m.remember(r.hub, "${r.id}/$ask", "") }
         .Step(by) => {

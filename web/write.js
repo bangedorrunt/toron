@@ -3,7 +3,7 @@
 
 const bytes_of = s => new TextEncoder().encode(s), words_of = b => new TextDecoder().decode(b)
 // Text longer than this comes along as a file.
-const LONG = 6000
+const LONG = 32 * 1024
 
 /// The message box that `el` is in, or that the page of a thread has where files are dropped on it.
 export const near = el => (el.closest?.('.comp') ?? el.closest?.('.page')?.querySelector('.compose .comp, .hero .comp'))?.querySelector('textarea')
@@ -71,8 +71,8 @@ export function writes(root, app, tell) {
     const text = data.getData('text/plain'), files = [...data.files]
     // A link to a thread of this app says which one it is, in words that an agent understands.
     const known = !files.length && /^\S+#thread=\S+$/.test(text.trim()) && app.called(text.trim())
-    if (known) { ev.preventDefault(); return put_in(field, known) }
-    if (!files.length && text.length > LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
+    if (known) { ev.preventDefault(); const before = field.value.slice(0, field.selectionStart); return put_in(field, /\S$/.test(before) ? ' ' + known : known) }
+    if (!files.length && bytes_of(text).length >= LONG) files.push(new File([text], 'pasted.txt', { type: 'text/plain' }))
     if (!files.length) return
     ev.preventDefault(); attach(field, files)
   })

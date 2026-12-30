@@ -245,9 +245,9 @@ priv fn Bench.goes(b: Bench, asks: u64) needs { std.sys.Host } fails { Broken } 
             b.limit("70")?
             rest(6000)
             h.up()?
-            let _ = until(20_000, { => (h.world() catch { _ => return false }).seats[1].at is .Capped })
+            let _ = until(20_000, { => (h.world() catch { _ => return false }).seats[1].at is .Capped { .. } })
             let s = h.world()?.seats[1]
-            if !(s.at is .Capped) { fail broken("a used up allowance was not noticed") }
+            if !(s.at is .Capped { .. }) { fail broken("a used up allowance was not noticed") }
             if s.until < now() + 30_000 || s.until > now() + 700_000 { fail broken("it waits for ${(s.until - now()) / 1000} s, not as told") }
             b.limit("")?
             h.tell(.Uncap(1))?

@@ -1,0 +1,358 @@
+/// What is left of a harness's subscription. The harness itself is asked, with its own sign-in;
+/// toron never opens a file or database holding a sign-in, runs no auth or refresh command, and
+/// keeps none of the answer beyond the known fields in `core.SubLimits`, in memory only.
+namespace toron
+
+/// Asks `claude` on the wire with a `get_usage` control request: no prompt, no turn, ended at once.
+/// `executable` comes from the harness setting, with the environment it already has.
+pub fn probe_claude(move executable: str, now: i64, move extra: Vec<str>) -> core.SubLimits needs { std.sys.Host } {
+    if executable == "" { return core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" } }
+    // As t3code's probeClaudeCapabilities: no prompt, no tools, no MCP, hooks off, own process group,
+    // and a scratch folder so the owner's project settings and hooks never run.
+    let scratch = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/toron-limits-${std.sys.Process.pid()}"
+    let _ = try std.sys.Fs.make_dir_all(scratch)
+    defer { let _ = try std.sys.Fs.remove_tree(scratch) }
+    let settings = "$scratch/settings.json"
+    let mcp = "$scratch/mcp.json"
+    let _ = try std.sys.Fs.write_atomic(settings, std.bytes.of_str("{\"disableAllHooks\":true}"))
+    let _ = try std.sys.Fs.write_atomic(mcp, std.bytes.of_str("{\"mcpServers\":{}}"))
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("TORON_") { env.push("$k=$v") } }
+    for line in extra { env.push(line.clone()) }
+    env.push("ENABLE_CLAUDEAI_MCP_SERVERS=false")
+    let cmd = std.sys.argv_command([executable, "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp.clone(), "--settings", settings.clone(), "--setting-sources", "user,project,local", "--no-session-persistence"])
+    cmd.cwd = scratch.clone()
+    cmd.env = .Some(env)
+    let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
+        _ => return core.SubLimits { harness: "claude", at: now, windows: [], status: "absent" }
+    }
+    defer std.sys.IoChild.abort(move child)
+    let ask = "{\"type\":\"control_request\",\"request_id\":\"toron-limits\",\"request\":{\"subtype\":\"get_usage\"}}\n"
+    std.sys.IoChild.write_all(mut child, std.bytes.of_str(ask)) catch {
+        _ => return core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" }
+    }
+    let got = std.bytes.Bytes.new()
+    let deadline = now + core.LIMITS_PROBE_MS
+    let all = ""
+    loop {
+        let left = deadline - (std.time.wall_ns() / 1_000_000)
+        if left <= 0 { break }
+        let n = std.sys.IoChild.read_stdout_within(mut child, mut got, (left * 1_000_000).to_u64()) catch { _ => break }
+        if n == 0 { break }
+        all.push(std.text.from_utf8_lossy(got.view_of()))
+        got.clear()
+        if all.contains("\"request_id\":\"toron-limits\"") { break }
+    }
+    for line in all.split("\n") {
+        let .Some(one) = claude_answer(line.trim(), now) else { continue }
+        return one
+    }
+    core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" }
+}
+
+/// One line from `claude`'s stream-json: only a successful `get_usage` control_response is read.
+pub fn claude_answer(line: str, now: i64) -> Option<core.SubLimits> {
+    let v = std.json.Value.parse(line) catch { _ => return .None }
+    if ((try v.get("type")).ok().and_then({ move x => x.as_str() }) ?? "") != "control_response" { return .None }
+    let response = (try v.get("response")).ok() ?? return .None
+    if ((try response.get("subtype")).ok().and_then({ move x => x.as_str() }) ?? "") != "success" { return .None }
+    let inner = (try response.get("response")).ok() ?? return .None
+    if !((try inner.get("rate_limits_available")).ok().and_then({ move x => x.as_bool() }) ?? false) {
+        return .Some(core.SubLimits { harness: "claude", at: now, windows: [], status: "unsupported" })
+    }
+    let rates = (try inner.get("rate_limits")).ok() ?? return .None
+    let out: Vec<core.SubWindow> = []
+    // get_usage percentages are already 0-100; only streamed rate_limit_event is 0-1.
+    for (key, name, lasting) in [("five_hour", "Session", 300 * 60_000i64), ("seven_day", "Weekly", 7 * 24 * 60 * 60_000i64)] {
+        let .Some(one) = (try rates.get(key)).ok() else { continue }
+        if one.is_null() { continue }
+        let used = (try one.get("utilization")).ok().and_then({ move x => x.as_f64() }) ?? return finish_claude(out, now)
+        let resets_at = timestamp_ms((try one.get("resets_at")).ok().and_then({ move x => x.as_str() }) ?? "")
+        out.push(core.SubWindow { name: name.clone(), used: core.limit_percent(used.round().to_i64()), resets_at, lasts: lasting })
+    }
+    let models = (try rates.get("model_scoped")).ok()
+    if models is .Some(list) && list.is_array() {
+        for i in 0..std.num.min(list.len(), 8u64) {
+            let .Some(one) = (try list.at(i)).ok() else { continue }
+            let name = (try one.get("display_name")).ok().and_then({ move x => x.as_str() }) ?? ""
+            if name == "" { continue }
+            let .Some(used) = (try one.get("utilization")).ok().and_then({ move x => x.as_f64() }) else { continue }
+            out.push(core.SubWindow { name: name.clone(), used: core.limit_percent(used.round().to_i64()), resets_at: timestamp_ms((try one.get("resets_at")).ok().and_then({ move x => x.as_str() }) ?? "") })
+        }
+    }
+    let spend = (try rates.get("spend")).ok()
+    let extra = (try rates.get("extra_usage")).ok()
+    let capped = extra.clone().and_then({ move x => zero_cap(x) }) ?? false
+    if spend is .Some(sv) && money_percent(sv) is .Some(spend_pct) {
+        out.push(core.SubWindow { name: "Monthly spend", used: spend_pct, capped })
+    } else {
+        let .Some(extra_pct) = extra.and_then({ move x => extra_percent(x) }) else { return finish_claude(out, now) }
+        out.push(core.SubWindow { name: "Monthly spend", used: extra_pct, capped })
+    }
+    finish_claude(out, now)
+}
+
+/// `spend` carries `{amount_minor, currency, exponent}` objects; the ratio needs matching currency
+/// and scale, else the harness's rounded `percent` stands.
+fn money_percent(v: std.json.Value) -> Option<i64> {
+    if !((try v.get("enabled")).ok().and_then({ move x => x.as_bool() }) ?? false) { return .None }
+    let used = (try v.get("used")).ok() ?? return .None
+    let limit = (try v.get("limit")).ok() ?? return .None
+    let u = (try used.get("amount_minor")).ok().and_then({ move x => x.as_i64() }) ?? 0
+    let l = (try limit.get("amount_minor")).ok().and_then({ move x => x.as_i64() }) ?? 0
+    let uc = (try used.get("currency")).ok().and_then({ move x => x.as_str() }) ?? ""
+    let lc = (try limit.get("currency")).ok().and_then({ move x => x.as_str() }) ?? ""
+    let ue = (try used.get("exponent")).ok().and_then({ move x => x.as_i64() }) ?? 0
+    let le = (try limit.get("exponent")).ok().and_then({ move x => x.as_i64() }) ?? 0
+    if l > 0 && uc != "" && uc == lc && ue == le { return .Some(core.limit_percent(100 * u / l)) }
+    (try v.get("percent")).ok().and_then({ move x => x.as_f64() }).map({ move x => core.limit_percent(x.round().to_i64()) })
+}
+
+/// Where `spend` is absent, `extra_usage` gives `used_credits`/`monthly_limit` or `utilization`.
+fn extra_percent(v: std.json.Value) -> Option<i64> {
+    if !((try v.get("is_enabled")).ok().and_then({ move x => x.as_bool() }) ?? false) { return .None }
+    let used = (try v.get("used_credits")).ok().and_then({ move x => x.as_f64() }) ?? 0.0
+    let limit = (try v.get("monthly_limit")).ok().and_then({ move x => x.as_f64() }) ?? 0.0
+    if limit > 0.0 { return .Some(core.limit_percent((100.0 * used / limit).round().to_i64())) }
+    (try v.get("utilization")).ok().and_then({ move x => x.as_f64() }).map({ move x => core.limit_percent(x.round().to_i64()) })
+}
+
+fn zero_cap(v: std.json.Value) -> Option<bool> {
+    if !((try v.get("is_enabled")).ok().and_then({ move x => x.as_bool() }) ?? false) { return .None }
+    .Some(((try v.get("monthly_limit")).ok().and_then({ move x => x.as_i64() }) ?? 0) == 0)
+}
+
+priv fn finish_claude(out: Vec<core.SubWindow>, now: i64) -> Option<core.SubLimits> {
+    .Some(core.SubLimits { harness: "claude", at: now, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } })
+}
+
+/// As t3code's `startOpenCodeServerProcess`: a short `opencode serve` of its own in a scratch folder
+/// with a generated password and no owner plugins or MCP, asked once and ended with its group.
+pub fn probe_opencode_cmd(move executable: str, now: i64, move extra: Vec<str>) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
+    if executable == "" { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
+    let scratch = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/toron-oc-limits-${std.sys.Process.pid()}"
+    let _ = try std.sys.Fs.make_dir_all(scratch)
+    defer { let _ = try std.sys.Fs.remove_tree(scratch) }
+    let password = core.hex(std.sys.Random.bytes(16) catch { _ => Vec.new<u8>() })
+    let config = "{\"$$schema\":\"https://opencode.ai/config.json\",\"update\":\"disable\",\"snapshots\":false,\"plugins\":[],\"mcp\":{\"servers\":{}}}"
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("TORON_") { env.push("$k=$v") } }
+    for line in extra { env.push(line.clone()) }
+    env.push("OPENCODE_SERVER_PASSWORD=$password")
+    env.push("OPENCODE_CONFIG_CONTENT=$config")
+    let cmd = std.sys.argv_command([executable, "serve", "--hostname=127.0.0.1", "--port=0"])
+    cmd.cwd = scratch.clone()
+    cmd.env = .Some(env)
+    let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
+        _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "absent" }
+    }
+    defer std.sys.IoChild.abort(move child)
+    let got = std.bytes.Bytes.new()
+    let deadline = now + core.LIMITS_OC_START_MS
+    let all = ""
+    let ready = false
+    loop {
+        let left = deadline - (std.time.wall_ns() / 1_000_000)
+        if left <= 0 || ready { break }
+        let n = std.sys.IoChild.read_stdout_within(mut child, mut got, (left * 1_000_000).to_u64()) catch { _ => break }
+        if n == 0 { break }
+        all.push(std.text.from_utf8_lossy(got.view_of()))
+        got.clear()
+        let at = (try std.text.find(all, "server listening on ")).ok()
+        if at is .Some(i) && (try std.text.find(all[i..], "\n")).ok() is .Some(_) { ready = true }
+    }
+    let port = printed_port(all)
+    if port == 0 { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
+    let req = http.ClientRequest.new(.Get, "http://127.0.0.1:$port/api/experimental/usage/limits")
+    req.headers.set("Authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard)}") catch {
+        _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" }
+    }
+    req.timeout = http.ClientTimeout { connect_ms: 2000, headers_ms: core.LIMITS_OC_START_MS.to_u64(), total_ms: core.LIMITS_OC_START_MS.to_u64(), idle_ms: 2000 }
+    let body = ""
+    let got = false
+    for _try in 0..5u64 {
+        let res = try { http.get_text(req.clone(), http.StreamConfig { allow_http: true, allow_private_ips: true })? }
+        if res is .Ok(text) { body = text.clone(); got = true; break }
+        if res is .Err(http.ClientError.Response { status, .. }) && (status == 404 || status == 405) {
+            return core.SubLimits { harness: "opencode", at: now, windows: [], status: "unsupported" }
+        }
+        std.time.sleep(std.time.millis(200))
+    }
+    if !got { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
+    opencode_answer(body, now)
+}
+
+/// Only `http://127.0.0.1:NUMBER` from the printed line: never ask any other machine.
+priv fn printed_port(move all: str) -> u16 {
+    // Only whole lines: a trailing half line is never parsed.
+    let end = std.text.rfind(all, "\n") ?? return 0
+    let whole = "${all[..end]}"
+    for line in whole.split("\n") {
+        let t = line.trim()
+        let head = "server listening on "
+        let at = std.text.rfind(t, head) ?? continue
+        let addr = t[at + head.len()..].trim()
+        let only = "http://127.0.0.1:"
+        if !addr.starts_with(only) { return 0 }
+        let num = addr[only.len()..].trim()
+        if num == "" || !std.bytes.of_str(num).all({ b => b >= '0' && b <= '9' }) { return 0 }
+        return (std.text.parse_u64(num) ?? 0).to_u16()
+    }
+    0
+}
+
+/// The body of `GET /api/experimental/usage/limits`, cut down to the known Go windows.
+pub fn opencode_answer(body: str, at: i64) -> core.SubLimits {
+    let v = std.json.Value.parse(body) catch { _ => return core.SubLimits { harness: "opencode", at, windows: [], status: "probe_failed" } }
+    let data = (try v.get("data")).ok() ?? return core.SubLimits { harness: "opencode", at, windows: [], status: "unsupported" }
+    if data.is_null() { return core.SubLimits { harness: "opencode", at, windows: [], status: "unsupported" } }
+    let .Some(go) = (try data.get("go")).ok() else { return core.SubLimits { harness: "opencode", at, windows: [], status: "none" } }
+    let out: Vec<core.SubWindow> = []
+    for (key, name, lasting) in [("rolling", "Go session", 300 * 60_000i64), ("weekly", "Go weekly", 7 * 24 * 60 * 60_000i64), ("monthly", "Go monthly", 0i64)] {
+        let .Some(one) = (try go.get(key)).ok() else { continue }
+        let pct = (try one.get("percent")).ok().and_then({ move x => x.as_f64() }) ?? 0.0
+        let limited = (try one.get("limited")).ok().and_then({ move x => x.as_bool() }) ?? false
+        let resets_at = (try one.get("resetsAt")).ok().and_then({ move x => x.as_i64() }) ?? 0
+        out.push(core.SubWindow { name: name.clone(), used: if limited { 100 } else { core.limit_percent(pct.round().to_i64()) }, resets_at, lasts: lasting, capped: limited })
+    }
+    core.SubLimits { harness: "opencode", at, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } }
+}
+
+/// `toron limits ask NAME`: asked in a process of its own so the daemon's reactor never waits.
+pub fn limits_ask_word(harness: str) -> u8 needs { std.sys.Host } {
+    provide { http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
+        let now = std.time.wall_ns() / 1_000_000
+        let one = limits_probe(harness.clone(), now)
+        say("${std.json.encode(one)}\n")
+        0
+    }
+}
+
+/// Starts one probe on its own process; the file is read and taken away when it is done.
+pub fn limits_start(
+    home: str,
+    limits: std.sync.Mutex<core.LimitBook>,
+    harness: str,
+    force: bool,
+    at: i64,
+    req_id: u64,
+) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs } {
+    let book = limits.with({ mut b => b.clone() })
+    if !core.book_due_when(book.clone(), harness.clone(), at, force) { return "" }
+    limits.with({ mut b => { b.busy = harness.clone(); b.busy_request = req_id; b.clone() } })
+    let file = "$home/limits-${std.sys.Process.pid()}-$req_id.json"
+    let _ = try std.sys.Fs.remove(file.clone())
+    let _ = try std.sys.Fs.make_dir_all(home.clone())
+    let me = std.sys.Process.self_path() ?? "toron"
+    goes_on(home, [me, "limits", "ask", harness.clone()], file.clone()) catch { Refused { why } => {
+        std.sys.Stdio.eprintln("limits: cannot start $harness: $why")
+        let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
+        return ""
+    } }
+    file
+}
+
+/// Takes the answer of one probe out of its file, into memory; nothing stays on disk.
+pub fn limits_take(limits: std.sync.Mutex<core.LimitBook>, file: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file.clone()) ?? return false
+    let line = text.split("\n")[0].trim()
+    if line == "" { return false }
+    let _ = try std.sys.Fs.remove(file)
+    let .Ok(one) = (try std.json.decode<core.SubLimits>(line)) else {
+        let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
+        return true
+    }
+    let _ = limits.with({ mut b => core.book_put(mut b, one) })
+    true
+}
+
+/// Every harness due an ask when the page looks, in order, one at a time.
+pub fn limits_due_all(marks: Vec<core.Mark>, b: core.LimitBook, now: i64, force: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for harness in ["claude", "opencode", "pi"] {
+        let base = harness.clone()
+        let named: Vec<str> = ["".clone()]
+        for a in core.accounts_in(core.set_of(marks, 0, "$base/accounts") ?? "") { named.push(a.clone()) }
+        for account in named {
+            let key = if account == "" { base.clone() } else { "$base/$account" }
+            if core.book_due_when(b.clone(), key.clone(), now, force) { out.push(key) }
+        }
+    }
+    out
+}
+
+pub fn limits_due(marks: Vec<core.Mark>, b: core.LimitBook, now: i64) -> str {
+    let all = limits_due_all(marks, b, now, false)
+    if all.is_empty() { "" } else { all[0].clone() }
+}
+
+/// Asks the harness itself, with its own sign-in, never a file or database of sign-ins.
+/// A name after `/` is one of the accounts the owner set up for that harness.
+priv fn limits_probe(move key: str, at: i64) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
+    let parts = key.split("/")
+    let harness = parts[0].clone()
+    let account = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let one = match harness {
+        "claude" => {
+            let executable = if account == "" { std.sys.Env.var("TORON_CLAUDE_PATH") ?? setting_here("claude/path") } else { setting_here("claude/path") }
+            let executable = if executable == "" { "claude" } else { executable }
+            let extra: Vec<str> = if account == "" { [] } else { account_env(setting_here("claude/accounts"), account.clone(), std.sys.Env.var("HOME") ?? "") ?? [] }
+            probe_claude(executable, at, extra)
+        }
+        "opencode" => {
+            let executable = if account == "" { std.sys.Env.var("TORON_OPENCODE_PATH") ?? setting_here("opencode/path") } else { setting_here("opencode/path") }
+            let executable = if executable == "" { "opencode" } else { executable }
+            let extra: Vec<str> = if account == "" { [] } else { account_env(setting_here("opencode/accounts"), account.clone(), std.sys.Env.var("HOME") ?? "") ?? [] }
+            probe_opencode_cmd(executable, at, extra)
+        }
+        "pi" => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
+        _ => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
+    }
+    one.account = account
+    one
+}
+
+/// An ISO timestamp in milliseconds, or 0 when it is not one.
+priv fn timestamp_ms(s: str) -> i64 {
+    if s == "" { return 0 }
+    if !s.contains("T") { return std.text.parse_i64(s) ?? 0 }
+    // "2026-12-30T10:00:00.123456+00:00", or "Z", or "-05:00".
+    let body = s.replace("Z", "")
+    let day_part = body.split("T")[0]
+    let time_part = body.split("T")[1]
+    let sign = if time_part.contains("+") { 1i64 } else if time_part.contains("-") { 0 - 1i64 } else { 0i64 }
+    let mark = if sign > 0 { "+" } else if sign < 0 { "-" } else { "" }
+    let clock_part = if mark == "" { time_part.clone() } else { time_part.split(mark)[0].clone() }
+    let offset = if mark == "" { 0i64 } else {
+        let zone = time_part.split(mark)[1].trim().split(":")
+        let hours = std.text.parse_i64(zone[0]) ?? 0
+        let mins = if zone.len() > 1 { std.text.parse_i64(zone[1]) ?? 0 } else { 0i64 }
+        sign * (hours * 3_600_000 + mins * 60_000)
+    }
+    let parts = "${day_part} ${clock_part}".split(" ")
+    if parts.len() < 2 { return 0 }
+    let day = [std.text.parse_i64(x) ?? 0 for x in parts[0].split("-")]
+    let clock = parts[1].split(".")
+    let hhmm = [std.text.parse_i64(x) ?? 0 for x in clock[0].split(":")]
+    if day.len() != 3 || hhmm.len() < 3 { return 0 }
+    let frac = if clock.len() > 1 {
+        let extra = "${clock[1]}000000"
+        (std.text.parse_i64(extra[..6]) ?? 0) / 1000
+    } else { 0i64 }
+    core.epoch_seconds(day[0], day[1], day[2], hhmm[0], hhmm[1], hhmm[2]) * 1000 + frac - offset
+}
+
+/// Only named windows, clamped, at most twelve of them; nothing else comes through.
+priv fn tidy(all: Vec<core.SubWindow>) -> Vec<core.SubWindow> {
+    let out: Vec<core.SubWindow> = []
+    for w in all {
+        let name = w.name.clone()
+        if name == "" || out.len() >= 12 || out.any({ x => x.name == name }) { continue }
+        let used = core.limit_percent(w.used)
+        let resets_at = std.num.max(0i64, w.resets_at)
+        let lasts = std.num.max(0i64, w.lasts)
+        let capped = w.capped
+        out.push(core.SubWindow { name, used, resets_at, lasts, capped })
+    }
+    out
+}

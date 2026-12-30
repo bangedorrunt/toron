@@ -1,0 +1,36 @@
+namespace app
+
+priv fn pressed(mut m: Model, word: str) -> bool {
+    let all = view(m).all_of("sm")
+    for i in 0..all.len() {
+        let e = all[i]
+        if e.tag == "button" && read_all(.El(e.clone())).trim() == word && !e.on.is_empty() {
+            m.on(e.on[0].1.clone())
+            return true
+        }
+    }
+    false
+}
+
+test "Stop all, stop one, and let one go on" {
+    let m = started("Give it a go")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(2), kind: .Work { check: "", review: false }, text: "A piece", after: [] })
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    // mod+. stops everybody in the thread.
+    m.out = []
+    assert m.key("mod+.") is .Some(.Stop { .. })
+    m.on(m.key("mod+.") ?? .Stay)
+    assert m.out.len() == 2 && m.out.all({ o => (o.body ?? "").contains("\"Cap\"") })
+    // One held by us says "Let it go on" in its panel; one at work says "Stop".
+    let epoch1 = m.w().seats[1].epoch
+    m.log("1", 4000, .Cap { seat: 1, epoch: epoch1, until: core.HELD, why: "you stopped it" })
+    m.on(.One(.Some(0)))
+    m.out = []
+    assert pressed(mut m, "Let it go on")
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"Uncap\":{\"seat\":1}")
+    m.log("1", 5000, .Uncap(1))
+    m.out = []
+    assert pressed(mut m, "Stop")
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"Cap\":{\"seat\":1")
+}

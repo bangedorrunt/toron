@@ -1,0 +1,135 @@
+/// A real app answered by made-up harnesses: what is left of subscriptions reaches the page.
+namespace trials
+
+priv fn limits_answer(percent: u64, stamp: str) -> str {
+    "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":$percent,\"resets_at\":\"$stamp\"}}}}}"
+}
+
+priv fn calls_in(h: House) -> u64 needs { std.sys.Fs } {
+    let all = read("${h.top}/calls")
+    let n = 0u64
+    for l in all.split("\n") { if l.trim() != "" { n += 1 } }
+    n
+}
+
+test "what is left of your subscriptions reaches the app from a made-up claude, end to end" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(54, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nsleep 0.4\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let app = h.app()?
+    let h = h.now_at()
+    // The page looking gets the numbers with no press; two looks start only one short claude.
+    let before = now()
+    let (code, said) = app.says("/limits")
+    assert code == 200 && now() - before < 20_000 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
+    assert calls_in(h) == 1
+    let _ = h.call("/now") catch { _ => "" }
+    let a = h.ask(.None, "A question while the probe is done")?
+    assert a < h.world()?.asks.len()
+    let (code, cached) = app.says("/limits")
+    assert code == 200 && cached.contains("\"used\":54") && calls_in(h) == 1
+    // Look again by hand gets newer numbers.
+    let newer = limits_answer(77, "2027-01-02T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$newer'\nsleep 60\n")?
+    let (code, again) = app.says("/limits/look", .Some("claude"))
+    assert code == 200 && again.contains("\"used\":77") && calls_in(h) == 2
+} }
+
+test "two projects on Claude Code are one ask for this machine" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(46, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let dir = "${h.top}/quay"
+    let _ = h.run(["mkdir", "-p", dir.clone()])
+    let _ = runs(dir, h.vars, ["git", "init", "-qb", "main"])
+    let _ = runs(dir, h.vars, ["git", "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "--allow-empty", "-m", "start"])
+    assert h.cmd(["do", std.json.encode(core.Wish.Folder { path: dir.clone() })]).ok
+    assert h.cmd(["captain", "june", "claude:opus"]).ok
+    let app = h.app()?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"used\":46") && calls_in(h) == 1
+} }
+
+priv fn cancel_and_check(a: App, key: str) needs { std.sys.Host } fails { Broken } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail broken("no door") }
+    let req = "GET /limits HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $key\r\n\r\n"
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str(req))
+    rest(500)
+    let before = now()
+    let h = a.house.now_at()
+    let world = h.world() catch { _ => core.World.new() }
+    let hook = h.call("/tool/may", .Some("true")) catch { _ => "" }
+    let ask = h.ask(.None, "Still quick") catch { _ => 0 }
+    let later = h.world() catch { _ => core.World.new() }
+    let elapsed = now() - before
+    let _ = try std.sys.Net.close(move fd)
+    assert elapsed < 3000 && world.seats.len() >= 2 && hook != "" && ask < later.asks.len()
+}
+
+test "a hanging claude does not hold up the app, a hook or an ask" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nsleep 60\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let app = h.app()?
+    let h = h.now_at()
+    cancel_and_check(app, app.key)?
+    // The cancelled /limits freed `busy`: the next look works.
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":12,\"resets_at\":\"2027-01-01T00:00:00Z\"}}}}}'\n")?
+    let (code, next) = app.says("/limits/look", .Some("claude"))
+    if code != 200 || !next.contains("\"used\":12") { fail broken("next look said $code $next") }
+} }
+
+test "an OpenCode agent keeps its terminal, and its short server gives the app its limits" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let body = "{\"data\":{\"go\":{\"rolling\":{\"percent\":42,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":90,\"limited\":false,\"resetsAt\":1798357200000}}}}"
+    let node = "const http=require('http');const s=http.createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(process.env.RESP)});s.listen(0,'127.0.0.1',()=>console.log('server listening on http://127.0.0.1:'+s.address().port))"
+    let _ = program("${h.top}/oc-server.cjs", node)?
+    let script = "#!/bin/sh\ncase \"$$1\" in serve) RESP='$body' exec node \"${h.top}/oc-server.cjs\" ;; *) exec sleep 60 ;; esac\n"
+    let _ = program("${h.top}/bin/opencode", script)?
+    assert h.cmd(["captain", "ada", "opencode:x"]).ok
+    let app = h.app()?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"name\":\"Go session\"") && said.contains("\"used\":42")
+} }
+
+test "a named account's limits reach the app through its own answer file" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(54, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\" ;; esac\nread -r l\nprintf '%s\\n' '$answer'\nsleep 60\n")?
+    let app = h.app()?
+    let (code, _) = app.says("/mark", .Some(std.json.encode(core.Mark { key: "set/claude/accounts", value: "=work: X=1" })))
+    assert code == 200
+    let _ = h.now_at().join("ada", .Captain, "claude@work:opus")?
+    let _ = h.now_at().ask(.Some(1), "A question with the work account")?
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"used\":54") && said.contains("\"account\":\"work\"")
+    let before = calls_in(h)
+    assert before >= 1
+    let (code, again) = app.says("/limits/look", .Some("claude/work"))
+    assert code == 200 && again.contains("\"used\":54") && calls_in(h) == before + 1
+} }
+
+test "the app answers at once while a harness is slow to say its version, and starts nothing for a strange name" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let answer = limits_answer(54, "2027-01-01T00:00:00Z")
+    let _ = program("${h.top}/bin/claude", "#!/bin/sh\ncase \"$$*\" in *--version*) sleep 5 ;; *--input-format*) printf '%s\\n' \"$$*\" >> \"${h.top}/calls\"; read -r l; printf '%s\\n' '$answer'; sleep 60 ;; esac\n")?
+    assert h.cmd(["captain", "ada", "claude:opus"]).ok
+    let app = h.app()?
+    let before = now()
+    let (code, _) = app.says("/ready")
+    assert code == 200 && now() - before < 200
+    let (code, said) = app.says("/limits")
+    assert code == 200 && said.contains("\"name\":\"Session\"") && said.contains("\"used\":54")
+    let calls = calls_in(h)
+    assert calls >= 1
+    let (code, _) = app.says("/limits/look", .Some("nobody"))
+    assert code == 200 && calls_in(h) == calls
+} }

@@ -149,6 +149,7 @@ export async function open(wasm, root, out, broke) {
     if (over >= 0 && done > over && Date.now() - came > 5000) { const said = read(e.page_ended(app)); if (said) page.ended?.(JSON.parse(said)) }
     over = done
   }
+  globalThis.drawn = draw
   // A page that nobody sees gets no frames, and has to call you all the same.
   const soon = () => { if (!due) { due = true; document.hidden ? setTimeout(draw, 100) : requestAnimationFrame(draw) } }
   document.addEventListener('visibilitychange', () => { e.page_sight(app, !document.hidden); if (due) draw(); else soon() })
@@ -171,7 +172,7 @@ export async function open(wasm, root, out, broke) {
     from: host => tell('from', host),
     recall: text => tell('recall', text),
     saved: () => read(e.page_saved(app)),
-    reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    reply(id, ok, status, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n, status)); soon() },
     known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
     written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
     table: (html, how) => read(lend([html, how], (p, n, q, m) => e.page_table(app, p, n, q, m))),
@@ -204,7 +205,7 @@ export function listen(root, app) {
     const port = ev.target.closest('a[data-port]')
     if (port) port.href = `http://${location.hostname}:${port.dataset.port}/`
     const link = ev.target.closest('a[href]')
-    if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
+    if (link) { if (link.hasAttribute('download')) return; link.target = '_blank'; link.rel = 'noreferrer'; return }
     if (ev.target.closest('[data-halt], [data-attach]')) return
     move.pressed(ev.target.closest('button'))
     const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''
@@ -224,6 +225,17 @@ export function listen(root, app) {
     if (ev.isComposing) return
     // A key you are choosing for something is not pressed for anything else.
     if (root.querySelector('.keycap.on')) { if (!/^(Shift|Control|Alt|Meta)$/.test(ev.key)) { app.event('key', null, named(ev)); ev.preventDefault() }; return }
+    // A held key that took a line from Put by does nothing more until it is let go.
+    if (ev.repeat && held === ev.key) return ev.preventDefault()
+    // With the Put by list open, only Escape, arrows, Enter and mod+Backspace belong to it.
+    const aside = document.querySelector('.menu.aside')
+    const k = aside && named(ev)
+    if (['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'mod+Backspace'].includes(k) && app.event('key', null, k)) {
+      if (k === 'Enter' || k === 'mod+Backspace') held = ev.key
+      ev.preventDefault()
+      if (k === 'Escape') document.querySelector('.comp textarea')?.focus({ preventScroll: true })
+      return
+    }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)
     // On a touch keyboard Enter is a new line; there is a button to send with.
     const line = ev.key === 'Enter' && ev.target.tagName === 'TEXTAREA' && !move.keys()
@@ -242,12 +254,26 @@ export function listen(root, app) {
     if (mark && edits(ev.target, app, mark)) return ev.preventDefault()
     if (typing && ev.key === 'Escape') { if (app.event('key', null, 'Escape')) ev.preventDefault(); else ev.target.blur(); return }
     if (ev.key === 'Enter' && ev.target.tagName === 'BUTTON') return
-    if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
+    // The separator under a step's output resizes with keys, to the same limit as a drag.
+    if (ev.target.matches?.('.gave-edge')) {
+      const e = ev.target, most = +(e.dataset.vmax ?? 640), now = +(e.getAttribute('aria-valuenow') ?? 320)
+      const next = { ArrowUp: Math.max(16, now - 16), ArrowDown: Math.min(most, now + 16), Home: 16, End: most, Enter: '' }[ev.key]
+      if (next !== undefined && app.event('wide', e, String(next))) return ev.preventDefault()
+    }
+    // Page keys and Home reach the timeline when the composer is empty, not the caret in a field.
+    if (ev.key === 'Home' && !mod && !ev.altKey && !ev.shiftKey && (!typing || box && box.value === '') && app.event('key', null, 'Home')) return ev.preventDefault()
+    // Selected words in a message start find with those words; without them the key is recent threads.
+    if (key === 'mod+e' && !typing && !ev.shiftKey && !ev.altKey) {
+      const s = getSelection(), picked = s?.toString().replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
+      const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
+      if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
+    }
+    if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
-  let holds = 0
+  let holds = 0, held = ''
   const lift = () => { clearTimeout(holds); app.event('key', null, 'lift') }
-  addEventListener('keyup', ev => { if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
+  addEventListener('keyup', ev => { if (ev.key === held) held = ''; if (/^(Control|Meta|Alt)$/.test(ev.key)) lift() })
   addEventListener('blur', lift)
 }
 
@@ -377,7 +403,7 @@ async function ask(app, { id, path, body, once }) {
     clearTimeout(late); under.delete(stop)
   }
   const away = once && (!res || res.status === 503 || res.status === 401)
-  app.reply(id, !!res?.ok, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
+  app.reply(id, !!res?.ok, res?.status ?? 0, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
   if (away && app.up) setTimeout(() => app.event('sends', null), 1500)
 }
 

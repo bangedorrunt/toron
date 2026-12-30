@@ -167,8 +167,8 @@ test "an agent goes on when its limit opens, or waits for your word if you want 
             h.tell(1_000, .TurnStart { seat: 1, epoch })?
             h.tell(1_000, .Cap { seat: 1, epoch, until: 60_000, why: "limit" })?
             for now in [30_000i64, 61_000, 90_000] { let _ = h.look(now)? }
-            if waits { assert h.world.seats[1].at is .Capped && h.world.seats[1].until == core.HELD; h.tell(91_000, .Uncap(1))?; let _ = h.look(92_000)? }
-            assert !(h.world.seats[1].at is .Capped) && h.world.asks[0].end is .Open
+            if waits { assert h.world.seats[1].at is .Capped { .. } && h.world.seats[1].until == core.HELD; h.tell(91_000, .Uncap(1))?; let _ = h.look(92_000)? }
+            assert !(h.world.seats[1].at is .Capped { .. }) && h.world.asks[0].end is .Open
         }
     }
 }
@@ -294,3 +294,44 @@ test "what an agent is writing shows as what it does now, and is kept as part of
     }
 }
 priv fn House.shown_size(h: House, seat: u64) -> u64 needs { std.sys.Fs } { let out = std.bytes.Bytes.new(); h.shown(seat, 0, mut out) }
+
+test "the line counts of large blobs keep only the last few" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/house", "/repo", "x", 1)?
+        defer House.close(move h)
+        for i in 0..20u64 { h.remember_line("blob-$i", i + 1) }
+        assert h.code_lines.len() == 8
+        assert h.code_lines[0].0 == "blob-12" && h.code_lines[7].0 == "blob-19"
+        h.remember_line("blob-19", 99)
+        assert h.code_lines.len() == 8 && h.code_lines[7].1 == 99
+    }
+}
+
+test "the page may hold one seat past its limit, and a guest who may only read may not set a limit" {
+    let empty = core.World.new()
+    assert yours(empty, .Cap { seat: 1, epoch: 1, until: core.HELD, why: "its limit waits for your word" })
+    assert yours(empty, .Uncap(1))
+    assert !yours(empty, .Cap { seat: 1, epoch: 1, until: 900_000, why: "limit" })
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let h = House.open("/limit-hold", "/repo", "x", 1)?
+        defer House.close(move h)
+        h.tell(1, .Join { name: "ada", role: .Captain, model: "x:" })?
+        h.tell(1, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "do it", after: [] })?
+        let _ = h.look(500)?
+        assert !yours(h.world, .Cap { seat: 1, epoch: h.world.seats[1].epoch, until: 900_000, why: "limit" })
+        let epoch = h.world.seats[1].epoch
+        h.tell(1_000, .Cap { seat: 1, epoch, until: 900_000, why: "limit" })?
+        h.tell(2_000, .Cap { seat: 1, epoch, until: core.HELD, why: "its limit waits for your word" })?
+        assert h.world.seats[1].until == core.HELD && h.world.opens(1) == 900_000
+        // A guest reads with its own token, a seat other than you, and cannot say these words.
+        let token = h.token(2, 0)
+        let guest = h.who(token) ?? (0, 0)
+        assert h.who(token) == .Some((2, 0)) && guest.0 != core.YOU
+        assert yours(h.world, .Cap { seat: 1, epoch, until: 900_000, why: "its limit is open again" })
+        assert !yours(h.world, .Cap { seat: 1, epoch, until: 800_000, why: "limit" })
+        h.tell(3_000, .Cap { seat: 1, epoch, until: 900_000, why: "its limit is open again" })?
+        assert h.world.seats[1].until == 900_000 && h.world.opens(1) == 900_000
+        h.tell(4_000, .Uncap(1))?
+        assert !(h.world.seats[1].at is .Capped { .. }) && h.world.opens(1) == 0
+    }
+}

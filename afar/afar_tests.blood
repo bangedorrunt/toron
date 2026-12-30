@@ -210,6 +210,8 @@ test "of two windows of one browser each keeps what you type there, and both kno
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     s.b.waits("$field.value === 'typed there'")?
@@ -239,6 +241,8 @@ test "the field keeps the focus and the cursor while another window's news comes
     let first = s.b.another(address(s.app, false))?
     s.b.waits("document.querySelector('[aria-label=\"New thread\"]')")?
     s.b.press("document.querySelector('[aria-label=\"New thread\"]')")?
+    // The words of the new thread come with the project; wait before pressing the centred field.
+    s.b.waits("document.body.innerText.includes('What should ada do in')")?
     s.b.press(field)?
     s.b.types("typed there")?
     let _ = s.b.js("$field.setSelectionRange(5, 5)")?
@@ -274,6 +278,34 @@ priv fn Scene.writes(s: Scene, key: str, kind: str, text: str) needs { std.sys.H
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: kind.clone(), text: text.clone() })), key)?
 }
 
+test "downloading a plan saves its Markdown under a name made from its first words" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    // Finish the first ask so the captain has nothing else owed when the plan is proposed.
+    let done = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.Answer { by: 0, epoch: 0, ask: 0, ok: true, text: "Done" })))
+    assert done.0 == 200 && done.1.len() <= 10
+    let plan = core.In.Ask { by: 0, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Kế hoạch: sửa lỗi!", after: [], plan: true }
+    let proposed = s.app.says("/p/1/tell", .Some(std.json.encode(plan)))
+    assert proposed.0 == 200 && proposed.1.len() <= 10
+    // The played agent proposes the plan's parts through its own door, as an agent does.
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let asked = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"Keep edits in a queue\",\"check\":\"false\",\"under\":1}]}")
+    assert asked.contains("End your turn")
+    let _ = ada.turn("rest", 20)
+    assert s.h.now_at().world()?.planned(1)
+    s.b.waits("[...document.querySelectorAll('.card')].some(n => n.innerText.includes('Kế hoạch'))")?
+    s.b.press("[...document.querySelectorAll('.card')].find(n => n.innerText.includes('Kế hoạch'))")?
+    s.b.waits("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
+    let _ = s.b.js("window.blobs = []; const make = URL.createObjectURL; URL.createObjectURL = function(b) { window.blobs.push(b); return make.call(URL, b) }; window.did_download = null; HTMLAnchorElement.prototype.click = async function() { window.did_download = [this.download, await window.blobs.at(-1).text()] }")?
+    s.b.press("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
+    s.b.waits("window.did_download")?
+    let got = s.b.js("return window.did_download.join('\\u0000')")?
+    assert got.starts_with("ke-hoach-sua-loi.md\u{0}Plan: Kế hoạch: sửa lỗi!") && got.contains("1. Keep edits in a queue")
+    let names = s.b.js("return import('./read.js').then(m => [m.plan_name('计划'), m.plan_name('!!!'), m.plan_name('con'), m.plan_name('a'.repeat(300)), m.plan_name('CON')].join(' | '))")?
+    assert names == "计划.md | plan.md | con-plan.md | ${"a".repeat(240)}.md | con-plan.md"
+} }
+
 test "what an agent writes shows while it writes it, a paragraph at a time, and what stands there stays as it is" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
@@ -290,6 +322,27 @@ test "what an agent writes shows while it writes it, a paragraph at a time, and 
     s.b.picture("writing")?
     s.writes(ada.key(), "text", "First I look at what is **there**.\n\n- one thing\n- two things\n\nAnd then I am done.")?
     s.b.waits("$part.innerText.includes('And then I am done.')")?
-    assert s.b.is("window.stood.isConnected && $part.querySelectorAll('li').length === 2 && document.querySelector('.chat').innerText.split('First I look').length === 2")?
-    assert s.b.complaints()?.is_empty()
+    assert s.b.is("window.stood.isConnected")?
+    assert s.b.is("$part.querySelectorAll('li').length === 2")?
+    let report = s.b.js("const chat = document.querySelector('.chat'), parts = []; const walk = n => { const own = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.data).join(''); if (own.includes('First I look')) { const css = getComputedStyle(n); parts.push(n.tagName + '.' + n.className + ' ' + css.visibility + '/' + css.display) }; for (const c of n.children) walk(c) }; walk(chat); return chat.innerText + '\\nELEMENTS: ' + parts.join(' | ')")?
+    assert if report.split("First I look").len() == 2 { "ok" } else { "First I look in chat: $report" } == "ok"
+    assert std.text.join(s.b.complaints()?, "\n") == ""
+} }
+
+test "the app's own page shows what is left of a harness in the panel and above the box" { provide { std.sys.Host } {
+    let h = trials.House.new()?
+    defer h.end()
+    let _ = trials.runs(".", [], ["cp", "-r", "web", "${h.top}/bin/web"])
+    let _ = trials.runs("/", [], ["mkdir", "-p", "${h.top}/home/.toron"])
+    trials.write("${h.top}/home/.toron/door", "${trials.free_port()?} -")?
+    let answer = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"toron-limits\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":54,\"resets_at\":\"2027-01-01T00:00:00Z\"},\"seven_day\":{\"utilization\":91,\"resets_at\":\"2027-01-08T00:00:00Z\"}}}}}"
+    let _ = trials.program("${h.top}/bin/claude", "#!/bin/sh\nread -r l\nprintf '%s\\n' '$answer'\n")?
+    let app = h.app()?
+    let _ = h.now_at().join("ada", .Captain, "claude:opus")?
+    let _ = h.now_at().ask(.Some(1), "Build a log")?
+    let b = seen.Browser.at(address(app, true), 1440, 900, false)?
+    defer b.close()
+    b.waits("document.querySelector('.card')")?
+    b.press("document.querySelector('.card')")?
+    b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('Session: 46% left') && document.querySelector('.compose-banner')?.innerText.includes('Weekly: 9% left')")?
 } }

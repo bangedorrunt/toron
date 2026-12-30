@@ -244,7 +244,7 @@ fn start(me: str, path: str) needs { std.sys.Host } fails { Refused } {
 
 /// Runs `argv` on its own, with what it says in the file `log`. It hears nothing of the terminal this is
 /// run in: a Ctrl-C there means this one alone.
-fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails { Refused } {
+pub fn goes_on(cwd: str, argv: Vec<str>, log: str) needs { std.sys.Process } fails { Refused } {
     // The end of the last run is still there to be read.
     let cmd = std.sys.argv_command(["sh", "-c", "[ ! -f \"$$0\" ] || [ $$(wc -c <\"$$0\") -lt 100000 ] || rm -f \"$$0\"; \"$$@\" >>\"$$0\" 2>&1 </dev/null &", log.clone()])
     for a in argv { cmd.args.push(a.clone()) }

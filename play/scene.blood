@@ -237,7 +237,7 @@ fn Scene.tick(mut s: Scene, now: i64) {
         let _ = s.log(now, .Landed { commit: "5e1f${1000 + s.lines}", done })
     }
     for k in 1..s.world.seats.len() {
-        if s.world.seats[k].at is .Capped | .Off | .Idle && s.world.seats[k].until != 0 && s.world.seats[k].until != core.HELD && now >= s.world.seats[k].until { let _ = s.log(now, .Uncap(k)) }
+        if s.world.seats[k].at is .Capped { .. } | .Off | .Idle && s.world.seats[k].until != 0 && s.world.seats[k].until != core.HELD && now >= s.world.seats[k].until { let _ = s.log(now, .Uncap(k)) }
         if s.world.rings(k) && !s.world.spent(k) { if s.log(now, .Called(k)) { s.hands[k].at = now + 700 } }
         if now < s.hands[k].at { continue }
         let epoch = s.world.seats[k].epoch
@@ -274,7 +274,12 @@ priv fn Scene.bakes(mut s: Scene, now: i64) {
 priv fn Scene.uses(mut s: Scene, now: i64, k: u64, name: str, given: str, ms: i64) {
     let id = "${s.world.seats[k].epoch}.${s.hands[k].step}"
     s.says(k, core.Said { at: now, id: id.clone(), kind: "tool", name: name.clone(), given: given.clone() })
-    s.says(k, core.Said { at: now + ms, id, kind: "tool", text: "ok", ms })
+    let text = if name == "bash" && given.contains("\"command\"") {
+        let lines: Vec<str> = []
+        for i in 0..40i64 { lines.push("line $i of a long command output in the example") }
+        std.text.join(lines, "\n")
+    } else { "ok" }
+    s.says(k, core.Said { at: now + ms, id, kind: "tool", text, ms })
     s.hands[k].step += 1
     s.hands[k].at = now + ms
 }

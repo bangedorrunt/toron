@@ -14,14 +14,14 @@ priv fn rested(mut h: House, model: str) needs { std.sys.Fs, std.sys.Random } fa
 }
 
 test "a memory is shortened once at rest: by its plugin, or for Claude Code as it starts again" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv, std.sys.Net.Live } {
         let h = House.open("/open", "/repo", "x", 1)?
         defer House.close(move h)
         rested(mut h, "opencode:x/y")?
         assert h.minds(5, 1, "less")? && h.shortens(1) && !h.shortens(1)
         assert !h.minds(5, 1, "other")? && !h.minds(5, 9, "less")? && !h.minds(5, core.YOU, "less")?
     }
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv, std.sys.Net.Live } {
         let h = House.open("/claude", "/repo", "x", 1)?
         defer House.close(move h)
         rested(mut h, "claude:opus")?
@@ -37,7 +37,7 @@ test "a memory is shortened once at rest: by its plugin, or for Claude Code as i
 }
 
 test "one that has had no turn has nothing to shorten, and one that begins afresh knows its last session no more" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv, std.sys.Net.Live } {
         let h = House.open("/f", "/repo", "x", 1)?
         defer House.close(move h)
         rested(mut h, "claude:opus")?
@@ -50,7 +50,7 @@ test "one that has had no turn has nothing to shorten, and one that begins afres
 
 test "what is much is shortened by itself after a rest, when you want that, and not twice for the same" {
     for (wants, held, after, does) in [(true, 250_000u64, 200_000i64, true), (false, 250_000, 200_000, false), (true, 150_000, 200_000, false), (true, 250_000, 100_000, false)] {
-        provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv } {
+        provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.SystemEnv, std.sys.Net.Live } {
             let h = House.open("/t", "/repo", "x", 1)?
             defer House.close(move h)
             rested(mut h, "opencode:x/y")?

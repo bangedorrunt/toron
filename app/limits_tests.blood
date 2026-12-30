@@ -1,0 +1,263 @@
+namespace app
+
+priv fn with_limits(now: i64) -> Model fails { std.json.Bad } {
+    let m = Model {}
+    assert m.feed("0 ${std.json.encode(state(["lantern"]))}")
+    m.out = []
+    assert m.feed("1 @0")
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Hello", after: [] })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    m.now = now
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    m
+}
+
+test "what is left of the owner's subscriptions shows beside a thread, without the harness's other words" {
+    let m = with_limits(1_100_000)?
+    let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"workspace\":\"$poison\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000},{\"name\":\"Opus\",\"used\":95,\"resets_at\":1800000,\"lasts\":3600000,\"junk\":\"$poison\"}]}", "claude", 1_000_000)]
+    let page = read_all(view(m))
+    assert page.contains("Claude Code") && page.contains("Session: 58% left") && page.contains("resets in 11m")
+    assert page.contains("Opus: 5% left")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:5%") }) is .Some(_)
+    assert !page.contains("sk-demo") && !page.contains("example.com") && !page.contains("@")
+    // The setting turns it to how much was used, and "look again" sends nothing to the log or another machine.
+    m.on(.Put { spot: .Here, key: "used_limits", value: "yes" })
+    assert read_all(view(m)).contains("Session: 42% used")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    m.out = []
+    m.on(.LookAgain)
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look"
+}
+
+test "what the message box says near its end, and a window that has passed or is too old does not stand" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":95,\"resets_at\":1800000},{\"name\":\"Weekly\",\"used\":10,\"resets_at\":1000000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("Session: 5% left, resets in 11m") && !read_all(view(m)).contains("Weekly:")
+    assert view(m).all_of("compose-banner").len() == 1 && read_all(view(m)).contains("Claude Code · Session: 5% left")
+    m.limits = [core.SubLimits { harness: "claude", at: 1_000_000, windows: [], status: "probe_failed" }]
+    assert view(m).all_of("compose-banner").is_empty()
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert read_all(view(m)).contains("Claude Code: Could not read limits.")
+    m.limits = [core.SubLimits { harness: "pi", at: 1_000_000, windows: [], status: "unsupported" }]
+    assert read_all(view(m)).contains("Pi: This harness has no subscription limits here.")
+}
+
+test "the usage page shows each window as a bar, its cap mark and when it starts anew" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"account\":\"work\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000,\"capped\":true}]}", "claude", 1_000_000)]
+    let side = read_all(view(m))
+    assert side.contains("Claude Code")
+    assert side.contains("Session: 58% left")
+    assert side.contains("work")
+    m.on(.Go(.Settings { tab: "usage" }))
+    let page = read_all(view(m))
+    assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)}") && !page.contains("at today")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:19%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Under pace".clone()) }) is .Some(_)
+}
+
+test "an old reading says how old it is, and a manual look sends nothing to the log" {
+    let m = with_limits(1_100_000 + 180_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("read 4m ago")
+    m.out = []
+    m.on(.LookAgain)
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body == .Some("")
+}
+
+test "a reached machine's page does not ask for or show the owner's subscriptions" {
+    let m = with_limits(1_100_000)?
+    m.from = "far"
+    m.limits = [core.SubLimits { harness: "claude", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 42 }] }]
+    assert !read_all(view(m)).contains("Session: 58% left")
+    assert !m.polls().contains("/limits")
+    m.from = ""
+    m.limits = []
+    m.now += 300_001
+    m.out = []
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
+    m.out = []
+    Model.sight(mut m, true)
+    assert !m.out.any({ o => o.path == "/limits" })
+    m.hidden = true
+    m.polled("/limits", "[{\"harness\":\"claude\",\"at\":1000000,\"windows\":[{\"name\":\"Session\",\"used\":25}],\"status\":\"ok\"}]")
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 25
+}
+
+test "a page that lies open for an hour with nothing going on asks once" {
+    let m = with_limits(1_100_000)?
+    assert m.out.any({ o => o.path == "/limits" })
+    m.out = []
+    let before = m.now
+    m.now += 3_600_000
+    // Lying open for an hour on its own asks nothing: no clock polls /limits.
+    assert !m.polls().contains("/limits")
+    m.out = []
+    m.now = before + 300_001
+    Model.sight(mut m, true)
+    assert m.out.any({ o => o.path == "/limits" })
+}
+
+test "a look that cannot read limits says nothing, and Look again says it" {
+    let m = with_limits(1_100_000)?
+    // Three looks that cannot be answered: no notice anywhere.
+    for i in 0..3u64 {
+        m.now += 300_001
+        m.out = []
+        Model.sight(mut m, true)
+        let id = m.out[m.out.len() - 1].id
+        m.reply(id, false, "not here")
+        assert m.word == "" && !read_all(view(m)).contains("not here")
+    }
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert read_all(view(m)).contains("Not asked yet") && m.word == ""
+    // Only the press of "Look again" says that it did not work.
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    m.reply(id, false, "not here")
+    assert m.word == "not here" && read_all(view(m)).contains("not here")
+}
+
+test "a look and Look again both put the numbers on the page" {
+    let m = with_limits(1_100_000)?
+    let id = m.out[m.out.len() - 1].id
+    let first: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 62 }] }]
+    m.reply(id, true, std.json.encode(first))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 62
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    let next: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", at: 1_200_000, windows: [core.SubWindow { name: "Session", used: 91 }] }]
+    m.reply(id, true, std.json.encode(next))
+    assert m.limits[0].windows[0].used == 91 && read_all(view(m)).contains("Session: 9% left")
+}
+
+test "what stands at the box and beside the thread belongs to the harnesses that work here" {
+    let m = with_limits(1_100_000)?
+    // The captain is on OpenCode: Claude Code at 91% is nothing to this thread.
+    m.rooms[0].world.seats[1].model = "opencode:opencode/hy4-flash-free".clone()
+    m.limits = [
+        core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 1_500_000, lasts: 604_800_000 }] },
+        core.SubLimits { harness: "opencode", at: 1_100_000, windows: [core.SubWindow { name: "Go session", used: 12, resets_at: 1_300_000, lasts: 3_600_000 }] },
+        core.SubLimits { harness: "pi", at: 1_100_000, windows: [], status: "unsupported" }
+    ]
+    assert !read_all(view(m)).contains("Weekly:") && view(m).all_of("compose-banner").is_empty()
+    assert read_all(view(m)).contains("OpenCode") && read_all(view(m)).contains("Go session: 88% left")
+    assert read_all(view(m)).contains("resets in") && view(m).all_of("meter").len() == 1
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") }) is .Some(_)
+    assert !read_all(view(m)).contains("no subscription limits here")
+    // A captain of Claude Code brings its own 91% to the box.
+    m.rooms[0].world.seats[1].model = "claude:opus".clone()
+    assert read_all(view(m)).contains("Claude Code · Weekly: 9% left") && view(m).all_of("compose-banner").len() == 1
+    // The x puts the line away until the next step or window.
+    let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
+    let msg: Option<Msg> = .None
+    for (_, one) in shut.on { msg = .Some(one.clone()) }
+    m.on(msg ?? .Stay)
+    assert view(m).all_of("compose-banner").is_empty()
+    // The end of the same window moves by milliseconds or seconds: still put away.
+    for end in [1_499_940i64, 1_503_000] {
+        m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: end, lasts: 604_800_000 }] }]
+        m.polled("/limits", std.json.encode(m.limits.clone()))
+        assert view(m).all_of("compose-banner").is_empty()
+    }
+    // Readings at the same step (93 %) keep it away; a new step brings it back.
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 93, resets_at: 1_500_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").is_empty()
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 95, resets_at: 1_500_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").len() == 1
+    // Put it away again; a new window after the reset brings it back at 91 %.
+    let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
+    for (_, one) in shut.on { m.on(one.clone()) }
+    assert view(m).all_of("compose-banner").is_empty()
+    m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").len() == 1
+    // A window that ends hours later is a new one, even at 91 %.
+    let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
+    for (_, one) in shut.on { m.on(one.clone()) }
+    m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000 + 3 * 3_600_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").len() == 1
+}
+
+test "a bar fills by what its words say, and the pace tick stands at that part" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000}]}", "claude", 1_000_000)]
+    // "58% left": the bar is 58% full and the tick shows where even pace stands in what is left.
+    assert read_all(view(m)).contains("Session: 58% left")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:19%") }) is .Some(_)
+    // "42% used": bar and tick both turn to what has gone by.
+    m.on(.Put { spot: .Here, key: "used_limits", value: "yes" })
+    assert read_all(view(m)).contains("Session: 42% used")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:81%") }) is .Some(_)
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:81%") }) is .Some(_)
+}
+
+test "every bar stands as a track with its fill, in subscriptions, memory and crew" {
+    let m = with_limits(1_100_000)?
+    // A work ask to the captain draws a crew bar in the thread.
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000}]}", "claude", 1_000_000)]
+    // A model's context room and a step that used some of it draw the memory bar.
+    m.on(.Runs(.Seat { room: "1", seat: 1, field: "model" }))
+    for o in m.out.clone() { if (o.body ?? "").contains("\"harness\":\"claude\"") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opus", name: "Opus 9", room: 100000 }], why: "" })) } }
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "t1", name: "compact", kind: "use", read: 40000 })
+    // The crew panel draws its own bar of work done.
+    m.on(.Side(.Crew))
+    let bars = view(m).all_of("meter")
+    assert bars.len() == 3
+    for bar in bars {
+        assert bar.kids.any({ k => k is .El(e) && e.attr("class") == .Some("track") && e.kids.any({ c => c is .El(i) && (i.attr("style") ?? "").starts_with("width:") }) })
+    }
+}
+
+test "an older reading never replaces a newer one for the same harness and account" {
+    let m = with_limits(1_100_000)?
+    let newer: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_100_000, windows: [core.SubWindow { name: "Session", used: 65 }] }]
+    m.polled("/limits", std.json.encode(newer))
+    let older: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 62 }] }]
+    m.polled("/limits", std.json.encode(older))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 65
+    // Another account keeps its own reading.
+    let other: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "personal", at: 1_000_000, windows: [core.SubWindow { name: "Session", used: 42 }] }]
+    m.polled("/limits", std.json.encode(other))
+    assert m.limits.len() == 2 && m.limits.any({ x => core.limit_key(x.clone()) == "claude/work" && x.windows[0].used == 65 }) && m.limits.any({ x => core.limit_key(x.clone()) == "claude/personal" && x.windows[0].used == 42 })
+    let out = m.out
+    let _ = out
+    m.out = []
+    m.on(.LookAgain)
+    let id = m.out[0].id
+    m.reply(id, true, std.json.encode(older))
+    assert m.limits[0].windows[0].used == 65
+    // A newer reading of one account leaves older accounts of before behind.
+    let fresh: Vec<core.SubLimits> = [core.SubLimits { harness: "claude", account: "work", at: 1_300_000, windows: [core.SubWindow { name: "Session", used: 70 }] }]
+    m.polled("/limits", std.json.encode(fresh))
+    assert m.limits.len() == 1 && m.limits[0].windows[0].used == 70
+}
+
+test "an absent harness has no row and no line" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [], status: "absent" }]
+    assert view(m).all_of("compose-banner").is_empty() && !read_all(view(m)).contains("Claude Code")
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert !read_all(view(m)).contains("Claude Code") && !read_all(view(m)).contains("Could not read")
+}

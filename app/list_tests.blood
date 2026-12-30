@@ -282,6 +282,9 @@ test "a row shows the parts that you want, and that its captain is at a limit" {
     m.on(.Put { spot: .Here, key: "parts", value: "model,age" })
     let row = read_all(card(m, m.rooms[0], [0], .Done, ""))
     assert !row.contains("lantern") && !row.contains("ada") && row.contains(m.model_words("", core.bare(m.w().seats[1].model))) && row.contains("1 min") && row.contains("One")
+    m.on(.Put { spot: .Here, key: "parts", value: "project,captain,machine,model,changes,age" })
+    let all = read_all(card(m, m.rooms[0], [0], .Done, ""))
+    assert all.contains("lantern") && all.contains("ada") && all.contains("1 min") && all.contains("One")
     m.on(.Go(.Settings { tab: "general" }))
     assert m.says("What a row in the list shows")
     let epoch = m.wakes(1)
@@ -292,8 +295,14 @@ test "a row shows the parts that you want, and that its captain is at a limit" {
 test "the row under the mouse says more about its thread, and its menu opens where it is" {
     let m = some_threads(["One", "Two"])?
     m.on(.Go(at(1)))
+    let epoch = m.wakes(1)
+    m.log("1", 9500, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Work { check: "", review: false }, text: "Build it", after: [] })
+    m.log("1", 9600, .Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Reply { choices: [] }, text: "Which one?", after: [] })
+    m.on(.Over(.Some(at(1))))
+    assert m.says("Began ") && m.says("Two") && m.says("lantern") && m.says("ada") && m.says("last moved") && m.says("piece of work") && m.says("Which one?")
     m.on(.Over(.Some(at(0))))
-    assert m.says("Began ")
+    assert m.says("Began ") && m.says("One")
+    m.on(.Over(.Some(at(0))))
     m.on(.Row(at(0)))
     assert !m.says("Began ") && m.subject() == .Some(at(0)) && m.says("Rename") && m.says("Put away")
     // What it does is done to that row, not to the page.
@@ -308,6 +317,8 @@ test "the list gets narrower, wider or out of the way, and what needs you is sti
     let m = some_threads(["One", "Two"])?
     m.on(.Put { spot: .Here, key: "side", value: "340" })
     assert m.root("data-vars").contains("--side:340px")
+    m.on(.Put { spot: .Here, key: "side", value: "240" })
+    assert m.root("data-vars").contains("--side:240px")
     m.on(m.key("mod+b") ?? .Stay)
     assert m.root("class").contains("alone") && m.button("Show the list")
     let epoch = m.wakes(1)
@@ -462,6 +473,8 @@ test "messages are found by all of the words in them, whole ones first, and in q
         (said.clone(), "nightly job", WHOLE + TOGETHER), (said.clone(), "job nightly", WHOLE + NEAR), (said.clone(), "\"job nightly\"", 0u64), (said.clone(), "“nightly job”", WHOLE + TOGETHER), (said.clone(), "\"queue jobs\"", 0u64)
         (said.clone(), "night", BEGINS_WORD), (said.clone(), "ghtly", IN_WORD), (said.clone(), "tly", 0u64), (said.clone(), "\"night\"", 0u64), (said.clone(), "nightly horse", 0u64), (said.clone(), "of", 0u64)
         ("Read JSONSchema v2", "schema", WHOLE), ("Café’s door", "cafe", WHOLE), ("at 7cafe52b", "cafe", 0u64)
+        // A phrase starts only where no letter stands right before it, even when its first word is punctuation.
+        (" ’s- ofde’s```\n- de```\n.JSON.schemain", "- ofde’s```", WHOLE)
     ] {
         let got = 0u64
         if f.sought(what) is .Some(x) && f.fits(text, x) is .Some(y) { got = y.quality }
@@ -584,4 +597,44 @@ test "a page that slept while you got in finds out who is signed in" {
     s.signs = []
     assert m.feed("0 ${std.json.encode(s)}")
     assert m.out.any({ o => o.path == "wish" && (o.body ?? "").contains("Have") })
+}
+
+test "putting away or putting off the thread you read opens the next one, or a new thread" {
+    let m = started("Make it fast")?
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let epoch = w.seats[1].epoch
+    for words in ["Make it fast", "Second one", "Third one"] { let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(core.YOU), kind: .Reply { choices: [] }, text: words.clone(), after: [] }) }
+    for a in 0..3u64 { let _ = w.step(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "Done" }) }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    assert m.row_places().len() == 3
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.on(.Away { room: "1", ask: 1, on: true })
+    assert m.at == .Thread { room: "1", ask: 2 }
+    // Putting off the last one wraps round to the first still in the list.
+    m.on(.Note { room: "1", ask: 2, key: "later", value: "${m.now + 3_600_000} Later" })
+    assert m.at == .Thread { room: "1", ask: 0 }
+    // With none left, a new thread begins in the same project.
+    m.on(.Away { room: "1", ask: 0, on: true })
+    assert m.at == .Home { room: "1", seat: 1 } && m.row_places().is_empty()
+}
+
+test "following a thread outside the chosen scope widens it, and the chip clears it" {
+    let m = started("Make it fast")?
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && m.row_places().len() == 1
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    let w2 = core.World.new()
+    let _ = w2.step(.Lead { seat: .None, post: core.Post { name: "june", model: "opencode:x/y", crew: [] } })
+    let _ = w2.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(core.YOU), kind: .Reply { choices: [] }, text: "Other project", after: [] })
+    assert m.feed("2 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w2 })}")
+    m.on(.Open("#thread=2/0"))
+    assert m.at == .Thread { room: "2", ask: 0 } && m.only() == ""
+    assert m.row_places().any({ p => p == Place.Thread { room: "2", ask: 0 } })
+    // The chip with X puts the saved scope back.
+    m.on(.Put { spot: .Here, key: "only", value: "room 1" })
+    assert m.only() == "room 1" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .Some(_)
+    m.on(.Put { spot: .Here, key: "only", value: "" })
+    assert m.only() == "" && stands_there(view(m), { e => e.attr("aria-label") == .Some("Show all projects".clone()) }) is .None
 }

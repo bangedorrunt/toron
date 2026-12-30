@@ -1,0 +1,57 @@
+namespace core
+
+/// Any bytes in: never stops, always 0 to 100, and no field that is not ours.
+test "a made-up answer with a made-up key and a mail address in every field keeps only its numbers" {
+    let poison = "sk-demo-0123456789abcdefghijklmnop, someone@example.com, https://example.com/workspace"
+    let raw = "{\"status\":\"ok\",\"workspace\":\"$poison\",\"account\":\"$poison\",\"mail\":\"$poison\",\"url\":\"$poison\",\"error\":\"$poison\",\"windows\":[{\"name\":\"$poison\",\"used\":9999,\"resets_at\":-500,\"lasts\":-1,\"capped\":true,\"extra\":\"$poison\"},{\"name\":\"Session\",\"used\":-7,\"resets_at\":1800000,\"lasts\":3600000,\"capped\":false,\"junk\":\"$poison\"}]}"
+    let l = SubLimits.read(raw, "claude", 1_000_000)
+    assert l.harness == "claude" && l.status == "ok" && l.windows.len() == 2
+    assert l.windows[0].name == "" && l.windows[0].used == 100 && l.windows[0].resets_at == 0
+    assert l.windows[1].name == "Session" && l.windows[1].used == 0
+    let said = "${std.json.encode(l)} ${[window_words(w, l.at, l.at, false) for w in l.windows]}"
+    assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
+
+    for i in 0..200u64 {
+        let s = "${i}:$poison"
+        let r = SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"W\",\"used\":${i.to_i64() * 7 - 500},\"resets_at\":${i.to_i64() * 1000 - 5000},\"lasts\":${i.to_i64() * 3}}]}", "claude", 100_000)
+        assert r.windows.len() == 1 && r.windows[0].used >= 0 && r.windows[0].used <= 100
+        assert window_left(r.windows[0]) >= 0 && window_left(r.windows[0]) <= 100
+        let _ = s
+        let _ = window_words(r.windows[0], 100_000, 100_000, i % 2 == 0)
+        let _ = window_pace(r.windows[0], 100_000)
+        assert window_resets_in(r.windows[0], 100_000) >= 0
+        let _ = SubLimits.read(s, "$poison", 0 - i.to_i64())
+    }
+    assert limits_trouble("probe_failed") == "Could not read limits."
+    assert limits_trouble("unsupported") == "This harness has no subscription limits here."
+    assert limits_trouble("none") == "No limits reported."
+    assert limits_trouble("something@example.com") == ""
+}
+
+test "pace and starts anew follow the window, and a past or very old one does not stand" {
+    let w = SubWindow { name: "Session", used: 80, resets_at: 1800000, lasts: 3600000 }
+    assert window_pace(w, 500_000) == "ahead"
+    assert window_pace(w, 1_000_000) == "on"
+    assert window_pace(w, 1_500_000) == "under"
+    assert window_resets_in(w, 1_000_000) == 800_000
+    assert window_holds(w, 1_000_000, 1_000_000)
+    assert !window_holds(w, 1800000, 1_000_000)
+    assert !window_holds(SubWindow { name: "Session", used: 10 }, 1_000_000 + LIMITS_STALE_MS + 1, 1_000_000)
+    assert window_words(w, 1_000_000 + LIMITS_OLD_MS + 1, 1_000_000, false).contains("read 6h 0m ago")
+    assert limit_duration(0) == "1m" && limit_duration(7_200_000) == "2h 0m" && limit_duration(90_000_000) == "1d 1h"
+}
+
+test "a harness is asked at most once at a time, no faster than every five minutes" {
+    let b = LimitBook {}
+    assert book_due(b, "claude", LIMITS_EVERY_MS)
+    assert !book_due(b, "claude", LIMITS_EVERY_MS - 1)
+    let busy = LimitBook { busy: "claude", last_at: 0 }
+    assert !book_due(busy, "opencode", LIMITS_EVERY_MS)
+    let first = SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42}]}", "claude", LIMITS_EVERY_MS)
+    let next = book_put(mut busy, first)
+    assert next.busy == "" && next.by.len() == 1 && (book_of(next, "claude") ?? SubLimits { harness: "", at: 0, windows: [] }).windows[0].used == 42
+    assert !book_due(next, "claude", 2 * LIMITS_EVERY_MS - 1)
+    assert book_due(next, "opencode", LIMITS_EVERY_MS)
+    let other = book_put(mut next, SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Go session\",\"used\":10}]}", "opencode", LIMITS_EVERY_MS))
+    assert !book_due(other, "claude", 2 * LIMITS_EVERY_MS - 1) && !book_due(other, "opencode", 2 * LIMITS_EVERY_MS - 1)
+}

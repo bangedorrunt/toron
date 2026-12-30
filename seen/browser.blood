@@ -15,7 +15,7 @@ fn env(name: str) -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } {
 
 /// Notes put in every page a test opens, so that a failure says what the hand and the page did:
 /// also when the focus leaves a field, or the page begins anew.
-pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; if (t === 'pointerdown') { const g = window.goal; if (g?.isConnected && !g.contains(e.target)) window.missed = 'the press on ' + (g.getAttribute?.('aria-label') || String(g.innerText || g.className || g.nodeName).slice(0, 40)) + ' fell on ' + (e.target.getAttribute?.('aria-label') || String(e.target.innerText || e.target.className || e.target.nodeName).slice(0, 40)); window.goal = null; } did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
 addEventListener('pageshow', () => did.push('pageshow ' + Math.round(performance.now())));
 let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
 addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
@@ -151,7 +151,10 @@ pub fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, st
 }
 priv const SPOT: str = "async function spot(find) {
   let was = '', still = 0, why = 'never there'
-  for (const end = Date.now() + 15000; Date.now() < end; await new Promise(g => setTimeout(g, 70))) {
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 70))])
+    const running = document.getAnimations().filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+    if (running.length) { why = 'never at rest'; continue }
     const n = find()
     if (!n) { was = ''; why = 'never there'; continue }
     const r = n.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2), now = [r.x, r.y, r.width].join()
@@ -160,12 +163,34 @@ priv const SPOT: str = "async function spot(find) {
     if (now !== was) { was = now; still = 0 }
     if (still++ < 3) { why = 'never still'; continue }
     const over = document.elementFromPoint(x, y)
-    if (over && (n.contains(over) || over.contains(n))) return x + ' ' + y
+    // Only a descendant of the thing may lie under the pointer: an ancestor means it is cut off by a scrolling edge.
+    if (over && n.contains(over)) { window.goal = n; window.missed = ''; return x + ' ' + y }
     why = 'never free, but under ' + (over?.className || over?.tagName)
     n.scrollIntoView({ block: 'center', behavior: 'instant' })
   }
   return why
 }"
+
+/// Waits until what `find` gives has kept its scrollTop for 300 ms and three drawn frames.
+priv const CALM: str = "async function calm(find) {
+  let was = null, still = 0, why = 'never calm'
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 100))])
+    const n = find()
+    if (!n) { was = null; still = 0; why = 'never there'; continue }
+    const now = Math.round(n.scrollTop)
+    if (now === was) { still += 1 } else { was = now; still = 0 }
+    if (still >= 3) return String(now)
+  }
+  return why + ' at ' + was
+}"
+
+/// Gives the resting scrollTop of `find` after a glide, 15 s at most.
+pub fn Browser.calm(b: Browser, find: str) -> i64 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let said = b.js("$CALM return await calm(() => $find)")?
+    if said.starts_with("never") { b.stops("$said: $find")? }
+    std.text.parse_i64(said) ?? 0
+}
 
 /// Finds `find`, puts the pointer there and waits until the thing itself lies under it.
 /// When the page slides under the still pointer, look for the place anew, 15 s in all.
@@ -189,6 +214,13 @@ pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let (x, y) = b.reach(find)?
     b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    b.check_hit(find)?
+}
+
+/// Says at once when the last pointerdown fell outside the thing we aimed at.
+pub fn Browser.check_hit(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let missed = b.js("return window.missed || ''")?
+    if missed != "" { b.stops("$missed ($find)")? }
 }
 
 /// Presses where nothing but the shade behind a menu lies.
@@ -208,6 +240,7 @@ pub fn Browser.asks(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std
     let (x, y) = b.spot(find)?
     let there = "{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}"
     b.acts(if b.phone { [there, DOWN, "{\"type\":\"pause\",\"duration\":700}", UP] } else { [there, "{\"type\":\"pointerDown\",\"button\":2}", "{\"type\":\"pointerUp\",\"button\":2}"] })?
+    b.check_hit(find)?
 }
 
 /// Draws a finger from here to there.
@@ -259,4 +292,16 @@ pub fn Browser.complaints(b: Browser) -> Vec<str> needs { std.sys.Stdio, std.sys
     let out: Vec<str> = []
     if v is .List { items } { for i in 0..items.len() { if items[i].get_view("level") is .Some(l) && l.as_str() == .Some("SEVERE") && items[i].get_view("message") is .Some(m) { out.push((m.as_str() ?? "").clone()) } } }
     out
+}
+
+/// Presses one key for `ms` milliseconds with real key down and up.
+pub fn Browser.key_for(b: Browser, key: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let k = std.json.encode(key)
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$k},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyUp\",\"value\":$k}]}]}")?
+}
+
+/// Holds `held` for `ms`, presses `other` while it is still down, then lets both go.
+pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { std.sys.Stdio, std.sys.Net } fails { Broken } {
+    let (h, o) = (std.json.encode(held), std.json.encode(other))
+    let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":80},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
 }

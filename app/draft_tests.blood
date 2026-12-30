@@ -97,6 +97,25 @@ test "what you put by is kept in a list, with its files, and comes back under wh
     assert m.draft(TALK) == "By now\n\nFirst idea" && m.files_to(TALK) == ["[a.txt](</h/files/1-a.txt>)"] && m.kept.aside.len() == 1 && m.menu is .None
     m.on(.Unput(0))
     assert m.kept.aside.is_empty() && !m.button("Put by: 1")
+    // Keys step along the Put by list, restore one, delete one, and Escape shuts it.
+    for words in ["Third", "Fourth"] { m.on(.Draft { to: TALK, text: words.clone() }); m.on(.Stash(TALK)) }
+    m.on(.Stash(TALK))
+    assert m.menu is .Some(.Aside) && m.by == 0 && view(m).all_of("pick two on").len() == 1
+    m.on(m.key("ArrowDown") ?? .Stay)
+    assert m.by == 1
+    m.on(m.key("ArrowUp") ?? .Stay)
+    assert m.by == 0
+    m.on(.Draft { to: TALK, text: "Here" })
+    m.on(m.key("Enter") ?? .Stay)
+    assert m.draft(TALK) == "Here\n\nFourth" && m.menu is .None
+    m.on(.Draft { to: TALK, text: "Fifth" })
+    m.on(.Stash(TALK))
+    m.on(.Stash(TALK))
+    assert m.kept.aside.len() == 2 && m.key("mod+Backspace") is .Some(.Unput(0))
+    m.on(m.key("mod+Backspace") ?? .Stay)
+    assert m.kept.aside.len() == 1 && m.key("Escape") is .Some(.Shut)
+    m.on(m.key("Escape") ?? .Stay)
+    assert m.menu is .None
     for n in 0..130u64 { m.on(.Draft { to: TALK, text: "idea $n" }); m.on(.Stash(TALK)) }
     assert m.kept.aside.len() == 100 && m.kept.aside[0].text == "idea 129"
 }
@@ -184,12 +203,14 @@ test "words of a link stand in a new thread and go nowhere, without what you cou
 
 test "a number opens the thread that shows it while its key is held" {
     let m = started("One")?
-    for n in ["Two", "Three"] { m.on(.New); m.types(.New, n); m.sent(3000)? }
+    for n in ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"] { m.on(.New); m.types(.New, n); m.sent(3000)? }
     let all = m.row_places()
     m.on(m.key("hold") ?? .Hush)
     assert stands_there(view(m), { e => e.tag == "kbd" && read_all(.El(e.clone())).trim() == "2" }) is .Some(_)
     m.on(m.key("mod+2") ?? .Hush)
-    assert m.at == all[1] && m.key("mod+9") is .None
+    assert m.at == all[1] && m.key("mod+9") is .Some(_)
+    m.on(m.key("mod+9") ?? .Hush)
+    assert m.at == all[8]
     m.on(m.key("lift") ?? .Hush)
     assert m.numbers.is_empty() && m.key("lift") is .None
 }
@@ -225,4 +246,9 @@ test "one level more or less thinking by a key, from its own choice on, and neve
         assert m.w().seats[1].model == on
     }
     assert m.key("mod+shift+>") is .None && m.key("mod+shift+<") is .Some(_)
+    m.out = []
+    m.on(m.key("mod+shift+<") ?? .Hush)
+    m.sent(4000)?
+    assert m.w().seats[1].model == "claude:opus#low"
+    assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
 }

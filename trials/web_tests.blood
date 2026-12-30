@@ -1,0 +1,8 @@
+namespace trials
+
+/// The page's own node tests of the pure paging reckoning and output follow, run everywhere `play` runs.
+test "the page's node tests of paging and output follow pass" { provide { std.sys.Host } {
+    let cmd = std.sys.argv_command(["node", "--no-experimental-detect-module", "--test", "web/tests/follow.test.mjs", "web/tests/paging.test.mjs", "web/tests/paging_frames.test.mjs"])
+    let out = std.sys.Process.run_status(cmd) catch { e => { std.sys.Stdio.eprintln("node could not run web/tests: $e"); assert false; return } }
+    assert if out.status is .Code { code: 0 } { "ok" } else { "${out.status}\n${out.stdout}\n${out.stderr}" } == "ok"
+} }
