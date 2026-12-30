@@ -40,6 +40,27 @@ test "what the message box says near its end, and a window that has passed or is
     assert read_all(view(m)).contains("This harness has no subscription limits here.")
 }
 
+test "the usage page shows each window as a bar, its cap mark and when it starts anew" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"account\":\"work\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000,\"capped\":true}]}", "claude", 1_000_000)]
+    let side = read_all(view(m))
+    assert side.contains("work: Session: 58% left")
+    m.on(.Go(.Settings { tab: "usage" }))
+    let page = read_all(view(m))
+    assert page.contains("work: Session: 58% left") && page.contains("starts anew in 11m at") && page.contains("even spending is at its end")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("cap") }) is .Some(_)
+}
+
+test "an old reading says how old it is, and a manual look sends nothing to the log" {
+    let m = with_limits(1_100_000 + 180_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000}]}", "claude", 1_000_000)]
+    assert read_all(view(m)).contains("read 4m ago")
+    m.out = []
+    m.on(.LookAgain)
+    assert m.out.len() == 1 && m.out[0].path == "/limits/look" && m.out[0].body is .None
+}
+
 test "a reached machine's page does not ask for or show the owner's subscriptions" {
     let m = with_limits(1_100_000)?
     m.from = "far"

@@ -34,6 +34,13 @@ test "monthly spend comes from the spend objects, the extra_usage fallback, or a
     let .Some(frac) = claude_answer(offset, 1_797_752_400_000) else { assert false }
     assert frac.windows.len() == 1 && frac.windows[0].used == 2
     assert frac.windows[0].resets_at == core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    // Z, +00:00, +05:30, -05:00 and no zone all name the same moment.
+    let base = core.epoch_seconds(2026, 12, 30, 10, 0, 0) * 1000 + 123
+    for stamp in ["2026-12-30T10:00:00.123456Z", "2026-12-30T10:00:00.123456+00:00", "2026-12-30T15:30:00.123456+05:30", "2026-12-30T05:00:00.123456-05:00", "2026-12-30T10:00:00.123456"] {
+        let line = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":{\"utilization\":2,\"resets_at\":\"$stamp\"}}}}}"
+        let .Some(one) = claude_answer(line, 1_797_752_400_000) else { assert false }
+        assert one.windows[0].resets_at == base
+    }
 }
 
 test "a small claude of ours speaks the wire without a sign-in or a turn" {
@@ -46,23 +53,76 @@ test "a small claude of ours speaks the wire without a sign-in or a turn" {
         std.sys.Fs.write(fake, std.bytes.of_str(script))?
         let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
         let now = std.time.wall_ns() / 1_000_000
-        let got = probe_claude(fake, now)
+        let got = probe_claude(fake, now, [])
         assert got.harness == "claude" && got.status == "ok" && got.windows.len() == 3 && got.windows[0].used == 54
         let argv = std.sys.Fs.read_text("$dir/argv") ?? ""
         assert argv.contains("--input-format stream-json") && argv.contains("--output-format stream-json")
+        assert argv.contains("--setting-sources user,project,local") && argv.contains("--strict-mcp-config") && argv.contains("--no-session-persistence")
         assert !argv.contains("setup-token") && !argv.contains("auth") && !argv.contains("sk-")
+    }
+}
+
+test "a hanging claude is ended after its limit, with no process left behind" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-limits-hang")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let fake = std.r#test.TempDir.join(td, "claude")?
+        let script = "#!/bin/sh\nsleep 60 &\nprintf '%s\\n' \"$$\" > \"$dir/shell.pid\"\nprintf '%s\\n' \"$!\" > \"$dir/child.pid\"\nread -r l\nwait\n"
+        std.sys.Fs.write(fake, std.bytes.of_str(script))?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", fake.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        let before = std.time.wall_ns() / 1_000_000
+        let got = probe_claude(fake, before, [])
+        let took = std.time.wall_ns() / 1_000_000 - before
+        assert got.status == "probe_failed" && took <= core.LIMITS_PROBE_MS + 1500
+        let shell_pid = (std.sys.Fs.read_text("$dir/shell.pid") ?? "0").trim()
+        let child_pid = (std.sys.Fs.read_text("$dir/child.pid") ?? "0").trim()
+         std.time.sleep(std.time.millis(200))
+        let ps = std.sys.Process.run(std.sys.argv_command(["sh", "-c", "ps -p \"$1\" -o pid=,stat=,comm=; ps -p \"$2\" -o pid=,stat=,comm=", "sh", shell_pid.clone(), child_pid.clone()])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        assert ps.stdout == "" && shell_pid != "" && child_pid != ""
+    }
+}
+
+test "the plugin asks OpenCode's own server and hands only known numbers to /limits/put" {
+    provide { std.sys.Host } {
+        let td = std.r#test.TempDir.with_prefix("toron-plugin-limits")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let src = std.sys.Fs.read_text("opencode.blood") ?? ""
+        let from = std.text.find(src, "priv const PLUGIN: str = r#\"") ?? return
+        let start = from + "priv const PLUGIN: str = r#\"".len()
+        let to = std.text.find(src[start..], "\"#") ?? return
+        let plugin = src[start..start + to]
+        let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
+        let driver = "import http from 'node:http'; import { writeFileSync } from 'node:fs';\n"
+        driver.push("const oc = http.createServer((q, r) => { r.setHeader('content-type','application/json'); r.end(JSON.stringify({location:{directory:'$poison'},data:{workspace:{id:'$poison',usageURL:'$poison'},go:{rolling:{percent:63,limited:false,resetsAt:'2026-12-30T10:00:00Z'},weekly:{percent:100,limited:true,resetsAt:'2026-12-31T10:00:00Z'}}}})); });\n")
+        driver.push("let kept = ''; const toron = http.createServer((q, r) => { let b=''; q.on('data', c => b += c); q.on('end', () => { kept = b; r.end('ok'); }); });\n")
+        driver.push("await new Promise(done => oc.listen(0, '127.0.0.1', done)); await new Promise(done => toron.listen(0, '127.0.0.1', done));\n")
+        driver.push("process.env.OPENCODE_SERVER_PORT = oc.address().port; process.env.TORON_PORT = toron.address().port; process.env.TORON_KEY = 'seat-key'; process.env.TORON_SESSION = 's';\n")
+        driver.push("writeFileSync('$dir/plugin.mjs', ${std.json.encode(plugin)});\n")
+        driver.push("const mod = (await import('$dir/plugin.mjs')).default;\n")
+        driver.push("const stop = await mod.setup({ client: {}, event: { subscribe: async function* () {} }, mcp: { transform: async () => {} }, session: { hook: async () => {} }, tool: { hook: async () => {} } });\n")
+        driver.push("for (let i = 0; i < 40 && !kept; i++) await new Promise(done => setTimeout(done, 50));\n")
+        driver.push("writeFileSync('$dir/put.json', kept); stop?.(); oc.close(); toron.close();\n")
+        let file = std.r#test.TempDir.join(td, "driver.mjs")?
+        std.sys.Fs.write(file, std.bytes.of_str(driver))?
+        let out = std.sys.Process.run(std.sys.argv_command(["node", file])) catch { _ => std.sys.Output { status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "" } }
+        if out.status is .Code { code } { assert code == 0u8 } else { assert false }
+        let kept = std.sys.Fs.read_text("$dir/put.json") ?? ""
+        assert kept.contains("\"name\":\"Go session\"") && kept.contains("\"used\":63") && kept.contains("\"capped\":true")
+        assert !kept.contains("sk-demo") && !kept.contains("example.com") && !kept.contains("@") && !kept.contains("workspace")
     }
 }
 
 test "the made-up opencode answer keeps only Go windows, and a harness that hangs says so" {
     let poison = "sk-demo-0123456789abcdefghijklmnop someone@example.com https://example.com/workspace"
     let body = "{\"location\":{\"directory\":\"$poison\"},\"data\":{\"workspace\":{\"id\":\"$poison\",\"usageURL\":\"$poison\"},\"go\":{\"rolling\":{\"percent\":62.5,\"limited\":false,\"resetsAt\":1797752400000},\"weekly\":{\"percent\":101,\"limited\":true,\"resetsAt\":1798357200000}},\"error\":\"$poison\"}}"
-    let got = opencode_answer(body, 1_797_752_400_000)
+    let got = opencode_from_plugin("{\"status\":\"ok\",\"windows\":[{\"name\":\"Go session\",\"used\":63,\"resets_at\":1797752400000,\"lasts\":18000000},{\"name\":\"Go weekly\",\"used\":100,\"resets_at\":1798357200000,\"capped\":true}]}", 1_797_752_400_000)
     assert got.harness == "opencode" && got.status == "ok" && got.windows.len() == 2
     assert got.windows[0].name == "Go session" && got.windows[0].used == 63
     assert got.windows[1].name == "Go weekly" && got.windows[1].used == 100 && got.windows[1].capped
     let said = "${std.json.encode(got)} ${[core.window_words(w, got.at, got.at, true) for w in got.windows]}"
     assert !said.contains("sk-demo") && !said.contains("example.com") && !said.contains("@") && !said.contains("http")
-    assert opencode_answer("{\"data\":null}", 0).status == "unsupported"
-    assert opencode_answer("not json at all", 0).status == "probe_failed"
+    assert opencode_from_plugin("{\"status\":\"unsupported\"}", 0).status == "unsupported"
+    assert opencode_from_plugin("not json at all", 0).status == "probe_failed"
 }

@@ -6,7 +6,7 @@ lies under them are split into things that they do. A row is **there** when toro
 its own the row says so: that is a difference on purpose, and nobody mends it away. `trials/parity_tests.blood` holds this list against
 the tests, so that a row can't lose its test in silence, and the sums against the rows.
 
-Kept: 232. There: 232. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
+Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 
 ## The list of threads, and the finder
 
@@ -198,7 +198,6 @@ Kept: 232. There: 232. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 | When two ask you in the same words, and when what you asked for is done | there |  | ThreadNotificationCoordinator | “what began, needs you or ended is said once, and rings only if you want that” |
 | A sound of its own | there | off until you want one | notifications and sound | “what began, needs you or ended is said once, and rings only if you want that” |
 | A project's name, color and place | there | a picture of its own too | ProjectIconPickerDialog | “a project shows its picture, and only one that toron made of what you chose” |
-| How what is left of your subscriptions reads | there, its own way | how much was used instead of how much is left, and look again by hand | usageLimitsShowUsed | “what is left of the owner's subscriptions shows beside a thread, without the harness's other words” |
 | Things to run by a press | there |  | ProjectActionsSettings | “a button for each thing to run, which runs it in a pane beside the thread” |
 | Keys kept for a project | there, its own way | blanked out where a command prints them | SecretsSettings | “something like a key stays out: of what is sent, of this browser, and by name in the words”<br>“a kept key is there for commands, and blanked out where one prints it” |
 | What is wrong, and how much is stored | there |  | DiagnosticsSettings | “how your machines are: what is wrong on top, what each agent takes, what is stored, and what goes at a press” |

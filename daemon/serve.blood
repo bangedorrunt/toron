@@ -61,10 +61,10 @@ priv enum What {
     /// A resting session waits to be rung.
     Wait { seat: u64, epoch: u64 }
     /// What is left of a harness's subscription is being asked of the harness itself.
-    Limits { harness: str, at: i64 }
+    Limits { harness: str, at: i64, force: bool, file: str, first: bool }
 }
 
-priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Exchange needs { std.sys.Host, http.Tls, http.HostLookup } {
+priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, port: u16, me: str): http.Exchange needs { std.sys.Host } {
     let open: std.sync.Mutex<Vec<Open>> = std.sync.Mutex.new([])
     /// In memory only: gone when this toron ends, never in the log or sent to another machine.
     let limits: std.sync.Mutex<core.LimitBook> = std.sync.Mutex.new(core.LimitBook {})
@@ -366,8 +366,9 @@ try {
                 let now = std.time.wall_ns() / 1_000_000
                 let book = limits.with({ mut b => b.clone() })
                 let first = limits_due(h, book, now)
-                if first != "" {
-                    stays(open, meta, .Limits { harness: first, at: now })
+                let file = if first != "" { limits_start(h, limits, first.clone(), false, now) } else { "" }
+                if file != "" {
+                    stays(open, meta, .Limits { harness: first, at: now, force: false, file, first: true })
                 } else {
                     .Reply(http.Response.json(200, std.json.encode(book.by)))
                 }
@@ -375,23 +376,26 @@ try {
             LIMITS_LOOK => {
                 let now = std.time.wall_ns() / 1_000_000
                 let harness = (std.text.from_utf8_slice(req.body_bytes()) ?? "claude").trim()
-                let want = if harness == "" { "claude" } else { harness }
-                let book = limits.with({ mut b => b.clone() })
-                let due = core.book_due(book.clone(), want.clone(), harness_used(h, want.clone()), true, now)
-                if due {
-                    stays(open, meta, .Limits { harness: want, at: now })
+                let want = if harness == "" { limits_due(h, limits.with({ mut b => b.clone() }), now) } else { harness }
+                let file = if want != "" { limits_start(h, limits, want.clone(), true, now) } else { "" }
+                if file != "" {
+                    stays(open, meta, .Limits { harness: want, at: now, force: true, file, first: true })
                 } else {
-                    let first = limits_due(h, book, now)
-                    if first != "" { stays(open, meta, .Limits { harness: first, at: now }) } else {
-                        .Reply(http.Response.json(200, std.json.encode(limits.with({ mut b => b.by.clone() }))))
-                    }
+                    .Reply(http.Response.json(200, std.json.encode(limits.with({ mut b => b.by.clone() }))))
                 }
             }
             LIMITS_PUT => {
+                // Only the seat's own key may put, and only for its own harness.
+                let who = h.with_mutex({ mut h => h.who(req.bearer() ?? "") })
+                let .Some((seat, epoch)) = who else { return .Reply(http.Response.text(401, "who are you?")) }
+                let harness = h.with_mutex({ mut h => core.runs_of(h.world.seats[seat].model).harness })
+                if harness != "opencode" { return .Reply(http.Response.text(403, "not this harness")) }
+                let epoch_now = h.with_mutex({ mut h => h.world.seats[seat].epoch })
+                if epoch_now != epoch { return .Reply(http.Response.text(401, "another session has taken this seat")) }
                 let at = std.time.wall_ns() / 1_000_000
                 let text = std.text.from_utf8_lossy(req.body_bytes())
-                // The OpenCode plugin asks its own server and gives toron only the known fields.
-                let one = core.SubLimits.read(text, "opencode", at)
+                // The plugin gives toron only known window numbers, cut down again here.
+                let one = opencode_from_plugin(text, at)
                 let next = limits.with({ mut b => core.book_put(mut b, one) })
                 .Reply(http.Response.json(200, std.json.encode(next.by)))
             }
@@ -404,10 +408,22 @@ try {
         for o in open.with({ mut all => all.clone() }) {
             if o.request == flight.raw() && o.what is .Limits { .. } { pending = .Some(o.what.clone()) }
         }
-        if pending is .Some(.Limits { harness, at }) {
-            let result = limits_answer(h, limits, harness, at, mut out)
+        if pending is .Some(.Limits { harness, at, force, file, first }) {
+            if !limits_take(limits, file) { return http.PullStep.Wait }
+            // One look asks every harness that is due, one after the other.
+            let book = limits.with({ mut b => b.clone() })
+            let next = if first { limits_due(h, book, at) } else { "" }
+            let next_file = if next != "" { limits_start(h, limits, next.clone(), force, at) } else { "" }
+            if next_file != "" {
+                open.with({ mut all =>
+                    for i in 0..all.len() { if all[i].request == flight.raw() { all[i].what = .Limits { harness: next.clone(), at, force, file: next_file.clone(), first: false } } }
+                })
+                return http.PullStep.Wait
+            }
+            let final_book = limits.with({ mut b => b.clone() })
+            out.push_str(std.json.encode(final_book.by))
             open.with({ mut all => all.retain({ x => x.request != flight.raw() }) })
-            return result
+            return http.PullStep.Done
         }
         open.with({ mut all =>
             for i in 0..all.len() {
@@ -668,13 +684,11 @@ pub fn serve(dir: str, repo: str, want: u16, panes: Panes) -> u8 needs { std.sys
     tells(dir, "at work on $repo, http://localhost:$port; its key is in $dir/door")
     // Your inbox is the first pane beside the agents.
     if panes.kind != .Hidden { panes.show(me, dir, "inbox", "inbox", repo, [], [me.clone(), "watch"]) }
-    provide { http.Tls = http.TlsNone, http.HostLookup = http.LiteralLookup } {
     provide { Door(h, panes, port, me), http.WorkerLane.None, http.SseHub.None, Clockwork(h, panes, port, me), http.PipeLane.None } {
         try { server.run_on_signals(signals)? } catch {
             std.sys.IoError { .. } => return failed("toron: the server stopped")
             _ => return failed("toron: two routes clash")
         }
-    }
     }
     if !h.with_mutex({ mut h => h.hands.failed }) { tells(dir, if h.with_mutex({ mut h => h.hands.closing }) { "ends, as you wanted" } else { "ends: it was told to from outside" }) }
     0

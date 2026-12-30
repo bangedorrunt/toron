@@ -5,10 +5,25 @@ namespace toron
 
 /// Asks `claude` on the wire with a `get_usage` control request: no prompt, no turn, ended at once.
 /// `executable` comes from the harness setting, with the environment it already has.
-pub fn probe_claude(move executable: str, now: i64) -> core.SubLimits needs { std.sys.Host } {
+pub fn probe_claude(move executable: str, now: i64, move extra: Vec<str>) -> core.SubLimits needs { std.sys.Host } {
     if executable == "" { return core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" } }
-    let cmd = std.sys.argv_command([executable, "--input-format", "stream-json", "--output-format", "stream-json", "--tools", ""])
-    let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true }) catch {
+    // As t3code's probeClaudeCapabilities: no prompt, no tools, no MCP, hooks off, own process group,
+    // and a scratch folder so the owner's project settings and hooks never run.
+    let scratch = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/toron-limits-${std.sys.Process.pid()}"
+    let _ = try std.sys.Fs.make_dir_all(scratch)
+    defer { let _ = try std.sys.Fs.remove_tree(scratch) }
+    let settings = "$scratch/settings.json"
+    let mcp = "$scratch/mcp.json"
+    let _ = try std.sys.Fs.write_atomic(settings, std.bytes.of_str("{\"disableAllHooks\":true}"))
+    let _ = try std.sys.Fs.write_atomic(mcp, std.bytes.of_str("{\"mcpServers\":{}}"))
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("TORON_") { env.push("$k=$v") } }
+    for line in extra { env.push(line.clone()) }
+    env.push("ENABLE_CLAUDEAI_MCP_SERVERS=false")
+    let cmd = std.sys.argv_command([executable, "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp.clone(), "--settings", settings.clone(), "--setting-sources", "user,project,local", "--no-session-persistence"])
+    cmd.cwd = scratch.clone()
+    cmd.env = .Some(env)
+    let child = std.sys.spawn_io(cmd, .{ stdin: std.sys.StdinMode.Pipe, stdout: std.sys.Stream.Capture, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true }) catch {
         _ => return core.SubLimits { harness: "claude", at: now, windows: [], status: "probe_failed" }
     }
     defer std.sys.IoChild.abort(move child)
@@ -111,63 +126,70 @@ priv fn finish_claude(out: Vec<core.SubWindow>, now: i64) -> Option<core.SubLimi
     .Some(core.SubLimits { harness: "claude", at: now, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } })
 }
 
-/// Asks the running OpenCode's own server at its address, with its client's existing sign-in.
-pub fn probe_opencode(port: u16, now: i64) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
-    let req = http.ClientRequest.new(.Get, "http://127.0.0.1:$port/api/experimental/usage/limits")
-    req.timeout = http.ClientTimeout { connect_ms: 2000, headers_ms: core.LIMITS_PROBE_MS.to_u64(), total_ms: core.LIMITS_PROBE_MS.to_u64(), idle_ms: 2000 }
-    let body = http.get_text(req, http.StreamConfig.default()) catch {
-        http.ClientError.Response { status, .. } => return core.SubLimits { harness: "opencode", at: now, windows: [], status: if status == 404 || status == 405 { "unsupported" } else { "probe_failed" } }
-        _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" }
-    }
-    opencode_answer(body, now)
+/// OpenCode's plugin asks its own server and hands over only known numbers via `/limits/put`.
+/// No daemon probe runs against a guessed port.
+pub fn opencode_from_plugin(body: str, at: i64) -> core.SubLimits { core.SubLimits.read(body, "opencode", at) }
+
+/// `toron limits ask NAME`: asked in a process of its own so the daemon's reactor never waits.
+pub fn limits_ask_word(harness: str) -> u8 needs { std.sys.Host } {
+    let one = limits_probe(harness.clone(), std.time.wall_ns() / 1_000_000)
+    say("${std.json.encode(one)}\n")
+    0
 }
 
-/// The body of `GET /api/experimental/usage/limits`, cut down to the Go windows.
-pub fn opencode_answer(body: str, now: i64) -> core.SubLimits {
-    let v = std.json.Value.parse(body) catch { _ => return core.SubLimits { harness: "opencode", at: now, windows: [], status: "probe_failed" } }
-    let data = (try v.get("data")).ok() ?? return core.SubLimits { harness: "opencode", at: now, windows: [], status: "unsupported" }
-    if data.is_null() { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "unsupported" } }
-    let .Some(go) = (try data.get("go")).ok() else { return core.SubLimits { harness: "opencode", at: now, windows: [], status: "none" } }
-    let out: Vec<core.SubWindow> = []
-    for (key, name, lasting) in [("rolling", "Go session", 300 * 60_000i64), ("weekly", "Go weekly", 7 * 24 * 60 * 60_000i64), ("monthly", "Go monthly", 0i64)] {
-        let .Some(one) = (try go.get(key)).ok() else { continue }
-        let pct = (try one.get("percent")).ok().and_then({ move x => x.as_f64() }) ?? 0.0
-        let limited = (try one.get("limited")).ok().and_then({ move x => x.as_bool() }) ?? false
-        out.push(core.SubWindow { name: name.clone(), used: if limited { 100 } else { core.limit_percent(pct.round().to_i64()) }, resets_at: 0, lasts: lasting, capped: limited })
-    }
-    core.SubLimits { harness: "opencode", at: now, windows: tidy(out), status: if out.is_empty() { "none" } else { "ok" } }
-}
-
-/// Answers the app's `/limits` and `/limits/look`: at most one probe at a time, no faster than
-/// every five minutes, off when no agent of that harness is used here and nobody looks.
-/// The numbers stay in the daemon's memory and are gone when it ends.
-pub fn limits_answer(
+/// Starts one probe on its own process; the file is read and taken away when it is done.
+pub fn limits_start(
     h: view std.sync.Shared<std.sync.Mutex<House>>,
     limits: std.sync.Mutex<core.LimitBook>,
     harness: str,
+    force: bool,
     at: i64,
-    mut out: std.bytes.Bytes,
-) -> http.PullStep needs { std.sys.Host, http.Tls, http.HostLookup } {
+) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs } {
     let book = limits.with({ mut b => b.clone() })
-    let due = core.book_due(book, harness, harness_used(h, harness), true, at)
-    let one = if due {
-        limits.with({ mut b => { b.busy = harness.clone(); b.clone() } })
-        let asked = limits_probe(harness.clone(), at)
-        limits.with({ mut b => core.book_put(mut b, asked) })
-    } else {
-        book
-    }
-    out.push_str(std.json.encode(one.by))
-    http.PullStep.Done
+    if !core.book_due_when(book.clone(), harness.clone(), harness_used(h, harness.clone()), true, at, force) { return "" }
+    limits.with({ mut b => { b.busy = harness.clone(); b.clone() } })
+    let file = "${app_home()}/limits-${std.sys.Process.pid()}-$harness-$at.json"
+    let _ = try std.sys.Fs.remove(file.clone())
+    let me = std.sys.Process.self_path() ?? "toron"
+    let repo = h.with_mutex({ mut c: House => c.repo.clone() })
+    goes_on(repo, [me, "limits", "ask", harness.clone(), file.clone()], file.clone()) catch { _ => {
+        let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
+        return ""
+    } }
+    file
 }
 
-/// The first harness due an ask when the page looks, one at a time.
-pub fn limits_due(h: view std.sync.Shared<std.sync.Mutex<House>>, b: core.LimitBook, now: i64) -> str {
-    for harness in ["claude", "opencode", "pi"] {
-        let name = harness.clone()
-        if core.book_due(b.clone(), name.clone(), harness_used(h, name.clone()), true, now) { return name }
+/// Takes the answer of one probe out of its file, into memory; nothing stays on disk.
+pub fn limits_take(limits: std.sync.Mutex<core.LimitBook>, file: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file.clone()) ?? return false
+    let _ = try std.sys.Fs.remove(file)
+    let line = text.split("\n")[0].trim()
+    let .Ok(one) = (try std.json.decode<core.SubLimits>(line)) else {
+        let _ = limits.with({ mut b => { b.busy = ""; b.clone() } })
+        return true
     }
-    ""
+    let _ = limits.with({ mut b => core.book_put(mut b, one) })
+    true
+}
+
+/// Every harness due an ask when the page looks, in order, one at a time.
+pub fn limits_due_all(h: view std.sync.Shared<std.sync.Mutex<House>>, b: core.LimitBook, now: i64, force: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    for harness in ["claude", "opencode", "pi"] {
+        let base = harness.clone()
+        let named: Vec<str> = ["".clone()]
+        for a in core.accounts_in(setting_here("$base/accounts")) { named.push(a.clone()) }
+        for account in named {
+            let key = if account == "" { base.clone() } else { "$base/$account" }
+            if core.book_due_when(b.clone(), key.clone(), harness_used(h, base.clone()), true, now, force) { out.push(key) }
+        }
+    }
+    out
+}
+
+pub fn limits_due(h: view std.sync.Shared<std.sync.Mutex<House>>, b: core.LimitBook, now: i64) -> str needs { std.sys.Env, std.sys.Fs } {
+    let all = limits_due_all(h, b, now, false)
+    if all.is_empty() { "" } else { all[0].clone() }
 }
 
 /// Whether any seat here is at work with this harness.
@@ -182,13 +204,23 @@ pub fn harness_used(h: view std.sync.Shared<std.sync.Mutex<House>>, harness: str
 }
 
 /// Asks the harness itself, with its own sign-in, never a file or database of sign-ins.
-priv fn limits_probe(move harness: str, at: i64) -> core.SubLimits needs { std.sys.Host, http.Tls, http.HostLookup } {
-    match harness {
-        "claude" => probe_claude(std.sys.Env.var("TORON_CLAUDE_PATH") ?? "claude", at)
-        "opencode" => probe_opencode((std.text.parse_u64(std.sys.Env.var("TORON_OPENCODE_PORT") ?? "4096") ?? 4096).to_u16(), at)
-        "pi" => core.SubLimits { harness, at, windows: [], status: "unsupported" }
-        _ => core.SubLimits { harness, at, windows: [], status: "unsupported" }
+/// A name after `/` is one of the accounts the owner set up for that harness.
+priv fn limits_probe(move key: str, at: i64) -> core.SubLimits needs { std.sys.Host } {
+    let parts = key.split("/")
+    let harness = parts[0].clone()
+    let account = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let one = match harness {
+        "claude" => {
+            let executable = if account == "" { std.sys.Env.var("TORON_CLAUDE_PATH") ?? setting_here("claude/path") } else { setting_here("claude/path") }
+            let executable = if executable == "" { "claude" } else { executable }
+            let extra: Vec<str> = if account == "" { [] } else { account_env(setting_here("claude/accounts"), account.clone(), std.sys.Env.var("HOME") ?? "") ?? [] }
+            probe_claude(executable, at, extra)
+        }
+        "pi" => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
+        _ => core.SubLimits { harness: harness.clone(), at, windows: [], status: "unsupported" }
     }
+    one.account = account
+    one
 }
 
 /// An ISO timestamp in milliseconds, or 0 when it is not one.
@@ -197,16 +229,18 @@ priv fn timestamp_ms(s: str) -> i64 {
     if !s.contains("T") { return std.text.parse_i64(s) ?? 0 }
     // "2026-12-30T10:00:00.123456+00:00", or "Z", or "-05:00".
     let body = s.replace("Z", "")
+    let day_part = body.split("T")[0]
     let time_part = body.split("T")[1]
     let sign = if time_part.contains("+") { 1i64 } else if time_part.contains("-") { 0 - 1i64 } else { 0i64 }
     let mark = if sign > 0 { "+" } else if sign < 0 { "-" } else { "" }
-    let without = if mark == "" { body.clone() } else { body.split(mark)[0].clone() }
+    let clock_part = if mark == "" { time_part.clone() } else { time_part.split(mark)[0].clone() }
     let offset = if mark == "" { 0i64 } else {
-        let zone = body.split(mark)[1].trim()
-        let hours = zone.split(":")[0]
-        sign * (std.text.parse_i64(hours) ?? 0) * 3_600_000
+        let zone = time_part.split(mark)[1].trim().split(":")
+        let hours = std.text.parse_i64(zone[0]) ?? 0
+        let mins = if zone.len() > 1 { std.text.parse_i64(zone[1]) ?? 0 } else { 0i64 }
+        sign * (hours * 3_600_000 + mins * 60_000)
     }
-    let parts = without.replace("T", " ").split(" ")
+    let parts = "${day_part} ${clock_part}".split(" ")
     if parts.len() < 2 { return 0 }
     let day = [std.text.parse_i64(x) ?? 0 for x in parts[0].split("-")]
     let clock = parts[1].split(".")

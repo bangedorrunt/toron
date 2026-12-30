@@ -20,6 +20,8 @@ pub struct SubWindow {
 @derive(std.Json, Eq)
 pub struct SubLimits {
     pub harness: str
+    /// The name the owner gave this account, or empty for the one on the usual path.
+    pub account: str = ""
     /// When these were read, in milliseconds since the epoch.
     pub at: i64
     pub windows: Vec<SubWindow>
@@ -57,7 +59,7 @@ pub fn SubLimits.read(raw: str, move harness: str, at: i64) -> SubLimits {
         let capped = (try one.get("capped")).ok().and_then({ move x => x.as_bool() }) ?? false
         out.push(SubWindow { name: limit_word(name, 40), used, resets_at, lasts, capped })
     }
-    SubLimits { harness: limit_word(harness, 24), at: std.num.max(0i64, at), windows: out, status: if out.is_empty() && status == "ok" { "none" } else { status } }
+    SubLimits { harness: limit_word(harness, 24), account: limit_word(word_of(v, "account"), 32), at: std.num.max(0i64, at), windows: out, status: if out.is_empty() && status == "ok" { "none" } else { status } }
 }
 
 priv fn word_of(v: std.json.Value, key: str) -> str {
@@ -99,7 +101,7 @@ pub fn window_pace(w: SubWindow, at: i64) -> str {
 pub fn window_words(w: SubWindow, at: i64, read_at: i64, show_used: bool) -> str {
     let amount = if show_used { "${limit_percent(w.used)}% used" } else { "${window_left(w)}% left" }
     let age = std.num.max(0i64, at - read_at)
-    let old = if age > LIMITS_OLD_MS { ", read ${limit_duration(age)} ago" } else { "" }
+    let old = if age >= 120_000 { ", read ${limit_duration(age)} ago" } else { "" }
     let reset = if w.resets_at > at { ", resets in ${limit_duration(w.resets_at - at)}" } else { "" }
     let pace = match window_pace(w, at) {
         "ahead" => ", ahead of pace"
@@ -159,9 +161,14 @@ pub struct LimitBook {
 }
 
 /// Whether this harness may be asked now: off when no agent of it is used here and nobody looks,
-/// no faster than once every five minutes, and never two at once.
+/// no faster than once every five minutes, and never two at once. A hand looking again asks now.
 pub fn book_due(b: LimitBook, harness: str, used: bool, looked: bool, now: i64) -> bool {
+    book_due_when(b, harness, used, looked, now, false)
+}
+
+pub fn book_due_when(b: LimitBook, harness: str, used: bool, looked: bool, now: i64, force: bool) -> bool {
     if harness == "" || b.busy != "" || (!used && !looked) { return false }
+    if force { return true }
     let at = 0i64
     for (name, when) in b.by_at { if name == harness { at = when } }
     now - at >= LIMITS_EVERY_MS
