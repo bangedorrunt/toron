@@ -216,7 +216,10 @@ priv fn paint_rows(m: Model, key: str, night: bool) -> Node {
 pub enum Spot { Here, Every, Hub { hub: str }, Project { room: str } }
 
 /// A setting with what sets it.
-fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
+fn pref_row(m: Model, p: Pref, spot: Spot) -> Node { pref_row_to(m, p, spot, .None) }
+
+/// A setting with what sets it; `open` lets the name in search results go to the setting.
+fn pref_row_to(m: Model, p: Pref, spot: Spot, open: Option<(str, str)>) -> Node {
     let own: Option<str> = match spot {
         .Here => m.own(p.key)
         .Every => m.there("", 0, p.key)
@@ -232,10 +235,14 @@ fn pref_row(m: Model, p: Pref, spot: Spot) -> Node {
     // The other machines may have it otherwise: they came later, or were out of reach when it was set.
     let apart: Vec<str> = if spot is .Every { [m.machine(h.label) for h in m.hubs if h.state is .Some(_) && m.there(h.label, 0, p.key) != own] } else { [] }
     if !apart.is_empty() { name.push(btn("The same everywhere", "sm", if own is .Some(v) { Msg.Put { spot: .Every, key: p.key.clone(), value: v } } else { Msg.Unset { spot: .Every, key: p.key.clone() } }).with("title", "${p.name}: as on ${m.machine("")}, on every machine")) }
-    let kids: Vec<Node> = [el("span", "grow", [el("span", "named", name), if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
+    let named = match open {
+        .Some((tab, target)) => el("span", "named", name).when("click", .SiftOpen { tab: tab.clone(), target: target.clone() }),
+        .None => el("span", "named", name),
+    }
+    let kids: Vec<Node> = [el("span", "grow", [named, if apart.is_empty() { text("") } else { words("small", "warn", "Set differently on ${std.text.join(apart, " and ")}") }, words("small", "", if inherits && !yours { if p.about == "" { "As for every project" } else { "${p.about}. As for every project" } } else { p.about })])]
     let wide = p.kind is .Long { .. } | .Words { .. } | .Runs { .. } | .Crew { .. } | .Later | .Many { .. } | .Paint { .. } | .Theme
     kids.push(control(m, p, spot, now))
-    el("div", if wide { "set tall" } else { "set" }, kids).keyed("set ${p.key}")
+    el("div", if wide { "set tall" } else { "set" }, kids).with("data-target", p.key.clone()).keyed("set ${p.key}")
 }
 
 /// How the value `now` of a setting is changed.

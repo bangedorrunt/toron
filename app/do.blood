@@ -192,7 +192,8 @@ pub enum Msg {
     SettingsSearch
     /// Step through the settings search results, or open the one you are at.
     SiftAlong { by: i64 }
-    SiftAt { at: u64 }
+    /// Open the page and light up the setting a search result stands on.
+    SiftOpen { tab: str, target: str }
     SiftGo
     /// Waits for a key for a command, and the key that came.
     Hear { id: str }
@@ -913,20 +914,27 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         }
         .Rail(harness) => { m.rail = harness.clone(); m.sift = ""; m.call = harness_name(harness) }
         .SettingsSearch => { m.go(.Settings { tab: "", room: "" }); m.hands("see settings search") }
-        .Sift(text) => { m.sift = text; m.sift_at = 0 }
+        .Sift(text) => { m.sift = text; m.sift_at = 0; m.call = m.sift_say() }
         .SiftAlong(by) => {
-            let all = m.sift_rows().len()
-            if all > 0 { m.sift_at = (((m.sift_at.to_i64() + by) % all.to_i64() + all.to_i64()) % all.to_i64()).to_u64(); m.hands("see settings search result") }
+            let rows = m.sift_rows()
+            if !rows.is_empty() {
+                let len = rows.len().to_i64()
+                m.sift_at = (((m.sift_at.to_i64() + by) % len + len) % len).to_u64()
+                m.call = m.sift_say()
+                m.hands("see settings search mark")
+            }
         }
-        .SiftAt(at) => { m.sift_at = at; m.hands("see settings search result") }
+        .SiftOpen { tab, target } => {
+            m.sift = ""
+            m.sift_at = 0
+            m.go(.Settings { tab: tab.clone(), room: "" })
+            m.hands("see setting $target")
+        }
         .SiftGo => {
             let rows = m.sift_rows()
             if m.sift_at < rows.len() {
-                let (tab, _) = rows[m.sift_at].clone()
-                m.sift = ""
-                m.sift_at = 0
-                m.go(.Settings { tab: tab.clone(), room: "" })
-                m.hands("see settings search result")
+                let (tab, _, target) = rows[m.sift_at].clone()
+                m.on(.SiftOpen { tab, target })
             }
         }
         .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }

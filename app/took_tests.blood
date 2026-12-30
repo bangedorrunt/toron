@@ -236,6 +236,9 @@ test "the machines page keeps pinned ones on top and offers No longer on top" {
     up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
     assert m.feed("0 ${std.json.encode(up)}")
     m.on(.Put { spot: .Every, key: "machine_pin", value: "den" })
+    let pinned = m.hubs[0].state.clone() ?? return
+    pinned.marks = [core.Mark { key: core.set_key(0, "machine_pin"), value: "=den" }]
+    assert m.feed("0 ${std.json.encode(pinned)}")
     m.on(.Go(.Settings { tab: "machines" }))
     let page = read_all(view(m))
     let unpins = [t.attr("aria-label") ?? "" for t in view(m).all_of("tool") if (t.attr("aria-label") ?? "").contains("No longer on top")]
