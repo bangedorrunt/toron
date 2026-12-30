@@ -277,17 +277,19 @@ priv fn Scene.writes(s: Scene, key: str, kind: str, text: str) needs { std.sys.H
 test "downloading a plan saves its Markdown under a name made from its first words" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()
-    // The first ask is done, so the captain has nothing else owed when the plan is proposed.
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.Answer { by: 0, epoch: 0, ask: 0, ok: true, text: "Done" })))
+    // Finish the first ask so the captain has nothing else owed when the plan is proposed.
+    let done = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.Answer { by: 0, epoch: 0, ask: 0, ok: true, text: "Done" })))
+    assert done.0 == 200 && done.1.len() <= 10
     let plan = core.In.Ask { by: 0, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Kế hoạch: sửa lỗi!", after: [], plan: true }
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(plan)))
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.Called(1))))
-    let epoch = s.h.now_at().world()?.seats[1].epoch
-    // The captain proposes the parts of this plan in its turn, then ends it.
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.TurnStart { seat: 1, epoch })))
-    let work = core.In.Ask { by: 1, epoch, parent: .Some(1), to: .None, kind: .Work { check: "", review: false }, text: "Keep edits in a queue", after: [], plan: false }
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(work)))
-    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(core.In.TurnEnd { seat: 1, epoch })))
+    let proposed = s.app.says("/p/1/tell", .Some(std.json.encode(plan)))
+    assert proposed.0 == 200 && proposed.1.len() <= 10
+    // The played agent proposes the plan's parts through its own door, as an agent does.
+    let ada = s.h.now_at().seat("ada")
+    let _ = ada.start()?
+    let asked = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"Keep edits in a queue\",\"check\":\"false\",\"under\":1}]}")
+    assert asked.contains("End your turn")
+    let _ = ada.turn("rest", 20)
+    assert s.h.now_at().world()?.planned(1)
     s.b.waits("[...document.querySelectorAll('.card')].some(n => n.innerText.includes('Kế hoạch'))")?
     s.b.press("[...document.querySelectorAll('.card')].find(n => n.innerText.includes('Kế hoạch'))")?
     s.b.waits("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
