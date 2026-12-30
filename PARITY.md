@@ -12,7 +12,7 @@ when all are answered, and 2 when it could not look. `PARITY-core.md` beside thi
 code (`core`, `rows` or `left out` with the reason); `PARITY-core-answers.md` holds one answer by full commit id (`ask`, `ours` or
 `left out`, with the reason). Add `--answered` to see the answered ones too.
 
-Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
+Kept: 231. There: 231. Untested: 0. Partly: 0. Missing: 0. Left out: 52.
 
 ## The list of threads, and the finder
 
@@ -218,7 +218,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | What you did with an agent outside | left out | toron counts what was done with it | usage of local sessions |  |
 | What it would cost at list prices, with your own prices | there | held against t3code by `beside` | Usage cost, Model prices | “what agents took is priced by the public list, by your own price, or by their harness's word, and gathered by the quarter of an hour”<br>“a price of your own is kept for every machine, and what was taken is asked for again once it holds” |
 | What the cache saved | there |  | Cache savings | “what it took shows by day and by hour, by model, project and thread, in dollars and in tokens” |
-| What is left of your subscriptions | missing | reads the sign-ins of your agents, so only with your yes | Usage Limits |  |
+| What is left of your subscriptions | there, its own way | the harness is asked with its own sign-in; toron opens no sign-in file or database, keeps only known numbers in memory, never sends them to another machine, and never spends a reset credit. Claude Code by `get_usage`, a short OpenCode server of its own, asked once and ended, Pi says it has none | Usage Limits | “what is left of the owner's subscriptions shows beside a thread, without the harness's other words”<br>“what the message box says near its end, and a window that has passed or is too old does not stand”<br>“a reached machine's page does not ask for or show the owner's subscriptions” |
 | Buying back a limit, and a story of your year | left out |  | Reset credits, Wrapped |  |
 
 ## Projects, machines, phone, and work by itself

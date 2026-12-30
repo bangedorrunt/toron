@@ -36,7 +36,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         within_bar(m)
         aloud_bar(m)
         el("button", "tail g lit", [icon("arrow-down")]).with("aria-label", "To the end").with("title", "To the end").when("click", .End).keyed("tail")
-        if who == "" { el("div", "compose", [el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
+        if who == "" { el("div", "compose", [limits_banner(m), el("div", "ask small", [text("Nobody is here to go on with this. "), btn("Make a captain", "sm main", .Go(.Fresh { room: r.who.clone() }))])]).keyed("compose") } else { el("div", "compose", [limits_banner(m), composer(m, m.writes_to(r, t), if m.edits is .Some(e) && e.0 == r.who { "In other words" } else { hint }, false)]).keyed("compose") }
     ]
 }
 
@@ -125,6 +125,8 @@ priv fn facts(m: Model, r: Room, t: Vec<u64>, seat: Option<u64>) -> Node {
     if m.shows("memory", "facts") && seat is .Some(s) && m.holds(r, s) is .Some((n, most)) { kids.push(el("div", "row held-by", [icon("brain"), el("span", "grow", [words("span", "small mute", "Keeps ${tokens(n)}${if most > 0 { " of ${tokens(most)}" } else { "" }} in mind"), if most > 0 { el("div", "meter", [el("i", if n * 10 >= most * 9 { "high" } else if n * 10 >= most * 8 { "full" } else { "" }, []).with("style", "width:${if n > most { 100 } else { 100 * n / most }}%")]) } else { text("") }])])) }
     let took = r.spent(t)
     if m.shows("time", "facts") && took != "" { kids.push(words("div", "faint small none", took)) }
+    let extra = limits_facts([x.clone() for x in m.limits], m.now, m.pref("used_limits") == "yes", m.from)
+    for i in 0..extra.len() { kids.push(extra[i].clone()) }
     if kids.is_empty() { text("") } else { el("div", "det", kids).keyed("facts") }
 }
 

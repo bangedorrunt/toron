@@ -14,6 +14,11 @@ pub fn plain(vars: Vec<(str, str)>) -> Vec<str> {
     out
 }
 
+/// What is left of a harness's subscription (`core/limits.blood`) is asked of the harness itself, with
+/// its own sign-in: Claude Code on the `get_usage` control request, a short OpenCode server of its own, asked once and ended,
+/// Pi says it has none. Toron never opens a file or database holding a sign-in, never runs an auth or
+/// refresh command, and keeps only known window numbers in memory, gone when it ends. The numbers never
+/// go to another machine, and they never decide whether an agent may run.
 /// Something to have done on a machine.
 @derive(std.Json, Eq)
 pub enum Wish {
