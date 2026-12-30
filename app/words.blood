@@ -1,8 +1,6 @@
 /// The world in words and pictures that several screens share.
 namespace app
 
-fn root_of(w: core.World, a: u64) -> u64 { w.root(a) }
-
 /// What to call an ask: its first line, up to a sentence, without marks and not too long.
 fn title_of(s: str) -> str {
     let line = first_line(s).replace("`", "").replace("**", "")
