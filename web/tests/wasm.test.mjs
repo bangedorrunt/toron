@@ -90,7 +90,7 @@ test('the built app answers every call the page makes of it', async () => {
   page.writes('hi', 0, 2, 'on')
   assert.equal(page.event('key', null, 'mod+k', 3), true)
   // The message box itself hears dollar and skill: ths finder opens, and :name becomes skill words.
-  const find = () => { const all = []; const walk = n => { if (n.tagName === 'INPUT' && n.attrs['aria-label'] === 'Search threads, captains, files, or say what to do') all.push(n); for (const k of n.childNodes ?? []) walk(k) }; walk(root); return all[0] }
+  const find = () => { const all = []; const walk = n => { if (n.tagName === 'INPUT' && n.attrs['aria-label'] === 'Name a skill or a command') all.push(n); for (const k of n.childNodes ?? []) walk(k) }; walk(root); return all[0] }
   const box = () => { const all = []; const walk = n => { if (n.tagName === 'TEXTAREA') all.push(n); for (const k of n.childNodes ?? []) walk(k) }; walk(root); return all[0] }
   const field = box()
   const tags = []; const allw = n => { tags.push(n.tagName + ':' + (n.className || '')); for (const k of n.childNodes ?? []) allw(k) }; allw(root)
