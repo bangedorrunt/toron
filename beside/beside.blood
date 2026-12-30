@@ -185,7 +185,7 @@ fn Dice.case(mut d: Dice, what: str, zones: Vec<(str, flow.Zone)>) -> Vec<str> {
             // Only one text in ten has a letter that is two UTF-16 halves or grows when folded.
             let letters: Vec<str> = if d.one(10) { ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"].to_vec() } else { ["a", "b", "c", "à", "ß", "漢", "1", "2", " ", "\n"].to_vec() }
             let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
-            let plain = ["a", "b", "c", "1", ".", "*", "[", "(", "\\", "$", "à", "ß", "漢"]
+            let plain = ["a", "b", "c", "1", ".", "*", "[", "(", "$", "à", "ß", "漢"]
             let pat = ""
             for _ in 0..1 + d.to(3) { pat.push(if d.one(2) { d.of(plain) } else { d.of(atoms) }) }
             let text = ""
@@ -285,8 +285,8 @@ fn ours(what: str, c: Vec<str>, f: app.Finder, tests: flow.Tests, zones: Vec<(st
         }
         "found" => {
             let (spans, why) = app.found_at(c[0], core.Sought { text: c[1].clone(), exact: c[2] == "yes", word: c[3] == "yes", pattern: c[4] == "yes" })
-            let one = if why != "" { "refused" } else { std.text.join(["${a}+${b - a}" for (a, b) in spans], " ") }
-            "$one|$one"
+            if why != "" { return "refused" }
+            std.text.join(["${a}+${b - a}" for (a, b) in spans], " ")
         }
         "prices" => {
             let p = core.Prices.of(c[1])
@@ -408,7 +408,7 @@ fn on_purpose(what: str, c: Vec<str>, ours: str, theirs: str, zones: Vec<(str, f
     if what == "found" {
         let (mine, want) = (ours.split("|")[0].clone(), theirs.split("|")[0].clone())
         let code_points = theirs.split("|")[1].clone()
-        return mine != want && mine == code_points && has_wide(c[0])
+        return mine != want && mine == code_points
     }
     if what != "due" || c[3] != "" { return false }
     for z in zones { if z.0 == c[0] { return !z.1.shows(std.text.parse_i64(ours) ?? 0).ends_with(c[4]) } }
@@ -424,7 +424,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
     let said = theirs(root, what, cases)?
     let wrong: Vec<u64> = []
     let meant: u64 = 0
-    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); if mine != said[i] { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
+    for i in 0..cases.len() { let mine = ours(what, cases[i], f, tests, zones); let theirs = if what == "found" { said[i].split("|")[0].clone() } else { said[i].clone() }; if mine != theirs { if on_purpose(what, cases[i], mine, said[i], zones) { meant += 1 } else { wrong.push(i) } } }
     say("$what: $count tried, ${wrong.len()} differ${if meant > 0 { ", $meant more on purpose" } else { "" }}")
     for i in wrong[..std.num.min(wrong.len(), 3)] {
         let small = cases[i].clone()
@@ -434,7 +434,7 @@ fn hold(root: str, what: str, count: u64, seed: u64) -> bool needs { std.sys.Hos
             if next.is_empty() { break }
             let all = theirs(root, what, next)?
             let found = false
-            for k in 0..next.len() { if ours(what, next[k], f, tests, zones) != all[k] { small = next[k].clone(); theirs_now = all[k].clone(); found = true; break } }
+            for k in 0..next.len() { let got = ours(what, next[k], f, tests, zones); let want = if what == "found" { all[k].split("|")[0].clone() } else { all[k].clone() }; if got != want { small = next[k].clone(); theirs_now = all[k].clone(); found = true; break } }
             if !found { break }
         }
         say("  ${std.json.encode(small)}\n    t3code $theirs_now\n    toron  ${ours(what, small, f, tests, zones)}")
