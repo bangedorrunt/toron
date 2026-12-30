@@ -4,7 +4,8 @@ namespace app
 
 /// `base` is where the project is that it was said in, `files` are the names of what is in it, and `shown` is where
 /// the small pages in it are to be had, once it is said to its end.
-fn html_of(markdown: str, base: str = "", files: Vec<str> = [], shown: str = "") -> str { dressed(md.to_html_with(noted(markdown), md.Options.gfm()), base, files, shown) }
+/// `offset` lifts a heading's aria-level when Markdown stands inside a card or panel, as under a page heading.
+fn html_of(markdown: str, base: str = "", files: Vec<str> = [], shown: str = "", offset: u64 = 3) -> str { dressed(md.to_html_with(noted(markdown), md.Options.gfm()), base, files, shown, offset) }
 
 // What Markdown would lose: the name of the file that code is from, and formulas
 
@@ -262,7 +263,7 @@ priv fn closes(html: str, name: str, from: u64) -> u64 {
 }
 
 /// Goes through the HTML that the Markdown became, tag by tag.
-priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str) -> str {
+priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str, offset: u64) -> str {
     let html = let_go(raw)
     let two_ways = any_leftward(html)
     let out = ""
@@ -302,7 +303,13 @@ priv fn dressed(raw: str, base: str, files: Vec<str>, shown: str) -> str {
             }
             "table" => out.push("<div class=\"tbl\"><div class=\"rolls\"><table>")
             "/table" => { out.push("</table></div>"); out.push(does("table", "copy", "Copy this table")); out.push("</div>") }
-            "p" | "li" | "ul" | "ol" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "td" | "th" => {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                let way = if two_ways { direction(Bare.of(html[end..closes(html, name, end)].clone()).text) } else { "" }
+                let level = std.num.min((std.text.parse_u64(name[1..]) ?? 1) + offset, 6)
+                let lift = if offset > 0 { " aria-level=\"$level\"" } else { "" }
+                out.push(if way == "" { "<$tag$lift>" } else { "<$tag dir=\"$way\"$lift>" })
+            }
+            "p" | "li" | "ul" | "ol" | "blockquote" | "td" | "th" => {
                 let way = if two_ways { direction(Bare.of(html[end..closes(html, name, end)].clone()).text) } else { "" }
                 out.push(if way == "" { "<$tag>" } else { "<$tag dir=\"$way\">" })
             }
