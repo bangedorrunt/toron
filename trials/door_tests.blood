@@ -165,14 +165,12 @@ test "a turn that finds nothing waiting still answers with words" { provide { st
 priv fn bot_through(port: u16, key: str, calls: u64) -> str needs { std.sys.Stdio, std.sys.Net, std.sys.Clock } {
     let id = 10u64
     let live = 0u64
-    let ending = 0u64
     for _ in 0..calls {
         let (code, said) = door_asked(port, key, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/list\"}", id) catch { e => return "call $id: ${e.why}" }
         if code == 200 {
             if said == "" || !said.contains("\"turn\"") { return "call $id: empty or wrong answer: $said" }
             live += 1
         } else if code == 503 && said.contains("call turn again") {
-            ending += 1
         } else {
             return "call $id: $code $said"
         }
@@ -182,9 +180,9 @@ priv fn bot_through(port: u16, key: str, calls: u64) -> str needs { std.sys.Stdi
     ""
 }
 
-/// A seat starting anew twenty times while a bot calls without pause: no refused port, no empty
-/// answer, and no word from a door that is ending after a live door has spoken.
-test "a door that starts anew twenty times while a bot calls without pause never shuts the port" { provide { std.sys.Host } {
+/// Twenty seat restarts while a bot calls without pause: when nobody answers it tries again, and
+/// it never hears an empty or a wrong word, nor a word from a door whose seat has gone on.
+test "a bot that tries again when nobody answers gets through twenty restarts, and never an empty or a wrong word" { provide { std.sys.Host } {
     let h = House.new()?
     defer h.end()
     assert h.cmd(["captain", "duet", "outside"]).ok
