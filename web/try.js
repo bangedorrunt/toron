@@ -72,6 +72,8 @@ export async function played(wasm) {
       for (let k = 0; k < 2; k++) { tick(now += 15 * 60_000); goes(8) }
       tick(now = Date.now() - 34_000)
       want(tidepool, 'Move the nightly job off the old queue'); goes(8); want(lantern, 'Queue edits made offline and send them when the connection is back'); goes(24)
+      // A long thread of real words, so paging has room above and below even after a redraw.
+      for (let i = 0; i < 140; i++) tell(lantern, { Ask: { by: 0, epoch: 0, parent: 0, to: 1, kind: { Reply: { choices: [] } }, text: 'A long thread, note ' + i + ': keep the order of edits made while offline.', after: [], plan: false } })
     },
   }
 }
