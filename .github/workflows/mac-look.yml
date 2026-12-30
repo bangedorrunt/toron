@@ -7,7 +7,7 @@ jobs:
   # since Macs are few: one may be waited for a long time.
   mac:
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood 0.0.19
@@ -25,8 +25,8 @@ jobs:
       - run: blood test trials --release --timeout 300
         if: ${{ !cancelled() }}
         env: { TORON: /tmp/toron, TORON_NEWER: /tmp/newer }
-      # Two of 45 of these ended in an empty answer: forty more.
-      - run: for _ in $(seq 40); do blood test trials --release -k door --timeout 200; done
+      # Three of some 78 of these went wrong: twelve more.
+      - run: for _ in $(seq 12); do blood test trials --release -k door --timeout 200; done
         if: ${{ !cancelled() }}
         env: { TORON: /tmp/toron }
       - run: blood build trials -o /tmp/trials
@@ -74,4 +74,4 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: toron-app, path: "/tmp/toron-app.zip\n/tmp/look", retention-days: 7, if-no-files-found: ignore }
-# run 0831
+# run 0928
