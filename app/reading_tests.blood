@@ -133,7 +133,13 @@ priv fn stripped(s: str) -> str {
         out.push(s[i..i + at].clone())
         let start = i + at
         let rest = s[std.num.min(start + 1, s.len())..].clone()
-        let skip = if rest.starts_with("[") { csi_cut(rest) } else if rest.starts_with("]") { osc_cut(rest) } else { 1u64 }
+        let skip = if rest.starts_with("[") { csi_cut(rest) }
+            else if rest.starts_with("]") { osc_cut(rest) }
+            else if rest.len() > 0 && rest.byte(0) >= 0x20 && rest.byte(0) <= 0x2f {
+                let j = 0
+                while j < rest.len() && rest.byte(j) >= 0x20 && rest.byte(j) <= 0x2f { j += 1 }
+                if j < rest.len() && rest.byte(j) >= 0x30 && rest.byte(j) <= 0x7e { j + 1 } else { j }
+            } else { 1u64 }
         i = start + 1 + skip
     }
     let folded = ""
@@ -164,8 +170,8 @@ test "command output colors ANSI spans and keeps no escape bytes" {
     let many = "${std.text.repeat("$esc[31mred$esc[0m ", 2100)}end"
     assert ansi_words(many) == "${std.text.repeat("red ", 2100)}end"
     // Other escapes: CSI, OSC ending with BEL or ESC\\, an unfinished OSC, and a lone ESC.
-    let mess = "$esc[2Kstill $esc]0;a title\u{7}here$esc]8;;https://a.b/c$esc\\ $esc]8;;$esc\\red $esc(B$esc= fine"
-    assert ansi_words(mess) == "still here red B fine"
+    let mess = "$esc[2Kstill $esc]0;a title\u{7}here$esc]8;;https://a.b/c$esc\\ $esc]8;;$esc\\red$esc(B$esc= fine"
+    assert ansi_words(mess) == "still here red fine"
     // An OSC with no end stops at its line; what comes after the line is not lost.
     assert ansi_words("$esc]0;never ended\nnext line") == "\nnext line"
     // A CSI cut off at the end of the string is dropped.
@@ -332,9 +338,12 @@ test "the edge map has previous and next turn buttons and shows what came of eac
     let m = some_said([("First thing", "The lamp is in the shop"), ("Second thing", "Two lamps"), ("Third thing", "All done")])?
     let arrows = view(m).all_of("starrow")
     assert arrows.len() == 2 && arrows[0].attr("aria-label") == .Some("Previous turn") && arrows[1].attr("aria-label") == .Some("Next turn")
-    assert arrows[0].attr("disabled") == .Some("") && arrows[1].on[0].1 == .See("ask 1")
+    assert arrows[0].on[0].1 == .Turn(-1) && arrows[1].on[0].1 == .Turn(1)
+    assert arrows[0].attr("disabled") is .None && arrows[1].attr("disabled") is .None
     let tip = view(m).all_of("tip")[0]
     assert tip.words().contains("First thing") && tip.words().contains("The lamp is in the shop")
+    let marks = some_said([("if a < b and c > d, stop", "Yes"), ("Second", "No")])?
+    assert view(marks).all_of("tip")[0].words().contains("if a < b and c > d, stop")
     m.on(m.key("mod+alt+ArrowUp") ?? .Hush)
     assert m.hand == "turn -1"
 }

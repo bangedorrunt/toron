@@ -17,6 +17,25 @@ export function reads(root, app, move) {
     if (go) { go.focus({ preventScroll: true }); ev.preventDefault() }
     else if (ev.key === 'Escape') { document.activeElement?.blur?.(); ev.preventDefault() }
   }, true)
+  // Held PageUp/PageDown scroll the timeline a page at a time, then keep going while held.
+  let paging = null
+  addEventListener('keydown', ev => {
+    if (ev.key !== 'PageUp' && ev.key !== 'PageDown' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.isComposing) return
+    const chat = $('.chat')
+    if (!chat || chat.scrollHeight <= chat.clientHeight) return
+    const comp = $('.comp textarea'), by = ev.key === 'PageDown' ? 1 : -1
+    const step = Math.max(40, chat.clientHeight - 36 - (comp?.offsetHeight ?? 0))
+    paging = { by, step, from: chat.scrollTop, at: Date.now() }
+    const go = () => {
+      if (!paging || !chat.isConnected) return
+      const held = Date.now() - paging.at
+      chat.scrollTop = paging.from + paging.by * paging.step * Math.min(3, 1 + held / 200)
+      if (held < 400 && (paging.by > 0 ? chat.scrollTop < chat.scrollHeight - chat.clientHeight : chat.scrollTop > 0)) requestAnimationFrame(go)
+    }
+    go(); ev.preventDefault()
+  })
+  addEventListener('keyup', ev => { if (ev.key === 'PageUp' || ev.key === 'PageDown') paging = null })
+  addEventListener('blur', () => { paging = null })
   const smooth = () => move.calm() ? 'auto' : 'smooth'
   const named = name => root.querySelector(`[data-name="${CSS.escape(name)}"]`)
   const OVER = 84 // What the bar over the page hides.
@@ -101,6 +120,16 @@ export const plan_name = title => {
     held()
     const now = root.dataset.hand ?? ''
     if (now !== did) { did = now; const [, what, ...rest] = now.split(' '); does[what]?.(rest.join(' ')) }
+    const chat = $('.chat')
+    if (chat) {
+      const top = chat.getBoundingClientRect().top + OVER, all = [...chat.querySelectorAll('[data-name^="ask "]')]
+      const prev = all.some(n => n.getBoundingClientRect().top < top - 8) || !!$('.earlier')
+      const next = all.some(n => n.getBoundingClientRect().top > top + 8)
+      for (const b of $$('.starrow')) {
+        if (b.getAttribute('aria-label') === 'Previous turn') prev ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')
+        else next ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')
+      }
+    }
     look(); ends()
   }
 

@@ -32,7 +32,7 @@ fn thread_page(m: Model, r: Room, first: u64) -> Vec<Node> {
         el("div", "fade", []).keyed("fade")
         el("div", "fade low", []).keyed("low")
         el("div", "scroll chat", [el("div", "col", rows)]).with("data-of", "${r.who}/${t[0]}").keyed("chat")
-        strokes(m, r, t)
+        strokes(r, t)
         within_bar(m)
         aloud_bar(m)
         el("button", "tail g lit", [icon("arrow-down")]).with("aria-label", "To the end").with("title", "To the end").when("click", .End).keyed("tail")
@@ -89,38 +89,19 @@ fn Model.more_back(mut m: Model) {
     m.earlier = .Some(("${r.who}/${t[0]}", if from > LAST { from - LAST } else { 0 }))
 }
 
-/// Plain words out of a piece of rendered HTML, for a short look at what came of a turn.
-priv fn tip_plain(s: str) -> str {
-    let out = ""
-    let skip = false
-    for c in s.chars() {
-        if c == '<' { skip = true; continue }
-        if c == '>' { skip = false; continue }
-        if !skip { std.text.push_char(mut out, c) }
-    }
-    out
-}
-
 /// Your messages in it, a stroke for each at the edge: what you said and what came of it, and a press goes there.
-fn strokes(m: Model, r: Room, t: Vec<u64>) -> Node {
-    let asks: Vec<u64> = []
+fn strokes(r: Room, t: Vec<u64>) -> Node {
     let rows: Vec<Node> = []
     for a in t {
         if r.job([a]) is .Some(_) || r.world.asks[a].from is .Some(_) || r.step_of(a) is .Some(_) { continue }
-        asks.push(a)
         let said = first_line(r.world.asks[a].text)
-        let answer = first_line(tip_plain(r.end_of(a))).replace("`", "").replace("*", "")
+        let answer = if r.world.asks[a].end is .Paid { said } { first_line(said) } else { "" }
         let preview = if answer.len() > 120 { "${answer[..std.text.floor_char_boundary(answer, 120)]}…" } else { answer.clone() }
         rows.push(el("button", "stroke", [el("i", "", []), el("span", "g thick tip", [words("b", "cut", said), words("span", "cut mute", if preview != "" { preview } else if r.world.open(a) { "at work" } else { "taken back" })])]).with("aria-label", "To: $said").with("data-to", "ask $a").when("click", .See("ask $a")))
     }
     if rows.len() < 2 { return text("") }
-    let here = if m.at is .Thread { room, ask } && room == r.who { ask } else { asks[0] }
-    let at: u64 = 0
-    for i in 0..asks.len() { if asks[i] <= here { at = i } }
-    let top = el("button", "starrow", [icon("chevron-up")]).with("aria-label", "Previous turn")
-    let bottom = el("button", "starrow", [icon("chevron-down")]).with("aria-label", "Next turn")
-    if at > 0 { top = top.when("click", .See("ask ${asks[at - 1]}")) } else { top = top.with("disabled", "") }
-    if at + 1 < asks.len() { bottom = bottom.when("click", .See("ask ${asks[at + 1]}")) } else { bottom = bottom.with("disabled", "") }
+    let top = el("button", "starrow", [icon("chevron-up")]).with("aria-label", "Previous turn").when("click", .Turn(-1))
+    let bottom = el("button", "starrow", [icon("chevron-down")]).with("aria-label", "Next turn").when("click", .Turn(1))
     let all: Vec<Node> = [top]
     for n in move rows { all.push(n) }
     all.push(bottom)

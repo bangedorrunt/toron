@@ -206,6 +206,7 @@ priv fn ansi(s: str) -> Vec<Node> {
     let esc = ""
     let osc = false
     let osc_esc = false
+    let esc2 = false
     for c in s.chars() {
         if osc {
             if osc_esc {
@@ -220,7 +221,12 @@ priv fn ansi(s: str) -> Vec<Node> {
         if esc == "\u{1b}" {
             if c == '[' { esc = "\u{1b}[" }
             else if c == ']' { osc = true; esc = "" }
+            else if c >= ' ' && c <= '/' { esc2 = true; esc = "" }
             else { esc = "" }
+            continue
+        }
+        if esc2 {
+            if c >= '0' && c <= '~' { esc2 = false }
             continue
         }
         if esc.starts_with("\u{1b}[") {
