@@ -61,7 +61,23 @@ export function moves(root, app) {
       if (!over && veil && field?.isConnected) { field.focus({ preventScroll: true }); field = null }
     }
   }
+  // One measured height for the box at the bottom, so the arrow, "aloud", the fade and the room at
+  // the end all stay clear of it whether there is a line above the field or a long one in it.
+  const box_h = () => {
+    const box = document.querySelector('.compose')
+    if (box) document.documentElement.style.setProperty('--compose-h', Math.round(box.getBoundingClientRect().height) + 'px')
+  }
+  let box_seen = null, box_watch = null
+  const watch_box = () => {
+    const box = document.querySelector('.compose')
+    if (box === box_seen) return
+    box_seen = box
+    box_watch?.disconnect()
+    if (box && globalThis.ResizeObserver) { box_watch = new ResizeObserver(box_h); box_watch.observe(box) }
+    box_h()
+  }
   app.drawn = () => {
+    watch_box()
     // How you like it is said on the page itself, where also what lies outside the app takes it from.
     const page = document.documentElement
     for (const k in root.dataset) if (page.dataset[k] !== root.dataset[k]) { page.dataset[k] = root.dataset[k]; if (k === 'vars') page.style.cssText = root.dataset.vars }
@@ -190,6 +206,7 @@ export function moves(root, app) {
     if (f.was === f.value + f.offsetWidth) return
     f.was = f.value + f.offsetWidth
     f.style.height = 'auto'; f.style.height = Math.min(200, f.scrollHeight) + 'px'
+    box_h()
   }
   root.addEventListener('input', ev => { if (ev.target.matches('.comp textarea')) tall(ev.target) })
   // The mark behind the chosen one of a few slides over to the next.
