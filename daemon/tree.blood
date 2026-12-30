@@ -99,16 +99,19 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
     let there = "refs/toron/$remote"
     let tries = 0u64
     loop {
+        clear_own_lock(t.repo)
         let base = git(t.repo, ["rev-parse", t.main.clone()])?
         let is_new = false
         if (try as_you(t.repo, ["fetch", "-q", remote.clone(), "+${t.main}:$there"])) is .Err(Refused { why }) {
+            let path = own_lock(why)
+            if path != "" { return cut_lock(path) }
             if !why.contains("find remote ref") { return "$remote cannot be reached: $why" }
             is_new = true
         }
         let theirs = if is_new { "" } else { git(t.repo, ["rev-parse", there.clone()])? }
         if theirs == base { return "" }
         let both = if is_new { "" } else { (try git(t.repo, ["merge-base", base.clone(), theirs.clone()])).ok() ?? return "main here and on $remote have nothing in common" }
-        if both == base && !is_new { return if t.move_main(base, theirs)? { "" } else { "main moved meanwhile" } }
+        if both == base && !is_new { return t.moves(base, theirs)? }
         let mine = base.clone()
         if both != theirs {
             // Both went on. The two together have to be green like everything else.
@@ -122,12 +125,17 @@ fn Tree.share(t: Tree, mut stuck: Pair) -> str needs { std.sys.Host } fails { Re
             let suite = suite_of(app_home(), t.repo, t.dir, ".toron-check", "check")
             let r = if suite == "" { Ran { ok: true, said: "" } } else { watch_run(t.dir, suite) }
             if machine(r.said) is .Some(why) { return why }
+            // A check that was killed in the middle says nothing about the pair: try it again.
+            if r.cut { return "the check of main here and on $remote was cut off; trying it again" }
             if !r.ok { stuck = Pair { key: "$base $theirs", text: "main here and on $remote are red together: ${r.said}" }; return stuck.text.clone() }
             let _ = git(t.dir, ["commit", "-qa", "--amend", "--allow-empty", "--no-verify", "--no-edit"])?
             mine = git(t.dir, ["rev-parse", "HEAD"])?
-            if !t.move_main(base, mine)? { return "main moved meanwhile" }
+            let moved = t.moves(base, mine)?
+            if moved != "" { return moved }
         }
         if (try as_you(t.repo, ["push", "-q", remote.clone(), "$mine:${t.main}"])) is .Err(Refused { why }) {
+            let path = own_lock(why)
+            if path != "" { return cut_lock(path) }
             // Somebody else pushed while this was on its way: bring what landed on top and push again.
             // A "cannot lock ref" that is a stale lock file is not that: only the "is at ... but expected" race is.
             if (["fetch first", "non-fast-forward"].any({ x => why.contains(x) }) || why.contains("cannot lock ref") && why.contains("but expected")) && tries < 2 { tries += 1; continue }
@@ -148,6 +156,45 @@ fn push_reason(why: str) -> str {
         if reason == "" { reason = one.clone() }
     }
     short(reason.replace("error: ", ""), 120)
+}
+
+/// A lock of our own ref left by a git that was cut off: ours alone, so after a minute take it away.
+fn clear_own_lock(repo: str) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = "$repo/.git/refs/toron"
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if !e.name.ends_with(".lock") { continue }
+        let at = "$dir/${e.name}"
+        let old = std.sys.Fs.stat(at) catch { _ => continue }
+        if std.time.wall_ns() - old.modified.ns > 60_000_000_000 { let _ = try std.sys.Fs.remove(at) }
+    }
+}
+
+/// Which lock on the owner's own git is in the way, if a git was cut off there.
+fn own_lock(why: str) -> str {
+    let prefix = "Unable to create '"
+    for l in why.split("\n") {
+        let i = std.text.find(l, prefix) ?? continue
+        let rest = l[i + prefix.len()..].clone()
+        let end = std.text.find(rest, "'") ?? continue
+        let path = rest[..end].clone()
+        if ["/packed-refs.lock", "/index.lock", "/refs/heads/main.lock"].any({ x => path.ends_with(x) }) { return path }
+    }
+    ""
+}
+
+/// Plain words for a lock on the owner's own git, said once until the file is gone.
+fn cut_lock(path: str) -> str { "Another git left a lock behind: $path. If no git is at work, take the file away and landing goes on." }
+
+/// Moves main from `base` to `commit`, or gives plain words when a lock on the owner's git is in the way.
+fn Tree.moves(t: Tree, base: str, commit: str) -> str needs { std.sys.Process } fails { Refused } {
+    let moved = try { t.move_main(base, commit)? } catch {
+        Refused { why } => {
+            let path = own_lock(why)
+            if path == "" { fail Refused { why } }
+            return cut_lock(path)
+        }
+    }
+    if moved { "" } else { "main moved meanwhile" }
 }
 
 /// The remote that main is kept one with, empty for none.
@@ -172,8 +219,8 @@ priv fn as_you(repo: str, move args: Vec<str>) -> str needs { std.sys.Process } 
 /// A step that did not work, and what it said.
 pub struct Refused { pub why: str }
 
-/// One command's end: whether it was green, and the last of what it said.
-pub struct Ran { ok: bool, said: str }
+/// One command's end: whether it was green, whether it was cut off, and the last of what it said.
+pub struct Ran { ok: bool, said: str, cut: bool = false }
 
 /// Settles the open group, or takes what waits as far as main or back.
 priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, WireError } {
@@ -219,14 +266,11 @@ priv fn Tree.land(t: Tree, r: Round) needs { std.sys.Host } fails { Refused, Wir
             let _ = git(t.dir, ["add", "-u"])?
             let commit = t.seal(r.house, number, v.done)?
             loop {
-                let moved = try t.move_main(base, commit)
-                if moved is .Ok(ok) {
-                    if ok { break }
-                    t.tell(.Ungate)?
-                    return
-                }
+                let moved = t.moves(base, commit)?
+                if moved == "" { break }
+                if moved == "main moved meanwhile" { t.tell(.Ungate)?; return }
                 // It is green: it only waits for you.
-                if moved is .Err(Refused { why }) { t.halt(why)? }
+                t.halt(moved)?
                 std.time.sleep(std.time.seconds(2))
             }
             t.tell(.Landed { commit, done: v.done })?
@@ -434,7 +478,7 @@ fn watch_run(dir: str, line: str) -> Ran needs { std.sys.Host } {
     child.abort()
     let said = masked(plain(std.text.from_utf8_lossy(all.view_of())), dir)
     let cut = if said.len() > 4000 { std.text.floor_char_boundary(said, said.len() - 4000) } else { 0 }
-    Ran { ok: end is .Some(.Code { code: 0 }), said: "$ $line\n${said[cut..]}${if end is .None { "\nis not over after half an hour" } else { "" }}" }
+    Ran { ok: end is .Some(.Code { code: 0 }), cut: end is .Some(.Signal { .. }), said: "$ $line\n${said[cut..]}${if end is .None { "\nis not over after half an hour" } else { "" }}" }
 }
 
 /// `s` without the marks that color a terminal.
