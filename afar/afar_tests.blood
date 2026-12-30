@@ -293,7 +293,7 @@ test "downloading a plan saves its Markdown under a name made from its first wor
     s.b.waits("[...document.querySelectorAll('.card')].some(n => n.innerText.includes('Kế hoạch'))")?
     s.b.press("[...document.querySelectorAll('.card')].find(n => n.innerText.includes('Kế hoạch'))")?
     s.b.waits("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
-    let _ = s.b.js("window.did_download = null; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = async function() { const text = await (await fetch(this.href)).text(); window.did_download = [this.download, text]; return click.call(this) }")?
+    let _ = s.b.js("window.blobs = []; const make = URL.createObjectURL; URL.createObjectURL = function(b) { window.blobs.push(b); return make.call(URL, b) }; window.did_download = null; HTMLAnchorElement.prototype.click = async function() { window.did_download = [this.download, await window.blobs.at(-1).text()] }")?
     s.b.press("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
     s.b.waits("window.did_download")?
     let got = s.b.js("return window.did_download.join('\\u0000')")?
