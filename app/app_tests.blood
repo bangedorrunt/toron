@@ -1161,6 +1161,17 @@ test "words are found inside threads, and a slash offers what can be done from t
     m.on(.Seek("diag"))
     m.on(.Take)
     assert m.draft(.New) == "Use the skill diagrams. " && m.find is .None
+    // `$` offers the skills and commands written for agents; `:name` expands a local skill.
+    m.on(.Draft { to: .New, text: "" })
+    m.on(.Dollar { to: .New })
+    assert m.find is .Some(f) && f.hits.len() == 1 && f.hits[0].name == "Use diagrams"
+    m.on(.Shut)
+    m.on(.Draft { to: .New, text: "Please :diagrams" })
+    m.on(.Skill { to: .New, name: "diagrams" })
+    assert m.draft(.New) == "Please Use the skill diagrams. "
+    m.on(.Draft { to: .New, text: "Cost is $5, time 10:30" })
+    m.on(.Skill { to: .New, name: "nope" })
+    assert m.draft(.New) == "Cost is $5, time 10:30"
     m.on(.Draft { to: .New, text: "/" })
     m.on(.Slash(.New))
     m.on(.Take)

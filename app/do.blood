@@ -252,6 +252,10 @@ pub enum Msg {
     Mention { to: To }
     /// A `/` in an empty field: what can be done from there.
     Slash { to: To }
+    /// `$` in the field offers the skills and commands written for agents.
+    Dollar { to: To }
+    /// `:name` in the field expands a local skill into the prompt.
+    Skill { to: To, name: str }
     Pick { by: i64 }
     Take
     TakeThis { place: Place }
@@ -924,6 +928,17 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Seek(text) => m.seek(text)
         .Mention(to) => { m.files_of(); let next = Find.over(m, ""); next.into = .Some(to); m.find = .Some(next) }
         .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
+        .Dollar(to) => { m.files_of(); m.find = .Some(Find.skills(m, to, "")) }
+        .Skill { to, name } => {
+            let r = m.room_of(m.goes(to.clone()))
+            let all = r.files.clone()
+            for f in all { if told_of(f.clone()) is .Some((what, n)) && what == "skill" && n == name {
+                let draft = m.draft(to.clone())
+                let at = std.text.rfind(draft, ":") ?? draft.len()
+                m.set_draft(to.clone(), "${draft[..at]}Use the skill $name. ")
+                return
+            } }
+        }
         .Pick(by) => if m.find is .Some(f) {
             let to = f.pick.to_i64() + by
             if to >= 0 && to < f.hits.len().to_i64() { let next = f.clone(); next.pick = to.to_u64(); m.find = .Some(next) }

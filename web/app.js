@@ -218,6 +218,10 @@ export function listen(root, app) {
     if (el.tagName === 'TEXTAREA' && ev.data === '@' && /(^|\s)@$/.test(el.value.slice(0, el.selectionStart))) app.event('mention', el)
     // A `/` alone asks what can be done from here.
     if (el.tagName === 'TEXTAREA' && ev.data === '/' && el.value === '/') app.event('slash', el)
+    const before = el.value.slice(0, el.selectionStart)
+    if (el.tagName === 'TEXTAREA' && ev.data === '$' && /(^|\s)\$$/.test(before) && !/^\d/.test(el.value.slice(el.selectionStart))) app.event('dollar', el)
+    const skill = el.tagName === 'TEXTAREA' && ev.data === ' ' && /(?:^|\s):([\w-]+)$/.exec(before)
+    if (skill && app.event('skill', el, skill[1])) ev.preventDefault()
   })
   // A field of the settings counts once you leave it.
   root.addEventListener('change', ev => { if (ev.target.matches('input, textarea')) app.event('change', ev.target, ev.target.value) })

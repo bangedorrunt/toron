@@ -1061,3 +1061,31 @@ test "the Put by list leaves letters and plain Backspace to the field, and ignor
     b.holds(CONTROL, "\u{E003}", 1)?
     b.waits("document.querySelectorAll('.menu.aside .pick').length === 1")?
 } }
+
+test "a large PNG is scaled, the switch turns it off, a GIF goes byte for byte, and HEIC says it cannot be read" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let make = "kind => new Promise(resolve => { const c = Object.assign(document.createElement('canvas'), { width: 3000, height: 1500 }); const x = c.getContext('2d'); x.fillStyle = '#f00'; x.fillRect(0, 0, 3000, 1500); c.toBlob(blob => { window.sent_blob = blob; const d = new DataTransfer(); d.items.add(new File([blob], 'pic.' + kind, { type: 'image/' + kind })); const f = document.querySelector('.comp textarea'); f.focus(); f.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); resolve() }, 'image/' + kind) })"
+    let switch_on = "document.querySelector('[aria-label=\"Resize image attachments\"]')"
+    let _ = b.js("await ($make)('png')")?
+    b.waits("window.got?.type === 'image/png'")?
+    assert b.js("return createImageBitmap(window.got).then(p => p.width + 'x' + p.height)")? == "2000x1000"
+    // The switch on the device turns scaling off.
+    b.press(named("Settings"))?
+    b.press("[...document.querySelectorAll('.setnav .row')].find(e => e.querySelector('.grow').firstChild.data === 'Conversations')")?
+    b.waits(switch_on)?
+    if b.js("return $switch_on.getAttribute('aria-checked')")? == "true" { b.press(switch_on)?; b.waits("$switch_on.getAttribute('aria-checked') === 'false'")? }
+    b.opens("Limit public search")?
+    let _ = b.js("window.got = null; await ($make)('png')")?
+    b.waits("window.got?.type === 'image/png'")?
+    assert b.js("return createImageBitmap(window.got).then(p => p.width + 'x' + p.height)")? == "3000x1500"
+    // A GIF keeps its bytes and movement.
+    let _ = b.js("window.got = null; await ($make)('gif')")?
+    b.waits("window.got?.type === 'image/gif'")?
+    assert b.js("return window.got.size === window.sent_blob.size && window.got.name === 'pic.gif'")? == "true"
+    // An HEIC photo that the browser cannot read is not sent, and says why.
+    let _ = b.js("window.got = null; const d = new DataTransfer(); d.items.add(new File(['not a photo'], 'photo.heic', { type: 'image/heic' })); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
+    b.waits("document.body.innerText.includes('save the photo as JPEG first')")?
+    assert b.js("return window.got === null")? == "true"
+} }

@@ -52,6 +52,7 @@ export async function played(wasm) {
       open() {}
       abort() { clearTimeout(this.over); this.onabort() }
       send(file) {
+        globalThis.got = file
         if (globalThis.keeps) { this.status = 200; this.responseText = `[${file.name}](</example/files/1-${file.name}>)`; this.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 }) }
         this.over = setTimeout(() => this.onload(), globalThis.keeps ?? 0)
       }
