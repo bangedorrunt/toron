@@ -67,27 +67,35 @@ pub fn limits_page(m: Model) -> Node {
     el("div", "took-limits", all)
 }
 
+/// The step a window is at: only a new step (80, 90, 95, 100 %) is news after it was put away.
+priv fn limit_step(w: core.SubWindow) -> u64 {
+    let used = core.limit_percent(w.used)
+    if used >= 100 { 100 } else if used >= 95 { 95 } else if used >= 90 { 90 } else { 80 }
+}
+
 /// What the message box says when a window of the one who gets your words is near or at its end.
 pub fn limits_banner(m: Model, at: core.Runs) -> Node {
-    if m.from != "" || at.harness == "" || m.open.any({ k => k == "limits banner" }) { return text("") }
+    if m.from != "" || at.harness == "" { return text("") }
     let show_used = m.pref("used_limits") == "yes"
     let words_out: Vec<str> = []
-    let near = false
+    let keys: Vec<str> = []
+    let name = if at.account == "" { harness_name(at.harness) } else { "${harness_name(at.harness)} · ${at.account}" }
     for one in m.limits {
         if !of_runs(one, at) { continue }
         for w in one.windows {
             if !core.window_holds(w, m.now, one.at) { continue }
             if w.used < 80 && !w.capped { continue }
-            near = true
-            words_out.push(core.window_words(w, m.now, one.at, show_used))
+            words_out.push("${name} · ${core.window_words(w, m.now, one.at, show_used)}")
+            keys.push("limits banner ${one.harness} ${one.account} ${w.name} ${limit_step(w)} ${w.resets_at}")
         }
     }
-    if !near { return text("") }
-    let name = if at.account == "" { harness_name(at.harness) } else { "${harness_name(at.harness)} · ${at.account}" }
+    if words_out.is_empty() { return text("") }
+    let key = std.text.join(keys, "|")
+    if m.open.any({ k => k == key }) { return text("") }
     el("div", "compose-banner", [
         icon("gauge"),
-        words("span", "grow", "$name: ${std.text.join(words_out, " · ")}"),
+        words("span", "grow", std.text.join(words_out, " · ")),
         btn("Look again", "sm", .LookAgain),
-        el("button", "banner-shut", [icon("x")]).with("aria-label", "Put this away").with("title", "Put this away until the next change").when("click", .Fold("limits banner"))
+        el("button", "banner-shut", [icon("x")]).with("aria-label", "Put this away").with("title", "Put this away until the next step or window").when("click", .Fold(key))
     ]).keyed("limits-banner")
 }

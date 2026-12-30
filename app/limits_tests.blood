@@ -34,7 +34,7 @@ test "what the message box says near its end, and a window that has passed or is
     let m = with_limits(1_100_000)?
     m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":95,\"resets_at\":1800000},{\"name\":\"Weekly\",\"used\":10,\"resets_at\":1000000}]}", "claude", 1_000_000)]
     assert read_all(view(m)).contains("Session: 5% left, resets in 11m") && !read_all(view(m)).contains("Weekly:")
-    assert view(m).all_of("compose-banner").len() == 1 && read_all(view(m)).contains("Claude Code: Session: 5% left")
+    assert view(m).all_of("compose-banner").len() == 1 && read_all(view(m)).contains("Claude Code · Session: 5% left")
     m.limits = [core.SubLimits { harness: "claude", at: 1_000_000, windows: [], status: "probe_failed" }]
     assert view(m).all_of("compose-banner").is_empty()
     m.on(.Go(.Settings { tab: "usage" }))
@@ -151,13 +151,25 @@ test "what stands at the box and beside the thread belongs to the harnesses that
     assert !read_all(view(m)).contains("no subscription limits here")
     // A captain of Claude Code brings its own 91% to the box.
     m.rooms[0].world.seats[1].model = "claude:opus".clone()
-    assert read_all(view(m)).contains("Claude Code: Weekly: 9% left") && view(m).all_of("compose-banner").len() == 1
+    assert read_all(view(m)).contains("Claude Code · Weekly: 9% left") && view(m).all_of("compose-banner").len() == 1
     // The x puts the line away until the next reading.
     let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
     let msg: Option<Msg> = .None
     for (_, one) in shut.on { msg = .Some(one.clone()) }
     m.on(msg ?? .Stay)
     assert view(m).all_of("compose-banner").is_empty()
+    // Readings at the same step (91, 93 %) keep it away; a new step brings it back.
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 93, resets_at: 1_500_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").is_empty()
+    m.limits = [core.SubLimits { harness: "claude", at: 1_100_000, windows: [core.SubWindow { name: "Weekly", used: 95, resets_at: 1_500_000, lasts: 604_800_000 }] }]
+    m.polled("/limits", std.json.encode(m.limits.clone()))
+    assert view(m).all_of("compose-banner").len() == 1
+    // Put it away again; a new window after the reset brings it back at 91 %.
+    let .Some(shut) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Put this away".clone()) }) else { assert false }
+    for (_, one) in shut.on { m.on(one.clone()) }
+    assert view(m).all_of("compose-banner").is_empty()
+    m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000, lasts: 604_800_000 }] }]
     m.polled("/limits", std.json.encode(m.limits.clone()))
     assert view(m).all_of("compose-banner").len() == 1
 }

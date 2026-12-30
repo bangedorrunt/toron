@@ -227,4 +227,9 @@ test "one level more or less thinking by a key, from its own choice on, and neve
         assert m.w().seats[1].model == on
     }
     assert m.key("mod+shift+>") is .None && m.key("mod+shift+<") is .Some(_)
+    m.out = []
+    m.on(m.key("mod+shift+<") ?? .Hush)
+    m.sent(4000)?
+    assert m.w().seats[1].model == "claude:opus#low"
+    assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
 }
