@@ -361,7 +361,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let settled = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     let took = b.js("return window.took.join()")?
     let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
-    assert if (still - at_up).abs() <= 4 && (at_up - settled - page).abs() <= 2 && settled == switched { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, settled $settled, page $page, took $took" } == "ok"
+    assert if (at_up >= still + page - 2 || at_up >= max - 2) && (at_up - settled - page).abs() <= 2 && settled == switched { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, settled $settled, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
     let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
