@@ -112,7 +112,8 @@ test "headings in nested Markdown say their level to a screen reader, never past
     assert alone.contains("<h1>") && !alone.contains("aria-level")
     // A message's own Markdown is nested in the thread, so its headings are lifted there.
     let m = some_said([("# Head", "Done")])?
-    assert stands_there(view(m), { e => e.tag == "h1" && e.attr("aria-level") == .Some("4".clone()) }) is .Some(_)
+    let m = some_said([("# Head", "Done")])?
+    assert m.room_of("1").text_of(0).contains("<h1 aria-level=\"4\">Head</h1>")
 }
 
 test "a markdown fence offers rendered markdown with its frontmatter masked" {
@@ -124,4 +125,9 @@ test "a markdown fence offers rendered markdown with its frontmatter masked" {
     assert plain.split("\n").len() == text.split("\n").len() && !plain.contains("name: skill") && plain.contains("# Skill")
     assert mask_frontmatter("---\na: 1\n") == "---\na: 1\n"
     assert mask_frontmatter("# A\n---\nb\n---\n") == "# A\n---\nb\n---\n"
+}
+
+test "a hidden markdown preview is found and copied once" {
+    let h = html_of("```md\n# Skill\nhello\n```", "", [], "", 3)
+    assert Bare.of(h).text.split("hello").len() == 2 && written_as(h).split("hello").len() == 2
 }
