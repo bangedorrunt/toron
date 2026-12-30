@@ -1,0 +1,251 @@
+/// The core check, tried in made-up t3code repositories of real git.
+namespace beside
+
+const CORE_LIST: str = "| Folder or file | Judgement | Why |
+| --- | --- | --- |
+| apps | rows | container |
+| apps/server | rows | container |
+| apps/server/src | rows | container |
+| apps/server/src/orchestration-v2/ | core | orchestration |
+| apps/server/src/persistence/ | core | persistence |
+| apps/server/src/cli/ | left out | t3code's own installer |
+| apps/web/ | rows | screens |
+| packages | rows | container |
+| packages/contracts/src/ | core | wire contracts |
+| packages/client-runtime/src | rows | container |
+| packages/client-runtime/src/state/ | core | client state |
+| packages/client-runtime/src/*.ts | rows | loose client parts |
+| packages/shared/src | rows | container |
+"
+
+fn core_tmp() -> str needs { std.sys.Process } {
+    let (_, out, _) = core_cmd(["mktemp", "-d", "-p", "/tmp", "corechk-XXXXXX"])
+    out.trim()
+}
+
+fn core_test_git(dir: str, args: Vec<str>) -> (bool, str, str) needs { std.sys.Process } {
+    let argv: Vec<str> = ["git", "-C", dir.clone()]
+    for a in args { argv.push(a.clone()) }
+    core_cmd(argv)
+}
+
+fn core_commit(dir: str, title: str) -> str needs { std.sys.Process } {
+    let _ = core_test_git(dir.clone(), ["add", "-A"])
+    let _ = core_test_git(dir.clone(), ["commit", "-qm", title.clone()])
+    let (_, out, _) = core_test_git(dir.clone(), ["rev-parse", "HEAD"])
+    out.trim()
+}
+
+fn core_write(dir: str, path: str, text: str) needs { std.sys.Fs } {
+    let full = "$dir/$path"
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(full) ?? ".")
+    let _ = try std.sys.Fs.write_atomic(full, std.bytes.of_str(text))
+}
+
+fn core_run(dir: str, script: str) -> (bool, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(["sh", "-c", script.clone()])
+    cmd.cwd = dir.clone()
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return (false, output.stdout.clone(), output.stderr.clone())
+        std.sys.IoError { .. } => return (false, "", "no answer")
+    }
+    (true, out.stdout.clone(), out.stderr.clone())
+}
+
+test "the judged list is read once, longest key wins, and unjudged paths count as core" {
+    let rows = core_rows(CORE_LIST)
+    assert rows.len() == 13
+    assert core_judge(rows.clone(), "apps/server/src/orchestration-v2/Agent.ts").key == "apps/server/src/orchestration-v2/"
+    assert core_judge(rows.clone(), "apps/server/src/cli/install.ts").kind == "left out"
+    assert core_judge(rows.clone(), "packages/client-runtime/src/state/appStore.ts").kind == "core"
+    assert core_judge(rows.clone(), "packages/client-runtime/src/clock.ts").kind == "rows"
+    assert core_judge(rows.clone(), "packages/ brilliant-new/src/x.ts").kind == "unjudged"
+    assert core_is_test("apps/server/src/orchestration-v2/Agent.test.ts")
+    assert !core_is_test("apps/server/src/orchestration-v2/Agent.ts")
+    assert core_judge(rows.clone(), "apps/server/src").kind == "rows"
+    assert core_judge(rows.clone(), "apps/server/src/new-folder/x.ts").kind == "unjudged"
+    assert core_judge(rows.clone(), "apps/new-app/main.ts").kind == "unjudged"
+    assert core_judge(rows.clone(), "packages/shared/src/new-folder/x.ts").kind == "unjudged"
+    assert core_judge(rows.clone(), "packages/client-runtime/src/clock.ts").kind == "rows"
+    let log = "\u{1}\u{1}abc\u{2}fix: a pin — é\0\nA\0apps/server/src/orchestration-v2/one.ts\0\0\u{1}\u{1}def\u{2}feat: rename\0\nR100\0apps/server/src/orchestration-v2/one file'é.ts\0packages/client-runtime/src/state/two.ts\0"
+    let changes = core_parse(log, rows, [])
+    assert changes.len() == 2
+    assert changes[0].folders == ["apps/server/src/orchestration-v2/"] && changes[0].size == 1
+    assert changes[1].folders == ["apps/server/src/orchestration-v2/", "packages/client-runtime/src/state/"]
+    assert changes[1].size == 2
+}
+
+test "made-up t3code: core, rows, left out, new, renamed, deleted, moved out, merge, tests, and answers" { provide { std.sys.Host } {
+    let dir = core_tmp()
+    defer { let _ = core_cmd(["rm", "-rf", dir.clone()]) }
+    let list = "$dir/PARITY-core.md"
+    let answers = "$dir/PARITY-core-answers.md"
+    let parity = "$dir/PARITY.md"
+    let _ = try std.sys.Fs.write_atomic(list, std.bytes.of_str(CORE_LIST))
+    let _ = try std.sys.Fs.write_atomic(parity, std.bytes.of_str("## The list\n\n| It | State | More | In t3code | What stands for it |\n| --- | --- | --- | --- | --- |\n| Pinned | there |  | thread.pin | “a” |\n\n## Only in toron\n"))
+    let _ = try std.sys.Fs.write_atomic(answers, std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n"))
+    let t3 = "$dir/t3"
+    let _ = try std.sys.Fs.make_dir_all(t3.clone())
+    let _ = core_test_git(t3.clone(), ["init", "-qb", "main"])
+    let _ = core_test_git(t3.clone(), ["config", "user.name", "x"])
+    let _ = core_test_git(t3.clone(), ["config", "user.email", "x@x"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.ts", "one\n")
+    let first = core_commit(t3.clone(), "chore: first")
+    // A core change with a title that names no row and does not start with feat.
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.ts", "two\n")
+    let core_id = core_commit(t3.clone(), "fix: keep the thread steady")
+    // Only rows, only left out, only tests, a new unjudged folder, a rename with accents, and a move out of core.
+    core_write(t3.clone(), "apps/web/src/components/a.ts", "one\n")
+    let row_id = core_commit(t3.clone(), "fix: a button")
+    core_write(t3.clone(), "apps/server/src/cli/a.ts", "one\n")
+    let out_id = core_commit(t3.clone(), "fix: installer")
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.test.ts", "test\n")
+    let test_id = core_commit(t3.clone(), "fix: only tests")
+    core_write(t3.clone(), "packages/brand-new/x.ts", "one\n")
+    let new_id = core_commit(t3.clone(), "tidy: a new package")
+    let mv1 = core_run(t3.clone(), "mkdir -p 'apps/server/src/orchestration-v2' && git mv 'apps/server/src/orchestration-v2/a.ts' \"apps/server/src/orchestration-v2/one file'é.ts\"")
+    let rename_id = core_commit(t3.clone(), "refactor: rename with é")
+    let _ = core_run(t3.clone(), "mkdir -p 'apps/server/src/cli' && git mv \"apps/server/src/orchestration-v2/one file'é.ts\" \"apps/server/src/cli/one file'é.ts\"")
+    let moved_id = core_commit(t3.clone(), "refactor: move out of core")
+    let _ = core_test_git(t3.clone(), ["checkout", "-qb", "side"])
+    core_write(t3.clone(), "packages/contracts/src/x.ts", "one\n")
+    let side_id = core_commit(t3.clone(), "feat: side")
+    let _ = core_test_git(t3.clone(), ["checkout", "-q", "main"])
+    let _ = core_test_git(t3.clone(), ["merge", "-q", "--no-ff", "side", "-m", "Merge side into main"])
+    let (_, merge_out, _) = core_test_git(t3.clone(), ["rev-parse", "HEAD"])
+    let merge_id = merge_out.trim()
+    let raw = core_test_git(t3.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"])
+    let parsed = core_parse(raw.1, core_rows(CORE_LIST), [])
+    assert parsed.len() == 9
+    let core_ids: Vec<str> = []
+    for c in parsed { if !c.merge && !c.tests_only && !c.folders.is_empty() { core_ids.push(c.id.clone()) } }
+    assert core_ids.contains(core_id.clone()) && core_ids.contains(new_id.clone()) && core_ids.contains(rename_id.clone()) && core_ids.contains(moved_id.clone())
+    assert !core_ids.contains(row_id.clone()) && !core_ids.contains(out_id.clone()) && !core_ids.contains(test_id.clone())
+    assert parsed.any({ c => c.id == merge_id && c.merge })
+    // Answers are validated by name, and the command's exit follows whether core changes are answered.
+    let _ = try std.sys.Fs.write_atomic(answers, std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $core_id | ask | what to build here |\n"))
+    let (good, bad) = core_answers(std.sys.Fs.read_text(answers) ?? "")
+    assert bad == "" && good.len() == 1 && good[0].kind == "ask"
+    let _ = try std.sys.Fs.write_atomic(answers, std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $core_id | ask |  |\n"))
+    let (_, bad) = core_answers(std.sys.Fs.read_text(answers) ?? "")
+    assert bad.contains("no reason")
+    let _ = try std.sys.Fs.write_atomic(answers, std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $core_id | maybe | a reason |\n"))
+    let (_, bad) = core_answers(std.sys.Fs.read_text(answers) ?? "")
+    assert bad.contains("ask, ours or left out")
+    let _ = try std.sys.Fs.write_atomic(answers, std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $core_id | ask | a |\n| $core_id | ours | b |\n"))
+    let (_, bad) = core_answers(std.sys.Fs.read_text(answers) ?? "")
+    assert bad.contains("twice")
+    assert core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone()).0 == 2
+} }
+
+fn core_is_hex_id(l: str) -> bool {
+    l.len() == 40 && std.bytes.of_str(l).all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' })
+}
+
+/// A second, line-based reader of `git log --name-status -M`, independent of core_parse.
+fn core_simple_reader(t3: str, from: str, to: str) -> Vec<str> needs { std.sys.Process } {
+    let out = core_test_git(t3.clone(), ["log", "--reverse", "--format=%H", "--name-status", "-M", "$from..$to"]).1
+    let covered = ["apps/server/src/orchestration-v2/", "apps/server/src/persistence/", "apps/web/", "packages/contracts/src/", "packages/client-runtime/src/state/"]
+    let left = ["apps/server/src/cli/"]
+    let exact = ["apps", "apps/server", "apps/server/src", "packages", "packages/client-runtime/src", "packages/shared/src"]
+    let ids: Vec<str> = []
+    let id = ""
+    let hit = false
+    for l in out.split("\n") {
+        if core_is_hex_id(l) {
+            if hit { ids.push(id.clone()) }
+            id = l.clone()
+            hit = false
+        } else if l.contains("\t") && !l.starts_with("commit") {
+            for p in l.split("\t")[1..] {
+                let judged = exact.any({ k => k == p }) || covered.any({ k => p.starts_with(k.clone()) }) || left.any({ k => p.starts_with(k.clone()) }) || (p.starts_with("packages/client-runtime/src/") && !p[28..].contains("/") && p.ends_with(".ts"))
+                let core = covered.any({ k => p.starts_with(k.clone()) && k != "apps/web/" })
+                if !judged || core { hit = true }
+            }
+        }
+    }
+    if hit { ids.push(id.clone()) }
+    ids
+}
+
+fn core_named_ids(said: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in said.split("\n") { if core_is_hex_id(l.split(" ")[0]) { out.push(l.split(" ")[0].clone()) } }
+    out
+}
+
+test "a random history loses no core or unjudged change; dropping a folder or renames breaks it" { provide { std.sys.Host } {
+    let dir = core_tmp()
+    defer { let _ = core_cmd(["rm", "-rf", dir.clone()]) }
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(CORE_LIST))
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n"))
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY.md", std.bytes.of_str("## The list\n\n| It | State | More | In t3code | What stands for it |\n| --- | --- | --- | --- | --- |\n| Pinned | there |  | thread.pin | “a” |\n\n## Only in toron\n"))
+    let t3 = "$dir/t3"
+    let _ = try std.sys.Fs.make_dir_all(t3.clone())
+    let _ = core_test_git(t3.clone(), ["init", "-qb", "main"])
+    let _ = core_test_git(t3.clone(), ["config", "user.name", "x"])
+    let _ = core_test_git(t3.clone(), ["config", "user.email", "x@x"])
+    let places = ["apps/server/src/orchestration-v2", "apps/server/src/persistence", "apps/web/src/components", "apps/server/src/cli", "packages/contracts/src", "packages/client-runtime/src/state", "apps/server/src/new-server-folder", "packages/client-runtime/src/new-client-folder", "packages/shared/src/new-shared-folder", "apps/new-app"]
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/start.ts", "one\n")
+    let first = core_commit(t3.clone(), "chore: start")
+    let rng = std.rand.seeded(17)
+    for _ in 0..30u64 {
+        let from = places[rng.below(places.len())]
+        let to = places[rng.below(places.len())]
+        let n = rng.below(3)
+        let title = if rng.below(3) == 0 { "feat: a change" } else { "fix: a change" }
+        if n == 0 {
+            core_write(t3.clone(), "$from/f${rng.below(100)}.ts", "one\n")
+        } else if n == 1 && from != to {
+            let _ = core_run(t3.clone(), "mkdir -p \"$to\" && git mv \"$from/start.ts\" \"$to/start.ts\"")
+        } else {
+            let _ = core_run(t3.clone(), "git mv \"$from\" \"$from-moved\"")
+        }
+        let _ = core_commit(t3.clone(), title)
+    }
+    let second = core_simple_reader(t3.clone(), first.clone(), "HEAD")
+    let (_, said) = core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone())
+    let named = core_named_ids(said)
+    // No core or unjudged change of the random history is missing from what the check names.
+    assert second.all({ x => named.contains(x.clone()) })
+    // And none of what it names is a rows-only or left-out-only change.
+    assert named.all({ x => second.contains(x.clone()) })
+    // Take a folder out of the list: what the list left out is then unjudged and wrongly named as core.
+    let shorter = CORE_LIST.replace("| apps/server/src/cli/ | left out | t3code's own installer |\n", "")
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(shorter))
+    let (_, said) = core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone())
+    let extra = core_named_ids(said)
+    assert !extra.all({ x => second.contains(x.clone()) })
+    // Do not handle renames: a rename that moves core state is then missing.
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(CORE_LIST))
+    let log = core_test_git(t3.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$first..HEAD"]).1
+    let with_renames = core_parse(log.clone(), core_rows(CORE_LIST), [])
+    let without = core_parse(log, core_rows(CORE_LIST), [], false)
+    let (more, less) = (0u64, 0u64)
+    for c in with_renames { more += c.size }
+    for c in without { less += c.size }
+    assert more > less
+} }
+
+test "the core check ends with 0 when all core changes are answered, and with 2 when it cannot look" { provide { std.sys.Host } {
+    let dir = core_tmp()
+    defer { let _ = core_cmd(["rm", "-rf", dir.clone()]) }
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core.md", std.bytes.of_str(CORE_LIST))
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY.md", std.bytes.of_str("## The list\n\n| It | State | More | In t3code | What stands for it |\n| --- | --- | --- | --- | --- |\n\n## Only in toron\n"))
+    let t3 = "$dir/t3"
+    let _ = try std.sys.Fs.make_dir_all(t3.clone())
+    let _ = core_test_git(t3.clone(), ["init", "-qb", "main"])
+    let _ = core_test_git(t3.clone(), ["config", "user.name", "x"])
+    let _ = core_test_git(t3.clone(), ["config", "user.email", "x@x"])
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.ts", "one\n")
+    let first = core_commit(t3.clone(), "chore: start")
+    core_write(t3.clone(), "apps/server/src/orchestration-v2/a.ts", "two\n")
+    let one = core_commit(t3.clone(), "fix: a core change")
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n"))
+    assert core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone()).0 == 1
+    let _ = try std.sys.Fs.write_atomic("$dir/PARITY-core-answers.md", std.bytes.of_str("| Commit | Kind | Why |\n| --- | --- | --- |\n| $one | ours | toron does it its own way |\n"))
+    assert core_report(t3.clone(), first.clone(), "HEAD", false, dir.clone()).0 == 0
+    assert core_report(t3.clone(), "0000000000000000000000000000000000000000", "HEAD", false, dir.clone()).0 == 2
+} }

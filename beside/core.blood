@@ -1,0 +1,195 @@
+/// The core check: every change in t3code's core or in an unjudged folder, named and answered.
+namespace beside
+
+struct CoreRow { key: str, kind: str, why: str }
+struct CoreFile { path: str = "", old: str = "", status: str, key: str, kind: str }
+struct CoreChange { id: str, title: str, files: Vec<CoreFile>, folders: Vec<str>, size: u64, rows: Vec<u64>, merge: bool, tests_only: bool, answer: str = "", answer_why: str = "" }
+struct CoreAnswer { id: str, kind: str, why: str }
+
+/// The judged folders and loose files that `beside T3CODE follow` reads.
+fn core_rows(list: str) -> Vec<CoreRow> {
+    let out: Vec<CoreRow> = []
+    for l in list.split("\n") {
+        if !l.starts_with("| ") || l.starts_with("| Folder") || l.starts_with("| ---") { continue }
+        let c = l.split(" | ")
+        if c.len() < 3 { continue }
+        out.push(CoreRow { key: c[0][2..].trim(), kind: c[1].trim(), why: c[2].trim() })
+    }
+    out
+}
+
+/// Whether a path falls under a key: a folder covers its contents, a loose file only itself.
+fn core_under(path: str, key: str) -> bool {
+    if key.ends_with("/*.ts") {
+        let base = key[..key.len() - 4]
+        return path.starts_with(base) && !path[base.len()..].contains("/") && path.ends_with(".ts")
+    }
+    if key.ends_with("/") { return path.starts_with(key) }
+    path == key
+}
+
+/// The longest matching judgement, or `unjudged`, which counts as core.
+fn core_judge(rows: Vec<CoreRow>, path: str) -> CoreRow {
+    let hit = CoreRow { key: "unjudged", kind: "unjudged", why: "no judgement in PARITY-core.md" }
+    for r in rows {
+        if core_under(path, r.key.clone()) && r.key.len() > hit.key.len() { hit = r.clone() }
+    }
+    hit
+}
+
+fn core_is_test(path: str) -> bool {
+    path.contains(".test.") || path.contains(".spec.") || path.contains("/__tests__/") || path.contains("/test/") || path.starts_with("test/")
+}
+
+/// One line of `PARITY-core-answers.md`, or a refusal by name.
+fn core_answer_line(l: str) -> CoreAnswer {
+    let c = l.split("|")
+    let bad = CoreAnswer { id: "", kind: "", why: "that line is not a whole answer" }
+    if !l.starts_with("|") || c.len() < 5 { return bad }
+    CoreAnswer { id: c[1].trim(), kind: c[2].trim(), why: c[3].trim() }
+}
+
+/// Answers by full commit id, kept in the repository so nobody looks twice.
+fn core_answers(text: str) -> (Vec<CoreAnswer>, str) {
+    let out: Vec<CoreAnswer> = []
+    for l in text.split("\n") {
+        if !l.starts_with("| ") || l.starts_with("| Commit") || l.starts_with("| ---") { continue }
+        let a = core_answer_line(l)
+        if a.id == "" { continue }
+        if a.kind != "ask" && a.kind != "ours" && a.kind != "left out" { return (out, "answer ${a.id} says '${a.kind}': say ask, ours or left out") }
+        if a.why == "" { return (out, "answer ${a.id} has no reason") }
+        if out.any({ x => x.id == a.id }) { return (out, "answer ${a.id} is there twice") }
+        out.push(a)
+    }
+    (out, "")
+}
+
+/// A `-z --name-status -M` log, read one commit at a time with renamed and deleted paths kept.
+fn core_parse(log: str, rows: Vec<CoreRow>, parity: Vec<Row>, renames: bool = true) -> Vec<CoreChange> {
+    let out: Vec<CoreChange> = []
+    for part in log.split("\u{1}\u{1}")[1..] {
+        let tok = part.split("\0")
+        if tok.is_empty() || !tok[0].contains("\u{2}") { continue }
+        let head = tok[0].split("\u{2}")
+        let c = CoreChange { id: head[0].clone(), title: head[1].clone(), files: [], folders: [], rows: [], size: 0, merge: false, tests_only: true }
+        let i = 1u64
+        while i < tok.len() {
+            let s = tok[i].trim()
+            if s == "" { i += 1; continue }
+            if !renames && (s.starts_with("R") || s.starts_with("C")) { i += 2; continue }
+            if s == "A" || s == "M" || s == "D" || s == "T" || s.starts_with("R") || s.starts_with("C") {
+                let old = if s.starts_with("R") || s.starts_with("C") {
+                    i += 1
+                    if i >= tok.len() { break }
+                    tok[i].clone()
+                } else { "" }
+                i += 1
+                if i >= tok.len() { break }
+                let path = tok[i].clone()
+                if old != "" {
+                    let a = core_judge(rows.clone(), old.clone())
+                    c.files.push(CoreFile { path: old.clone(), status: "D", key: a.key.clone(), kind: a.kind.clone() })
+                    if (a.kind == "core" || a.kind == "unjudged") { c.folders.push(a.key.clone()) }
+                }
+                if path != "" {
+                    let b = core_judge(rows.clone(), path.clone())
+                    c.files.push(CoreFile { path: path.clone(), status: s.clone(), key: b.key.clone(), kind: b.kind.clone() })
+                    if (b.kind == "core" || b.kind == "unjudged") { c.folders.push(b.key.clone()) }
+                    if !core_is_test(path.clone()) { c.tests_only = false }
+                }
+                if !core_is_test(old.clone()) && old != "" { c.tests_only = false }
+                c.size += if old != "" { 2 } else { 1 }
+            }
+            i += 1
+        }
+        let (folders, seen): (Vec<str>, Vec<str>) = ([], [])
+        for f in c.folders { if !seen.contains(f.clone()) { seen.push(f.clone()); folders.push(f.clone()) } }
+        c.folders = folders
+        let names = Set.new()
+        let change = Change { id: c.id.clone(), title: c.title.clone(), files: [f.path.clone() for f in c.files], names }
+        c.rows = touches(change, parity.clone())
+        c.merge = c.files.is_empty()
+        out.push(c)
+    }
+    out
+}
+
+fn core_shown(c: CoreChange, show_answered: bool) -> bool {
+    if c.merge || c.tests_only || c.folders.is_empty() { return false }
+    if c.answer != "" { return show_answered }
+    true
+}
+
+fn core_cmd(args: Vec<str>) -> (bool, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return (false, output.stdout.clone(), output.stderr.clone())
+        std.sys.IoError { .. } => return (false, "", "no answer")
+    }
+    (true, out.stdout.clone(), out.stderr.clone())
+}
+
+fn core_git(t3code: str, args: Vec<str>) -> (bool, str, str) needs { std.sys.Process } {
+    let argv: Vec<str> = ["git", "-C", t3code.clone()]
+    for a in args { argv.push(a.clone()) }
+    core_cmd(argv)
+}
+
+/// The core check of `beside T3CODE follow [FROM [TO]] [--answered]`.
+fn core_follow(t3code: str, from: str, to: str, show_answered: bool) -> u8 needs { std.sys.Host } {
+    let (code, said) = core_report(t3code, from, to, show_answered, ".")
+    say(said)
+    code
+}
+
+fn core_report(t3code: str, from: str, to: str, show_answered: bool, home: str) -> (u8, str) needs { std.sys.Host } {
+    let out = ""
+    let list = std.sys.Fs.read_text("$home/PARITY-core.md") ?? ""
+    let rows = core_rows(list)
+    if rows.is_empty() { out.push("could not look: no judged list in PARITY-core.md\n"); return (2, out.clone()) }
+    let (answers, bad) = core_answers(std.sys.Fs.read_text("$home/PARITY-core-answers.md") ?? "")
+    if bad != "" { out.push("refused: $bad\n"); return (2, out.clone()) }
+    let since = if from != "" { from.clone() } else { (std.sys.Fs.read_text("$home/PARITY.md") ?? "").split("`")[1].clone() }
+    let (from_ok, _, _) = core_git(t3code.clone(), ["rev-parse", "--verify", "${since}^{commit}"])
+    let (to_ok, _, _) = core_git(t3code.clone(), ["rev-parse", "--verify", "${to}^{commit}"])
+    if !from_ok || !to_ok {
+        out.push("could not look: no such commit in $t3code\n")
+        return (2, out.clone())
+    }
+    let (_, shallow, _) = core_git(t3code.clone(), ["rev-parse", "--is-shallow-repository"])
+    if shallow.trim() == "true" && from == "" { out.push("could not look: shallow copy without FROM\n"); return (2, out.clone()) }
+    for a in answers {
+        let (one, _, _) = core_git(t3code.clone(), ["rev-parse", "--verify", "${a.id}^{commit}"])
+        if !one { out.push("refused: answer ${a.id} is not in t3code\n"); return (2, out.clone()) }
+    }
+    let (log_ok, log_out, log_err) = core_git(t3code.clone(), ["log", "--reverse", "-z", "--name-status", "-M", "--format=%x01%x01%H%x02%s", "$since..$to"])
+    if !log_ok { out.push("could not look: git says no: ${log_err.trim()}\n"); return (2, out.clone()) }
+    let parity = rows_of(std.sys.Fs.read_text("$home/PARITY.md") ?? "")
+    let changes = core_parse(log_out, rows.clone(), parity)
+    let (unanswered, answered, merges, tests, row_only, left_only) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+    for c in changes {
+        if c.merge { merges += 1; if show_answered { out.push("${c.id} ${c.title} (merge, not counted)\n") }; continue }
+        if c.tests_only { tests += 1; if show_answered { out.push("${c.id} ${c.title} (only tests)\n") }; continue }
+        if c.folders.is_empty() {
+            if c.rows.is_empty() { left_only += 1 } else { row_only += 1 }
+            continue
+        }
+        let a_kind = ""
+        let a_why = ""
+        for one in answers { if one.id == c.id { a_kind = one.kind.clone(); a_why = one.why.clone() } }
+        if a_kind != "" {
+            answered += 1
+            if !show_answered { continue }
+        } else { unanswered += 1 }
+        let unjudged = c.folders.any({ f => f == "unjudged" })
+        out.push("${c.id} ${c.title}\n")
+        out.push("    core: ${std.text.join(c.folders.clone(), ", ")} (${c.size} files)${if c.rows.is_empty() { "" } else { ", rows: ${c.rows.len()}" }}${if unjudged { ", unjudged" } else { "" }}\n")
+        if a_kind != "" { out.push("    $a_kind: $a_why\n") }
+    }
+    out.push("\n$unanswered core changes without an answer, $answered answered, $merges merges, $tests only tests, $row_only only rows, $left_only only left out.\n")
+    out.push("beside $t3code follow $since $to --answered    shows the answered ones too\n")
+    out.push("Answer in PARITY-core-answers.md: | FULL-ID | ask | reason |, | FULL-ID | ours | reason |, or | FULL-ID | left out | reason |\n")
+    (if unanswered > 0 { 1 } else { 0 }, out)
+}
