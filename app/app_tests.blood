@@ -79,6 +79,15 @@ test "what you start goes to the captain, opens, and shows at the side" {
     m.on(.New)
     m.on(.Leaf { to: .New, by: -1 })
     assert m.draft(.New) == "Make it fast. And cheap too."
+    // The button "Who gets this" shows the captains of every project, and picks one.
+    let .Some(pick) = stands_there(view(m), { e => e.attr("title") == .Some("Who gets this") }) else { assert false }
+    let msg: Option<Msg> = .None
+    for (_, one) in pick.on { if one is .Menu(.Who) { msg = .Some(one.clone()) } }
+    assert msg is .Some(.Menu(.Who))
+    m.on(msg ?? .Stay)
+    assert m.says("captain of lantern")
+    m.on(.Who { room: "1", seat: 1 })
+    assert m.at == .Home { room: "1", seat: 1 }
 }
 
 test "nothing goes out before the project is there, and what did not arrive comes back" {
@@ -231,6 +240,27 @@ test "a digit answers what needs you here, and only once you can have read it" {
     assert m.w().asks[1].end == .Paid("a database") && m.waiting() == 0
 }
 
+test "when several questions wait in one thread, each says which of how many it is and a pick moves the digit key to the next" {
+    let m = started("Pick a store")?
+    let epoch = m.wakes(1)
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["Yes", "No"] }, text: "First choice?", after: [] })
+    m.log("1", 4000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: .Reply { choices: ["Yes", "No"] }, text: "Second choice?", after: [] })
+    m.on(.Go(ASKED))
+    assert m.says("1 of 2") && m.says("2 of 2")
+    m.shown()
+    m.read()
+    let .Some(first) = m.key("1") else { assert false; return }
+    m.on(first)
+    m.sent(6000)?
+    assert m.w().asks[1].end == .Paid("Yes") && m.w().asks[2].end is .Open
+    m.shown()
+    m.read()
+    let .Some(second) = m.key("2") else { assert false; return }
+    m.on(second)
+    m.sent(7000)?
+    assert m.w().asks[2].end == .Paid("No")
+}
+
 test "your own words answer what was asked last, or go to the captain while it works, or go on after it" {
     let m = started("Pick a store")?
     let here: To = .Thread { room: "1", ask: 0 }
@@ -299,6 +329,36 @@ test "a plan waits for you, and can lose a part before it starts" {
     m.on(.Start { room: "1", ask: 0 })
     m.sent(4000)?
     assert !m.w().asks[0].held && m.w().open(1) && !m.w().open(2) && m.says("0 of 1 done")
+}
+
+priv fn plan_act(n: Node, label: str) -> Option<Msg> {
+    match n {
+        .Text(_) => .None
+        .El(e) => {
+            if e.attr("aria-label") == .Some(label.clone()) && !e.on.is_empty() { return .Some(e.on[0].1.clone()) }
+            for k in e.kids { let found = plan_act(k, label); if found is .Some(_) { return found } }
+            .None
+        }
+    }
+}
+
+test "a plan can be copied and downloaded as Markdown" {
+    let m = started()?
+    m.on(.Plan)
+    m.types(.New, "Café Résumé Plan")
+    m.sent(2000)?
+    let epoch = m.wakes(1)
+    let work = core.Kind.Work { check: "make test", review: false }
+    for t in ["Keep edits in a queue", "Paint it blue"] { m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: work.clone(), text: t.clone(), after: [] }) }
+    m.log("1", 3100, .TurnEnd { seat: 1, epoch })
+    assert plan_act(view(m), "Copy plan as Markdown") is .Some(_) && plan_act(view(m), "Download plan as Markdown") is .Some(_)
+    let .Some(copy) = plan_act(view(m), "Copy plan as Markdown") else { assert false; return }
+    m.on(copy)
+    assert m.copies.starts_with("Plan: ") && m.copies.contains("1. Keep edits in a queue") && m.copies.contains("2. Paint it blue")
+    assert m.copies.contains("done when this passes: make test") && m.copies.ends_with("\n")
+    let .Some(down) = plan_act(view(m), "Download plan as Markdown") else { assert false; return }
+    m.on(down)
+    assert m.root("data-hand").contains("download Plan: Café Résumé Plan\n") && m.root("data-hand").contains("1. Keep edits in a queue")
 }
 
 test "something like a key stays out: of what is sent, of this browser, and by name in the words" {
@@ -435,6 +495,12 @@ test "a finished thread is seen once you look, put away by hand, and back with s
     assert m.says("Done")
     m.on(.Go(ASKED))
     assert m.marks()? == core.Mark { key: "1/0", value: "seen 0" }
+    // Marking it as not seen again clears that mark.
+    m.out = []
+    for d in m.deeds(ASKED) { if d.name == "Not seen yet" { m.on(d.msg.clone()) } }
+    assert m.out.any({ o => o.path == "mark" && (o.body ?? "").contains("\"key\":\"1/0\",\"value\":\"\"") })
+    m.on(.Go(ASKED))
+    assert m.marks()? == core.Mark { key: "1/0", value: "seen 0" }
     m.on(.Away { room: "1", ask: 0, on: true })
     let marked = state(["lantern"])
     marked.marks = [m.marks()?]
@@ -491,6 +557,11 @@ test "the finder goes where it says, does what it says, and only then" {
     m.sent(3000)?
     find(mut m, "let ada go on")
     assert m.out.any({ o => o.body == .Some("{\"Uncap\":{\"seat\":1}}") })
+    m.rooms[0].files = ["src/a.rs"]
+    find(mut m, "a.rs")
+    assert m.at == .File { room: "1", path: "src/a.rs" }
+    find(mut m, "lantern")
+    assert m.at == .Agents { room: "1" }
 }
 
 test "an @ names what is picked and leaves you where you were" {
@@ -506,6 +577,12 @@ test "an @ names what is picked and leaves you where you were" {
     m.on(.Mention(.New))
     m.on(.TakeThis(ASKED))
     assert m.draft(.New) == "After ask 0 "
+    // An agent is named by its own name, not by a thread number.
+    m.on(.Draft { to: .New, text: "Tell @" })
+    m.on(.Mention(.New))
+    m.on(.Seek("bo"))
+    m.on(.Take)
+    assert m.draft(.New) == "Tell bo " && m.at == .Home { room: "1", seat: 1 } && m.find is .None
 }
 
 test "any file can be found and shown" {
@@ -567,9 +644,12 @@ test "the feed goes on where it broke off" {
 
 test "the thread you were in is there again after the page was closed" {
     let m = started("Make it fast")?
+    let to = To.Thread { room: "1", ask: 0 }
+    m.on(.Draft { to: to.clone(), text: "Not yet sent" })
     let again = Model {}
     again.again(m.keep())
     assert again.at == ASKED && again.says("Coming")
+    assert again.draft(to) == "Not yet sent"
     assert again.feed("0 ${std.json.encode(state(["lantern"]))}") && again.at == ASKED
     assert again.feed("0 ${std.json.encode(state([]))}") && again.at is .Home { .. }
 }
@@ -613,8 +693,23 @@ test "marks show how they will read while you type, plain words do not" {
     let m = started()?
     m.on(.Draft { to: .New, text: "just words" })
     assert !read_all(view(m)).contains("<p>just words")
+    assert view(m).all_of("preview md").is_empty()
     m.on(.Draft { to: .New, text: "with `code`" })
-    assert m.says("<code>code</code>")
+    assert m.says("<code>code</code>") && view(m).all_of("preview md").len() == 1
+    // The switch in the writing settings takes the preview away and brings it back.
+    m.on(.Go(.Settings { tab: "write" }))
+    let .Some(sw) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Show how it will read".clone()) }) else { assert false }
+    let flip: Option<Msg> = .None
+    for (_, msg) in sw.on { if msg is .Put { .. } { flip = .Some(msg.clone()) } }
+    assert flip is .Some(_)
+    m.on(flip ?? .Stay)
+    m.on(.New)
+    assert m.draft(.New) == "with `code`" && view(m).all_of("preview md").is_empty()
+    m.on(.Go(.Settings { tab: "write" }))
+    let .Some(sw) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Show how it will read".clone()) }) else { assert false }
+    for (_, msg) in sw.on { if msg is .Put { .. } { m.on(msg.clone()) } }
+    m.on(.New)
+    assert view(m).all_of("preview md").len() == 1 && m.says("<code>code</code>")
 }
 
 test "a phone is let in by a code that runs out" {
@@ -757,15 +852,28 @@ test "words wait their turn when you want that, and may be said at once after al
     m.on(.Go(ASKED))
     let _ = m.wakes(1)
     let to = To.Thread { room: "1", ask: 0 }
+    // The choice stands in the writing settings; by default words reach the working turn at once.
+    m.on(.Go(.Settings { tab: "write" }))
+    assert press_word(mut m, "Reaches it at once")
+    m.on(.Go(ASKED))
+    m.on(.Draft { to: to.clone(), text: "Right now" })
+    assert m.press_field("Enter")
+    m.sent(4000)?
+    assert m.w().asks[1].parent == .Some(0) && m.w().asks[1].text == "Right now"
+    m.on(.Go(.Settings { tab: "write" }))
+    assert press_word(mut m, "Waits its turn")
+    m.on(.Go(ASKED))
     m.on(.Draft { to: to.clone(), text: "And then goodbye" })
     m.out = []
-    m.on(.Other(to))
+    assert m.press_field("Enter")
     m.sent(5000)?
-    assert m.w().asks[1].parent is .None && m.w().asks[1].after == [0] && m.says("Waits its turn") && m.rooms[0].threads().len() == 1
+    assert m.w().asks[2].parent is .None && m.w().asks[2].after == [0] && m.says("Waits its turn") && m.rooms[0].threads().len() == 1
     m.out = []
-    m.on(.Now { room: "1", ask: 1 })
+    // Cmd or Ctrl and Enter does the other way from what the setting holds.
+    m.on(.Draft { to: to.clone(), text: "And then goodbye" })
+    assert m.press_field("mod+Enter")
     m.sent(6000)?
-    assert m.w().asks[1].end is .Dropped(_) && m.w().asks[2].parent == .Some(0) && m.w().asks[2].text == "And then goodbye"
+    assert m.w().asks[3].parent == .Some(2) && m.w().asks[3].after.is_empty() && m.w().asks[3].text == "And then goodbye"
 }
 
 test "a finished thread goes out of the way after as long as you said, unless you brought it back" {
@@ -778,6 +886,11 @@ test "a finished thread goes out of the way after as long as you said, unless yo
     assert m.feed("0 ${std.json.encode(s)}") && m.says("Say hello")
     m.now = 4000 + 86_400_001
     assert !m.says("Say hello") && m.says("Put away")
+    // A pinned thread stays even when auto-away would take it.
+    s.marks.push(core.Mark { key: "1/0/pin", value: "yes" })
+    assert m.feed("0 ${std.json.encode(s)}") && m.says("Say hello")
+    s.marks.retain({ x => x.key != "1/0/pin" })
+    assert m.feed("0 ${std.json.encode(s)}") && !m.says("Say hello")
     s.marks.push(core.Mark { key: "1/0", value: "kept 0" })
     assert m.feed("0 ${std.json.encode(s)}") && m.says("Say hello")
     s.marks.push(core.Mark { key: "1/0/later", value: "${m.now + 1000}" })
@@ -1053,6 +1166,22 @@ test "words are found inside threads, and a slash offers what can be done from t
     m.on(.Seek("rele"))
     m.on(.Take)
     assert m.out[m.out.len() - 1].body is .Some(b) && b.contains("Start")
+    // An automation is picked from the slash menu, not just named on the page.
+    m.on(.Draft { to: .New, text: "/" })
+    m.on(.Slash(.New))
+    m.on(.Seek("As an automation"))
+    m.on(.Take)
+    let .Some(plot) = m.plot.clone() else { assert false }
+    assert m.find is .None && m.at is .Routine { room: "1", id: .None } && plot.line == "0 9 * * 1-5"
+    // A project's own act is picked the same way, and is sent to that project.
+    m.marked([("1/set/acts", "=Build the docs: make docs")])
+    m.on(.New)
+    m.on(.Draft { to: .New, text: "/" })
+    m.on(.Slash(.New))
+    m.on(.Seek("Build the docs"))
+    m.out = []
+    m.on(.Take)
+    assert m.out.any({ o => o.path == "p/1/act" && o.body == .Some("Build the docs") })
 }
 
 test "a harness with more than one account shows them where a model is chosen" {
@@ -1070,6 +1199,47 @@ test "a harness with more than one account shows them where a model is chosen" {
     assert core.bare("claude@work:opus#high") == "claude@work:opus" && core.account_in(kept, "work") == "CLAUDE_CONFIG_DIR=~/.claude-work\nX=1"
     m.log("1", 9000, .Lead { seat: .Some(1), post: core.Post { name: "ada", model: "claude@work:opus" } })
     assert m.says("work") && !m.says("claude@work")
+    // Search, stars, hidden models and names you gave yourself stand in the same menu.
+    let s = state(["lantern"])
+    s.marks = [
+        core.Mark { key: "set/claude/accounts", value: "=$kept" },
+        core.Mark { key: "set/claude/star", value: "=opus" },
+        core.Mark { key: "set/claude/hide", value: "=haiku" },
+        core.Mark { key: "set/claude/more", value: "=my-model" }
+    ]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let slot = Slot.Seat { room: "1", seat: 1, field: "model" }
+    m.hubs[0].lists = []
+    m.on(.Runs(slot.clone()))
+    let asks = m.out.clone()
+    for o in asks {
+        if (o.body ?? "").contains("\"harness\":\"claude\"") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [core.Model { id: "opus", name: "Opus 9" }, core.Model { id: "sonnet", name: "Sonnet 9" }, core.Model { id: "haiku", name: "Haiku 9" }], why: "" })) }
+        else if (o.body ?? "").contains("Models") { m.reply(o.id, true, std.json.encode(core.Done.Models { models: [], why: "" })) }
+    }
+    assert m.menu is .Some(.Runs)
+    assert m.says("Starred")
+    assert m.says("Opus 9")
+    assert !m.says("Haiku 9")
+    assert m.says("my-model")
+    m.on(.Sift("son"))
+    let shown = m.runs_shown(slot.clone())
+    assert m.says("Sonnet 9") && shown.any({ x => x.contains("sonnet") }) && !shown.any({ x => x.contains("opus") })
+    m.on(.Sift("zzz"))
+    assert m.says("Use “zzz”")
+    m.on(.Sift(""))
+    // A hidden model is still named on the harness's page, where the eye can bring it back.
+    m.hubs[0].old = true
+    let again = state(["lantern"])
+    again.marks = s.marks.clone()
+    m.set_state("", again)
+    for o in m.out.clone() { if (o.body ?? "").contains("Have") { m.reply(o.id, true, std.json.encode(core.Done.Here { name: "studio", harnesses: ["claude", "opencode", "pi"], panes: [], github: true })) } }
+    m.on(.Go(.Settings { tab: "agents" }))
+    let .Some(card) = stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).contains("Claude Code") && e.attr("aria-expanded") is .Some(_) }) else { assert false }
+    let fold: Option<Msg> = .None
+    for (_, msg) in card.on { if msg is .Fold { .. } { fold = .Some(msg.clone()) } }
+    assert fold is .Some(_)
+    m.on(fold ?? .Stay)
+    assert read_all(view(m)).contains("Haiku 9") && view(m).all_of("mline off").len() == 1
 }
 
 test "an automation can wait for something on GitHub, and says what it does with strangers" {
@@ -1124,6 +1294,12 @@ test "who is there, who comes back, whom you sent away, and whose machine is" {
     let w = core.World.new()
     let _ = w.step(.Lead { seat: .None, post: core.Post { name: "eve", model: "claude" } })
     assert m.feed("far/1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    // One list holds the threads of this machine and of the one reached, side by side.
+    let far = core.World.new()
+    let _ = far.step(.Lead { seat: .None, post: core.Post { name: "eve", model: "claude" } })
+    let _ = far.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "From far", after: [] })
+    assert m.feed("far/1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: far })}")
+    assert m.row_places().contains(.Thread { room: "1", ask: 0 }) && m.row_places().contains(.Thread { room: "far/1", ask: 0 })
     m.on(.Go(.Agents { room: "far/1" }))
     assert m.says("eve") && m.says("restoring") && !m.says("away: far")
     s.machines = [core.Reached { label: "far", stand: .No("it does not answer"), away: true }]

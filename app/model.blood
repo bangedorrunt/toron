@@ -107,6 +107,10 @@ pub enum Place {
 @derive(Eq, Copy)
 pub enum Tab { Crew, Changes, Files, Mail, Panes }
 
+/// One subscription line put away by its owner, until its step changes or the window ends anew.
+@derive(Eq, std.Json)
+pub struct LimitsShut { pub harness: str, pub account: str, pub name: str, pub step: u64, pub until: i64 }
+
 /// Where words you type go.
 @derive(Eq, std.Json)
 pub enum To {
@@ -311,6 +315,9 @@ pub struct Model {
     coming: Option<(str, str)> = .None
     /// A thread you just began: its project and your words.
     coming_thread: Option<(str, str)> = .None
+    /// What is left of the owner's subscriptions, read from the daemon's memory, never from the log.
+    pub limits: Vec<core.SubLimits> = []
+    pub limits_shut: Vec<LimitsShut> = []
     pub out: Vec<Out> = []
     asked: Vec<(u64, About)> = []
     next: u64 = 1
@@ -354,6 +361,8 @@ priv enum About {
     Minded { name: str, how: str, busy: bool }
     /// A recipe was kept.
     Kept { room: str }
+    /// What is left of a harness's subscription; `look` when a hand pressed "Look again".
+    Limits { look: bool }
     Any
 }
 
@@ -616,7 +625,12 @@ fn Model.look(mut m: Model) {
 }
 
 /// The page comes into sight, or goes out of it.
-pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; m.look() }
+pub fn Model.sight(mut m: Model, on: bool) { m.hidden = !on; if on { m.look_limits() }; m.look() }
+
+/// Asks once every five minutes, only when somebody looks, on the owner's own device.
+fn Model.look_limits(mut m: Model) {
+    if m.from == "" && !m.hidden && m.hubs[0].state is .Some(_) && m.due("/limits", 300_000) { m.send("/limits", .None, .Limits { look: false }) }
+}
 
 /// Says that `t` is seen or put away, until something new is asked in it: empty when neither.
 fn Model.mark(m: Model, r: Room, t: Vec<u64>) -> str {
@@ -700,7 +714,11 @@ pub fn Model.polls(mut m: Model) -> Vec<str> {
 }
 
 /// What is over in room `i` since the last line.
-priv fn Model.overs(mut m: Model, i: u64) { for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) } }
+priv fn Model.overs(mut m: Model, i: u64) {
+    let had = m.dones.len()
+    for text in m.rooms[i].told.over(m.rooms[i].world) { m.dones.push([m.rooms[i].name.clone(), text.clone()]) }
+    if m.dones.len() > had { m.look_limits() }
+}
 
 /// Whether `path` was not asked for in a while; it is now.
 priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
@@ -711,6 +729,10 @@ priv fn Model.due(mut m: Model, path: str, every: i64 = 10_000) -> bool {
 }
 
 pub fn Model.polled(mut m: Model, path: str, text: str) {
+    if path == "/limits" || path == "/limits/look" {
+        if (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
+        return
+    }
     if path.ends_with("/world?seal") {
         let said = text.split(" ")
         for i in 0..m.rooms.len() {
@@ -852,7 +874,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         m.sends()
         return
     }
-    if !ok { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
+    if !ok && !(about is .Limits { look: false }) { m.word = if text == "" { "toron does not answer. Try again in a moment." } else { text.clone() } }
     // The machine it is for sleeps, or cannot be reached.
     if ok && text == "kept" { m.word = "It gets there as soon as that machine can be reached." }
     match about {
@@ -905,6 +927,7 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) 
         }
         .Servers(room) => { m.trying = ""; m.tried_in = room.clone(); m.tried = if ok { std.json.decode<Vec<core.Tried>>(text) ?? [] } else { [] } }
         .Invite => if ok { m.invite = (try std.json.decode<core.Invited>(text)).ok() } else { m.dialog = .None }
+        .Limits { .. } => if ok && (try std.json.decode<Vec<core.SubLimits>>(text)) is .Ok(all) { m.limits = all }
         .Any => {}
     }
 }
@@ -1235,6 +1258,7 @@ pub fn Model.shown(mut m: Model) {
     if top != m.top { m.top = top; m.top_at = m.now }
     // One that you put off and that is back has been seen now, and stays.
     if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room); if r.thread(ask) is .Some(t) && m.woke(r, t) is .Some(_) { let (hub, key) = (r.hub.clone(), "${r.id}/${t[0]}/later"); m.remember(hub, key, "") } }
+
 }
 
 /// Has the app of `hub` keep a note, which counts here from now on.

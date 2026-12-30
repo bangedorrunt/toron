@@ -70,7 +70,7 @@ fn agents_page(m: Model, r: Room) -> Vec<Node> {
         if r.held(s) { acts.push(btn("Let it go on", "sm", .Resume { room: r.who.clone(), seats: [s] })) }
         else if one.away { acts.push(btn("Call back", "sm", .Resume { room: r.who.clone(), seats: [s] })) }
         else if !r.world.duties(s).is_empty() { acts.push(btn("Stop", "sm", .Stop { room: r.who.clone(), seats: [s] })) }
-        else if !(one.at is .Capped) { acts.push(btn("Send away", "sm", .Dismiss { room: r.who.clone(), seat: s })) }
+        else if !(one.at is .Capped { .. }) { acts.push(btn("Send away", "sm", .Dismiss { room: r.who.clone(), seat: s })) }
         if one.of is .None && !(one.role is .Captain) && r.world.duties(s).is_empty() { acts.push(btn("Let go", "sm", .Leave { room: r.who.clone(), seat: s })) }
         if one.role is .Captain { acts.push(btn("Settings", "sm", .Go(.Captain { room: r.who.clone(), seat: s }))) }
         rows.push(set_line(one.name, "$role · ${m.on_words(r, if one.runs == "" { one.model } else { one.runs })} · $what", el("span", "btns", acts)).keyed("s$s"))

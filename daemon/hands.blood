@@ -223,7 +223,7 @@ priv fn House.watch_questions(mut h: House, now: i64) needs { std.sys.Fs } fails
         // Its time runs while it could be answered, and yours does not run.
         // Nor does the time of an agent whose limit opens again: what others can do is moved, and the rest
         // waits for that. Who is in another project may be on a machine that sleeps.
-        if to == core.YOU || h.world.seats[to].at is .Capped || !h.world.ready(a) { continue }
+        if to == core.YOU || h.world.seats[to].at is .Capped { .. } || !h.world.ready(a) { continue }
         let at = now
         for x in h.hands.asked { if x.0 == a && x.1 == to { at = x.2 } }
         let late = if h.world.asks[a].kind is .Trial { TRIAL_MS } else if h.world.elsewhere(to) { 86_400_000 } else { LATE_MS }

@@ -54,7 +54,8 @@ pub enum At {
     /// Between turns, with nothing it could do.
     Idle
     /// Out of allowance until the provider says otherwise.
-    Capped
+    /// Out of allowance, carrying when its limit opens (0 when held or not told).
+    Capped { opens: i64 }
     /// Replaced. It owes nothing and nothing it says counts.
     Gone
 }
@@ -465,14 +466,17 @@ pub fn World.listens(w: World, seat: u64) -> bool { w.seats[seat].at is .Idle &&
 pub fn World.arrives(w: World, seat: u64) -> bool { w.seats[seat].at is .Called && w.duties(seat).is_empty() }
 
 /// Whether you stopped `seat`.
-pub fn World.held(w: World, seat: u64) -> bool { w.seats[seat].at is .Capped && w.seats[seat].until == HELD }
+/// When this seat's limit opens, carried by its state while it stands at that limit.
+pub fn World.opens(w: view World, seat: u64) -> i64 { match w.seats[seat].at { .Capped { opens } => opens, _ => 0 } }
+
+pub fn World.held(w: World, seat: u64) -> bool { w.seats[seat].at is .Capped { .. } && w.seats[seat].until == HELD }
 
 /// Whether `model` gives nobody anything now.
 fn World.shut(w: World, model: str) -> bool { w.shut_until(model) is .Some(_) }
 priv fn World.shut_until(w: World, model: str) -> Option<i64> {
     for s in w.seats {
         if s.until == HELD || s.at is .Gone { continue }
-        if s.at is .Capped && bare(if s.stood { s.stand } else { s.model }) == bare(model) || s.stood && bare(s.model) == bare(model) { return .Some(s.until) }
+        if s.at is .Capped { .. } && bare(if s.stood { s.stand } else { s.model }) == bare(model) || s.stood && bare(s.model) == bare(model) { return .Some(s.until) }
     }
     .None
 }
@@ -958,6 +962,7 @@ priv fn World.ungate(mut w: World) {
 }
 
 /// Changes the world by one thing that happened, or refuses it and changes nothing.
+/// Changes the world by one thing that happened, or refuses it and changes nothing.
 pub fn World.step(mut w: World, x: In) -> Option<No> {
     match x {
         .Join { name, role, model } => {
@@ -1049,10 +1054,10 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             // Two may see the same end.
             if seat == YOU || w.seats[seat].at is .Off { return .Some(.NotNow) }
             // Whoever owes something comes back all the same.
-            if w.duties(seat).is_empty() && !(w.seats[seat].at is .Capped) { w.seats[seat].away = quit; w.seats[seat].why = why.clone() }
+            if w.duties(seat).is_empty() && !(w.seats[seat].at is .Capped { .. }) { w.seats[seat].away = quit; w.seats[seat].why = why.clone() }
             let mid = w.seats[seat].at is .Called | .Busy && !w.arrives(seat)
             // Out of allowance it stays, whatever becomes of the process.
-            if !(w.seats[seat].at is .Capped) { w.seats[seat].at = .Off }
+            if !(w.seats[seat].at is .Capped { .. }) { w.seats[seat].at = .Off }
             w.seats[seat].ear = false
             for a in w.duties(seat) { w.asks[a].told = false }
             if mid {
@@ -1094,7 +1099,7 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if !back && !w.duties(seat).is_empty() { return .Some(.OpenWork) }
             w.seats[seat].away = !back
             // Out of allowance or stopped by you it stays, there or not.
-            if back || w.seats[seat].at is .Capped { return .None }
+            if back || w.seats[seat].at is .Capped { .. } { return .None }
             w.seats[seat].at = .Off
             w.seats[seat].ear = false
             w.seats[seat].why = ""
@@ -1103,11 +1108,15 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
             if w.live(seat, epoch) is .Some(no) { return .Some(no) }
             if seat == YOU { return .Some(.NotNow) }
             // You stopped it, and what its process still says on its way out changes nothing about that.
-            if w.held(seat) { return .Some(.NotNow) }
+            // You may also give this seat back its own reset, so the daemon wakes it without your page.
             let one = w.seats[seat].clone()
+            let had = match one.at { .Capped { opens } => opens, _ => 0 }
+            if w.held(seat) && (until == HELD || had <= 0 || until != had) { return .Some(.NotNow) }
             // What stood in may be spent after its own opened again: then its own goes on.
             let own = until != HELD && one.stand != "" && !one.stood
-            w.seats[seat].at = if own { .Off } else { .Capped }
+            // The state carries when the limit opens, so nothing can forget it on the way out.
+            let opens = if until != HELD { until } else { had }
+            w.seats[seat].at = if own { .Off } else { .Capped { opens } }
             if own { for a in w.duties(seat) { w.asks[a].told = false } }
             if own && one.runs != one.stand { w.seats[seat].stood = true }
             // With both spent, whichever opens first.
@@ -1117,17 +1126,17 @@ pub fn World.step(mut w: World, x: In) -> Option<No> {
         }
         .Uncap(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
-            if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped) && !w.seats[seat].stood { return .Some(.NotNow) }
+            if w.seats[seat].at is .Gone || !(w.seats[seat].at is .Capped { .. }) && !w.seats[seat].stood { return .Some(.NotNow) }
             w.seats[seat].stood = false
             w.seats[seat].why = ""
             // What it is at now it ends on what stands in.
-            if !(w.seats[seat].at is .Capped) { return .None }
+            if !(w.seats[seat].at is .Capped { .. }) { return .None }
             w.seats[seat].at = .Off
             for a in w.duties(seat) { w.asks[a].told = false }
         }
         .Release(seat) => {
             if seat >= w.seats.len() { return .Some(.Unknown) }
-            if !(w.seats[seat].at is .Capped) { return .Some(.NotNow) }
+            if !(w.seats[seat].at is .Capped { .. }) { return .Some(.NotNow) }
             let trial = w.trial_of(seat)
             if !w.holds(seat) && trial is .None { return .Some(.NotNow) }
             if trial is .Some(t) { w.climb(t, "is at its limit") }
@@ -1345,7 +1354,7 @@ priv fn World.put_on(mut w: World, seat: u64, model: str, stand: str, panes: str
     let fresh = bare(was.model) != bare(model)
     // The limit is the old model's, and on what stands in now nobody has met one.
     if was.stood && (fresh || stand == "" || was.runs != stand) { w.seats[seat].stood = false }
-    if was.at is .Capped && was.until != HELD && (fresh || stand != "" && stand != was.stand) {
+    if was.at is .Capped { .. } && was.until != HELD && (fresh || stand != "" && stand != was.stand) {
         w.seats[seat].at = .Off
         w.seats[seat].stood = !fresh
         w.seats[seat].why = ""

@@ -27,9 +27,24 @@ test "the list has what needs you first, then what is at work, then the newest, 
     assert m.listed() == ["At work", "Newer and done", "Old and done"]
     m.on(.Put { spot: .Here, key: "order", value: "new" })
     assert m.listed() == ["Newer and done", "At work", "Old and done"]
+    // A newer thread of another project leads by time, but not when ordered by project.
+    assert m.feed("0 ${std.json.encode(state(["lantern", "quay"]))}")
+    assert m.feed("2 @0")
+    assert m.feed("2 ${std.json.encode(core.Snapshot { by: "toron", at: 7000, world: core.World.new() })}")
+    m.log("2", 7000, .Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    m.log("2", 7000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "In quay", after: [] })
+    assert m.listed()[0] == "In quay"
+    m.on(.Put { spot: .Here, key: "order", value: "project" })
+    assert m.listed()[0] == "Newer and done" && m.listed()[m.listed().len() - 1] == "In quay"
     // One that you keep on top stays there, whatever the order.
-    m.marked([("1/0/pin", "yes")])
-    assert m.listed()[0] == "Old and done"
+    let s = state(["lantern", "quay"])
+    s.marks = [core.Mark { key: "1/0/pin", value: "yes" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.listed()[0] == "Old and done"
+    // So does pinning a whole project, even when the other one has a newer thread.
+    s.marks = [core.Mark { key: "1/set/pin", value: "=yes" }]
+    assert m.feed("0 ${std.json.encode(s)}") && m.listed().contains("In quay")
+    m.on(.Put { spot: .Here, key: "order", value: "new" })
+    assert m.listed()[0] == "Newer and done"
 }
 
 test "a thread gets the name that you give it, and its first words again when you take that back" {
@@ -87,11 +102,26 @@ test "you are asked first before what you want to be sure of, and only then" {
     }
 }
 
+fn Model.press_field(mut m: Model, key: str) -> bool {
+    let .Some(e) = stands_there(view(m), { e => e.tag == "textarea" }) else { return false }
+    for (name, msg) in e.on { if name == key { m.on(msg.clone()); return true } }
+    false
+}
+
 test "Enter sends, or makes a new line where you want Cmd and Enter for that" {
-    let m = started("Make it fast")?
+    let m = started()?
     assert m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+    m.on(.Draft { to: .New, text: "Sent with Enter" })
+    assert m.press_field("Enter")
+    m.sent(2000)?
+    assert m.w().asks.len() == 1 && m.w().asks[0].text == "Sent with Enter"
+    m.on(.New)
     m.on(.Put { spot: .Here, key: "enter", value: "mod" })
     assert !m.keys_there().contains("Enter") && m.keys_there().contains("mod+Enter")
+    m.on(.Draft { to: .New, text: "Sent with mod and Enter" })
+    assert !m.press_field("Enter") && m.press_field("mod+Enter")
+    m.sent(3000)?
+    assert m.w().asks.len() == 2 && m.w().asks[1].text == "Sent with mod and Enter"
 }
 
 test "how it looks is as you set it: light or dark, colors, glass, contrast, motion, width, sizes, changes" {
@@ -141,6 +171,19 @@ test "what an agent thinks shows where you want it, and how full its memory is" 
     assert m.says("Where is it slow?") && m.says("Keeps 50")
     for (key, value) in [("thoughts", "no"), ("facts", "crew,mail")] { m.on(.Put { spot: .Here, key: key.clone(), value: value.clone() }) }
     assert !m.says("Where is it slow?") && !m.says("Keeps 50")
+}
+
+test "the memory bar turns amber at 80 percent and red at 90 percent" {
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    let _ = m.wants()
+    m.hubs[0].lists = [app.List { harness: "claude", models: [core.Model { id: "opus", name: "Opus", efforts: [], free: false, room: 1000 }] }]
+    for (read, cls) in [(799u64, ""), (800, "full"), (899, "full"), (900, "high"), (1200, "high")] {
+        m.hear("p/1/said/1", core.Said { at: 3200, id: "b", kind: "use", read: read, wrote: 0 })
+        let i = view(m).all_of("meter")[0].kids[0]
+        let .El(bar) = i else { assert false; return }
+        assert "${read} ${bar.attr("class") ?? ""}" == "$read $cls"
+    }
 }
 
 test "code in a change and in a file is colored by its language" {

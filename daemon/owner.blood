@@ -284,7 +284,7 @@ fn door_setup(c: Caller, w: core.World, name: str, what: str, cap: str) -> str n
 /// Its pane comes back with whatever its folder says now: the door, or the chair it had.
 fn restart_door(c: Caller, w: core.World, seat: u64) needs { std.sys.Host } {
     // A seat that is stopped or out of allowance picks it up when it comes back.
-    if w.held(seat) || w.seats[seat].at is .Capped { return }
+    if w.held(seat) || w.seats[seat].at is .Capped { .. } { return }
     let _ = try c.call("POST", "/tell", std.json.encode(core.In.Cap { seat, epoch: w.seats[seat].epoch, until: core.HELD, why: "its door changed" }))
     let _ = try c.call("POST", "/tell", std.json.encode(core.In.Uncap(seat)))
 }

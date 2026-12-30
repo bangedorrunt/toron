@@ -79,3 +79,25 @@ test "however an agent's words are cut into parts, in the end each stands there 
         were == all && !m.streams[1].acts.any({ a => a.writes })
     }
 }
+
+/// The key of the drawn words that begin with `first`, or "none".
+priv fn keyed_words(n: Node, first: str) -> str {
+    if n is .El(e) {
+        if e.attr("class") == .Some("md") && (e.attr("html") ?? "").contains(first) { return e.key.clone() }
+        for k in e.kids { let found = keyed_words(k, first); if found != "none" { return found } }
+    }
+    "none"
+}
+
+test "an agent's words in three pieces stand once, whole, and in one place" {
+    let m = busy()?
+    m.writes_on("m1", "First I look at what is **there**.\n\n- one")
+    m.writes_on("m1", " thing\n- two things\n\nAnd then")
+    let two = view(m)
+    m.ends_with_all("First I look at what is **there**.\n\n- one thing\n- two things\n\nAnd then I am done.", "m1")
+    let three = view(m)
+    assert read_all(two).split("First I look").len() == 2 && read_all(three).split("First I look").len() == 2
+    assert read_all(two).contains("<strong>there</strong>") && read_all(three).contains("<strong>there</strong>")
+    assert read_all(three).contains("one thing") && read_all(three).contains("two things") && read_all(three).contains("And then I am done.")
+    assert keyed_words(two, "First I look") == keyed_words(three, "First I look")
+}

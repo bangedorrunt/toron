@@ -97,7 +97,7 @@ test "an agent's turn ends while toron is starting again: that is heard, at its 
     assert heard.contains("Say hello")
     h.kill()
     let _ = all { bo.fails("rate limit reset=9000000000000"), h.back(1500) }
-    assert h.world()?.seats[1].at is .Capped
+    assert h.world()?.seats[1].at is .Capped { .. }
 } }
 
 test "SC-12 a burst of 1,000 asks: none lost, none twice" { provide { std.sys.Host } {
@@ -191,7 +191,7 @@ test "a crew of two kinds, one of which does not start: the other does its work"
     let _ = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"one is ten\",\"check\":\"true\",\"stays\":true}]}")
     assert until(60_000, { => crew_of(h.world() ?? core.World.new(), 1).len() == 2 })
     let w = h.world()?
-    assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
+    assert w.seats[2].model == "sh:broken" && w.seats[2].at is .Capped { .. } && w.seats[2].why.contains("ended as soon as it was started") && w.seats[3].model == "sh:mine"
     let other = h.seat(w.seats[3].name)
     assert other.start()?.contains("one is ten") && h.status().contains("waits: its program ended")
 } }
@@ -338,7 +338,7 @@ test "a stand-in goes on where a limit stopped a model, and only one that you na
     assert other.start()?.contains("Queue edits")
     rest(1500)
     let w = h.world()?
-    assert w.seats[1].stood && w.seats[2].at is .Capped && !there("${other.file}.env1")
+    assert w.seats[1].stood && w.seats[2].at is .Capped { .. } && !there("${other.file}.env1")
 } }
 
 test "look first: what is green waits for you, goes back with your words, and lands when you say so" { provide { std.sys.Host } {
@@ -755,7 +755,9 @@ test "undo: what landed is taken out again as work of its own, and what landed a
     assert until(20_000, { => h.paid(b) ?? false })
     let _ = h.cmd(["undo", "$a"])
     let back = h.world()?.asks.len() - 1
-    assert back > b && bo.turn("rest", 5).contains("one")
+    if back <= b { fail broken("undo raised no ask: back=$back, b=$b") }
+    let heard = bo.turn("rest", 20)
+    if !heard.contains("one") { fail broken("undo's ask was not in what bo heard: $heard") }
     let _ = bo.land(back, "one = 10\n", "one = 1\n")
     assert until(20_000, { => h.paid(back) ?? false })
     let there = h.git(["show", "main:words.txt"])
@@ -820,4 +822,27 @@ test "a small page in an answer comes behind a wall, and only to you" { provide 
     assert head.contains("content-security-policy: sandbox allow-scripts; default-src 'none'") && head.contains("content-type: text/html") && head.contains("nosniff")
     for at in ["/shown/$a/1", "/shown/99/0", "/shown/x/0"] { assert "$at ${(try h.call(at)) is .Err(.Refused { code: 404, .. })}" == "$at true" }
     assert (try h.call("/shown/$a/0", .None, bo.key())) is .Err(_)
+} }
+
+test "a played captain proposes a plan through its own door, and the page draws its download card" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let ada = h.join("ada", .Captain)?
+    let first = h.ask(.Some(1), "Build a log")?
+    h.tell(.Answer { by: core.YOU, epoch: 0, ask: first, ok: true, text: "Done" })?
+    h.tell(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Kế hoạch: sửa lỗi!", after: [], plan: true })?
+    let plan = h.world()?.asks.len() - 1
+    let _ = ada.start()?
+    let asked = ada.tool("ask", "{\"asks\":[{\"kind\":\"work\",\"text\":\"Keep edits in a queue\",\"check\":\"false\",\"under\":$plan}]}")
+    assert asked.contains("End your turn")
+    let _ = ada.turn("rest", 20)
+    let w = h.world()?
+    assert w.planned(plan)
+    let m = app.Model {}
+    assert m.feed("0 ${std.json.encode(core.State { name: "studio", projects: [core.Project { id: 1, path: "/src/lantern", name: "lantern", stand: .Up }], machines: [] })}")
+    assert m.feed("1 @0")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
+    m.on(.Go(.Thread { room: "1", ask: plan }))
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: w })}")
+    assert m.says("The plan") && m.says("Keep edits in a queue")
 } }

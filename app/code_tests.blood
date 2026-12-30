@@ -101,10 +101,13 @@ test "you say something about one line or several, at once to who wrote it, or k
     m.on(.Send(some.clone()))
     let said = m.out[0].body ?? ""
     assert m.out[0].path == "p/1/tell" && said.contains("About src/a.rs lines 4 to 4 (from `four` to `4.5`): Why?") || said.contains("About src/a.rs lines 4 to 5 (from `four` to `4.5`): Why?")
+    // The remark goes to whoever wrote the lines, not to a new thread.
+    let one = std.json.decode<core.In>(said) ?? core.In.Shown
+    assert one is .Ask { to: .Some(1), kind: .Note, .. }
     assert m.line is .None
     m.reply(m.out[0].id, true, "")
     // Two remarks that wait: they go as one message, each with its lines.
-    for (from, to, words) in [(3u64, 4u64, "Say what this is"), (13u64, 13u64, "And this")] {
+    for (from, to, words) in [(3u64, 4u64, "Say what this is"), (12u64, 12u64, "And this in the test")] {
         m.on(.Line { program: 0, row: from, range: false })
         if to != from { m.on(.Line { program: 0, row: to, range: true }) }
         let at = To.Line { room: "1", program: 0, row: from, last: to }
@@ -113,10 +116,13 @@ test "you say something about one line or several, at once to who wrote it, or k
     }
     let thread = To.Thread { room: "1", ask: 0 }
     let all = m.whole(thread)
-    assert all.contains("> +4\n> +4.5\n") && all.contains("Say what this is") && all.contains("And this") && m.line is .None && m.draft(some) == ""
+    assert all.contains("> +4\n> +4.5\n") && all.contains("Say what this is") && all.contains("And this in the test") && all.contains("tests/a_test.rs") && m.line is .None && m.draft(some) == ""
     m.out = []
     m.on(.Send(thread.clone()))
-    assert m.out.filter({ o => o.path == "p/1/tell" }).len() == 1 && m.kept.quotes.is_empty()
+    let sent = m.out.filter({ o => o.path == "p/1/tell" })
+    assert sent.len() == 1 && m.kept.quotes.is_empty()
+    let x = std.json.decode<core.In>(sent[0].body ?? "") ?? core.In.Shown
+    assert x is .Ask { to: .Some(1), .. }
 }
 
 test "a remark that waits leads back to its file, and pressing a line twice lets it go" {

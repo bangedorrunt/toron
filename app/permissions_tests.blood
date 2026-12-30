@@ -1,0 +1,24 @@
+namespace app
+
+/// Presses the button that stands with these words on the page.
+fn press_word(mut m: Model, word: str) -> bool {
+    let .Some(e) = stands_there(view(m), { e => e.tag == "button" && read_all(.El(e.clone())).trim() == word && e.on.any({ x => x.0 == "click" }) }) else { return false }
+    for (name, msg) in e.on { if name == "click" { m.on(msg.clone()); return true } }
+    false
+}
+
+test "what agents may do is set for each project, and only the checks is held" {
+    let m = started("Say hello")?
+    // The setting for every project stands under Work, with both choices.
+    m.on(.Go(.Settings { tab: "work" }))
+    assert m.says("What agents may run") && m.says("Any command") && m.says("Only the checks")
+    // A project has its own choice, sent to that project's mark.
+    m.on(.Go(.Settings { tab: "project", room: "1" }))
+    assert m.says("Work and landing here")
+    m.out = []
+    assert press_word(mut m, "Only the checks")
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"key\":\"1/set/run\",\"value\":\"=check\"")
+    m.out = []
+    assert press_word(mut m, "Any command")
+    assert m.out.len() == 1 && (m.out[0].body ?? "").contains("\"key\":\"1/set/run\",\"value\":\"=any\"")
+}

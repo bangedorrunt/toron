@@ -179,3 +179,18 @@ test "a binary file over two MB is refused as no text" { provide { std.sys.Host 
     assert (try page_of(at.clone(), "$at/house", "bin.dat", 0, 500, 0)) is .Err(_)
 } }
 
+/// The upload route's own size cap: twenty million bytes, and not one more.
+priv layer FileCap: http.Exchange needs { std.sys.Host } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/files/{name}", 1, http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) })? }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { .Reply(http.Response.text(200, "taken")) }
+}
+
+test "a file of 20 MB is taken, and one byte more is turned away" {
+    provide { std.sys.Host, FileCap } {
+        assert FILE_MOST_BYTES == 20_000_000
+        let ok = http.call_exchange(http.TestReq.post("/files/a.txt").body_text("x".repeat(20_000_000)))
+        assert ok.status == 200 && ok.body_text()? == "taken"
+        let over = http.call_exchange(http.TestReq.post("/files/a.txt").body_text("x".repeat(20_000_001)))
+        assert over.status == 413
+    }
+}

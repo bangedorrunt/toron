@@ -101,3 +101,67 @@ test "the example has its files, words in them, and what landed" {
     // As the app asks for it, with how many it has already.
     assert s.ask(1, ["landed?skip=0"], "").text == "[]" && s.ask(1, ["raw?at=docs%2Flook.svg"], "").text.starts_with("<svg") && !s.ask(1, ["raw?at=no"], "").ok
 }
+
+test "the page may hold one seat past its limit here and on another machine" {
+    let p = begun(ADA)
+    p.tells(.Called(1))
+    let epoch = p.w().seats[1].epoch
+    p.tells(.TurnStart { seat: 1, epoch })
+    p.tells(.Cap { seat: 1, epoch, until: 900_000, why: "limit" })
+    let hold = core.In.Cap { seat: 1, epoch, until: core.HELD, why: "its limit waits for your word" }
+    assert p.ask("p/1/tell", std.json.encode(hold)).ok
+    assert p.w().seats[1].until == core.HELD && p.w().opens(1) == 900_000
+    assert p.ask("p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch, until: 900_000, why: "its limit is open again" })).ok
+    assert p.w().seats[1].until == 900_000 && p.w().opens(1) == 900_000
+    assert p.ask("p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch, until: core.HELD, why: "its limit waits for your word" })).ok
+    // The same press on a project of another machine goes to that machine's world.
+    assert p.ask("reach/studio", "").ok
+    for now in [2_000i64, 5_500, 7_000] { p.tick(now) }
+    assert p.ask("m/studio/wish", "{\"Folder\":{\"path\":\"~/code/tidepool\"}}").ok
+    p.tick(7_500)
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Lead { seat: .None, post: ADA })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Called(1))).ok
+    let far_epoch = p.machines[1].scenes[0].world.seats[1].epoch
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.TurnStart { seat: 1, epoch: far_epoch })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: 700_000, why: "limit" })).ok
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: core.HELD, why: "its limit waits for your word" })).ok
+    assert p.machines[1].scenes[0].world.seats[1].until == core.HELD && p.machines[1].scenes[0].world.opens(1) == 700_000
+    assert p.ask("m/studio/p/1/tell", std.json.encode(core.In.Cap { seat: 1, epoch: far_epoch, until: 700_000, why: "its limit is open again" })).ok
+    assert p.machines[1].scenes[0].world.seats[1].until == 700_000
+}
+
+/// Whether the drawn tree has an element with this aria-label.
+priv fn has_named(n: app.Node, name: str) -> bool {
+    match n {
+        .El(e) => if e.attr("aria-label") == .Some(name.clone()) { true } else { for k in e.kids { if has_named(k, name.clone()) { return true } }; false }
+        .Text(_) => false
+    }
+}
+
+test "a plan proposed through the daemon gives the page a plan card to download" {
+    let p = begun(ADA)
+    p.tells(goal("Build a log"))
+    // Finish the first ask so the captain has nothing else owed before the plan.
+    p.tells(.Answer { by: core.YOU, epoch: 0, ask: 0, ok: true, text: "Done" })
+    let plan = core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Kế hoạch: sửa lỗi!", after: [], plan: true }
+    assert p.ask("p/1/tell", std.json.encode(plan)).ok
+    let at = p.w().asks.len() - 1
+    assert p.w().asks[at].held && p.w().asks[at].text == "Kế hoạch: sửa lỗi!"
+    // The captain proposes the parts of this plan in its turn.
+    assert p.ask("p/1/tell", std.json.encode(core.In.Called(1))).ok
+    let epoch = p.w().seats[1].epoch
+    assert p.ask("p/1/tell", std.json.encode(core.In.TurnStart { seat: 1, epoch })).ok
+    let work = core.In.Ask { by: 1, epoch, parent: .Some(at), to: .None, kind: .Work { check: "", review: false }, text: "Keep edits in a queue", after: [], plan: false }
+    assert p.ask("p/1/tell", std.json.encode(work)).ok
+    assert p.ask("p/1/tell", std.json.encode(core.In.TurnEnd { seat: 1, epoch })).ok
+    assert p.w().planned(at) && p.w().pool().is_empty()
+    // The page reads that same world and shows the plan card with its download button.
+    let m = app.Model {}
+    assert m.feed("0 ${std.json.encode(core.State { name: "studio", projects: [core.Project { id: 1, path: "/src/lantern", name: "lantern", stand: .Up }], machines: [] })}")
+    assert m.feed("1 @0")
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: core.World.new() })}")
+    m.on(.Go(.Thread { room: "1", ask: at }))
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: p.w() })}")
+    assert m.says("The plan") && m.says("Keep edits in a queue")
+    assert has_named(app.view(m), "Download plan as Markdown")
+}
