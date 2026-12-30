@@ -263,3 +263,39 @@ test "what went on before this page came is no news to it" {
     m.readies()
     assert m.call == "Work began: Count the lamps"
 }
+
+test "a project's name, color and place are its letters, dye and folder, with no icon library" {
+    let m = some_said([("Do", "Done")])?
+    m.on(.Go(.Settings { tab: "project", room: "1" }))
+    // Name is typed into its own field; a badge of its letters takes the place of an icon.
+    let name_msg = {
+        let .Some(name) = stands_there(view(m), { e => e.attr("aria-label") == .Some("Name".clone()) && !e.on.is_empty() }) else { assert false }
+        name.on[0].1.clone().saying("Lantern")
+    }
+    assert name_msg is .Put { spot: .Project("1"), key: "name", value: "Lantern" }
+    m.out = []
+    m.on(name_msg)
+    assert m.out.any({ o => o.path == "mark" && o.body == .Some(std.json.encode(core.Mark { key: core.set_key(1, "name"), value: "=Lantern" })) })
+    // Color is a dye pressed from its own row, and it colors the square.
+    let dye_row = {
+        let .Some(dye) = stands_there(view(m), { e => (e.attr("aria-label") ?? "").starts_with("Color:") && !e.on.is_empty() }) else { assert false }
+        (dye.on[0].1.clone(), dye.attr("data-dye") ?? "")
+    }
+    let (dye_click, dye_name) = dye_row
+    m.out = []
+    m.on(dye_click)
+    assert dye_name != "" && m.out.any({ o => o.path == "mark" && o.body == .Some(std.json.encode(core.Mark { key: core.set_key(1, "hue"), value: "=$dye_name" })) })
+    // Once those marks come back, the project shows its letters in that dye.
+    let s = m.hubs[0].state.clone() ?? core.State { name: "here", projects: [], machines: [] }
+    s.marks = [core.Mark { key: core.set_key(1, "name"), value: "=Lantern" }, core.Mark { key: core.set_key(1, "hue"), value: "=$dye_name" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let letters = {
+        let .Some(sq) = stands_there(view(m), { e => e.attr("class") == .Some("sq".clone()) && e.attr("data-dye") == .Some(dye_name.clone()) }) else { assert false }
+        read_all(.El(sq.clone())).trim()
+    }
+    assert letters == "LA"
+    // Its place is its folder, shown beside the name under Projects.
+    let path = m.room_of("1").path.clone()
+    m.on(.Go(.Settings { tab: "projects" }))
+    assert path != "" && m.says(path)
+}
