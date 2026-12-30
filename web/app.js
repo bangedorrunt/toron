@@ -205,7 +205,7 @@ export function listen(root, app) {
     const port = ev.target.closest('a[data-port]')
     if (port) port.href = `http://${location.hostname}:${port.dataset.port}/`
     const link = ev.target.closest('a[href]')
-    if (link) { link.target = '_blank'; link.rel = 'noreferrer'; return }
+    if (link) { if (link.hasAttribute('download')) return; link.target = '_blank'; link.rel = 'noreferrer'; return }
     if (ev.target.closest('[data-halt], [data-attach]')) return
     move.pressed(ev.target.closest('button'))
     const how = ev.metaKey || ev.ctrlKey ? 'mod+click' : ev.shiftKey ? 'shift+click' : ''

@@ -47,6 +47,23 @@ test "many steps in a row are one line that says what they came to, and opens" {
     assert view(m).all_of("many").len() == 1
 }
 
+test "a tall own message folds, its files show as download chips, and a steer waiting to be read is marked" {
+    let m = started("Make it fast")?
+    let big = "${std.text.repeat("long words here. ", 100)}\n\n[shot.png](</h/files/1-shot.png>)"
+    m.rooms[0].world.asks[0].text = big
+    m.rooms[0].world.asks[0].yours = true
+    m.rooms[0].world.asks[0].told = false
+    m.on(.Go(ASKED))
+    assert m.says("Show all of it") && m.says("Steer · waiting to be read")
+    let att = view(m).all_of("att")
+    assert att.len() == 1 && att[0].attr("aria-label") == .Some("Download shot.png") && att[0].attr("download") == .Some("shot.png") && (att[0].attr("href") ?? "").contains("/files/1-shot.png")
+    m.on(.Fold("ask 0"))
+    assert m.says("Show less") && !m.says("Show all of it")
+    m.on(.Hunt)
+    m.on(.Within("needle"))
+    assert !m.says("Show all of it")
+}
+
 test "an opened step group is a bounded, named, focusable Tool calls region" {
     let m = at_work([step("a", "bash", "{}", "one"), step("b", "bash", "{}", "two"), step("c", "bash", "{}", "three"), step("d", "bash", "{}", "four")])?
     m.on(.Fold("did 1/0"))

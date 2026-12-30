@@ -85,7 +85,7 @@ button{transition:scale .6s var(--bounce),background-color .2s,color .2s,opacity
 .fade{position:absolute;inset:0 0 auto;height:76px;z-index:3;pointer-events:none;background:linear-gradient(var(--bg) 22%,transparent)}.fade.low{inset:auto 0 0;height:150px;background:linear-gradient(transparent,var(--bg) 82%)}
 .col{max-width:var(--col,740px);margin:0 auto;padding:78px 24px 214px}
 
-.msg{transition:opacity .4s,translate .55s var(--spring)}@starting-style{.msg{opacity:0;translate:0 14px}}
+.msg{transition:opacity .4s,translate .55s var(--spring)}@starting-style{.msg{opacity:0;translate:0 14px}}.fold .bubble{max-height:11rem;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)}.atts{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.att{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border-radius:9px;background:var(--fill2);color:var(--fg);font-size:calc(12px*var(--ui,100)/100);text-decoration:none;max-width:min(260px,100%)}.att img{width:20px;height:20px;object-fit:cover;border-radius:5px}.att .i{width:13px;height:13px}
 .say{display:flex;justify-content:flex-end;margin:12px 0 4px}.say .bubble{background:var(--bubble);border-radius:20px;padding:10px 16px;max-width:82%;overflow-wrap:anywhere}
 .when{display:flex;justify-content:flex-end;color:var(--faint);font-size:calc(12px*var(--ui,100)/100);margin-bottom:18px;padding-right:4px}
 .who{display:flex;align-items:center;gap:8px;font-size:calc(13px*var(--ui,100)/100);color:var(--mute);margin:20px 0 7px}.who b{color:var(--fg);font-weight:620}

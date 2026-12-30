@@ -268,8 +268,28 @@ priv fn said_by_you(m: Model, r: Room, a: u64) -> Node {
         return el("div", "msg", [el("div", "say", [html("div", "md bubble waits", r.text_of(a))]), el("div", "when", [icon("clock"), text("Waits its turn"), btn("Say it now", "sm ghost", .Now { room: r.who.clone(), ask: a }), btn("Change it", "sm ghost", .Reword { room: r.who.clone(), ask: a }), btn("Take it back", "sm ghost", .Drop { room: r.who.clone(), ask: a })])])
     }
     let said = w.asks[a].text
+    let folded = m.within is .None && said.len() > 1200 && !m.open.any({ k => k == "ask $a" })
     let when: Vec<Node> = [when_said(m, r.times.raised[a]), tool("copy", "Copy what you said", .Copy(said.clone()))]
-    el("div", "msg", [el("div", "say", [your_words(r, a)]), el("div", "when", when)]).with("data-name", "ask $a")
+    if m.within is .None && said.len() > 1200 { when.push(btn(if m.open.any({ k => k == "ask $a" }) { "Show less" } else { "Show all of it" }, "sm ghost", .Fold("ask $a"))) }
+    if w.asks[a].yours && w.open(a) { when.push(words("span", if w.asks[a].told { "mute" } else { "warn" }, if w.asks[a].told { "Steer" } else { "Steer · waiting to be read" })) }
+    let chips = said_files(said, r.base())
+    let say = el("div", if folded { "fold" } else { "" }, [your_words(r, a), el("div", "atts", chips)])
+    el("div", "msg", [el("div", "say", [say]), el("div", "when", when)]).with("data-name", "ask $a")
+}
+
+/// Files that went with what you said, as chips with a picture and a download press.
+priv fn said_files(said: str, base: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for line in said.split("\n") {
+        if !line.contains("/files/") { continue }
+        let (name, at) = spoken(line.trim())
+        if at == "" || !at.contains("/files/") { continue }
+        let href = with_file(at.clone(), base)
+        let kept = at.split("/")
+        let look = if line.trim().starts_with("!") { el("img", "", []).with("src", "$base/files/${kept[kept.len() - 1]}").with("alt", "") } else { icon("file") }
+        out.push(el("a", "att", [look, words("span", "cut", name), icon("download")]).with("href", href).with("download", name).with("aria-label", "Download $name"))
+    }
+    out
 }
 
 /// When something was said: how long ago, and the time itself for whoever looks closer.
