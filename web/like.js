@@ -99,9 +99,12 @@ export function likes(root, app, tell) {
   }
   // Up and down through what stands in a list, once you are in it.
   root.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' && ev.target.matches?.('.found .hit-line')) { ev.target.click(); ev.preventDefault(); return }
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key]
-    if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !ev.target.matches?.('.side button, .setnav button, .tree button, .menu button')) return
-    const all = [...ev.target.closest('.side, .setnav, .tree, .menu').querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.matches('.card .tool'))
+    const inList = ev.target.matches?.('.side button, .setnav button, .tree button, .menu button, .found .hit-line')
+    if (!step || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || !inList) return
+    const scope = ev.target.closest('.side, .setnav, .tree, .menu, .found')
+    const all = [...scope.querySelectorAll('button')].filter(b => b.offsetParent !== null && !b.matches('.card .tool'))
     const to = all[all.indexOf(ev.target) + step]
     if (to) { to.focus(); ev.preventDefault(); ev.stopPropagation() }
   })

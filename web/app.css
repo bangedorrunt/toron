@@ -345,3 +345,5 @@ body.still *,body.still *::before{transition:none!important}
 .new-one svg { width:15px; height:15px; flex:none }
 
 .took-limits .row.limits-bar .meter{width:100%;margin-top:7px}.took-limits>.btn{margin:14px 0 4px}
+
+.found{max-height:min(50vh,420px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
