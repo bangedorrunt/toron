@@ -35,7 +35,6 @@ export const plan_name = title => {
   const safe = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(clean) ? clean + '-plan' : clean || 'plan'
   return safe + '.md'
 }
-globalThis.plan_name = plan_name
   let page_bar = null // The small page the bar is for, and where its top stood when the bar was put.
 
   // ---- what the app asks for
@@ -45,8 +44,8 @@ globalThis.plan_name = plan_name
     into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
     // What changed comes up beside a thread only where there is room for both.
     side() { if (innerWidth > 1000) app.event('side', null) },
-    download(rest) {
-      const i = rest.indexOf(' '), title = i < 0 ? rest : rest.slice(0, i), text = i < 0 ? '' : rest.slice(i + 1)
+    download(text) {
+      const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'
       const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
       const a = Object.assign(document.createElement('a'), { href: url, download: plan_name(title) })
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 0)

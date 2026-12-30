@@ -199,13 +199,24 @@ pub struct Pen {
 /// Command output as coloured words: escapes fold into the pen or a line, never into HTML.
 priv fn ansi(s: str) -> Vec<Node> {
     let out: Vec<Node> = []
-    let cells: Vec<(std.text.Char, Pen)> = []
-    let pen = Pen {}
+    let cells: Vec<(std.text.Char, u32)> = []
+    let pens: Vec<Pen> = [Pen {}]
+    let pen: u32 = 0
     let at: u64 = 0
     let esc = ""
     let osc = false
+    let osc_esc = false
     for c in s.chars() {
-        if osc { if c == '\u{7}' { osc = false; esc = "" }; continue }
+        if osc {
+            if osc_esc {
+                osc_esc = false
+                if c == '\\' { osc = false; esc = ""; continue }
+                osc = false; esc = "\u{1b}"
+            } else if c == '\u{7}' { osc = false; esc = ""; continue }
+            else if c == '\u{1b}' { osc_esc = true; continue }
+            else if c == '\n' { osc = false; osc_esc = false; esc = ""; ansi_line(mut out, mut cells, pens); out.push(text("\n")); at = 0; continue }
+            else { continue }
+        }
         if esc == "\u{1b}" {
             if c == '[' { esc = "\u{1b}[" }
             else if c == ']' { osc = true; esc = "" }
@@ -214,34 +225,43 @@ priv fn ansi(s: str) -> Vec<Node> {
         }
         if esc.starts_with("\u{1b}[") {
             if c >= '@' && c <= '~' {
-                if c == 'm' { pen = ansi_sgr(esc[2..], pen) }
+                if c == 'm' {
+                    let next = ansi_sgr(esc[2..], pens[pen].clone())
+                    let id: u32 = 0
+                    for i in 0..pens.len() { if pens[i] == next { id = i.to_u32(); break } }
+                    if pens[0] != next && id == 0 { pens.push(next.clone()); id = (pens.len() - 1).to_u32() }
+                    pen = id
+                }
                 esc = ""
             } else if c >= ' ' && c <= '?' {
                 std.text.push_char(mut esc, c)
-            } else { esc = "" }
+            } else if c == '\u{1b}' { esc = "\u{1b}" }
+            else if c == '\r' { esc = ""; at = 0 }
+            else if c == '\n' { esc = ""; ansi_line(mut out, mut cells, pens); out.push(text("\n")); at = 0 }
+            else { esc = "" }
             continue
         }
         if c == '\u{1b}' { esc = "\u{1b}"; continue }
         if c == '\r' { at = 0; continue }
-        if c == '\n' { ansi_line(mut out, mut cells); out.push(text("\n")); at = 0; continue }
+        if c == '\n' { ansi_line(mut out, mut cells, pens); out.push(text("\n")); at = 0; continue }
         let one = (c, pen.clone())
         if at < cells.len() { cells[at] = one } else { cells.push(one) }
         at += 1
     }
-    ansi_line(mut out, mut cells)
+    ansi_line(mut out, mut cells, pens)
     out
 }
 
 /// One line of cells, with consecutive cells of one pen in a single span.
-priv fn ansi_line(mut out: Vec<Node>, mut cells: Vec<(std.text.Char, Pen)>) {
+priv fn ansi_line(mut out: Vec<Node>, mut cells: Vec<(std.text.Char, u32)>, pens: Vec<Pen>) {
     let chunk = ""
-    let pen = Pen {}
+    let pen: u32 = 0
     for (c, p) in cells {
-        if chunk != "" && p != pen { put_words(mut out, chunk, pen); chunk = "" }
-        pen = p.clone()
+        if chunk != "" && p != pen { put_words(mut out, chunk, pens[pen].clone()); chunk = "" }
+        pen = p
         std.text.push_char(mut chunk, c)
     }
-    if chunk != "" { put_words(mut out, chunk, pen) }
+    if chunk != "" { put_words(mut out, chunk, pens[pen].clone()) }
     cells = []
 }
 

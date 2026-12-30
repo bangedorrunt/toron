@@ -274,6 +274,21 @@ priv fn Scene.writes(s: Scene, key: str, kind: str, text: str) needs { std.sys.H
     let _ = s.h.now_at().call("/said", .Some(std.json.encode(core.Said { at: trials.now(), id: "m1", kind: kind.clone(), text: text.clone() })), key)?
 }
 
+test "downloading a plan saves its Markdown under a name made from its first words" { provide { std.sys.Host } {
+    let s = scene()?
+    defer s.end()
+    let plan = core.In.Ask { by: 0, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Café Résumé Plan", after: [], plan: true }
+    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(plan)))?
+    let work = core.In.Ask { by: 1, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "Keep edits in a queue", after: [], plan: false }
+    let _ = s.app.says("/p/1/tell", .Some(std.json.encode(work)))?
+    s.b.waits("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
+    let _ = s.b.js("window.did_download = null; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = async function() { const text = await (await fetch(this.href)).text(); window.did_download = [this.download, text]; return click.call(this) }")?
+    s.b.press("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
+    s.b.waits("window.did_download")?
+    let got = s.b.js("return window.did_download.join('\\u0000')")?
+    assert got.starts_with("cafe-resume-plan.md\u{0}Plan: Café Résumé Plan") && got.contains("1. Keep edits in a queue")
+} }
+
 test "what an agent writes shows while it writes it, a paragraph at a time, and what stands there stays as it is" { provide { std.sys.Host } {
     let s = scene()?
     defer s.end()

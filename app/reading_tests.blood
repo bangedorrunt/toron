@@ -97,39 +97,56 @@ priv fn ansi_words(s: str) -> str {
     out
 }
 
-/// A second, simple reader of escapes and returns, for the property test.
-priv fn stripped(s: str) -> str {
-    let plain = ""
-    let esc = ""
-    let osc = false
-    for c in s.chars() {
-        if osc { if c == '\u{7}' { osc = false; esc = "" }; continue }
-        if esc == "\u{1b}" {
-            if c == '[' { esc = "\u{1b}[" }
-            else if c == ']' { osc = true; esc = "" }
-            else { esc = "" }
-            continue
-        }
-        if esc.starts_with("\u{1b}[") {
-            if c >= '@' && c <= '~' { esc = "" }
-            else if c >= ' ' && c <= '?' { std.text.push_char(mut esc, c) }
-            else { esc = "" }
-            continue
-        }
-        if c == '\u{1b}' { esc = "\u{1b}"; continue }
-        std.text.push_char(mut plain, c)
+/// A second reader of escapes: cut each escape out of the whole string, then fold returns.
+priv fn nearer(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if a is .Some(x) && b is .Some(y) { .Some(std.num.min(x, y)) } else if a is .Some(_) { a } else { b }
+}
+
+/// How much of a CSI (starting at `[`) to cut, and where to carry on from.
+priv fn csi_cut(s: str) -> u64 {
+    let i = 1
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 0x40 && b <= 0x7e { return i + 1 }
+        if b >= 0x20 && b <= 0x3f { i += 1; continue }
+        return i
     }
+    s.len()
+}
+
+/// How much of an OSC (starting at `]`) to cut: up to BEL, ESC\, the end of its line, or the next ESC.
+priv fn osc_cut(s: str) -> u64 {
+    let at = nearer(nearer(try std.text.find(s, "\u{7}"), try std.text.find(s, "\u{1b}")), try std.text.find(s, "\n"))
+    if at is .Some(i) {
+        if s[i..].starts_with("\u{1b}\\") { return i + 2 }
+        if s[i..].starts_with("\u{7}") { return i + 1 }
+        return i
+    }
+    s.len()
+}
+
+priv fn stripped(s: str) -> str {
     let out = ""
-    for line in plain.split("\n") {
+    let i = 0
+    while i < s.len() {
+        let .Ok(at) = try std.text.find(s[i..].clone(), "\u{1b}") else { out.push(s[i..].clone()); break }
+        out.push(s[i..i + at].clone())
+        let start = i + at
+        let rest = s[std.num.min(start + 1, s.len())..].clone()
+        let skip = if rest.starts_with("[") { csi_cut(rest) } else if rest.starts_with("]") { osc_cut(rest) } else { 1u64 }
+        i = start + 1 + skip
+    }
+    let folded = ""
+    for line in out.split("\n") {
         let cur: Vec<std.text.Char> = []
         for part in line.split("\r") {
             let at: u64 = 0
             for c in part.chars() { if at < cur.len() { cur[at] = c } else { cur.push(c) }; at += 1 }
         }
-        for c in cur { std.text.push_char(mut out, c) }
-        out.push("\n")
+        for c in cur { std.text.push_char(mut folded, c) }
+        folded.push("\n")
     }
-    out[..std.num.max(out.len() - 1, 0)].clone()
+    folded[..std.num.max(folded.len() - 1, 0)].clone()
 }
 
 test "command output colors ANSI spans and keeps no escape bytes" {
@@ -146,9 +163,13 @@ test "command output colors ANSI spans and keeps no escape bytes" {
     // More than two thousand spans: all the words stay, as one plain remainder.
     let many = "${std.text.repeat("$esc[31mred$esc[0m ", 2100)}end"
     assert ansi_words(many) == "${std.text.repeat("red ", 2100)}end"
-    // Other escapes: CSI, OSC and a lone ESC with its next byte.
-    let mess = "$esc[2Kstill $esc]0;a title\u{7}here${esc}X $esc[1;31mred$esc[m"
-    assert ansi_words(mess) == "still here red"
+    // Other escapes: CSI, OSC ending with BEL or ESC\\, an unfinished OSC, and a lone ESC.
+    let mess = "$esc[2Kstill $esc]0;a title\u{7}here$esc]8;;https://a.b/c$esc\\ $esc]8;;$esc\\red $esc(B$esc= fine"
+    assert ansi_words(mess) == "still here red B fine"
+    // An OSC with no end stops at its line; what comes after the line is not lost.
+    assert ansi_words("$esc]0;never ended\nnext line") == "\nnext line"
+    // A CSI cut off at the end of the string is dropped.
+    assert ansi_words("some$esc[31") == "some"
     // A return writes over its own line.
     assert ansi_words("10%\r50%\r100%\n") == "100%\n"
 }
@@ -156,9 +177,9 @@ test "command output colors ANSI spans and keeps no escape bytes" {
 test "for any escapes and words, the words read out are the string with its escapes taken out" {
     verify.property(name: "ansi", trials: 400) { mut t =>
         let esc = "\u{1b}"
-        let bits = ["one", "two", "$esc[31m", "$esc[0m", "$esc[m", "$esc[;32m", "$esc[2K", "$esc[38;5;196m", "$esc[38;2;1;2;3m", "$esc]0;title\u{7}", "${esc}X", "\r", "\n", " "]
+        let bits = ["one", "two", "$esc[31m", "$esc[0m", "$esc[m", "$esc[;32m", "$esc[2K", "$esc[38;5;196m", "$esc[38;2;1;2;3m", "$esc]0;title\u{7}", "$esc]8;;https://a.b/c$esc\\", "$esc]8;;$esc\\", "$esc]0;no end", "$esc[31", "$esc(B", "$esc=", "${esc}X", "\r", "\n", " "]
         let raw = ""
-        for _ in 0..1 + t.pick(12) { raw.push(bits[t.pick(14)]) }
+        for _ in 0..1 + t.pick(12) { raw.push(bits[t.pick(20)]) }
         ansi_words(raw) == stripped(raw)
     }
 }

@@ -417,7 +417,7 @@ priv fn plan_box(m: Model, r: Room, a: u64, work: Vec<u64>) -> Node {
     let w = r.world
     let ready = w.planned(a)
     let md = plan_md(r, a, work)
-    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts")), tool("copy", "Copy plan as Markdown", .Copy(md.clone())), tool("download", "Download plan as Markdown", .Download { name: title_of(r.world.asks[a].text), text: md })])]
+    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts")), tool("copy", "Copy plan as Markdown", .Copy(md.clone())), tool("download", "Download plan as Markdown", .Download { text: md })])]
     for i in 0..work.len() {
         let one = w.asks[work[i]]
         let about = ""
