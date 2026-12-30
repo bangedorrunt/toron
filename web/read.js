@@ -65,7 +65,8 @@ export function reads(root, app, move) {
     ev.preventDefault()
     if (ev.repeat || paging?.key === ev.key) return
     stopPaging(true)
-    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - (box?.offsetHeight ?? 0))
+    // Like t3code: the 36 px alignment offset, and the whole composer that overlays the timeline.
+    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - ($('.comp')?.getBoundingClientRect().height ?? 0))
     const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
     paging = state
     const animate = now => {
