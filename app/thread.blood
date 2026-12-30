@@ -505,8 +505,8 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
             let out: Vec<Node> = []
             if held || passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
             if !waits && !passed {
-                if held { out.push(btn("Resume at reset", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: at, why: "its limit is open again" })) }
-                else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: "its limit waits for your word" })) }
+                if held { out.push(btn("Resume at reset", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: at, why: one.why.clone() })) }
+                else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: one.why.clone() })) }
             }
             if !snoozed && at > m.now { out.push(btn("Snooze until reset", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: m.until_then(at, r.who.clone(), t[0]) })) }
             out
