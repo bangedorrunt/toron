@@ -259,8 +259,8 @@ test "the tab title and the app badge count down when you answer something" { pr
     defer { b.close() }
     let _ = b.js("window.badges = []; navigator.setAppBadge = n => { window.badges.push(n); return Promise.resolve() }")?
     let first = b.js("return Number(document.title.slice(1).split(')')[0])")?
-    b.opens("Queue edits made offline")?
-    b.press("[...document.querySelectorAll('button')].find(e => e.innerText.trim() === 'Put it on main')")?
+    b.opens("Move the nightly job")?
+    b.press("[...document.querySelectorAll('.page button')].find(e => e.innerText.includes('Run them now'))")?
     b.waits("window.badges.length > 0 && window.badges.at(-1) === Number(document.title.slice(1).split(')')[0]) && Number(document.title.slice(1).split(')')[0]) < $first")?
 } }
 
