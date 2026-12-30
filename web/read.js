@@ -129,8 +129,8 @@ export function reads(root, app, move) {
   const does = {
     see(name) { want = { name, until: Date.now() + 4000 }; look() },
     into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
-    // What changed comes up beside a thread only where there is room for both.
-    side() { if (innerWidth > 1000) app.event('side', null) },
+    // What changed comes up beside a thread only where there is room for both, and never while you write.
+    side() { if (innerWidth > 1000 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '')) app.event('side', null) },
     oldest() { const chat = $('.chat'); if (chat) chat.scrollTop = 0 },
     download(text) {
       const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'

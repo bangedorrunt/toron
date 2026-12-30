@@ -339,6 +339,7 @@ test "the changes of a turn that you watch come up when it ends, if you want tha
         m.hand = ""
         m.comes_up()
         assert (m.hand == "side") == comes
+        if comes { m.on(.Side(.Changes)); assert m.panel && m.tab == .Changes }
     }
 }
 
