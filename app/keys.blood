@@ -44,6 +44,7 @@ fn commands() -> Vec<Command> {
         ("mine_up", "To your message before this", "mod+alt+ArrowUp")
         ("mine_down", "To your message after this", "mod+alt+ArrowDown")
         ("end", "To the end of this thread", "mod+ArrowDown")
+        ("oldest", "To the oldest in this thread", "Home")
         ("stop", "Stop everybody in this thread", "mod+.")
         ("quote", "Quote what you marked", "mod+shift+'")
         ("unread", "As if you had not seen this thread", "alt+u")
@@ -151,6 +152,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
                 "mine_up" => .Some(.Turn(-1))
                 "mine_down" => .Some(.Turn(1))
                 "end" => .Some(.End)
+                "oldest" => .Some(.Oldest)
                 "up" => .Some(.Shift(-1))
                 "down" => .Some(.Shift(1))
                 "first" => if r.lined(t).is_empty() { .None } else { .Some(.First) }

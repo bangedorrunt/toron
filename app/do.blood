@@ -97,6 +97,8 @@ pub enum Msg {
     /// To your message before or after what you look at, and to the end.
     Turn { by: i64 }
     End
+    /// To the oldest turn of the thread.
+    Oldest
     /// Quotes a message, or what you marked in it; what you say to a quote, and without it after all.
     Quote { to: To, of: str, text: str }
     Remark { i: u64, text: str }
@@ -664,6 +666,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Aloud { of, does } => m.aloud(of, does)
         .Turn(by) => m.hands("turn $by")
         .End => m.hands("end")
+        .Oldest => { m.back_to("ask 0"); m.hands("oldest") }
         .Quote { to, of, text } => m.quotes(to, of, text)
         .Remark { i, text } => { let n = i; if n < m.kept.quotes.len() { m.kept.quotes[n].remark = text } }
         .Unquote(i) => if i < m.kept.quotes.len() { let _ = try m.kept.quotes.remove(i) }

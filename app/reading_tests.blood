@@ -348,6 +348,16 @@ test "the edge map has previous and next turn buttons and shows what came of eac
     assert m.hand == "turn -1"
 }
 
+test "Home reaches the oldest of the thread" {
+    let all: Vec<(str, str)> = []
+    for n in 0..45i64 { all.push(("Thing $n", "Yes")) }
+    let m = some_said(all)?
+    assert m.says("Show earlier")
+    assert m.key("Home") == .Some(.Oldest)
+    m.on(m.key("Home") ?? .Hush)
+    assert m.hand == "oldest" && !m.says("Show earlier") && m.says("Thing 0")
+}
+
 test "each of your messages has a stroke at the edge that leads there, and every message its time" {
     let m = some_said([("First thing", "Yes"), ("Second thing", "No")])?
     let all = view(m).all_of("stroke")

@@ -63,6 +63,7 @@ export const plan_name = title => {
     into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
     // What changed comes up beside a thread only where there is room for both.
     side() { if (innerWidth > 1000) app.event('side', null) },
+    oldest() { const chat = $('.chat'); if (chat) chat.scrollTop = 0 },
     download(text) {
       const title = (text.split(/\r?\n/)[0] || '').replace(/^Plan:\s*/, '') || 'plan'
       const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))

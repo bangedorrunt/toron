@@ -275,6 +275,16 @@ test "with a mouse the list gets wider at its edge, rows go where they are dragg
     b.press(named("Show the list"))?
 } }
 
+test "held PageUp and PageDown scroll the thread and Home reaches the oldest" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Queue edits made")?
+    let script = "const c = document.querySelector('.chat'), t = document.querySelector('.comp textarea'); t.focus(); const ask = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); const before = c.scrollTop; c.dispatchEvent(ask('PageUp')); await new Promise(r => setTimeout(r, 350)); const up = c.scrollTop; c.dispatchEvent(ask('PageDown')); await new Promise(r => setTimeout(r, 350)); const down = c.scrollTop; c.dispatchEvent(ask('Home')); return [before, up, down, c.scrollTop, !!document.querySelector('.earlier')].join()"
+    let got = b.js(script)?
+    let parts = got.split(",")
+    assert parts.len() == 5 && (std.text.parse_i64(parts[1]) ?? 0) < (std.text.parse_i64(parts[0]) ?? 0) && (std.text.parse_i64(parts[3]) ?? 0) < 30 && parts[4] == "false"
+} }
+
 test "the browser's own way back goes through what you looked at, and a key held leads through the last threads" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
