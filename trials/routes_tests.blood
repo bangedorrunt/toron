@@ -23,7 +23,10 @@ priv fn tidy(raw: str) -> (str, bool) {
         out.push(std.text.from_scalar(rest.byte(i).to_u32()))
         i += 1
     }
-    if out.contains(".") || out.contains("<") || out == "x" || out == "" { return ("", serve) }
+    let clean = true
+    let k = 0u64
+    while k < out.len() { let b = out.byte(k); if !(std.text.is_ascii_alnum(b) || b == '/' || b == '-' || b == '_' || b == '+' || b == '*' || b == '$' || b == '{' || b == '}' || b == '.') { clean = false }; k += 1 }
+    if !clean || out.contains(".") || out.contains("<") || out == "x" || out == "" { return ("", serve) }
     (if out.starts_with("/") { out } else { "/$out" }, serve)
 }
 
@@ -36,9 +39,10 @@ priv fn asked_in(line: str) -> Option<(str, str, bool)> {
         let raw = line[at..end].clone()
         return .Some(("/$raw", if line.contains(", .Some(") { "POST" } else { "GET" }, false))
     }
-    let mark = (try std.text.find(line, "m.send(\"")).ok() ?? (try std.text.find(line, "path: \"")).ok() ?? (try std.text.find(line, "fetch('")).ok() ?? (try std.text.find(line, "fetch(\"")).ok() ?? (try std.text.find(line, "out.push(\"")).ok() ?? return .None
+    let polls = if line.contains(".base()}/") || line.contains(".base()/") { (try std.text.find(line, "out.push(\"")).ok() } else { Option<u64>.None }
+    let mark = (try std.text.find(line, "m.send(\"")).ok() ?? (try std.text.find(line, "path: \"")).ok() ?? (try std.text.find(line, "fetch('")).ok() ?? (try std.text.find(line, "fetch(\"")).ok() ?? polls ?? return .None
     let at = mark + (if line[mark..].starts_with("m.send(") { 8 } else if line[mark..].starts_with("path: ") || line[mark..].starts_with("fetch(") { 7 } else { 10 })
-    let q = if line.byte(mark) == '\'' { "'" } else { "\"" }
+    let q = if line.byte(at - 1) == '\'' { "'" } else { "\"" }
     let end = std.text.find_from(line, q, at) ?? return .None
     let (path, serve) = tidy(line[at..end].clone())
     if path == "" { return .None }
@@ -108,7 +112,7 @@ test "every path the page asks is a route of the server it asks, and every route
             if !web_files.contains("${a.path[1..].clone()}\n") { wrong.push("${a.file} asks page file ${a.path}") }
             continue
         }
-        let want = [r.clone() for r in routes if (r.file == "daemon/serve.blood") == a.serve]
+        let want = [r.clone() for r in routes if (r.file == "daemon/serve.blood") == a.serve && r.path != "{file}"]
         if !want.any({ r => r.method == a.method && fits(r.path, a.path) }) { wrong.push("${a.file} asks ${a.method} ${a.path} of ${if a.serve { "serve" } else { "hub" }}") }
     }
     for r in routes {
