@@ -41,7 +41,7 @@ test "the shifted recent shortcut yields to another command until the recent lis
     let m = some_threads(["One", "Two"])?
     m.sets("key/usage", "mod+shift+e")
     assert m.key("mod+shift+e") == .Some(.Go(.Settings { tab: "usage" }))
-    m.on(.RecentOpen)
+    m.on(.Recent(1))
     assert m.key("mod+shift+e") == .Some(.Recent(-1))
 }
 

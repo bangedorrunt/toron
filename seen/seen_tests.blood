@@ -1172,4 +1172,13 @@ test "a quick Ctrl+C leaves this thread, a tap of mod+e switches without the lis
     b.key(false, CONTROL)?
     b.waits("!document.querySelector('.switcher')")?
     assert b.js("return $name")? != held_before
+    // Shift on the first press goes one back, and letting go commits that too.
+    let back_before = b.js("return $name")?
+    b.key(true, CONTROL)?
+    b.key(true, SHIFT)?
+    b.key(true, "e")?
+    b.key(false, "e")?
+    b.key(false, SHIFT)?
+    b.key(false, CONTROL)?
+    b.waits("document.querySelector('.page .top .name').innerText !== ${std.json.encode(back_before)} && !document.querySelector('.switcher')")?
 } }

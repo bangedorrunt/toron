@@ -216,8 +216,6 @@ pub enum Msg {
     /// Back or forth through what you looked at, and through the threads among it, which open once you let go.
     Walk { by: i64 }
     Recent { by: i64 }
-    /// The recent-threads shortcut chose one without drawing yet.
-    RecentOpen
     /// The modifier is still down after the delay: draw the list.
     RecentShow
     /// Ctrl let go: open the chosen thread, shown or not.
@@ -834,7 +832,6 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Walk(by) => m.walks(by)
         .Recent(by) => m.recent_step(by)
         .Lifted => { m.numbers = [] }
-        .RecentOpen => m.recent_step(1)
         .RecentShow => m.recent_show()
         .RecentCommit => m.recent_commit()
         .RecentCancel => m.recent_cancel()

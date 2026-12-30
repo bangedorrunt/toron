@@ -112,7 +112,7 @@ fn Model.does(m: Model, id: str, who: (str, u64)) -> Option<Msg> {
         "editor" => if m.room(room) is .Some(_) && m.editor_at(m.room_of(room), "") != "" { .Some(.Edits) } else { .None }
         "send_new" | "send_next" | "send_stay" => if m.at is .Home { .. } | .Thread { .. } { .Some(.SendOn { to: if m.at is .Thread { room, ask } && m.room_of(room).thread(ask) is .Some(t) { m.writes_to(m.room_of(room), t) } else { .New }, then: id["send_".len()..].clone() }) } else { .None }
         "need" => .Some(.Urgent)
-        "recent" => if m.recent_at is .None { .Some(.RecentOpen) } else { .Some(.Recent(1)) }
+        "recent" => .Some(.Recent(1))
         "back" => .Some(.Walk(-1))
         "forth" => .Some(.Walk(1))
         "list" => .Some(.Put { spot: .Here, key: "bare", value: if m.yes("bare") { "no" } else { "yes" } })
