@@ -20,6 +20,19 @@ priv fn altered(patch: str) -> Model fails { std.json.Bad } {
 }
 priv fn Model.last(m: Model) -> Out { m.out[m.out.len() - 1].clone() }
 
+/// The heading elements anywhere on the page.
+priv fn headings_of(n: Node) -> Vec<El> {
+    let out: Vec<El> = []
+    match n {
+        .Text(_) => {}
+        .El(e) => {
+            if e.tag == "h4" { out.push(e.clone()) }
+            for k in e.kids { for x in move headings_of(k) { out.push(x) } }
+        }
+    }
+    out
+}
+
 /// What an attribute says anywhere on the page.
 priv fn said_by(n: Node, name: str) -> str { match n { .Text(_) => "", .El(e) => { let s = if e.attr(name) is .Some(v) { "$v\n" } else { "" }; for k in e.kids { s.push(said_by(k, name)) }; s } } }
 
@@ -74,6 +87,13 @@ test "the lines between two changes come when you ask for them, before the first
     gone.on(g)
     gone.reply(gone.last().id, false, "there is no such file")
     assert gone.says("Show 2 lines between")
+    let tail = altered("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,7 +1,7 @@\n one\n-two\n+2\n three\n four\n five\n six\n")?
+    assert tail.says("Show what comes after")
+    let after = view(tail).all_of("more")[0].on[0].1.clone()
+    tail.on(after)
+    assert tail.last().path == "p/1/code" && tail.last().body == .Some("src/a.rs")
+    tail.reply(tail.last().id, true, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n")
+    assert tail.says("seven") && tail.says("eight") && !tail.says("Show what comes after")
 }
 
 test "once it is on main the lines between come from the file as that change left it" {
@@ -90,7 +110,7 @@ test "you say something about one line or several, at once to who wrote it, or k
     let m = altered(TWO)?
     // The rows are counted with the gap before them: three, -four, +4, +4.5.
     m.on(.Line { program: 0, row: 2, range: false })
-    assert said_by(view(m), "placeholder").contains("about this line") && view(m).all_of("on").filter({ e => e.attr("data-row") is .Some(_) }).len() == 1
+    assert said_by(view(m), "placeholder").contains("Tell ada about this line") && view(m).all_of("on").filter({ e => e.attr("data-row") is .Some(_) }).len() == 1
     let one = To.Line { room: "1", program: 0, row: 2, last: 2 }
     m.on(.Draft { to: one.clone(), text: "Why?" })
     m.on(.Line { program: 0, row: 4, range: true })
@@ -173,12 +193,31 @@ test "folders open one by one, a way through folders that hold one thing is one,
     m.on(.Look { path: "a/b/c/one.rs", line: 0 })
     assert m.last().path == "p/1/code" && m.last().body == .Some("a/b/c/one.rs")
     m.reply(m.last().id, true, "fn one() {}\n")
-    assert m.says("1 line,") && m.at is .Thread { .. }
+    assert m.says("1 line,") && read_all(view(m)).contains("class=k") && m.at is .Thread { .. }
+    m.on(.Look { path: "a/b/c/one.rs", line: 0 })
+    m.reply(m.last().id, true, "line\n".repeat(5001))
+    assert m.says("5001 lines") && m.says("the first 500")
     // Its path goes to the clipboard, and it can be had whole.
     let acts = [e.attr("aria-label") ?? "" for e in view(m).all_of("tool")]
     assert acts.contains("Copy its path") && acts.contains("Keep a copy") && acts.contains("All files")
     m.on(.Copy("a/b/c/one.rs"))
     assert m.copies == "a/b/c/one.rs"
+    // Typing a part of a name gives the names alone, before anything in the text arrives.
+    m.on(.Side(.Files))
+    m.on(.Look { path: "", line: 0 })
+    let hunt = view(m).all_of("hunt")[0].clone()
+
+    let field = [k.clone() for k in hunt.kids if k is .El(e) && e.attr("data-name") == .Some("hunt")][0]
+    let .El(input) = field else { assert false; return }
+    let handler = [msg.clone() for (name, msg) in input.on.clone() if name == "input"][0].clone()
+    let typed = handler.saying("one")
+    m.out = []
+    m.on(typed)
+    let trees = view(m).all_of("tree")
+    assert trees.len() == 1 && m.says("Files")
+    let named = read_all(.El(trees[0].clone()))
+    assert named.contains("a/b/c/one.rs") && !named.contains("a/b/c/two.rs")
+    assert m.out.any({ o => o.path.ends_with("/grep") })
     // From a page of its own it opens there.
     m.on(.Go(.Agents { room: "1" }))
     m.on(.Look { path: "src/z.rs", line: 3 })
@@ -265,6 +304,9 @@ test "what landed is listed by its days, more of it when you ask, and one is see
     for i in 0..50i64 { all.push(core.Landing { id: if i == 0 { id } else { "$i" }, at: 1_798_200_000_000 - i * 3_600_000, by: "Ada", title: "Number $i", plus: 3 }) }
     m.reply(m.last().id, true, std.json.encode(all))
     assert m.says("Number 49") && m.says("today") && m.says("yesterday") && m.says("Ada") && m.says("Show earlier ones")
+    let days: Vec<str> = []
+    for h in headings_of(view(m)) { days.push(read_all(.El(h.clone()))) }
+    assert days.len() >= 2 && days.any({ d => d.contains("today") }) && days.any({ d => d.contains("yesterday") })
     m.on(.MoreLanded)
     assert m.last().path == "p/1/landed?skip=50"
     m.reply(m.last().id, true, "[]")

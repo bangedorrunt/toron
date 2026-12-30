@@ -662,6 +662,8 @@ test "files and changes: folders, words in all files, files as they look, remark
         b.press(if phone { named("Changes") } else { "[...document.querySelectorAll('.facts button, .aside button, button')].find(e => e.innerText.trim().startsWith('Changes'))" })?
         b.waits("document.querySelectorAll('.beside .diff').length > 1 && document.querySelector('.act.files')")?
         b.looks("changes", mut wrong)?
+        let folded = "document.querySelector('.beside .diff:not([open]) > summary')"
+        if (try b.is(folded)).ok() ?? false { b.press(folded)?; b.waits("document.querySelector('.beside .diff[open]')")? }
         b.press("document.querySelectorAll('.beside .diff .l[data-row]')[1]")?
         b.waits("document.querySelector('.remark textarea')?.placeholder.includes('about this line')")?
         if !phone {
