@@ -127,7 +127,7 @@ priv fn mark_found(q: core.Sought, file: str, n: Node, mut seen: u64, at: u64) -
     if e.attr("html") is .Some(inner) {
         if e.tag != "code" && !" ${e.attr("class") ?? ""} ".contains(" md ") { return n.clone() }
         let l = Bare.of(inner)
-        let (marked, now) = marked_found(inner, l, found_at(l.text, q), mut seen, at)
+        let (marked, now) = marked_found(inner, l, found_at(l.text, q).0, mut seen, at)
         seen = now
         for i in 0..out.attrs.len() { if out.attrs[i].0 == "html" { out.attrs[i].1 = marked.clone() } }
         return .El(out)

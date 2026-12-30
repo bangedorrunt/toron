@@ -1,4 +1,4 @@
-/// The pattern reader of find in changes, judged against JavaScript's own RegExp.
+/// The find in changes, judged against JavaScript's own RegExp over long and varied texts.
 namespace beside
 
 @derive(std.Json)
@@ -11,30 +11,27 @@ priv fn found_cmd(args: Vec<str>) -> str needs { std.sys.Process } {
     out.stdout.clone()
 }
 
+@derive(std.Json)
+struct Judge { spans: Option<Vec<Vec<u64>>> = .None }
+
 test "20,000 random finds in changes agree with JavaScript RegExp, and both refuse what they cannot read" { provide { std.sys.Host } {
     let dir = found_cmd(["mktemp", "-d", "-p", "/tmp", "foundchk-XXXXXX"]).trim()
     let cases = "$dir/cases.jsonl"
     let result = "$dir/out.jsonl"
     let rng = std.rand.seeded(99)
-    let atoms = ["a", "b", "c", "à", "1", ".", "[ab]", "[a-c]", "\\d", "\\w", "\\s", "(a|b)", "(ab)+", "a?", "b*", "a{1,2}", "a+?", "b*?", "${"b"}", "^", "$"]
-    let letters = ["a", "b", "c", "à", "1", "2", " ", "\n"]
+    let atoms = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", ".", ".*", ".+", "[ab]", "[a-c]", "[^a]", "\\d", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B", "(a|b)", "a?", "b*", "a{1,2}", "a{13}", "a{0,40}", "a+?", "b*?", "^", "$"]
+    let letters = ["a", "b", "c", "à", "ß", "İ", "漢", "🙂", "1", "2", " ", "\n"]
     let all = ""
     let count = 0u64
     while count < 20_000u64 {
         let pat = ""
         let parts = 1u64 + rng.below(3)
         let k = 0u64
-        while k < parts {
-            pat.push(atoms[rng.below(atoms.len())].clone())
-            k += 1
-        }
+        while k < parts { pat.push(atoms[rng.below(atoms.len())].clone()); k += 1 }
         let text = ""
-        let n = rng.below(12)
+        let n = rng.below(300)
         let j = 0u64
-        while j < n {
-            text.push(letters[rng.below(letters.len())].clone())
-            j += 1
-        }
+        while j < n { text.push(letters[rng.below(letters.len())].clone()); j += 1 }
         let c = FoundCase { text, pat, pattern: true, exact: rng.below(2) == 0, word: rng.below(2) == 0 }
         all.push("${std.json.encode(c)}\n")
         count += 1
@@ -45,33 +42,46 @@ test "20,000 random finds in changes agree with JavaScript RegExp, and both refu
         all.push("${std.json.encode(c)}\n")
     }
     let _ = try std.sys.Fs.write_atomic(cases, std.bytes.of_str(all))
-    let ran = found_cmd(["node", "beside/found_check.mjs", cases.clone(), result.clone()])
+    let ran = found_cmd(["timeout", "60", "node", "beside/found_check.mjs", cases.clone(), result.clone()])
     assert ran == ""
     let theirs = (std.sys.Fs.read_text(result) ?? "").split("\n")
     let ours = all.split("\n")
     let wrong = 0u64
+    let compared = 0u64
+    let examples = ""
     for i in 0..ours.len() {
         if ours[i] == "" { continue }
         let c = std.json.decode<FoundCase>(ours[i]) ?? continue
-        let (spans, why) = app.found_at(c.text, core.Sought { text: c.pat.clone(), exact: c.exact, word: c.word, pattern: c.pattern })
         let js = std.json.decode<Judge>(theirs[i]) ?? continue
+        compared += 1
+        let (spans, why) = app.found_at(c.text, core.Sought { text: c.pat.clone(), exact: c.exact, word: c.word, pattern: c.pattern })
         if js.spans is .None {
-            if why == "" { wrong += 1 }
+            if why == "" { wrong += 1; if examples.len() < 500 { examples.push("refused? ${ours[i]}\n") } }
         } else {
             let want = js.spans ?? continue
-            if why != "" || spans.len() != want.len() { wrong += 1 }
-            else {
+            if why != "" || spans.len() != want.len() {
+                wrong += 1
+                if examples.len() < 500 { examples.push("${ours[i]} ours=${spans} want=${want} why=$why\n") }
+            } else {
                 for k in 0..spans.len() {
-                    if spans[k].0 != want[k][0] || spans[k].1 != want[k][1] { wrong += 1; break }
+                    if spans[k].0 != want[k][0] || spans[k].1 != want[k][1] {
+                        wrong += 1
+                        if examples.len() < 500 { examples.push("${ours[i]} ours=${spans} want=${want}\n") }
+                        break
+                    }
                 }
             }
         }
     }
     let _ = found_cmd(["rm", "-rf", dir.clone()])
+    assert compared == 20_004
+    if wrong > 0 { std.test.fail_msg("wrong=$wrong of $compared\n$examples") }
     assert wrong == 0
 } }
 
-@derive(std.Json)
-struct Judge { spans: Option<Vec<Vec<u64>>> = .None }
-
-
+test "a long line with a catastrophic pattern stays alive" {
+    let line = std.text.repeat("a", 1_000_000)
+    line.push("b")
+    let (spans, why) = app.found_at(line, core.Sought { text: "(a+)+$", pattern: true, exact: true })
+    assert why == "" && spans.is_empty()
+}

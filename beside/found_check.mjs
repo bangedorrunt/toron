@@ -2,7 +2,7 @@
 // usage: node beside/found_check.mjs CASES.jsonl OUT.jsonl
 import fs from 'node:fs'
 const [input, output] = process.argv.slice(2)
-const word = '(?:[])'
+const wordChar = /[A-Za-z0-9_]/u
 const lines = []
 for (const line of fs.readFileSync(input, 'utf8').split('\n')) {
   if (!line) continue
@@ -14,15 +14,26 @@ for (const line of fs.readFileSync(input, 'utf8').split('\n')) {
     continue
   }
   const flags = (c.exact ? '' : 'i') + 'gu'
-  const body = c.word ? `(?<![\\p{L}\\p{N}_])(?:${pat})(?![\\p{L}\\p{N}_])` : pat
   try {
-    const re = new RegExp(body, flags)
+    const re = new RegExp(pat, flags)
     const spans = []
     let m
     while ((m = re.exec(c.text)) !== null) {
-      if (m[0].length === 0) { re.lastIndex += 1; continue }
+      if (m[0].length === 0) {
+        const c0 = c.text.charCodeAt(m.index)
+        re.lastIndex = m.index + (c0 >= 0xd800 && c0 <= 0xdbff ? 2 : 1)
+        continue
+      }
       const from = Buffer.byteLength(c.text.slice(0, m.index), 'utf8')
-      spans.push([from, from + Buffer.byteLength(m[0], 'utf8')])
+      const to = from + Buffer.byteLength(m[0], 'utf8')
+      if (c.word) {
+        const before = [...c.text.slice(0, m.index)]
+        const after = [...c.text.slice(m.index + m[0].length)]
+        const prev = before[before.length - 1]
+        const next = after[0]
+        if ((prev && wordChar.test(prev)) || (next && wordChar.test(next))) continue
+      }
+      spans.push([from, to])
     }
     lines.push(JSON.stringify({ spans }))
   } catch {
