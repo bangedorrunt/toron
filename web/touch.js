@@ -72,8 +72,11 @@ export function moves(root, app) {
     trail()
     fades()
     for (const pre of $$('.gave')) {
+      const end = pre.scrollHeight - pre.clientHeight, drawnEnd = +(pre.dataset.end ?? end)
+      const atEnd = Math.abs(pre.scrollTop - end) <= 8 || Math.abs(pre.scrollTop - drawnEnd) <= 8
+      pre.dataset.end = String(end)
       if (pre.dataset.top === undefined) pre.dataset.top = String(pre.scrollTop)
-      if (pre.dataset.follow !== 'no') { pre.scrollTop = pre.scrollHeight; pre.dataset.top = String(pre.scrollTop); pre.dataset.follow = '' }
+      if (pre.dataset.follow !== 'no' || atEnd) { pre.scrollTop = pre.scrollHeight; pre.dataset.top = String(pre.scrollTop); pre.dataset.follow = '' }
     }
     for (const e of $$('.gave-edge')) { const most = Math.min(640, Math.floor(innerHeight * 0.6)); e.dataset.vmax = most; e.setAttribute('aria-valuemax', String(most)) }
   }
@@ -81,9 +84,10 @@ export function moves(root, app) {
   root.addEventListener('scroll', ev => {
     const p = ev.target.closest?.('.gave'); if (!p) return
     const now = p.scrollTop, was = +(p.dataset.top ?? now)
+    const end = p.scrollHeight - p.clientHeight, drawnEnd = +(p.dataset.end ?? end)
     p.dataset.top = String(now)
-    if (now < was - 1) p.dataset.follow = 'no'
-    else if (now > was || p.scrollHeight - p.clientHeight - now <= 8) p.dataset.follow = ''
+    if (Math.abs(now - end) <= 8 || Math.abs(now - drawnEnd) <= 8) p.dataset.follow = ''
+    else if (now < was - 1) p.dataset.follow = 'no'
   }, true)
   const fades = () => { for (const n of $$('.tool-calls, .list')) { n.classList.toggle('fade-top', n.scrollTop > 1); n.classList.toggle('fade-bottom', n.scrollHeight - n.clientHeight - n.scrollTop > 1) } }
   root.addEventListener('scroll', ev => { if (ev.target.closest?.('.tool-calls, .list')) fades() }, true)
