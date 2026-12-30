@@ -43,16 +43,16 @@ test "pace and starts anew follow the window, and a past or very old one does no
 
 test "a harness is asked at most once at a time, no faster than every five minutes, and off when nobody is here" {
     let b = LimitBook {}
-    assert !book_due(b, "claude", false, false, LIMITS_EVERY_MS)
-    assert book_due(b, "claude", true, false, LIMITS_EVERY_MS)
-    assert !book_due(b, "claude", true, true, LIMITS_EVERY_MS - 1)
+    assert !book_due(b, "claude", LIMITS_EVERY_MS)
+    assert book_due(b, "claude", LIMITS_EVERY_MS)
+    assert !book_due(b, "claude", LIMITS_EVERY_MS - 1)
     let busy = LimitBook { busy: "claude", last_at: 0 }
-    assert !book_due(busy, "opencode", true, true, LIMITS_EVERY_MS)
+    assert !book_due(busy, "opencode", LIMITS_EVERY_MS)
     let first = SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42}]}", "claude", LIMITS_EVERY_MS)
     let next = book_put(mut busy, first)
     assert next.busy == "" && next.by.len() == 1 && (book_of(next, "claude") ?? SubLimits { harness: "", at: 0, windows: [] }).windows[0].used == 42
-    assert !book_due(next, "claude", true, true, 2 * LIMITS_EVERY_MS - 1)
-    assert book_due(next, "opencode", true, true, LIMITS_EVERY_MS)
+    assert !book_due(next, "claude", 2 * LIMITS_EVERY_MS - 1)
+    assert book_due(next, "opencode", LIMITS_EVERY_MS)
     let other = book_put(mut next, SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Go session\",\"used\":10}]}", "opencode", LIMITS_EVERY_MS))
-    assert !book_due(other, "claude", true, true, 2 * LIMITS_EVERY_MS - 1) && !book_due(other, "opencode", true, true, 2 * LIMITS_EVERY_MS - 1)
+    assert !book_due(other, "claude", 2 * LIMITS_EVERY_MS - 1) && !book_due(other, "opencode", 2 * LIMITS_EVERY_MS - 1)
 }

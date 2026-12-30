@@ -160,3 +160,11 @@ test "an OpenCode agent starts opencode itself in its pane" {
         assert l.env.any({ x => x.starts_with("OPENCODE_CONFIG_CONTENT=") })
     }
 }
+
+test "only harnesses installed on this machine are asked" {
+    provide { std.sys.Host } {
+        let marks: Vec<core.Mark> = []
+        assert limits_due_all(["claude"], marks, core.LimitBook {}, 1_000_000, false) == ["claude"]
+        assert limits_due_all([], marks, core.LimitBook {}, 1_000_000, false).is_empty()
+    }
+}

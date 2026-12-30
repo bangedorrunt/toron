@@ -347,17 +347,13 @@ fn Hub.places(h: Hub) -> Vec<core.Found> {
     out
 }
 
-/// Which harnesses and accounts are in use in the projects of this machine.
-fn Hub.used_keys(h: Hub) -> Vec<str> {
+/// Harnesses installed on this machine, by asking each for its version.
+fn harnesses_here() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let out: Vec<str> = []
-    for p in h.projects {
-        if !(p.stand is .Up) { continue }
-        let place = std.json.decode<core.Place>(p.said) ?? continue
-        for model in place.captains {
-            let r = core.runs_of(model)
-            let one = if r.account == "" { r.harness.clone() } else { "${r.harness}/${r.account}" }
-            if !out.contains(one.clone()) { out.push(one) }
-        }
+    for h in ["claude", "opencode", "pi"] {
+        let ask = harness_here(h)
+        ask.push("--version")
+        if says(ask, 10) is .Some(_) { out.push(h.clone()) }
     }
     out
 }
@@ -757,18 +753,18 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     for s in h.streams { if s.what is .Limits { file, .. } { let _ = try std.sys.Fs.remove(file) } }
                     h.streams.retain({ s => !(s.what is .Limits { .. }) })
                 })
-                let _ = limits.with({ mut b => core.LimitBook {} })
                 .Reply(http.Response.status(200))
             }
             H_LIMITS | H_LIMITS_LOOK => {
                 let now = now_ms()
                 let force = req.route_id() == H_LIMITS_LOOK
                 let given = if force { (std.text.from_utf8_slice(req.body_bytes()) ?? "").trim() } else { "" }
-                let (used, marks, home) = hub.with_mutex({ mut h => (h.used_keys(), h.shelf.marks.clone(), h.home.clone()) })
+                let installed = harnesses_here()
+                let (marks, home) = hub.with_mutex({ mut h => (h.shelf.marks.clone(), h.home.clone()) })
                 let want = if given != "" { given.clone() } else {
-                    limits_due(used.clone(), marks.clone(), limits.with({ mut b => b.clone() }), now)
+                    limits_due(installed.clone(), marks.clone(), limits.with({ mut b => b.clone() }), now)
                 }
-                let file = if want != "" { limits_start(used.clone(), home.clone(), limits, want.clone(), force, now, meta.request_id) } else { "" }
+                let file = if want != "" { limits_start(installed.clone(), home.clone(), limits, want.clone(), force, now, meta.request_id) } else { "" }
                 if file != "" {
                     hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Limits { harness: want.clone(), at: now, force, file, first: true } }) })
                     .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
@@ -842,10 +838,11 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                     }
                     .Limits { harness, at, force, file, first } => {
                         if !limits_take(limits, file) { return http.PullStep.Wait }
-                        let (used, marks, home) = (h.used_keys(), h.shelf.marks.clone(), h.home.clone())
+                        let installed = harnesses_here()
+                        let (marks, home) = (h.shelf.marks.clone(), h.home.clone())
                         let book = limits.with({ mut b => b.clone() })
-                        let next = if first { limits_due(used.clone(), marks.clone(), book, at) } else { "" }
-                        let next_file = if next != "" { limits_start(used, home, limits, next.clone(), force, at, flight.raw()) } else { "" }
+                        let next = if first { limits_due(installed.clone(), marks.clone(), book, at) } else { "" }
+                        let next_file = if next != "" { limits_start(installed, home, limits, next.clone(), force, at, flight.raw()) } else { "" }
                         if next_file != "" {
                             for i in 0..h.streams.len() {
                                 if h.streams[i].request == flight.raw() { h.streams[i].what = .Limits { harness: next.clone(), at, force, file: next_file.clone(), first: false } }

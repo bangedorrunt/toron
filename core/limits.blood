@@ -166,12 +166,12 @@ pub struct LimitBook {
 
 /// Whether this harness may be asked now: off when no agent of it is used here and nobody looks,
 /// no faster than once every five minutes, and never two at once. A hand looking again asks now.
-pub fn book_due(b: LimitBook, harness: str, used: bool, looked: bool, now: i64) -> bool {
-    book_due_when(b, harness, used, looked, now, false)
+pub fn book_due(b: LimitBook, harness: str, now: i64) -> bool {
+    book_due_when(b, harness, now, false)
 }
 
-pub fn book_due_when(b: LimitBook, harness: str, used: bool, looked: bool, now: i64, force: bool) -> bool {
-    if harness == "" || b.busy != "" || (!used && !looked) { return false }
+pub fn book_due_when(b: LimitBook, harness: str, now: i64, force: bool) -> bool {
+    if harness == "" || b.busy != "" { return false }
     if force { return true }
     let at = 0i64
     for (name, when) in b.by_at { if name == harness { at = when } }
