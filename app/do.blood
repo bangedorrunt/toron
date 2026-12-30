@@ -74,9 +74,6 @@ pub enum Msg {
     Uncap { room: str, seats: Vec<u64> }
     /// Hold this one seat past its limit, without changing the project's setting.
     CapSeat { room: str, seats: Vec<u64>, until: i64, why: str }
-    /// Let this one held seat go on when its limit opens.
-    ResumeAt { room: str, seat: u64, at: i64 }
-    CancelResumeAt { room: str, seat: u64 }
     /// Sends one away that has nothing to do.
     Dismiss { room: str, seat: u64 }
     /// What an agent has in mind of its conversation is summed up (`less`), or let go (`fresh`).
@@ -546,7 +543,22 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Unstash { to, i } => m.unstashes(to, i)
         .Unput(i) => { if i < m.kept.aside.len() { let _ = try m.kept.aside.remove(i) }; if m.kept.aside.is_empty() { m.menu = .None } }
         .Reword { room, ask } => m.rewords(room, ask)
-        .Asis => { if m.edits.clone() is .Some((room, ask)) { m.clears(.Waits { room, ask }) }; m.edits = .None }
+        .Asis => {
+            if m.edits.clone() is .Some((room, ask)) {
+                let was_to = To.Waits { room: room.clone(), ask }
+                let was = m.room_of(room).world.asks[ask].text.clone()
+                let typed = m.whole(was_to.clone())
+                let files = m.files_to(was_to.clone())
+                let quotes = m.kept.quotes.clone()
+                let normal = To.Thread { room: room.clone(), ask: m.room_of(room).threads()[0][0] }
+                m.clears(was_to.clone())
+                if typed != was || !files.is_empty() || quotes.any({ q => q.to == was_to }) {
+                    m.adds(normal.clone(), typed, files)
+                    for q in quotes { if q.to == was_to { m.kept.quotes.push(Quote { to: normal.clone(), ..q.clone() }) } }
+                }
+            }
+            m.edits = .None
+        }
         .First => if m.at.clone() is .Thread { room, ask } { let r = m.room_of(room).to_owned(); if r.thread(ask) is .Some(t) && !r.lined(t).is_empty() { m.on(.Now { room: room.clone(), ask: r.lined(t)[0] }) } }
         .Linked { text, project } => m.linked(text, project)
         .Part(by) => m.hands("part $by")
@@ -648,8 +660,6 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
                 m.tell(room, .Cap { seat: s, epoch: r.world.seats[s].epoch, until, why: why.clone() })
             }
         }
-        .ResumeAt { room, seat, at } => m.on(.Put { spot: .Here, key: "resume/$room/$seat", value: "$at" })
-        .CancelResumeAt { room, seat } => m.on(.Unset { spot: .Here, key: "resume/$room/$seat" })
         .Dismiss { room, seat } => m.tell(room, .Dismiss { seat })
         .Mind { room, seat, how } => {
             let r = m.room_of(room).to_owned()

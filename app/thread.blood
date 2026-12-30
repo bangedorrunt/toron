@@ -493,8 +493,7 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
         let one = r.world.seats[s]
         if !(one.at is .Capped) && !one.stood { continue }
         let held = one.until == core.HELD
-        // A held seat is one of these two limit reasons, or you stopped it by hand.
-        if held && one.why != "its limit is open again, and it waits for your word" && one.why != "its limit waits for your word" { continue }
+        if held && one.reset == 0 { continue }
         if told.any({ x => x == one.model }) { continue }
         told.push(one.model.clone())
         let what = m.on_words(r, one.model)
@@ -506,11 +505,8 @@ priv fn limits(m: Model, r: Room, t: Vec<u64>, a: u64) -> Vec<Node> {
             let out: Vec<Node> = []
             if held || passed { out.push(btn("Resume now", "sm", .Uncap { room: r.who.clone(), seats: [s] })) }
             if !waits && !passed {
-                if held {
-                    let key = "resume/${r.who}/$s"
-                    if m.own(key) is .Some(_) { out.push(btn("Cancel resume at reset", "sm", .CancelResumeAt { room: r.who.clone(), seat: s })) }
-                    else { out.push(btn("Resume at reset", "sm", .ResumeAt { room: r.who.clone(), seat: s, at })) }
-                } else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: "its limit waits for your word" })) }
+                if held { out.push(btn("Resume at reset", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: at, why: "its limit is open again" })) }
+                else { out.push(btn("Cancel auto-resume", "sm", .CapSeat { room: r.who.clone(), seats: [s], until: core.HELD, why: "its limit waits for your word" })) }
             }
             if !snoozed && at > m.now { out.push(btn("Snooze until reset", "sm", .Note { room: r.who.clone(), ask: t[0], key: "later", value: m.until_then(at, r.who.clone(), t[0]) })) }
             out

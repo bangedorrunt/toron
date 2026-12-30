@@ -106,24 +106,27 @@ test "a limit banner holds only this seat, puts the thread off until the reset, 
     m.sent(m.now)?
     assert m.w().seats[1].until == core.HELD && m.w().seats[1].reset == until && m.ours(m.room_of("1"), "resume") == "yes"
     assert m.says("ada waits for your word. Its limit opens in 5 min.") && m.says("Resume now") && m.says("Resume at reset")
-    // Resume at reset goes both ways and wakes this seat once its reset arrives.
+    // Resume at reset gives the seat its reset back; the daemon wakes it without this page.
     assert m.press("Resume at reset")?
-    assert m.own("resume/1/1") == .Some("$until") && m.says("Cancel resume at reset")
-    assert m.press("Cancel resume at reset")?
-    assert m.own("resume/1/1") is .None && m.says("Resume at reset")
-    assert m.press("Resume at reset")?
+    m.sent(m.now + 1000)?
+    assert m.w().seats[1].until == until && m.w().seats[1].reset == until
+    assert m.says("goes on by itself") && m.says("Cancel auto-resume")
+    assert m.press("Cancel auto-resume")?
+    m.sent(m.now + 2000)?
     // Snooze uses the thread's own "later" note, and Wake now clears it.
     assert m.press("Snooze until reset")?
     m.on(.Go(ASKED))
-    assert m.notes(m.rooms[0], 0).later == until && m.says("Put off: back in 5 min.") && m.says("Wake now")
+    assert m.notes(m.rooms[0], 0).later == until && m.says("Put off: back") && m.says("Wake now")
     assert m.press("Wake now")?
     assert m.notes(m.rooms[0], 0).later == 0 && !m.says("Wake now")
     m.on(.Go(ASKED))
-    // At the reset the words change by themselves, and the seat wakes once.
+    // At the reset the words change by themselves, and two quick presses of Resume now wake once.
     m.now = until
-    m.shown()
+    assert m.says("ada waits for your word. Its limit is open now.") && m.says("Resume now") && !m.says("Snooze until reset")
+    assert m.press("Resume now")?
+    assert m.press("Resume now")?
     let tells = [o.body.clone() ?? "" for o in m.out if o.path == "p/1/tell"]
-    assert m.says("ada waits for your word. Its limit is open now.") && tells.len() == 1 && tells[0].contains("Uncap")
+    assert tells.len() == 1 && tells[0].contains("Uncap")
     m.sent(m.now + 1000)?
     assert !(m.w().seats[1].at is .Capped) && m.w().seats[1].reset == 0
 }

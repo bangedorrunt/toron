@@ -465,7 +465,7 @@ pub fn yours(x: core.In) -> bool {
         .Dismiss { by, .. } => by is .None
         .Join { .. } | .Lead { .. } | .Uncap(_) | .Routine(.Set { .. } | .End(_) | .Now { .. }) | .Routine(.Decided(.Fine(_) | .Turn(_))) | .Go(_) | .Shown => true
         .Recipe(does) => !(does is .Tick { .. } | .Came { .. })
-        .Cap { until, .. } => until == core.HELD
+        .Cap { .. } => true
         // Whatever it is at: what you chose since counts at once.
         .Off { .. } => true
         _ => false

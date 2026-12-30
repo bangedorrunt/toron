@@ -1217,6 +1217,10 @@ test "a seat held past its limit still knows when the limit opened" {
     assert w.seats[1].reset == 9000 && w.seats[1].until == 9000
     does(mut w, .Cap { seat: 1, epoch, until: HELD, why: "waits for your word" })
     assert w.seats[1].until == HELD && w.seats[1].reset == 9000
+    // Only its own reset may be given back; another time is refused.
+    assert w.step(.Cap { seat: 1, epoch, until: 8000, why: "limit" }) == .Some(.NotNow)
+    does(mut w, .Cap { seat: 1, epoch, until: 9000, why: "its limit is open again" })
+    assert w.seats[1].until == 9000 && w.seats[1].reset == 9000
     does(mut w, .Uncap(1))
     assert w.seats[1].reset == 0
 }
