@@ -1,0 +1,49 @@
+/// Where a found phrase stands in one piece of text, using Blood's own `regex` package.
+/// The thread's finder (`Finder` in words_in.blood) stays for gentle accent and space folding;
+/// this one is for the changes, where case, whole word and patterns are judged against t3code's own search.
+namespace app
+
+/// A literal phrase with every pattern sign escaped.
+priv fn escape(text: str) -> str {
+    let out = ""
+    for ch in text.chars() {
+        let one: u32 = ch
+        let letter = std.text.from_scalar(one)
+        if "\\.[]{}()*+?^$|".contains(letter) { out.push("\\") }
+        out.push(letter)
+    }
+    out
+}
+
+/// t3code's `isWordSeparatorCharCode`: control/space, DEL and ASCII punctuation break a word;
+/// letters, digits, `_` and every non-ASCII letter belong to one.
+priv fn word_like(b: u8) -> bool { b >= 0x80 || b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+/// Where `q` stands in `text`, as byte spans. Returns the reason when the pattern is refused,
+/// never silently searching for something else. Pinned to ASCII tables so `\w`, `\W`, `\s`, `\S`,
+/// `\b`, `\B` and case folding agree with t3code's RegExp; each line is searched on its own, whole
+/// word is a boundary check on the match itself, and the whole-letter spans never cut a letter in two.
+pub fn found_at(text: str, q: core.Sought) -> (Vec<(u64, u64)>, str) {
+    if q.text.trim() == "" { return ([], "") }
+    // t3code refuses a search that names a line end, plain or as `\n`, `\r` in a pattern.
+    if q.pattern && (q.text.contains("\n") || q.text.contains("\r") || q.text.contains("\\n") || q.text.contains("\\r")) { return ([], "") }
+    let pat = if q.pattern { q.text.clone() } else { escape(q.text) }
+    let source = if q.exact { pat.clone() } else { "(?i)$pat" }
+    let m = regex.Matcher.compile_with_unicode(source, regex.ascii(), regex.CompileOptions { budget: regex.BudgetMode.Runtime }) catch {
+        regex.Refused { .. } => return ([], "That pattern cannot be read here.")
+    }
+    let out: Vec<(u64, u64)> = []
+    let line_start = 0u64
+    for line in text.split("\n") {
+        for s in regex.find_all(m, line).view_of() {
+            if s.lo == s.hi { continue }
+            let lo = line_start + s.lo
+            let hi = line_start + s.hi
+            if q.word && ((lo > 0 && word_like(text.byte(lo - 1))) || (hi < text.len() && word_like(text.byte(hi)))) { continue }
+            out.push((lo, hi))
+            if out.len() >= 100_000 { return (out, "") }
+        }
+        line_start += line.len() + 1
+    }
+    (out, "")
+}

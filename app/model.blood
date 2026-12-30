@@ -51,7 +51,7 @@ pub struct Room {
 /// The words of an ask and of its end as HTML, each with what tells the words that it was made from.
 priv struct Laid { text: str = "", of: u64 = 0, end: str = "", ends: u64 = 0 }
 priv fn told_by(text: str) -> u64 { let b: [u8] = text; std.num.max(std.hash.xxh64(b, 0), 1) }
-struct Sum { path: str, plus: u64, minus: u64, tries: bool = false }
+struct Sum { path: str, plus: u64, minus: u64, tries: bool = false, word: str = "" }
 
 /// Lines of a program's change, counted over all its files, that you say something about.
 @derive(Eq, Copy)
@@ -161,6 +161,8 @@ priv const SEEN: i64 = 700
 pub struct Model {
     pub hubs: Vec<Hub> = [Hub { label: "" }]
     pub rooms: Vec<Room> = []
+    /// The file last opened in the changes panel, for find in one file.
+    chose_change: str = ""
     /// What stands in for a project that is not there yet, or no more.
     nowhere: Room = Room { who: "", hub: "", id: 0, name: "", path: "", stand: .Coming }
     /// The build of toron that this page is from, where it was told.
@@ -257,6 +259,10 @@ pub struct Model {
     line: Option<Lines> = .None
     /// What is in the file on the screen, or what the commit there says and changes.
     body: Option<(str, str)> = .None
+    /// One page of a file too large to hold whole.
+    file_page: Option<FilePage> = .None
+    /// Find in a rendered Markdown file preview.
+    file_find: Option<Within> = .None
     /// The file beside a thread, with its line, and files as commits left them, as far as you asked.
     sight: Sight = Sight {}
     texts: Vec<(str, str)> = []
@@ -331,6 +337,7 @@ priv enum About {
     Wish { hub: str, wish: core.Wish }
     Files { room: str }
     Code { room: str, path: str }
+    CodePage { room: str, path: str, from: u64 }
     /// A file as it was, for the lines between two changes.
     Then { what: str }
     Hunted { room: str, q: core.Sought }
@@ -422,6 +429,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
         // What is over by now is no news.
         if s.at >= m.rooms[i].news { let _ = m.rooms[i].told.over(s.world); m.rooms[i].news = s.at }
         m.tidy(s.at)
+        m.refile()
         return true
     }
     if m.rooms[i].odd { m.rooms[i].torn = true; return true }
@@ -448,6 +456,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     }
     if e.x is .Lead { seat: .None, .. } && m.form is .Some(f) && f.room == who && f.seat is .None { m.go(.Home { room: who.clone(), seat: m.rooms[i].world.seats.len() - 1 }) }
     m.tidy(e.at)
+    m.refile()
     true
 }
 
@@ -563,7 +572,7 @@ fn Room.see(mut r: Room, at: i64) {
     let tests = flow.Tests.new()
     while r.changed.len() < r.world.programs.len() {
         let sums: Vec<Sum> = []
-        for f in files_of(r.world.programs[r.changed.len()].patch) { sums.push(Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: tests.has(f.path) }) }
+        for f in files_of(r.world.programs[r.changed.len()].patch) { sums.push(Sum { path: f.path.clone(), plus: f.plus, minus: f.minus, tries: tests.has(f.path), word: f.word.clone() }) }
         r.changed.push(sums)
     }
 }
@@ -746,6 +755,7 @@ pub fn Model.polled(mut m: Model, path: str, text: str) {
             m.rooms[i].takes(w, times, m.now)
             for text in over { m.dones.push(["${m.rooms[i].name}", text.clone()]) }
         }
+        m.refile()
         return
     }
     if path.ends_with("/now") {
@@ -847,7 +857,7 @@ fn Model.arrived(mut m: Model, once: str) {
 fn Model.wish(mut m: Model, hub: str, wish: core.Wish) { m.send(hub_path(hub, "wish"), .Some(std.json.encode(wish)), .Wish { hub: hub.clone(), wish: wish.clone() }) }
 
 /// What came of `id`.
-pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
+pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str, status: u64 = 0) {
     let about: Option<About> = .None
     for x in m.asked { if x.0 == id { about = .Some(x.1.clone()) } }
     m.asked.retain({ x => x.0 != id })
@@ -887,7 +897,16 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         .Minded { name, how, busy } => if ok { m.did(Undone { what: if how == "fresh" { "$name begins afresh" } else if busy { "$name shortens its memory once this turn ends" } else { "$name shortens its memory" }, until: 0 }) }
         .Plotted(room) => if ok && m.at is .Routine { .. } { m.go(.Routines { room }) }
         .Kept(room) => if ok && m.at is .Recipe { room: x, id: .None } && x == room { m.go(.Routines { room }) }
-        .Code { room, path } => if ok && m.seen_file() is .Some((x, y, line)) && x == room && y == path { m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
+        .Code { room, path } => if m.seen_file() is .Some((x, y, line)) && x == room && y == path {
+            if ok { m.file_page = .None; m.body = .Some((path, text.clone())); if line > 0 { m.hands("see line") } }
+            // 413 carries no words: a file too big to hold whole falls back to pages.
+            else if status == 413 { m.load_page(room, path, 0) }
+        }
+        .CodePage { room, path, from } => if ok && m.seen_file() is .Some((x, y, _)) && x == room && y == path {
+            let p = std.json.decode<FilePage>(text) catch { std.json.Bad { .. } => return }
+            m.file_page = .Some(p)
+            m.body = .None
+        }
         .Then(what) => if ok { m.texts.retain({ t => t.0 != what }); if m.texts.len() > 20 { let _ = try m.texts.remove(0) }; m.texts.push((what, text.clone())) } else { let path = if what.len() > 41 && what[40..].starts_with(":") { what[41..].clone() } else { what.clone() }; m.open.retain({ k => !(k.starts_with("gap ") && k.ends_with(" $path")) }) }
         .Hunted { room, q } => m.hunted(room, q, ok, text)
         .Landings { room, skip } => m.landed(room, skip, ok, text)

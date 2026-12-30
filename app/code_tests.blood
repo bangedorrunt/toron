@@ -2,6 +2,15 @@
 namespace app
 
 /// A thread with a piece of work in it that changes these.
+priv fn raw_pics(patch: str, at: str) -> str fails { std.json.Bad } {
+    let m = some_said([("Do it", "Done")])?
+    let html = ""
+    for e in patch_rows(m, m.room_of("1"), Diff { key: "k", patch: patch.clone(), at: at.clone(), program: .None, tests: [] }) {
+        for p in e.all_of("diff-pic") { html.push(p.attr("html") ?? "") }
+    }
+    html
+}
+
 priv fn altered(patch: str) -> Model fails { std.json.Bad } {
     let m = some_said([("Do it", "Done")])?
     m.rooms[0].world.programs.push(core.Program { asks: [0], patch: patch.clone() })
@@ -334,5 +343,193 @@ test "what stands beside a thread is as wide as you draw it, or takes the whole 
     m.on(.Panel)
     m.on(.Panel)
     assert m.root("class") == "app panel in"
+}
+
+
+test "waiting remarks group by file with range labels, follow moving lines and are never thrown away" {
+    let m = altered(TWO)?
+    m.on(.Line { program: 0, row: 3, range: false })
+    m.on(.Line { program: 0, row: 4, range: true })
+    m.on(.Draft { to: .Line { room: "1", program: 0, row: 3, last: 4 }, text: "Say what this is" })
+    m.on(.Collect(.Line { room: "1", program: 0, row: 3, last: 4 }))
+    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].path == "src/a.rs"
+    assert quote_range(m.kept.quotes[0]) == "L4 to L5" && m.kept.quotes[0].excerpt == "+4\n+4.5"
+    let cites = m.cites(To.Thread { room: "1", ask: 0 })
+    let files: Vec<str> = []
+    for e in cites { let c = said_by(e, "class"); if c.starts_with("cite-file") { files.push(c) } }
+    let texts = read_all(el("div", "", cites))
+    assert files.len() == 1 && texts.contains("src/a.rs") && texts.contains("L4 to L5")
+    // A new program for the same ask has the lines moved: the remark follows it.
+    let shifted = std.text.replace(TWO, " three\n-four\n+4", " three\n-four\n+zero\n+4")
+    m.rooms[0].world.programs.push(core.Program { asks: m.rooms[0].world.programs[0].asks.clone(), patch: shifted.clone() })
+    m.refile()
+    assert m.kept.quotes.len() == 1 && quote_range(m.kept.quotes[0]) == "L5 to L6" && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
+    // An emptied patch, or no project log at all, never throws away what the owner wrote.
+    m.rooms[0].world.programs[1].patch = ""
+    m.refile()
+    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is"
+    // When no newer program of these asks came, nothing happens and the words stay as they were.
+    m.rooms[0].world.programs[0].patch = ""
+    m.refile()
+    assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
+}
+
+test "waiting remarks follow a new program sent through the log and group each file once in what goes out" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    let bo = 0u64
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-one\n+two\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(2), kind: .Work { check: "true", review: false }, text: "Part", after: [] })
+    bo = m.wakes(2)
+    m.log("1", 3100, .Send { by: 2, epoch: bo, asks: [1], patch })
+    assert m.rooms[0].world.programs.len() == 1
+    m.on(.Side(.Changes))
+    // Three remarks in a, b, a order: the message out names each file once.
+    for (row, file, remark) in [(0u64, "a.rs", "First on a"), (2u64, "b.rs", "On b"), (1u64, "a.rs", "Second on a")] {
+        m.on(.Line { program: 0, row, range: false })
+        let at = To.Line { room: "1", program: 0, row, last: row }
+        m.on(.Draft { to: at.clone(), text: remark.clone() })
+        m.on(.Collect(at))
+    }
+    assert m.kept.quotes.len() == 3
+    let thread = To.Thread { room: "1", ask: 0 }
+    let body = m.whole(thread)
+    assert body.contains("## a.rs") && body.contains("## b.rs")
+    assert body.split("## a.rs").len() == 2 && body.split("## b.rs").len() == 2
+    assert body.contains("First on a") && body.contains("Second on a") && body.contains("On b")
+    assert quote_lines("+two\n\n@@ -1 +1 @@\n```diff\n") == ["+two", "", "@@ -1 +1 @@", "```diff"]
+    assert m.kept.quotes.all({ q => !q.stale })
+    // Send, back, send: a new program for the same ask shifts the quoted lines.
+    let shifted = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n+zero\n+two\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    m.log("1", 3150, .Gate([0]))
+    m.log("1", 3200, .Back { program: 0, why: "not green", moved: true })
+    m.log("1", 3250, .TurnEnd { seat: 2, epoch: bo })
+    m.log("1", 3300, .Send { by: 2, epoch: bo, asks: [1], patch: shifted })
+    assert m.rooms[0].world.programs.len() == 2 && m.kept.quotes.len() == 3
+    assert m.kept.quotes.len() == 3 && m.kept.quotes[0].stale && m.kept.quotes[0].remark == "First on a"
+    assert !m.kept.quotes[2].stale && quote_range(m.kept.quotes[2]) == "L2"
+}
+
+test "a picture in a change shows the picture beside the diff row, before and after when changed" {
+    let added = "diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let changed = "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let gone = "diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nindex 1111111..0000000\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
+    let m = altered(added)?
+    let html = ""
+    for e in view(m).all_of("diff-pic") { html.push(e.attr("html") ?? "") }
+    assert html.contains("<img src=\"") && html.contains("/raw?at=") && html.contains("alt=\"logo.png\"")
+    let landed = "1".repeat(40)
+    let d_at = "$landed:"
+    assert raw_pics(changed, d_at)?.contains("Before:") && raw_pics(changed, d_at)?.contains("After:")
+    assert raw_pics(gone, d_at)?.contains("Before:") && !raw_pics(gone, d_at)?.contains("After:")
+    assert !raw_pics(gone, "")?.contains("<img")
+    let moved = "diff --git a/old.png b/new.png
+similarity index 80%
+rename from old.png
+rename to new.png
+GIT binary patch
+literal 4
+LcmZQ0000000000
+"
+    let moved_html = raw_pics(moved, d_at)?
+    assert moved_html.contains("old.png") && moved_html.contains("new.png") && moved_html.contains("Before:")
+}
+
+test "the files of a change carry git status marks for added, gone, moved and modified" {
+    let patch = "diff --git a/src/new.rs b/src/new.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/new.rs\n@@ -0,0 +1 @@\n+one\ndiff --git a/src/go.rs b/src/go.rs\ndeleted file mode 100644\n--- a/src/go.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-two\ndiff --git a/src/old.rs b/src/moved.rs\nsimilarity index 100%\nrename from src/old.rs\nrename to src/moved.rs\ndiff --git a/src/same.rs b/src/same.rs\n--- a/src/same.rs\n+++ b/src/same.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    let m = altered(patch)?
+    let marks: Vec<str> = []
+    for e in view(m).all_of("status") { marks.push("${e.attr("title") ?? ""} ${e.attr("class") ?? ""}") }
+    assert marks.contains("Added status A") && marks.contains("Deleted status D") && marks.contains("Moved status R") && marks.contains("Modified status M")
+}
+
+test "find in changes honours match case, whole word, a pattern and one-file scope" {
+    let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-Color color colorado\n+Color color colorado\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-Color\n+Color\n"
+    let m = altered(patch)?
+    let q = core.Sought { text: "color" }
+    assert found_at("Color color colorado", q).0.len() == 3
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true }).0.len() == 2
+    assert found_at("Color color colorado", core.Sought { text: "color", exact: true, word: true }).0.len() == 1
+    assert found_at("one 42 two", core.Sought { text: "\\d+", pattern: true }).0.len() == 1
+    assert found_at("Color color", core.Sought { text: "Color", exact: true }).0.len() == 1
+    m.panel = true
+    m.aside = true
+    m.on(.Hunt)
+    assert m.within is .Some(s) && s.beside
+    m.on(.Within("color"))
+    assert m.within is .Some(s) && s.at < 10 && m.counted().0 >= 6
+    let cur = m.within ?? Within {}
+    let rows = all_changes(m, m.room_of("1"), m.room_of("1").thread(0) ?? [])
+    let _ = mark_sought(mut rows, cur.sought_q(), "", cur.at)
+    assert read_all(el("div", "", rows)).contains("<mark")
+    m.on(.WithinHow("exact"))
+    assert m.within is .Some(s) && s.exact
+    m.chose_change = "src/a.rs"
+    m.on(.WithinScope)
+    assert m.within is .Some(s) && s.file == "src/a.rs"
+    m.on(.Along(1))
+    assert m.within is .Some(s) && s.at >= 0
+    m.on(.WithinScope)
+    assert m.within is .Some(s) && s.file == ""
+    m.on(.WithinHow("pattern"))
+    assert m.within is .Some(s) && s.pattern
+}
+
+test "all eight mixes of match case, whole word and pattern find the same words as JavaScript" {
+    let text = "Màu màu mà màu àb a b"
+    let expected: Vec<(bool, bool, bool, str, Vec<(u64, u64)>)> = [
+        (false, false, false, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, false, false, "màu", [(5, 9), (14, 18)]),
+        (false, true, false, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, true, false, "màu", [(5, 9), (14, 18)]),
+        (false, false, true, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, false, true, "màu", [(5, 9), (14, 18)]),
+        (false, true, true, "màu", [(0, 4), (5, 9), (14, 18)]),
+        (true, true, true, "màu", [(5, 9), (14, 18)])
+    ]
+    for (exact, word, pattern, pat, want) in expected {
+        let (got, why) = app.found_at(text, core.Sought { text: pat.clone(), exact, word, pattern })
+        let ok = why == "" && (if exact || word || pattern { got == want } else { got.len() == want.len() })
+        if !ok { std.test.fail_msg("mix=$exact $word $pattern got=$got want=$want why=$why") }
+        assert ok
+    }
+    // A literal whole word in another script is not part of a longer word.
+    let (one, _) = app.found_at("màu", core.Sought { text: "mà", word: true })
+    assert one.is_empty()
+}
+
+test "a large file falls back to pages, with next and earlier through the log" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Look { path: "big.txt", line: 0 })
+    let first = m.asked[m.asked.len() - 1].0
+    m.reply(first, false, "", 413)
+    let ask = m.last().body ?? ""
+    assert m.last().path == "p/1/code?from=0" && ask == "big.txt"
+    let second = m.asked[m.asked.len() - 1].0
+    let page = std.json.encode(FilePage { path: "big.txt", from: 0, total: 1200, text: "one\ntwo\n", more: true })
+    m.reply(second, true, page)
+    assert m.file_page is .Some(p) && p.total == 1200 && p.more
+    let body = read_all(el("div", "", file_body(m, m.room_of("1"), "big.txt", 0)))
+    assert body.contains("1200 lines") && body.contains("Next") && body.contains("one") && body.contains("two")
+    m.on(.Page(1))
+    assert m.last().path == "p/1/code?from=500" && (m.last().body ?? "") == "big.txt"
+}
+
+test "find in a rendered Markdown file shows the count and steps through highlighted ranges" {
+    let m = some_said([("Do it", "Done")])?
+    m.at = .File { room: "1", path: "README.md", line: 0 }
+    m.body = .Some(("README.md", "# Hello word
+A word again"))
+    m.on(.FileFind("word"))
+    let shown = read_all(el("div", "", file_body(m, m.room_of("1"), "README.md", 0)))
+    let first = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("md")
+    assert shown.contains("1/2") && (first[0].attr("html") ?? "").contains("<mark class=on>")
+    m.on(.FileAlong(1))
+    let shown2 = read_all(el("div", "", file_body(m, m.room_of("1"), "README.md", 0)))
+    let second = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("md")
+    assert shown2.contains("2/2") && (second[0].attr("html") ?? "").contains("<mark class=on>")
+    m.on(.FileFind(""))
+    let gone = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("within")
+    assert gone.is_empty()
 }
 

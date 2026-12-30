@@ -172,7 +172,7 @@ export async function open(wasm, root, out, broke) {
     from: host => tell('from', host),
     recall: text => tell('recall', text),
     saved: () => read(e.page_saved(app)),
-    reply(id, ok, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n)); soon() },
+    reply(id, ok, status, text) { lend([text], (p, n) => e.page_reply(app, id, ok, p, n, status)); soon() },
     known: link => JSON.parse(read(lend([link], (p, n) => e.page_known(app, p, n)))),
     written: html => read(lend([html], (p, n) => e.page_written(app, p, n))),
     table: (html, how) => read(lend([html, how], (p, n, q, m) => e.page_table(app, p, n, q, m))),
@@ -392,7 +392,7 @@ async function ask(app, { id, path, body, once }) {
     clearTimeout(late); under.delete(stop)
   }
   const away = once && (!res || res.status === 503 || res.status === 401)
-  app.reply(id, !!res?.ok, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
+  app.reply(id, !!res?.ok, res?.status ?? 0, away ? '' : (await res?.text().catch(() => ''))?.trim() ?? '')
   if (away && app.up) setTimeout(() => app.event('sends', null), 1500)
 }
 

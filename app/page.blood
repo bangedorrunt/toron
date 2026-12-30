@@ -180,10 +180,10 @@ pub fn take(handle: u64) -> u32 {
 
 /// What came of it.
 @export("page_reply")
-pub fn reply(handle: u64, id: u32, ok: bool, text: [u8]) -> bool {
+pub fn reply(handle: u64, id: u32, ok: bool, text: [u8], status: u32 = 0) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(handle) else { return false }
     defer { std.hot.box_put<Page>(handle, move p) }
-    p.model.reply(id.to_u64(), ok, std.text.from_utf8_lossy(text))
+    p.model.reply(id.to_u64(), ok, std.text.from_utf8_lossy(text), status.to_u64())
     true
 }
 
