@@ -346,7 +346,7 @@ test "what stands beside a thread is as wide as you draw it, or takes the whole 
 }
 
 
-test "waiting remarks group by file with range labels, follow moving lines and are never thrown away" {
+test "waiting remarks are grouped by file with range labels, follow moving lines and drop when they are gone" {
     let m = altered(TWO)?
     m.on(.Line { program: 0, row: 3, range: false })
     m.on(.Line { program: 0, row: 4, range: true })
@@ -410,7 +410,7 @@ test "waiting remarks follow a new program sent through the log and group each f
     assert !m.kept.quotes[2].stale && quote_range(m.kept.quotes[2]) == "L2"
 }
 
-test "a picture in a change shows the picture beside the diff row, before and after when changed" {
+test "a picture in a change shows the picture beside the diff row instead of only not text" {
     let added = "diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..1111111\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
     let changed = "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
     let gone = "diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nindex 1111111..0000000\nGIT binary patch\nliteral 4\nLcmZQ0000000000\n"
@@ -475,7 +475,7 @@ test "find in changes honours match case, whole word, a pattern and one-file sco
     assert m.within is .Some(s) && s.pattern
 }
 
-test "all eight mixes of match case, whole word and pattern find the same words as JavaScript" {
+test "all eight mixes of match case, whole word and pattern agree with t3code" {
     let text = "Màu màu mà màu àb a b"
     let expected: Vec<(bool, bool, bool, str, Vec<(u64, u64)>)> = [
         (false, false, false, "màu", [(0, 4), (5, 9), (14, 18)]),
@@ -549,4 +549,16 @@ test "typing a longer find in a file counts the new words and stays at the first
     let shown = read_all(el("div", "", file_body(m, m.room_of("1"), "README.md", 0)))
     let md = el("div", "", file_body(m, m.room_of("1"), "README.md", 0)).all_of("md")
     assert shown.contains("1/1") && (md[0].attr("html") ?? "").contains("<mark class=on>words</mark>")
+}
+
+test "a lost connection does not make a small file fall into pages" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Look { path: "small.txt", line: 0 })
+    let first = m.asked[m.asked.len() - 1].0
+    m.reply(first, false, "", 0)
+    assert m.last().path == "p/1/code"
+    m.on(.Look { path: "small.txt", line: 0 })
+    let second = m.asked[m.asked.len() - 1].0
+    m.reply(second, false, "", 413)
+    assert m.last().path == "p/1/code?from=0"
 }
