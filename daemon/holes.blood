@@ -6,7 +6,10 @@ pub struct Hunk { pub hole: core.Hole, pub size: u64, pub patch: str }
 
 /// Up to `core.PLACES` largest hunks of code in `diff`, largest first, limited to files in `only`
 /// when that is not empty. Tests, docs, locks and made files are left out.
-pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> {
+pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> { hunks_upto(diff, only, core.PLACES) }
+
+/// The same, up to `most` hunks.
+pub fn hunks_upto(diff: str, only: Vec<str>, most: u64) -> Vec<Hunk> {
     let t = flow.Tests.new()
     let out: Vec<Hunk> = []
     let lines = diff.split("\n")
@@ -55,7 +58,7 @@ pub fn hunks(diff: str, only: Vec<str>) -> Vec<Hunk> {
     }
     if on { out = add_hunk(t, only, move out, head, at, body) }
     out.sort_by_key() { h => 0.0 - h.size.to_f64() }
-    out.truncate(core.PLACES)
+    out.truncate(most)
     out
 }
 

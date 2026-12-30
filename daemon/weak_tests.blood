@@ -229,6 +229,67 @@ test "next_weak gives back work since weak-from, and leaves work from before alo
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }
+/// Adds a test file to the landed change of `case`, without which the check would pass already.
+priv fn add_test(repo: str, house: str, name: str, body: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let job = std.json.decode<WeakJob>(std.sys.Fs.read_text("$house/weak-job") ?? "") ?? WeakJob { ask: 0, check: "", commit: "", files: [] }
+    std.sys.Fs.write("$repo/$name", std.bytes.of_str(body))?
+    let _ = git(repo, ["add", "-A"])?
+    let _ = git(repo, ["commit", "-q", "--amend", "--no-verify", "--no-edit"])?
+    let new = WeakJob { commit: git(repo, ["rev-parse", "HEAD"])?, files: ["a.rs", name.clone()], ..job.clone() }
+    std.sys.Fs.write("$house/weak-job", std.bytes.of_str(std.json.encode(new)))?
+}
+
+test "a check with a test written along that holds the code names no place" {
+    provide { std.sys.Host } {
+        try {
+            let check = "grep -qx 'A' a.rs && grep -qx 'B' a.rs && grep -qx 'C' a.rs && grep -qx 'assert_eq!(a(), A)' a_test.rs"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            add_test(repo, house, "a_test.rs", "assert_eq!(a(), A)\n")?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried > 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that holds nothing of the work names every place without trying them" {
+    provide { std.sys.Host } {
+        try {
+            let check = "grep -qx 'ok' a_test.rs"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            add_test(repo, house, "a_test.rs", "ok\n")?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 3 && [h.line for h in weak.free] == [1, 3, 5]
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
+test "a check that needs a folder the clean bench lacks names no place" {
+    provide { std.sys.Host } {
+        try {
+            let check = "if [ -d build ]; then grep -q A a.rs && grep -q B a.rs && grep -q C a.rs; else mkdir -p build; false; fi"
+            let (repo, house, at) = case(check, "")?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            std.sys.Fs.write("$repo/.git/info/exclude", std.bytes.of_str("build/\n"))?
+            assert weak_word(repo, house, 0) == 0
+            let weak = match decode_said(waits("$house/weak-said", 400)) ?? fail std.sys.io(.Denied, "no weak word") {
+                .Tried(one) => one
+                .GaveWay => fail std.sys.io(.Denied, "gave way")
+            }
+            assert weak.tried == 0 && weak.free.is_empty()
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}
+
 test "a check that leaves an ignored cache behind marks every place free" {
     provide { std.sys.Host } {
         try {
@@ -241,7 +302,7 @@ test "a check that leaves an ignored cache behind marks every place free" {
                 .Tried(one) => one
                 .GaveWay => fail std.sys.io(.Denied, "gave way")
             }
-            assert std.json.encode(weak.free) == "[]"
+            assert weak.tried == 0 && std.json.encode(weak.free) == "[]"
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }
@@ -258,7 +319,7 @@ test "a check that needs an ignored build folder marks every place free" {
                 .Tried(one) => one
                 .GaveWay => fail std.sys.io(.Denied, "gave way")
             }
-            assert std.json.encode(weak.free) == "[]"
+            assert weak.tried == 0 && std.json.encode(weak.free) == "[]"
         } catch { _ => std.test.fail_msg("no repository") }
     }
 }
