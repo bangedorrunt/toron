@@ -144,17 +144,29 @@ pub fn Browser.stops(b: Browser, why: str) needs { std.sys.Net, std.sys.Env, std
 
 /// The middle of the element that `find` gives, once it stands still in sight with nothing over it.
 pub fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    let said = b.js("$SPOT return await spot(() => $find)")?
+    let said = b.js("$REST $SPOT return await spot(() => $find)")?
     if said.starts_with("never") { b.stops("$said: $find. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}")? }
     let at = said.split(" ")
     (std.text.parse_i64(at[0]) ?? 0, std.text.parse_i64(at[1]) ?? 0)
 }
+/// Two drawn frames, and no finite animation still running.
+priv const REST: str = "async function rest() {
+  await new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g)))
+  return document.getAnimations().filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)).length ? 'never at rest' : ''
+}"
+
+/// Waits until the page is at rest, then asks `js` once for a place.
+pub fn Browser.measured(b: Browser, js: str) -> str needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
+    let said = b.js("$REST for (const end = Date.now() + 15000; Date.now() < end; ) { if (await rest() === '') { return (() => { $js })() } } return 'never at rest'")?
+    if said.starts_with("never") { b.stops("$said: $js")? }
+    said
+}
+
 priv const SPOT: str = "async function spot(find) {
   let was = '', still = 0, why = 'never there'
   for (const end = Date.now() + 15000; Date.now() < end; ) {
-    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 70))])
-    const running = document.getAnimations().filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
-    if (running.length) { why = 'never at rest'; continue }
+    const [waiting] = await Promise.all([rest(), new Promise(g => setTimeout(g, 70))])
+    if (waiting) { why = waiting; continue }
     const n = find()
     if (!n) { was = ''; why = 'never there'; continue }
     const r = n.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2), now = [r.x, r.y, r.width].join()
