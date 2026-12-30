@@ -20,11 +20,14 @@ test "what is left of the owner's subscriptions shows beside a thread, without t
     m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"workspace\":\"$poison\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000},{\"name\":\"Opus\",\"used\":95,\"resets_at\":1800000,\"lasts\":3600000,\"junk\":\"$poison\"}]}", "claude", 1_000_000)]
     let page = read_all(view(m))
     assert page.contains("Claude Code") && page.contains("Session: 58% left") && page.contains("resets in 11m")
-    assert page.contains("Opus: 5% left") && stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert page.contains("Opus: 5% left")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:5%") }) is .Some(_)
     assert !page.contains("sk-demo") && !page.contains("example.com") && !page.contains("@")
     // The setting turns it to how much was used, and "look again" sends nothing to the log or another machine.
     m.on(.Put { spot: .Here, key: "used_limits", value: "yes" })
     assert read_all(view(m)).contains("Session: 42% used")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
     m.out = []
     m.on(.LookAgain)
     assert m.out.len() == 1 && m.out[0].path == "/limits/look"
@@ -53,8 +56,9 @@ test "the usage page shows each window as a bar, its cap mark and when it starts
     m.on(.Go(.Settings { tab: "usage" }))
     let page = read_all(view(m))
     assert page.contains("work: Session: 58% left") && page.contains("starts anew ${opens(m.now, 1800000)} at")
-    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
-    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:19%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.attr("aria-label") == .Some("Under pace".clone()) }) is .Some(_)
 }
 
 test "an old reading says how old it is, and a manual look sends nothing to the log" {
@@ -184,4 +188,21 @@ test "what stands at the box and beside the thread belongs to the harnesses that
     m.limits = [core.SubLimits { harness: "claude", at: 1_600_000, windows: [core.SubWindow { name: "Weekly", used: 91, resets_at: 2_000_000 + 3 * 3_600_000, lasts: 604_800_000 }] }]
     m.polled("/limits", std.json.encode(m.limits.clone()))
     assert view(m).all_of("compose-banner").len() == 1
+}
+
+test "a bar fills by what its words say, and the pace tick stands at that part" {
+    let m = with_limits(1_100_000)?
+    m.limits = [core.SubLimits.read("{\"status\":\"ok\",\"windows\":[{\"name\":\"Session\",\"used\":42,\"resets_at\":1800000,\"lasts\":3600000}]}", "claude", 1_000_000)]
+    // "58% left": the bar is 58% full and the tick shows where even pace stands in what is left.
+    assert read_all(view(m)).contains("Session: 58% left")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:58%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:19%") }) is .Some(_)
+    // "42% used": bar and tick both turn to what has gone by.
+    m.on(.Put { spot: .Here, key: "used_limits", value: "yes" })
+    assert read_all(view(m)).contains("Session: 42% used")
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:81%") }) is .Some(_)
+    m.on(.Go(.Settings { tab: "usage" }))
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("style") == .Some("width:42%") }) is .Some(_)
+    assert stands_there(view(m), { e => e.tag == "i" && e.attr("class") == .Some("pace") && e.attr("style") == .Some("left:81%") }) is .Some(_)
 }

@@ -225,7 +225,7 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
 } }
 
 /// Pastes so many words into the message box, and says what became of them.
-priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'word '.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
+priv fn paste(n: u64) -> str { "const f = document.querySelector('.comp textarea'), d = new DataTransfer(); d.setData('text/plain', 'x'.repeat($n)); const e = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }); f.focus(); return f.dispatchEvent(e) ? 'words' : 'file'" }
 
 priv const CONTROL: str = "\u{E009}"
 priv const ROWS: str = "[...document.querySelectorAll('.thrs .t')].map(e => e.innerText).join('|')"
@@ -447,6 +447,30 @@ test "a thread opens where you left it, and a button leads to its end" { provide
     }
 } }
 
+test "the arrow to the end and the last line stay clear of the line above the box and a tall message" { provide { std.sys.Host } {
+    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top + 1"
+    for (size, phone) in [(PHONE, true), (DESK, false)] {
+        let b = Browser.filled(size.0, size.1, phone)?
+        defer { b.close() }
+        b.opens("Queue edits made")?
+        // The subscriptions line stands above the box; the arrow must not lie under it.
+        b.waits("document.querySelector('.compose-banner')")?
+        let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
+        b.waits("document.querySelector('.tail.up')")?
+        assert b.js(free)? == "true"
+        // At the end, the thread's last words finish above the box rather than behind it.
+        b.press("document.querySelector('.tail')")?
+        b.waits("!document.querySelector('.tail.up')")?
+        assert b.js("const last = [...document.querySelectorAll('.chat .say')].pop()?.getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); return !last || last.bottom <= c.top + 1")? == "true"
+        // Six lines in the field grow it: the arrow stays free above the whole box.
+        let _ = b.js("const f = document.querySelector('.comp textarea'); f.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix'; f.dispatchEvent(new Event('input', { bubbles: true }))")?
+        b.waits("parseFloat(document.querySelector('.comp textarea').style.height) > 100")?
+        let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
+        b.waits("document.querySelector('.tail.up')")?
+        assert b.js(free)? == "true"
+    }
+} }
+
 // How you write
 
 priv const SHIFT: str = "\u{E008}"
@@ -531,14 +555,15 @@ test "a file shows how far it is, goes along with what you say, and falls on a t
     b.waits("document.querySelector('.clip')?.innerText.includes('other.txt') && document.querySelector('.page').innerText.includes('Move the nightly job')")?
     b.picture("file-there")?
     // A picked file and a pasted file go up the same way.
+    b.waits("!document.querySelector('.clip')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const real = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function() { if (this.type === 'file') { const d = new DataTransfer(); d.items.add(new File(['p'], 'picked.txt')); this.files = d.files; this.dispatchEvent(new Event('change', { bubbles: true })) } else real.call(this) }; document.querySelector('[data-attach]').click(); HTMLInputElement.prototype.click = real")?
-    b.waits("document.querySelector('.clip')?.innerText.includes('picked.txt')")?
+    b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('picked.txt'))")?
     let _ = b.js("window.keeps = 1")?
     b.waits("!document.querySelector('.clip')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const d = new DataTransfer(); d.items.add(new File(['c'], 'clip.txt')); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
-    b.waits("document.querySelector('.clip')?.innerText.includes('clip.txt')")?
+    b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
     let _ = b.js("window.keeps = 1")?
     b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
 } }
@@ -926,25 +951,36 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
+        // Make sure the numbers are shown as used, whatever the example set.
+        b.press(named("Settings"))?
+        let checked = b.js("return document.querySelector('[aria-label=\"What is left of your subscriptions\"]')?.getAttribute('aria-checked')")?
+        if checked == "false" {
+            b.press("document.querySelector('[aria-label=\"What is left of your subscriptions\"]')")?
+            b.waits("document.querySelector('[aria-label=\"What is left of your subscriptions\"]').getAttribute('aria-checked') === 'true'")?
+        }
+        b.press(BACK)?
         b.opens("Limit public search")?
         // Nothing from a harness's own account, workspace or error text is ever on the page.
         assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
-        // Beside the thread: named harnesses, bars and reset times; Pi is not spoken of here,
-        // and OpenCode's 12% says nothing at the box.
-        b.waits("document.querySelector('.det')?.innerText.includes('Claude Code') && document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
+        // Its captain is on OpenCode: only OpenCode stands beside the thread, and 12% says nothing at the box.
+        b.waits("document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('Claude Code') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
         assert b.js("return document.querySelector('.det').innerText.includes('resets in') && document.querySelector('.det').innerText.includes('Look again at what is left')")? == "true"
         let wrong: Vec<str> = []
         b.looks("limits-beside", mut wrong)?
         // "Look again" brings the little newer ones.
         b.press("[...document.querySelectorAll('.det .row')].find(e => e.innerText.includes('Look again at what is left'))")?
-        b.waits("document.querySelector('.det')?.innerText.includes('Session: 65% used')")?
+        b.waits("document.querySelector('.det')?.innerText.includes('Go session: 14% used')")?
         b.press(named("What it took"))?
-        b.waits("document.querySelector('.took-limits')?.innerText.includes('Weekly: 92% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+        b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
+        // The pace tick has a size, and the bars fill by what the words say.
+        assert b.js("const p = document.querySelector('.took-limits .meter .pace')?.getBoundingClientRect(); return !!p && p.width >= 1 && p.height >= 3")? == "true"
         b.looks("limits-usage", mut wrong)?
         b.press(BACK)?
-        // A Claude Code thread says its own 92% at the box, with a button and a way to put it away.
+        // A Claude Code thread says its own 91% beside it and at the box, with a button and a way to put it away.
         b.opens("Queue edits made offline")?
-        b.waits("document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 92% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+        b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Weekly: 91% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
+        // The line and the box share their left and right on desk and phone.
+        assert b.js("const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2")? == "true"
         b.looks("limits-box", mut wrong)?
         b.press(named("Put this away"))?
         b.waits("!document.querySelector('.compose-banner')")?
