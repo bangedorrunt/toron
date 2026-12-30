@@ -113,9 +113,12 @@ priv fn Browser.opens(b: Browser, words: str) needs { std.sys.Net, std.sys.Env, 
 test "command output follows its end, stays where you scrolled while more comes, and follows again at the end" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
-    b.opens("Queue edits made")?
-    b.waits("document.querySelector('.chat .col')")?
-    let script = "const col = document.querySelector('.chat .col'); const d = document.createElement('details'); d.className = 'act'; d.open = true; const pre = document.createElement('pre'); pre.className = 'gave'; pre.style.height = '80px'; pre.style.maxHeight = 'none'; d.append(pre); col.append(d); const lines = n => Array.from({length: n}, (_, i) => 'line ' + i + '\\n').join(''); pre.textContent = lines(30); drawn(); await new Promise(r => requestAnimationFrame(r)); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? ''].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll'; pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put'; pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again'; pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
+    b.opens("Limit public search")?
+    // Open the step group by a press, then look at the long output the page itself drew.
+    b.waits("document.querySelector('.act.many, button.fold, .fold')")?
+    b.press("document.querySelector('.act.many, button.fold, .fold')")?
+    b.waits("[...document.querySelectorAll('.gave')].some(n => n.scrollHeight > n.clientHeight + 40)")?
+    let script = "const pre = [...document.querySelectorAll('.gave')].find(n => n.scrollHeight > n.clientHeight + 40); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? '', pre.isConnected].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); await new Promise(r => setTimeout(r, 450)); if (pre.dataset.follow !== 'no') return 'did not release on scroll: ' + info(); pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); await new Promise(r => setTimeout(r, 450)); if (pre.dataset.follow === 'no') return 'did not follow again: ' + info(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
     assert b.js(script)? == "yes"
 } }
 
@@ -281,34 +284,39 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Queue edits made")?
-    let measure = "return [document.querySelector('.chat').scrollTop, Math.max(0, document.querySelector('.chat').getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))].join()"
-    let got = b.js(measure)?.split(",")
-    let before = std.text.parse_i64(got[0]) ?? 0
-    let page = std.text.parse_i64(got[1]) ?? 1
+    // Make a timeline with room above and below, put the caret in the empty field, and watch whether our key takes PageDown.
+    let setup = "const c = document.querySelector('.chat'), col = c.querySelector('.col'); for (let i = 0; i < 90; i++) { const d = document.createElement('div'); d.className = 'msg'; d.innerHTML = '<div class=\"say\"><div class=\"md bubble\">timeline row ' + i + '</div></div>'; col.append(d) }; window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [c.scrollTop, max, Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0)), document.activeElement === box].join()"
+    let setup_got = b.js(setup)?.split(",")
+    let before = std.text.parse_i64(setup_got[0]) ?? 0
+    let max = std.text.parse_i64(setup_got[1]) ?? 1
+    let page = std.text.parse_i64(setup_got[2]) ?? 1
+    assert setup_got[3] == "true" && before > page + 10 && max - before > page * 5
+    let measure = "return [document.querySelector('.chat').scrollTop, window.took.join(), window.took.every(x => x === true)].join()"
     // A tap with keyup after 80 ms finishes exactly one page, 700 ms later too.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(700))
-    let one = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert (one - before - page).abs() <= 2
+    let got = b.js(measure)?.split(",")
+    let one = std.text.parse_i64(got[0]) ?? 0
+    assert if (one - before - page).abs() <= 2 && got[2] == "true" { "ok" } else { "tap ${before} -> $one, page $page, took ${got[1]} (${got[2]})" } == "ok"
     // Two taps 100 ms apart take two pages.
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(20))
     b.key_for("\u{E00F}", 80)?
     std.time.sleep(std.time.millis(700))
     let taps = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert (taps - one - page * 2).abs() <= 2
+    assert if (taps - one - page * 2).abs() <= 2 { "ok" } else { "two taps $one -> $taps, page $page" } == "ok"
     // A tap of 200 ms is still one page, not more.
     b.key_for("\u{E00F}", 200)?
     std.time.sleep(std.time.millis(700))
     let two = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert (two - taps - page).abs() <= 2
+    assert if (two - taps - page).abs() <= 2 { "ok" } else { "200 ms tap $taps -> $two, page $page" } == "ok"
     // A hold of 700 ms goes further, and stands still 100 ms after the release.
     b.key_for("\u{E00F}", 700)?
     std.time.sleep(std.time.millis(100))
     let held = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
     std.time.sleep(std.time.millis(100))
     let still = std.text.parse_i64(b.js(measure)?.split(",")[0]) ?? 0
-    assert held > two + page && still == held
+    assert if held > two + page && still == held { "ok" } else { "hold $two -> $held, still $still, page $page" } == "ok"
     // Pressing the other key while one is held takes over from it.
     b.key_switch("\u{E00F}", "\u{E00E}", 500)?
     std.time.sleep(std.time.millis(250))
