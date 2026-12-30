@@ -339,7 +339,13 @@ test "the changes of a turn that you watch come up when it ends, if you want tha
         m.hand = ""
         m.comes_up()
         assert (m.hand == "side") == comes
-        if comes { m.on(.Side(.Changes)); assert m.panel && m.tab == .Changes }
+        if comes {
+            let draft = "Still here"
+            m.on(.Draft { to: .Thread { room: "1", ask }, text: draft.clone() })
+            let was_hand = m.hand.clone()
+            m.on(.Side(.Changes))
+            assert m.panel && m.tab == .Changes && m.hand == was_hand && m.draft(.Thread { room: "1", ask }) == draft
+        }
     }
 }
 
