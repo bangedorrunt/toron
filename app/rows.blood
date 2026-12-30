@@ -168,7 +168,7 @@ fn row_part(m: Model, t: RowToken, s: RowSample) -> Node {
         "age" => words("span", "num", s.age.clone())
         "captain" => el("span", "grow", [face(s.captain.clone(), "s"), words("span", "cut", if s.captain == "" { "no captain any more" } else { s.captain.clone() })])
         "model" => words("span", "cut faint", s.model.clone())
-        "changes" => lines_of(s.plus, s.minus)
+        "changes" => if s.plus + s.minus > 0 { lines_of(s.plus, s.minus) } else { text("") }
         "machine" => words("span", "cut", s.machine.clone())
         _ => words("span", "grow", "")
     }

@@ -375,11 +375,6 @@ export function moves(root, app) {
     setTimeout(() => removeEventListener('click', stop, true), 100)
   }, true)
 
-  // The first page stands there; only what comes later moves in.
-  document.body.classList.add('still')
-  setTimeout(() => document.body.classList.remove('still'), 700)
-}
-
   // ---- the parts of a thread row in settings move by dragging
   root.addEventListener('pointerdown', ev => {
     const chip = ev.target.closest?.('[data-row-chip]')
@@ -387,6 +382,7 @@ export function moves(root, app) {
     ev.preventDefault()
     const mark = document.createElement('span')
     mark.className = 'row-insert'
+    const over = new AbortController(), signal = over.signal
     let lane = null, at = 0
     chip.classList.add('dragging')
     const move = m => {
@@ -404,15 +400,19 @@ export function moves(root, app) {
       to.querySelector('.row-lane-chips')?.insertBefore(mark, chips[at] ?? null)
     }
     const end = (cancelled = false) => {
-      removeEventListener('pointermove', move)
-      removeEventListener('keydown', escape, true)
+      over.abort()
       chip.classList.remove('dragging')
       mark.remove()
       if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
     }
     const escape = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(true) } }
-    addEventListener('pointermove', move)
-    addEventListener('pointerup', () => end(false), { once: true })
-    addEventListener('pointercancel', () => end(true), { once: true })
-    addEventListener('keydown', escape, true)
+    addEventListener('pointermove', move, { signal })
+    addEventListener('pointerup', () => end(false), { signal })
+    addEventListener('pointercancel', () => end(true), { signal })
+    addEventListener('keydown', escape, { capture: true, signal })
   })
+
+  // The first page stands there; only what comes later moves in.
+  document.body.classList.add('still')
+  setTimeout(() => document.body.classList.remove('still'), 700)
+}

@@ -1211,3 +1211,20 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     let _ = p.js("const s = $menu; s.value = 'hidden'; s.dispatchEvent(new Event('input', { bubbles: true })); return 'yes'")?
     p.waits("[...document.querySelectorAll('[data-row-lane=hidden] [data-row-chip]')].some(e => e.innerText.includes('Project'))")?
 } }
+
+
+test "Escape in a drag of a part of a thread row takes it back" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.press(named("Settings"))?
+    b.waits("document.querySelector('.row-edit')")?
+    let lanes = "return [...document.querySelectorAll('[data-row-lane]')].map(e => e.dataset.rowLane + ':' + [...e.querySelectorAll('[data-row-chip]')].map(c => c.innerText.trim()).join(',')).join('|')"
+    let before = b.measured(lanes)?
+    let project = "[data-row-lane=top] [data-row-chip]"
+    let (x, y) = b.reach(project)?
+    let (mx, my) = b.spot("[data-row-lane=middle]")?
+    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$x,\"y\":$y}", "{\"type\":\"pointerDown\",\"button\":0}", "{\"type\":\"pointerMove\",\"duration\":80,\"x\":$mx,\"y\":$my}"])?
+    b.types("\u{E00C}")?
+    b.acts(["{\"type\":\"pointerUp\",\"button\":0}"])?
+    assert b.measured(lanes)? == before
+} }
