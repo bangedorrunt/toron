@@ -12,7 +12,7 @@ fn panel(m: Model) -> Node {
     }
     let body = match m.tab {
         .Crew => if m.one is .Some(a) && a < r.world.asks.len() { one_piece(m, r, a) } else { crew(r, t) }
-        .Changes => { let all = all_changes(m, r, t); if m.within is .Some(s) && s.beside && s.text.trim() != "" { let _ = mark_all(mut all, s.text, s.at) }; all }
+        .Changes => { let all = all_changes(m, r, t); if m.within is .Some(s) && s.beside && s.text.trim() != "" { let _ = mark_sought(mut all, s.sought_q(), s.file.clone(), s.at) }; all }
         .Files => files_beside(m, r)
         .Mail => mail(r, t)
         .Panes => panes(m, r, t)
@@ -91,7 +91,11 @@ priv fn folds(names: Vec<str>, all: Vec<Sum>, dir: str, deep: u64, mut out: Vec<
         let plus: u64 = 0
         let minus: u64 = 0
         for s in all { if s.path == f { plus += s.plus; minus += s.minus } }
-        let row: Vec<Node> = [icon("file-text", "mute"), words("span", "grow cut", f[dir.len()..])]
+        let mark = "M"
+        let title = "Modified"
+        for s in all { if s.path == f { match s.word { "new" => { mark = "A"; title = "Added" }, "gone" => { mark = "D"; title = "Deleted" }, "moved" => { mark = "R"; title = "Moved" }, _ => {} } } }
+        let badge = el("span", "status $mark", [text(mark)]).with("title", title).with("aria-label", title)
+        let row: Vec<Node> = [badge, icon("file-text", "mute"), words("span", "grow cut", f[dir.len()..])]
         for n in move sums_of(plus, minus) { row.push(n) }
         out.push(el("button", "leaf", row).with("style", "--deep:$deep").with("title", f).when("click", .See("file $f")).keyed(f))
     }

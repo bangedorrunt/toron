@@ -24,3 +24,23 @@ test "what agents took is priced by the public list, by your own price, or by th
     assert (fine(all[2].cost), all[2].blank) == (5000, 0u64)
     assert (all[3].at, all[3].harness.clone(), all[3].model.clone(), all[3].blank) == (0, "claude", "unknown", 11u64)
 }
+
+
+
+test "a folded name twice, an alias and a null tier key keep t3code's price" {
+    let list = std.json.Value.parse("""
+{ "gpt-b": { "input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6, "input_cost_per_token_above_200k_tokens": null, "input_cost_per_token_above_128k_tokens": 2e-6 }, "GPT-B ": { "alias_of": "openai/gpt-b" } }
+""")?
+    let p = core.Prices.of("")
+    p.learn(std.json.Value.parse(core.shortened(list))?)
+    // The null 200k key still names a tier, so above 200k the base price wins over the 128k tier.
+    let big = p.cost(core.Use { model: "GPT-B ", fresh: 250_000, kept: 0, put: 0, hour: 0, wrote: 1 })
+    assert big.sum > 0.249 && big.sum < 0.251
+    // A later non-object entry of the same name voids the earlier price, as JSON reading does.
+    let gone = std.json.Value.parse("""
+{ "gpt-b": { "input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6 }, "gpt-b": null }
+""")?
+    let q = core.Prices.of("")
+    q.learn(std.json.Value.parse(core.shortened(gone))?)
+    assert q.cost(core.Use { model: "gpt-b", fresh: 10, kept: 0, put: 0, hour: 0, wrote: 1 }).none
+}

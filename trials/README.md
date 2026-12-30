@@ -114,6 +114,10 @@ words at the same pace (`trials pace`), the same windows, and one client that se
   no panes.
 - A terminal on another machine, reached through Rex, has been tried between two Rex servers on one machine.
 
+## Guards
+
+`trials/parity_tests.blood` holds `PARITY.md` and the names of the page files against each other; `trials/routes_tests.blood` holds every path the page asks against the routes of the two servers, and every route against its callers. The latter saw `/limits` asked of the hub at the time it was written (the page is moving `/limits` into the app).
+
 ## Running them
 
     TORON=$PWD/toron blood test trials --release     what toron has to do for people and agents, scene by scene

@@ -15,7 +15,7 @@ fn env(name: str) -> str needs { std.sys.Stdio, std.sys.Env } fails { Broken } {
 
 /// Notes put in every page a test opens, so that a failure says what the hand and the page did:
 /// also when the focus leaves a field, or the page begins anew.
-pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
+pub const DID: str = "window.did = ['page ' + location.pathname + ' ' + Math.round(performance.now())]; window.hit = null; for (const t of ['pointerdown', 'pointerup', 'click', 'keydown', 'focusout', 'focusin']) addEventListener(t, e => { const n = e.target.closest?.('button, a, input, textarea') ?? e.target; if (t === 'pointerdown') window.hit = n; did.push(t + ' ' + (n.getAttribute?.('aria-label') || String(n.innerText || n.className || n.nodeName).slice(0, 30)) + (e.key ? ' ' + e.key : '')); if (did.length > 14) did.shift() }, true);
 addEventListener('pageshow', () => did.push('pageshow ' + Math.round(performance.now())));
 let held = null; const at = n => { const r = n.getBoundingClientRect(), c = document.querySelector('.chat'); return [r.left, r.top, r.width, r.height].map(Math.round).join('/') + ' in ' + innerWidth + 'x' + innerHeight + (n.isConnected ? '' : ' gone') + (c ? ' chat ' + [c.scrollTop, c.scrollHeight, c.clientHeight].map(Math.round).join('/') : '') };
 addEventListener('pointerdown', e => { held = { n: e.target.closest?.('button') ?? e.target, y: e.clientY }; held.at = at(held.n) }, true);
@@ -151,7 +151,10 @@ pub fn Browser.spot(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, st
 }
 priv const SPOT: str = "async function spot(find) {
   let was = '', still = 0, why = 'never there'
-  for (const end = Date.now() + 15000; Date.now() < end; await new Promise(g => setTimeout(g, 70))) {
+  for (const end = Date.now() + 15000; Date.now() < end; ) {
+    await Promise.all([new Promise(g => requestAnimationFrame(() => requestAnimationFrame(g))), new Promise(g => setTimeout(g, 70))])
+    const running = document.getAnimations().filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+    if (running.length) { why = 'never at rest'; continue }
     const n = find()
     if (!n) { was = ''; why = 'never there'; continue }
     const r = n.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2), now = [r.x, r.y, r.width].join()
@@ -190,6 +193,10 @@ pub fn Browser.reach(b: Browser, find: str) -> (i64, i64) needs { std.sys.Net, s
 pub fn Browser.press(b: Browser, find: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     let (x, y) = b.reach(find)?
     b.acts([DOWN, "{\"type\":\"pause\",\"duration\":40}", UP])?
+    if b.js("return window.hit && (window.hit === ($find) || ($find).contains(window.hit))")? != "true" {
+        let on = b.js("return window.hit ? (window.hit.getAttribute?.('aria-label') || String(window.hit.innerText || window.hit.className || window.hit.nodeName).slice(0, 40)) : 'nothing'")?
+        b.stops("the press on $find fell on $on")?
+    }
 }
 
 /// Presses where nothing but the shade behind a menu lies.

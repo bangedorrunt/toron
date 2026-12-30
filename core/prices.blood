@@ -66,13 +66,22 @@ fn dollars(s: str) -> Option<f64> { let x = std.num.parse_f64(s) ?? return .None
 /// Of the public list only what counts here: the whole says much else, and is long.
 pub fn shortened(list: std.json.Value) -> str {
     let .Object { keys, values } = list else { return "{}" }
+    // A JSON reader takes the last value of a name that occurs twice, at the place it first occurred.
+    let last: std.Map<str, u64> = std.Map.new()
+    for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+    let seen: std.Map<str, bool> = std.Map.new()
     let all: Vec<str> = []
     for i in 0..keys.len() {
-        let .Object { keys: names, values: said } = values[i] else { continue }
+        if seen.contains(keys[i]) { continue }
+        seen.insert(keys[i].clone(), true)
+        let at = last.lookup(keys[i]) ?? i
         let some: Vec<str> = []
-        for k in 0..names.len() {
-            let n = names[k]
-            if said[k] is .Number { .. } && ["input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost", "cache_creation_input_token_cost"].any({ x => n.starts_with(x) }) || n == "alias_of" || n == "provider_specific_entry" { some.push("${std.json.encode(n)}:${said[k].encode()}") }
+        if values[at] is .Object { keys: names, values: said } {
+            for k in 0..names.len() {
+                let n = names[k]
+                // A null price key still names a context tier: the reader counts its key, not its value.
+                if n == "alias_of" || n == "provider_specific_entry" || ["input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost", "cache_creation_input_token_cost"].any({ x => n.starts_with(x) }) { some.push("${std.json.encode(n)}:${said[k].encode()}") }
+            }
         }
         // One without a price still takes the place of another of its name.
         all.push("${std.json.encode(keys[i])}:{${std.text.join(some, ",")}}")
@@ -84,11 +93,10 @@ pub fn shortened(list: std.json.Value) -> str {
 pub fn Prices.learn(mut p: Prices, list: std.json.Value) {
     let .Object { keys, values } = list else { return }
     let also: std.Map<str, str> = std.Map.new()
-    // Of a name that is in it twice, the last counts.
-    let last: std.Map<str, u64> = std.Map.new()
-    for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
-    for name in names_in(last) {
-        let e = values[last.lookup(name) ?? continue]
+    // In the order the list writes them, so names that fold to one and aliases keep their last word.
+    for i in 0..keys.len() {
+        let name = keys[i]
+        let e = values[i]
         if !(e is .Object { .. }) { continue }
         let key = std.text.lower(name.trim())
         if key == "" { continue }
@@ -283,6 +291,8 @@ pub struct Took {
     pub cost: f64 = 0.0
     pub parts: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
     pub saved: f64 = 0.0
+    /// So much of `kept` had a known cache-read rate and was not priced by the provider's own word.
+    pub saved_known: u64 = 0
     /// So many of its tokens have no price that anybody knows.
     pub blank: u64 = 0
 }
@@ -294,7 +304,7 @@ const LOOK_BACK: i64 = 91 * 86_400_000
 pub fn Took.tokens(t: Took) -> u64 { t.fresh + t.kept + t.put + t.wrote }
 pub fn Took.adds(mut t: Took, o: Took) {
     t.calls += o.calls; t.fresh += o.fresh; t.kept += o.kept; t.put += o.put; t.wrote += o.wrote
-    t.cost += o.cost; t.saved += o.saved; t.blank += o.blank
+    t.cost += o.cost; t.saved += o.saved; t.saved_known += o.saved_known; t.blank += o.blank
     for i in 0..4u64 { t.parts[i] += o.parts[i] }
 }
 
@@ -308,6 +318,7 @@ pub fn Ledger.counts(mut l: Ledger, ask: u64, s: Said, on: str) {
     let fresh = s.read - std.num.min(s.read, s.kept + s.put)
     let c = l.prices.cost(Use { model: model.clone(), fresh, kept: s.kept, put: s.put, hour: s.hour, wrote: s.wrote, paid: s.paid, pace: s.text.clone() })
     let one = Took { at: if l.now - s.at > LOOK_BACK { 0 } else { s.at - s.at % QUARTER }, ask, harness, model, calls: 1, fresh, kept: s.kept, put: s.put, wrote: s.wrote, cost: c.sum, saved: c.saved ?? 0.0 }
+    if c.saved is .Some(_) && (s.paid is .None || c.sum <= 0.0) { one.saved_known = s.kept }
     if c.none { one.blank = one.tokens() }
     if c.parts is .Some((a, b, x, d)) { one.parts = [a, b, x, d] }
     let key = "${one.at} ${one.ask} ${one.harness} ${one.model}"

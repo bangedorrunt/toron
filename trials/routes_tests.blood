@@ -1,0 +1,123 @@
+/// Holds every path the page asks against the routes of the two servers, over the sources.
+/// Paths with `base()` in front go to a project's server; the rest go to the app's hub.
+namespace trials
+
+struct PathAsked { path: str, method: str, file: str, serve: bool = false }
+struct PathRoute { path: str, method: str, file: str }
+
+/// What a path in a line of source is: `${...}` and `$x` become `x`, query strings go away.
+priv fn tidy(raw: str) -> (str, bool) {
+    let one = raw.split("?")[0].clone()
+    let mark = if one.contains(".base()}/") { ".base()}/" } else if one.contains(".base()/") { ".base()/" } else if one.contains("$$base/")  { "$$base/" } else { "" }
+    let serve = mark != ""
+    let rest = if mark != "" { one[(std.text.find(one, mark) ?? 0) + mark.len()..].clone() } else { one.clone() }
+    let out = ""
+    let i = 0u64
+    while i < rest.len() {
+        if rest.byte(i) == '$' || rest.byte(i) == '{' {
+            while i < rest.len() && rest.byte(i) != '/' && rest.byte(i) != '}' && rest.byte(i) != '"' { i += 1 }
+            if i < rest.len() && rest.byte(i) == '}' { i += 1 }
+            out.push("x")
+            continue
+        }
+        out.push(std.text.from_scalar(rest.byte(i).to_u32()))
+        i += 1
+    }
+    let clean = true
+    let k = 0u64
+    while k < out.len() { let b = out.byte(k); if !(std.text.is_ascii_alnum(b) || b == '/' || b == '-' || b == '_' || b == '+' || b == '*' || b == '$' || b == '{' || b == '}' || b == '.') { clean = false }; k += 1 }
+    if !clean || out.contains(".") || out.contains("<") || out == "x" || out == "" { return ("", serve) }
+    (if out.starts_with("/") { out } else { "/$out" }, serve)
+}
+
+/// The path a line asks, if it asks one: `m.send`, `path:`, `fetch` and polls, plus `hub_path`.
+priv fn asked_in(line: str) -> Option<(str, str, bool)> {
+    let hub = (try std.text.find(line, "hub_path(")).ok()
+    if hub is .Some(h) {
+        let at = (std.text.find_from(line, ", \"", h) ?? return .None) + 3
+        let end = std.text.find_from(line, "\"", at) ?? return .None
+        let raw = line[at..end].clone()
+        return .Some(("/$raw", if line.contains(", .Some(") { "POST" } else { "GET" }, false))
+    }
+    let polls = if line.contains(".base()}/") || line.contains(".base()/") { (try std.text.find(line, "out.push(\"")).ok() } else { Option<u64>.None }
+    let mark = (try std.text.find(line, "m.send(\"")).ok() ?? (try std.text.find(line, "path: \"")).ok() ?? (try std.text.find(line, "fetch('")).ok() ?? (try std.text.find(line, "fetch(\"")).ok() ?? polls ?? return .None
+    let at = mark + (if line[mark..].starts_with("m.send(") { 8 } else if line[mark..].starts_with("path: ") || line[mark..].starts_with("fetch(") { 7 } else { 10 })
+    let q = if line.byte(at - 1) == '\'' { "'" } else { "\"" }
+    let end = std.text.find_from(line, q, at) ?? return .None
+    let (path, serve) = tidy(line[at..end].clone())
+    if path == "" { return .None }
+    let method = if line.contains("method: 'POST'") || line.contains("method: \"POST\"") || line[mark..].contains(", .Some(") || line[mark..].starts_with("path:") { "POST" } else { "GET" }
+    .Some((path, method, serve))
+}
+
+/// `x` stands for one part of a path; `{...}` in a route does the same.
+priv fn fits(a: str, b: str) -> bool {
+    let x = [s.clone() for s in a.split("/") if s != ""]
+    let y = [s.clone() for s in b.split("/") if s != ""]
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() { let (p, q) = (x[i].clone(), y[i].clone()); if p == q || p == "x" || q == "x" || p.starts_with("{") || q.starts_with("{") { continue }; return false }
+    true
+}
+
+/// Whether `name` stands in a path of the sources, as `/name`, `"name` or `'name`.
+priv fn in_paths(corpus: str, name: str) -> bool {
+    for lead in ["/", "\"", "'"] {
+        let one = "$lead$name"
+        let at = 0u64
+        loop {
+            let i = (try std.text.find_from(corpus, one, at)).ok() ?? break
+            let end = i + one.len()
+            if end >= corpus.len() { return true }
+            let b = corpus.byte(end)
+            if b == '"' || b == '\'' || b == '/' || b == '?' || b == '$' || b == '}' || b == ' ' { return true }
+            at = i + 1
+        }
+    }
+    false
+}
+
+fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } { [("$dir/${e.name}") for e in std.sys.Fs.list(dir) ?? [] if e.name.ends_with(".blood") || e.name.ends_with(".js")] }
+
+test "every path the page asks is a route of the server it asks, and every route has a caller" { provide { std.sys.Host } {
+    let routes: Vec<PathRoute> = []
+    for file in ["daemon/serve.blood", "daemon/hub.blood"] {
+        for l in (std.sys.Fs.read_text(file) ?? "").split("\n") {
+            let at = (std.text.find(l, "b.add(") ?? continue) + 6
+            let m = if l[at..].starts_with(".Get,") { "GET" } else if l[at..].starts_with(".Post,") { "POST" } else { continue }
+            let p = (std.text.find(l, "\"/") ?? continue) + 2
+            let e = (std.text.find_from(l, "\"", p) ?? continue)
+            routes.push(PathRoute { path: l[p..e].clone(), method: m.clone(), file: file.clone() })
+        }
+    }
+    let asked: Vec<PathAsked> = []
+    let corpus = ""
+    let web_files = ""
+    for f in files_in("web") { web_files.push("${std.path.file_name(f) ?? ""}\n") }
+    for dir in ["app", "web", "daemon", "desk", "trials", "play", "afar", "seen"] {
+        for file in files_in(dir) {
+            if file == "daemon/serve.blood" || file == "daemon/hub.blood" || file.ends_with("_tests.blood") || file == "web/try.js" { continue }
+            let body = std.sys.Fs.read_text(file) ?? ""
+            corpus.push("$body\n")
+            let page = file.starts_with("app/") || file.starts_with("web/")
+            if !page { continue }
+            for l in body.split("\n") {
+                let .Some((p, m, serve)) = asked_in(l) else { continue }
+                asked.push(PathAsked { path: p.clone(), method: m.clone(), file: file.clone(), serve })
+            }
+        }
+    }
+    let wrong: Vec<str> = []
+    for a in asked {
+        if !a.serve && (a.path == "/" || a.path[1..].contains(".")) {
+            if !web_files.contains("${a.path[1..].clone()}\n") { wrong.push("${a.file} asks page file ${a.path}") }
+            continue
+        }
+        let want = [r.clone() for r in routes if (r.file == "daemon/serve.blood") == a.serve && r.path != "{file}"]
+        if !want.any({ r => r.method == a.method && fits(r.path, a.path) }) { wrong.push("${a.file} asks ${a.method} ${a.path} of ${if a.serve { "serve" } else { "hub" }}") }
+    }
+    for r in routes {
+        let name = std.text.strip_suffix(r.path[..(std.text.find(r.path, "{") ?? r.path.len())].clone(), "*") ?? r.path[..(std.text.find(r.path, "{") ?? r.path.len())].clone()
+        if name != "" && !in_paths(corpus, name.clone()) { wrong.push("${r.file} has ${r.method} /${r.path}, nobody asks it") }
+    }
+    assert std.text.join(wrong, "\n") == ""
+} }

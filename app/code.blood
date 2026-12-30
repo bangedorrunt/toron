@@ -2,14 +2,17 @@
 /// It fills a page of its own, or stands beside a thread.
 namespace app
 
+@derive(std.Json)
+struct FilePage { path: str, from: u64 = 0, total: u64 = 0, text: str = "", more: bool = false }
+
 /// The file that stands beside a thread, at a line or 0; all files without a path.
 struct Sight { path: str = "", line: u64 = 0 }
 
 /// What is looked for in the text of all files, and what was found.
 struct Hunt { room: str, q: core.Sought, got: Option<core.Passages> = .None, asked: Option<core.Sought> = .None }
 
-/// The most lines that are shown of one file.
-priv const LINES: u64 = 5000
+/// Lines in one page of a large file.
+priv const LINES: u64 = 500
 /// The most rows of a table, and of a folder.
 priv const ROWS: u64 = 2000
 priv const FOLDER: u64 = 400
@@ -32,6 +35,11 @@ fn Model.loads(mut m: Model, room: str, path: str) {
     if path == "" { m.files_of(); return }
     if !has_text(path) { return }
     m.send("${m.room_of(room).base()}/code", .Some(path.clone()), .Code { room: room.clone(), path: path.clone() })
+}
+
+/// Asks for one page of a file too large to hold whole, streamed from git in the daemon.
+fn Model.load_page(mut m: Model, room: str, path: str, from: u64) {
+    m.send("${m.room_of(room).base()}/code?from=$from", .Some(path.clone()), .CodePage { room: room.clone(), path: path.clone(), from })
 }
 
 /// The file on the screen, if one is.
@@ -186,6 +194,13 @@ fn Room.raw(r: Room, path: str) -> str {
     "${r.base()}/raw?at=$s"
 }
 
+/// The bytes of `path` as it stood in commit `at`, for a picture at a diff row.
+fn Room.raw_at(r: Room, at: str, path: str) -> str {
+    let s = ""
+    std.url.encode_component(mut s, path)
+    "${r.base()}/raw?at=$at:$s"
+}
+
 /// What can be done with a file, beside its name.
 priv fn file_acts(m: Model, r: Room, path: str) -> Vec<Node> {
     if path == "" { return [] }
@@ -213,10 +228,34 @@ priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
         "other" => return [el("p", "mute", [text("This is no file to read here. "), el("a", "", [text("Keep a copy")]).with("href", "${r.raw(path)}&keep").with("download", path.split("/")[path.split("/").len() - 1])])]
         _ => {}
     }
+    if m.file_page is .Some(p) && p.path == path {
+        let all = p.text.split("\n")
+        if all.len() > 0 && all[all.len() - 1] == "" { let _ = try all.pop() }
+        let s = ""
+        let colors = colored(ending_of(path), all)
+        for n in 0..colors.len() { s.push("<div ${if p.from + n + 1 == line { "class=\"l here\" data-name=\"line\"" } else { "class=l" }}><span>${p.from + n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
+        let btns: Vec<Node> = []
+        if p.from > 0 { btns.push(btn("Earlier", "sm", .Page(-1))) }
+        if p.more { btns.push(btn("Next", "sm", .Page(1))) }
+        return [words("p", "faint small", "${count(p.total, "line", "lines")}, lines ${p.from + 1} to ${p.from + all.len()}"), el("div", "btns", btns), html("div", "diff", s)]
+    }
     let .Some((of, body)) = m.body else { return [words("p", "mute", "Looking at it.")] }
     if of != path { return [words("p", "mute", "Looking at it.")] }
     match kind {
-        "words" => return [html("div", "md look", html_of(body, "", r.files))]
+        "words" => {
+            let inner = html_of(body, "", r.files)
+            if m.file_find is .Some(q) && q.text.trim() != "" {
+                let l = Bare.of(inner)
+                let found = Finder.new().find(l.text, q.text.clone())
+                let all = found.len()
+                let at = if all == 0 { 0 } else { q.at % all }
+                let marked = marked(Finder.new(), inner, q.text.clone(), mut 0, at)
+                let field = El { tag: "input", attrs: [("autofocus", ""), ("autocomplete", "off"), ("spellcheck", "false"), ("placeholder", "Find in this file"), ("aria-label", "Find in this file"), ("value", q.text.clone())], on: [("input", .FileFind("")), ("Enter", .FileAlong(1)), ("Escape", .FileFind(""))] }
+                let bar = el("div", "within g", [icon("search", "mute"), .El(field), words("span", if all == 0 { "num bad" } else { "num mute" }, if all == 0 { "0/0" } else { "${at + 1}/$all" }).with("role", "status"), tool("chevron-up", "The one before", .FileAlong(-1)), tool("chevron-down", "The next one", .FileAlong(1)), tool("x", "Close", .FileFind(""))]).with("role", "search")
+                return [bar, html("div", "md look", marked)]
+            }
+            return [el("div", "btns", [btn("Find in this file", "sm", .FileFind("a"))]), html("div", "md look", inner)]
+        }
         "drawing" => if diagram(body) is .Some(svg) { return [html("div", "md look", "<div class=\"code drawn\"><div class=\"rolls\">$svg</div></div>")] }
         "sheet" => return sheet_of(body, if std.text.lower(path).ends_with(".tsv") { '\t' } else { ',' })
         _ => {}
@@ -228,6 +267,14 @@ priv fn file_body(m: Model, r: Room, path: str, line: u64) -> Vec<Node> {
     let colors = colored(ending_of(path), lines)
     for n in 0..colors.len() { s.push("<div ${if n + 1 == line { "class=\"l here\" data-name=\"line\"" } else { "class=l" }}><span>${n + 1}</span><code>${if colors[n] == "" { " " } else { colors[n].clone() }}</code></div>") }
     [words("p", "faint small", "${count(all.len(), "line", "lines")}, with every change that is green so far${if all.len() > LINES { "; the first $LINES" } else { "" }}"), html("div", "diff", s)]
+}
+
+/// Where `what` stands in the file on the screen, in the letters of its rendered text.
+fn Model.file_found(m: Model, what: str) -> Vec<(u64, u64)> {
+    if what.trim() == "" { return [] }
+    let .Some((_, body)) = m.body else { return [] }
+    let l = Bare.of(html_of(body, "", []))
+    Finder.new().find(l.text, what)
 }
 
 /// The cells of a table in text: what stands between marks may hold a comma, a mark twice, or a new line.

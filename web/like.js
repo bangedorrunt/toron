@@ -84,13 +84,23 @@ export function likes(root, app, tell) {
       if (to.matches('.chat, .scroll')) to.tabIndex = -1
       to.focus({ preventScroll: true })
     },
+    closed(what) {
+      if (what !== 'panel' || !panelFocus?.isConnected) return
+      panelFocus.focus({ preventScroll: true })
+      panelFocus = null
+    },
     window(to) { open(location.pathname + to, '_blank') },
     go(to) { location.href = to },
   }
   let did = root.dataset.hand ?? ''
+  let panelFocus = null
   const then = app.drawn
   app.drawn = () => {
     then()
+    if (root.classList.contains('panel')) {
+      const here = document.activeElement
+      if (here && here !== document.body && !here.closest('.beside')) panelFocus = here
+    }
     const now = root.dataset.hand ?? ''
     if (now === did) return
     did = now
