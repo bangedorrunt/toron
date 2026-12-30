@@ -69,6 +69,8 @@ pub fn Browser.another(b: Browser, address: str) -> str needs { std.sys.Net } fa
     let was = told(b.port, "GET", "/session/${b.id}/window", "")?.as_str() ?? ""
     let v = b.does("window/new", "{\"type\":\"window\"}")?
     b.turns((v.get_view("handle") ?? fail Broken { why: "no other window" }).as_str() ?? "")?
+    // The notes belong to this window, not to the one the session was made in.
+    let _ = b.does("goog/cdp/execute", "{\"cmd\":\"Page.addScriptToEvaluateOnNewDocument\",\"params\":{\"source\":${std.json.encode(DID)}}}")?
     b.goes(address)?
     was
 }
@@ -124,7 +126,7 @@ pub fn Browser.is(b: Browser, what: str) -> bool needs { std.sys.Net } fails { B
 pub fn Browser.waits(b: Browser, what: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
     for _ in 0..150 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
     let not = [p.clone() for p in what.split(" && ") if !(b.is(p) catch { _ => false })]
-    let why = "never: $what. Of these not ${std.text.join(not, ", nor ")}; typing in ${b.js("const a = document.activeElement; return a.tagName + ' ' + a.className")?}. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}"
+    let why = "never: $what. Of these not ${std.text.join(not, ", nor ")}; typing in ${b.js("const a = document.activeElement; return a.tagName + ' ' + a.className")?}; fields: ${b.js("return [...document.querySelectorAll('input, textarea')].filter(n => n.type !== 'password').map(n => (n.getAttribute('aria-label') || n.className || n.tagName) + '=' + JSON.stringify(n.value)).join(' | ')")?}. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}"
     b.stops(why)?
 }
 
