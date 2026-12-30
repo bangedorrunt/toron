@@ -65,7 +65,8 @@ export function reads(root, app, move) {
     ev.preventDefault()
     if (ev.repeat || paging?.key === ev.key) return
     stopPaging(true)
-    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - (box?.offsetHeight ?? 0))
+    // Like t3code: the 36 px alignment offset, and the whole composer that overlays the timeline.
+    const dist = Math.max(0, chat.getBoundingClientRect().height - 36 - ($('.comp')?.getBoundingClientRect().height ?? 0))
     const state = { key: ev.key, by, dist, holding: false, stopped: false, raf: 0, timer: 0, began: performance.now(), start: chat.scrollTop, calm: move.calm() }
     paging = state
     const animate = now => {
@@ -163,11 +164,11 @@ export function reads(root, app, move) {
     held()
     const now = root.dataset.hand ?? ''
     if (now !== did) { did = now; const [, what, ...rest] = now.split(' '); does[what]?.(rest.join(' ')) }
+    // Keep the edge map's arrows honest without measuring every message on every draw.
     const chat = $('.chat')
     if (chat) {
-      const top = chat.getBoundingClientRect().top + OVER, all = [...chat.querySelectorAll('[data-name^="ask "]')]
-      const prev = all.some(n => n.getBoundingClientRect().top < top - 8) || !!$('.earlier')
-      const next = all.some(n => n.getBoundingClientRect().top > top + 8)
+      const prev = chat.scrollTop > 8 || !!$('.earlier')
+      const next = chat.scrollTop + chat.clientHeight < chat.scrollHeight - 8
       for (const b of $$('.starrow')) {
         if (b.getAttribute('aria-label') === 'Previous turn') prev ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')
         else next ? b.removeAttribute('disabled') : b.setAttribute('disabled', '')

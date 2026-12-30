@@ -115,7 +115,7 @@ test "command output follows its end, stays where you scrolled while more comes,
     defer { b.close() }
     b.opens("Queue edits made")?
     b.waits("document.querySelector('.chat .col')")?
-    let script = "const col = document.querySelector('.chat .col'); const d = document.createElement('details'); d.className = 'act'; const pre = document.createElement('pre'); pre.className = 'gave'; pre.style.height = '80px'; pre.style.maxHeight = 'none'; d.append(pre); col.append(d); const lines = n => Array.from({length: n}, (_, i) => 'line ' + i + '\\n').join(''); pre.textContent = lines(30); drawn(); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end'; pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll'; pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put'; pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again'; pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return'"
+    let script = "const col = document.querySelector('.chat .col'); const d = document.createElement('details'); d.className = 'act'; d.open = true; const pre = document.createElement('pre'); pre.className = 'gave'; pre.style.height = '80px'; pre.style.maxHeight = 'none'; d.append(pre); col.append(d); const lines = n => Array.from({length: n}, (_, i) => 'line ' + i + '\\n').join(''); pre.textContent = lines(30); drawn(); await new Promise(r => requestAnimationFrame(r)); const atEnd = () => Math.abs(pre.scrollTop - (pre.scrollHeight - pre.clientHeight)) < 2; const info = () => [pre.scrollTop, pre.clientHeight, pre.scrollHeight, pre.dataset.follow ?? ''].join('/'); if (pre.dataset.follow === 'no' || !atEnd()) return 'did not open at the end: ' + info(); pre.scrollTop = 0; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow !== 'no') return 'did not release on scroll'; pre.textContent += lines(20); drawn(); if (pre.scrollTop !== 0) return 'did not stay put'; pre.scrollTop = pre.scrollHeight; pre.dispatchEvent(new Event('scroll')); if (pre.dataset.follow === 'no') return 'did not follow again'; pre.textContent += lines(20); drawn(); return atEnd() ? 'yes' : 'did not follow again after return: ' + info()"
     assert b.js(script)? == "yes"
 } }
 
@@ -281,7 +281,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
     b.opens("Queue edits made")?
-    let measure = "return [document.querySelector('.chat').scrollTop, Math.max(0, document.querySelector('.chat').getBoundingClientRect().height - 36 - (document.querySelector('.comp textarea')?.offsetHeight ?? 0))].join()"
+    let measure = "return [document.querySelector('.chat').scrollTop, Math.max(0, document.querySelector('.chat').getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))].join()"
     let got = b.js(measure)?.split(",")
     let before = std.text.parse_i64(got[0]) ?? 0
     let page = std.text.parse_i64(got[1]) ?? 1

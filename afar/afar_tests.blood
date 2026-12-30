@@ -281,6 +281,8 @@ test "downloading a plan saves its Markdown under a name made from its first wor
     let _ = s.app.says("/p/1/tell", .Some(std.json.encode(plan)))
     let work = core.In.Ask { by: 1, epoch: 0, parent: .Some(0), to: .None, kind: .Work { check: "", review: false }, text: "Keep edits in a queue", after: [], plan: false }
     let _ = s.app.says("/p/1/tell", .Some(std.json.encode(work)))
+    s.b.waits("document.querySelector('[role=status]')?.innerText.includes('Work began: Kế hoạch')")?
+    s.b.press("[...document.querySelectorAll('.card')].find(n => n.innerText.includes('Kế hoạch'))")?
     s.b.waits("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
     let _ = s.b.js("window.did_download = null; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = async function() { const text = await (await fetch(this.href)).text(); window.did_download = [this.download, text]; return click.call(this) }")?
     s.b.press("document.querySelector('[aria-label=\"Download plan as Markdown\"]')")?
