@@ -301,6 +301,36 @@ test "a plan waits for you, and can lose a part before it starts" {
     assert !m.w().asks[0].held && m.w().open(1) && !m.w().open(2) && m.says("0 of 1 done")
 }
 
+priv fn plan_act(n: Node, label: str) -> Option<Msg> {
+    match n {
+        .Text(_) => .None
+        .El(e) => {
+            if e.attr("aria-label") == .Some(label.clone()) && !e.on.is_empty() { return .Some(e.on[0].1.clone()) }
+            for k in e.kids { let found = plan_act(k, label); if found is .Some(_) { return found } }
+            .None
+        }
+    }
+}
+
+test "a plan can be copied and downloaded as Markdown" {
+    let m = started()?
+    m.on(.Plan)
+    m.types(.New, "Café Résumé Plan")
+    m.sent(2000)?
+    let epoch = m.wakes(1)
+    let work = core.Kind.Work { check: "make test", review: false }
+    for t in ["Keep edits in a queue", "Paint it blue"] { m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .None, kind: work.clone(), text: t.clone(), after: [] }) }
+    m.log("1", 3100, .TurnEnd { seat: 1, epoch })
+    assert plan_act(view(m), "Copy plan as Markdown") is .Some(_) && plan_act(view(m), "Download plan as Markdown") is .Some(_)
+    let .Some(copy) = plan_act(view(m), "Copy plan as Markdown") else { assert false; return }
+    m.on(copy)
+    assert m.copies.starts_with("Plan: ") && m.copies.contains("1. Keep edits in a queue") && m.copies.contains("2. Paint it blue")
+    assert m.copies.contains("done when this passes: make test") && m.copies.ends_with("\n")
+    let .Some(down) = plan_act(view(m), "Download plan as Markdown") else { assert false; return }
+    m.on(down)
+    assert m.root("data-hand").contains("download cafe-resume-plan.md ") && m.root("data-hand").contains("1. Keep edits in a queue")
+}
+
 test "something like a key stays out: of what is sent, of this browser, and by name in the words" {
     let m = started()?
     m.types(.New, "Use sk-demo-0123456789abcdefgh for it")

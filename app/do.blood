@@ -202,6 +202,8 @@ pub enum Msg {
     Discard
     /// To the clipboard; and what a link of this app leads to.
     Copy { text: str }
+    /// To a file of the reader's own, by name.
+    Download { name: str, text: str }
     Open { text: str }
     /// One part of the time you pick there, and of a row of the menu for that.
     Pause { field: str, value: str }
@@ -706,6 +708,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Hold => { let all = m.row_places(); m.numbers = all[..std.num.min(all.len(), 9)].to_vec() }
         .Discard => { let gone = Undone { what: "Let go", draft: m.draft(.New), files: m.files_to(.New), until: 0 }; m.writes(.New, "", []); m.did(gone) }
         .Copy(text) => { m.menu = .None; m.row = .None; m.find = .None; m.copies = text; m.did(Undone { what: "Copied", until: 0 }) }
+        .Download { name, text } => m.hands("download $name $text")
         .Ref(said) => {
             let (room, _) = m.about()
             let i = if { let i: Option<u64> = try std.text.rfind(said, ":"); i } is .Some(i) { i } else { said.len() }

@@ -68,7 +68,7 @@ Kept: 231. There: 230. Untested: 0. Partly: 0. Missing: 1. Left out: 52.
 | Questions with choices, by press, by digit or in your own words, also with files | there |  | ComposerPendingUserInputPanel | “a digit answers what needs you here, and only once you can have read it”<br>“your own words answer what was asked last, or go to the captain while it works, or go on after it” |
 | Several questions in one card | left out | each question is an ask of its own here, so each can wait or be answered alone | ComposerPendingUserInputPanel |  |
 | Your yes before something happens | there, its own way | the plan first, and a look before main, in place of a yes to each command | TimelinePendingApprovalRow | “a plan waits for you, and can lose a part before it starts”<br>“a plan waits for your word, and a change for your look”<br>“look first: what is green waits for you, goes back with your words, and lands when you say so” |
-| The plan as parts you can leave out | there |  | ProposedPlanCard | “a plan waits for you, and can lose a part before it starts” |
+| The plan as parts you can leave out | there | its parts can be copied and downloaded as Markdown | ProposedPlanCard | “a plan waits for you, and can lose a part before it starts”<br>“a plan can be copied and downloaded as Markdown” |
 | Who works on it, live, and one of them beside the thread | there |  | ThreadSubagentsPanel | “the crew comes, asks you once, lands all of it, and the captain says so” |
 | Stop all, stop one, let go on | there |  | thread.stop | “SC-5 you take work away from its holder, and another gets it” |
 | Go back to an earlier message and change it | left out | toron's record only grows; landed work is taken out again as new work | useTimelineRewind |  |

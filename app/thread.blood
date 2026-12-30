@@ -389,7 +389,8 @@ priv fn crew_box(m: Model, r: Room, work: Vec<u64>) -> Node {
 priv fn plan_box(m: Model, r: Room, a: u64, work: Vec<u64>) -> Node {
     let w = r.world
     let ready = w.planned(a)
-    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts"))])]
+    let md = plan_md(r, a, work)
+    let rows: Vec<Node> = [el("div", "hd", [icon("list-checks"), words("span", "grow", "The plan"), words("span", "mute num", count(work.len(), "part", "parts")), tool("copy", "Copy plan as Markdown", .Copy(md.clone())), tool("download", "Download plan as Markdown", .Download { name: plan_name(r, a), text: md })])]
     for i in 0..work.len() {
         let one = w.asks[work[i]]
         let about = ""
@@ -403,6 +404,40 @@ priv fn plan_box(m: Model, r: Room, a: u64, work: Vec<u64>) -> Node {
     let kids: Vec<Node> = [el("div", "box", rows)]
     if ready { kids.push(el("div", "btns", [btn("Start it", "main", .Start { room: r.who.clone(), ask: a }), words("span", "mute", "Nobody has started. To change it, say so below.")])) } else { kids.push(words("p", "mute", "Still being drawn up; nobody has started.")) }
     el("div", "msg", kids)
+}
+
+/// The plan as Markdown, whole parts in order, with their checks.
+priv fn plan_md(r: Room, a: u64, work: Vec<u64>) -> str {
+    let w = r.world
+    let out = "Plan: ${title_of(w.asks[a].text)}\n"
+    for i in 0..work.len() {
+        let one = w.asks[work[i]]
+        out.push("${i + 1}. ${one.text}\n")
+        for b in one.after { for k in 0..work.len() { if work[k] == b { out.push("   after ${k + 1}\n") } } }
+        if one.kind is .Work { check, .. } && check != "" { out.push("   done when this passes: $check\n") }
+    }
+    "${out.trim()}\n"
+}
+
+/// A safe file name for a plan, from its first words.
+priv fn plan_name(r: Room, a: u64) -> str {
+    let slug = ""
+    let low = std.text.lower(title_of(r.world.asks[a].text))
+        .replace("à", "a").replace("á", "a").replace("â", "a").replace("ä", "a").replace("ã", "a")
+        .replace("è", "e").replace("é", "e").replace("ê", "e").replace("ë", "e")
+        .replace("ì", "i").replace("í", "i").replace("î", "i").replace("ï", "i")
+        .replace("ò", "o").replace("ó", "o").replace("ô", "o").replace("ö", "o").replace("õ", "o")
+        .replace("ù", "u").replace("ú", "u").replace("û", "u").replace("ü", "u")
+        .replace("ç", "c").replace("ñ", "n").replace("ß", "ss").replace("ø", "o")
+    for c in low.chars() {
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' { std.text.push_char(mut slug, c) }
+        else if !slug.ends_with("-") && slug != "" { slug.push("-") }
+    }
+    let slug = slug.trim()
+    let name = if slug == "" { "plan" } else { slug }
+    let name = if ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"].any({ x => x == name }) { "$name-plan" } else { name.clone() }
+    let name = if name.len() > 240 { name[..std.text.floor_char_boundary(name, 240)].trim_end().clone() } else { name.clone() }
+    "${if name == "" { "plan" } else { name }}.md"
 }
 
 /// Who cannot go on because of a limit, and what happens meanwhile.

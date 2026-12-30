@@ -21,6 +21,12 @@ export function reads(root, app, move) {
     into(name) { want = { name, until: Date.now() + 4000, into: true }; look() },
     // What changed comes up beside a thread only where there is room for both.
     side() { if (innerWidth > 1000) app.event('side', null) },
+    download(rest) {
+      const i = rest.indexOf(' '), name = (i < 0 ? rest : rest.slice(0, i)).replace(/[\\/:*?"<>|]/g, '-'), text = i < 0 ? '' : rest.slice(i + 1)
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
+      const a = Object.assign(document.createElement('a'), { href: url, download: name })
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 0)
+    },
     turn(by) {
       const chat = $('.chat')
       if (!chat) return
