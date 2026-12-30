@@ -591,13 +591,13 @@ test "what an agent asks in a turn that you began at its pane is for you, and on
 /// Has something done on the machine that `h` is.
 priv fn House.wish(h: House, w: core.Wish) -> core.Done needs { std.sys.Host } fails { Broken } {
     let r = h.cmd(["do", std.json.encode(w)])
-    std.json.decode<core.Done>(r.said) catch { std.json.Bad { .. } => fail Broken { why: "${r.said}${r.complained}" } }
+    std.json.decode<core.Done>(r.said) catch { std.json.Bad { .. } => fail broken("${r.said}${r.complained}") }
 }
 priv fn House.is_called(h: House) -> str needs { std.sys.Host } fails { Broken } { if h.wish(.Have)? is .Here { me, .. } { me.clone() } else { "" } }
 
 /// Packs what is in `repo` for `b` and carries it there.
 priv fn House.sends(h: House, repo: str, b: House, at: core.Term) -> core.Pack needs { std.sys.Host } fails { Broken } {
-    let pack = match h.wish(.Leave { id: 1, place: read("$repo/.toron/place").trim(), to: b.is_called()?, at })? { .Packed(p) => p, other => fail Broken { why: std.json.encode(other) } }
+    let pack = match h.wish(.Leave { id: 1, place: read("$repo/.toron/place").trim(), to: b.is_called()?, at })? { .Packed(p) => p, other => fail broken(std.json.encode(other)) }
     let _ = runs("/", [], ["mkdir", "-p", "${b.top}/home/.toron/run/coming"])
     let _ = runs("/", [], ["cp", "$repo/.toron/going/pack", "${b.top}/home/.toron/run/coming/${pack.seal}"])
     pack
@@ -613,7 +613,7 @@ test "a project goes to live on another machine with all that it is, and comes b
     let pack = a.sends(a.repo, b, core.Term {})?
     // It is at work nowhere now, and stays so here.
     assert a.pids("toron serve").is_empty() && !a.cmd(["up"]).ok && a.cmd(["up"]).complained.contains("on its way to")
-    let there = match b.wish(.Enter(pack.clone()))? { .Place { path, .. } => path, other => fail Broken { why: std.json.encode(other) } }
+    let there = match b.wish(.Enter(pack.clone()))? { .Place { path, .. } => path, other => fail broken(std.json.encode(other)) }
     assert b.wish(.Enter(pack.clone()))? == core.Done.Place { path: there.clone(), name: pack.name.clone() }
     let moved = House { repo: there.clone(), ..b.clone() }
     assert read("$there/.toron/log").contains("$there/x") && !read("$there/.toron/log").contains("$folder/x")
@@ -722,8 +722,8 @@ test "your files: a picture as it is, words in all of them, and what landed" { p
 
 /// Looks for words in all files, as you.
 fn House.finds(h: House, s: core.Sought) -> core.Passages needs { std.sys.Net, std.sys.Fs } fails { Broken } {
-    let said = h.call("/grep", .Some(std.json.encode(s))) catch { _ => fail Broken { why: "it does not look for words" } }
-    std.json.decode<core.Passages>(said) catch { e => fail Broken { why: said } }
+    let said = h.call("/grep", .Some(std.json.encode(s))) catch { _ => fail broken("it does not look for words") }
+    std.json.decode<core.Passages>(said) catch { e => fail broken(said) }
 }
 
 test "you end it while a second one waits for its place, and both are gone until you start it again" { provide { std.sys.Host } {

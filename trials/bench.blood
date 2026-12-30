@@ -123,7 +123,7 @@ priv fn Yard.starts(y: Yard) -> Ready needs { std.sys.Host } fails { Broken } {
         }
         rest(5)
     }
-    fail Broken { why: "it never answers: ${read("${y.h.top}/up")}" }
+    fail broken("it never answers: ${read("${y.h.top}/up")}")
 }
 priv fn House.settled(h: House, asks: Vec<u64>) -> bool needs { std.sys.Net, std.sys.Fs } {
     let w = h.world() catch { _ => return false }
@@ -136,7 +136,7 @@ priv fn Yard.greets(y: Yard, from: u64, to: u64) needs { std.sys.Host } fails { 
     let asks: Vec<u64> = []
     let h = y.h.now_at()
     for i in from..to { h.tell(.Join { name: "c$i", role: .Captain, model: "claude:claude-haiku-4-5" })?; asks.push(h.ask(.Some(i + 1), "Say hello $i.")?) }
-    if !until(240_000, { => h.settled(asks) }) { fail Broken { why: "not all of $to said hello: ${y.h.status()}" } }
+    if !until(240_000, { => h.settled(asks) }) { fail broken("not all of $to said hello: ${y.h.status()}") }
 }
 
 // The scale
@@ -203,7 +203,7 @@ priv fn Yard.idles(y: Yard) -> Weighed needs { std.sys.Host } {
 /// One page's line to the app: it hears all, and has the project as it is by then.
 priv struct Line { fd: i32, world: core.World, got: std.bytes.Bytes, bytes: u64 }
 priv fn line(a: App) -> Line needs { std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n"))
     let _ = try std.sys.Net.set_nonblocking(fd, true)
     Line { fd: std.os.into_raw(move fd), world: core.World.new(), got: std.bytes.Bytes.new(), bytes: 0 }
@@ -233,7 +233,7 @@ priv fn Yard.comes(y: Yard) -> Came needs { std.sys.Host } fails { Broken } {
     let (one, two, three) = (line(a)?, line(a)?, line(a)?)
     while [one.world.asks.len(), two.world.asks.len(), three.world.asks.len()].any({ n => n < want }) {
         one.hears(); two.hears(); three.hears()
-        if std.time.wall_ns() - from > 20_000_000_000 { fail Broken { why: "a line never has all" } }
+        if std.time.wall_ns() - from > 20_000_000_000 { fail broken("a line never has all") }
     }
     let ms = (std.time.wall_ns() - from).to_f64() / 1_000_000.0
     one.close(); two.close(); three.close()
@@ -248,7 +248,7 @@ priv struct Turn { captain: u64, text: str, sent: i64, ask: Option<u64> = .None,
 priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fails { Broken } {
     let a = y.h.hall()?
     let l = line(a)?
-    if !until(10_000, { => l.hears(); l.world.seats.len() > captains }) { fail Broken { why: "the line has no captains" } }
+    if !until(10_000, { => l.hears(); l.world.seats.len() > captains }) { fail broken("the line has no captains") }
     let read_to = l.world.asks.len()
     let nth: u64 = 0
     let (open, done): (Vec<Turn>, Vec<Turn>) = ([], [])
@@ -268,7 +268,7 @@ priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fail
             if i >= open.len() { break }
             let k = open[i].ask ?? continue
             if l.world.open(k) { continue }
-            if !(l.world.asks[k].end is .Paid { .. }) { fail Broken { why: "what ${open[i].text} asked came to nothing" } }
+            if !(l.world.asks[k].end is .Paid { .. }) { fail broken("what ${open[i].text} asked came to nothing") }
             done.push(Turn { seen: now(), ..open[i].clone() })
             let who = open[i].captain
             if to == 0 { nth += 1; open[i] = a.sends(who, "$captains-$nth")? } else { let _ = try open.remove(i) }
@@ -277,7 +277,7 @@ priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fail
         if from == 0 && t - begun >= WARMS * 1000 { window = .Some(y.scale()); from = t; sampled = t }
         if from != 0 && to == 0 && t - sampled >= 1000 { sampled = t; if window.clone() is .Some(w) { window = .Some(Scale { peak: std.num.max(w.peak, held(y.servers())), ..w }) } }
         if from != 0 && to == 0 && t - from >= WINDOW * 1000 { if window.clone() is .Some(w) { took = y.since(w) }; to = t }
-        for x in open { if t - x.sent > 120_000 { fail Broken { why: "${x.text} never ended: ${y.h.status()}" } } }
+        for x in open { if t - x.sent > 120_000 { fail broken("${x.text} never ended: ${y.h.status()}") } }
         rest(2)
     }
     l.close()
@@ -291,8 +291,8 @@ priv fn Yard.works(y: Yard, captains: u64) -> Worked needs { std.sys.Host } fail
     for t in done {
         if t.seen < from || t.seen > to { continue }
         let k = t.ask ?? continue
-        reach.push((first.get(k) ?? fail Broken { why: "nobody asked the model about $k" }) - t.sent)
-        end.push(t.seen - (last.get(k) ?? fail Broken { why: "nobody sent $k" }))
+        reach.push((first.get(k) ?? fail broken("nobody asked the model about $k")) - t.sent)
+        end.push(t.seen - (last.get(k) ?? fail broken("nobody sent $k")))
         all.push(t.seen - t.sent)
     }
     Worked { captains, per_minute: all.len().to_f64() * 60_000.0 / (to - from).to_f64(), to_model: times(reach), end: times(end), turn: times(all), took }
@@ -301,7 +301,7 @@ priv fn App.sends(a: App, captain: u64, word: str) -> Turn needs { std.sys.Net, 
     let text = "Edit a file, bench-$word"
     let sent = now()
     let (code, said) = a.says("/p/1/tell", .Some(std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(captain + 1), kind: work("true"), text: text.clone(), after: [] })))
-    if code != 200 { fail Broken { why: "$text was not taken: $said" } }
+    if code != 200 { fail broken("$text was not taken: $said") }
     Turn { captain, text, sent }
 }
 priv fn times(all: Vec<i64>) -> Times {

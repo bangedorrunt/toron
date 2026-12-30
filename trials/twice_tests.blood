@@ -4,7 +4,7 @@ namespace trials
 /// Wishes something and hangs up before the answer is there, as a page does that is closed or loaded anew.
 priv fn App.leaves_after(a: App, w: core.Wish) needs { std.sys.Net, std.sys.Clock } fails { Broken } {
     let text = std.json.encode(w)
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("POST /wish HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\nContent-Length: ${text.len()}\r\n\r\n$text"))
     rest(300)
     let _ = try std.sys.Net.close(move fd)
@@ -143,10 +143,10 @@ test "words that are too long for toron are refused, with a word on why" { provi
 
 /// Lets a device in with a code, and answers what it shows from then on.
 priv fn App.lets_in(a: App, name: str) -> str needs { std.sys.Net, std.sys.Fs } fails { Broken } {
-    let code = (std.json.decode<core.Invited>(a.says("/pair", .Some("")).1) catch { std.json.Bad { .. } => fail Broken { why: "no code" } }).code
+    let code = (std.json.decode<core.Invited>(a.says("/pair", .Some("")).1) catch { std.json.Bad { .. } => fail broken("no code") }).code
     let body = "{\"code\":${std.json.encode(code)},\"name\":${std.json.encode(name)}}"
-    let said = a.house.whole("/enter", .Some(body), "nobody") catch { _ => fail Broken { why: "no way in" } }
-    let i = std.text.find(said, "toron${a.house.port}=") ?? fail Broken { why: "not let in: $said" }
+    let said = a.house.whole("/enter", .Some(body), "nobody") catch { _ => fail broken("no way in") }
+    let i = std.text.find(said, "toron${a.house.port}=") ?? fail broken("not let in: $said")
     let rest = said[i + "toron${a.house.port}=".len()..].clone()
     let parts = rest.split(";")
     parts[0].clone()
@@ -174,7 +174,7 @@ test "a page whose line broke goes on where it was, and is not told everything a
     let a = h.app()?
     let _ = h.now_at().join("ada", .Captain)?
     let _ = h.now_at().ask(.Some(1), "Build a log")?
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     defer { let _ = try std.sys.Net.close(move fd) }
     // As a browser writes what is in an address.
     let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at=1%3A2 HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n"))

@@ -4,9 +4,9 @@ namespace trials
 
 /// What its feed begins with: its state and the world of its first project.
 fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     defer { let _ = try std.sys.Net.close(move fd) }
-    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "no feed" } }
+    std.sys.Net.send(fd, std.bytes.of_str("GET /feed?at= HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer ${a.key}\r\n\r\n")) catch { std.sys.IoError { .. } => fail broken("no feed") }
     let all = std.bytes.Bytes.new()
     let state = core.State { name: "", projects: [], machines: [] }
     // It says something every now and then, also when there is nothing.
@@ -17,11 +17,11 @@ fn App.feed(a: App) -> (core.State, core.Snapshot) needs { std.sys.Net } fails {
         // The last one is on its way.
         for i in 0..lines.len() - 1 {
             let l = lines[i].trim().clone()
-            if l.starts_with("0 {") { state = std.json.decode<core.State>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no state: $l" } } }
-            if l.starts_with("1 {\"by\"") { return (state, std.json.decode<core.Snapshot>(l[2..]) catch { std.json.Bad { .. } => fail Broken { why: "no world: $l" } }) }
+            if l.starts_with("0 {") { state = std.json.decode<core.State>(l[2..]) catch { std.json.Bad { .. } => fail broken("no state: $l") } }
+            if l.starts_with("1 {\"by\"") { return (state, std.json.decode<core.Snapshot>(l[2..]) catch { std.json.Bad { .. } => fail broken("no world: $l") }) }
         }
     }
-    fail Broken { why: "its feed says: ${std.text.from_utf8_lossy(all.view_of())}" }
+    fail broken("its feed says: ${std.text.from_utf8_lossy(all.view_of())}")
 }
 priv fn wants(to: u64, text: str) -> str { std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(to), kind: .Reply { choices: [] }, text: text.clone(), after: [] }) }
 

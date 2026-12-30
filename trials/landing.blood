@@ -124,7 +124,7 @@ pub fn own_changes(h: House) needs { std.sys.Fs, std.sys.Process, std.sys.Clock 
         rest(100)
         if read("${h.repo}/table.txt") == MINE { stood = true; break }
     }
-    if !stood { fail Broken { why: "your own words cannot stand in the checkout" } }
+    if !stood { fail broken("your own words cannot stand in the checkout") }
 }
 
 /// Whether nothing is asked that has not ended.
@@ -167,7 +167,7 @@ fn Eve.push(mut e: Eve) needs { std.sys.Fs, std.sys.Process } fails { Broken } {
     let _ = e.git(["commit", "-qm", "theirs ${e.pushed}"])
     e.pushed += 1
     for _ in 0..20 { if e.git(["pull", "-q", "--rebase"]) && e.git(["push", "-q"]) { return } }
-    fail Broken { why: "nobody else could push any more" }
+    fail broken("nobody else could push any more")
 }
 
 // Its agents

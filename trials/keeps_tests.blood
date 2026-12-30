@@ -72,9 +72,9 @@ test "toron doctor says what a machine lacks" { provide { std.sys.Host } {
 
 /// Says `head` to the port of an app, and gives what comes at once.
 fn App.hears(a: App, head: str) -> str needs { std.sys.Net } fails { Broken } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail Broken { why: "no app" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(a.house.port), .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { std.sys.IoError { .. } => fail broken("no app") }
     defer { let _ = try std.sys.Net.close(move fd) }
-    std.sys.Net.send(fd, std.bytes.of_str("$head\r\nConnection: close\r\n\r\n")) catch { std.sys.IoError { .. } => fail Broken { why: "it hangs up" } }
+    std.sys.Net.send(fd, std.bytes.of_str("$head\r\nConnection: close\r\n\r\n")) catch { std.sys.IoError { .. } => fail broken("it hangs up") }
     let got = std.bytes.Bytes.new()
     while got.len() < 4096 && (std.sys.Net.recv_upto(fd, mut got, 4096) ?? 0) > 0 {}
     std.text.from_utf8_lossy(got.view_of())
@@ -197,6 +197,6 @@ test "what toron did and what it turned away is written down, for the app and fo
     let (_, no) = app.says("/wish", .Some(std.json.encode(core.Wish.Sign { to: "nobody here", say: "a-secret-code" })))
     assert no.contains("No") && read(mine).contains("could not do Sign: ") && !read(mine).contains("a-secret-code")
     let (_, how) = app.says("/wish", .Some(std.json.encode(core.Wish.Health {})))
-    let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail Broken { why: how } }
+    let core.Done.Health { health } = std.json.decode<core.Done>(how.trim())? else { fail broken(how) }
     assert health.log.contains("a page broke: it ended")
 } }

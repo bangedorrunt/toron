@@ -53,7 +53,7 @@ test "a question to you is answered by your words or stays open when you write s
     let _ = h.ask(.Some(1), "Ship it when I say so")?
     let _ = bo.start()?
     let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Ship now?\",\"choices\":[\"Yes\",\"No\"]}]}")
-    let q = question_to_you(h.world()?) ?? fail Broken { why: "no question to you" }
+    let q = question_to_you(h.world()?) ?? fail broken("no question to you")
     // You write something else while it waits, and nobody else may answer it.
     let _ = h.ask(.Some(1), "Paint it blue")?
     let _ = bo.tool("answer", "{\"ask\":$q,\"ok\":true,\"text\":\"Not an answer from you\"}")
@@ -72,7 +72,7 @@ test "you answer a question with a file and whoever asked gets it" { provide { s
     let _ = h.ask(.Some(1), "Read what I send")?
     let _ = bo.start()?
     let _ = bo.tool("ask", "{\"asks\":[{\"kind\":\"question\",\"text\":\"Which file?\",\"choices\":[\"Ready\"]}]}")
-    let q = question_to_you(h.world()?) ?? fail Broken { why: "no question to you" }
+    let q = question_to_you(h.world()?) ?? fail broken("no question to you")
     // You keep a file and answer with it.
     let link = h.call("/files/note.txt", .Some("three is the number\n"))?
     assert link.contains("[note.txt]")
@@ -80,7 +80,7 @@ test "you answer a question with a file and whoever asked gets it" { provide { s
     // Whoever asked hears the file, and can read what is in it.
     let brief = bo.turn("rest")
     assert brief.contains(link)
-    let at = std.text.find(link, "(") ?? fail Broken { why: "no path in $link" }
+    let at = std.text.find(link, "(") ?? fail broken("no path in $link")
     let path = link[at + 1..link.len() - 1].clone()
     let seen = bo.tool("look", "{\"what\":[${std.json.encode(path)}]}")
     assert seen.contains("three is the number")

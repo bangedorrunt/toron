@@ -5,7 +5,7 @@ namespace trials
 /// Puts out a release of 99.0.0 with this program, in the way of the page of releases, as a folder. With `sums` other
 /// than its own it came damaged.
 priv fn House.puts_out(h: House, program_text: Option<str>, damaged: bool = false) -> str needs { std.sys.Host } fails { Broken } {
-    let newer = std.sys.Env.var("TORON_NEWER") ?? fail Broken { why: "TORON_NEWER has to name a toron that calls itself 99.0.0" }
+    let newer = std.sys.Env.var("TORON_NEWER") ?? fail broken("TORON_NEWER has to name a toron that calls itself 99.0.0")
     let rel = "${h.top}/rel"
     let kind = match runs("/", [], ["uname", "-sm"]).said.trim() { "Linux x86_64" => "linux_amd64", "Darwin arm64" => "darwin_arm64", _ => "linux_arm64" }
     let _ = runs("/", [], ["sh", "-c", "rm -rf '$rel'; mkdir -p '$rel/v99.0.0/web'; echo newer > '$rel/v99.0.0/web/app.wasm'; echo newer > '$rel/v99.0.0/web/app.css'; cp '$newer' '$rel/v99.0.0/toron-$kind'"])
