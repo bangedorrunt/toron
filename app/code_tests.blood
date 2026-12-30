@@ -351,12 +351,47 @@ test "waiting remarks group by file with range labels, follow moving lines and a
     assert m.kept.quotes.len() == 1 && quote_range(m.kept.quotes[0]) == "L5 to L6" && m.kept.quotes[0].remark == "Say what this is" && !m.kept.quotes[0].stale
     // An emptied patch, or no project log at all, never throws away what the owner wrote.
     m.rooms[0].world.programs[1].patch = ""
-    m.refiled_at = 0
+    m.rooms[0].refiled_at = 0
     m.refile()
     assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is"
     // When neither program has the lines, the remark stays with "changed since".
     m.rooms[0].world.programs[0].patch = ""
-    m.refiled_at = 0
+    m.rooms[0].refiled_at = 0
     m.refile()
     assert m.kept.quotes.len() == 1 && m.kept.quotes[0].remark == "Say what this is" && m.kept.quotes[0].stale
+}
+
+test "waiting remarks follow a new program sent through the log and group each file once in what goes out" {
+    let m = started("Make it fast")?
+    let epoch = m.wakes(1)
+    let bo = 0u64
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-one\n+two\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    m.log("1", 3000, .Ask { by: 1, epoch, parent: .Some(0), to: .Some(2), kind: .Work { check: "true", review: false }, text: "Part", after: [] })
+    bo = m.wakes(2)
+    m.log("1", 3100, .Send { by: 2, epoch: bo, asks: [1], patch })
+    assert m.rooms[0].world.programs.len() == 1
+    m.on(.Side(.Changes))
+    // Three remarks in a, b, a order: the message out names each file once.
+    for (row, file, remark) in [(0u64, "a.rs", "First on a"), (2u64, "b.rs", "On b"), (1u64, "a.rs", "Second on a")] {
+        m.on(.Line { program: 0, row, range: false })
+        let at = To.Line { room: "1", program: 0, row, last: row }
+        m.on(.Draft { to: at.clone(), text: remark.clone() })
+        m.on(.Collect(at))
+    }
+    assert m.kept.quotes.len() == 3
+    let thread = To.Thread { room: "1", ask: 0 }
+    let body = m.whole(thread)
+    assert body.contains("## a.rs") && body.contains("## b.rs")
+    assert body.split("## a.rs").len() == 2 && body.split("## b.rs").len() == 2
+    assert body.contains("First on a") && body.contains("Second on a") && body.contains("On b")
+    assert quote_lines("+two\n\n@@ -1 +1 @@\n```diff\n") == ["+two", "", "@@ -1 +1 @@", "```diff"]
+    // Send, back, send: a new program for the same ask shifts the quoted lines.
+    let shifted = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n+zero\n+two\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-three\n+four\n"
+    m.log("1", 3150, .Gate([0]))
+    m.log("1", 3200, .Back { program: 0, why: "not green", moved: true })
+    m.log("1", 3250, .TurnEnd { seat: 2, epoch: bo })
+    m.log("1", 3300, .Send { by: 2, epoch: bo, asks: [1], patch: shifted })
+    assert m.rooms[0].world.programs.len() == 2 && m.kept.quotes.len() == 3
+    assert m.kept.quotes.len() == 3 && m.kept.quotes[0].stale && m.kept.quotes[0].remark == "First on a"
+    assert !m.kept.quotes[2].stale && quote_range(m.kept.quotes[2]) == "L2"
 }

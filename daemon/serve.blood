@@ -177,7 +177,8 @@ priv layer Door(h: view std.sync.Shared<std.sync.Mutex<House>>, panes: Panes, po
                 let kind = kind_of(path)
                 let whole = path.clone()
                 let commit = if whole.len() > 41 { whole[..40].clone() } else { "" }
-                let bytes = if is_commit(commit) {
+                let ours = if is_commit(commit) { raw_commit_ours(h.with_mutex({ mut h => h.world.clone() }), commit.clone()) } else { false }
+                let bytes = if ours {
                     raw_of_at(repo, dir, path.clone()) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }
                 } else {
                     raw_of(repo, dir, path) catch { Refused { why } => return .Reply(http.Response.text(404, why)) }

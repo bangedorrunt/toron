@@ -67,6 +67,11 @@ pub fn kind_of(path: str) -> str {
 }
 
 /// A file of the project on the tip, byte for byte. `house` lends the place where git puts it down.
+/// Whether `commit` is the landing of an ask in this project, so /raw?at= cannot name another commit.
+pub fn raw_commit_ours(w: core.World, commit: str) -> bool {
+    w.asks.any({ a => a.end is .Paid { said } && said == commit })
+}
+
 pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     let blob = git(repo, ["rev-parse", "-q", "--verify", "${tip_of(repo, house)}:$path"]) catch { _ => fail Refused { why: "there is no $path" } }
     raw_blob(repo, house, move blob)?
@@ -74,12 +79,17 @@ pub fn raw_of(repo: str, house: str, path: str) -> Vec<u8> needs { std.sys.Clock
 
 /// The bytes of `at` (a commit and a path, as `COMMIT:path`), for a picture at a diff row.
 pub fn raw_of_at(repo: str, house: str, at: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
-    let blob = git(repo, ["rev-parse", "-q", "--verify", at.clone()]) catch { _ => fail Refused { why: "there is no $at" } }
-    raw_blob(repo, house, move blob)?
+    let sep = std.text.find(at, ":") ?? fail Refused { why: "that is no commit and path" }
+    let commit = at[..sep].clone()
+    if !is_commit(commit) { fail Refused { why: "that is no commit" } }
+    let path = ""
+    std.url.decode_component(at[sep + 1..].clone(), mut path) catch { std.Malformed { .. } => fail Refused { why: "that path is not whole" } }
+    let blob = git(repo, ["rev-parse", "-q", "--verify", "--end-of-options", "$commit:$path"]) catch { _ => fail Refused { why: "there is no $path at $commit" } }
+    raw_blob(repo, house, move blob, 8_000_000)?
 }
 
-priv fn raw_blob(repo: str, house: str, move blob: str) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
-    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > FILE_MOST_BYTES { fail Refused { why: "that file is too big to show" } }
+priv fn raw_blob(repo: str, house: str, move blob: str, most: u64 = FILE_MOST_BYTES) -> Vec<u8> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
+    if (std.text.parse_u64(git(repo, ["cat-file", "-s", blob.clone()])?) ?? 0) > most { fail Refused { why: "that file is too big to show" } }
     let _ = try std.sys.Fs.make_dir_all("$house/run")
     let at = "$house/run/look-$blob"
     let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "cat-file", "blob", blob])

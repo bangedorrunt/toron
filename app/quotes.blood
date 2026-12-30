@@ -26,23 +26,28 @@ priv fn Model.words_at(m: Model, to: To, of: str) -> str {
     if of.starts_with("ask ") { r.world.asks[a].text.clone() } else if r.world.asks[a].end is .Paid { said } { said.clone() } else { "" }
 }
 
-/// All that goes when you send: file quotes grouped by file, then each quote with its remark, then what stands in the field.
+/// All that goes when you send: each file once with its remarks, then other quotes, then what stands in the field.
 fn Model.whole(m: Model, to: To) -> str {
     let parts: Vec<str> = []
-    let path = ""
-    for (_, q) in m.ordered_quotes(to) {
-        if q.path != "" && q.path != path { path = q.path.clone(); parts.push("## $path") }
-        else if q.path == "" { path = "" }
-        let lines: Vec<str> = []
-        for l in q.text.split("\n") { lines.push(if l.trim() == "" { ">" } else { "> $l" }) }
-        parts.push(std.text.join(lines, "\n"))
-        if q.remark.trim() != "" { parts.push(q.remark.trim().clone()) }
+    let (groups, other) = m.quote_groups(to)
+    for (path, all) in groups {
+        parts.push("## $path")
+        for (_, q) in all { for p in move quoted_whole(q.clone()) { parts.push(p) } }
     }
+    for (_, q) in other { for p in move quoted_whole(q.clone()) { parts.push(p) } }
     let draft = m.draft(to).trim()
     if draft != "" { parts.push(draft.clone()) }
     let files = m.files_to(to)
     if !files.is_empty() { parts.push(std.text.join(files, "\n")) }
     std.text.join(parts, "\n\n")
+}
+
+fn quoted_whole(q: Quote) -> Vec<str> {
+    let lines: Vec<str> = []
+    for l in q.text.split("\n") { lines.push(if l.trim() == "" { ">" } else { "> $l" }) }
+    let out = [std.text.join(lines, "\n")]
+    if q.remark.trim() != "" { out.push(q.remark.trim().clone()) }
+    out
 }
 
 /// The range label of a review quote on lines `from` to `to`.
@@ -54,30 +59,28 @@ fn quote_range(quote: Quote) -> str {
 /// The quotes over a field, file remarks grouped under their file with range labels and quoted lines.
 fn Model.cites(m: Model, to: To) -> Vec<Node> {
     let out: Vec<Node> = []
-    for (i, q) in m.ordered_quotes(to) {
-        if q.of == "" { out.push(el("div", "cite-file", [words("span", "cut", q.text.clone())])) }
-        else { out.push(quote_node(m, to, q, i)) }
+    let (groups, other) = m.quote_groups(to)
+    for (path, all) in groups {
+        out.push(el("div", "cite-file", [words("span", "cut", path.clone())]))
+        for (i, q) in all { out.push(quote_node(m, to, q, i)) }
     }
+    for (i, q) in other { out.push(quote_node(m, to, q, i)) }
     out
 }
 
-/// File quotes grouped by file, in the order they were written within each file, then other quotes.
-fn Model.ordered_quotes(m: Model, to: To) -> Vec<(u64, Quote)> {
+/// File quotes as (file, its quotes in order), then quotes without a file; never a made-up quote for a heading.
+fn Model.quote_groups(m: Model, to: To) -> (Vec<(str, Vec<(u64, Quote)>)>, Vec<(u64, Quote)>) {
     let files: Vec<str> = []
     for q in m.kept.quotes { if q.to == to && q.path != "" && !files.contains(q.path.clone()) { files.push(q.path.clone()) } }
-    let out: Vec<(u64, Quote)> = []
+    let groups: Vec<(str, Vec<(u64, Quote)>)> = []
     for path in files {
-        let head = false
-        for i in 0..m.kept.quotes.len() {
-            let q = m.kept.quotes[i]
-            if q.to == to && q.path == path {
-                if !head { out.push((0u64, Quote { to: to.clone(), of: "", text: path.clone(), ..Quote { to: to.clone(), of: "", text: "" } })); head = true }
-                out.push((i, q.clone()))
-            }
-        }
+        let all: Vec<(u64, Quote)> = []
+        for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i]; if q.to == to && q.path == path { all.push((i, q.clone())) } }
+        groups.push((path.clone(), all))
     }
-    for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i]; if q.to == to && q.path == "" { out.push((i, q.clone())) } }
-    out
+    let other: Vec<(u64, Quote)> = []
+    for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i]; if q.to == to && q.path == "" { other.push((i, q.clone())) } }
+    (groups, other)
 }
 
 /// One quote over a field, with its range label and quoted lines.
@@ -137,28 +140,33 @@ fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
 /// Follows waiting file remarks to the newest program of the same asks when its lines moved.
 /// Written words are never dropped: if the lines are gone the remark stays and says "changed since".
 fn Model.refile(mut m: Model) {
-    let most = 0u64
-    for r in m.rooms.clone() { if r.world.programs.len() > most { most = r.world.programs.len() } }
-    if most <= m.refiled_at { return }
-    m.refiled_at = most
+    if !m.kept.quotes.any({ q => q.path != "" && !q.asks.is_empty() }) { return }
     let kept: Vec<Quote> = []
     for q in m.kept.quotes {
         if q.path == "" || q.asks.is_empty() { kept.push(q.clone()); continue }
         let .Thread { room, .. } = q.to else { kept.push(q.clone()); continue }
-        let r = m.room_of(room)
-        let wanted = quote_lines(q.excerpt.clone())
-        let newest = -1i64
-        for i in 0..r.world.programs.len() {
-            if r.world.programs[i].asks == q.asks && r.world.programs[i].patch != "" { newest = i.to_i64() }
+        let i = 0u64
+        let found = false
+        for k in 0..m.rooms.len() { if m.rooms[k].who == room { i = k; found = true } }
+        if !found { kept.push(q.clone()); continue }
+        let r = m.rooms[i].clone()
+        if r.world.programs.len() <= r.refiled_at && r.world.programs.len() <= q.program {
+            kept.push(q.clone())
+            continue
         }
-        let moved = if newest >= 0 { find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), wanted.clone()) } else { Option<(u64, u64)>.None }
+        // Only a program of these asks can move the lines this remark quotes.
+        let newest = -1i64
+        for n in 0..r.world.programs.len() {
+            if r.world.programs[n].asks == q.asks && r.world.programs[n].patch != "" && n.to_i64() > q.program.to_i64() { newest = n.to_i64() }
+        }
+        if newest < 0 { kept.push(Quote { stale: true, ..q.clone() }); continue }
+        m.rooms[i].refiled_at = std.num.max(r.refiled_at, r.world.programs.len())
+        let wanted = quote_lines(q.excerpt.clone())
+        let moved = find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), wanted.clone())
         if moved is .Some((from, to)) {
             let label = if from == to { "L$from" } else { "L$from to L$to" }
             kept.push(Quote { text: "${label}\n\n```diff\n${q.excerpt}\n```", from, to_line: to, program: newest.to_u64(), stale: false, ..q.clone() })
-        } else {
-            let old = if q.program < r.world.programs.len() { find_excerpt(r.world.programs[q.program].patch, q.path.clone(), wanted.clone()) } else { Option<(u64, u64)>.None }
-            kept.push(Quote { stale: true, ..q.clone() })
-        }
+        } else { kept.push(Quote { stale: true, ..q.clone() }) }
     }
     m.kept.quotes = kept
 }
