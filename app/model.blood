@@ -31,6 +31,8 @@ pub struct Room {
     laid: Vec<Laid> = []
     /// The files each program changes.
     changed: Vec<Vec<Sum>> = []
+    /// The most programs seen anywhere when waiting file remarks were last followed.
+    refiled_at: u64 = 0
     /// What each agent did last.
     now: Vec<(u64, core.Said)> = []
     /// What your agents took here, as far as their harnesses tell, and when that was asked for.
@@ -157,6 +159,8 @@ priv const SEEN: i64 = 700
 pub struct Model {
     pub hubs: Vec<Hub> = [Hub { label: "" }]
     pub rooms: Vec<Room> = []
+    /// The most programs seen anywhere when waiting file remarks were last followed.
+    refiled_at: u64 = 0
     /// What stands in for a project that is not there yet, or no more.
     nowhere: Room = Room { who: "", hub: "", id: 0, name: "", path: "", stand: .Coming }
     /// The build of toron that this page is from, where it was told.
@@ -440,6 +444,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     }
     if e.x is .Lead { seat: .None, .. } && m.form is .Some(f) && f.room == who && f.seat is .None { m.go(.Home { room: who.clone(), seat: m.rooms[i].world.seats.len() - 1 }) }
     m.tidy(e.at)
+    m.refile()
     true
 }
 

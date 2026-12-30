@@ -3,7 +3,7 @@
 namespace app
 
 @derive(Eq, std.Json)
-pub struct Quote { pub to: To, pub of: str, pub text: str, pub remark: str = "", pub path: str = "", pub program: u64 = 0, pub from: u64 = 0, pub to_line: u64 = 0, pub excerpt: str = "" }
+pub struct Quote { pub to: To, pub of: str, pub text: str, pub remark: str = "", pub path: str = "", pub program: u64 = 0, pub from: u64 = 0, pub to_line: u64 = 0, pub excerpt: str = "", pub asks: Vec<u64> = [], pub stale: bool = false }
 
 /// More than that is no quote.
 priv const QUOTE_MOST: u64 = 4000
@@ -26,11 +26,13 @@ priv fn Model.words_at(m: Model, to: To, of: str) -> str {
     if of.starts_with("ask ") { r.world.asks[a].text.clone() } else if r.world.asks[a].end is .Paid { said } { said.clone() } else { "" }
 }
 
-/// All that goes when you send: each quote with its remark, and then what stands in the field.
+/// All that goes when you send: file quotes grouped by file, then each quote with its remark, then what stands in the field.
 fn Model.whole(m: Model, to: To) -> str {
     let parts: Vec<str> = []
-    for q in m.kept.quotes {
-        if q.to != to { continue }
+    let path = ""
+    for (_, q) in m.ordered_quotes(to) {
+        if q.path != "" && q.path != path { path = q.path.clone(); parts.push("## $path") }
+        else if q.path == "" { path = "" }
         let lines: Vec<str> = []
         for l in q.text.split("\n") { lines.push(if l.trim() == "" { ">" } else { "> $l" }) }
         parts.push(std.text.join(lines, "\n"))
@@ -52,37 +54,49 @@ fn quote_range(quote: Quote) -> str {
 /// The quotes over a field, file remarks grouped under their file with range labels and quoted lines.
 fn Model.cites(m: Model, to: To) -> Vec<Node> {
     let out: Vec<Node> = []
-    let last_file = ""
-    for i in 0..m.kept.quotes.len() {
-        let q = m.kept.quotes[i]
-        if q.to != to { continue }
-        if q.path != "" && q.path != last_file {
-            last_file = q.path.clone()
-            out.push(el("div", "cite-file", [words("span", "cut", q.path.clone())]))
-        }
-        let label = quote_range(q.clone())
-        let field = El { tag: "input", attrs: [("autocomplete", "off"), ("placeholder", "What about it?"), ("aria-label", "What about it?"), ("value", q.remark.clone())], on: [("input", .Remark { i, text: "" }), ("Enter", .Send(to.clone()))] }
-        let excerpt: Vec<Node> = []
-        if q.excerpt != "" { excerpt.push(el("pre", "cite-diff", [words("code", "", q.excerpt.clone())])) }
-        let kids: Vec<Node> = [
-            el("button", "said cut", [icon("text-quote"), words("span", "cut", if label != "" { "$label · ${first_line(q.text)}" } else { first_line(q.text) })]).with("title", "Where it stands").when("click", .See(q.of.clone()))
-            .El(field)
-            tool("x", "Without this quote", .Unquote(i))
-        ]
-        for n in excerpt { kids.push(n.clone()) }
-        out.push(el("div", "cite", kids).keyed("cite${q.of} ${q.text.len()}"))
+    for (i, q) in m.ordered_quotes(to) {
+        if q.of == "" { out.push(el("div", "cite-file", [words("span", "cut", q.text.clone())])) }
+        else { out.push(quote_node(m, to, q, i)) }
     }
     out
 }
 
+/// File quotes grouped by file, in the order they were written within each file, then other quotes.
+fn Model.ordered_quotes(m: Model, to: To) -> Vec<(u64, Quote)> {
+    let files: Vec<str> = []
+    for q in m.kept.quotes { if q.to == to && q.path != "" && !files.contains(q.path.clone()) { files.push(q.path.clone()) } }
+    let out: Vec<(u64, Quote)> = []
+    for path in files {
+        let head = false
+        for i in 0..m.kept.quotes.len() {
+            let q = m.kept.quotes[i]
+            if q.to == to && q.path == path {
+                if !head { out.push((0u64, Quote { to: to.clone(), of: "", text: path.clone(), ..Quote { to: to.clone(), of: "", text: "" } })); head = true }
+                out.push((i, q.clone()))
+            }
+        }
+    }
+    for i in 0..m.kept.quotes.len() { let q = m.kept.quotes[i]; if q.to == to && q.path == "" { out.push((i, q.clone())) } }
+    out
+}
+
+/// One quote over a field, with its range label and quoted lines.
+fn quote_node(m: Model, to: To, q: Quote, i: u64) -> Node {
+    let label = quote_range(q.clone())
+    let stale = if q.stale { " · changed since" } else { "" }
+    let field = El { tag: "input", attrs: [("autocomplete", "off"), ("placeholder", "What about it?"), ("aria-label", "What about it?"), ("value", q.remark.clone())], on: [("input", .Remark { i, text: "" }), ("Enter", .Send(to.clone()))] }
+    let kids: Vec<Node> = [el("button", "said cut", [icon("text-quote"), words("span", "cut", if label != "" { "$label$stale · ${first_line(q.text)}" } else { first_line(q.text) })]).with("title", "Where it stands").when("click", .See(q.of.clone()))
+        .El(field)
+        tool("x", "Without this quote", .Unquote(i))]
+    if q.excerpt != "" { kids.push(el("pre", "cite-diff", [words("code", "", q.excerpt.clone())])) }
+    el("div", "cite", kids).keyed("cite${q.of} ${q.text.len()}")
+}
+
 /// The quoted lines of a file quote, as rows of `+`, `-` or ` ` with their text.
 fn quote_lines(excerpt: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for l in excerpt.split("\n") {
-        if l == "" || l.starts_with("@@") || l.starts_with("```") { continue }
-        out.push(l.clone())
-    }
-    out
+    let all = excerpt.split("\n")
+    if !all.is_empty() && all[all.len() - 1] == "" { let _ = try all.pop() }
+    all
 }
 
 /// The line number of diff row `row` in `patch`, on the side it belongs to.
@@ -120,23 +134,33 @@ fn find_excerpt(patch: str, path: str, wanted: Vec<str>) -> Option<(u64, u64)> {
     .None
 }
 
-/// Follows waiting file remarks when a refreshed patch moves their lines, and drops those the patch removed.
+/// Follows waiting file remarks to the newest program of the same asks when its lines moved.
+/// Written words are never dropped: if the lines are gone the remark stays and says "changed since".
 fn Model.refile(mut m: Model) {
+    let most = 0u64
+    for r in m.rooms.clone() { if r.world.programs.len() > most { most = r.world.programs.len() } }
+    if most <= m.refiled_at { return }
+    m.refiled_at = most
     let kept: Vec<Quote> = []
-    let dropped = 0u64
     for q in m.kept.quotes {
-        if q.path == "" { kept.push(q.clone()); continue }
+        if q.path == "" || q.asks.is_empty() { kept.push(q.clone()); continue }
         let .Thread { room, .. } = q.to else { kept.push(q.clone()); continue }
         let r = m.room_of(room)
-        if q.program >= r.world.programs.len() { dropped += 1; continue }
         let wanted = quote_lines(q.excerpt.clone())
-        if find_excerpt(r.world.programs[q.program].patch, q.path.clone(), wanted.clone()) is .Some((from, to)) {
-            let range = if from == to { "L$from" } else { "L$from to L$to" }
-            kept.push(Quote { text: "$range\n\n```diff\n${q.excerpt}\n```", from, to_line: to, ..q.clone() })
-        } else { dropped += 1 }
+        let newest = -1i64
+        for i in 0..r.world.programs.len() {
+            if r.world.programs[i].asks == q.asks && r.world.programs[i].patch != "" { newest = i.to_i64() }
+        }
+        let moved = if newest >= 0 { find_excerpt(r.world.programs[newest.to_u64()].patch, q.path.clone(), wanted.clone()) } else { Option<(u64, u64)>.None }
+        if moved is .Some((from, to)) {
+            let label = if from == to { "L$from" } else { "L$from to L$to" }
+            kept.push(Quote { text: "${label}\n\n```diff\n${q.excerpt}\n```", from, to_line: to, program: newest.to_u64(), stale: false, ..q.clone() })
+        } else {
+            let old = if q.program < r.world.programs.len() { find_excerpt(r.world.programs[q.program].patch, q.path.clone(), wanted.clone()) } else { Option<(u64, u64)>.None }
+            kept.push(Quote { stale: true, ..q.clone() })
+        }
     }
     m.kept.quotes = kept
-    if dropped > 0 { m.did(Undone { what: "${if dropped == 1 { "1 waited remark" } else { "$dropped waited remarks" }} on lines that are gone", until: 0 }) }
 }
 
 /// The parts of what you sent: a quote, and what follows it.

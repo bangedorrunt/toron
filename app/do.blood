@@ -679,7 +679,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let t = r.thread(ask) ?? return
             let from = quote_line_of(r.world.programs[program].patch, row)
             let to_line = if last > row { quote_line_of(r.world.programs[program].patch, last) } else { from }
-            m.kept.quotes.push(Quote { to: .Thread { room, ask: t[0] }, of: "file $path", text: "${r.place_of(program, row, last)}\n\n```diff\n$lines\n```", remark: m.draft(to).trim().clone(), path: path.clone(), program, from, to_line, excerpt: lines.clone() })
+            m.kept.quotes.push(Quote { to: .Thread { room, ask: t[0] }, of: "file $path", text: "${r.place_of(program, row, last)}\n\n```diff\n$lines\n```", remark: m.draft(to).trim().clone(), path: path.clone(), program, from, to_line, excerpt: lines.clone(), asks: r.world.programs[program].asks.clone() })
             m.clears(to)
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
