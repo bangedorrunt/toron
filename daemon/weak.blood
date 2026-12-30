@@ -117,7 +117,6 @@ pub fn House.weak(mut h: House, now: i64, me: str) -> bool needs { std.sys.Host 
 /// Takes away the clean folder and its git worktree entry.
 priv fn drop_clean(repo: str, dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let _ = try git(repo, ["worktree", "remove", "--force", dir.clone()])
-    let _ = try git(repo, ["worktree", "prune"])
     let _ = try std.sys.Fs.remove_tree(dir)
 }
 

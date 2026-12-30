@@ -336,3 +336,31 @@ test "what git was asked once is not asked again, however many others have chang
     // To begin, to change and to send. It grew with the others once: 47, 24 and 48 with sixteen of them.
     assert most.0 <= 11 && most.1 <= 21 && most.2 <= 9
 } }
+
+test "laying out a bench does not prune an owner's worktree that is away" {
+    provide { std.sys.Host } {
+        try {
+            let at = ran("/tmp", ["mktemp", "-d"])?
+            defer { let _ = try ran("/tmp", ["rm", "-rf", at.clone()]) }
+            let (repo, house) = ("$at/repo", "$at/house")
+            std.sys.Fs.make_dir_all(repo)?
+            std.sys.Fs.make_dir_all(house)?
+            let _ = git(repo, ["init", "-qb", "main"])?
+            std.sys.Fs.write("$repo/a.rs", std.bytes.of_str("a\n"))?
+            let _ = git(repo, ["add", "-A"])?
+            let _ = git(repo, ["commit", "-qm", "start"])?
+            // The owner's worktree is on a drive that was unplugged: its folder is gone, its entry is not.
+            let _ = git(repo, ["worktree", "add", "-q", "--detach", "$at/owner-tree", "main"])?
+            let _ = try ran("/tmp", ["mv", "$at/owner-tree", "$at/away"])
+            let commit = git(repo, ["rev-parse", "main"])?
+            lay_out(repo, "$house/bench0", commit)?
+            let list = git(repo, ["worktree", "list", "--porcelain"])?
+            assert list.contains("worktree $at/owner-tree") && list.contains("worktree $house/bench0")
+            // A bench of ours whose folder was taken away is made good again, without touching theirs.
+            std.sys.Fs.remove_tree("$house/bench0")?
+            lay_out(repo, "$house/bench0", commit)?
+            let list = git(repo, ["worktree", "list", "--porcelain"])?
+            assert list.contains("worktree $at/owner-tree") && list.contains("worktree $house/bench0")
+        } catch { _ => std.test.fail_msg("no repository") }
+    }
+}

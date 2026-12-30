@@ -64,8 +64,7 @@ pub fn tend(c: Caller, repo: str, home: str) -> u8 needs { std.sys.Host } {
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Exclusive) catch { e => return failed("toron: $e") }
     if !(std.sys.Fs.exists("${t.dir}/.git") ?? false) {
-        let _ = try git(repo, ["worktree", "prune"])
-        let _ = git(repo, ["worktree", "add", "--detach", t.dir.clone(), t.main.clone()]) catch { Refused { why } => return failed("toron: no tree: $why") }
+        let _ = git(repo, ["worktree", "add", "--force", "--detach", t.dir.clone(), t.main.clone()]) catch { Refused { why } => return failed("toron: no tree: $why") }
     }
     let apart = true
     let stuck = Pair { key: "", text: "" }

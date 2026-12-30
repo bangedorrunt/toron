@@ -354,7 +354,6 @@ pub fn Bench.leave(move b: Bench) needs { std.sys.Fs } {
 /// Makes `dir` a folder of `repo` that holds `rev` and nothing else but what git ignores.
 priv fn lay_out(repo: str, dir: str, rev: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Refused } {
     if !(std.sys.Fs.exists("$dir/.git") ?? false) {
-        let _ = git(repo, ["worktree", "prune"])?
         let _ = git(repo, ["worktree", "add", "-q", "--force", "--detach", dir.clone(), rev.clone()])?
     }
     let _ = git(dir, ["checkout", "-q", "--force", "--detach", rev.clone()])?
