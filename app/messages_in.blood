@@ -5,7 +5,7 @@ namespace app
 
 /// What a letter is, for where words begin: `JSONSchema` is two, and so is `v2`.
 @derive(Copy, Eq)
-enum Sort { Other, Small, Big, Digit, Letter }
+enum Sort { Other, Symbol, Small, Big, Digit, Letter }
 
 /// One letter of a text without its accents, as it stands there with them, and the bytes that it takes.
 @derive(Copy)
@@ -31,7 +31,7 @@ const GAP: u64 = 16
 fn sort_of(ch: u32) -> Sort {
     let c = std.text.Char(ch)
     if ch >= '0' && ch <= '9' { return .Digit }
-    if !std.text.is_alphabetic(c) { return .Other }
+    if !std.text.is_alphabetic(c) { return if ch >= 0x2600 { .Symbol } else { .Other } }
     if std.text.lower_char(c) != c { .Big } else if std.text.upper_char(c) != c { .Small } else { .Letter }
 }
 
@@ -56,17 +56,22 @@ fn Finder.runes(f: Finder, s: str) -> Vec<Rune> {
 fn far_east(c: u32) -> bool { c >= 0x3040 && c <= 0x30ff || c >= 0x3400 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3ffff }
 
 /// Whether a word begins at letter `i`.
+fn word_char(k: Sort) -> bool { !(k is .Other | .Symbol) }
+
+/// Whether letter `i` starts a word, as t3code's `startsWordAt` / `isWordStart`.
 fn begins_word(t: Vec<Rune>, i: u64) -> bool {
     let here = t[i].sort
     if here == .Other || i == 0 { return true }
     let was = t[i - 1]
-    // “Julius’s” is one word.
-    if was.c == 0x27 && i > 1 && t[i - 2].sort != .Other { return false }
-    if was.sort == .Other || was.sort == .Small && here == .Big || far_east(t[i].c) { return true }
-    if was.sort == .Big && here == .Big && i + 1 < t.len() && t[i + 1].sort == .Small { return true }
-    (was.sort == .Digit) != (here == .Digit)
+    // “Julius’s” is one word, even with a curly apostrophe.
+    if was.c == 0x27 && i > 1 && word_char(t[i - 2].sort) { return false }
+    if was.sort == .Other { return true }
+    if far_east(t[i].c) { return true }
+    was.sort == .Small && here == .Big
+        || was.sort == .Big && here == .Big && i + 1 < t.len() && t[i + 1].sort == .Small
+        || (was.sort == .Digit) != (here == .Digit)
 }
-fn ends_word(t: Vec<Rune>, i: u64) -> bool { i >= t.len() || t[i].sort == .Other || begins_word(t, i) }
+fn ends_word(t: Vec<Rune>, i: u64) -> bool { i >= t.len() || !word_char(t[i].sort) || begins_word(t, i) }
 
 fn stands_at(t: Vec<Rune>, i: u64, w: Vec<Rune>) -> bool {
     if i + w.len() > t.len() { return false }
@@ -75,13 +80,14 @@ fn stands_at(t: Vec<Rune>, i: u64, w: Vec<Rune>) -> bool {
 }
 
 /// Whether letter `i` lies inside of something like a commit's name, where no word can be.
-fn in_hash(t: Vec<Rune>, i: u64) -> bool {
+fn in_hash(t: Vec<Rune>, i: u64, len: u64) -> bool {
+    if !word_char(t[i].sort) { return false }
     let from = i
-    while from > 0 && t[from - 1].sort != .Other { from -= 1 }
+    while from > 0 && word_char(t[from - 1].sort) { from -= 1 }
     if from == i { return false }
-    let end = i
+    let end = i + len
     let digit = false
-    while end < t.len() && t[end].sort != .Other { end += 1 }
+    while end < t.len() && word_char(t[end].sort) { end += 1 }
     for k in from..end { let c = t[k].full; if c >= '0' && c <= '9' { digit = true } else if !(c >= 'a' && c <= 'f') { return false } }
     digit && end - from >= 7
 }
@@ -91,7 +97,7 @@ fn best_places(t: Vec<Rune>, w: Vec<Rune>, accents: bool) -> (u64, Vec<u64>) {
     let best = 0u64
     let at: Vec<u64> = []
     for i in 0..t.len() {
-        if t[i].c != w[0].c || !stands_at(t, i, w) || in_hash(t, i) || accents && [k for k in 0..w.len()].any({ k => t[i + k].full != w[k].full }) { continue }
+        if t[i].c != w[0].c || !stands_at(t, i, w) || in_hash(t, i, w.len()) || accents && [k for k in 0..w.len()].any({ k => t[i + k].full != w[k].full }) { continue }
         let fits = if !begins_word(t, i) { IN_WORD } else if ends_word(t, i + w.len()) { WHOLE } else { BEGINS_WORD }
         if fits > best { best = fits; at = [] }
         if fits == best { at.push(i) }
@@ -123,8 +129,8 @@ fn is_heading(t: Vec<Rune>, end: u64) -> bool {
 fn Sought.together(s: Sought, t: Vec<Rune>) -> Option<u64> {
     if s.words.len() < 2 { return .None }
     for i in 0..t.len() {
-        // A phrase starts only where no letter or digit stands right before it, even if its first word is punctuation.
-        if t[i].c != s.words[0][0].c || !stands_at(t, i, s.words[0]) || i > 0 && t[i - 1].sort != .Other { continue }
+        // findPhrase: startsWordAt always; the word boundary around it only for unquoted phrases.
+        if t[i].c != s.words[0][0].c || !stands_at(t, i, s.words[0]) || !begins_word(t, i) || !s.exact && i > 0 && word_char(t[i - 1].sort) { continue }
         let at = i + s.words[0].len()
         let fits = true
         for w in s.words[1..] {
@@ -134,7 +140,7 @@ fn Sought.together(s: Sought, t: Vec<Rune>) -> Option<u64> {
             if at == from || lines > 1 || s.exact && at - from > GAP || !fits || !stands_at(t, at, w) { fits = false; break }
             at += w.len()
         }
-        if fits && ends_word(t, at) && (s.exact || at >= t.len() || t[at].sort == .Other || t[at - 1].sort == .Other) { return .Some(i) }
+        if fits && ends_word(t, at) && (s.exact || at >= t.len() || !word_char(t[at].sort)) { return .Some(i) }
     }
     .None
 }
@@ -187,19 +193,25 @@ pub fn Finder.fits(f: Finder, text: str, s: Sought) -> Option<Fit> {
     let long: Vec<Vec<u64>> = []
     let short: Vec<Vec<u64>> = []
     for w in s.words {
-        // Written as you typed it, it is the one that you mean.
+        // Written as you typed it, it is the one that you mean; accents may fold into it.
         let (fit, at) = best_places(t, w, true)
-        if fit != WHOLE { let (other, there) = best_places(t, w, false); fit = other; at = there }
+        if fit != WHOLE {
+            let (other, there) = best_places(t, w, false)
+            if other >= fit && other > 0 { fit = other; at = there }
+        }
         // Two or three letters in the middle of a word are noise.
         if fit == 0 || fit == IN_WORD && w.len() < 4 { return .None }
         if is_long(w) { quality = std.num.min(quality, fit); long.push(at) } else { short.push(at) }
     }
     if s.together(t) is .Some(i) { return .Some(Fit { quality: quality + TOGETHER, at: t[i].from }) }
     if s.exact && (s.words.len() > 1 || quality < WHOLE) { return .None }
+    let (near_at, _) = shortest(long)
     let several = long.len() > 1
-    let (first, _) = shortest(long)
+    let some_short = !short.is_empty()
     let all = long
     for x in move short { all.push(x) }
     let (at, wide) = shortest(all)
-    .Some(Fit { quality: if several && wide <= NEAR_BY { quality + NEAR } else { quality }, at: t[if wide > NEAR_BY { first } else { at }].from })
+    let near_bonus = several && wide <= NEAR_BY
+    let use_near = some_short && several && wide > NEAR_BY
+    .Some(Fit { quality: if near_bonus { quality + NEAR } else { quality }, at: t[if use_near { near_at } else { at }].from })
 }
