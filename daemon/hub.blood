@@ -98,6 +98,8 @@ priv enum Going {
     Wish { file: str }
     /// Everything every project says, line by line, each with whose it is in front.
     Feed { turn: u64, beat: i64, lines: Vec<Line> }
+    /// What is left of a harness's subscription is being asked of the harness itself.
+    Limits { harness: str, at: i64, force: bool, file: str, first: bool }
 }
 
 /// One project's log or one machine's feed on its way through.
@@ -345,6 +347,21 @@ fn Hub.places(h: Hub) -> Vec<core.Found> {
     out
 }
 
+/// Which harnesses and accounts are in use in the projects of this machine.
+fn Hub.used_keys(h: Hub) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in h.projects {
+        if !(p.stand is .Up) { continue }
+        let place = std.json.decode<core.Place>(p.said) ?? continue
+        for model in place.captains {
+            let r = core.runs_of(model)
+            let one = if r.account == "" { r.harness.clone() } else { "${r.harness}/${r.account}" }
+            if !out.contains(one.clone()) { out.push(one) }
+        }
+    }
+    out
+}
+
 /// What needs you in the projects here.
 fn Hub.waits(h: Hub) -> Vec<str> {
     let out: Vec<str> = []
@@ -539,12 +556,15 @@ priv const H_SIGNED: u32 = 19
 priv const H_BROKE: u32 = 20
 priv const H_SAID: u32 = 114
 priv const H_ALERT: u32 = 115
+priv const H_LIMITS: u32 = 116
+priv const H_LIMITS_LOOK: u32 = 117
 /// Somebody at this machine; the others count from 1.
 priv const HOST: u64 = 0
 
 priv fn same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
 
-priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random } {
+priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.Exchange needs { std.sys.Host } {
+    let limits: std.sync.Mutex<core.LimitBook> = std.sync.Mutex.new(core.LimitBook {})
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let big = http.RoutePolicy { max_body: .Some(FILE_MOST_BYTES) }
         b.add(.Get, "/", H_PAGE)?
@@ -562,6 +582,8 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
         b.add(.Post, "/enter", H_ENTER)?
         b.add(.Get, "/need", H_NEED)?
         b.add(.Post, "/need", H_SAID)?
+        b.add(.Get, "/limits", H_LIMITS)?
+        b.add(.Post, "/limits/look", H_LIMITS_LOOK)?
         b.add(.Get, "/alerts", H_RING)?
         b.add(.Post, "/alerts", H_ALERT)?
         b.add(.Get, "/pack/{id}", H_PACK)?
@@ -730,8 +752,29 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                 .Reply(http.Response.text(200, said))
             }
             H_DOWN => {
-                hub.with_mutex({ mut h => h.down = true })
+                hub.with_mutex({ mut h =>
+                    h.down = true
+                    for s in h.streams { if s.what is .Limits { file, .. } { let _ = try std.sys.Fs.remove(file) } }
+                    h.streams.retain({ s => !(s.what is .Limits { .. }) })
+                })
+                let _ = limits.with({ mut b => core.LimitBook {} })
                 .Reply(http.Response.status(200))
+            }
+            H_LIMITS | H_LIMITS_LOOK => {
+                let now = now_ms()
+                let force = req.route_id() == H_LIMITS_LOOK
+                let given = if force { (std.text.from_utf8_slice(req.body_bytes()) ?? "").trim() } else { "" }
+                let (used, marks, home) = hub.with_mutex({ mut h => (h.used_keys(), h.shelf.marks.clone(), h.home.clone()) })
+                let want = if given != "" { given.clone() } else {
+                    limits_due(used.clone(), marks.clone(), limits.with({ mut b => b.clone() }), now)
+                }
+                let file = if want != "" { limits_start(used.clone(), home.clone(), limits, want.clone(), force, now, meta.request_id) } else { "" }
+                if file != "" {
+                    hub.with_mutex({ mut h => h.streams.push(Stream { request: meta.request_id, by, what: .Limits { harness: want.clone(), at: now, force, file, first: true } }) })
+                    .Pull { head: http.ResponseHead.ok(), flight: http.FlightId.new(meta.request_id) }
+                } else {
+                    .Reply(http.Response.json(200, std.json.encode(limits.with({ mut b => b.by.clone() }))))
+                }
             }
             _ => {
                 let whose = req.param(0) ?? ""
@@ -797,6 +840,23 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
                         } else { out.push_bytes(plain.view_of()) }
                         return if some { http.PullStep.More } else { http.PullStep.Wait }
                     }
+                    .Limits { harness, at, force, file, first } => {
+                        if !limits_take(limits, file) { return http.PullStep.Wait }
+                        let (used, marks, home) = (h.used_keys(), h.shelf.marks.clone(), h.home.clone())
+                        let book = limits.with({ mut b => b.clone() })
+                        let next = if first { limits_due(used.clone(), marks.clone(), book, at) } else { "" }
+                        let next_file = if next != "" { limits_start(used, home, limits, next.clone(), force, at, flight.raw()) } else { "" }
+                        if next_file != "" {
+                            for i in 0..h.streams.len() {
+                                if h.streams[i].request == flight.raw() { h.streams[i].what = .Limits { harness: next.clone(), at, force, file: next_file.clone(), first: false } }
+                            }
+                            return http.PullStep.Wait
+                        }
+                        let final_book = limits.with({ mut b => b.clone() })
+                        out.push_str(std.json.encode(final_book.by))
+                        h.streams.retain({ s => s.request != flight.raw() })
+                        return http.PullStep.Done
+                    }
                 }
             }
             http.PullStep.Abort
@@ -804,6 +864,11 @@ priv layer Hall(hub: view std.sync.Shared<std.sync.Mutex<Hub>>, web: str): http.
     }
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        let closed: Vec<Going> = hub.with_mutex({ mut h => [s.what.clone() for s in h.streams if s.request == meta.request_id] })
+        for what in closed { if what is .Limits { file, .. } {
+            let _ = try std.sys.Fs.remove(file)
+            let _ = limits.with({ mut b => if b.busy_request == meta.request_id { b.busy = ""; b.busy_request = 0; b.clone() } else { b.clone() } })
+        } }
         hub.with_mutex({ mut h =>
             for s in h.streams { if s.request == meta.request_id && s.what is .Feed { lines, .. } { for l in lines { if l.sock is .Some(sock) { hang_up(sock) } } } }
             h.streams.retain({ s => s.request != meta.request_id })
