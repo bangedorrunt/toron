@@ -1,0 +1,22 @@
+/// The prices judge of `beside`, run as a test: no price list may drift from t3code's own reader.
+namespace trials
+
+priv fn priced_cmd(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Signals } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 120_000_000_000
+    let out = std.sys.Process.run(cmd) catch { std.sys.Nonzero { output } => return output.stderr.clone(), std.sys.IoError { .. } => return "no command" }
+    out.stdout.clone()
+}
+
+test "prices agree with t3code in the beside judge that runs here" { provide { std.sys.Host } {
+    let t3 = std.sys.Env.var("T3CODE") ?? "/tmp/w/t3"
+    let has = (try std.sys.Fs.exists("$t3/node_modules")).ok() ?? false
+    if !has { return }
+    let dir = priced_cmd(["mktemp", "-d", "-p", "/tmp", "priceschk-XXXXXX"]).trim()
+    defer { let _ = priced_cmd(["rm", "-rf", dir.clone()]) }
+    let built = priced_cmd(["blood", "build", "beside", "-o", "$dir/beside"])
+    assert built.contains("ok: built")
+    let ran = priced_cmd(["$dir/beside", t3.clone(), "prices", "1000", "1"])
+    assert ran.trim() == "prices: 1000 tried, 0 differ"
+} }
