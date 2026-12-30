@@ -216,9 +216,9 @@ test "a very long paste becomes a file, and a short one stays words" { provide {
     defer { b.close() }
     b.press(named("New thread"))?
     b.waits("document.querySelector('.comp textarea')")?
-    assert b.js(paste(20))? == "words" && b.js(paste(5999))? == "words"
+    assert b.js(paste(20))? == "words" && b.js(paste(32767))? == "words"
     let _ = b.js("window.keeps = 1500")?
-    assert b.js(paste(6000))? == "file"
+    assert b.js(paste(32768))? == "file"
     b.waits("document.querySelector('.clip')?.innerText.includes('pasted.txt')")?
     let _ = b.js("window.keeps = 1")?
     b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('pasted.txt')")?
@@ -238,7 +238,7 @@ test "a row of the list has its menu under the other button of the mouse, or und
         b.asks(thread("Limit public search"))?
         b.waits("document.querySelector('.menu')?.innerText.includes('Put away')")?
         // The menu opens near the row it came from, and the count stands on the tab and badge.
-        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return Math.abs(m.left - r.left) < 80 && Math.abs(m.top - r.top) < 260")? == "true"
+        assert b.js("const m = document.querySelector('.menu').getBoundingClientRect(), r = ${thread("Limit public search")}.getBoundingClientRect(); return Math.abs(m.left - r.left) < 80 && Math.min(Math.abs(m.top - r.bottom), Math.abs(m.bottom - r.top)) < 40")? == "true"
         assert b.js("return document.title.startsWith('(') && document.title.endsWith(') toron') && Number(document.title.slice(1).split(')')[0]) > 0")? == "true"
         b.picture("menu-row")?
         // It opened nothing else, and what it does is done to that row.
@@ -320,7 +320,7 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     defer { b.close() }
     b.opens("Notes from the offline work")?
     // The example's long thread has room above and below; put the caret in the empty field and watch whether our key takes PageDown.
-    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
+    let setup = "const c = document.querySelector('.chat'); window.took = []; addEventListener('keydown', ev => { if (ev.key === 'PageUp') window.at_up = Math.round(c.scrollTop); if (ev.key === 'PageDown' || ev.key === 'PageUp') window.took.push(ev.defaultPrevented) }); const box = document.querySelector('.comp textarea'); box.value = ''; box.focus({ preventScroll: true }); const max = c.scrollHeight - c.clientHeight; c.scrollTop = Math.floor(max / 2); return [Math.round(c.scrollTop), Math.round(max), Math.round(Math.max(0, c.getBoundingClientRect().height - 36 - (document.querySelector('.comp')?.getBoundingClientRect().height ?? 0))), document.activeElement === box].join()"
     let setup_got = b.js(setup)?.split(",")
     let nums = rounds(std.text.join(setup_got[..3].to_vec(), ","), 3)?
     let before = nums[0]
@@ -360,7 +360,8 @@ test "PageUp and PageDown take one page on a tap, keep going when held, and leav
     std.time.sleep(std.time.millis(450))
     let settled = rounds(b.js(measure)?.split(",")[0], 1)?[0]
     let took = b.js("return window.took.join()")?
-    assert if switched < still - 2 && still - switched <= page + 4 && settled == switched { "ok" } else { "switch from $still to $switched, settled $settled, page $page, took $took" } == "ok"
+    let at_up = rounds(b.js("return window.at_up")?, 1)?[0]
+    assert if (at_up >= still + page - 2 || at_up >= max - 2) && (at_up - settled - page).abs() <= 2 && settled == switched { "ok" } else { "switch from $still (PageUp at $at_up) to $switched, settled $settled, page $page, took $took" } == "ok"
     // A long message box, a side with changes and an open dialog keep their own PageUp.
     let script = "const t = document.querySelector('.comp textarea'), key = n => new KeyboardEvent('keydown', { key: n, bubbles: true, cancelable: true }); t.value = Array.from({length: 40}, (_, i) => 'line ' + i).join('\\n'); const inBox = key('PageUp'); t.dispatchEvent(inBox); const boxOwn = !inBox.defaultPrevented; t.value = ''; const side = document.createElement('button'); side.className = 'beside'; document.querySelector('.app').append(side); const inSide = key('PageUp'); side.dispatchEvent(inSide); const sideOwn = !inSide.defaultPrevented; side.remove(); const veil = document.createElement('div'); veil.className = 'veil'; document.body.append(veil); const inDlg = key('PageUp'); window.dispatchEvent(inDlg); const dlgOwn = !inDlg.defaultPrevented; veil.remove(); return [boxOwn, sideOwn, dlgOwn].join()"
     assert b.js(script)? == "true,true,true"
@@ -448,7 +449,8 @@ test "a thread opens where you left it, and a button leads to its end" { provide
 } }
 
 test "the arrow to the end and the last line stay clear of the line above the box and a tall message" { provide { std.sys.Host } {
-    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top + 1"
+    let free = "const t = document.querySelector('.tail').getBoundingClientRect(), c = document.querySelector('.compose').getBoundingClientRect(); const at = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!at?.closest('.tail') && t.bottom <= c.top - 1"
+    let still = "(() => { const t = document.querySelector('.tail'); if (!t?.classList.contains('up')) return false; const now = t.getBoundingClientRect().bottom; const held = window.tail_bottom; window.tail_bottom = now; return held !== undefined && Math.abs(now - held) < 0.5 })()"
     for (size, phone) in [(PHONE, true), (DESK, false)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
@@ -457,7 +459,9 @@ test "the arrow to the end and the last line stay clear of the line above the bo
         b.waits("document.querySelector('.compose-banner')")?
         let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
         b.waits("document.querySelector('.tail.up')")?
-        assert b.js(free)? == "true"
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
         // At the end, the thread's last words finish above the box rather than behind it.
         b.press("document.querySelector('.tail')")?
         b.waits("!document.querySelector('.tail.up')")?
@@ -467,7 +471,9 @@ test "the arrow to the end and the last line stay clear of the line above the bo
         b.waits("parseFloat(document.querySelector('.comp textarea').style.height) > 100")?
         let _ = b.js("document.querySelector('.chat').scrollTop = 40")?
         b.waits("document.querySelector('.tail.up')")?
-        assert b.js(free)? == "true"
+        let _ = b.js("delete window.tail_bottom")?
+        b.waits(still)?
+        b.waits("(() => { $free })()")?
     }
 } }
 
@@ -554,18 +560,19 @@ test "a file shows how far it is, goes along with what you say, and falls on a t
     let _ = b.js(falls("other.txt", thread("Move the nightly job")))?
     b.waits("document.querySelector('.clip')?.innerText.includes('other.txt') && document.querySelector('.page').innerText.includes('Move the nightly job')")?
     b.picture("file-there")?
+    // In an answer box an uploaded file stays a chip until the answer is sent; only the upload ends.
+    b.waits("!document.querySelector('.clip [data-halt]') && [...document.querySelectorAll('.clip')].some(n => n.innerText.includes('other.txt'))")?
     // A picked file and a pasted file go up the same way.
-    b.waits("!document.querySelector('.clip')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const real = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function() { if (this.type === 'file') { const d = new DataTransfer(); d.items.add(new File(['p'], 'picked.txt')); this.files = d.files; this.dispatchEvent(new Event('change', { bubbles: true })) } else real.call(this) }; document.querySelector('[data-attach]').click(); HTMLInputElement.prototype.click = real")?
     b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('picked.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip')")?
+    b.waits("!document.querySelector('.clip [data-halt]')")?
     let _ = b.js("window.keeps = 1500")?
     let _ = b.js("const d = new DataTransfer(); d.items.add(new File(['c'], 'clip.txt')); document.querySelector('.comp textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")?
     b.waits("[...document.querySelectorAll('.clip')].some(n => n.innerText.includes('clip.txt'))")?
     let _ = b.js("window.keeps = 1")?
-    b.waits("!document.querySelector('.clip') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
+    b.waits("!document.querySelector('.clip [data-halt]') && document.querySelector('.comp textarea').value.includes('clip.txt')")?
 } }
 
 test "a link brings words for a new thread, and the numbers of the threads show while the key is held" { provide { std.sys.Host } {
@@ -577,7 +584,7 @@ test "a link brings words for a new thread, and the numbers of the threads show 
     b.press(named("New thread"))?
     b.waits("document.querySelector('.comp textarea')")?
     assert b.js("const d = new DataTransfer(); d.setData('text/plain', location.origin + location.pathname + '#thread=1/0'); const f = document.querySelector('.comp textarea'); f.focus(); return f.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))")? == "false"
-    b.waits("document.querySelector('.comp textarea').value.startsWith('ask 0')")?
+    b.waits("document.querySelector('.comp textarea').value.includes('Look at the tests ask 0') && !document.querySelector('.comp textarea').value.includes('testsask')")?
     let _ = b.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true }))")?
     b.waits("document.querySelectorAll('.card .jump').length > 2")?
     b.picture("numbers")?
@@ -740,6 +747,10 @@ test "it looks as you want it: a theme that you bring, a picture behind it, and 
     b.press(thread("Limit public search"))?
     b.waits("document.querySelector('.chat')")?
     b.looks("pictured", mut wrong)?
+    // F6 leaves the field even while you write in it.
+    let _ = b.js("document.querySelector('.comp textarea')?.focus()")?
+    b.types("\u{E036}")?
+    b.waits("!document.activeElement.matches('textarea')")?
     // F6 goes through the list, the thread and the field, and round.
     let was = b.js("return document.activeElement.className + document.activeElement.tagName")?
     b.types("\u{E036}")?
@@ -811,7 +822,7 @@ test "an answer draws: a diagram that can be large, and a small page that works 
         let _ = b.js("document.querySelector('.md .dia').scrollIntoView({ block: 'start', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks("drawn", mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         if !phone { b.rests("document.querySelector('.md .shown .cap')")? }
         b.press("document.querySelector('.md .shown [data-do=whole]')")?
         b.waits("document.querySelector('.big iframe')?.getBoundingClientRect().height > 300")?
@@ -898,7 +909,7 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         let _ = b.js("document.querySelector('.md .tbl').scrollIntoView({ block: 'center', behavior: 'instant' })")?
         let wrong: Vec<str> = []
         b.looks(if phone { "answer-phone" } else { "answer" }, mut wrong)?
-        assert wrong == []
+        if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
         assert b.js("return [...document.querySelectorAll('.md .tbl tr')].map(r => getComputedStyle(r.children[1]).textAlign).join()")? == "right,right,right"
         // Its marks go along.
         let marks = b.js(copied("[...document.querySelectorAll('.md .tbl')].pop()", "[...document.querySelectorAll('.md .tbl')].pop()"))?
@@ -982,7 +993,7 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     let wrong: Vec<str> = []
     let shown = "document.querySelector('[aria-label=\"What is left of your subscriptions\"]')"
     let aligned = "const a = document.querySelector('.compose-banner').getBoundingClientRect(), c = document.querySelector('.compose .comp').getBoundingClientRect(); return Math.abs(a.left - c.left) < 2 && Math.abs(a.right - c.right) < 2"
-    let tick = "const p = document.querySelector('.took-limits .meter .pace')?.getBoundingClientRect(); return !!p && p.width >= 1 && p.height >= 3"
+    let tick = "const n = document.querySelector('.took-limits .meter .pace'), p = n?.getBoundingClientRect(), at = p && document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!p && p.width >= 1 && p.height >= 3 && at?.classList.contains('pace')"
 
     // On a desk the bars stand beside the thread, and "Look again" stands there too.
     let b = Browser.filled(DESK.0, DESK.1, false)?
@@ -993,7 +1004,6 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
         b.press(shown)?
         b.waits("$shown.getAttribute('aria-checked') === 'true'")?
     }
-    b.press(BACK)?
     b.opens("Limit public search")?
     assert b.js("return document.body.innerText.includes('sk-demo') || document.body.innerText.includes('example.com') || document.body.innerText.includes('@')")? == "false"
     b.waits("document.querySelector('.det')?.innerText.includes('OpenCode') && document.querySelector('.det')?.innerText.includes('Go session: 12% used') && !document.querySelector('.det')?.innerText.includes('Claude Code') && !document.querySelector('.det')?.innerText.includes('no subscription limits here') && !document.querySelector('.compose-banner')")?
@@ -1004,7 +1014,6 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     b.waits("document.querySelector('.took-limits')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.took-limits')?.innerText.includes('Pi: This harness has no subscription limits here.')")?
     assert b.js(tick)? == "true"
     b.looks("limits-usage", mut wrong)?
-    b.press(BACK)?
     b.opens("Queue edits made offline")?
     b.waits("document.querySelector('.det')?.innerText.includes('Session: 62% used') && document.querySelector('.det')?.innerText.includes('Weekly: 91% used') && document.querySelector('.compose-banner')?.innerText.includes('Claude Code · Weekly: 91% used') && document.querySelector('.compose-banner button[aria-label=\"Put this away\"]')")?
     assert b.js(aligned)? == "true"
@@ -1039,6 +1048,6 @@ test "what is left of your subscriptions stands plainly on a desk and a phone" {
     p.press(named("Put this away"))?
     p.waits("!document.querySelector('.compose-banner')")?
     p.looks("limits-phone", mut wrong)?
-    assert wrong == []
+    if wrong != [] { b.stops(std.text.join(wrong, "\n"))? }
 } }
 

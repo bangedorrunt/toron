@@ -100,7 +100,6 @@ export async function open(wasm, root, out, broke) {
   }
   e.__wasm_call_ctors?.()
   const app = e.page_open(), came = Date.now()
-  globalThis.drawn = () => app.drawn?.()
   const lend = (texts, use) => {
     const held = texts.map(t => { const b = enc.encode(t), p = e.blood_alloc(b.length || 1, 16) >>> 0; new Uint8Array(e.memory.buffer, p, b.length).set(b); return [p, b.length] })
     try { return use(...held.flat()) } finally { for (const [p, n] of held) e.blood_free(p, n || 1) }
@@ -150,6 +149,7 @@ export async function open(wasm, root, out, broke) {
     if (over >= 0 && done > over && Date.now() - came > 5000) { const said = read(e.page_ended(app)); if (said) page.ended?.(JSON.parse(said)) }
     over = done
   }
+  globalThis.drawn = draw
   // A page that nobody sees gets no frames, and has to call you all the same.
   const soon = () => { if (!due) { due = true; document.hidden ? setTimeout(draw, 100) : requestAnimationFrame(draw) } }
   document.addEventListener('visibilitychange', () => { e.page_sight(app, !document.hidden); if (due) draw(); else soon() })
@@ -257,7 +257,7 @@ export function listen(root, app) {
       const a = s?.anchorNode?.parentElement?.closest?.('.chat [data-quotes]'), z = s?.focusNode?.parentElement?.closest?.('.chat [data-quotes]')
       if (picked && a && a === z && root.contains(a) && app.event('marked', null, picked)) return ev.preventDefault()
     }
-    if ((!typing || /^(mod|alt)\+./.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
+    if ((!typing || /^((mod|alt)\+.|(shift\+)?F\d)/.test(key) && !(key.startsWith('alt+') && ev.key.length === 1)) && app.event('key', null, key)) ev.preventDefault()
   })
   // The list of the last threads stays for as long as its key is held.
   let holds = 0

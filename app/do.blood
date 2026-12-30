@@ -691,6 +691,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             let t = r.thread(ask) ?? return
             m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
+            if on { m.after_park(room.clone(), ask) }
         }
         .Panel => { m.chose(); m.panel = !m.panel; m.full = false; m.hands(if m.panel { "opened panel" } else { "closed panel" }) }
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }
@@ -888,7 +889,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             let r = m.room_of(room).to_owned()
             m.notes_it(r.hub, "${r.id}/$ask/$key", value, if key == "later" && value != "" { "Off for later" } else if key == "pin" && value == "" { "No longer on top" } else { "" })
             // What you put off leaves the page too.
-            if key == "later" && value != "" && m.at.clone() is .Thread { room: x, ask: a } && x == room && r.thread(ask) is .Some(t) && t.contains(a) { m.go(.Home { room: "", seat: 0 }) }
+            if key == "later" && value != "" && r.thread(ask) is .Some(t) && t.contains(ask) { m.after_park(room.clone(), ask) }
         }
         .Unread { room, ask } => { m.menu = .None; m.row = .None; let r = m.room_of(room).to_owned(); let here = m.at == .Thread { room: room.clone(), ask }; if here { m.go(.Home { room: "", seat: 0 }) }; m.remember(r.hub, "${r.id}/$ask", "") }
         .Step(by) => {

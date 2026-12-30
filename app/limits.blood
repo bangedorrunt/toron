@@ -19,7 +19,7 @@ fn limit_bar(w: core.SubWindow, now: i64, show_used: bool) -> Node {
     } else { -1i64 }
     let tick = if pos >= 0 { el("i", "pace", []).with("style", "left:$pos%") } else { text("") }
     let meter = el("div", if pos >= 0 { "meter pace-at" } else { "meter" }, [
-        el("i", if w.used >= 80 || w.capped { "full" } else { "" }, []).with("style", "width:$shown%"),
+        el("div", "track", [el("i", if w.used >= 80 || w.capped { "full" } else { "" }, []).with("style", "width:$shown%")]),
         tick
     ]).with("style", if pos >= 0 { "--pace:$pos%" } else { "" })
     if pace == "" { meter } else { meter.with("role", "meter").with("aria-label", word) }

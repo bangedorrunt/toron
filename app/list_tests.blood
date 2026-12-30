@@ -596,3 +596,23 @@ test "a page that slept while you got in finds out who is signed in" {
     assert m.feed("0 ${std.json.encode(s)}")
     assert m.out.any({ o => o.path == "wish" && (o.body ?? "").contains("Have") })
 }
+
+test "putting away or putting off the thread you read opens the next one, or a new thread" {
+    let m = started("Make it fast")?
+    let w = core.World.new()
+    let _ = w.step(.Lead { seat: .None, post: core.Post { name: "ada", model: "claude:opus", crew: [] } })
+    let epoch = w.seats[1].epoch
+    for words in ["Make it fast", "Second one", "Third one"] { let _ = w.step(.Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(core.YOU), kind: .Reply { choices: [] }, text: words.clone(), after: [] }) }
+    for a in 0..3u64 { let _ = w.step(.Answer { by: core.YOU, epoch: 0, ask: a, ok: true, text: "Done" }) }
+    assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 1000, world: w })}")
+    assert m.row_places().len() == 3
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.on(.Away { room: "1", ask: 1, on: true })
+    assert m.at == .Thread { room: "1", ask: 2 }
+    // Putting off the last one wraps round to the first still in the list.
+    m.on(.Note { room: "1", ask: 2, key: "later", value: "${m.now + 3_600_000} Later" })
+    assert m.at == .Thread { room: "1", ask: 0 }
+    // With none left, a new thread begins in the same project.
+    m.on(.Away { room: "1", ask: 0, on: true })
+    assert m.at == .Home { room: "1", seat: 1 } && m.row_places().is_empty()
+}

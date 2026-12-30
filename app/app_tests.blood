@@ -484,7 +484,10 @@ test "a captain is changed in place, and gone when you say so" {
 }
 
 /// The last mark the app sent.
-priv fn Model.marks(m: Model) -> core.Mark fails { std.json.Bad } { std.json.decode<core.Mark>(m.out[m.out.len() - 1].body ?? "")? }
+priv fn Model.marks(m: Model) -> core.Mark fails { std.json.Bad } {
+    let bodies: Vec<str> = [(o.body ?? "").clone() for o in m.out if (o.body ?? "") != ""]
+    std.json.decode<core.Mark>(bodies[bodies.len() - 1])?
+}
 
 test "a finished thread is seen once you look, put away by hand, and back with something new" {
     let m = started("Say hello")?
