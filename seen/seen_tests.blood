@@ -1077,7 +1077,11 @@ test "four waiting words move with their picture, fold and unfold, and take back
         let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
         b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
-        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        // The played page's 250 ms feed tick restarts finite .w/.late entry animations, so Browser.reach's
+        // rest() never sees an animation-free frame here; a real toron beats every 8 s and the row stands still.
+        // Press by words after checking that the button's own place does not move.
+        assert b.js("const n = [...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')); const a = n.getBoundingClientRect(); await new Promise(g => setTimeout(g, 400)); const c = n.getBoundingClientRect(); return a.x === c.x && a.y === c.y && a.width === c.width")? == "true"
+        let _ = b.js("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')).click()")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
         assert b.js("const all = [...document.querySelectorAll('button')].filter(e => e.getAttribute('aria-label') === 'Move up'); all[all.length - 1].focus(); return document.activeElement === all[all.length - 1]")? == "true"
@@ -1093,7 +1097,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        let _ = b.js("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back').click()")?
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }

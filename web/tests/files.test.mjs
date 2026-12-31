@@ -15,7 +15,7 @@ test('every module the page imports is kept for offline and served', () => {
     seen.add(name)
     assert.ok(FILES.includes(name), `${name} is missing from FILES in had.js`)
     assert.ok(served.includes(name), `${name} is missing from the server's js files in daemon/hub.blood`)
-    for (const [, rel] of source(name).matchAll(/from ['"]\.\/([^'"]+)['"]/g)) todo.push(rel)
+    for (const [, rel] of source(name).matchAll(/(?:from |import\(|import )['"]\.\/([^'"]+)['"]/g)) todo.push(rel)
   }
   assert.ok(seen.size >= 7, `only ${seen.size} modules walked`)
 })
