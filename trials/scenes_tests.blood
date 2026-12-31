@@ -847,3 +847,17 @@ test "a played captain proposes a plan through its own door, and the page draws 
     assert m.feed("1 ${std.json.encode(core.Snapshot { by: "toron", at: 2000, world: w })}")
     assert m.says("The plan") && m.says("Keep edits in a queue")
 } }
+
+test "a session whose place was taken is told so at once when it rests" { provide { std.sys.Host } {
+    let h = House.new()?
+    defer h.end()
+    let bo = h.join("bo")?
+    let _ = h.ask(.Some(1), "one is ten", work("grep -q 'one = 10' words.txt"))?
+    let _ = bo.start()?
+    // Another session takes the seat while this one still holds its old key.
+    h.tell(.Off { seat: 1, epoch: 1, why: "" })?
+    let _ = h.ask(.Some(1), "two is twenty", work("grep -q 'two = 20' words.txt"))?
+    assert until(10_000, { => (h.world() catch { _ => return false }).seats[1].epoch == 2 })
+    let said = bo.turn("rest", 5)
+    assert said.contains("your place was taken")
+} }

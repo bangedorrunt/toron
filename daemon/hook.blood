@@ -1,6 +1,9 @@
 /// What a harness runs at its own boundaries, and any program that wants to be a seat may call.
 namespace toron
 
+/// What a session whose place another session has taken hears when it rests.
+pub const TAKEN: str = "your place was taken: another session has taken this seat"
+
 /// A word that toron must not miss: said again until it hears it, since it may just be starting again.
 pub fn Caller.insist(c: Caller, path: str, body: str) -> str needs { std.sys.Host } fails { WireError } {
     loop {
@@ -17,7 +20,11 @@ pub fn Caller.insist(c: Caller, path: str, body: str) -> str needs { std.sys.Hos
 /// already under way, or the seat is somebody else's now.
 pub fn Caller.rest(c: Caller) -> Option<str> needs { std.sys.Host } fails { WireError } {
     // What it heard already, just before it went away, it refuses.
-    let left = c.insist("/turn/end", "") catch { WireError.Status { code: 409, .. } => "", e => fail e }
+    let left = c.insist("/turn/end", "") catch {
+        WireError.Status { code: 409, .. } => ""
+        WireError.Status { code: 401, text } => return .Some(if text.contains("another session") { TAKEN.clone() } else { text.clone() })
+        _ => ?
+    }
     if left != "" { return .Some(left) }
     c.waits()?
 }
@@ -27,7 +34,7 @@ pub fn Caller.waits(c: Caller) -> Option<str> needs { std.sys.Host } fails { Wir
     loop {
         // The daemon going away is no news: the line is made again.
         let rung = c.call("GET", "/wait", "") catch {
-            WireError.Status { code: 401, .. } => return .None
+            WireError.Status { code: 401, text } => return .Some(if text.contains("another session") { TAKEN.clone() } else { text.clone() })
             _ => ""
         }
         if rung.ends_with("go") { return .Some("There is news.") }
@@ -66,8 +73,11 @@ pub struct Work {
 /// `toron turn WORD`: the same words for any program, as plain text. `rest` ends one turn, waits, and
 /// starts the next; `fail` says why in `text`.
 pub fn turn_word(c: Caller, word: str, text: str) -> u8 needs { std.sys.Host } {
-    let text = try { if word == "rest" { if c.rest()? is .None { return 1 }
-        c.start()? } else if word == "start" {
+    let text = try { if word == "rest" {
+        let news = c.rest()? ?? return 1
+        if news == TAKEN { say(news.clone()); return 1 }
+        c.start()?
+    } else if word == "start" {
         // A program that was started with nothing to do begins when there is something.
         if std.sys.Env.var("TORON_RESTS") is .Some(_) && c.waits()? is .None { return 1 }
         c.start()? } else { c.insist("/turn/$word", text)? } } catch {
