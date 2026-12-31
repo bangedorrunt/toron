@@ -38,7 +38,7 @@ const DYES: [(str, str); 7] = [("blue", "Blue"), ("violet", "Violet"), ("pink", 
 fn preset(key: str) -> str {
     match key {
         "look" => "auto", "theme" => "toron", "accent" => "blue", "glass" => "frosted", "contrast" => "no", "font" => "system", "ui" => "100", "size" => "15", "code_size" => "12", "width" => "normal", "motion" => "full", "rows" => "full", "effort" => "both"
-        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
+        "later" => "after 60,after 180,today 18:00,tomorrow 09:00,monday 09:00", "parts" => "project,captain,machine", "facts" => "machine,captain,crew,changes,mail,panes,servers,memory,time", "side" => "288", "bare" => "no", "tell" => "needs", "sound" => "off", "announce" => "status", "hours" => "auto", "night" => "", "dim" => "80", "order" => "needs", "land" => "end", "sure_away" => "no", "sure_stop" => "no", "sure_undo" => "yes", "editor" => "none"
         "enter" => "enter", "busy" => "now", "plan" => "no", "preview" => "yes", "code_wrap" => "no", "math" => "no", "writes" => "parts", "steps" => "folded", "thoughts" => "yes", "aloud" => "no", "speed" => "1"
         "diff" => "one", "diff_colors" => "green", "diff_wrap" => "no", "white" => "no", "files_open" => "yes", "tests_out" => "no", "comes_up" => "no"
         "first" => "no", "tidy" => "0", "resume" => "yes", "newer" => "yes", "clear" => "no", "less" => "no", "awake" => "no", "run" => "any", "pin" => "no", "proof" => "yes", "used_limits" => "no", "resize_pictures" => "yes"
@@ -51,6 +51,7 @@ priv fn a(page: str, reach: Reach, key: str, name: str, about: str, move kind: K
 fn prefs() -> Vec<Pref> {
     [
         a("general", .Here, "tell", "Tell me", "A notice when you look elsewhere, on this computer or phone", .Pick { all: [("needs", "When I am needed"), ("all", "Also when work is done"), ("off", "Never")] })
+        a("general", .Here, "announce", "Read out thread activity", "In a polite live region: status changes, messages, and steps one at a time", .Pick { all: [("status", "Status only"), ("messages", "Messages too"), ("everything", "Everything")] })
         a("general", .Here, "sound", "Sound", "When something needs you, and when work is done if you are told of that. Not for the thread you look at", .Sound { all: [("off", "None"), ("soft", "Soft"), ("bell", "Bell"), ("wood", "Wood")] })
         a("general", .Here, "hours", "Hours", "", .Pick { all: [("auto", "As this machine"), ("12", "12 hours"), ("24", "24 hours")] })
         a("general", .Here, "order", "Order of threads", "What comes first in the list", .Pick { all: [("needs", "What needs me"), ("new", "The newest"), ("project", "By project"), ("mine", "My own")] })

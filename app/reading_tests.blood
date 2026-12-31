@@ -758,3 +758,35 @@ test "pressing any row of the four finders is the same as Enter on it" {
     let .Some(f) = m.find.clone() else { assert false }
     finder_press_is_enter(mut m.clone(), f)
 }
+
+test "thread activity is read at the level you set, and steps wait their turn and give way to a message" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "status" })
+    m.now = 4000
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 4000, kind: "text", text: "A plan" })}\n2 ${std.json.encode(core.Said { at: 4000, kind: "tool", name: "look", given: "ls" })}\n")
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    m.on(.Put { spot: .Here, key: "announce", value: "messages" })
+    m.readies()
+    assert m.message_call == "A plan" && m.step_call == ""
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "A plan" }) is .Some(_)
+    // At "everything", a due message still cancels the step.
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.readies()
+    assert m.step_call == ""
+    // A step goes out, then the next waits two seconds.
+    m.polled("p/1/now", "2 ${std.json.encode(core.Said { at: 6000, kind: "tool", name: "bash", given: "make" })}\n")
+    m.now = 6000
+    m.readies()
+    assert m.step_call == "Step: bash" && m.announce_at == 6000
+    m.polled("p/1/now", "2 ${std.json.encode(core.Said { at: 6500, kind: "tool", name: "grep", given: "x" })}\n")
+    m.now = 6500
+    m.readies()
+    assert m.step_call == ""
+    m.now = 8100
+    m.readies()
+    assert m.step_call == "Step: grep"
+    assert stands_there(view(m), { e => e.attr("aria-live") == .Some("polite") && read_all(.El(e.clone())).trim() == "Step: grep" }) is .Some(_)
+}

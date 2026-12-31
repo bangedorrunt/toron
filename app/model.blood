@@ -190,6 +190,10 @@ pub struct Model {
     earlier: Option<(str, u64)> = .None
     /// What is being read aloud.
     reads: Option<Reads> = .None
+    /// What the screen reader hears in its polite regions, and when the last step went out.
+    message_call: str = ""
+    step_call: str = ""
+    announce_at: i64 = 0
     /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
     hand: str = ""
     hand_at: u64 = 0
@@ -1029,6 +1033,30 @@ fn Model.list(mut m: Model, hub: str, harness: str) {
 
 // What is yours
 
+/// The most recent words of each kind from the agents in the open thread.
+priv fn Model.announces(mut m: Model) {
+    m.message_call = ""
+    m.step_call = ""
+    let level = m.pref("announce")
+    if level == "status" { return }
+    let .Thread { room, ask } = m.at.clone() else { return }
+    let r = m.room_of(room)
+    let t = r.thread(ask) ?? return
+    let words: (i64, str) = (0, "")
+    let step: (i64, str) = (0, "")
+    for (_, said) in r.now {
+        if t.contains(ask) && (said.kind == "text" || said.kind == "more" || said.kind == "you") && said.at > words.0 { words = (said.at, said.text.clone()) }
+        if said.kind == "tool" && said.name != "" && said.at > step.0 { step = (said.at, said.name.clone()) }
+    }
+    if words.0 > 0 { m.message_call = words.1 }
+    if level != "everything" || m.message_call != "" || m.call != "" { return }
+    // A step waits two seconds after the last one, and a message or status cancels it.
+    if step.0 > 0 && m.now - m.announce_at >= 2_000 {
+        m.step_call = "Step: ${step.1}"
+        m.announce_at = m.now
+    }
+}
+
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
 /// 12 hours or 24, as you want them or as this machine has them.
 pub fn Model.halves(m: Model) -> bool { match m.pref("hours") { "12" => true, "24" => false, _ => m.twelve } }
@@ -1039,6 +1067,7 @@ pub fn Model.readies(mut m: Model) {
     if m.at.clone() is .Thread { room, ask } && m.room(room) is .Some(i) { m.rooms[i].lays(ask) }
     m.hints = m.hinting()
     m.calls()
+    m.announces()
 }
 
 /// Says in words what began, needs you or ended, for who hears the page read aloud, and lets it ring if you want that.
