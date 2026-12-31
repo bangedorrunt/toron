@@ -1398,6 +1398,7 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         defer { b.close() }
         let _ = b.js("document.getElementById('fill').click()")?
         for _ in 0..300 { if b.js("document.querySelectorAll('.card').length > 3 ? 'yes' : 'no'")? == "yes" { break }; std.time.sleep(std.time.millis(100)) }
+        for _ in 0..300 { if b.js("[...document.querySelectorAll('.card')].some(e => e.innerText.includes('Limit public search')) ? 'yes' : 'no'")? == "yes" { break }; std.time.sleep(std.time.millis(100)) }
         let _ = b.js("[...document.querySelectorAll('.card')].find(e => e.innerText.includes('Limit public search')).click()")?
         b.waits("document.querySelector('.chat')")?
         let _ = b.js("window.keeps = 1")?
