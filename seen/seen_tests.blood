@@ -1278,13 +1278,13 @@ test "a colon skill works by keys on a fresh page, and keeps the words around it
 test "a late answer for a colon skill changes the words while you type on" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
     defer { b.close() }
-    b.opens("Limit public search")?
-    let hold = "window.hold = ['/code']; window.held = []"
+    let hold = "window.hold = ['/code', '/code']; window.held = []"
     let _ = b.js(hold)?
+    b.opens("Limit public search")?
     let field = "document.querySelector('.comp textarea')"
     b.press(field)?
     b.types("Please :diagrams now ")?
-    b.waits("window.held.length > 0 && $field.value === 'Please :diagrams now '")?
+    b.waits("window.held.length >= 2 && $field.value === 'Please :diagrams now '")?
     let _ = b.js("for (const go of window.held.splice(0)) go()")?
     b.waits("$field.value === 'Please Use the skill diagrams. now '")?
     b.types("and more")?
