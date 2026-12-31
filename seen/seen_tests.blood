@@ -1407,3 +1407,32 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
     }
 } }
 
+
+test "with untouched settings a thread row keeps main's markup and look" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer b.close()
+    let row = "const card = document.querySelector('.thrs .card'), sq = card?.querySelector('.top-of .sq'), name = card?.querySelector('.top-of .grow'), title = card?.querySelector('.t'), mute = card?.querySelector('.top-of .st'); if (!card || !sq || !name || !title) return 'no row'; const a = sq.getBoundingClientRect(), n = name.getBoundingClientRect(), r = card.getBoundingClientRect(), ts = getComputedStyle(title), ms = mute ? getComputedStyle(mute) : null; return 'line=' + Math.round(Math.abs((a.top + a.bottom) / 2 - (n.top + n.bottom) / 2)) + ' height=' + Math.round(r.height) + ' size=' + parseFloat(ts.fontSize) + ' color=' + ts.color + ' mute=' + (ms ? ms.color : '') + ' child=' + (title.parentElement === card)"
+    let got = b.measured(row)?
+    let n: u64 = 0
+    let line = 999i64
+    let height = 0i64
+    let size = 0.0
+    let color = ""
+    let mute = ""
+    let child = ""
+    for part in got.split(" ") {
+        let kv = part.split("=")
+        if kv.len() != 2 { continue }
+        match kv[0] {
+            "line" => line = std.text.parse_i64(kv[1]) ?? 999
+            "height" => height = std.text.parse_i64(kv[1]) ?? 0
+            "size" => size = std.num.parse_f64(kv[1]) ?? 0.0
+            "color" => color = kv[1].clone()
+            "mute" => mute = kv[1].clone()
+            "child" => child = kv[1].clone()
+            _ => {}
+        }
+        n += 1
+    }
+    if !(n >= 5 && line <= 2 && height >= 110 && height <= 125 && size >= 14.0 && color != mute && child == "true") { std.test.fail_msg(got) }
+} }
