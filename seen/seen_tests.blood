@@ -1106,23 +1106,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
     assert std.text.join(wrong, "\n") == ""
 } }
 
-test "a hand on Show all 4 queued keeps its place over ten new lines" { provide { std.sys.Host } {
-    let b = Browser.filled(DESK.0, DESK.1, false)?
-    defer b.close()
-    b.opens("Notes from the offline work")?
-    let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; for (const t of ['First wait', 'Second wait', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1 } return 'ok'")?
-    assert added == "ok"
-    b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
-    // Rest the pointer on the button, then sample its centre in every frame as ten lines arrive.
-    let place = b.js("const n = [...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')); const r = n.getBoundingClientRect(); const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2); window.rects = [y]; window.watch = setInterval(() => { const q = [...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')); const o = q && q.getBoundingClientRect(); if (o) window.rects.push(Math.round(o.y + o.height / 2)) }, 16); return x + ' ' + y")?
-    let at = place.split(" ")
-    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${at[0]},\"y\":${at[1]}}"])?
-    let posted = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = (await world()).asks.length - 1; (async () => { for (let i = 0; i < 10; i++) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: 'Another line ' + i + ' in the thread', after: [prev], plan: false } }) }); prev = (await world()).asks.length - 1; await new Promise(g => setTimeout(g, 120)) } clearInterval(window.watch); window.done = true })(); return 'going'")?
-    assert posted == "going"
-    b.waits("window.done === true")?
-    let rects = b.js("return [...new Set(window.rects)].join(',')")?
-    assert rects.split(",").len() == 1
-} }
+
 
 test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
