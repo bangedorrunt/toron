@@ -377,10 +377,13 @@ function follows(app) {
 // is another one.
 const under = new Set()
 const anew = () => { for (const x of under) x.abort() }
-async function ask(app, { id, path, body, once }) {
-  const said = path.includes('/tell')
+export function tell_url(path, once) {
   const [base, query] = path.split('?')
-  const url = said ? `${base}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}${query ? '&' + query : ''}` : path
+  return base.endsWith('/tell') ? `${base}?once=${once}${query ? '&' + query : ''}` : path
+}
+
+async function ask(app, { id, path, body, once }) {
+  const url = tell_url(path, once || [...crypto.getRandomValues(new Uint32Array(3))].join('-'))
   // Words that take longer than a moment are seen on their way.
   if (once) setTimeout(app.clock, 700)
   let res

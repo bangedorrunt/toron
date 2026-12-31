@@ -30,6 +30,9 @@ const chooses = (kinds, then) => { const f = Object.assign(document.createElemen
 // The parts of the page, as one goes through them.
 const PARTS = ['.side .find button', '.page .chat, .page .scroll', '.page .comp textarea', '.beside .tab.on']
 
+export function should_forget(moving, ok) { return moving !== null && !ok }
+export function still_pending(moving, pending) { return moving !== null && moving === pending }
+
 export function likes(root, app, tell) {
   const $ = s => root.querySelector(s), page = document.documentElement, KEPT = 'toron-behind'
   const store = globalThis.localStorage
@@ -91,15 +94,16 @@ export function likes(root, app, tell) {
   let moving = null
   const forget = () => { moving = null }
   const was_reply = app.reply.bind(app)
-  app.reply = (id, ok, text) => { forget(); return was_reply(id, ok, text) }
+  app.reply = (id, ok, text) => { if (should_forget(moving, ok)) forget(); return was_reply(id, ok, text) }
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('button')
     const label = b?.getAttribute('aria-label')
     if (b && (label === 'Move up' || label === 'Move down')) {
       const row = b.closest('[data-name]')
       const pos = Number(row?.getAttribute('aria-posinset'))
-      moving = { label, to: label === 'Move up' ? pos - 1 : pos + 1 }
-      setTimeout(() => { if (moving?.to === pos) forget() }, 4000)
+      const pending = { label, to: label === 'Move up' ? pos - 1 : pos + 1 }
+      moving = pending
+      setTimeout(() => { if (still_pending(moving, pending)) forget() }, 4000)
     }
   }, true)
   function follow_words() {

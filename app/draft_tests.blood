@@ -301,3 +301,26 @@ test "cancelling a change to a waiting message keeps its files and quotes in the
     assert m.kept.quotes.any({ q => q.to == TALK && q.text == "Quoted words" })
     assert m.blank(to) && m.edits is .None
 }
+
+test "the dialog for changing waiting words stays with its own words, even when the same words wait twice or in another thread" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    for at in [3000i64, 3100] {
+        m.on(.Draft { to: TALK, text: "go on" })
+        m.on(.Other(TALK))
+        m.sent(at)?
+    }
+    let first = m.w().asks.len() - 2
+    let second = m.w().asks.len() - 1
+    // Another thread, with the same waiting words.
+    m.log("1", 3200, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "go on", after: [] })
+    let other = m.w().asks.len() - 1
+    m.on(.Reword { room: "1", ask: second })
+    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
+    // A move in this thread does not jump to the first of two identical words.
+    m.log("1", 3300, .Ask { by: core.YOU, epoch: 0, parent: .Some(first), to: .None, kind: .Note, text: "", after: [] })
+    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
+    // A move in the other thread does not take the dialog over there.
+    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(other), to: .None, kind: .Note, text: "", after: [] })
+    assert match m.edits.clone() { .Some((r, a, _)) => r == "1" && a == second, .None => false }
+}

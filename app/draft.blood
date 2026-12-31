@@ -244,9 +244,14 @@ pub fn Model.follows_dialog(mut m: Model, room: str) {
     let .Some((r, ask, hash)) = m.edits.clone() else { return }
     if r != room { return }
     let w = m.room_of(room).world.clone()
+    let t = m.room_of(room).thread(ask) ?? return
     let found: Option<u64> = .None
-    for a in 0..w.asks.len() {
-        if w.open(a) && w.asks[a].parent is .None && !w.may_start(a) && core.short_hash(std.bytes.of_str(w.asks[a].text)) == hash { found = .Some(a); break }
+    // The ask itself first: two identical words in one thread do not make the dialog jump.
+    if w.open(ask) && w.asks[ask].parent is .None && !w.may_start(ask) && core.short_hash(std.bytes.of_str(w.asks[ask].text)) == hash { found = .Some(ask) }
+    if found is .None {
+        for a in t {
+            if w.open(a) && w.asks[a].parent is .None && !w.may_start(a) && core.short_hash(std.bytes.of_str(w.asks[a].text)) == hash { found = .Some(a); break }
+        }
     }
     let was = To.Waits { room: room.clone(), ask }
     let quotes = m.kept.quotes.clone()
