@@ -66,3 +66,8 @@ test "derived roles for a bare theme stay readable on several backgrounds" {
         assert t.paint.at("ok", t.night).against(bg) >= 3.0
     }
 }
+
+test "an unnamed theme type still knows night from a dark background" {
+    let t = theme_of("{\"type\":\"custom\",\"colors\":{\"editor.background\":\"#10131a\"}}")?
+    assert t.night && t.paint.at("fg", t.night).against(rgb_of("#10131a") ?? WHITE) >= 4.5
+}
