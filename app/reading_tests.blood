@@ -840,3 +840,23 @@ test "a landing shows in the thread whose work it was, and not in another" {
     m.readies()
     assert !read_all(view(m)).contains("It is on main.")
 }
+
+test "a step says how long it took, and one under a second says nothing" {
+    let m = started("Make it fast")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.now = 4000
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3200, id: "t1", kind: "tool", name: "bash", given: "make", text: "", ms: 2500 })
+    m.hear("p/1/said/1", core.Said { at: 3300, id: "t2", kind: "tool", name: "bash", given: "ls", text: "", ms: 400 })
+    m.on(.Fold("did 1/0"))
+    m.readies()
+    let times = [read_all(Node.El(n.clone())).trim() for n in view(m).all_of("num faint")]
+    assert times.contains("2 s") && !times.any({ x => x.contains("0 s") })
+}
+
+
+
+
+
