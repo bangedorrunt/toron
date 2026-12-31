@@ -97,3 +97,9 @@ test "the hold key says nothing while a finder or dialog is up" {
     assert m.dialog is .Some(_)
     assert m.key("hold") is .None
 }
+
+test "the model key does nothing on a home page with no captain chosen" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Home { room: "1", seat: 0 }))
+    assert m.key("m") is .None
+}
