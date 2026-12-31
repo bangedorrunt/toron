@@ -196,7 +196,6 @@ pub struct Model {
     status_call: str = ""
     /// How many acts of each stream and which tail were seen when the reader last looked.
     announce_acts: std.Map<str, u64> = std.Map.new<str, u64>()
-    announce_tail: str = ""
     message_call: str = ""
     step_call: str = ""
     /// The last thing the page is to do by hand, which no picture of it can say, and the how manieth it is.
@@ -1087,18 +1086,18 @@ fn Model.announces(mut m: Model) {
         }
         let effective = announced_run(begun.0.clone(), begun.1.clone(), begun.2.clone(), runs)
         let failed = effective.1 == "failed"
-        let stopped = effective.1 == "cancelled" || !seats.is_empty() && r.world.seats[seats[0]].at is .Capped { .. } && begun.1 == "running"
+        let run_seat = if begun.0 == "" { 0 } else { r.world.asks[std.text.parse_u64(begun.0) ?? 0].to ?? 0 }
+        let stopped = effective.1 == "cancelled" || run_seat > 0 && r.world.seats[run_seat].at is .Capped { .. } && begun.1 == "running"
         let run_id = effective.0
         let run_status = if stopped { "interrupted" } else { effective.1 }
         let thread_status = ActivityStatus {
-            status: if approval > 0 { "approval" } else { status }
+            status: if approval > 0 { "approval" } else if stopped { "idle" } else { status }
             request_id: if approval > 0 { "$approval" } else if how is .Ask { "$ask" } else { "" }
             run_id: run_id.clone()
             run_status
         }
         let since = if run_id == "" { 0 } else { r.times.raised[std.text.parse_u64(run_id) ?? 0] }
         let msgs: Vec<Announced> = []
-        let tail = m.announce_tail.clone()
         for s in m.streams {
             if s.room != room || !t.contains(s.root) || seats.len() == 0 { continue }
             let seen = m.announce_acts.get_cloned(s.path.clone()) ?? 0
@@ -1133,7 +1132,7 @@ fn Model.announces(mut m: Model) {
             match label { .Some(l) => step = .Some(l), .None => {} }
         }
         let author = if 1 < r.world.seats.len() { r.name_of(.Some(1)) } else { "ada" }
-        (thread_status, Detail { author, activity: step, messages: msgs, tail })
+        (thread_status, Detail { author, activity: step, messages: msgs, tail: "" })
     }
     let got_status = next_status(m.status_memory, thread_status)
     m.status_memory = .Some(got_status.memory)
@@ -1149,12 +1148,10 @@ fn Model.announces(mut m: Model) {
         for t in spoken { joined.push(t.clone()) }
         joined.push(status.clone())
         m.message_call = join_announcements(joined)
-        let quiet = std.num.max(quiet0, m.now + hold_after(m.message_call.clone()))
         m.status_call = ""
     } else if status != "" {
         m.status_call = status.clone()
         m.message_call = ""
-        let quiet = std.num.max(quiet0, m.now + ACTIVITY_GAP)
     } else {
         m.status_call = ""
         m.message_call = join_announcements(spoken)
@@ -1166,7 +1163,6 @@ fn Model.announces(mut m: Model) {
     for s in m.streams {
         if s.room == room { let _ = m.announce_acts.insert(s.path.clone(), s.acts.len()) }
     }
-    m.announce_tail = if m.announce_tail == "" { "${room}/${ask}" } else { m.announce_tail.clone() }
 }
 
 /// Has the page do something: `see NAME`, `turn BY`, `end`, `place`.
@@ -1204,7 +1200,7 @@ fn Model.calls(mut m: Model) {
             now.push((id, how))
             let name = m.title(r, t)
             // The open thread's own status is read by the activity machine; don't say it twice.
-            let in_open = match m.at.clone() { .Thread { room: tr, ask: ta } => tr == r.who && ta == t[0], _ => false }
+            let in_open = match m.at.clone() { .Thread { room: tr, ask: ta } => tr == r.who && t.contains(ta), _ => false }
             if !in_open {
                 said.push(match how { .Work => if was is .None { "Work began: $name" } else { "It goes on: $name" }, .Ask => "Needs you: $name", .Done => "Done: $name" })
             }

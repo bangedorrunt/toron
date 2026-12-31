@@ -288,6 +288,7 @@ test "the open thread's status is said once across all live regions" {
 test "a step waits after status alone, and joined words have one full stop" {
     assert join_announcements(["Done", "Next"]) == "Done. Next"
     assert join_announcements(["Done!", "Next"]) == "Done! Next"
+    assert join_announcements(["Needs approval:", "Next"]) == "Needs approval: Next"
     assert join_announcements(["Done?", "Next", "Last…"]) == "Done? Next. Last…"
     let m = page_state()?
     let epoch = m.w().seats[1].epoch
@@ -316,4 +317,43 @@ test "a cut never ends inside a joined sign" {
     assert grapheme_prefix("👍🏽", 2) == ("👍🏽", false)
     assert grapheme_prefix("🇻🇳", 2) == ("🇻🇳", false)
     assert grapheme_prefix("éx", 2) == ("é", true)
+}
+
+test "a thread opened at its second ask says its ending once" {
+    let m = page_state()?
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4050, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4050; m.readies()
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Second", after: [0] })
+    m.log("1", 4200, .ToolEnd { seat: 1, epoch })
+    m.now = 4200; m.readies()
+    m.on(.Go(.Thread { room: "1", ask: 1 }))
+    m.now = 4300; m.readies()
+    m.log("1", 4400, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Second done" })
+    m.now = 4400; m.readies()
+    assert all_regions(m) == ["Done"]
+}
+
+test "a capped second captain's interrupted turn says Stopped" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.readies()
+    m.log("1", 4050, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4050; m.readies()
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "Bo", after: [0] })
+    m.log("1", 4150, .Called(2))
+    let ep2 = m.w().seats[2].epoch
+    m.log("1", 4200, .TurnStart { seat: 2, epoch: ep2 })
+    m.log("1", 4250, .ToolEnd { seat: 2, epoch: ep2 })
+    m.now = 4200; m.readies()
+    assert m.status_call == "Working"
+    m.log("1", 4300, .Cap { seat: 2, epoch: ep2, until: core.HELD, why: "limit" })
+    m.now = 4300; m.readies()
+    assert m.status_call == "Stopped"
+
 }

@@ -259,5 +259,5 @@ pub fn join_announcements(texts: Vec<str>) -> str {
 }
 priv fn ends_sentence(s: str) -> bool {
     let t = s.trim().clone()
-    t.ends_with(".") || t.ends_with("!") || t.ends_with("?") || t.ends_with("…")
+    t.ends_with(".") || t.ends_with("!") || t.ends_with("?") || t.ends_with(":") || t.ends_with("…")
 }
