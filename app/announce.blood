@@ -1,7 +1,7 @@
 namespace app
 
 /// One message in the open thread, as it stands now.
-pub struct Announced { pub id: str, pub text: str, pub finished: bool = true, pub fresh: bool = true }
+pub struct Announced { pub id: str, pub text: str, pub author: str = "", pub finished: bool = true, pub fresh: bool = true }
 
 /// What the open thread holds for a screen reader now: the agent's own name, its
 /// current step, and the replies that have been finished.
@@ -35,36 +35,63 @@ pub const MESSAGE_HOLD_MAX: i64 = 15_000
 pub const MESSAGE_MAX: u64 = 2_000
 pub const ACTIVITY_MAX: u64 = 120
 
-/// How long the reader needs for `text` before a step may follow it.
+/// How long the reader needs for `text` before a step may follow it, by letters.
 pub fn hold_after(text: str) -> i64 {
-    std.num.min(MESSAGE_HOLD_MAX, std.num.max(ACTIVITY_GAP, text.len().to_i64() * MESSAGE_HOLD_CHAR))
+    let (_, cut) = grapheme_prefix(text, 0xffff_ffffu64)
+    let letters = count_letters(text)
+    std.num.min(MESSAGE_HOLD_MAX, std.num.max(ACTIVITY_GAP, letters.to_i64() * MESSAGE_HOLD_CHAR))
 }
 
-/// Where the whole signs (graphemes) of `text` end, up to `max` of them.
+fn count_letters(text: str) -> u64 {
+    let n = 0u64
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+/// Where the whole signs (graphemes) of `text` end, within `max` code points.
 pub fn grapheme_prefix(text: str, max: u64) -> (str, bool) {
     let cells: Vec<(u64, u64)> = []
     let at = 0u64
-    for ch in text.chars() {
+    let prev: u32 = 0
+    for one in text.chars() {
+        let ch: u32 = one
         let size = size_of(ch)
-        if glue(ch) && !cells.is_empty() {
+        let joins = !cells.is_empty() && (glue_before(ch) || prev == 0x200d || ch >= 0x1f1e6 && ch <= 0x1f1ff && regional(cells[cells.len() - 1], text))
+        if joins {
             let (s, e) = cells[cells.len() - 1]
             cells[cells.len() - 1] = (s, e + size)
         } else {
             cells.push((at, at + size))
         }
+        prev = ch
         at += size
     }
     let out = ""
-    for i in 0..std.num.min(cells.len(), max) {
+    let used = 0u64
+    let kept = 0u64
+    for i in 0..cells.len() {
         let (s, e) = cells[i]
+        let cps = count_letters(text[s..e])
+        if used + cps > max { break }
+        used += cps
+        kept = i + 1
         out = "$out${text[s..e]}"
     }
-    (out, cells.len() > max)
+    (out, kept < cells.len())
 }
 
-/// A mark, joiner or variation selector that belongs to the sign before it.
-priv fn glue(ch: u32) -> bool {
-    ch == 0x200d || ch == 0xfe0f || ch >= 0x300 && ch <= 0x36f || ch >= 0x1ab0 && ch <= 0x1aff || ch >= 0x1dc0 && ch <= 0x1dff || ch >= 0x20d0 && ch <= 0x20ff || ch >= 0xfe20 && ch <= 0xfe2f
+/// Whether the last cell is a single regional indicator, so this one makes a flag.
+priv fn regional(cell: (u64, u64), text: str) -> bool {
+    let d = std.text.decode_char(text, cell.0)
+    d.c >= 0x1f1e6 && d.c <= 0x1f1ff && cell.1 - cell.0 == d.len
+}
+
+/// A mark, skin tone, joiner or variation selector that belongs to the sign before it.
+priv fn glue_before(ch: u32) -> bool {
+    ch == 0x200d || ch == 0xfe0f || ch >= 0x1f3fb && ch <= 0x1f3ff
+        || ch >= 0x300 && ch <= 0x36f || ch >= 0x1ab0 && ch <= 0x1aff
+        || ch >= 0x1dc0 && ch <= 0x1dff || ch >= 0x20d0 && ch <= 0x20ff
+        || ch >= 0xfe20 && ch <= 0xfe2f
 }
 
 /// The one Markdown reader's plain words, cut between whole signs to `max`.
@@ -97,7 +124,7 @@ pub fn next_announcement(was: Option<Heard>, level: str, status: str, detail: De
     for m in detail.messages {
         if m.finished && !before.messages.any({ (x) -> bool => x.0 == m.id && x.1 }) && (m.fresh || before.messages.any({ (x) -> bool => x.0 == m.id })) {
             let text = announce_plain(m.text.clone(), MESSAGE_MAX)
-            if text != "" { said.push("${detail.author}: $text") }
+            if text != "" { let who = if m.author == "" { detail.author.clone() } else { m.author.clone() }; said.push("$who: $text") }
         }
     }
     let changed: Option<str> = if level == "everything" && heard.activity != before.activity { heard.activity.clone() } else { Option<str>.None }
@@ -218,4 +245,19 @@ pub fn next_status(was: Option<StatusMemory>, next: ActivityStatus) -> StatusSpo
     memory.turn_run = ""
     memory.settled_run = next.run_id.clone()
     StatusSpoken { memory, announcement: outcome }
+}
+
+/// One write, so a second write does not replace the first before it is heard.
+pub fn join_announcements(texts: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..texts.len() {
+        let t = texts[i].clone()
+        let part = if i + 1 < texts.len() && !ends_sentence(t.clone()) { "$t." } else { t.clone() }
+        out = if out == "" { part } else if out.ends_with(" ") { "$out$part" } else { "$out $part" }
+    }
+    out
+}
+priv fn ends_sentence(s: str) -> bool {
+    let t = s.trim().clone()
+    t.ends_with(".") || t.ends_with("!") || t.ends_with("?") || t.ends_with("…")
 }

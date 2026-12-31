@@ -162,3 +162,158 @@ test "a queued message cancelled before it began keeps the last run that did" {
 // The three `offeredPromptSuggestion` cases are left out: toron has no suggestion chips
 // for a rolled-back run or Edit-from-here. `isDetailBehindShell` cannot happen here either:
 // toron reads one state from one log, so there is no detail projection that can lag a shell.
+
+// The page's own way in: `hear`, `polled`, `readies`, and log inputs as `feed` takes them.
+priv fn page_state() -> Model fails { std.json.Bad } {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.readies()
+    m
+}
+priv fn all_regions(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in [m.call.clone(), m.status_call.clone(), m.message_call.clone(), m.step_call.clone()] {
+        if s != "" { out.push(s.clone()) }
+    }
+    out
+}
+
+test "the second turn of a thread says how it ended" {
+    let m = page_state()?
+    let heard: Vec<str> = []
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4100, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First done" })
+    m.now = 4100; m.readies(); heard.push(m.status_call.clone())
+    m.log("1", 4200, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Second", after: [0] })
+    m.log("1", 4350, .ToolEnd { seat: 1, epoch })
+    m.now = 4350; m.readies(); heard.push(m.status_call.clone())
+    m.log("1", 4400, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Second done" })
+    m.now = 4400; m.readies(); heard.push(m.status_call.clone())
+    assert heard == ["Done", "Working", "Done"]
+}
+
+test "a failed turn says Failed and a stopped one says Stopped" {
+    let m = page_state()?
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4050, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4050; m.readies()
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Break", after: [0] })
+    m.log("1", 4200, .ToolEnd { seat: 1, epoch })
+    m.now = 4200; m.readies()
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 4200, kind: "tool", name: "bash", given: "\"make\"", bad: true })}\n")
+    m.now = 4300; m.readies()
+    m.log("1", 4400, .Answer { by: 1, epoch, ask: 1, ok: false, text: "It broke" })
+    m.now = 4400; m.readies()
+    assert m.status_call == "Failed"
+    m.log("1", 4500, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Stop me", after: [1] })
+    m.log("1", 4600, .ToolEnd { seat: 1, epoch })
+    m.now = 4600; m.readies()
+    m.log("1", 4700, .Drop { by: core.YOU, epoch: 0, ask: 2, why: "you took it back" })
+    m.now = 4700; m.readies()
+    assert m.status_call == "Stopped"
+}
+
+test "the message says who wrote it, not the captain's default name" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.log("1", 3500, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "Bo's turn", after: [0] })
+    m.log("1", 3600, .Called(2))
+    m.on(.Go(ASKED))
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    let _ = m.wants()
+    m.readies()
+    m.hear("p/1/said/2", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/2", core.Said { at: 4100, id: "b1", kind: "text", text: "From bo" })
+    m.hear("p/1/said/2", core.Said { at: 4150, id: "t1", kind: "tool", name: "bash", given: "ls" })
+    m.now = 4200; m.readies()
+    assert m.message_call == "bo: From bo"
+}
+
+test "only steps of the seats at work in the open thread are read" {
+    let m = page_state()?
+    let epoch = m.w().seats[1].epoch
+    // Another thread in the same project, worked on by seat 2.
+    m.log("1", 4050, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(2), kind: .Reply { choices: [] }, text: "Other thread", after: [] })
+    m.log("1", 4100, .Called(2))
+    m.now = 4200
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 4200, kind: "tool", name: "read", given: "{\"filePath\":\"a.blood\"}" })}\n2 ${std.json.encode(core.Said { at: 4250, kind: "tool", name: "bash", given: "\"make\"" })}\n")
+    m.readies()
+    assert m.step_call == "Read a.blood"
+}
+
+test "opening a working thread does not read its history, nor turn one's closing reply with turn two" {
+    let m = started("Say hello")?
+    let _ = m.wakes(1)
+    m.on(.Go(ASKED))
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    m.hear("p/1/said/1", core.Said { at: 3500, id: "old", kind: "text", text: "Old words" })
+    m.hear("p/1/said/1", core.Said { at: 3600, id: "t0", kind: "tool", name: "bash", given: "ls" })
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    m.now = 4000
+    m.readies()
+    assert m.message_call == "" && m.step_call == ""
+    // Two turns: turn one's closing reply is not read once turn two has begun.
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "First", after: [] })
+    m.log("1", 4200, .Called(1))
+    m.now = 4200; m.readies()
+    m.hear("p/1/said/1", core.Said { at: 4300, id: "close1", kind: "text", text: "Closing reply" })
+    m.log("1", 4400, .Answer { by: 1, epoch, ask: 1, ok: true, text: "Closing reply" })
+    m.log("1", 4500, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Second", after: [] })
+    m.log("1", 4600, .Called(1))
+    m.now = 4600; m.readies()
+    assert m.message_call == "" && !m.message_call.contains("Closing reply")
+}
+
+test "the open thread's status is said once across all live regions" {
+    let m = page_state()?
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4050, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4050; m.readies()
+    m.log("1", 4100, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "One", after: [0] })
+    m.log("1", 4200, .ToolEnd { seat: 1, epoch })
+    m.now = 4200; m.readies()
+    m.log("1", 4300, .Answer { by: 1, epoch, ask: 1, ok: true, text: "One done" })
+    m.now = 4300; m.readies()
+    assert all_regions(m) == ["Done"]
+}
+
+test "a step waits after status alone, and joined words have one full stop" {
+    assert join_announcements(["Done", "Next"]) == "Done. Next"
+    assert join_announcements(["Done!", "Next"]) == "Done! Next"
+    assert join_announcements(["Done?", "Next", "Last…"]) == "Done? Next. Last…"
+    let m = page_state()?
+    let epoch = m.w().seats[1].epoch
+    m.log("1", 4100, .Answer { by: 1, epoch, ask: 0, ok: true, text: "First" })
+    m.now = 4100; m.readies()
+    m.log("1", 4150, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "One", after: [0] })
+    m.log("1", 4200, .ToolEnd { seat: 1, epoch })
+    m.now = 4200; m.readies()
+    assert m.status_call == "Working"
+    m.polled("p/1/now", "1 ${std.json.encode(core.Said { at: 4300, kind: "tool", name: "bash", given: "make" })}\n")
+    m.now = 4300; m.readies()
+    assert m.step_call == ""
+    m.now = 6200; m.readies()
+    assert m.step_call == "Ran make"
+}
+
+test "a hold counts letters, not bytes" {
+    assert hold_after("Đã sửa xong".repeat(5)) == 2750
+    assert hold_after("Done") == ACTIVITY_GAP
+}
+
+test "a cut never ends inside a joined sign" {
+    let family = "👨‍👩‍👧"
+    assert grapheme_prefix(family.clone(), 5) == (family.clone(), false)
+    assert grapheme_prefix("$family!a", 5) == (family.clone(), true)
+    assert grapheme_prefix("👍🏽", 2) == ("👍🏽", false)
+    assert grapheme_prefix("🇻🇳", 2) == ("🇻🇳", false)
+    assert grapheme_prefix("éx", 2) == ("é", true)
+}
