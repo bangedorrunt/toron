@@ -718,3 +718,20 @@ test "one press in the phone bar selects or deselects every visible thread" {
     assert m.press("Deselect all")?
     assert m.several.is_empty()
 }
+
+test "jump numbers start at one and a shift press chooses the whole span" {
+    let m = some_threads(["One", "Two", "Three"])?
+    let rows = view(m).all_of("card")
+    let first = rows[0].clone()
+    let places = m.row_places()
+    m.numbers = places[0..2].to_vec()
+    let with_keys = view(m)
+    assert read_all(.El(with_keys.all_of("card")[0].clone())).contains("1") && read_all(.El(with_keys.all_of("card")[1].clone())).contains("2")
+    // Pressing the first row's shift+click handler chooses from there to the last marked row.
+    let shift: Option<Msg> = .None
+    for (name, msg) in first.on.clone() { if name == "shift+click" { shift = .Some(msg.clone()) } }
+    m.several = [places[2].clone()]
+    m.anchor = .Some(places[2].clone())
+    m.on(shift ?? .Stay)
+    assert m.several.len() == 3
+}
