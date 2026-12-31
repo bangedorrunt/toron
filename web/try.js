@@ -61,7 +61,7 @@ export async function played(wasm) {
       if (path.startsWith('feed')) return new Response(new ReadableStream({ start(to) { feed = said => { if (said) to.enqueue(enc.encode(said)) }; feed(rest); rest = '' } }))
       const said = /^(.*\/said\/[1-9]\d*)\?from=(\d+)$/.exec(path)
       if (said) { let at = +said[2]; return goes(() => { const all = enc.encode(read(lend([said[1]], (...a) => e.play_said(play, ...a)))), more = dec.decode(all.subarray(at)); at = all.length; return more }, signal) }
-      const [ok, text] = ask(path.replace(/\?once=.*$/, ''), body ?? '')
+      const [ok, text] = ask(path.split('?')[0], body ?? '')
       return new Response(text, { status: ok ? 200 : 409 })
     },
     // Three projects with something going on, as after a morning's work.

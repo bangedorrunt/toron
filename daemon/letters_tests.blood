@@ -12,3 +12,12 @@ test "words for another machine keep their order when the clock here is set back
         assert [std.sys.Fs.read_text("/home/run/out/$f")?.split("\n")[2].clone() for f in all] == ["stop, not that", "go on with it after all"]
     }
 }
+
+test "words kept for a machine that is away keep their once and the words they mean" {
+    provide { std.sys.MemFs } {
+        let body = "{\"Drop\":{\"by\":0,\"epoch\":0,\"ask\":1,\"why\":\"you took it back\"}}"
+        let name = keep_word("/home", "bee", "/p/1/tell?once=7&words=abc", "7", body)?
+        let kept = word_kept("/home", name) ?? return
+        assert kept.label == "bee" && kept.place == "bee/p/1" && kept.path == "/p/1/tell?once=7&words=abc" && kept.body == body
+    }
+}

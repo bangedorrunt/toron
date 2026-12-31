@@ -234,23 +234,70 @@ test "one level more or less thinking by a key, from its own choice on, and neve
     assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
 }
 
-test "when the order changes while the dialog is open, the save is refused and what you typed stays" {
+test "a dialog for changing waiting words goes with them when their order changes" {
     let m = started("Say hello")?
     let epoch = m.wakes(1)
     for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
     m.on(.Reword { room: "1", ask: 1 })
-    let to = To.Waits { room: "1", ask: 1 }
-    assert m.draft(to) == "Then this"
+    let was = To.Waits { room: "1", ask: 1 }
+    assert m.draft(was) == "Then this"
     let opened = core.short_hash(std.bytes.of_str("Then this"))
-    // Another page moves these words while the dialog is open.
+    // Another page moves these words behind "And that" while the dialog is open.
     m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
     assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then this"
-    m.on(.Draft { to: to.clone(), text: "Then something else" })
+    let now = To.Waits { room: "1", ask: 2 }
+    assert m.draft(now) == "Then this" && m.blank(was) && m.edits is .Some((_, 2, _))
+    m.on(.Draft { to: now.clone(), text: "Then something else" })
     m.out = []
-    m.on(.Send(to.clone()))
+    m.on(.Send(now.clone()))
     assert m.out.len() == 1 && m.out[0].path.contains("?words=$opened")
-    let id = m.out[0].id
-    m.reply(id, false, "The order changed just now. Look again.")
+    m.sent(3500)?
+    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then something else"
+    assert m.edits is .None && m.draft(TALK) == "" && m.blank(now)
+    let all = [a.text.clone() for a in m.w().asks]
+    assert [t.clone() for t in all if t == "And that"].len() == 1
+    assert [t.clone() for t in all if t == "Then something else"].len() == 1
+}
+
+test "when the refusal comes before the news of a move, saving again works and keeps one of each word" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    for n in ["Then this", "And that"] { m.on(.Draft { to: TALK, text: n.clone() }); m.on(.Other(TALK)); m.sent(3000)? }
+    m.on(.Reword { room: "1", ask: 1 })
+    let was = To.Waits { room: "1", ask: 1 }
+    let opened = core.short_hash(std.bytes.of_str("Then this"))
+    m.on(.Draft { to: was.clone(), text: "Then something else" })
+    m.out = []
+    m.on(.Send(was.clone()))
+    let first = m.out[0].id
+    m.reply(first, false, "The order changed just now. Look again.")
     assert m.word == "The order changed just now. Look again."
-    assert m.draft(to) == "Then something else" && m.edits is .Some(_)
+    assert m.draft(was) == "Then something else" && m.draft(TALK) == "" && m.edits is .Some(_)
+    // Now the news of the move arrives; the dialog and its draft follow the words.
+    m.log("1", 3400, .Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
+    let now = To.Waits { room: "1", ask: 2 }
+    assert m.draft(now) == "Then something else" && m.edits is .Some((_, 2, _))
+    m.out = []
+    m.on(.Send(now.clone()))
+    assert m.out.len() == 1 && m.out[0].path.contains("?words=$opened")
+    m.sent(3500)?
+    assert m.w().asks[1].text == "And that" && m.w().asks[2].text == "Then something else"
+    assert m.edits is .None && m.draft(TALK) == "" && m.blank(now)
+}
+
+test "cancelling a change to a waiting message keeps its files and quotes in the ordinary draft" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Draft { to: TALK, text: "Wait for this" })
+    m.on(.Other(TALK))
+    m.sent(3000)?
+    m.on(.Reword { room: "1", ask: 1 })
+    let to = To.Waits { room: "1", ask: 1 }
+    m.on(.File { to: to.clone(), said: "f1 there words.txt" })
+    m.on(.Quote { to: to.clone(), of: "end 0", text: "Quoted words" })
+    m.on(.Draft { to: to.clone(), text: "Changed while waiting" })
+    m.on(.Asis)
+    assert m.draft(TALK).contains("Changed while waiting") && m.files_to(TALK) == ["words.txt"]
+    assert m.kept.quotes.any({ q => q.to == TALK && q.text == "Quoted words" })
+    assert m.blank(to) && m.edits is .None
 }

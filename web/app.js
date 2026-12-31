@@ -378,7 +378,9 @@ function follows(app) {
 const under = new Set()
 const anew = () => { for (const x of under) x.abort() }
 async function ask(app, { id, path, body, once }) {
-  const said = path.endsWith('/tell'), url = said ? `${path}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}` : path
+  const said = path.includes('/tell')
+  const [base, query] = path.split('?')
+  const url = said ? `${base}?once=${once || [...crypto.getRandomValues(new Uint32Array(3))].join('-')}${query ? '&' + query : ''}` : path
   // Words that take longer than a moment are seen on their way.
   if (once) setTimeout(app.clock, 700)
   let res

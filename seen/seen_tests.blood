@@ -975,12 +975,13 @@ test "four waiting words move with their picture, fold and unfold, and take back
         b.key_for("\u{E007}", 80)?
         std.time.sleep(std.time.millis(400))
         let focused = b.js("const a = document.activeElement; return (a?.getAttribute('aria-label') ?? '') + ' ' + (a?.closest('[aria-posinset]')?.getAttribute('aria-posinset') ?? '')")?
-        assert focused == "Move up 1"
-        // The picture went with its words into the first row.
-        assert b.js("document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Second wait')")? == "true"
+        assert focused == "Move down 1"
+        // Fourth wait is first now, and the picture went with its words to the third row.
+        assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
+        assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
         b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
-        b.waits("!document.querySelector('.bubble.waits')?.innerText.includes('Second wait')")?
+        b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
     assert wrong.is_empty()

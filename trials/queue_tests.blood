@@ -40,8 +40,19 @@ test "a move on one page leaves the other page's old presses refused, and every 
     let texts = [a.text.clone() for a in w.asks]
     assert [t.clone() for t in texts if t == "Buy bread"].len() == 1
     assert [t.clone() for t in texts if t == "Sell the car"].len() == 1
-    // A press from an older page that carries no hash is taken as before.
-    h.tell(.Drop { by: core.YOU, epoch: 0, ask: sell, why: "you took it back" })?
+    // The same press sent twice under one `once` counts once.
+    let once = "same-press"
+    let shift = std.json.encode(core.In.Ask { by: core.YOU, epoch: 0, parent: .Some(1), to: .None, kind: .Note, text: "", after: [2] })
+    let first = h.call("/tell?once=$once&words=$hash_sell", .Some(shift.clone())) catch { Lost.Refused { code, text } => fail broken("shift: $code $text"), _ => fail broken("shift lost") }
+    let again = h.call("/tell?once=$once&words=$hash_sell", .Some(shift.clone()))?
+    assert first == "ok" && again == "ok"
     let w = h.world()?
-    assert w.asks[sell].end is .Dropped && w.asks[buy].text == "Sell the car"
+    assert w.asks[1].text == "Buy bread" && w.asks[2].text == "Sell the car"
+    // A press with both `once` and `words` that names words that moved is refused with the sentence.
+    old_press(h, hash_sell, .Drop { by: core.YOU, epoch: 0, ask: 1, why: "you took it back" })?
+    // A press from an older page that carries no hash is taken as before.
+    let drop = h.call("/tell", .Some(std.json.encode(core.In.Drop { by: core.YOU, epoch: 0, ask: sell, why: "you took it back" }))) catch { Lost.Refused { code, text } => fail broken("drop: $code $text"), _ => fail broken("drop lost") }
+    assert drop == "ok"
+    let w = h.world()?
+    assert w.asks[sell].end is .Dropped && w.asks[buy].text == "Buy bread"
 } }

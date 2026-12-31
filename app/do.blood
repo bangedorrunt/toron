@@ -27,7 +27,7 @@ pub enum Msg {
     Unstash { to: To, i: u64 }
     Unput { i: u64 }
     /// Says what waits its turn in other words, or leaves it as it is.
-    Reword { room: str, ask: u64, words: str = "" }
+    Reword { room: str, ask: u64 }
     Asis
     /// Says the first that waits at once.
     First

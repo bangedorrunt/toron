@@ -238,3 +238,43 @@ fn Model.linked(mut m: Model, raw: str, project: str) {
     m.adds(.New, text, [])
     m.word = "These words came with a link. Read them before you send them.${if gone > 0 { " $gone letters that nobody can see were taken out." } else { "" }}"
 }
+
+/// The dialog for changing waiting words goes with those words when their order changes.
+pub fn Model.follows_dialog(mut m: Model, room: str) {
+    let .Some((r, ask, hash)) = m.edits.clone() else { return }
+    if r != room { return }
+    let w = m.room_of(room).world.clone()
+    let found: Option<u64> = .None
+    for a in 0..w.asks.len() {
+        if w.open(a) && w.asks[a].parent is .None && !w.may_start(a) && core.short_hash(std.bytes.of_str(w.asks[a].text)) == hash { found = .Some(a); break }
+    }
+    let was = To.Waits { room: room.clone(), ask }
+    let quotes = m.kept.quotes.clone()
+    match found {
+        .Some(a) if a != ask => {
+            let now = To.Waits { room: room.clone(), ask: a }
+            let text = m.draft(was.clone()).clone()
+            let files = m.files_to(was.clone())
+            m.clears(was.clone())
+            m.writes(now.clone(), text, files)
+            for q in quotes { if q.to == was { m.kept.quotes.push(Quote { to: now.clone(), ..q.clone() }) } }
+            m.edits = .Some((room.clone(), a, hash))
+        }
+        .None => {
+            let at = { let t = m.room_of(room).thread(ask) ?? return; t[0] }
+            let normal = To.Thread { room: room.clone(), ask: at }
+            let text = m.draft(was.clone()).clone()
+            let files = m.files_to(was.clone())
+            for q in quotes {
+                if q.to == was {
+                    let moved = Quote { to: normal.clone(), ..q.clone() }
+                    m.kept.quotes.push(moved.clone())
+                }
+            }
+            m.adds(normal.clone(), text, files)
+            m.clears(was.clone())
+            m.edits = .None
+        }
+        _ => {}
+    }
+}

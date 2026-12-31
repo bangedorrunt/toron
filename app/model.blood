@@ -430,6 +430,7 @@ pub fn Model.feed(mut m: Model, line: str) -> bool {
     let .Ok(e) = (try std.json.decode<core.Entry>(rest)) else { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
     if e.once != "" { m.arrived(e.once) }
     if m.rooms[i].world.steps(e.all()) is .Some(_) { m.rooms[i].odd = true; m.rooms[i].torn = true; return true }
+    if m.edits is .Some((room, _, _)) && room == who && e.x is .Ask { parent: .Some(_), to: .None, kind: .Note, text: "", .. } { m.follows_dialog(who) }
     m.rooms[i].see(e.at)
     if e.at >= m.rooms[i].news {
         m.rooms[i].news = e.at
@@ -867,7 +868,8 @@ pub fn Model.reply(mut m: Model, id: u64, ok: bool, text: str) {
         let _ = try m.kept.out.remove(i)
         if !ok {
             m.word = text.clone()
-            m.words_back(s)
+            // A change of waiting words still has its draft and dialog; don't put it in the thread's box too.
+            if !(s.to.clone() is .Waits { .. }) { m.words_back(s) }
         } else {
             if s.to.clone() is .Waits { room, ask } {
                 if m.edits.clone() is .Some((e_room, e_ask, _)) && e_room == room && e_ask == ask { m.edits = .None }
