@@ -272,10 +272,18 @@ export function moves(root, app) {
   // ---- drag: pages go back to the right, sheets go down, a thread slides aside to show what can be
   // done with it. Each can be caught while it still moves, and speed counts as much as distance.
   let drag = null, moved = false, stays = 0, held = false, aiming = false
-  // When a hand comes onto a button at the end, a smooth follow under way ends at its goal at once.
+  // A smooth slide is over when it arrives, or as soon as a hand scrolls on its own.
+  root.addEventListener('scroll', ev => {
+    const p = ev.target
+    if (p === $('.chat') && p.scrollHeight - p.scrollTop - p.clientHeight < 8) sliding = false
+  }, true)
+  root.addEventListener('scrollend', ev => { if (ev.target === $('.chat')) sliding = false }, true)
+  for (const e of ['wheel', 'touchmove']) root.addEventListener(e, () => { sliding = false }, { passive: true, capture: true })
+  addEventListener('keydown', () => { sliding = false }, { passive: true })
+  // When a hand comes onto a button during a smooth follow, that slide ends at its goal at once.
   root.addEventListener('pointermove', ev => {
     const over = !!ev.target.closest?.('button'), chat = $('.chat')
-    if (over && !aiming && chat && (sliding || chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90)) { chat.scrollTop = chat.scrollHeight; sliding = false }
+    if (over && !aiming && chat && sliding) { chat.scrollTop = chat.scrollHeight; sliding = false }
     aiming = over
   }, { passive: true })
   const unaim = () => { aiming = false }

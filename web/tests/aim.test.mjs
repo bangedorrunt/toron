@@ -35,10 +35,11 @@ function scene() {
   const app = {}
   eval(src.replace(/export /g, '') + '; moves')(root, app)
   const send = type => { for (const fn of listeners[type] ?? []) fn({ target: button, pointerType: 'mouse' }) }
+  const fire = type => { for (const fn of listeners[type] ?? []) fn({ target: chat }) }
   const global = type => { for (const fn of globals[type] ?? []) fn({}) }
   const frame = (change = () => {}) => { const after = app.before(); change(); app.drawn(); after() }
   const done = () => { for (const k in prev) globalThis[k] = prev[k] }
-  return { chat, button, send, global, frame, calls, done }
+  return { chat, button, send, fire, global, frame, calls, done }
 }
 
 test('a hand on a button at the end follows new words in the same frame, away from the end it does not', () => {
@@ -83,5 +84,41 @@ test('a smooth follow already under way ends at its goal when the pointer comes 
     s.global('pointerup')
     s.frame(() => { s.chat.scrollHeight += 93 })
     assert.ok(s.calls.some(c => c.behavior === 'smooth' && c.top === 1386))
+  } finally { s.done() }
+})
+
+test('after a slide has arrived and a hand scrolls up, coming onto a button moves nothing', () => {
+  const s = scene()
+  try {
+    s.frame()
+    globalThis.performance = { now: () => 20_000 }
+    s.frame(() => { s.chat.scrollHeight += 93 })
+    assert.ok(s.calls.some(c => c.behavior === 'smooth'))
+    // The slide arrives: scrollend, and the end is reached.
+    s.chat.scrollTop = s.chat.scrollHeight - s.chat.clientHeight
+    s.fire('scrollend')
+    s.chat.scrollTop = 100
+    s.send('pointermove')
+    assert.equal(s.chat.scrollTop, 100, 'a hand that scrolled up is not jumped to the end')
+    const calls = s.calls.length
+    s.fire('wheel')
+    s.chat.scrollTop = 200
+    s.send('pointerup')
+    s.send('pointermove')
+    s.frame(() => { s.chat.scrollHeight += 93 })
+    assert.equal(s.chat.scrollTop, 200, 'wheel and arrived slide do not leave a snap behind')
+    assert.equal(s.calls.length, calls)
+  } finally { s.done() }
+})
+
+test('sixty pixels off the end, coming onto a button moves nothing', () => {
+  const s = scene()
+  try {
+    s.frame()
+    s.chat.scrollTop = s.chat.scrollHeight - s.chat.clientHeight - 60
+    const calls = s.calls.length
+    s.send('pointermove')
+    assert.equal(s.chat.scrollTop, 820, 'a hand 60 px off the end stays where it was')
+    assert.equal(s.calls.length, calls, 'no scroll was asked for')
   } finally { s.done() }
 })
