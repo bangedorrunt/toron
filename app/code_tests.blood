@@ -511,6 +511,10 @@ test "find in changes honours match case, whole word, a pattern and one-file sco
     assert found_at("Color color colorado", core.Sought { text: "color", exact: true }).0.len() == 2
     assert found_at("Color color colorado", core.Sought { text: "color", exact: true, word: true }).0.len() == 1
     assert found_at("one 42 two", core.Sought { text: "\\d+", pattern: true }).0.len() == 1
+    // A bound {m}, {m,} or {m,n} keeps its closing brace, including a lazy one.
+    let bounds = found_at("aaa", core.Sought { text: "a{2}", pattern: true })
+    if bounds.0 != [(0, 2)] { std.test.fail_msg("bounds ${std.text.show(bounds)}") }
+    assert found_at("aaa", core.Sought { text: "a{1,2}?", pattern: true }).0 == [(0, 1), (1, 2), (2, 3)]
     assert found_at("a\u{8}b", core.Sought { text: "[\\b]", pattern: true }).0 == [(1, 2)]
     assert found_at("Color color", core.Sought { text: "Color", exact: true }).0.len() == 1
     m.panel = true
