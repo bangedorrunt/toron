@@ -51,7 +51,8 @@ test "a column that you press is all that counts, a harness can be left out, and
     // From there one goes on a day at a time, and not past today.
     let steps = [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")]
     assert steps == ["The day before", "The day after"]
-    m.on(.Column(.Some((m.column ?? 0) + 1)))
+    let next_day = [e.on[0].1.clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "") == "The day after"][0].clone()
+    m.on(next_day)
     assert m.says("$$1.50") && [(e.attr("aria-label") ?? "").clone() for e in view(m).all_of("tool") if (e.attr("aria-label") ?? "").starts_with("The day")] == ["The day before"]
     m.on(.Column(.None))
     m.sets("took/off", "opencode")
@@ -160,4 +161,133 @@ test "cache savings say when they are exact, partial or unavailable" {
     m.takes_in("1")
     m.took(std.json.encode([none.clone()].to_vec()))
     assert m.says("Unavailable") && !m.says("(partial)")
+}
+
+test "each machine says how far its usage is, totals warn while scanning, and you can pin machines and keep the window" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    assert m.feed("den/0 ${std.json.encode(state(["den"]))}")
+    let at = m.now - 1000
+    let a = core.Took { at, ask: 0, harness: "claude", model: "opus", calls: 1, fresh: 1000, kept: 0, put: 0, wrote: 100, cost: 3.0 }
+    let d = core.Took { at, ask: 0, harness: "claude", model: "opus", calls: 1, fresh: 1000, kept: 0, put: 0, wrote: 100, cost: 4.0 }
+    m.rooms[m.room("attic/1") ?? 0].took = [a.clone()]
+    m.rooms[m.room("den/1") ?? 0].took = [d.clone()]
+    assert m.says("$$9.00") && m.says("All machines")
+    let up = m.hubs[0].state.clone() ?? return
+    up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(up)}")
+    m.on(.Menu(.Machines))
+    assert m.says("Ready")
+    // Leave one out: its numbers are gone; tick it again: they are back.
+    m.on(.TookHub { label: "attic", on: false })
+    assert m.says("$$6.00") && !m.says("$$9.00")
+    m.on(.TookHub { label: "attic", on: true })
+    assert m.says("$$9.00")
+    // Two pins, both kept on top.
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "attic,den" })
+    // A machine that is off says Unavailable and the totals are partial.
+    let id = m.next
+    m.asked.push((id, .Spent { room: "attic/1" }))
+    assert m.says("Scanning") && m.says("partial")
+    m.reply(id, true, "[]")
+    m.asked = []
+    assert !m.says("partial")
+    // A machine that is off says Unavailable and the total is partial.
+    let s = m.hubs[0].state.clone() ?? return
+    s.machines = [core.Reached { label: x.label.clone(), name: x.name.clone(), stand: if x.label == "attic" { .No { why: "off" } } else { x.stand.clone() }, leg: x.leg, away: x.away, off: x.off } for x in s.machines]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.says("Unavailable") && m.says("partial")
+    // The window and the metric are kept.
+    m.sets("took/days", "7")
+    m.sets("took/by", "tokens")
+    assert m.says("7 days") && m.says("Tokens") && m.says("1.0M")
+}
+
+test "All machines unticks every machine and ticks them all again, keeping the menu open" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    m.on(.Menu(.Machines))
+    assert m.says("All machines") && m.menu == .Some(.Machines)
+    m.on(.TookAll)
+    assert m.took_hubs().is_empty() && m.menu == .Some(.Machines)
+    m.on(.TookAll)
+    assert m.took_hubs().len() == m.took_machines().len() && m.menu == .Some(.Machines)
+}
+
+test "the machine pin is set through Put like the other settings" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "attic" })
+    // What the hub says counts, not a copy held in this browser.
+    let s = m.hubs[0].state.clone() ?? return
+    s.marks = [core.Mark { key: core.set_key(0, "machine_pin"), value: "=den" }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.machine_pins() == ["den"]
+    assert m.out.any({ o => o.path == "mark" && (o.body ?? "").contains("machine_pin") })
+}
+
+test "the machines page keeps pinned ones on top and offers No longer on top" {
+    let m = eaten()?
+    m.out = []
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    let up = m.hubs[0].state.clone() ?? return
+    up.machines = [core.Reached { label: "attic", stand: .Up }, core.Reached { label: "den", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(up)}")
+    m.on(.Put { spot: .Every, key: "machine_pin", value: "den" })
+    let pinned = m.hubs[0].state.clone() ?? return
+    pinned.marks = [core.Mark { key: core.set_key(0, "machine_pin"), value: "=den" }]
+    assert m.feed("0 ${std.json.encode(pinned)}")
+    m.on(.Go(.Settings { tab: "machines" }))
+    let page = read_all(view(m))
+    let unpins = [t.attr("aria-label") ?? "" for t in view(m).all_of("tool") if (t.attr("aria-label") ?? "").contains("No longer on top")]
+    assert unpins.len() == 1
+    let den = (try std.text.find(page, "den")).ok() ?? 999999
+    let attic = (try std.text.find(page, "attic")).ok() ?? 999999
+    assert page.contains("attic") && page.contains("den") && den < attic
+}
+
+test "cache savings over two machines are exact where each is known and partial when one is not" {
+    let m = eaten()?
+    assert m.feed("attic/0 ${std.json.encode(state(["attic"]))}")
+    let s = m.hubs[0].state.clone() ?? return
+    s.machines = [core.Reached { label: "attic", stand: .Up }]
+    assert m.feed("0 ${std.json.encode(s)}")
+    let exact = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    exact.saved_known = exact.kept
+    let unknown = eats(m, 0, "claude", "opus", 1.0, 1000, 1000)
+    let attic = m.room("attic/1") ?? return
+    m.rooms[0].took = [exact.clone()]
+    m.rooms[attic].took = [unknown.clone()]
+    assert m.says("(partial)") && !m.says("Unavailable")
+    // Unchecking the machine with the unpublished rate leaves the exact savings.
+    m.on(.TookHub { label: "attic", on: false })
+    assert !m.says("(partial)") && m.says("$$0.50")
+}
+
+fn short_scaled(text: str) -> u64 {
+    if text.ends_with("M") {
+        let body = (text[..text.len() - 1]).clone()
+        let p = body.split(".")
+        let whole = std.text.parse_u64(p[0]) ?? 0
+        let frac = if p.len() > 1 { std.text.parse_u64(p[1]) ?? 0 } else { 0 }
+        return whole * 1_000_000 + frac * 100_000
+    }
+    if text.ends_with("k") { return (std.text.parse_u64(text[..text.len() - 1]) ?? 0) * 1000 }
+    std.text.parse_u64(text) ?? 0
+}
+
+test "short numbers never show four digits before their unit and stay in order" {
+    verify.property(name: "short numbers", trials: 2000) { mut t =>
+        let n = if t.pick(2) == 0 { t.pick(1_000_000) } else { t.pick(1_000_000_000) }
+        let text = short(n)
+        let digits = if text.ends_with("M") || text.ends_with("k") { (text[..text.len() - 1]).clone() } else { text.clone() }
+        let first = if digits.contains(".") { (digits.split("."))[0].clone() } else { digits.clone() }
+        if first.len() > 3 { return false }
+        let later = n + t.pick(1000)
+        let step = if n < 1000 { 1u64 } else if n < 1_000_000 { 1000 } else { 100_000 }
+        short_scaled(text) <= n && n - short_scaled(text) < step && short_scaled(short(later)) >= short_scaled(text)
+    }
 }

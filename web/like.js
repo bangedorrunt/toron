@@ -94,6 +94,24 @@ export function likes(root, app, tell) {
       focus_part = part
       to.focus({ preventScroll: true })
     },
+    'see row chip'() {
+      const row = document.querySelector('.chip.lifted, .chip.on')
+      const to = row?.querySelector('[data-row-chip]')
+      if (!to) return
+      to.scrollIntoView({ block: 'nearest' })
+      to.focus({ preventScroll: true })
+    },
+    'see settings search'() { const f = document.querySelector('.seek input'); f?.focus(); f?.select() },
+    'see settings search mark'() { document.querySelector('.sift .sift-on')?.scrollIntoView({ block: 'nearest' }) },
+    'see setting'(target) {
+      const to = [...document.querySelectorAll('[data-target]')].find(n => n.dataset.target === target)
+      if (!to) return
+      to.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      to.classList.remove('sift-pulse')
+      void to.offsetWidth
+      to.classList.add('sift-pulse')
+      setTimeout(() => to.classList.remove('sift-pulse'), 1400)
+    },
     closed(what) {
       if (what !== 'panel' || !panelFocus?.isConnected) return
       panelFocus.focus({ preventScroll: true })

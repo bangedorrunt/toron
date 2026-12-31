@@ -1,0 +1,124 @@
+/// The parts of a thread row, in lanes, kept and drawn the same in the list and in the settings preview.
+namespace app
+
+fn row_at_of(hay: str, needle: str) -> u64 { (try std.text.find(hay, needle)).ok() ?? 999999 }
+
+test "a layout is kept and drawn in the list as in the preview" {
+    let m = some_threads(["One", "Two"])?
+    let custom = "top:age,project|middle:title:wrap|bottom:machine,captain|hidden:model,changes"
+    m.on(.Put { spot: .Here, key: "parts", value: custom.clone() })
+    let s = m.hubs[0].state.clone() ?? return
+    assert m.feed("0 ${std.json.encode(s)}")
+    assert m.pref("parts") == custom
+    let list = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
+    assert row_at_of(list, "1 min") < row_at_of(list, "lantern")
+    assert row_at_of(list, "lantern") < row_at_of(list, "One")
+    assert row_at_of(list, "One") < row_at_of(list, "ada")
+    assert !list.contains("opus")
+    m.on(.Go(.Settings { tab: "general" }))
+    let preview_el = view(m).all_of("preview")[0].clone()
+    let preview = read_all(.El(preview_el))
+    assert row_at_of(preview, "5 min") < row_at_of(preview, "Studio")
+    assert row_at_of(preview, "Studio") < row_at_of(preview, "A thread in the list")
+    assert row_at_of(preview, "A thread in the list") < row_at_of(preview, "Ada")
+    assert !preview.contains("Opus")
+}
+
+test "keys lift, move a part and say where it went" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.RowPick { key: "project" })
+    let chips = view(m).all_of("chip-go")
+    assert chips.any({ e => e.on.any({ n => n.0 == "rowspace" }) })
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "project" && m.call == "Picked up Project."
+    assert m.key("ArrowDown") == .Some(.RowMove { key: "project", lane: "middle", at: 0 })
+    m.on(m.key("ArrowDown") ?? return)
+    assert m.call == "Project, Middle, 1 of 2"
+    assert m.row_layout().middle.any({ t => t.id == "project" })
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "" && m.call == "Dropped Project."
+}
+
+test "Escape puts a lifted part back as it was" {
+    let m = some_threads(["One"])?
+    let was = m.row_layout()
+    m.on(.RowPick { key: "project" })
+    m.on(.RowSpace { key: "project" })
+    m.on(.RowMove { key: "project", lane: "middle", at: 0 })
+    assert m.row_layout() != was
+    assert m.key("Escape") == .Some(.RowBack)
+    m.on(.RowBack)
+    assert m.row_layout() == was && m.row_lift == ""
+}
+
+test "what does not parse is the default" {
+    let m = some_threads(["One"])?
+    for bad in ["model,age", "top:bogus|middle:title|bottom:captain,machine|hidden:model,changes,age", "top:project,age|odd:title|bottom:captain,machine|hidden:model,changes", "nonsense"] {
+        m.on(.Put { spot: .Here, key: "parts", value: bad.clone() })
+        assert m.row_layout() == row_default()
+        assert read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>())).contains("lantern")
+    }
+}
+
+test "the title stays in the row and cannot be hidden" {
+    let m = some_threads(["One"])?
+    m.on(.RowMove { key: "title", lane: "hidden", at: 0 })
+    m.on(.RowAct { key: "title", what: "hidden" })
+    assert !m.row_layout().hidden.any({ t => t.id == "title" })
+    assert m.row_layout().middle.any({ t => t.id == "title" })
+    assert read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>())).contains("One")
+}
+
+test "every made-up layout is kept, with its order, forms and spacers" {
+    verify.property(name: "row layout", trials: 600) { mut t =>
+        let l = RowLayout { top: [], middle: [], bottom: [], hidden: [] }
+        for (id, _, _) in ROW_ITEMS {
+            if id == "space" { continue }
+            let form = if id == "project" { ["wide", "compact"][t.pick(2)] } else if id == "title" { ["truncate", "wrap"][t.pick(2)] } else { "" }
+            let lane = LANES[if id == "title" { t.pick(3) } else { t.pick(4) }].0
+            l.append(lane.clone(), RowToken { id: id.clone(), form: form.clone(), key: id.clone() })
+        }
+        for _ in 0..t.pick(7) { l.append(LANES[t.pick(3)].0, RowToken { id: "space", key: "" }) }
+        let l = row_renumber(l)
+        row_parse(row_encode(l)) == l
+    }
+    let m = some_threads(["One"])?
+    m.on(.Put { spot: .Here, key: "parts", value: "top:project:compact,age,space|middle:title:wrap|bottom:captain,machine,model,changes|hidden:" })
+    assert m.row_layout() == row_parse(m.pref("parts"))
+    assert m.pref("parts").contains("project:compact") && m.pref("parts").contains("title:wrap")
+    let list = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
+    assert !list.contains("lantern") && view(m).all_of("t wrap").len() >= 1
+    m.on(.Go(.Settings { tab: "general" }))
+    assert view(m).all_of("t wrap").len() >= 1
+    assert view(m).all_of("chip-go").any({ e => e.attr("aria-label") == .Some("Move Project, 1 of 3") })
+}
+
+test "the phone menu sets the form it names and the chip says the lane's length" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    m.on(.RowAct { key: "title", what: "form:wrap" })
+    m.on(.RowAct { key: "title", what: "form:wrap" })
+    let (_, _, titled) = row_find(m.row_layout(), "title") ?? return
+    assert titled.form == "wrap"
+    m.on(.RowAct { key: "project", what: "form:compact" })
+    let (_, _, projected) = row_find(m.row_layout(), "project") ?? return
+    assert projected.form == "compact"
+    assert view(m).all_of("chip-go").any({ e => e.attr("aria-label") == .Some("Move Project, 1 of 1") })
+    m.on(.Put { spot: .Here, key: "parts", value: "top:age,project,space,space,space|middle:title|bottom:captain,machine,model,changes|hidden:" })
+    assert view(m).all_of("chip-go").any({ e => e.attr("aria-label") == .Some("Move Project, 2 of 5") })
+}
+
+test "Space lifts only the chip it is pressed on, and leaving settings ends the lift" {
+    let m = some_threads(["One"])?
+    m.on(.Go(.Settings { tab: "general" }))
+    assert m.key(" ") == .None
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "project"
+    m.on(.RowSpace { key: "" })
+    assert m.row_lift == ""
+    m.on(.RowSpace { key: "project" })
+    assert m.row_lift == "project"
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
+    assert m.row_lift == ""
+}

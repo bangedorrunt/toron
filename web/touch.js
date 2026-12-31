@@ -375,6 +375,43 @@ export function moves(root, app) {
     setTimeout(() => removeEventListener('click', stop, true), 100)
   }, true)
 
+  // ---- the parts of a thread row in settings move by dragging
+  root.addEventListener('pointerdown', ev => {
+    const chip = ev.target.closest?.('[data-row-chip]')
+    if (!chip || ev.button || ev.target.closest?.('[data-row-form], .chip-move')) return
+    ev.preventDefault()
+    const mark = document.createElement('span')
+    mark.className = 'row-insert'
+    const over = new AbortController(), signal = over.signal
+    let lane = null, at = 0
+    chip.classList.add('dragging')
+    const move = m => {
+      const to = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('[data-row-lane]')
+      mark.remove()
+      if (!to) { lane = null; return }
+      lane = to.dataset.rowLane
+      const chips = [...to.querySelectorAll('[data-row-chip]')].filter(n => n !== chip)
+      at = 0
+      for (const c of chips) {
+        const b = c.getBoundingClientRect()
+        if (m.clientY < b.top || (m.clientY <= b.bottom && m.clientX < (b.left + b.right) / 2)) break
+        at++
+      }
+      to.querySelector('.row-lane-chips')?.insertBefore(mark, chips[at] ?? null)
+    }
+    const end = (cancelled = false) => {
+      over.abort()
+      chip.classList.remove('dragging')
+      mark.remove()
+      if (!cancelled && lane) app.event('rowdrop', chip, lane + ':' + at)
+    }
+    const escape = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); end(true) } }
+    addEventListener('pointermove', move, { signal })
+    addEventListener('pointerup', () => end(false), { signal })
+    addEventListener('pointercancel', () => end(true), { signal })
+    addEventListener('keydown', escape, { capture: true, signal })
+  })
+
   // The first page stands there; only what comes later moves in.
   document.body.classList.add('still')
   setTimeout(() => document.body.classList.remove('still'), 700)

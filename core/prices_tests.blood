@@ -44,3 +44,62 @@ test "a folded name twice, an alias and a null tier key keep t3code's price" {
     q.learn(std.json.Value.parse(core.shortened(gone))?)
     assert q.cost(core.Use { model: "gpt-b", fresh: 10, kept: 0, put: 0, hour: 0, wrote: 1 }).none
 }
+
+@derive(std.Json)
+struct PriceCase { doc: str, own: str, model: str, fresh: u64, kept: u64, put: u64, hour: u64, wrote: u64, paid: str, pace: str, want: str }
+
+/// Twenty price lists with t3code's own answers, printed once by `beside prices`.
+const PRICE_CASES: str = """
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"cache_read_input_token_cost\\": 5e-7, \\"cache_creation_input_token_cost\\": 6e-6}}","","claude-opus-4","1000","500","200","0","400","","","12450000 5000000 250000 1200000 6000000 2250000"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"input_cost_per_token_above_200k_tokens\\": 1e-5}}","","claude-opus-4","150000","60000","0","0","2000","","","2130000000 1500000000 600000000 0 30000000 -"]
+["{\\"gpt-b\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 1e-6, \\"input_cost_per_token_above_200k_tokens\\": null, \\"input_cost_per_token_above_128k_tokens\\": 2e-6}}","","GPT-B ","250000","0","0","0","1","","","250001000 250000000 0 0 1000 -"]
+["{\\"gpt-b\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}, \\"openai/GPT-B \\": {\\"input_cost_per_token\\": 3e-6, \\"output_cost_per_token\\": 4e-6}}","","gpt-b","100","50","10","0","20","","","200000 100000 50000 10000 40000 -"]
+["{\\"gpt-b\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}, \\"gpt-b\\": null}","","gpt-b","100","50","10","0","20","","","none - -"]
+["{\\"claude-a\\": {\\"input_cost_per_token\\": 2e-6, \\"output_cost_per_token\\": 8e-6}, \\"anthropic.claude-a\\": {\\"alias_of\\": \\"claude-a\\"}}","","claude-a","1000","0","0","0","100","","","2800000 2000000 0 0 800000 -"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5}, \\"old-opus\\": {\\"alias_of\\": \\"claude-opus-4\\"}}","","old-opus","100","0","0","0","10","","","650000 500000 0 0 150000 -"]
+["{\\"p/quiet\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}}","p/quiet 0.5 1.5","p/quiet","1000","0","0","0","500","","","1250000 500000 0 0 750000 0"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5}}","","claude-opus-4","1000","0","0","0","100","0.01","","10000000 7692308 0 0 2307692 -"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"provider_specific_entry\\": {\\"fast\\": 2}}}","","claude-opus-4","1000","0","0","0","100","","fast","13000000 10000000 0 0 3000000 -"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"input_cost_per_token_priority\\": 1e-5, \\"output_cost_per_token_priority\\": 3e-5}}","","claude-opus-4","1000","0","0","0","100","","fast","13000000 10000000 0 0 3000000 -"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5, \\"cache_read_input_token_cost\\": 5e-7, \\"cache_creation_input_token_cost_above_1hr\\": 1e-5}}","","claude-opus-4","1000","500","300","100","100","","","8750000 5000000 250000 2000000 1500000 2250000"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5}}","","mystery","1000","0","0","0","100","","","none - -"]
+["{\\"bedrock/opus\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}}","","opus","1000","0","0","0","100","","","none - -"]
+["{\\"bedrock/opus\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}, \\"azure/opus\\": {\\"input_cost_per_token\\": 2e-6, \\"output_cost_per_token\\": 3e-6}}","","opus","1000","0","0","0","100","","","none - -"]
+["{\\"anthropic/opus\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5}, \\"bedrock/opus\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}}","","opus","1000","0","0","0","100","","","none - -"]
+["{}","","claude-opus-4","1000","0","0","0","100","","","none - -"]
+["{\\"openai/GPT-B\\": {\\"input_cost_per_token\\": 2e-6, \\"output_cost_per_token\\": 8e-6}}","","  gpt-b  ","1000","0","0","0","100","","","2800000 2000000 0 0 800000 -"]
+["{\\"a\\": {\\"alias_of\\": \\"missing\\"}, \\"b\\": {\\"input_cost_per_token\\": 1e-6, \\"output_cost_per_token\\": 2e-6}}","","a","1000","0","0","0","100","","","none - -"]
+["{\\"claude-opus-4\\": {\\"input_cost_per_token\\": 5e-6, \\"output_cost_per_token\\": 1.5e-5}}","","claude-opus-4[1m]","1000","0","0","0","100","","","6500000 5000000 0 0 1500000 -"]
+"""
+
+priv fn price_case(l: str) -> Option<PriceCase> {
+    let v = std.json.Value.parse(l) catch { _ => return .None }
+    let .List { items: values } = v else { return .None }
+    .Some(PriceCase {
+        doc: values[0].as_str() ?? "", own: values[1].as_str() ?? "", model: values[2].as_str() ?? "",
+        fresh: std.text.parse_u64(values[3].as_str() ?? "") ?? 0, kept: std.text.parse_u64(values[4].as_str() ?? "") ?? 0,
+        put: std.text.parse_u64(values[5].as_str() ?? "") ?? 0, hour: std.text.parse_u64(values[6].as_str() ?? "") ?? 0,
+        wrote: std.text.parse_u64(values[7].as_str() ?? "") ?? 0, paid: values[8].as_str() ?? "",
+        pace: values[9].as_str() ?? "", want: values[10].as_str() ?? ""
+    })
+}
+
+test "twenty public lists are priced as t3code prices them" {
+    let lines = PRICE_CASES.split("\n")
+    let count = 0u64
+    for l in lines {
+        if l.trim() == "" { continue }
+        let .Some(c) = price_case(l) else { std.test.fail_msg("bad $count: $l"); assert false }
+        let p = core.Prices.of(c.own)
+        p.learn(std.json.decode<std.json.Value>(core.shortened(std.json.decode<std.json.Value>(c.doc) ?? std.json.Value.Null)) ?? std.json.Value.Null)
+        let paid = { let x: Option<f64> = try std.num.parse_f64(c.paid); x }
+        let k = p.cost(core.Use { model: c.model.clone(), fresh: c.fresh, kept: c.kept, put: c.put, hour: c.hour, wrote: c.wrote, paid, pace: c.pace.clone() })
+        let parts = if k.parts is .Some((a, b, x, d)) { "${billionths(a)} ${billionths(b)} ${billionths(x)} ${billionths(d)}" } else { "-" }
+        let got = "${if k.none { "none" } else { billionths(k.sum) }} $parts ${if k.saved is .Some(s) { billionths(s) } else { "-" }}"
+        if got != c.want { std.test.fail_msg("case $count ${c.model}: got=$got want=${c.want}\n${c.doc}") }
+        count += 1
+    }
+    assert count == 20
+}
+
+priv fn billionths(x: f64) -> str { "${(x * 1_000_000_000.0 + 0.5).floor().to_i64()}" }

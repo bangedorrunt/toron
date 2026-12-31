@@ -279,12 +279,15 @@ test "one project or one machine alone shows, and what needs you elsewhere is sa
 test "a row shows the parts that you want, and that its captain is at a limit" {
     let m = some_threads(["One", "Two"])?
     assert m.says("lantern") && m.says("ada")
-    m.on(.Put { spot: .Here, key: "parts", value: "model,age" })
+    m.on(.Put { spot: .Here, key: "parts", value: "top:age|middle:title|bottom:model|hidden:project,captain,machine,changes" })
     let row = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
     assert !row.contains("lantern") && !row.contains("ada") && row.contains(m.model_words("", core.bare(m.w().seats[1].model))) && row.contains("1 min") && row.contains("One")
-    m.on(.Put { spot: .Here, key: "parts", value: "project,captain,machine,model,changes,age" })
+    m.on(.Put { spot: .Here, key: "parts", value: "top:project,age|middle:title|bottom:captain,machine,model,changes|hidden:" })
     let all = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
     assert all.contains("lantern") && all.contains("ada") && all.contains("1 min") && all.contains("One")
+    m.on(.Put { spot: .Here, key: "parts", value: "top:project,age|middle:title|bottom:captain,machine,model,changes|hidden:" })
+    let no_changes = read_all(card(m, m.rooms[0], [0], .Done, "", std.Set.new<str>()))
+    assert !no_changes.contains("+0") && !no_changes.contains("-0")
     m.on(.Go(.Settings { tab: "general" }))
     assert m.says("What a row in the list shows")
     let epoch = m.wakes(1)

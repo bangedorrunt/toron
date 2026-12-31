@@ -1,0 +1,68 @@
+/// The settings search: opened with / or Ctrl/Cmd+F, stepped through by arrows, opened by Enter.
+namespace app
+
+/// The search field in the settings sidebar.
+fn search_in(m: Model) -> El {
+    for n in view(m).all_of("inp") { if n.attr("aria-label") == .Some("Search the settings") { return n.clone() } }
+    view(m).all_of("inp")[0].clone()
+}
+
+test "settings search opens with a key, is a plain list, and says what the arrows stand on" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "" }))
+    assert m.key("/") == .Some(.SettingsSearch) && m.key("mod+f") == .Some(.SettingsSearch)
+    assert search_in(m).attr("role") == .None && search_in(m).attr("aria-label") == .Some("Search the settings")
+    assert view(m).all_of("listbox").is_empty()
+    m.on(.Sift("font"))
+    let hits = view(m).all_of("sift-on")
+    let hand = m.hand.clone()
+    assert hits.len() == 1 && hits[0].attr("aria-current") == .Some("true")
+    assert m.call.contains("Look") && m.call.contains("1 of")
+    m.on(.SiftAlong(1))
+    assert m.call == "Font, in Look, 2 of 5" && m.hand != hand
+    m.on(.SiftAlong(-1))
+    assert m.call.contains("1 of")
+    // Typing does not scroll; only the keys do.
+    let before = m.hand.clone()
+    m.on(.Sift("font"))
+    assert m.hand == before
+}
+
+test "a press on a page name in settings search opens the page and lights it up" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "" }))
+    m.on(.Sift("look"))
+    let page: El = view(m).all_of("lab go-to")[0].clone()
+    let target = page.attr("data-target") ?? return
+    let clicks = [msg.clone() for (name, msg) in page.on if name == "click"]
+    assert clicks.len() == 1 && !page.words().is_empty()
+    m.on(clicks[0].clone())
+    assert m.at == .Settings { tab: target.clone(), room: "" } && m.sift == ""
+    assert m.hand == "see setting $target"
+}
+
+test "Enter on a settings search result goes to its setting and signals the highlight" {
+    let m = some_said([("Do it", "Done")])?
+    m.on(.Go(.Settings { tab: "" }))
+    m.on(.Sift("font"))
+    m.on(.SiftAlong(1))
+    assert m.call == "Font, in Look, 2 of 5"
+    m.on(.SiftGo)
+    assert m.at == .Settings { tab: "look", room: "" } && m.sift == "" && m.sift_at == 0
+    assert m.hand == "see setting font"
+    assert view(m).all_of("set").any({ e => e.attr("data-target") == .Some("font") })
+}
+
+test "settings search keys belong to settings and Escape empties before going back" {
+    let m = some_said([("Do it", "Done")])?
+    assert m.key("ArrowDown") != .Some(.SiftAlong(1)) && m.key("Enter") != .Some(.SiftGo)
+    m.on(.Go(.Settings { tab: "" }))
+    m.on(.Sift("font"))
+    assert m.key("ArrowDown") == .Some(.SiftAlong(1))
+    assert m.key("ArrowUp") == .Some(.SiftAlong(-1))
+    assert m.key("Enter") == .Some(.SiftGo)
+    assert m.key("Escape") == .Some(.Sift(""))
+    m.on(.Sift(""))
+    assert m.key("ArrowDown") == .None && m.key("Enter") == .None
+    assert m.key("Escape") == .Some(.Back)
+}

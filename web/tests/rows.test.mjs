@@ -1,0 +1,108 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+
+// A drag of a part of a thread row ends every listener when cancelled: Escape or pointercancel
+// followed by letting go must not drop the part.
+const source = fs.readFileSync(new URL('../touch.js', import.meta.url), 'utf8')
+const moves = new Function(source.replace(/^export /gm, '') + '\nreturn moves')()
+
+function world() {
+  const listeners = new Map()
+  const add = (k, f, opts) => {
+    if (opts?.signal?.aborted) return
+    if (!listeners.has(k)) listeners.set(k, [])
+    listeners.get(k).push({ f, opts })
+    opts?.signal?.addEventListener('abort', () => {
+      const all = listeners.get(k)
+      const at = all.findIndex(x => x.f === f)
+      if (at >= 0) all.splice(at, 1)
+    })
+  }
+  const node = name => ({
+    name, dataset: {}, className: '', children: [], parentNode: null,
+    classList: { add() {}, remove() {} },
+    matches(s) { return s.split(',').some(p => p.trim() === name) },
+    closest(s) {
+      const any = s.split(',').some(p => p.trim() === name)
+      return any ? this : null
+    },
+    querySelector(s) { return s === '.row-lane-chips' ? box : null },
+    querySelectorAll(s) { return s === '[data-row-chip]' ? [other] : [] },
+    insertBefore(x) { this.children.push(x); x.parentNode = this },
+    remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(x => x !== this) },
+    getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 30 }),
+  })
+  const chip = node('[data-row-chip]'), other = node('other-chip'), lane = node('[data-row-lane]')
+  const box = node('.row-lane-chips')
+  lane.dataset.rowLane = 'middle'
+  const root = {
+    dataset: {}, classList: { contains: () => false, add() {}, remove() {} }, children: [],
+    addEventListener: (k, f, opts) => { if (k === 'pointerdown') add(k, f, opts) },
+    querySelector: () => null, querySelectorAll: () => [],
+  }
+  const events = []
+  const app = { event(name, target, value) { events.push([name, value]); return true } }
+  globalThis.innerWidth = 1440
+  globalThis.requestAnimationFrame = () => 0
+  globalThis.addEventListener = add
+  const body = node('body')
+  body.classList = { add() {}, remove() {} }
+  globalThis.document = {
+    activeElement: null, body, documentElement: { style: { setProperty() {} } },
+    querySelector: () => null, querySelectorAll: () => [], addEventListener() {},
+    createElement: () => node('mark'),
+    elementFromPoint: (x, y) => y === 200 ? lane : null,
+  }
+  globalThis.getComputedStyle = () => ({})
+  globalThis.removeEventListener = () => {}
+  globalThis.performance = { now: () => 0 }
+  moves(root, app)
+  const send = (k, ev = {}) => { for (const { f } of [...(listeners.get(k) ?? [])]) f({ preventDefault() {}, stopPropagation() {}, ...ev }) }
+  let added = 0
+  const start = () => { added = (listeners.get('pointermove') ?? []).length; send('pointerdown', { button: 0, target: chip }) }
+  const over = () => send('pointermove', { clientX: 100, clientY: 200 })
+  const left = () => (listeners.get('pointermove') ?? []).length === added
+  return { events, listeners, start, over, send, left }
+}
+
+test('a drop puts the part in the lane under the pointer', () => {
+  const w = world()
+  w.start()
+  w.over()
+  w.send('pointerup')
+  assert.deepEqual(w.events, [['rowdrop', 'middle:1']])
+  assert.equal(w.left(), true)
+})
+
+test('Escape during a drag takes it back, and letting go afterwards does nothing', () => {
+  const w = world()
+  w.start()
+  w.over()
+  w.send('keydown', { key: 'Escape' })
+  w.send('pointerup')
+  assert.deepEqual(w.events, [])
+  assert.equal(w.left(), true)
+})
+
+test('a cancelled touch leaves no listener for the next tap', () => {
+  const w = world()
+  w.start()
+  w.over()
+  w.send('pointercancel')
+  w.send('pointerup')
+  assert.deepEqual(w.events, [])
+  assert.equal(w.left(), true)
+})
+
+test('letting go first, then Escape or cancel, drops once and leaves nothing on', () => {
+  for (const after of ['keydown', 'pointercancel']) {
+    const w = world()
+    w.start()
+    w.over()
+    w.send('pointerup')
+    w.send(after, { key: 'Escape' })
+    assert.deepEqual(w.events, [['rowdrop', 'middle:1']])
+    assert.equal(w.left(), true)
+  }
+})

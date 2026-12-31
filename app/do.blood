@@ -14,6 +14,10 @@ pub enum Msg {
     Page { by: i64 }
     /// Find inside a rendered Markdown file preview.
     FileFind { text: str }
+    /// Include or leave out one machine's usage for now.
+    TookHub { label: str, on: bool }
+    /// Tick or untick every machine in usage.
+    TookAll
     FileAlong { by: i64 }
     Shut
     Draft { to: To, text: str, at: u64 = 0 }
@@ -188,6 +192,29 @@ pub enum Msg {
     Took { slot: Slot, on: str }
     Rail { harness: str }
     Sift { text: str }
+    /// Choose a part of a thread row in the layout editor.
+    RowPick { key: str }
+    /// Space on the focused part: lift, or drop it again; Escape puts it back.
+    RowSpace { key: str }
+    RowBack
+    /// Set a part's form from the phone menu.
+    RowFormSet { key: str, form: str }
+    /// Move a part with the arrows, or drop it where the pointer let it go.
+    RowMove { key: str, lane: str, at: u64 }
+    RowDrop { key: str, drop: str }
+    /// An action from the menu on a part (on a phone).
+    RowAct { key: str, what: str }
+    /// Step a part through the forms it may take, add a space, or reset the row.
+    RowForm { key: str }
+    RowAddSpace
+    RowReset
+    /// Open and select the settings search field.
+    SettingsSearch
+    /// Step through the settings search results, or open the one you are at.
+    SiftAlong { by: i64 }
+    /// Open the page and light up the setting a search result stands on.
+    SiftOpen { tab: str, target: str }
+    SiftGo
     /// Waits for a key for a command, and the key that came.
     Hear { id: str }
     Heard { key: str }
@@ -286,7 +313,7 @@ pub enum Msg {
 }
 
 @derive(Eq, Copy)
-pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside }
+pub enum Menu { Thread, List, Who, Runs, Effort, Crew, Later, Acts, Aside, Machines }
 
 /// What a dialog is about.
 @derive(Eq)
@@ -448,7 +475,7 @@ fn Model.go(mut m: Model, move place: Place) {
     m.line = .None
     m.within = .None
     m.hears = .None
-    if !(m.at is .Settings { .. }) || !same { m.sift = "" }
+    if !(m.at is .Settings { .. }) || !same { m.sift = ""; m.row_lift = ""; m.row_was = "" }
     if same { return }
     m.word = ""
     m.one = .None
@@ -572,6 +599,38 @@ fn Room.heir(r: Room, t: Vec<u64>) -> Option<u64> {
     if r.captain_of(t) is .Some(s) { return .Some(s) }
     let all = r.captains()
     if all.is_empty() { .None } else { .Some(all[0]) }
+}
+
+/// The one thing that covers the page at a time.
+pub enum Cover { None, Heard { id: str }, Menu { menu: Menu }, Dialog { dialog: Dialog }, Find { find: Find }, Chosen { at: Place }, Switcher { at: Place } }
+
+pub fn Model.covered(m: Model) -> Cover {
+    if m.hears is .Some(id) { return .Heard { id: id.clone() } }
+    if m.dialog is .Some(d) { return .Dialog { dialog: d.clone() } }
+    if m.recent_shown { return .Switcher { at: m.recent_at.clone() ?? Place.Home { room: "", seat: 0 } } }
+    if m.recent_at is .Some(at) { return .Chosen { at: at.clone() } }
+    if m.find is .Some(f) { return .Find { find: f.clone() } }
+    if m.menu is .Some(what) { return .Menu { menu: what.clone() } }
+    .None
+}
+
+/// Opening one thing shuts everything else that covers the page.
+pub fn Model.uncover(mut m: Model, move what: Cover) {
+    m.menu = .None
+    m.dialog = .None
+    m.find = .None
+    m.hears = .None
+    m.recent_at = .None
+    m.recent_shown = false
+    match move what {
+        .None => {}
+        .Heard(id) => m.hears = .Some(id)
+        .Menu(menu) => m.menu = .Some(menu)
+        .Dialog(dialog) => m.dialog = .Some(dialog)
+        .Find(find) => m.find = .Some(find)
+        .Chosen(at) => { m.recent_at = .Some(at) }
+        .Switcher(at) => { m.recent_at = .Some(at); m.recent_shown = true }
+    }
 }
 
 pub fn Model.on(mut m: Model, move msg: Msg) {
@@ -735,6 +794,14 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.notes_it(r.hub, "${r.id}/${t[0]}", "${if on { "away" } else { "kept" }} ${t[t.len() - 1]}", if on { "Put away" } else { "" })
             if on { m.after_park(room.clone(), ask) }
         }
+        .TookHub { label, on } => {
+            m.took_off.retain({ x => x != label.clone() })
+            if !on { m.took_off.push(label.clone()) }
+        }
+        .TookAll => {
+            let all = m.took_machines()
+            m.took_off = if m.took_hubs().len() == all.len() { all } else { [] }
+        }
         .Panel => { m.chose(); m.panel = !m.panel; m.full = false; m.hands(if m.panel { "opened panel" } else { "closed panel" }) }
         .Side(tab) => { m.chose(); m.tab = tab; m.one = .None; m.panel = true; if tab == .Files { let (room, _) = m.about(); m.loads(room, m.sight.path.clone()) } }
         .One(ask) => { m.chose(); m.one = ask; m.tab = .Crew; m.panel = true }
@@ -823,8 +890,8 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             m.line = .None
             m.did(Undone { what: "It goes with your next words", until: 0 })
         }
-        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.menu = if m.menu == .Some(what) { .None } else { .Some(what) } }
-        .Row(place) => { m.rest = .None; m.row = .Some(place); m.menu = .Some(.Thread) }
+        .Menu(what) => { if what != .Later { m.row = .None }; if what is .Aside { m.by = 0 }; m.uncover(if m.menu == .Some(what) { .None } else { .Menu(what) }) }
+        .Row(place) => { m.rest = .None; m.row = .Some(place.clone()); m.uncover(.Menu(.Thread)) }
         .Over(place) => if m.menu is .None { m.rest = place }
         .TakeBack => m.takes_back()
         // Begun from a row's menu, a press on another takes that one too: a finger has no other key to hold.
@@ -880,7 +947,7 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Open(text) => if linked(text) is .Some(p) { m.go(p) }
         .Runs(slot) => {
             let (hub, _, _) = m.slot(slot)
-            m.menu = .Some(.Runs)
+            m.uncover(.Menu(.Runs))
             m.slot = .Some(slot)
             m.sift = ""
             m.rail = ""
@@ -908,8 +975,106 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
             }
         }
         .Rail(harness) => { m.rail = harness.clone(); m.sift = ""; m.call = harness_name(harness) }
-        .Sift(text) => m.sift = text
-        .Hear(id) => m.hears = if m.hears == .Some(id.clone()) { .None } else { .Some(id) }
+        .RowPick { key } => { m.row_at = key.clone(); m.hands("see row chip") }
+        .RowSpace { key } => {
+            if m.row_lift == key {
+                m.call = "Dropped ${row_name_of(m.row_layout(), key.clone())}."
+                m.row_lift = ""
+                m.row_was = ""
+            } else if row_find(m.row_layout(), key.clone()) is .Some(_) {
+                m.row_lift = key.clone()
+                m.row_at = key.clone()
+                m.row_was = row_encode(m.row_layout())
+                m.call = "Picked up ${row_name_of(m.row_layout(), key.clone())}."
+                m.hands("see row chip")
+            } else { m.row_lift = ""; m.row_was = "" }
+        }
+        .RowFormSet { key, form } => {
+            let next = row_form_set(m.row_layout(), key.clone(), form.clone())
+            if next != m.row_layout() {
+                m.on(.Put { spot: .Here, key: "parts", value: row_encode(next) })
+                m.row_at = key.clone()
+                m.call = "Shown as ${row_form_name(form)}."
+                m.hands("see row chip")
+            }
+        }
+        .RowBack => {
+            m.on(.Put { spot: .Here, key: "parts", value: m.row_was.clone() })
+            m.row_lift = ""
+            m.row_was = ""
+            m.call = "Put ${row_name_of(m.row_layout(), m.row_at.clone())} back."
+            m.hands("see row chip")
+        }
+        .RowMove { key, lane, at } => m.row_put(key, lane, at)
+        .RowDrop { key, drop } => {
+            let parts = drop.split(":")
+            if parts.len() == 2 { m.row_put(key, parts[0].clone(), std.text.parse_u64(parts[1]) ?? 0) }
+        }
+        .RowAct { key, what } => {
+            let l = m.row_layout()
+            if row_find(l.clone(), key.clone()) is .Some((lane, at, _)) {
+                if what.starts_with("form:") { m.on(.RowFormSet { key, form: what["form:".len()..].clone() }) }
+                else if what == "earlier" && at > 0 { m.on(.RowMove { key, lane, at: at - 1 }) }
+                else if what == "later" { m.on(.RowMove { key, lane, at: at + 1 }) }
+                else if LANES.any({ x => x.0 == what.clone() }) { m.on(.RowMove { key: key.clone(), lane: what.clone(), at: l.lane(what).len() }) }
+            }
+        }
+        .RowForm { key } => {
+            let l = m.row_layout()
+            if row_find(l.clone(), key.clone()) is .Some((_, _, tok)) {
+                let forms = row_forms(tok.id.clone())
+                if forms.len() > 1 {
+                    let at: u64 = 0
+                    for i in 0..forms.len() { if forms[i] == tok.form { at = i } }
+                    let form = forms[(at + 1) % forms.len()].clone()
+                    m.on(.Put { spot: .Here, key: "parts", value: row_encode(row_form_set(l, key.clone(), form.clone())) })
+                    m.row_at = key.clone()
+                    m.call = "Shown as ${row_form_name(form)}."
+                    m.hands("see row chip")
+                }
+            }
+        }
+        .RowAddSpace => {
+            let (next, key) = row_space(m.row_layout())
+            if key != "" {
+                m.on(.Put { spot: .Here, key: "parts", value: row_encode(next) })
+                m.row_at = key
+                m.call = "Spacer added."
+                m.hands("see row chip")
+            }
+        }
+        .RowReset => {
+            m.on(.Put { spot: .Here, key: "parts", value: row_encode(row_default()) })
+            m.row_at = ""
+            m.row_lift = ""
+            m.row_was = ""
+            m.call = "Thread rows back as they were."
+        }
+        .SettingsSearch => { m.go(.Settings { tab: "", room: "" }); m.hands("see settings search") }
+        .Sift(text) => { m.sift = text; m.sift_at = 0; m.call = m.sift_say() }
+        .SiftAlong(by) => {
+            let rows = m.sift_rows()
+            if !rows.is_empty() {
+                let len = rows.len().to_i64()
+                m.sift_at = (((m.sift_at.to_i64() + by) % len + len) % len).to_u64()
+                m.call = m.sift_say()
+                m.hands("see settings search mark")
+            }
+        }
+        .SiftOpen { tab, target } => {
+            m.sift = ""
+            m.sift_at = 0
+            m.go(.Settings { tab: tab.clone(), room: "" })
+            m.hands("see setting $target")
+        }
+        .SiftGo => {
+            let rows = m.sift_rows()
+            if m.sift_at < rows.len() {
+                let (tab, _, target) = rows[m.sift_at].clone()
+                m.on(.SiftOpen { tab, target })
+            }
+        }
+        .Hear(id) => m.uncover(if m.hears == .Some(id.clone()) { Cover.None } else { .Heard(id) })
         .Heard(key) => {
             let id = m.hears.clone() ?? return
             m.hears = .None
@@ -1027,11 +1192,11 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .GiveKey { room, name, value } => if value.trim() != "" { m.send("${m.room_of(room).base()}/key/$name", .Some(value.trim()), .Key { room }) }
         .DropKey { room, name } => m.send("${m.room_of(room).base()}/key/$name", .Some(""), .Key { room })
         .Way(open) => m.wish("", .Way(.Some(open)))
-        .Find => if m.find is .None { m.menu = .None; m.dialog = .None; m.find = .Some(Find.over(m, "")); m.files_of() } else { m.find = .None }
+        .Find => if m.find is .None { m.uncover(.Find(Find.over(m, ""))); m.files_of() } else { m.uncover(.None) }
         .Seek(text) => m.seek(text)
-        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.aim = .Naming(to.clone()); next.at = at; m.find = .Some(next) }
-        .Slash(to) => { m.files_of(); m.find = .Some(Find.doing(m, to, "")) }
-        .Dollar { to, at, q } => { m.files_of(); m.find = .Some(Find.skills(m, to, q, at)) }
+        .Mention { to, at } => { m.files_of(); let next = Find.over(m, ""); next.aim = .Naming(to.clone()); next.at = at; m.uncover(.Find(next)) }
+        .Slash(to) => { m.files_of(); m.uncover(.Find(Find.doing(m, to, ""))) }
+        .Dollar { to, at, q } => { m.files_of(); m.uncover(.Find(Find.skills(m, to, q, at))) }
         .FilesOf => m.files_of()
         .Skill { to, name, at } => {
             let r = m.room_of(m.goes(to.clone()))
@@ -1170,7 +1335,7 @@ priv fn Model.ask(mut m: Model, kind: Asking, hub: str, back: bool) {
         .Phone => { m.invite = .None; m.send("pair", .Some(""), .Invite) }
         _ => {}
     }
-    m.dialog = .Some(d)
+    m.uncover(.Dialog(d))
 }
 
 /// What the main button of a dialog does.
@@ -1334,3 +1499,19 @@ fn Model.gives_back(mut m: Model, room: str, name: str, key: str) {
 
 /// What a key in `text` is called.
 fn key_called(text: str, key: str) -> str { if key_in(text) is .Some(k) && k.value == key { k.name.clone() } else { "API_KEY" } }
+
+/// Move one part of a thread row, save the layout and say what happened.
+fn Model.row_put(mut m: Model, key: str, lane: str, at: u64) {
+    let was = m.row_layout()
+    let (next, gone) = row_move(was.clone(), key.clone(), lane.clone(), at)
+    if next == was { return }
+    let say = row_say(m, key.clone(), gone, lane.clone(), at, next.lane(lane.clone()).len())
+    m.on(.Put { spot: .Here, key: "parts", value: row_encode(next) })
+    m.row_at = if gone { "" } else { key.clone() }
+    m.call = say
+    m.hands("see row chip")
+}
+
+fn row_name_of(l: RowLayout, key: str) -> str {
+    match row_find(l, key) { .Some((_, _, tok)) => row_name(tok.id), .None => "Spacer" }
+}
