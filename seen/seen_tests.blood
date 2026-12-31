@@ -1316,6 +1316,8 @@ test "the parts of a thread row move by drag and by keys, and by menu on a phone
     assert b.measured("return $top")? != before
     let _ = b.calm("document.querySelector('.row-edit')")?
     let _ = b.js("location.reload()")?
+    b.waits("document.getElementById('fill') || document.querySelector('.side .card .top-of')")?
+    let _ = b.js("document.getElementById('fill')?.click()")?
     b.waits("document.querySelector('.side .card .top-of')")?
     assert b.measured("return document.querySelector('.side .card .top-of')?.innerText || ''")? != before
     b.press(named("Settings"))?
