@@ -307,7 +307,11 @@ export function moves(root, app) {
     row: {
       start: d => { shut(d.row); d.wide = d.row.querySelectorAll('.acts button').length * 60 + 6; d.from = shift(d.el)[0] || 0; d.row.classList.remove('snap') },
       move(d, n) { const x = n > 0 ? soft(n, 40) : n < -d.wide ? -d.wide + soft(n + d.wide, 50) : n; d.el.style.translate = x + 'px 0'; d.row.style.setProperty('--shown', Math.min(1, Math.max(0, -x / d.wide))) },
-      end(d, n, speed) { open(d.row, speed < -.3 || (n < -d.wide / 2 && speed < .3) ? d.wide : 0) },
+      end(d, n, speed) {
+        const full = d.row.querySelector('.acts button')
+        if (full && n < -(d.wide + 44)) { open(d.row, 0); return press(full) }
+        open(d.row, speed < -.3 || (n < -d.wide / 2 && speed < .3) ? d.wide : 0)
+      },
     },
   }
   root.addEventListener('pointerdown', ev => {

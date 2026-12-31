@@ -584,13 +584,32 @@ priv fn begun(m: Model) -> Node {
     ])]).keyed("begun")
 }
 
+/// What a swipe button does with a thread, by the action chosen in the phone's settings.
+priv fn swipe_act(m: Model, r: Room, t: Vec<u64>, how: How, mark: str, id: str) -> Node {
+    let room = r.who.clone()
+    let first = t[0]
+    match id {
+        "settle" => if how is .Work {
+            tool("circle-stop", "Stop", .Stop { room, seats: r.seats_of(t) })
+        } else {
+            tool(if mark == "away" { "rotate-ccw" } else { "archive" }, if mark == "away" { "Bring back" } else { "Put away" }, .Away { room, ask: first, on: mark != "away" })
+        }
+        "pin" => {
+            let pin = m.notes(r, first).pin
+            tool("pin", if pin { "No longer on top" } else { "Keep on top" }, .Note { room, ask: first, key: "pin", value: if pin { "" } else { "yes" } })
+        }
+        "copy" => tool("link", "Copy a link to it", .Copy("#thread=$room/$first"))
+        "unread" => tool("mail", "Not seen yet", .Unread { room, ask: first })
+        _ => tool("clock", "Later", .Ask { kind: .Until { room, ask: first }, hub: "", back: false })
+    }
+}
+
 priv fn card(m: Model, r: Room, t: Vec<u64>, how: How, mark: str, chosen: std.Set<str>) -> Node {
     let who = r.who.clone()
     let first = t[0]
     let place = Place.Thread { room: who.clone(), ask: first }
-    let acts: Vec<Node> = []
-    if how is .Work { acts.push(tool("circle-stop", "Stop", .Stop { room: who.clone(), seats: r.seats_of(t) })) }
-    if how is .Done { acts.push(tool(if mark == "away" { "rotate-ccw" } else { "archive" }, if mark == "away" { "Bring back" } else { "Put away" }, .Away { room: who.clone(), ask: first, on: mark != "away" })) }
+    let (full_id, second_id) = swipes_of(m.pref("swipes"))
+    let acts: Vec<Node> = [swipe_act(m, r, t, how, mark, full_id.clone()), swipe_act(m, r, t, how, mark, second_id.clone())]
     let class = "card"
     if m.at == place { class.push(" on") }
     if chosen.contains(row_key(place)) { class.push(" picked") }

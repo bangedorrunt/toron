@@ -1,0 +1,91 @@
+/// What the buttons behind a thread row do when it is swiped on a phone.
+namespace app
+
+priv fn acts_of(m: Model, row: str) -> Vec<El> {
+    for e0 in walk_els(side(m)) {
+        let e = e0.clone()
+        if e.key == row {
+            let out: Vec<El> = []
+            for b0 in walk_els(Node.El(e)) {
+                let b = b0.clone()
+                if b.tag == "button" && b.attr("class") == .Some("tool") { out.push(b) }
+            }
+            return out
+        }
+    }
+    []
+}
+priv fn act_names(m: Model) -> Vec<str> {
+    [b.attr("aria-label") ?? "" for b in acts_of(m, "t1/0")]
+}
+priv fn setting_names(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        let label = e.attr("aria-label") ?? continue
+        if e.tag == "select" || e.tag == "button" { out.push(label.clone()) }
+    }
+    out
+}
+
+test "a phone chooses what a full swipe and the second button do, and puts them back" {
+    let m = some_threads(["One", "Two"])?
+    assert act_names(m) == ["Put away", "Later"]
+    m.on(.Put { spot: .Here, key: "swipe_full", value: "pin" })
+    assert m.pref("swipes") == "pin:snooze" && act_names(m) == ["Keep on top", "Later"]
+    // Taking the second button's action for the full swipe swaps the two.
+    m.on(.Put { spot: .Here, key: "swipe_full", value: "snooze" })
+    assert m.pref("swipes") == "snooze:pin" && act_names(m) == ["Later", "Keep on top"]
+    // The second button cannot be set to what the full swipe already does.
+    m.on(.Put { spot: .Here, key: "swipe_second", value: "snooze" })
+    assert m.pref("swipes") == "snooze:pin"
+    m.on(.Put { spot: .Here, key: "swipe_second", value: "copy" })
+    assert m.pref("swipes") == "snooze:copy" && act_names(m) == ["Later", "Copy a link to it"]
+    m.on(.Put { spot: .Here, key: "swipe_second", value: "unread" })
+    assert m.pref("swipes") == "snooze:unread" && act_names(m) == ["Later", "Not seen yet"]
+    m.on(.Unset { spot: .Here, key: "swipes" })
+    assert m.pref("swipes") == SWIPES_DEFAULT && act_names(m) == ["Put away", "Later"]
+}
+
+test "the swipe actions are named in the settings, with a way back once changed" {
+    let m = started()?
+    m.on(.Go(.Settings { tab: "phone", room: "" }))
+    assert m.says("Swipe actions") && setting_names(m).any({ x => x == "Full swipe" }) && setting_names(m).any({ x => x == "Second button" })
+    assert !m.says("Reset swipe actions")
+    m.on(.Put { spot: .Here, key: "swipe_full", value: "copy" })
+    assert m.says("Reset swipe actions") && m.says("Copy thread") && m.says("Settle")
+    m.on(.Unset { spot: .Here, key: "swipes" })
+    assert !m.says("Reset swipe actions")
+}
+
+test "the swipe buttons do what they say, for each row on its own" {
+    let m = some_threads(["One", "Two"])?
+    m.on(.Put { spot: .Here, key: "swipe_full", value: "settle" })
+    m.on(.Put { spot: .Here, key: "swipe_second", value: "pin" })
+    m.on(.Away { room: "1", ask: 0, on: true })
+    m.on(.Fold("away"))
+    assert act_names(m) == ["Bring back", "Keep on top"]
+    let acts: Vec<(str, Msg)> = []
+    for b in acts_of(m, "t1/0") {
+        for (name, msg) in b.on.clone() { if name == "click" { acts.push((b.attr("aria-label") ?? "", msg.clone())) } }
+    }
+    assert acts.len() == 2
+    let _ = m.wants()
+    m.on(acts[0].1.clone())
+    assert act_names(m) == ["Put away", "Keep on top"]
+    m.on(acts[1].1.clone())
+    assert m.notes(m.room_of("1"), 0).pin
+    assert act_names(m) == ["Put away", "No longer on top"]
+    // A working thread's Settle stops it instead of putting it away.
+    m.log("1", 4000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Three", after: [] })
+    assert [b.attr("aria-label") ?? "" for b in acts_of(m, "t1/2")] == ["Stop", "Keep on top"]
+}
+
+test "a swipe setting that no longer makes sense falls back to the default pair" {
+    assert swipes_of("settle:snooze") == ("settle", "snooze")
+    assert swipes_of("copy:pin") == ("copy", "pin")
+    assert swipes_of("settle:settle") == ("settle", "snooze")
+    assert swipes_of("bogus:snooze") == ("settle", "snooze")
+    assert swipes_of("settle:bogus") == ("settle", "snooze")
+    assert swipes_of("") == ("settle", "snooze")
+}

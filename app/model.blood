@@ -1137,7 +1137,7 @@ fn Model.announces(mut m: Model) {
     let got_status = next_status(m.status_memory, thread_status)
     m.status_memory = .Some(got_status.memory)
     let status = match got_status.announcement { .Some(a) => a.clone(), .None => "" }
-    let got = next_announcement(m.heard, m.pref("announce"), thread_status.status, detail, m.now)
+    let got = next_announcement(m.heard, m.pref("announce"), if thread_status.run_status == "interrupted" || thread_status.run_status == "cancelled" { "working" } else { thread_status.status }, detail, m.now)
     let heard = got.heard.clone()
     let spoken = got.messages.clone()
     let quiet0 = heard.quiet_until

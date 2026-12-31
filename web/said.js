@@ -103,7 +103,7 @@ export function says(root, app) {
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
     else app.event('open', null, '#thread=' + b.dataset.thread)
   }, true)
-  const file_menu = b => { move.pressed(b); app.event('menu', b, b.dataset.file) }
+  const file_menu = b => { move.pressed(b); menu_was = b; app.event('menu', b, b.dataset.file) }
   root.addEventListener('contextmenu', ev => {
     const b = ev.target.closest?.('.md .ref[data-file]')
     if (!b) return
@@ -132,9 +132,9 @@ export function says(root, app) {
   app.drawn = () => {
     was?.()
     const menu = root.querySelector('.float')
-    if (menu && !had_menu) menu_was = document.activeElement
+    if (menu && !had_menu && !menu_was) menu_was = document.activeElement
     else if (!menu && had_menu) {
-      if (menu_was?.isConnected && !document.activeElement?.closest?.('.menu')) menu_was.focus({ preventScroll: true })
+      if (menu_was?.isConnected && !root.contains(document.activeElement)) menu_was.focus({ preventScroll: true })
       menu_was = null
     }
     had_menu = !!menu
@@ -252,7 +252,7 @@ export function says(root, app) {
       const oldName = waiting ? label.replace(/^Large:\s*/, '') : showing.alt || showing.getAttribute?.('aria-label') || 'picture.png'
       paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, done: () => { if (waiting) close() }, replace: blob => app.replace?.(clip, blob, oldName) })
     }
-    const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
+    const close = () => { stop_paint(); document.removeEventListener('keydown', enter_to_done, true); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
     const x_ = tool('x', 'Close', close)
     x_.classList.add('shut')
@@ -262,11 +262,20 @@ export function says(root, app) {
     show(0)
     document.body.append(veil)
     x_.focus({ focusVisible: false })
+    // Enter while painting ends the waiting picture, whatever holds the focus.
+    const enter_to_done = ev => {
+      if (ev.key !== 'Enter' || ev.target?.closest?.('input')) return
+      const top = [...document.querySelectorAll('.big')].pop()
+      if (!top || !top.contains(ev.target)) return
+      const go = top.querySelector('.painting [data-paint=done]')
+      if (go) { go.click(); ev.preventDefault(); ev.stopPropagation() }
+    }
+    document.addEventListener('keydown', enter_to_done, true)
     veil.onkeydown = ev => {
       ev.stopPropagation()
       if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
       if (paint) {
-        if (ev.key === 'Enter' && !document.activeElement?.closest?.('button')) { paint.done(); ev.preventDefault(); return }
+        if (ev.key === 'Enter' && ev.target?.tagName !== 'BUTTON' && !ev.target?.closest?.('input')) { paint.done(); ev.preventDefault(); return }
         if (paint.key(ev)) ev.preventDefault()
         return
       }

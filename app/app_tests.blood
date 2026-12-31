@@ -715,6 +715,15 @@ test "marks show how they will read while you type, plain words do not" {
     assert view(m).all_of("preview md").len() == 1 && m.says("<code dir=\"ltr\">code</code>")
 }
 
+test "the preview shows marks and keeps what agents write as words" {
+    let m = started()?
+    let text = "# Head\n\n- [x] a task\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[link](https://x.org/a)\n\n<script>alert(1)</script>"
+    m.on(.Draft { to: .New, text })
+    let h = read_all(view(m))
+    assert h.contains("<h1") && h.contains("checkbox") && h.contains("<table") && h.contains("<a href=\"https://x.org/a\"")
+    assert !h.contains("<script")
+}
+
 test "a phone is let in by a code that runs out" {
     let m = Model {}
     m.now = 1000

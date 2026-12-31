@@ -32,8 +32,9 @@ export function make(node) {
   const [tag, attrs, kids] = node
   const el = document.createElement(tag)
   for (const kid of kids) el.append(make(kid))
-  for (const name in attrs) set(el, name, attrs[name])
-  if ('flow' in attrs) flow(el)
+  // Set `html` last: its entry animation needs every other attribute, notably `flow`, already there.
+  for (const name in attrs) if (name !== 'html') set(el, name, attrs[name])
+  if ('html' in attrs) set(el, 'html', attrs.html)
   return el
 }
 

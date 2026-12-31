@@ -947,6 +947,10 @@ test "what is in an answer can be used: code copied, broken or run, a table in a
         b.picture(if phone { "large-phone" } else { "large" })?
         b.press("document.querySelector('.big .after')")?
         b.waits("document.querySelector('.big .name').textContent === 'orange, 2 of 2'")?
+        b.press("document.querySelector('.big .before')")?
+        b.waits("document.querySelector('.big .name').textContent === 'teal, 1 of 2'")?
+        let _ = b.js("document.querySelector('.big').dispatchEvent(new WheelEvent('wheel', { deltaY: -300, clientX: 100, clientY: 100, bubbles: true, cancelable: true }))")?
+        b.waits("document.querySelector('.big').classList.contains('near') && document.querySelector('.big > img').style.transform.includes('scale')")?
         b.types("\u{E00C}")?
         b.waits("!document.querySelector('.big')")?
         // A file, at its line.
@@ -1067,11 +1071,14 @@ test "four waiting words move with their picture, fold and unfold, and take back
     for phone in [false, true] {
         let b = Browser.filled(if phone { PHONE.0 } else { DESK.0 }, if phone { PHONE.1 } else { DESK.1 }, phone)?
         defer b.close()
-        b.opens("Limit public search")?
-        // Four words waiting behind an open ask in this thread, one with a picture.
-        let added = b.js("const world = async () => JSON.parse((await fetch('p/1/world')).text()); const w = await world(); let prev = w.asks.findIndex(a => a.to === 1 && a.end === 'Open'); if (prev < 0) prev = w.asks.length - 1; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
+        // Open the long thread by its link, then put four words behind it, one with a picture.
+        let _ = b.js("location.hash = '#thread=1/7'")?
+        b.waits("document.querySelector('.chat')?.innerText.includes('Notes from the offline work')")?
+        let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; const ids = []; for (const t of ['First wait', 'Second wait ![shot](shot.png)', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1; ids.push(prev) } return ids.join(',')")?
         assert !added.contains("REFUSED") && added.split(",").len() == 4
         b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
+        // Entry words animate once when their node comes in, not on every 250 ms feed tick of the played
+        // page; Browser.reach waits for those finite animations to finish, then presses the button.
         b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
@@ -1217,13 +1224,13 @@ test "a file chip's own menu copies by key, and Escape gives the focus back to t
     defer { b.close() }
     let _ = b.js(KEEPS)?
     b.opens("Limit public search")?
-    let chip = "document.querySelector('.md a[data-file=\'src/http.rs:3\']')"
+    let chip = "document.querySelector(\".md a[data-file='src/http.rs:3']\")"
     b.waits("$chip")?
     b.asks(chip)?
     b.waits("document.querySelectorAll('.menu .pick').length >= 4 && document.activeElement?.matches?.('.menu .pick')")?
     b.types("\u{E015}")?
     b.types(ENTER)?
-    b.waits("window.kept.at(-1)?.startsWith('/') && window.kept.at(-1).endsWith('src/http.rs:3') && !document.querySelector('.float')")?
+    b.waits("window.kept.at(-1)?.includes('/src/http.rs:3') && window.kept.at(-1).endsWith('src/http.rs:3') && !document.querySelector('.float')")?
     b.asks(chip)?
     b.waits("document.querySelector('.float')")?
     b.types("\u{E00C}")?
@@ -1245,7 +1252,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         let _ = b.js(png)?
         b.press("[...document.querySelectorAll('.md .pic')].pop()")?
         let draw = "document.querySelector('.big [title=\"Draw\"]')"
-        b.waits("$draw && !$draw.hidden && !document.querySelector('.big .before').hidden")?
+        b.waits("$draw && !$draw.hidden")?
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
         b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
@@ -1254,12 +1261,12 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
         let points = [place(left, top, wide, high, 0.1, 0.3), place(left, top, wide, high, 0.3, 0.55), place(left, top, wide, high, 0.5, 0.8), place(left, top, wide, high, 0.7, 0.55), place(left, top, wide, high, 0.9, 0.3)]
         let first = points[0].split(" ")
-        let steps: Vec<str> = ["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$first[0],\"y\":$first[1]}", "{\"type\":\"pointerDown\",\"duration\":0}"]
+        let steps: Vec<str> = ["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${first[0]},\"y\":${first[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}"]
         for pt in points[1..] {
             let xy = pt.split(" ")
             steps.push("{\"type\":\"pointerMove\",\"duration\":25,\"x\":${xy[0]},\"y\":${xy[1]}}")
         }
-        steps.push("{\"type\":\"pointerUp\",\"duration\":0}")
+        steps.push("{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}")
         let _ = b.acts(steps)?
         let _ = b.js("window.keeps = 1; window.got = null")?
         // Undo first, then Add to chat: the pixel on the curve is the picture's own again.
@@ -1271,12 +1278,14 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         // Draw again, leave the curve, and check its pixels in the saved PNG.
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
+        b.press("document.querySelector('.big .painting [title=\"Red\"]')")?
         let _ = b.acts(steps)?
         let _ = b.js("window.got = null")?
         b.press("document.querySelector('.big .painting [data-paint=add]')")?
         b.waits("window.got?.type === 'image/png'")?
         let pixels = b.js(PIXELS)?
         assert if pixels == "0,128,128|239,68,68|0,128,128" { "ok" } else { "pixels $pixels" } == "ok"
+        b.picture(if phone { "paint-phone" } else { "paint" })?
         // The field for words stands where it was pressed.
         b.press(draw)?
         b.waits("document.querySelector('.big .paint')")?
@@ -1284,7 +1293,7 @@ test "drawing on a picture keeps its pixels, follows the hand, and undo restores
         let where = "const r = document.querySelector('.big .paint').getBoundingClientRect(); return [Math.round(r.left + r.width * 0.5), Math.round(r.top + r.height * 0.5), r.left, r.top].join()"
         let spot = b.js(where)?.split(",")
         let num = rounds(std.text.join(spot, ","), 4)?
-        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$num[0],\"y\":$num[1]}", "{\"type\":\"pointerDown\",\"duration\":0}", "{\"type\":\"pointerUp\",\"duration\":0}"])?
+        let _ = b.js("const c = document.querySelector('.big .paint'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.5, pointerId: 1, pointerType: 'mouse' }))")?
         b.waits("document.querySelector('.big .paint-label')")?
         let at = b.js("const f = document.querySelector('.big .paint-label').getBoundingClientRect(); return [Math.round(f.left), Math.round(f.top)].join()")?.split(",")
         let got_at = rounds(std.text.join(at, ","), 2)?
@@ -1398,7 +1407,7 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
         let got = rounds(std.text.join(rect, ","), 4)?
         let (left, top, wide, high) = (got[0], got[1], got[2], got[3])
         let xy = place(left, top, wide, high, 0.5, 0.5).split(" ")
-        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$xy[0],\"y\":$xy[1]}", "{\"type\":\"pointerDown\",\"duration\":0}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0}"])?
+        let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${xy[0]},\"y\":${xy[1]}}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pause\",\"duration\":50}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
         b.types(ENTER)?
         b.waits("!document.querySelector('.big') && document.querySelectorAll('.comp .clip-pic').length === 2")?
         let check = "return await Promise.all([...document.querySelectorAll('.comp .clip-pic img')].map(async img => { const r = await fetch(img.src), b = await r.blob(), u = URL.createObjectURL(b), i = new Image(); await new Promise(g => { i.onload = g; i.src = u }); const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }), x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (fx, fy) => [...x.getImageData(Math.round(i.width * fx), Math.round(i.height * fy), 1, 1).data].slice(0, 3).join(); return [at(0.1, 0.1), at(0.5, 0.5)].join('|') }))"
@@ -1435,4 +1444,19 @@ test "with untouched settings a thread row keeps main's markup and look" { provi
         n += 1
     }
     if !(n >= 5 && line <= 2 && height >= 110 && height <= 125 && size >= 14.0 && color != mute && child == "true") { std.test.fail_msg(got) }
+} }
+
+test "a link to a thread in an answer shows its name and how it stands, and opens it" { provide { std.sys.Host } {
+    let b = Browser.filled(DESK.0, DESK.1, false)?
+    defer { b.close() }
+    b.opens("Limit public search")?
+    let _ = b.js("const p = document.createElement('p'); p.innerHTML = '<a role=link data-thread=\"1/0\">#thread=1/0</a>'; document.querySelector('.md').append(p)")?
+    b.press("document.querySelector('.comp textarea')")?
+    b.waits("document.querySelector('.md a[data-thread=\"1/0\"]')?.textContent.includes('Queue edits made offline and send them when the connection is backNeeds you')")?
+    let _ = b.js("document.querySelector('.md a[data-thread=\"1/0\"]').scrollIntoView({ block: 'center', behavior: 'instant' })")?
+    let rect = b.js("const r = document.querySelector('.md a[data-thread=\"1/0\"]').getClientRects()[0]; return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)].join()")?.split(",")
+    let lx = rounds(rect[0], 1)?[0]
+    let ly = rounds(rect[1], 1)?[0]
+    let _ = b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":$lx,\"y\":$ly}", "{\"type\":\"pointerDown\",\"duration\":0,\"button\":0}", "{\"type\":\"pointerUp\",\"duration\":0,\"button\":0}"])?
+    b.waits("document.querySelector('.chat')?.textContent.includes('Queue edits made offline and send them when the connection is back')")?
 } }

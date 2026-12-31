@@ -73,3 +73,82 @@ test "whatever leads where, everything is there, and no two boxes meet" {
         for i in 0..all.len() { for j in i + 1..all.len() { let (a, b) = (all[i], all[j]); assert "$text ${a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3}" == "$text false" } }
     }
 }
+
+/// Three laws for the letters of a chart: they stay in the picture, they do not lie on each other,
+/// and each stands inside or beside the shape it names.
+priv fn texts_in(svg: str) -> Vec<(i64, i64, str)> {
+    let out: Vec<(i64, i64, str)> = []
+    for part in svg.split("<text")[1..] {
+        let a = std.text.find_from(part, ">", 0) ?? continue
+        let z = std.text.find_from(part, "</text>", a) ?? continue
+        let head = part[..a].clone()
+        let x = at_of(head, "x")
+        let y = at_of(head, "y")
+        let body = part[a + 1..z].clone()
+        if body.trim() != "" { out.push((x, y, body.clone())) }
+    }
+    out
+}
+/// The box a line of text takes, from its anchor and its letters.
+priv fn text_box(svg: str, x: i64, y: i64, body: str) -> (i64, i64, i64, i64) {
+    let wide = body.len().to_i64() * 6
+    let at = std.text.find(svg, ">$body</text>") ?? 0
+    let head_start = std.text.rfind(svg[..at], "<text") ?? at
+    let head_end = std.text.find_from(svg, ">", head_start) ?? at
+    let head = svg[head_start..head_end].clone()
+    let anchor = if head.contains("text-anchor=\"middle\"") { 0u64 } else if head.contains("text-anchor=\"end\"") { 1 } else { 2 }
+    let left = if anchor == 0 { x - wide / 2 } else if anchor == 1 { x - wide } else { x }
+    (left, y - 12, left + wide, y + 2)
+}
+
+priv fn box_of(svg: str) -> (i64, i64, i64, i64) {
+    let vb = std.text.find(svg, "viewBox=\"") ?? return (-1000, -1000, 3000, 3000)
+    let from = vb + 9
+    let end = std.text.find_from(svg, "\"", from) ?? return (-1000, -1000, 3000, 3000)
+    let vb_text = svg[from..end].clone()
+    let n = [std.text.parse_i64(x.trim()) ?? 0 for x in vb_text.split(" ")]
+    (n[0], n[1], n[2], n[3])
+}
+
+test "the letters of every chart stay in the picture and do not lie on each other" {
+    for (name, text) in SAMPLES {
+        if !["pie", "plan", "time", "way", "four", "bars", "mind", "board", "tree"].any({ n => n == name }) { continue }
+        let svg = diagram(text) ?? continue
+        let (vx, vy, vw, vh) = box_of(svg)
+        let all = texts_in(svg)
+        for t in all {
+            let x = t.0
+            let y = t.1
+            let body = t.2.clone()
+            assert "$name $body x=$x -> ${x >= vx && x <= vx + vw}" == "$name $body x=$x -> true"
+            assert "$name $body y=$y -> ${y >= vy && y <= vy + vh}" == "$name $body y=$y -> true"
+        }
+        let parts = [text_box(svg, t.0, t.1, t.2) for t in all]
+        for i in 0..parts.len() {
+            for j in i + 1..parts.len() {
+                let a = parts[i].clone()
+                let b = parts[j].clone()
+                let same_row = a.1 < b.3 && b.1 < a.3
+                let overlap = same_row && a.0 < b.2 && b.0 < a.2
+                assert "$name ${all[i].2} ${all[j].2} ${a.0}..${a.2} / ${b.0}..${b.2} -> $overlap" == "$name ${all[i].2} ${all[j].2} ${a.0}..${a.2} / ${b.0}..${b.2} -> false"
+            }
+        }
+    }
+}
+
+/// A chart's calendar is flow's calendar, and its moments are counted in flow's minutes.
+test "a chart's days and moments agree with flow's own calendar" {
+    for y in 1969i64..2035 {
+        for m in 1i64..13 {
+            for d in [1i64, 15, 28] {
+                let day = flow.day_of(y, m, d)
+                assert "days_to $y $m $d -> ${days_to(y, m, d) == day}" == "days_to $y $m $d -> true"
+                let (yy, mm, dd) = date_of(day)
+                assert "date_of $y $m $d -> ${yy == y && mm == m && dd == d}" == "date_of $y $m $d -> true"
+            }
+        }
+    }
+    let moment = moment_in("2026-01-05 10:30", "YYYY-MM-DD HH:mm") ?? assert false
+    assert "moment -> $moment" == "moment -> ${(flow.day_of(2026, 1, 5) * 1440 + 10 * 60 + 30)}"
+    assert moment_in("2026-13-01 10:30", "YYYY-MM-DD HH:mm") is .None
+}
