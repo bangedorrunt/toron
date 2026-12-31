@@ -56,14 +56,17 @@ fn Model.file_comes(mut m: Model, to: To, said: str) {
     for c in m.fetching {
         if c.id == id { there = c.to.clone(); replaces = c.replaces.clone(); slot = c.order; placed = true }
     }
+    // The place of a file is fixed once, at its first word: what is already attached plus what is ahead in flight.
+    let ahead = 0u64
+    for c in m.fetching { if c.to == there { ahead += 1 } }
+    let first_order = m.files_to(there.clone()).len() + ahead
     m.fetching.retain({ c => c.id != id })
     if part is .Some(part) {
         if marked && replaces is .None {
             let slot: Option<u64> = try std.text.parse_u64(p[2][1..])
             if slot is .Some(i) { let files = m.files_to(there.clone()); if i < files.len() { replaces = .Some(files[i].clone()) } }
         }
-        let order = 0u64
-        for c in m.fetching { if c.to == there { order += 1 } }
+        let order = if placed { slot } else { first_order }
         m.fetching.push(Coming { id, to: there, name: rest, part, replaces, order }); return
     }
     if p[1] == "there" && rest != "" {
