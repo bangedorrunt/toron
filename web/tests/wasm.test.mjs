@@ -50,7 +50,7 @@ test('the built app answers every call the page makes of it', async () => {
   const newer_files = dir => { for (const one of fs.readdirSync(dir, { withFileTypes: true })) {
     const at = dir + '/' + one.name
     if (one.isDirectory()) newer_files(at)
-    else if (one.name.endsWith('.blood') && fs.statSync(at).mtimeMs > built) newer.push(at)
+    else if (one.name.endsWith('.blood') && !one.name.endsWith('_tests.blood') && fs.statSync(at).mtimeMs > built) newer.push(at)
   } }
   for (const dir of ['app', 'core', 'flow']) newer_files(new URL('../../' + dir, import.meta.url).pathname)
   assert.equal(newer.length, 0, 'build it first (tools/build.sh): ' + newer.join(', '))
