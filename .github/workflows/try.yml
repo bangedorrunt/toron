@@ -1,0 +1,39 @@
+# For the side branch only, never on main: the browser tests that try.txt names, at once.
+name: Try
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/try.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood 0.0.19
+        run: |
+          curl --retry 6 --retry-all-errors -fsSLO https://github.com/anomalyco/blood/raw/ac419e1839e623dc3ab6e6618093fe98320bc570/tools/install/install.sh
+          sh install.sh --version 0.0.19 && rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: sudo apt-get update && sudo apt-get install -y clang-20 lld-20
+      - run: |
+          blood pkg fetch
+          blood build daemon -o /tmp/toron &
+          blood build app --cdylib --target wasm32-unknown-unknown -o web/app.wasm && blood build trials -o /tmp/trials && /tmp/trials page /tmp/page.html
+          wait
+        env: { BLOOD_CC: clang-20, BLOOD_WASM_LD: wasm-ld-20 }
+      - run: |
+          git config --global user.name you && git config --global user.email you@localhost
+          mkdir -p /tmp/pictures; bad=0
+          "$CHROMEWEBDRIVER/chromedriver" --port=9515 > /tmp/driver.log 2>&1 &
+          while read -r one; do DRIVER=9515 PAGE=/tmp/page.html PICTURES=/tmp/pictures TORON=/tmp/toron blood test "$one" --timeout 600 < /dev/null || bad=1; done < .github/workflows/try.txt
+          exit $bad
+# 8583896a
