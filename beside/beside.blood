@@ -31,6 +31,9 @@ priv const PIECES: [(str, str); 21] = [
     ("found", "what you look for inside a change")
     ("spoken", "what a formula says in words")
 ]
+/// Parts whose made-up cases look like real secrets to GitHub's guard, so no kept file is written for them.
+/// They stay with t3code where t3code lies (`beside`), and here as made-up cases when the test runs (SHAPES).
+priv const UNKEPT: [str; 1] = ["keys"]
 
 struct Dice { r: std.rand.Rng }
 fn Dice.to(mut d: Dice, n: u64) -> u64 { d.r.below(n) }
@@ -496,7 +499,11 @@ fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std
 pub fn main() -> u8 needs { std.sys.Host } {
     let a: Vec<str> = []
     for x in std.os.args() { a.push(x.clone()) }
-    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); say("beside T3CODE follow [FROM [TO]] [--answered]     names every change in t3code's core or an unjudged folder, and its answer"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.is_empty() { say("beside T3CODE [PIECE] [CASES] [SEED]     from the folder of the repository, with t3code and its packages in the folder T3CODE"); say("beside T3CODE keep [CASES] [PIECE] [EXTRA]     write the cases t3code answered into beside/kept, held by CI without t3code"); say("beside T3CODE follow [FROM [TO]] [--answered]     names every change in t3code's core or an unjudged folder, and its answer"); for (name, about) in PIECES { say("  $name: $about") }; return 1 }
+    if a.len() > 1 && a[1] == "keep" {
+        let kept = keep(a[0], if a.len() > 2 { std.text.parse_u64(a[2]) ?? 20_000 } else { 20_000 }, if a.len() > 3 { a[3].clone() } else { "" }, if a.len() > 4 { a[4].clone() } else { "" }) catch { Broken { why } => { say("keep: $why"); 1 } }
+        return kept
+    }
     if a.len() > 1 && a[1] == "follow" {
         let show_answered = a.any({ x => x == "--answered" })
         let args = a.filter({ x => x != "--answered" })
