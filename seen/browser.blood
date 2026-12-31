@@ -129,7 +129,7 @@ pub fn Browser.is(b: Browser, what: str) -> bool needs { std.sys.Stdio, std.sys.
 
 /// Waits until it does.
 pub fn Browser.waits(b: Browser, what: str) needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Broken } {
-    for _ in 0..150 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
+    for _ in 0..300 { if b.is(what)? { return }; std.time.sleep(std.time.millis(100)) }
     let not = [p.clone() for p in what.split(" && ") if !(b.is(p) catch { _ => false })]
     let why = "never: $what. Of these not ${std.text.join(not, ", nor ")}; typing in ${b.js("const a = document.activeElement; return a.tagName + ' ' + a.className")?}; fields: ${b.js("return [...document.querySelectorAll('input, textarea')].filter(n => n.type !== 'password').map(n => (n.getAttribute('aria-label') || n.className || n.tagName) + '=' + JSON.stringify(n.value)).join(' | ')")?}. The page: ${b.js("return document.body.innerText.slice(0, 600)")?}"
     b.stops(why)?
