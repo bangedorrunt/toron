@@ -63,7 +63,7 @@ button{transition:scale .6s var(--bounce),background-color .2s,color .2s,opacity
 .row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border-radius:14px;min-width:0}.row.on,.card.on{background:var(--fill2)}
 .swipe{position:relative;border-radius:16px;transition:opacity .35s,translate .5s var(--spring),margin .45s var(--spring);margin-top:2px}
 @starting-style{.swipe{opacity:0;translate:0 -10px}}
-.swipe .acts{position:absolute;inset:0 6px 0 auto;display:flex;gap:8px;align-items:center;opacity:var(--shown,0);pointer-events:none}.swipe.slid .acts{pointer-events:auto}
+.swipe .acts{position:absolute;inset:0 6px 0 auto;display:flex;gap:8px;align-items:center;opacity:var(--shown,0);pointer-events:none}.swipe.slid .acts{pointer-events:auto}@media (min-width:701px){.swipe .acts{display:none}.swipe.slid .acts{display:flex}}
 .swipe .acts button{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--fill2);scale:calc(.6 + .4*var(--shown,0))}.swipe .acts button.red{background:var(--bad);color:#fff}
 .card{display:block;width:100%;padding:9px 10px 10px;border-radius:16px;position:relative;touch-action:pan-y}
 .swipe.snap .card{transition:translate .5s var(--spring),scale .6s var(--bounce),background-color .2s}
