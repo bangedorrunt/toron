@@ -38,5 +38,5 @@ test "Claude Code's three ways and GitHub's own way begin with their own words, 
     assert ai.argv == ["claude", "auth", "login", "--claudeai"] && console.argv == ["claude", "auth", "login", "--console"] && sso.argv == ["claude", "auth", "login", "--sso"]
     assert ai.hosts == ["claude.ai", "claude.com", "anthropic.com"] && console.hosts == ai.hosts && sso.hosts == ai.hosts && ai.pastes && console.pastes && sso.pastes
     let .Some(gh) = way_in("github") else { assert false; return }
-    assert gh.argv.contains("--web") && !gh.pastes && way_in("elsewhere") is .None
+    assert gh.argv == ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--skip-ssh-key", "--web"] && gh.hosts == ["github.com"] && !gh.pastes && way_in("elsewhere") is .None
 }

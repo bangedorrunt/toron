@@ -150,6 +150,7 @@ priv fn kept_states() -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env } fails
         out.push(kept_block("50 $name", m.clone()))
     }
     // Charts, formulas, tables and files in an answer.
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
     let _ = m.log("1", 1_798_200_000_000, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: "$$x^2$$\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```mermaid\ngraph TD\n  a-->b\n```\n\n![shot](</h/files/1-shot.png>)" })
     out.push(kept_block("60 answer rich", m.clone()))
     // Each state of a seat as it stands in the list.
