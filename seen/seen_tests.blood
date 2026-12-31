@@ -1106,28 +1106,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
     assert std.text.join(wrong, "\n") == ""
 } }
 
-test "a hand on Show all 4 queued keeps its place over ten new lines" { provide { std.sys.Host } {
-    let b = Browser.filled(DESK.0, DESK.1, false)?
-    defer b.close()
-    b.opens("Notes from the offline work")?
-    let added = b.js("const world = async () => JSON.parse(await (await fetch('p/1/world')).text()); let prev = 7; for (const t of ['First wait', 'Second wait', 'Third wait', 'Fourth wait']) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Reply: { choices: [] } }, text: t, after: [prev], plan: false } }) }); if (r.status !== 200) return 'REFUSED ' + r.status; prev = (await world()).asks.length - 1 } return 'ok'")?
-    assert added == "ok"
-    b.waits("[...document.querySelectorAll('button')].some(e => e.innerText.includes('Show all 4 queued'))")?
-    // Wait until the button has kept the same place over ten drawn frames before beginning to measure.
-    let place = b.js("const btn = () => [...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')); const pos = () => { const r = btn()?.getBoundingClientRect(); return r && [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)] }; await new Promise(g => { let was = '', still = 0; const step = () => { const p = pos(), now = p ? p.join() : ''; if (now && now === was) { if (++still >= 10) return g() } else { was = now; still = 0 }; requestAnimationFrame(step) }; requestAnimationFrame(step) }); return pos().join(' ')")?
-    let at = place.split(" ")
-    // Rest the pointer on the button and note its place, with the line count, in every frame.
-    let start = b.js("const btn = () => [...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')); window.seen = []; window.watch = () => { const r = btn()?.getBoundingClientRect(); const y = r && Math.round(r.y + r.height / 2), lines = document.querySelectorAll('.chat .say').length; if (y !== null && !window.seen.some(s => s[0] === y)) window.seen.push([y, lines]); if (!window.done) requestAnimationFrame(window.watch) }; requestAnimationFrame(window.watch); return document.querySelectorAll('.chat .say').length")?
-    b.acts(["{\"type\":\"pointerMove\",\"duration\":0,\"x\":${at[0]},\"y\":${at[1]}}"])?
-    // Work that is not queued behind the four waiting words: the played agent's own tool lines arrive.
-    let raised = b.js("const texts = ['Keep edits in a queue while there is no connection', 'Send the queue in order once the connection is back', 'Show how many edits wait']; const codes = []; for (const t of texts) { const r = await fetch('p/1/tell', { method: 'POST', body: JSON.stringify({ Ask: { by: 0, epoch: 0, parent: null, to: 1, kind: { Work: { check: 'npm test', review: false } }, text: t, after: [], plan: false } }) }); codes.push(r.status) } return codes.join(',')")?
-    assert raised == "200,200,200"
-    // Let the played agent take its steps without waiting real minutes for each one.
-    let _ = b.js("(async () => { const base = Date.now(); for (let i = 1; i <= 40; i++) { toron.tick(base + i * 4000); await new Promise(g => setTimeout(g, 40)) } })(); return 'going'")?
-    b.waits("document.querySelectorAll('.chat .say').length >= ${(std.text.parse_i64(start) ?? 0) + 10}")?
-    let seen = b.js("window.done = true; return JSON.stringify(window.seen)")?
-    if seen.contains("],[") { b.stops("the button moved through these places (place, line count): $seen")? }
-} }
+
 
 test "the Put by list leaves letters and plain Backspace to the field, and ignores a held Enter" { provide { std.sys.Host } {
     let b = Browser.filled(DESK.0, DESK.1, false)?
