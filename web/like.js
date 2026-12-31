@@ -94,7 +94,7 @@ export function likes(root, app, tell) {
   let moving = null
   const forget = () => { moving = null }
   const was_reply = app.reply.bind(app)
-  app.reply = (id, ok, text) => { if (should_forget(moving, ok)) forget(); return was_reply(id, ok, text) }
+  app.reply = (...a) => { if (should_forget(moving, a[1])) forget(); return was_reply(...a) }
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('button')
     const label = b?.getAttribute('aria-label')

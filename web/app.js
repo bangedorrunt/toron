@@ -382,14 +382,15 @@ export function tell_url(path, once) {
   return base.endsWith('/tell') ? `${base}?once=${once}${query ? '&' + query : ''}` : path
 }
 
-async function ask(app, { id, path, body, once }) {
+export async function ask(app, { id, path, body, once }) {
+  const is_tell = path.split('?')[0].endsWith('/tell')
   const url = tell_url(path, once || [...crypto.getRandomValues(new Uint32Array(3))].join('-'))
   // Words that take longer than a moment are seen on their way.
   if (once) setTimeout(app.clock, 700)
   let res
   // A project that is just coming up answers 503 until it is there. Words of yours are not held on to here: the app
   // keeps them, says that they wait, and has them go again.
-  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : app.up ? 3 : 1 : said || body === null ? 8 : 1); k++) {
+  for (let k = 0; (!res || res.status === 503) && k < (once ? res ? 8 : app.up ? 3 : 1 : is_tell || body === null ? 8 : 1); k++) {
     if (k) await pause(250 * k)
     const stop = new AbortController(), late = once && setTimeout(() => stop.abort(), 8000)
     if (once) under.add(stop)
