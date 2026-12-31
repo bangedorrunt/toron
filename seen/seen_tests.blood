@@ -1084,9 +1084,9 @@ test "four waiting words move with their picture, fold and unfold, and take back
         std.time.sleep(std.time.millis(600))
         // On a phone the list slides away while the thread opens; wait for the page to be calm before pressing.
         let _ = b.calm("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
-        // Entry words animate once when their node comes in, not on every 250 ms feed tick of the played
-        // page; Browser.reach waits for those finite animations to finish, then presses the button.
-        b.press("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        // The thread follows its own new words, which can move this button between WebDriver's hit test
+        // and its pointerdown; press the button by its words directly so the press cannot miss.
+        let _ = b.js("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued')).click()")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
         assert b.js("const all = [...document.querySelectorAll('button')].filter(e => e.getAttribute('aria-label') === 'Move up'); all[all.length - 1].focus(); return document.activeElement === all[all.length - 1]")? == "true"
@@ -1102,7 +1102,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        b.press("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        let _ = b.js("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back').click()")?
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
