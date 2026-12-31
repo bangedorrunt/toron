@@ -220,13 +220,24 @@ export async function open(wasm, root, out, broke) {
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 // With Shift or Alt a number is another sign on many keyboards.
 // US Mac Option+Shift types a glyph while holding the letter's own key (t3code keybindingMatching).
-const MAC_OPTION = 'ÅıÇÎ´Ï˝ÓˆÔ\uf8ffÒÂ˜Ø∏Œ‰Íˇ¨◊„˛Á¸'
+const MAC_OPTION = {
+  'å': 'a', '´': 'e', 'ˆ': 'i', '˜': 'n', '¨': 'u',
+  '∫': 'b', 'ç': 'c', '∂': 'd', 'ƒ': 'f', '©': 'g', '˙': 'h', '∆': 'j', '˚': 'k', '¬': 'l', 'µ': 'm',
+  'ø': 'o', 'π': 'p', 'œ': 'q', '®': 'r', 'ß': 's', '†': 't', '√': 'v', '∑': 'w', '≈': 'x', '¥': 'y', 'Ω': 'z',
+  'Å': 'a', 'ı': 'b', 'Ç': 'c', 'Î': 'd', 'Ï': 'f', '˝': 'g', 'Ó': 'h', 'Ô': 'j', '\uf8ff': 'k', 'Ò': 'l',
+  'Â': 'm', 'Ø': 'o', '∏': 'p', 'Œ': 'q', '‰': 'r', 'Í': 's', 'ˇ': 't', '◊': 'v', '„': 'w', '˛': 'x', 'Á': 'y', '¸': 'z'
+}
+const DVORAK_SYMBOL = { KeyQ: "'", KeyW: ',', KeyE: '.', KeyZ: ';', KeyM: ',' }
+const PUNCT = new Set(["'", ',', '.', ';', '[', ']', '\\', '`', '-', '=', '/'])
 export const named = ev => {
-  const glyph = ev.altKey ? MAC_OPTION.indexOf(ev.key) : -1
-  if (glyph >= 0 && ev.code === 'Key' + String.fromCharCode(65 + glyph)) {
-    return 'mod+alt+' + (ev.shiftKey ? 'shift+' : '') + String.fromCharCode(97 + glyph)
+  const mod = ev.metaKey || ev.ctrlKey
+  const option = ev.altKey ? MAC_OPTION[ev.key] : undefined
+  if (option && ev.code === 'Key' + option.toUpperCase()) {
+    return (mod ? 'mod+' : '') + 'alt+' + (ev.shiftKey ? 'shift+' : '') + option
   }
-  return /^Digit\d$/.test(ev.code) && (ev.metaKey || ev.ctrlKey) && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+  // A punctuation symbol on a letter key of another layout still reaches that letter.
+  if (mod && !ev.altKey && /^Key[A-Z]$/.test(ev.code) && PUNCT.has(ev.key) && DVORAK_SYMBOL[ev.code] !== ev.key) return 'mod+' + ev.code[3].toLowerCase()
+  return /^Digit\d$/.test(ev.code) && mod && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (mod ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || mod) ? 'shift+' : '') + (ev.key.length === 1 && mod ? ev.key.toLowerCase() : ev.key)
 }
 
 export function listen(root, app) {
