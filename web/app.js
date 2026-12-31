@@ -219,7 +219,15 @@ export async function open(wasm, root, out, broke) {
 
 // A key as the app names it: `n`, `mod+k`, `shift+ArrowUp`.
 // With Shift or Alt a number is another sign on many keyboards.
-const named = ev => /^Digit\d$/.test(ev.code) && (ev.metaKey || ev.ctrlKey) && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+// US Mac Option+Shift types a glyph while holding the letter's own key (t3code keybindingMatching).
+const MAC_OPTION = 'ÅıÇÎ´Ï˝ÓˆÔ\uf8ffÒÂ˜Ø∏Œ‰Íˇ¨◊„˛Á¸'
+export const named = ev => {
+  const glyph = ev.altKey ? MAC_OPTION.indexOf(ev.key) : -1
+  if (glyph >= 0 && ev.code === 'Key' + String.fromCharCode(65 + glyph)) {
+    return 'mod+alt+' + (ev.shiftKey ? 'shift+' : '') + String.fromCharCode(97 + glyph)
+  }
+  return /^Digit\d$/.test(ev.code) && (ev.metaKey || ev.ctrlKey) && (ev.shiftKey || ev.altKey) ? 'mod+' + (ev.altKey ? 'alt+' : '') + (ev.shiftKey ? 'shift+' : '') + ev.code[5] : (ev.metaKey || ev.ctrlKey ? 'mod+' : '') + (ev.altKey ? 'alt+' : '') + (ev.shiftKey && (ev.key.length > 1 || ev.metaKey || ev.ctrlKey) ? 'shift+' : '') + (ev.key.length === 1 && (ev.metaKey || ev.ctrlKey) ? ev.key.toLowerCase() : ev.key)
+}
 
 export function listen(root, app) {
   root.addEventListener('click', ev => {
