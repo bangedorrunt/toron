@@ -97,7 +97,7 @@ export function says(root, app) {
   // Before the app: what stands inside of an answer it knows nothing of.
   root.addEventListener('click', ev => {
     const b = ev.target.closest?.('[data-do], [data-file], [data-thread]')
-    if (!b?.closest('.md')) return
+    if (!b?.closest('.md') && !(b.dataset.do === 'large' && b.closest('.clip'))) return
     ev.preventDefault(); ev.stopImmediatePropagation()
     if (b.dataset.do) does[b.dataset.do]?.(b)
     else if (b.dataset.file) app.event('ref', null, b.dataset.file)
@@ -211,8 +211,8 @@ export function says(root, app) {
 
   // ---- a picture as large as it goes
   function large(from) {
-    const all = [...(from.closest('.scroll') ?? root).querySelectorAll('.pic img, .plays:is(video), svg.dia')], veil = document.createElement('div')
-    let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia'))), zoom = 1, x = 0, y = 0, pic
+    const all = [...(from.closest('.scroll, .comp, .clips') ?? root).querySelectorAll('.pic img, .plays:is(video), svg.dia, .clip-pic img')], veil = document.createElement('div')
+    let at = Math.max(0, all.indexOf(from.querySelector('img') ?? from.closest('.drawn')?.querySelector('.dia') ?? from)), zoom = 1, x = 0, y = 0, pic
     veil.className = 'big'; veil.setAttribute('role', 'dialog'); veil.setAttribute('aria-modal', 'true')
     const tool = (icon, name, go) => { const b = Object.assign(document.createElement('button'), { className: 'tool g', title: name, ariaLabel: name, innerHTML: drawn(icon), onclick: go }); return b }
     const place = () => { pic.style.transform = zoom === 1 ? '' : `translate(${x}px, ${y}px) scale(${zoom})`; veil.classList.toggle('near', zoom > 1) }
@@ -241,9 +241,11 @@ export function says(root, app) {
       near(1)
       draw_.hidden = true
       for (const b of arrows()) b.hidden = true
-      const waiting = !!from.closest?.('.comp, .clips')
-      const oldName = all[at].alt || all[at].getAttribute?.('aria-label') || 'picture.png'
-      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, replace: blob => app.replace?.(from, blob, oldName) })
+      const clip = from.closest?.('.clip-pic') ?? from
+      const waiting = !!clip.dataset.clip
+      const label = clip.getAttribute?.('aria-label') ?? ''
+      const oldName = waiting ? label.replace(/^Large:\s*/, '') : all[at].alt || all[at].getAttribute?.('aria-label') || 'picture.png'
+      paint = painter(veil, pic, app, () => { paint = null; draw_.hidden = false; for (const b of arrows()) b.hidden = false }, { waiting, name: oldName, replace: blob => app.replace?.(clip, blob, oldName) })
     }
     const close = () => { stop_paint(); veil.classList.add('out'); setTimeout(() => veil.remove(), 260); from.isConnected && from.focus({ preventScroll: true, focusVisible: false }) }
     const name = Object.assign(document.createElement('div'), { className: 'name' })
@@ -259,7 +261,7 @@ export function says(root, app) {
       ev.stopPropagation()
       if (ev.key === 'Tab') { const n = [...veil.querySelectorAll('button, video')].filter(b => !b.hidden), i = n.indexOf(document.activeElement); n[(i + (ev.shiftKey ? n.length - 1 : 1)) % n.length].focus(); ev.preventDefault(); return }
       if (paint) {
-        if (ev.key === 'Enter' && !document.activeElement?.closest?.('button')) { paint.shut(); ev.preventDefault(); return }
+        if (ev.key === 'Enter' && !document.activeElement?.closest?.('button')) { paint.done(); ev.preventDefault(); return }
         if (paint.key(ev)) ev.preventDefault()
         return
       }

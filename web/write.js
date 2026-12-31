@@ -74,14 +74,12 @@ export function writes(root, app, tell) {
   // A drawn picture takes the place of the one that waits in the box, keeping its own name as PNG.
   app.replace = (from, blob, name) => {
     const field = from?.closest?.('.comp')?.querySelector('textarea')
-    const clip = from?.closest?.('.comp')?.querySelector('.clip[data-clip]')
-    const id = clip?.dataset.clip?.split(' ')[0]
-    if (!field) return app.add?.([new File([blob], name, { type: 'image/png' })])
-    if (id) app.event('file', null, `${id} gone`)
-    const png = name.replace(/\.[^.]+$/, '') + '.png'
-    attach(field, [new File([blob], png, { type: 'image/png' })])
+    const png = /\.[a-z0-9]+$/i.test(name) ? name.replace(/\.[a-z0-9]+$/i, '.png') : 'picture.png'
+    if (!field) return app.add?.([new File([blob], png, { type: 'image/png' })])
+    const at = Number(from.dataset.clipIndex ?? 0)
+    attach(field, [new File([blob], png, { type: 'image/png' })], at)
   }
-  async function attach(field, files) {
+  async function attach(field, files, at) {
     const to = field.closest('.comp').querySelector('[data-attach]').dataset.attach
     for (const given of files) {
       const id = Date.now().toString(36) + nth++, called = (given.name || 'file').replace(/\s+/g, ' ')
@@ -96,7 +94,7 @@ export function writes(root, app, tell) {
         continue
       }
       const file = got.file
-      const go = new XMLHttpRequest(), over = (how, why) => { under.delete(id); app.event('file', null, `${id} ${how}`); if (why) tell(why) }
+      const go = new XMLHttpRequest(), over = (how, why) => { under.delete(id); app.event(at !== undefined && how === 'there ' ? 'fileat' : 'file', null, at !== undefined && how === 'there ' ? `${id} ${how}${at} ${called}` : `${id} ${how}`); if (why) tell(why) }
       let part = 0
       under.set(id, go)
       go.upload.onprogress = ev => { const now = ev.lengthComputable && ev.total ? Math.min(99, Math.floor(100 * ev.loaded / ev.total)) : 0; if (now !== part) app.event('file', null, `${id} ${part = now} ${called}`) }

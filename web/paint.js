@@ -55,7 +55,8 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     else app.add?.([new File([blob], opts.name || 'painted.png', { type: 'image/png' })])
   })
   button('add', 'Add to chat', () => { deliver(); shut() })
-  button('done', 'Done', () => { if (opts.waiting) deliver(); shut() })
+  const done = () => { if (opts.waiting) deliver(); shut() }
+  button('done', 'Done', done)
 
   function mark(m, c = ctx) {
     c.strokeStyle = c.fillStyle = ink(m.color)
@@ -176,5 +177,5 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
   label_size = 20 * scale
   sync()
   redraw()
-  return { shut, key, undo, active: () => true, marks: () => marks, tool: () => tool, color: () => color }
+  return { shut, done, key, undo, active: () => true, marks: () => marks, tool: () => tool, color: () => color }
 }

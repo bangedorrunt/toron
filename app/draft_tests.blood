@@ -252,3 +252,17 @@ test "one level more or less thinking by a key, from its own choice on, and neve
     assert m.w().seats[1].model == "claude:opus#low"
     assert m.key("mod+shift+<") is .None && m.key("mod+shift+>") is .Some(_)
 }
+
+test "a picture that waits under the field opens large by its name, and a drawn one takes its place" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    m.on(.File { to: to.clone(), said: "1 there !p/1/files/first.png" })
+    m.on(.File { to: to.clone(), said: "2 there !p/1/files/second.jpg" })
+    let clips = view(m).all_of("clip-pic")
+    assert clips.len() == 2
+    assert clips[0].attr("aria-label") == .Some("Large: first.png".clone()) && clips[0].attr("data-do") == .Some("large".clone())
+    assert clips[1].attr("data-clip-i") == .Some("1".clone())
+    m.on(.FileAt { to: to.clone(), i: 1, said: "3 there 1 !p/1/files/second.png" })
+    let files = m.kept.drafts[0].files
+    assert files.len() == 2 && files[0] == "!p/1/files/first.png" && files[1] == "!p/1/files/second.png"
+}

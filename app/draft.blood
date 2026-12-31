@@ -70,9 +70,13 @@ fn Model.clips(m: Model, to: To, base: str) -> Vec<Node> {
     let files = m.files_to(to)
     for i in 0..files.len() {
         let (name, at) = spoken(files[i])
-        let kept = at.split("/")
-        let look = if files[i].starts_with("!") { el("img", "", []).with("src", "$base/files/${kept[kept.len() - 1]}").with("alt", "") } else { icon("file") }
-        out.push(el("div", "clip", [look, words("span", "cut", name), tool("x", "Without $name", .Unclip { to: to.clone(), i })]).with("data-clip", files[i].clone()).keyed("clip ${files[i]}"))
+        let raw = if at == "" { name.clone() } else { at.clone() }
+        let pieces = raw.split("/")
+        let called = pieces[pieces.len() - 1].clone()
+        let look = if files[i].starts_with("!") {
+            el("button", "pic clip-pic", [el("img", "", []).with("src", "$base/files/$called").with("alt", "")]).with("aria-label", "Large: $called").with("data-do", "large").with("data-clip", files[i].clone()).with("data-clip-i", "$i")
+        } else { icon("file") }
+        out.push(el("div", "clip", [look, words("span", "cut", called.clone()), tool("x", "Without $called", .Unclip { to: to.clone(), i })]).with("data-clip", files[i].clone()).keyed("clip ${files[i]}"))
     }
     for c in m.fetching {
         if c.to != to { continue }

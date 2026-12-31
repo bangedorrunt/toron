@@ -27,6 +27,8 @@ pub enum Msg {
     Leaf { to: To, by: i64 }
     /// What the page says of a file for that field; and one is left out again.
     File { to: To, said: str }
+    /// A file that takes the place of one already waiting under the field.
+    FileAt { to: To, i: u64, said: str }
     Unclip { to: To, i: u64 }
     /// Takes back what you put by, or lets it go.
     Unstash { to: To, i: u64 }
@@ -594,6 +596,12 @@ pub fn Model.on(mut m: Model, move msg: Msg) {
         .Draft { to, text } => { m.undo = .None; m.set_draft(to, text) }
         .Leaf { to, by } => m.leafs(to, by)
         .File { to, said } => m.file_comes(to, said)
+        .FileAt { to, i, said } => {
+            let parts = said.split(" ")
+            let rest = std.text.join([x.clone() for x in parts[3..]], " ")
+            let files = m.files_to(to.clone())
+            if i < files.len() { let next = files.clone(); next[i] = rest; m.writes(to, m.draft(to), next) }
+        }
         .Unclip { to, i } => m.without(to, i)
         .Unstash { to, i } => m.unstashes(to, i)
         .StashPick(i) => m.by = if m.kept.aside.is_empty() { 0 } else { i % m.kept.aside.len() }
