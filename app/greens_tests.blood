@@ -1,0 +1,131 @@
+/// Cases for the lines that a break in the second sample did not notice.
+namespace app
+
+priv fn press_by_label(mut m: Model, label: str) {
+    for e in walk_els(view(m)) {
+        if e.tag == "button" && e.attr("aria-label") == .Some(label.clone()) {
+            for (name, msg) in e.on.clone() { if name == "click" { m.on(msg.clone()); return } }
+        }
+    }
+}
+priv fn back_buttons(m: Model) -> u64 {
+    walk_els(view(m)).filter({ e => e.attr("aria-label") == .Some("Back") }).len()
+}
+priv fn pill_states(m: Model, group: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "span" && e.attr("aria-label") == .Some(group.clone()) {
+            for b0 in walk_els(Node.El(e.clone())) {
+                let b = b0.clone()
+                let pressed = b.attr("aria-pressed") ?? continue
+                out.push((read_all(Node.El(b)), pressed.clone()))
+            }
+        }
+    }
+    out
+}
+priv fn tab_class(m: Model, name: str) -> str {
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "button" && read_all(Node.El(e.clone())).trim() == name.clone() { return e.attr("class") ?? "" }
+    }
+    ""
+}
+
+test "the Add project dialog from the list has no Back into another dialog" {
+    let m = started()?
+    let before = back_buttons(m)
+    press_by_label(mut m, "Add project")
+    assert m.dialog.clone() is .Some(d) && d.kind is .Add && !d.back
+    assert back_buttons(m) == before
+    for e0 in walk_els(view(m)) {
+        let e = e0.clone()
+        if e.tag == "button" && read_all(Node.El(e.clone())).contains("A folder on") {
+            for (name, msg) in e.on.clone() { if name == "click" { m.on(msg.clone()) } }
+        }
+    }
+    assert m.dialog.clone() is .Some(d) && d.kind is .Folder && d.back
+    assert back_buttons(m) == before + 1
+}
+
+test "only the chosen pill in a short pick is pressed" {
+    let m = started()?
+    m.on(.Go(.Settings { tab: "general", room: "" }))
+    let pressed = pill_states(m, "Read out thread activity")
+    assert !pressed.is_empty() && pressed.any({ x => x.1 == "true" }) && pressed.any({ x => x.1 == "false" })
+    let on: Vec<str> = [x.0.clone() for x in pressed if x.1 == "true"]
+    assert on.len() == 1 && on[0].trim() == "Status only"
+    m.on(.Put { spot: .Here, key: "announce", value: "everything" })
+    let after = pill_states(m, "Read out thread activity")
+    let now: Vec<str> = [x.0.clone() for x in after if x.1 == "true"]
+    assert now.len() == 1 && now[0].trim() == "Everything"
+}
+
+test "an act clears the one crew member that the side was showing" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    m.on(.Act { room: "1", name: "" })
+    m.on(.One(.Some(0)))
+    assert m.panel && m.tab is .Crew && m.one == .Some(0)
+    m.on(.Act { room: "1", name: "Start" })
+    assert m.panel && m.tab is .Panes && m.one is .None
+}
+
+test "the settled page marks All projects on only when all projects are shown" {
+    let s = state(["one", "two"])
+    let m = started()?
+    assert m.feed("0 ${std.json.encode(s)}")
+    m.on(.Go(.Settled { room: "" }))
+    assert m.says("All projects") && tab_class(m, "All projects") == "tab on" && tab_class(m, "two") == "tab"
+    m.on(.Go(.Settled { room: "2" }))
+    assert tab_class(m, "All projects") == "tab" && tab_class(m, "two") == "tab on"
+}
+
+test "an empty part of a one-line diagram box is left out" {
+    let d = diagram("erDiagram\n  A {string one; ; string two}") ?? ""
+    assert d.contains("string one") && d.contains("string two") && !d.contains(";")
+}
+
+test "Back from the side closes the panel and the phone overlay" {
+    let m = started()?
+    m.on(.Side(.Crew))
+    assert m.panel
+    m.inside = true
+    m.on(.Back)
+    assert !m.panel && !m.inside
+}
+
+test "a line someone said in another project is not shown under this project's thread" {
+    let m = started("Say hello")?
+    let world = m.w()
+    world.programs.push(core.Program { asks: [0], patch: "", stage: .Waiting })
+    m.rooms[0].world = world.clone()
+    m.kept.out = [Sent { once: "one", path: "p/1/tell", body: "x", to: .Line { room: "1", program: 0, row: 0, last: 0 }, text: "On line two", at: 4000, late: true }]
+    let r1 = m.rooms[0].clone()
+    let r2 = r1.clone()
+    r2.who = "2"
+    assert read_all(el("div", "", unsent_rows(m, r1, [0]))).contains("On line two")
+    assert read_all(el("div", "", unsent_rows(m, r2, [0]))) == ""
+}
+
+test "an act with no name or no command is not drawn as a press" {
+    let m = started()?
+    m.remember("", "1/set/acts", "=Start: Run it\n: no name\nNo command:\nAgain: Try again")
+    let acts = m.room_of("1").acts(m)
+    assert acts == [("Start", "Run it"), ("Again", "Try again")]
+}
+
+test "only one pane answer is owed for words you typed at an agent's pane" {
+    let m = started("Say hello")?
+    let epoch = m.wakes(1)
+    m.on(.Go(ASKED))
+    let _ = m.wants()
+    m.hear("p/1/said/1", core.Said { at: 4500, id: "k1", kind: "you", text: "are you there" })
+    m.hear("p/1/said/1", core.Said { at: 5000, id: "k2", kind: "text", text: "First words back" })
+    m.hear("p/1/said/1", core.Said { at: 5100, id: "k3", kind: "text", text: "Second words back" })
+    m.log("1", 6000, .Answer { by: 1, epoch, ask: 0, ok: true, text: "Hello" })
+    m.hear("p/1/said/1", core.Said { kind: "for", id: "0" })
+    assert m.says("First words back") && !m.says("Second words back")
+}
