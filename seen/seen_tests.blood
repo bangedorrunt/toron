@@ -1082,7 +1082,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         // answer to land and the thread to stand still before pressing by hand.
         b.waits("document.querySelector('.chat')?.innerText.includes('I have told whom it concerns')")?
         let _ = b.calm("document.querySelector('.chat')")?
-        b.insists("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))")?
+        b.insists("[...document.querySelectorAll('button')].find(e => e.innerText.includes('Show all 4 queued'))", "document.querySelectorAll('.bubble.waits').length === 4")?
         b.waits("document.querySelectorAll('.bubble.waits').length === 4")?
         b.picture("queue")?
         // Tab to "Move up" on the last of four, press Enter three times: focus stays with the words.
@@ -1099,7 +1099,7 @@ test "four waiting words move with their picture, fold and unfold, and take back
         assert b.js("return document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")? == "true"
         assert b.js("return document.querySelector('[aria-posinset=\"3\"]')?.innerText.includes('Second wait')")? == "true"
         // Taking back the first row takes the words that stand there now.
-        b.insists("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')")?
+        b.insists("[...document.querySelectorAll('[aria-posinset=\"1\"] button')].find(e => e.innerText.trim() === 'Take it back')", "!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.waits("!document.querySelector('[aria-posinset=\"1\"]')?.innerText.includes('Fourth wait')")?
         b.looks(if phone { "queue-phone" } else { "queue-desk" }, mut wrong)?
     }
