@@ -30,7 +30,7 @@ test('a fast key draws the field before it changes it', async () => {
     replaceWith(...xs) { if (this.parentNode) { const i = this.parentNode.childNodes.indexOf(this); this.parentNode.childNodes.splice(i, 1, ...xs); for (const x of xs) x.parentNode = this.parentNode } },
     remove() { if (this.parentNode) this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1) },
     addEventListener(k, f) { (this.listeners[k] ??= []).push(f) }, contains: () => false, focus() {}, querySelector: () => null, querySelectorAll: () => [],
-    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b },
+    setSelectionRange(a, b, dir = 'none') { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = dir },
     get textContent() { return this._t ?? '' }, set textContent(v) { this._t = v },
     get innerHTML() { return this._h ?? '' }, set innerHTML(v) { this._h = v },
     get value() { return this._v ?? '' }, set value(v) { this._v = v },
@@ -61,7 +61,7 @@ test('a fast key draws the field before it changes it', async () => {
     if (beforeinput) beforeinput({ target: f, data: ch })
     const at = f.selectionStart ?? f.value.length
     f.value = f.value.slice(0, at) + ch + f.value.slice(at)
-    f.selectionStart = at + 1
+    f.selectionStart = f.selectionEnd = at + 1
     input({ target: f, data: ch })
   }
   for (const ch of 'Please :diagrams ') type(ch)
@@ -75,10 +75,26 @@ test('a fast key draws the field before it changes it', async () => {
     const f = box()
     if (beforeinput) beforeinput({ target: f, data: ch })
     const at = f.selectionStart
+    if (ch === 'x') assert.equal(at, 31, 'caret before x: ' + f.value + ' at ' + at + ' call=' + JSON.stringify(globalThis.__caret_call))
     f.value = f.value.slice(0, at) + ch + f.value.slice(at)
-    f.selectionStart = at + 1
+    f.selectionStart = f.selectionEnd = at + 1
     input({ target: f, data: ch })
   }
   for (const ch of ':diagrams x') type_at(ch)
   assert.equal(box().value, 'Please Use the skill diagrams. xUse the skill diagrams. n')
+  // A plain draw never touches a selection or its direction.
+  const f = box()
+  f.setSelectionRange(3, 8, 'backward')
+  let sets = 0
+  const set_range = f.setSelectionRange
+  f.setSelectionRange = (...a) => { sets++; return set_range.apply(f, a) }
+  page.clock()
+  assert.equal(sets, 0)
+  assert.equal(f.selectionDirection, 'backward')
+  // While composing (Japanese, accents), beforeinput does not draw into the field.
+  root.listeners.compositionstart[0]({})
+  page.clock()
+  root.listeners.beforeinput[0]({ target: f, data: 'x', isComposing: true })
+  assert.equal(sets, 0)
+  root.listeners.compositionend[0]({})
 })
