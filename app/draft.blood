@@ -62,8 +62,14 @@ fn Model.file_comes(mut m: Model, to: To, said: str) {
             let slot: Option<u64> = try std.text.parse_u64(p[2][1..])
             if slot is .Some(i) { let files = m.files_to(there.clone()); if i < files.len() { replaces = .Some(files[i].clone()) } }
         }
+        // Fix the paste slot on the first sight of this file: after the clips already here and those already on their way.
         let order = 0u64
-        for c in m.fetching { if c.to == there { order += 1 } }
+        if placed {
+            order = slot
+        } else {
+            order = m.files_to(there.clone()).len()
+            for c in m.fetching { if c.to == there { order += 1 } }
+        }
         m.fetching.push(Coming { id, to: there, name: rest, part, replaces, order }); return
     }
     if p[1] == "there" && rest != "" {
