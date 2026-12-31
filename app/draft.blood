@@ -56,7 +56,7 @@ fn Model.file_comes(mut m: Model, to: To, said: str) {
     if part is .Some(part) {
         if marked && replaces is .None {
             let slot: Option<u64> = try std.text.parse_u64(p[2][1..])
-            if slot is .Some(i) { let files = m.files_to(to.clone()); if i < files.len() { replaces = .Some(files[i].clone()) } }
+            if slot is .Some(i) { let files = m.files_to(there.clone()); if i < files.len() { replaces = .Some(files[i].clone()) } }
         }
         m.fetching.push(Coming { id, to: there, name: rest, part, replaces }); return
     }

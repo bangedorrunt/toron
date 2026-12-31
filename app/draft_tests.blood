@@ -306,3 +306,20 @@ test "a drawn picture follows the one it replaces when the waiting clips changed
     assert files[0] == "![second.png](</example/files/1-second.png>)"
     assert files[1] == "![third.png](</example/files/1-third.png>)"
 }
+
+test "a drawn picture sent while you look in another draft still replaces its clip" {
+    let m = started("Take a look")?
+    let to: To = .Thread { room: "1", ask: 0 }
+    m.on(.File { to: to.clone(), said: "a 0 ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: to.clone(), said: "b 0 ![second.jpg](</example/files/1-second.jpg>)" })
+    m.on(.File { to: .New, said: "a there ![first.png](</example/files/1-first.png>)" })
+    m.on(.File { to: .New, said: "b there ![second.jpg](</example/files/1-second.jpg>)" })
+    // The draw begins in the thread draft, then the person switches to the new-thread draft.
+    m.on(.File { to: to.clone(), said: "c 0 second.jpg" })
+    m.on(.File { to: .New, said: "c 0 /1 second.jpg" })
+    m.on(.File { to: .New, said: "c there ![second.png](</example/files/1-second.png>)" })
+    let files = m.files_to(to)
+    assert files.len() == 2
+    assert files[0] == "![first.png](</example/files/1-first.png>)"
+    assert files[1] == "![second.png](</example/files/1-second.png>)"
+}
