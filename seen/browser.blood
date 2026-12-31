@@ -323,3 +323,9 @@ pub fn Browser.key_switch(b: Browser, held: str, other: str, ms: u64) needs { st
     let (h, o) = (std.json.encode(held), std.json.encode(other))
     let _ = b.does("actions", "{\"actions\":[{\"type\":\"key\",\"id\":\"keys\",\"actions\":[{\"type\":\"keyDown\",\"value\":$h},{\"type\":\"pause\",\"duration\":$ms},{\"type\":\"keyDown\",\"value\":$o},{\"type\":\"pause\",\"duration\":80},{\"type\":\"keyUp\",\"value\":$o},{\"type\":\"keyUp\",\"value\":$h}]}]}")?
 }
+
+/// Where to press on words that wrap over several lines: the middle of their first line.
+pub fn first_line(rects: Vec<(i64, i64, i64, i64)>) -> (i64, i64) {
+    let r = rects[0]
+    (r.0 + r.2 / 2, r.1 + r.3 / 2)
+}
