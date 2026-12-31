@@ -15,6 +15,18 @@ const enc = new TextEncoder(), dec = new TextDecoder()
 
 // ---- the tree -----------------------------------------------------------------------------------
 
+/// Where a selection stands after the model changed a field's words.
+export function caret(was, now, start, end, dir = 'none') {
+  if (was === now) return [start, end, dir]
+  if (start === 0 && end === 0 && was === '') return [now.length, now.length, dir]
+  if (start >= was.length && end >= was.length) return [now.length, now.length, dir]
+  if (now.startsWith(was.slice(0, start))) return [start, Math.min(now.length, end), dir]
+  if (now.endsWith(was.slice(end))) {
+    return [Math.max(0, now.length - (was.length - start)), Math.max(0, now.length - (was.length - end)), dir]
+  }
+  return [now.length, now.length, dir]
+}
+
 export function make(node) {
   if (typeof node === 'string') return document.createTextNode(node)
   const [tag, attrs, kids] = node
@@ -130,14 +142,18 @@ export async function open(wasm, root, out, broke) {
       if (at?.matches?.('textarea, input') && root.contains(at)) {
         let start = null, end = null
         try { start = at.selectionStart; end = at.selectionEnd } catch {}
-        held = { at, value: at.value, start, end, label: at.getAttribute('aria-label') }
+        held = { at, value: at.value, start, end, dir: at.selectionDirection ?? 'none', label: at.getAttribute('aria-label') }
       }
     }
     if (changes.length) { const after = page.before?.(); apply(root, changes); after?.() }
-    if (held && (!document.activeElement || document.activeElement === document.body)) {
-      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label && n.value === held.value)
-      if (now) now.focus({ preventScroll: true })
-      if (now?.value === held.value && held.start != null) try { now.setSelectionRange(held.start, held.end) } catch {}
+    if (held) {
+      const now = held.at.isConnected ? held.at : [...root.querySelectorAll('textarea, input')].find(n => n.getAttribute('aria-label') === held.label)
+      const replaced = now !== held.at
+      if (now && (!document.activeElement || document.activeElement === document.body)) now.focus({ preventScroll: true })
+      if (now && held.start != null && (replaced || now.value !== held.value)) {
+        const [start, end, dir] = caret(held.value, now.value, held.start, held.end ?? held.start, held.dir)
+        try { now.setSelectionRange(start, end, dir) } catch {}
+      }
     }
     flush()
     page.drawn?.()
@@ -152,6 +168,12 @@ export async function open(wasm, root, out, broke) {
   globalThis.drawn = draw
   // A page that nobody sees gets no frames, and has to call you all the same.
   const soon = () => { if (!due) { due = true; document.hidden ? setTimeout(draw, 100) : requestAnimationFrame(draw) } }
+  // A key or paste must never write into a field that still shows what the model replaced a moment ago.
+  let composing = false
+  root.addEventListener('compositionstart', () => { composing = true }, true)
+  root.addEventListener('compositionend', () => { composing = false }, true)
+  root.addEventListener('beforeinput', ev => { if (composing || ev.isComposing) return; if (due) draw() }, true)
+  root.addEventListener('paste', () => { if (!composing && due) draw() }, true)
   document.addEventListener('visibilitychange', () => { e.page_sight(app, !document.hidden); if (due) draw(); else soon() })
   e.page_sight(app, !document.hidden)
   const tell = (name, ...texts) => { const said = !!lend(texts, (...a) => e['page_' + name](app, ...a)); soon(); return said }
