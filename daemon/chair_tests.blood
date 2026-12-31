@@ -1,0 +1,57 @@
+/// A chair whose place was taken leaves the seat's file alone.
+namespace toron
+
+priv layer Taken: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(401, "another session has taken this seat"))
+    }
+}
+
+priv fn serve_taken(info: std.sync.Shared<std.sync.Mutex<Option<(u16, http.ServerHandle)>>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, http.Exchange, http.WorkerLane, http.SseHub, http.Ticker, http.PipeLane } fails { std.sys.IoError } {
+    let (server, handle) = http.BoundServer.bind(.{ port: 0u16 })?
+    defer handle.release()
+    let _ = info.with_mutex({ mut v =>
+        let was = std.mem.replace(mut v, .Some((server.port(), handle.share())))
+        match was { .Some((_, h)) => h.release(), Option.None => {} }
+    })
+    let _: Option<()> = try { server.run()? }
+}
+
+test "a chair told its place was taken does not write there over the new chair's rest" {
+    let td = provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("toron-chair-taken")?
+        t
+    }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move td) }
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.path(td) }
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let info = std.sync.Shared.new_mutex(Option<(u16, http.ServerHandle)>.None)
+        defer info.release_mutex_with({ move v => match v { .Some((_, h)) => h.release(), Option.None => {} } })
+        let w = Works { repo: "$dir/repo", house: "$dir/house", name: "duet" }
+        provide { std.sys.SystemFs } {
+            let _ = try std.sys.Fs.make_dir_all("$dir/house/seats/duet")
+            w.stands("rests")
+        }
+        scope {
+            provide { Taken, http.WorkerLane.None, http.SseHub.None, http.Ticker.None, http.PipeLane.None } {
+                let carrier = fork { let _: Option<()> = try { serve_taken(info)? } }
+                let port = 0u16
+                for _ in 0..100u64 {
+                    let got = info.with_mutex({ mut v => match v { .Some((p, _)) => p, Option.None => 0u16 } })
+                    if got != 0 { port = got; break }
+                    std.time.sleep(std.time.millis(20))
+                }
+                assert port != 0
+                let c = Caller { port, key: "seat-key" }
+                let env = (try { std.sys.EnvMap.from([("TORON_RESTS", "1"), ("TORON_HOUSE", "$dir/house"), ("TORON_SEAT", "duet"), ("TORON_REPO", "$dir/repo"), ("TORON_PID", "99999999")])? }).ok() ?? std.sys.EnvMap.empty()
+                provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Tty.Live, std.sys.Unix.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Memory, std.sys.Env = std.sys.Env.Fixed(env) } {
+                    let _ = chair(c, [])
+                }
+                provide { std.sys.SystemFs } { assert w.stand() == "rests" }
+                info.with_mutex({ mut v => match v { .Some((_, h)) => h.shutdown(), Option.None => {} } })
+                let _ = carrier.join()
+            }
+        }
+    }
+}
