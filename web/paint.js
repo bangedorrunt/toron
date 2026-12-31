@@ -134,8 +134,6 @@ export function painter(veil, pic, app, onDone = () => {}, opts = {}) {
     veil.append(input)
     input.focus()
   }
-  const stop = ev => ev.stopPropagation()
-  for (const kind of ['pointerdown', 'pointerup', 'pointercancel']) bar.addEventListener(kind, stop)
   canvas.addEventListener('pointerdown', ev => {
     ev.stopPropagation()
     if (live) return
