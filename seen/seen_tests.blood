@@ -1388,7 +1388,10 @@ test "a drawn picture waiting in the box takes its own place on Enter, keeping t
     for (size, phone) in [(DESK, false), (PHONE, true)] {
         let b = Browser.filled(size.0, size.1, phone)?
         defer { b.close() }
-        b.opens("Limit public search")?
+        std.sys.Stdio.eprintln("step opened browser")
+        let _ = b.js("[...document.querySelectorAll('.card')].find(e => e.innerText.includes('Limit public search')).click()")?
+        b.waits("document.querySelector('.chat')")?
+        std.sys.Stdio.eprintln("step opened thread")
         let _ = b.js("window.keeps = 1")?
         let paste = "const make = color => { const c = Object.assign(document.createElement('canvas'), { width: 200, height: 100 }), x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 200, 100); const bin = atob(c.toDataURL('image/png').split(',')[1]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new File([a], color === '#008080' ? 'first.png' : 'second.png', { type: 'image/png' }) }; const d = new DataTransfer(); for (const f of [make('#008080'), make('#0000ff')]) d.items.add(f); const t = document.querySelector('.comp textarea'); t.focus(); t.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }))"
         let _ = b.js(paste)?
