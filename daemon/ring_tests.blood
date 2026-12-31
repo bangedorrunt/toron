@@ -14,17 +14,40 @@ test "a carrier's address takes clean https hosts, and a phone is rung only when
     assert always.hears(true) && always.hears(false) && waits.hears(false) && !waits.hears(true)
 }
 
-test "the two numbers of a signature are 32 bytes each, out of what openssl writes" {
+test "the two numbers of a signature are 32 bytes each, out of what openssl writes" { provide { std.sys.Host } {
+    // Two full 32-byte numbers, as openssl's DER writes them.
     let der: Vec<u8> = [48, 68, 2, 32]
     for _ in 0..32 { der.push(1) }
     der.push(2); der.push(32)
     for _ in 0..32 { der.push(2) }
     let want: Vec<u8> = []
-    for _ in 0..31 { want.push(0) }
-    want.push(1)
-    for _ in 0..31 { want.push(0) }
-    want.push(2)
+    for _ in 0..32 { want.push(1) }
+    for _ in 0..32 { want.push(2) }
     assert (two_numbers(der.clone()) ?? []) == want
     assert two_numbers(der[..der.len() - 1]) is .None
     assert two_numbers([1u8, 2, 3]) is .None
-}
+
+    // A short number is filled with zeros at the left; a leading zero byte is dropped.
+    let short: Vec<u8> = [48, 7, 2, 1, 7, 2, 2, 0, 9]
+    let filled: Vec<u8> = []
+    for _ in 0..31 { filled.push(0) }
+    filled.push(7)
+    for _ in 0..31 { filled.push(0) }
+    filled.push(9)
+    assert (two_numbers(short) ?? []) == filled
+
+    // openssl's own r and s for a real signature, with a key made for this test and none kept.
+    let dir = ran("/", ["sh", "-c", "mktemp -d /tmp/toron-ring-XXXXXX"], 10)?
+    defer { let _ = try std.sys.Fs.remove_tree(dir.clone()) }
+    let _ = ran(dir.clone(), ["sh", "-c", "openssl ecparam -name prime256v1 -genkey -noout -out key.pem && printf hello > msg && openssl dgst -sha256 -sign key.pem -out sig.der msg"], 10)?
+    let hex = ran(dir.clone(), ["sh", "-c", "od -An -v -tx1 < sig.der | tr -d ' \n'"], 10)?
+    let got = two_numbers(bytes_of(hex) ?? []) ?? fail Refused { why: "openssl signed nothing" }
+    let asn = std.text.lower(ran(dir.clone(), ["sh", "-c", "openssl asn1parse -inform DER -in sig.der"], 10)?)
+    let nums: Vec<str> = []
+    for l in asn.split("\n") {
+        let at = (std.text.find(l, "prim: integer") ?? continue) + 14
+        let colon = (std.text.find_from(l, ":", at) ?? continue) + 1
+        nums.push("${"0".repeat(std.num.max(0, 64 - (l.len() - colon)))}${l[colon..].trim()}")
+    }
+    assert nums.len() == 2 && core.hex(got[..]) == "${nums[0]}${nums[1]}"
+} }

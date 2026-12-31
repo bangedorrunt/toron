@@ -51,7 +51,7 @@ priv fn kept_text(m: Model) -> str {
 }
 
 /// The example with projects, machines, threads and things running, at one fixed time.
-priv fn kept_filled() -> Model {
+priv fn kept_filled_play() -> Model needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let p = play.Play { now: 1_798_200_000_000 }
     let _ = p.ask("mark", std.json.encode(core.Mark { key: "set/used_limits", value: "=yes" }))
     for name in ["lantern", "quay", "tidepool"] { let _ = p.ask("wish", std.json.encode(core.Wish.New { name: name.clone(), github: false })) }
@@ -67,102 +67,104 @@ priv fn kept_filled() -> Model {
     let _ = w.tells("p/2", walk_ask("Limit public search"))
     let _ = w.tells("p/3", walk_ask("Move the nightly job"))
     for _ in 0..12 { w.now += 500; let _ = w.p.tick(w.now) }
-    w.feed()
+    let feed = w.p.feed()
+    for l in feed.split("\n") { if l.trim() != "" { let _ = w.m.feed(l) } }
+    if std.sys.Env.var("KEEP_FEED") is .Some(_) {
+        let _ = std.sys.Fs.make_dir_all("app/kept")?
+        std.sys.Fs.write("app/kept/filled.txt", std.bytes.of_str(feed))?
+    }
     w.m.now = w.now
     w.m.limits = [core.SubLimits { harness: "claude", at: w.now, windows: [core.SubWindow { name: "Session", used: 62, resets_at: w.now + 3 * 3_600_000, lasts: 5 * 3_600_000 }] }]
     let _ = w.m.log("1", w.now, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: w.now + 10_000, same: true } }))
     w.m
 }
 
-priv fn kept_on(base: Model, move go: Msg) -> Model {
-    let m = base.clone()
-    m.on(go)
+/// The same played example, read from the feed `play` gave it, so the page check stays fast.
+priv fn kept_filled() -> Model needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let feed = std.sys.Fs.read_text("app/kept/filled.txt") catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    if feed == "" { return kept_filled_play()? }
+    let m = Model { now: 1_798_206_000_000 }
+    for l in feed.split("\n") { if l.trim() != "" { let _ = m.feed(l) } }
+    m.now = 1_798_206_000_000
+    m.limits = [core.SubLimits { harness: "claude", at: m.now, windows: [core.SubWindow { name: "Session", used: 62, resets_at: m.now + 3 * 3_600_000, lasts: 5 * 3_600_000 }] }]
+    let _ = m.log("1", m.now, .Routine(.Set { id: .None, set: core.Routine { name: "Look", words: "See what broke", when: "every 1", to: 1, next: m.now + 10_000, same: true } }))
     m
 }
 
-priv fn kept_states() -> Vec<(str, Model)> {
-    let base = kept_filled()
-    let out: Vec<(str, Model)> = []
+priv fn kept_block(move name: str, move copy: Model) -> (str, str) {
+    let lines: Vec<str> = []
+    for l in kept_text(copy).split("\n") { if l.trim() != "" { lines.push(l.clone()) } }
+    (name.clone(), "== $name\n${std.text.join(lines, "\n")}")
+}
+
+priv fn kept_states() -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out: Vec<(str, str)> = []
     // Empty app and the first page, desk and phone.
-    out.push(("00 empty", Model { now: 1_798_200_000_000 }))
-    out.push(("01 home desk", base.clone()))
-    let phone = kept_on(base.clone(), .Put { spot: .Here, key: "swipes", value: "pin:snooze" })
-    out.push(("02 home phone", phone.clone()))
-    let narrow = kept_on(base.clone(), .Put { spot: .Here, key: "side", value: "220" })
-    out.push(("03 home narrow side", narrow))
+    out.push(("00 empty", "== 00 empty\n${kept_text(Model { now: 1_798_200_000_000 })}"))
+    let m = kept_filled()?
+    out.push(kept_block("01 home desk", m.clone()))
+    m.on(.Put { spot: .Here, key: "swipes", value: "pin:snooze" })
+    out.push(kept_block("02 home phone", m.clone()))
+    m.on(.Put { spot: .Here, key: "side", value: "220" })
+    out.push(kept_block("03 home narrow side", m.clone()))
+    m.on(.Put { spot: .Here, key: "side", value: "288" })
+    m.on(.Put { spot: .Here, key: "swipes", value: SWIPES_DEFAULT })
     // Every page of the settings.
     for tab in ["general", "look", "write", "changes", "keys", "agents", "fresh", "work", "projects", "machines", "who", "took", "away", "about"] {
-        out.push(("10 settings $tab", kept_on(base.clone(), .Go(.Settings { tab: tab.clone(), room: "" }))))
+        m.on(.Go(.Settings { tab: tab.clone(), room: "" }))
+        out.push(kept_block("10 settings $tab", m.clone()))
     }
     // Threads of the example, whole and with what stands beside them.
     for (room, ask) in [(1u64, 0u64), (2, 0), (3, 0)] {
-        let m = kept_on(base.clone(), .Go(.Thread { room: "$room", ask }))
-        out.push(("20 thread $room whole", m.clone()))
+        m.on(.Go(.Thread { room: "$room", ask }))
+        out.push(kept_block("20 thread $room whole", m.clone()))
         m.on(.Panel)
-        out.push(("21 thread $room panel", m.clone()))
+        out.push(kept_block("21 thread $room panel", m.clone()))
         m.on(.Panel)
         m.on(.Side(.Changes))
-        out.push(("22 thread $room changes", m.clone()))
+        out.push(kept_block("22 thread $room changes", m.clone()))
         m.on(.Side(.Files))
-        out.push(("23 thread $room files", m.clone()))
+        out.push(kept_block("23 thread $room files", m.clone()))
     }
     // Menus, finder, panel and waiting words.
-    let m = kept_on(base.clone(), .Go(.Thread { room: "1", ask: 0 }))
+    m.on(.Go(.Thread { room: "1", ask: 0 }))
     let menus: Vec<(str, Menu)> = [("Thread", .Thread), ("List", .List), ("Who", .Who), ("Runs", .Runs), ("Effort", .Effort), ("Crew", .Crew), ("Later", .Later), ("Acts", .Acts), ("Aside", .Aside), ("Machines", .Machines)]
     for (name, menu) in menus {
         m.on(.Menu(menu.clone()))
-        out.push(("30 menu $name", m.clone()))
+        out.push(kept_block("30 menu $name", m.clone()))
         m.on(.Shut)
     }
     for q in ["", "lantern", "settings", "a.rs"] {
         m.on(.Seek(q.clone()))
-        out.push(("40 finder $q", m.clone()))
+        out.push(kept_block("40 finder $q", m.clone()))
     }
     m.on(.Hush)
     for i in 0..4i64 { let _ = m.log("1", 1_798_200_000_000 + i * 1000, .Ask { by: core.YOU, epoch: 0, parent: .None, to: .Some(1), kind: .Reply { choices: [] }, text: "Wait $i ![shot](data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E)", after: [] }) }
-    out.push(("41 waiting words", m.clone()))
+    out.push(kept_block("41 waiting words", m.clone()))
     m.on(.Fold("queue 0"))
-    out.push(("42 waiting unfolded", m.clone()))
+    out.push(kept_block("42 waiting unfolded", m.clone()))
     // Pages of a thread: landing, routines, recipes, agents, files, usage.
     let places: Vec<(str, Msg)> = [("landing", .Go(.Landed { room: "1", id: "" })), ("routines", .Go(.Routines("1"))), ("recipe", .Go(.Recipe { room: "1", id: .Some(0) })), ("agents", .Go(.Agents("1"))), ("settled", .Go(.Settled("1"))), ("file", .Go(.File { room: "1", path: "README.md", line: 0 }))]
     for (name, go) in places {
-        out.push(("50 $name", kept_on(base.clone(), go.clone())))
+        m.on(go.clone())
+        out.push(kept_block("50 $name", m.clone()))
     }
     // Charts, formulas, tables and files in an answer.
-    let answer = kept_on(base.clone(), .Go(.Thread { room: "1", ask: 0 }))
-    let _ = answer.log("1", 1_798_200_000_000, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: "$$x^2$$
-
-| a | b |
-| --- | --- |
-| 1 | 2 |
-
-```mermaid
-graph TD
-  a-->b
-```
-
-![shot](</h/files/1-shot.png>)" })
-    out.push(("60 answer rich", answer.clone()))
+    let _ = m.log("1", 1_798_200_000_000, .Answer { by: 1, epoch: 0, ask: 0, ok: true, text: "$$x^2$$\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```mermaid\ngraph TD\n  a-->b\n```\n\n![shot](</h/files/1-shot.png>)" })
+    out.push(kept_block("60 answer rich", m.clone()))
     // Each state of a seat as it stands in the list.
-    let states: Vec<(str, core.At, bool)> = [("needs you", .Idle, true), ("working", .Busy, false), ("done", .Idle, false), ("stopped", .Idle, true), ("off", .Off, false)]
-    for (name, at, held) in states {
-        let s = base.clone()
-        s.rooms[0].world.seats[1].at = at.clone()
-        if held && name == "stopped" { let _ = s.log("1", 1_798_200_000_000, .Cap { seat: 1, epoch: 0, until: core.HELD, why: "you stopped it" }) }
-        out.push(("70 seat $name", s))
+    let seats: Vec<(str, core.At, bool)> = [("needs you", .Idle, false), ("working", .Busy, false), ("done", .Idle, false), ("stopped", .Idle, true), ("off", .Off, false)]
+    for (name, at, held) in seats {
+        let s = m.clone()
+        s.rooms[0].world.seats[1].at = at
+        if held { let _ = s.log("1", 1_798_200_000_000, .Cap { seat: 1, epoch: 0, until: core.HELD, why: "you stopped it" }) }
+        out.push(kept_block("70 seat $name", s))
     }
     out
 }
 
 test "every page stands as it was kept" { provide { std.sys.Host } {
-    let pages: Vec<(str, str)> = []
-    for (name, m) in kept_states() {
-        let copy = m.clone()
-        let lines: Vec<str> = []
-        for l in kept_text(copy).split("\n") { if l.trim() != "" { lines.push(l.clone()) } }
-        pages.push((name.clone(), "== $name\n${std.text.join(lines, "\n")}"))
-    }
-    pages.sort()
+    let pages = kept_states()?
     let said = std.text.join([p.1.clone() for p in pages], "\n")
     if std.sys.Env.var("KEEP") is .Some(_) {
         let _ = std.sys.Fs.make_dir_all("app/kept")?
