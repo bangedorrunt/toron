@@ -35,8 +35,12 @@ test('a touch tap whose click never comes presses the button once, and a click t
   assert.equal(clicks.length, 1)
   assert.equal(clicks[0], b)
   assert.equal(click_stops.length, 1)
+  // A key click (detail 0) always passes, even after a long wait.
   let stopped = false
-  click_stops[0]({ stopPropagation() { stopped = true }, preventDefault() {} })
+  click_stops[0]({ detail: 0, stopPropagation() { stopped = true }, preventDefault() {} })
+  assert.equal(stopped, false)
+  // The ghost click of the finger can arrive a second later and is swallowed.
+  click_stops[0]({ detail: 1, stopPropagation() { stopped = true }, preventDefault() {} })
   assert.equal(stopped, true)
   globalThis.addEventListener = add
   // A press that slides off the button does nothing.

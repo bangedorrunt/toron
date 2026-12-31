@@ -99,11 +99,14 @@ export function writes(root, app, tell) {
       let part = 0
       under.set(id, go)
       go.upload.onprogress = ev => { const now = ev.lengthComputable && ev.total ? Math.min(99, Math.floor(100 * ev.loaded / ev.total)) : 0; if (now !== part) app.event('file', null, `${id} ${part = now} ${called}`) }
-      go.onload = () => go.status === 200 ? over('there ' + go.responseText) : over('gone', go.status === 413 ? `${called} is too big: 20 MB is the most.` : go.responseText || `${called} was not taken.`)
-      go.onerror = () => over('gone', `toron does not answer. ${called} is not attached.`)
-      go.onabort = () => over('out')
-      go.open('POST', `${to}/files/${(file.name || 'file').replace(/[^\w.-]/g, '_')}`)
-      go.send(file)
+      // One upload at a time: what waits in the box stands in the order it was pasted.
+      await new Promise(end => {
+        go.onload = () => { go.status === 200 ? over('there ' + go.responseText) : over('gone', go.status === 413 ? `${called} is too big: 20 MB is the most.` : go.responseText || `${called} was not taken.`); end() }
+        go.onerror = () => { over('gone', `toron does not answer. ${called} is not attached.`); end() }
+        go.onabort = () => { over('out'); end() }
+        go.open('POST', `${to}/files/${(file.name || 'file').replace(/[^\w.-]/g, '_')}`)
+        go.send(file)
+      })
     }
     field.focus()
   }

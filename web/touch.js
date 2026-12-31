@@ -373,9 +373,10 @@ export function moves(root, app) {
 
   // Ordinary presses are left to the browser. A touch whose click never came, or a button that moved
   // away under a still pointer, gets its press sent here; a drag or a hand that moved still wins.
-  let went = null, stop_click = null, stop_timer = 0
-  const stop = ev => { ev.stopPropagation(); ev.preventDefault() }
-  const take_click = () => { clearTimeout(stop_timer); if (stop_click) removeEventListener('click', stop_click, true); stop_click = null }
+  let went = null, stop_click = null
+  const take_click = () => { if (stop_click) removeEventListener('click', stop_click, true); stop_click = null }
+  // The ghost click of a press we sent ourselves can come long after; a click by key always passes.
+  const stop = ev => { if ((ev.detail ?? 0) === 0) return; take_click(); ev.stopPropagation(); ev.preventDefault() }
   addEventListener('pointerdown', ev => {
     take_click()
     if (!ev.isPrimary || ev.button) return
@@ -393,8 +394,7 @@ export function moves(root, app) {
     w.b.click()
     take_click()
     stop_click = stop
-    addEventListener('click', stop, { capture: true, once: true })
-    stop_timer = setTimeout(take_click, 100)
+    addEventListener('click', stop, { capture: true })
   }, true)
 
   // ---- the parts of a thread row in settings move by dragging
